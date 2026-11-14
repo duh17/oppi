@@ -3,9 +3,6 @@ import Foundation
 
 @MainActor
 final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
-    var hasPermissions = true
-    var requestPermissionsResult = true
-    var requestPermissionsCallCount = 0
     var hasMicPermission = true
     var requestMicPermissionResult = true
     var requestMicPermissionCallCount = 0
@@ -16,11 +13,6 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
     var activateAudioSessionError: Error?
     var lastInAppPlaybackActive = false
     var onActivateAudioSession: (() -> Void)?
-
-    func requestPermissions() async -> Bool {
-        requestPermissionsCallCount += 1
-        return requestPermissionsResult
-    }
 
     func requestMicPermission() async -> Bool {
         requestMicPermissionCallCount += 1

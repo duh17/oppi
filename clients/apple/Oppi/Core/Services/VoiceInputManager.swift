@@ -1072,22 +1072,6 @@ final class VoiceInputManager {
         }
     }
 
-    // MARK: - Permissions
-
-    /// Request mic + speech permissions. Returns true if both granted.
-    func requestPermissions() async -> Bool {
-        let granted = await systemAccess.requestPermissions()
-        guard granted else {
-            if AVAudioApplication.shared.recordPermission != .granted {
-                logger.warning("Microphone permission denied")
-            } else {
-                logger.warning("Speech recognition permission denied")
-            }
-            return false
-        }
-        return true
-    }
-
     // MARK: - Recording
 
     private func validateStartAdmission() throws {

@@ -1,15 +1,12 @@
 @preconcurrency import AVFoundation
 import Foundation
 import OSLog
-import Speech
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "VoiceInput")
 
 @MainActor
 protocol VoiceInputSystemAccessing {
-    var hasPermissions: Bool { get }
     var hasMicPermission: Bool { get }
-    func requestPermissions() async -> Bool
     func requestMicPermission() async -> Bool
     func activateAudioSession(inAppPlaybackActive: Bool) throws
     func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws
@@ -34,22 +31,8 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
     ).options
     #endif
 
-    var hasPermissions: Bool {
-        let mic = AVAudioApplication.shared.recordPermission == .granted
-        let speech = SFSpeechRecognizer.authorizationStatus() == .authorized
-        return mic && speech
-    }
-
     var hasMicPermission: Bool {
         AVAudioApplication.shared.recordPermission == .granted
-    }
-
-    func requestPermissions() async -> Bool {
-        let mic = await Self.requestMicPermission()
-        guard mic else { return false }
-
-        let speech = await Self.requestSpeechPermission()
-        return speech
     }
 
     func requestMicPermission() async -> Bool {
@@ -241,14 +224,6 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         await withCheckedContinuation { continuation in
             AVAudioApplication.requestRecordPermission { granted in
                 continuation.resume(returning: granted)
-            }
-        }
-    }
-
-    nonisolated private static func requestSpeechPermission() async -> Bool {
-        await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
-                continuation.resume(returning: status == .authorized)
             }
         }
     }

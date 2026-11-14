@@ -131,23 +131,6 @@
           }
         }
       }
-    },
-    "NSSpeechRecognitionUsageDescription" : {
-      "comment" : "Privacy - Speech Recognition Usage Description",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oppi uses on-device speech recognition to convert your voice into text."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oppi 使用设备端语音识别将你的语音转换为文本。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

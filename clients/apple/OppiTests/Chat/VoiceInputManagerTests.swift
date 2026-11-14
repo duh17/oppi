@@ -2186,9 +2186,7 @@ struct VoiceInputManagerTests {
         defer { resetVoicePreferences() }
 
         let systemAccess = MockVoiceInputSystemAccess()
-        systemAccess.hasPermissions = false
         systemAccess.hasMicPermission = true
-        systemAccess.requestPermissionsResult = false
 
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         let manager = VoiceInputManager(
@@ -2200,7 +2198,6 @@ struct VoiceInputManagerTests {
         try await manager.startRecording(source: "test")
 
         #expect(systemAccess.requestMicPermissionCallCount == 0)
-        #expect(systemAccess.requestPermissionsCallCount == 0)
         #expect(classicProvider.prepareSessionCallCount == 1)
         #expect(manager.state == .recording)
     }
@@ -2210,7 +2207,6 @@ struct VoiceInputManagerTests {
         defer { resetVoicePreferences() }
 
         let systemAccess = MockVoiceInputSystemAccess()
-        systemAccess.hasPermissions = false
         systemAccess.hasMicPermission = false
         systemAccess.requestMicPermissionResult = false
 
@@ -2224,7 +2220,6 @@ struct VoiceInputManagerTests {
         try? await manager.startRecording(source: "test")
 
         #expect(systemAccess.requestMicPermissionCallCount == 1)
-        #expect(systemAccess.requestPermissionsCallCount == 0)
         #expect(manager.state == .error("Microphone permission denied"))
         #expect(classicProvider.prepareSessionCallCount == 0)
     }
@@ -2234,7 +2229,6 @@ struct VoiceInputManagerTests {
         defer { resetVoicePreferences() }
 
         let systemAccess = MockVoiceInputSystemAccess()
-        systemAccess.hasPermissions = true
         systemAccess.hasMicPermission = false
         systemAccess.requestMicPermissionResult = false
 
@@ -2251,7 +2245,6 @@ struct VoiceInputManagerTests {
         try? await manager.startRecording(source: "test")
 
         #expect(systemAccess.requestMicPermissionCallCount == 1)
-        #expect(systemAccess.requestPermissionsCallCount == 0)
         #expect(manager.state == .error("Microphone permission denied"))
         #expect(serverProvider.prepareSessionCallCount == 0)
     }

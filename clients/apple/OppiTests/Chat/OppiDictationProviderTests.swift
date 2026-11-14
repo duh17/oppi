@@ -529,7 +529,6 @@ struct DictationCrashRegressionTests {
 private struct MockSystemAccess: VoiceInputSystemAccessing {
     let hasPermissions: Bool
     var hasMicPermission: Bool { hasPermissions }
-    func requestPermissions() async -> Bool { hasPermissions }
     func requestMicPermission() async -> Bool { hasPermissions }
     func activateAudioSession(inAppPlaybackActive _: Bool) throws {}
     func activateBuiltInAudioSession(inAppPlaybackActive _: Bool) throws {}

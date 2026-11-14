@@ -362,9 +362,7 @@ private final class PreviewScriptedVoiceProvider: VoiceTranscriptionProvider {
 /// Permissions granted and no audio session: the script needs no microphone.
 @MainActor
 private struct PreviewVoiceSystemAccess: VoiceInputSystemAccessing {
-    var hasPermissions: Bool { true }
     var hasMicPermission: Bool { true }
-    func requestPermissions() async -> Bool { true }
     func requestMicPermission() async -> Bool { true }
     func activateAudioSession(inAppPlaybackActive: Bool) throws {}
     func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {}
