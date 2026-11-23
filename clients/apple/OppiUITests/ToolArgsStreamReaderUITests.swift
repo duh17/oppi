@@ -61,15 +61,22 @@ final class ToolArgsStreamReaderUITests: XCTestCase {
         // the screen as their first line leaving it.
         let running = reader.staticTexts["Running…"].firstMatch
         XCTAssertTrue(
-            wait(timeout: 20) { code.frame.minY <= reader.frame.minY + 1 },
-            "The arguments never outgrew the reader: code \(code.frame), reader \(reader.frame)"
+            waitWhileStreaming(code) { code.frame.minY <= reader.frame.minY + 1 },
+            "The arguments never outgrew the reader: code \(code.frame), reader \(reader.frame), \(text(of: code).count) characters"
         )
+        // The reader follows a chunk on the main queue's next turn, so a
+        // snapshot can land between the chunk's layout and the follow; under
+        // load most of them do. A reader that stopped following never brings
+        // the tail back while the arguments grow, so this still fails.
         for _ in 0 ..< 3 {
             let before = text(of: code).count
-            XCTAssertTrue(wait(timeout: 4) { self.text(of: code).count > before })
             XCTAssertTrue(
-                wait(timeout: 1) { self.isOnScreen(running, in: reader) },
-                "The reader left the streaming tail below the screen at \(text(of: code).count) characters"
+                waitWhileStreaming(code) { self.text(of: code).count > before },
+                "The arguments stopped growing at \(before) characters"
+            )
+            XCTAssertTrue(
+                waitWhileStreaming(code) { self.isOnScreen(running, in: reader) },
+                "The reader left the streaming tail below the screen at \(text(of: code).count) characters: running \(running.exists ? String(describing: running.frame) : "gone"), reader \(reader.frame)"
             )
         }
 
@@ -77,14 +84,20 @@ final class ToolArgsStreamReaderUITests: XCTestCase {
         reader.swipeDown(velocity: .slow)
         XCTAssertFalse(isOnScreen(running, in: reader), "A swipe down did not leave the tail")
         let heldCount = text(of: code).count
-        XCTAssertTrue(wait(timeout: 4) { self.text(of: code).count > heldCount + 100 })
+        XCTAssertTrue(
+            waitWhileStreaming(code) { self.text(of: code).count > heldCount + 100 },
+            "The arguments stopped growing at \(text(of: code).count) characters"
+        )
         XCTAssertFalse(isOnScreen(running, in: reader), "The reader pulled a scrolled-up reader back to the tail")
 
         // The finished call: the final arguments and the call's output.
         let output = reader.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Spawned thinking-menu-order", "Spawned thinking-menu-order"))
             .firstMatch
-        XCTAssertTrue(output.waitUntilExists(timeout: 45), "The reader did not show the finished call's output")
+        XCTAssertTrue(
+            waitWhileStreaming(code) { output.exists },
+            "The reader did not show the finished call's output; its arguments stopped at \(text(of: code).count) characters ending \(String(text(of: code).suffix(40)).debugDescription)"
+        )
         XCTAssertTrue(text(of: code).hasSuffix("End of brief."), "The reader does not end on the final arguments")
     }
 
@@ -130,6 +143,31 @@ final class ToolArgsStreamReaderUITests: XCTestCase {
 
     private func text(of element: XCUIElement) -> String {
         (element.value as? String) ?? ""
+    }
+
+    /// Waits for `condition` for as long as the arguments keep streaming. The
+    /// preview adds a chunk every 50 ms on the app's main thread, so on a
+    /// loaded machine the whole stream, and everything it drives, runs
+    /// slower: a fixed deadline would measure the load. This gives up once
+    /// the reader's text has not grown for `stall` seconds; the finished
+    /// call's output arrives with the last chunk, so that covers it too.
+    private func waitWhileStreaming(
+        _ code: XCUIElement,
+        stall: TimeInterval = 8,
+        until condition: @escaping () -> Bool
+    ) -> Bool {
+        var count = text(of: code).count
+        var lastGrowth = Date()
+        repeat {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let current = text(of: code).count
+            if current != count {
+                count = current
+                lastGrowth = Date()
+            }
+        } while Date().timeIntervalSince(lastGrowth) < stall
+        return condition()
     }
 
     private func wait(timeout: TimeInterval, until condition: @escaping () -> Bool) -> Bool {

@@ -3,32 +3,16 @@
     "id": "OppiTests/SSHTerminalTests/floatingControlsReplaceTheBarAndStepAsideForTheKeyboard()",
     "owner": "lead",
     "backlog": "terminal/floating-controls-keyboard-transition-geometry",
-    "reason": "Fails in full unit shards (the transition reported a grid size other than the keyboard-up or resting one) and passes on rerun in 10 land gates; 55 isolated and loaded runs and 6 whole-suite runs did not reproduce it. Suspected cause: a resize from before the bar settled, or another suite's keyboard notification (the observer takes any screen's), landing inside the transition window. Awaiting for the resting size before the keyboard goes up changes the hit-test state the test asserts, so the test needs a rework, not a one-line wait.",
+    "reason": "Flaked in 11 land gates up to 2026-11-08 (the transition reported a grid size other than the keyboard-up or resting one) and passed on rerun. Re-dated 2026-11-22, not fixed: no failure has been seen since, so there is no cause to fix. The stray-keyboard-notification log added 2026-11-09 has never fired, the non-blocking quarantine run passed in about 400 land gates, and two strict full unit-shard runs at host load 24-36 passed it. A first flake after un-quarantine fails the lane at once (the rerun ledger already counts 11 gates), so un-quarantine only once the gate can tolerate that, or delete the entry if the watch run stays green to the expiry.",
     "addedAt": "2026-11-08",
-    "expires": "2026-12-07"
+    "expires": "2026-12-21"
   },
   {
     "id": "OppiTests/FullScreenMarkdownStressCorpusTests/reservedHeightsMatchFittingAndVisibleAnchorStaysPut()",
     "owner": "lead",
     "backlog": "reader/stress-corpus-anchor-flake",
-    "reason": "Flaked in 3 land gates in the full unit shards (visible anchor item and screen Y moved after a deferred pass; one run also timed out waiting for the reader's deferred work to settle) and passed on rerun. 15 isolated repetitions pass in 8 s, so it needs the shard's load; the gate log keeps only the assertion line, not the stage. Rework: make the stage name the failing assertion's stage and the reader's pending-work state, then reproduce under the shard.",
+    "reason": "Flaked in 3 land gates in the full unit shards up to 2026-11-08 (visible anchor item and screen Y moved after a deferred pass; once the reader's deferred work did not settle in 5 s) and passed on rerun. Re-dated 2026-11-22, not fixed: no failure has been seen since. Its failures have named the stage and the reader's pending-work state since 2026-11-09, but that message has never been produced: the non-blocking quarantine run passed in about 400 land gates, and two strict full unit-shard runs at host load 24-36 passed it. Same un-quarantine caveat as the terminal entry: the rerun ledger already counts its earlier gates.",
     "addedAt": "2026-11-08",
-    "expires": "2026-12-07"
-  },
-  {
-    "id": "OppiUITests/ToolArgsStreamReaderUITests/testDoubleTapOpensStreamingArgumentsAndFollowsThem",
-    "owner": "lead",
-    "backlog": "reader/tool-args-stream-double-tap-flake",
-    "reason": "Failed and passed on rerun at two nightly heads (iPhone 2026-11-15, iPad 2026-11-16) and failed its rerun on iPhone 2026-11-16, always at \"The reader did not show the finished call's output\". Never in a land gate. Rework: wait for the reader to receive the finished call before asserting its output, and record what the reader showed when it times out.",
-    "addedAt": "2026-11-17",
-    "expires": "2026-12-16"
-  },
-  {
-    "id": "OppiUITests/UIHangHarnessUITests/testVisualToolsetTapThroughRendersWithoutStalls",
-    "owner": "lead",
-    "backlog": "perf/visual-toolset-stall-guardrail-under-load",
-    "reason": "Red on iPhone in the nightly run on 2026-11-11 and 2026-11-16, failing its rerun too (guardrail breaches=3, applyMax 569 ms), while both UI profiles share the machine; it passes on the other nights. The stall budget is wall-clock, so it measures load as much as the app. Rework: measure on an idle simulator (a perf lane) or count the work per tap instead of its wall time.",
-    "addedAt": "2026-11-17",
-    "expires": "2026-12-16"
+    "expires": "2026-12-21"
   }
 ]

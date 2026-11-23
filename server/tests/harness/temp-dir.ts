@@ -6,17 +6,23 @@
  * test removes it. `makeTempDir` removes every directory it made in an `afterAll`. That hook
  * registers at import, before the importing file's own hooks, so it runs after them: servers
  * and children the file stops in its own `afterEach`/`afterAll` are gone before removal.
+ * Removal is asynchronous and concurrent: a synchronous `rmSync` with retries blocked the
+ * event loop and ran past vitest's 10 s hook limit under commit-hook load.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vitest";
 
 const created: string[] = [];
 
-afterAll(() => {
-  for (const dir of created.splice(0))
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+afterAll(async () => {
+  await Promise.all(
+    created
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })),
+  );
 });
 
 /** `mkdtempSync(join(tmpdir(), prefix))`, removed when the test file finishes. */
