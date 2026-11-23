@@ -2,11 +2,12 @@ import UIKit
 
 @MainActor
 enum TimelineCellFactory {
-    /// Which row the items of a snapshot ID draw as. The kind only selects the
-    /// content configuration (`ChatTimelineController.configureCell`): every
-    /// kind shares one cell registration, so a row that changes kind under its
-    /// ID redraws without UIKit dequeuing it through another registration.
-    enum Kind: Equatable {
+    /// Which row the items of a snapshot ID draw as. The kind selects the
+    /// content configuration (`ChatTimelineController.configureCell`) and, at a
+    /// row's first dequeue, the cell registration it keeps while in the
+    /// snapshot, so a row that changes kind under its ID redraws without UIKit
+    /// dequeuing it through another registration.
+    enum Kind: Int, CaseIterable {
         case assistant, user, thinking, tool, audio, system, compaction, error
         case missingItem, loadMore, working, quietWork, childTail
     }

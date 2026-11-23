@@ -578,6 +578,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     var currentItemByID: [String: ChatItem] = [:]
     /// The kind each row's cell was last configured as (`cellKindChanged`).
     var dequeuedCellKindByID: [String: TimelineCellFactory.Kind] = [:]
+    /// The registration each row in the snapshot dequeues from (`registrationKind(for:)`).
+    var registrationKindByID: [String: TimelineCellFactory.Kind] = [:]
     var currentWorkLineByID: [String: QuietTimelineWorkLine] = [:]
     /// The live work line drawn as the working row (`ChatTimelineApplyPlan.workingRowLine`).
     var currentWorkingRowLineID: String?
@@ -1580,6 +1582,10 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         for id in kindChangedIDs where cellKindChanged(id) {
             dequeuedCellKindByID[id] = nil
         }
+        // UIKit drops a removed row's cells only inside the apply; until it
+        // returns it can still reconfigure a kept cell, which must dequeue
+        // through the registration that made it.
+        for id in applyPlan.removedIDs { registrationKindByID[id] = nil }
 
         previousItemByID = applyPlan.nextItemByID
         previousWorkLineByID = applyPlan.nextWorkLineByID

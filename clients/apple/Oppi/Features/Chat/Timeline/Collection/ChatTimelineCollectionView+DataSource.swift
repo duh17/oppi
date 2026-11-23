@@ -369,25 +369,47 @@ extension ChatTimelineController {
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
 
         // Every row is a SafeSizingCell keyed by its string ID; the row's kind
-        // only picks the content configuration `configureCell` applies. One
-        // registration serves them all: UIKit reconfigures an item's existing
-        // cell — a prefetched one at a later idle turn too — only through the
-        // registration that made it, and a row's kind can change under its ID
-        // (a note becomes a compaction marker, a card gains terminal output).
-        // A registration per kind made that dequeue throw and crashed the app.
-        let cellRegistration = UICollectionView.CellRegistration<SafeSizingCell, String> { [weak self] cell, _, itemID in
-            self?.configureCell(cell, itemID: itemID)
+        // when configured picks the content configuration `configureCell`
+        // applies. UIKit reconfigures an item's existing cell — a prefetched
+        // one at a later idle turn too — only through the registration that
+        // made it, and a row's kind can change under its ID (a note becomes a
+        // compaction marker, a card gains terminal output); dequeuing it from
+        // its new kind's registration threw and crashed the app. So a row keeps
+        // the registration of the kind it had at its first dequeue until it
+        // leaves the snapshot. A registration per kind keeps reused cells with
+        // their kind's content view: one shared registration rebuilt a content
+        // view on most reuses and made configure about 3x slower in a long,
+        // tool-heavy chat.
+        // Indexed by `Kind.rawValue`.
+        let registrations = TimelineCellFactory.Kind.allCases.map { [weak self] _ in
+            UICollectionView.CellRegistration<SafeSizingCell, String> { cell, _, itemID in
+                self?.configureCell(cell, itemID: itemID)
+            }
         }
 
         dataSource = UICollectionViewDiffableDataSource<Int, String>(
             collectionView: collectionView
-        ) { collectionView, indexPath, itemID in
-            collectionView.dequeueConfiguredReusableCell(
-                using: cellRegistration,
+        ) { [weak self] collectionView, indexPath, itemID in
+            let kind = self?.registrationKind(for: itemID) ?? .missingItem
+            return collectionView.dequeueConfiguredReusableCell(
+                using: registrations[kind.rawValue],
                 for: indexPath,
                 item: itemID
             )
         }
+    }
+
+    /// The kind whose registration dequeues `itemID`'s cells: its kind at the
+    /// first dequeue, kept until the row leaves the snapshot.
+    private func registrationKind(for itemID: String) -> TimelineCellFactory.Kind {
+        if let kind = registrationKindByID[itemID] { return kind }
+        let kind = TimelineCellFactory.kind(
+            itemID: itemID,
+            itemByID: currentItemByID,
+            isCompactionMessage: Self.isCompactionMessage
+        )
+        registrationKindByID[itemID] = kind
+        return kind
     }
 
     /// The row as its kind has it now, read at configure time: a reconfigured

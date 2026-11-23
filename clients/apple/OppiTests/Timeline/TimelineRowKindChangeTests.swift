@@ -4,9 +4,10 @@ import UIKit
 @testable import Oppi
 
 /// A row can change kind under its ID: a system note that becomes a
-/// compaction marker, a custom card that gains terminal output. Every timeline
-/// row shares one `SafeSizingCell` registration so UIKit can reconfigure an
-/// existing or kept cell in place as its new kind without throwing
+/// compaction marker, a custom card that gains terminal output. A row keeps the
+/// registration of its kind at first dequeue while it stays in the snapshot, so
+/// UIKit can reconfigure an existing or kept cell in place as its new kind
+/// without throwing
 /// "Attempted to dequeue a cell for a different registration ... when
 /// reconfiguring an item".
 @Suite("TimelineRowKindChange")
@@ -95,6 +96,59 @@ struct TimelineRowKindChangeTests {
         #expect(contentConfiguration(of: "card", in: harness) is CollapsedToolTimelineRowConfiguration)
     }
 
+    /// A row whose kept cell owes a redraw leaves the snapshot and comes back
+    /// as another kind. UIKit can still reconfigure the kept cell while it
+    /// applies the removal, through the registration that made it, so the row
+    /// must keep that registration until the apply that removes it returns.
+    @Test
+    func aRowThatLeavesWithAKeptCellComesBackAsItsNewKind() {
+        let window = makeSceneWindow()
+        defer { hideTestWindow(window) }
+        let harness = makeWindowedTimelineHarness(
+            sessionId: "row-kind-change-leaves",
+            useAnchoredCollectionView: false,
+            window: window
+        )
+        let collectionView = harness.collectionView
+        func items(card cardTitle: String?, terminal: Bool = false) -> [ChatItem] {
+            var rows: [ChatItem] = []
+            if let cardTitle {
+                var card = TraceEventPresentation(kind: "custom", title: cardTitle, subtitle: nil,
+                    status: "completed", body: "producer command", fields: nil, accent: "success")
+                if terminal {
+                    card.output = .init(kind: "terminal", entryId: "1", command: "producer command", truncated: nil)
+                }
+                rows.append(.customEvent(id: "card", message: "Card", presentation: card))
+            }
+            return rows
+                + (1..<40).map { .userMessage(id: "user-\($0)", text: "Message \($0)", timestamp: timestamp) }
+                + [.assistantMessage(id: "reply", text: "Working", timestamp: timestamp)]
+        }
+
+        harness.applyItems(items(card: "Card"), isBusy: false)
+        collectionView.setContentOffset(.zero, animated: false)
+        collectionView.layoutIfNeeded()
+        #expect(contentConfiguration(of: "card", in: harness) is CustomTimelineRowConfiguration)
+        // Scroll the card off screen; UIKit keeps its cell.
+        for _ in 0..<14 {
+            collectionView.setContentOffset(CGPoint(x: 0, y: collectionView.contentOffset.y + 14), animated: false)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        #expect(!collectionView.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0)))
+
+        // The card owes a redraw, comes back into view without a run-loop turn,
+        // leaves the snapshot, and returns as the terminal kind.
+        harness.applyItems(items(card: "Card, renamed"), isBusy: false)
+        collectionView.setContentOffset(.zero, animated: false)
+        harness.applyItems(items(card: nil), isBusy: false)
+        harness.applyItems(items(card: "Card, renamed", terminal: true), isBusy: false)
+        collectionView.setContentOffset(.zero, animated: false)
+        collectionView.layoutIfNeeded()
+
+        #expect(contentConfiguration(of: "card", in: harness) is CollapsedToolTimelineRowConfiguration)
+    }
+
     /// Proves the reconfiguration invariant directly: reconfiguring an existing
     /// cell whose row changed kind in `currentItemByID` (without a snapshot
     /// reload) must redraw it as the new kind instead of throwing "Attempted
@@ -115,10 +169,10 @@ struct TimelineRowKindChangeTests {
         #expect(contentConfiguration(of: "event-1", in: harness) is SystemTimelineRowConfiguration)
 
         // The card gains terminal output, which moves the row to the tool kind
-        // under the same ID while the existing cell is still held. Under
-        // per-kind registrations, the reconfigure below dequeued through the
-        // tool registration for a cell created by the system registration and
-        // threw.
+        // under the same ID while the existing cell is still held. Choosing the
+        // registration from the row's current kind made the reconfigure below
+        // dequeue through the tool registration for a cell created by the
+        // system registration, which threw.
         var card = TraceEventPresentation(
             kind: "custom",
             title: "Card",
@@ -147,8 +201,7 @@ struct TimelineRowKindChangeTests {
         #expect(contentConfiguration(of: "event-1", in: harness) is CollapsedToolTimelineRowConfiguration)
     }
 
-    /// Under a shared cell registration, an assistant row reused from another
-    /// kind (or freshly allocated) creates a new `AssistantTimelineRowContentView`
+    /// An assistant row reused from another kind (or freshly allocated) creates a new `AssistantTimelineRowContentView`
     /// with zero bounds. Its first `preferredLayoutAttributesFitting` must
     /// measure at the target column width rather than falling back to 320 pt,
     /// otherwise the layout caches the wider-wrapped height and shifts the
