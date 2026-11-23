@@ -660,6 +660,156 @@ describe("StreamingSttProvider", () => {
     });
   });
 
+  describe("stop on a stalled engine", () => {
+    /** Engine that accepts the create and then answers the requests `stalls` picks only by aborting. */
+    function stallingEngine(stalls: (url: string, method: string, feedIndex: number) => boolean) {
+      const open = new Set<string>();
+      const seen: string[] = [];
+      let feeds = 0;
+      const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (isFeed(url, method)) feeds += 1;
+        const label = `${method} ${url.slice(STREAM_URL.length) || "/"}`;
+        seen.push(label);
+        if (isCreate(url, method)) return jsonResponse({ session_id: "s1" })();
+        if (!stalls(url, method, feeds)) {
+          if (isFeed(url, method)) return jsonResponse({ text: "hello wor" })();
+          if (isDelete(url, method)) return jsonResponse({ text: "hello world" })();
+          return errorResponse(404)();
+        }
+        const id = `${label}#${seen.length}`;
+        open.add(id);
+        return new Promise<Response>((_, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener("abort", () => {
+            open.delete(id);
+            reject(signal.reason);
+          });
+        });
+      }) as typeof globalThis.fetch;
+      return { fetchFn, open, seen };
+    }
+
+    async function startWithPartial(
+      fetchFn: typeof globalThis.fetch,
+    ): Promise<StreamingSttProvider> {
+      const provider = makeProvider(fetchFn);
+      await provider.start();
+      provider.feedAudio(Buffer.from([1, 2]));
+      await vi.advanceTimersByTimeAsync(100);
+      return provider;
+    }
+
+    /** Advance the clock until `stop` settles; returns the fake milliseconds it took, or null. */
+    async function settleWithin(stop: Promise<unknown>, capMs: number): Promise<number | null> {
+      let settled = false;
+      void stop.finally(() => (settled = true));
+      for (let elapsed = 0; elapsed <= capMs; elapsed += 50) {
+        await vi.advanceTimersByTimeAsync(elapsed === 0 ? 0 : 50);
+        if (settled) return elapsed;
+      }
+      return null;
+    }
+
+    it("ends within 3 s with the text so far, marked incomplete, when audio uploads hang", async () => {
+      const engine = stallingEngine(
+        (url, method, feedIndex) => isFeed(url, method) && feedIndex > 1,
+      );
+      const provider = await startWithPartial(engine.fetchFn);
+
+      provider.feedAudio(Buffer.from([3, 4]));
+      const stopped = provider.stop();
+      const elapsed = await settleWithin(stopped, 3_100);
+
+      expect(elapsed).not.toBeNull();
+      await expect(stopped).resolves.toEqual({
+        text: "hello wor",
+        incomplete: "stt_final_incomplete",
+      });
+      // The hung upload was released and the upstream session is still asked to close.
+      expect(engine.open.size).toBe(0);
+      expect(engine.seen.filter((s) => s.startsWith("DELETE"))).toEqual(["DELETE /s1"]);
+    });
+
+    it("ends within 3 s with the text so far, marked incomplete, when the final hangs", async () => {
+      const engine = stallingEngine((url, method) => isDelete(url, method));
+      const provider = await startWithPartial(engine.fetchFn);
+
+      const stopped = provider.stop();
+      const elapsed = await settleWithin(stopped, 3_100);
+
+      expect(elapsed).not.toBeNull();
+      await expect(stopped).resolves.toEqual({
+        text: "hello wor",
+        incomplete: "stt_final_incomplete",
+      });
+      expect(engine.open.size).toBe(0);
+    });
+
+    it("lets a slow but answering engine finish its full final inside the cap", async () => {
+      const { fetchFn } = createMockFetch([
+        { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
+        { match: isFeed, response: jsonResponse({ text: "hello wor" }) },
+        {
+          match: isDelete,
+          response: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2_500));
+            return jsonResponse({ text: "hello world" })();
+          },
+        },
+      ]);
+      const provider = await startWithPartial(fetchFn);
+
+      const stopped = provider.stop();
+      expect(await settleWithin(stopped, 3_100)).not.toBeNull();
+      await expect(stopped).resolves.toEqual({ text: "hello world" });
+    });
+
+    it("ignores an upload that answers after its take was cut off", async () => {
+      // Some transports answer despite the abort; that late answer must not reach the next take.
+      let lateFeed: (() => void) | null = null;
+      let takeTwo = false;
+      const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (isCreate(url, method)) return jsonResponse({ session_id: takeTwo ? "s2" : "s1" })();
+        if (isDelete(url, method)) {
+          return takeTwo
+            ? jsonResponse({ text: "second take" })()
+            : new Promise<Response>(() => {});
+        }
+        if (isFeed(url, method) && !takeTwo && lateFeed === null) {
+          return new Promise<Response>((resolve) => {
+            lateFeed = () => resolve(jsonResponse({ text: "ghost" })());
+          });
+        }
+        return jsonResponse({ text: takeTwo ? "second" : "first" })();
+      }) as typeof globalThis.fetch;
+
+      const provider = makeProvider(fetchFn);
+      const tokens: string[] = [];
+      provider.onToken((update) => tokens.push(update.text));
+      await provider.start();
+      provider.feedAudio(Buffer.from([1, 2]));
+      await vi.advanceTimersByTimeAsync(0);
+      const first = provider.stop();
+      expect(await settleWithin(first, 3_100)).not.toBeNull();
+      await expect(first).resolves.toEqual({ text: "", incomplete: "stt_final_incomplete" });
+
+      takeTwo = true;
+      await provider.start();
+      const release = lateFeed as (() => void) | null;
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
+      provider.feedAudio(Buffer.from([3, 4]));
+      await vi.advanceTimersByTimeAsync(100);
+
+      await expect(provider.stop()).resolves.toEqual({ text: "second take" });
+      expect(tokens).toEqual(["second"]);
+    });
+  });
+
   describe("model label", () => {
     const INFO_URL = `${BASE}/v1/info`;
 

@@ -169,9 +169,29 @@ const STARTUP_FEED_MAX_BYTES = 6400;
 const STARTUP_EXIT_FORWARDED_BYTES = 48_000;
 /** Retries for one unsent chunk before the take stops uploading and is marked incomplete. */
 const MAX_FEED_RETRIES = 3;
+/**
+ * Longest a stop may take. A stalled engine otherwise holds the user's take for up to four
+ * 10 s feed attempts plus a 10 s final; past this the take ends with the text so far,
+ * marked incomplete.
+ */
+const STOP_DEADLINE_MS = 3_000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Settle with `work`, or reject with the abort reason once `signal` aborts, whichever is first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    // Still observe `work` so a later rejection is not reported as unhandled.
+    work.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 /** Take up to `maxBytes` from the front of `queue`, leaving any remainder in place and in order. */
@@ -235,6 +255,11 @@ export class StreamingSttProvider implements SttProvider {
   /** Frozen vocabulary for the current take. Never reused across different hints. */
   private takeContextualStrings: readonly string[] | undefined;
   private contextApplied = false;
+  /**
+   * Aborts every request of the current take: at the stop deadline, when the stop settles,
+   * or on dispose. A request that comes back after its take was aborted changes nothing.
+   */
+  private takeAbort = new AbortController();
 
   constructor(
     opts: StreamingSttOptions,
@@ -266,6 +291,8 @@ export class StreamingSttProvider implements SttProvider {
       this.feedTimer = null;
     }
 
+    this.takeAbort.abort();
+    this.takeAbort = new AbortController();
     this.lastText = "";
     this.lastPreviewSignature = null;
     this.audioQueue = [];
@@ -325,11 +352,26 @@ export class StreamingSttProvider implements SttProvider {
       this.feedTimer = null;
     }
 
+    const take = this.takeAbort;
+    const deadline = setTimeout(
+      () => take.abort(new Error(`stop exceeded ${STOP_DEADLINE_MS} ms`)),
+      STOP_DEADLINE_MS,
+    );
+    try {
+      return await this.finishTake(take.signal);
+    } finally {
+      clearTimeout(deadline);
+      // Release anything of this take still in flight; its results are ignored from here on.
+      take.abort();
+    }
+  }
+
+  private async finishTake(takeSignal: AbortSignal): Promise<SttFinalTranscript> {
     // Flush remaining audio and wait for any in-flight feed request before
     // closing the upstream session. Without this, dictation_stop can race a
     // POST already carrying microphone audio and DELETE the session first.
     if (this.sessionId) {
-      await this.drainAudioQueue();
+      await this.drainAudioQueue(takeSignal);
     }
 
     const sessionId = this.sessionId;
@@ -346,20 +388,31 @@ export class StreamingSttProvider implements SttProvider {
     if (!sessionId) {
       return audioLost ? { text: this.lastText, incomplete: audioLost } : { text: this.lastText };
     }
+    if (takeSignal.aborted) {
+      // The deadline passed while audio was still uploading: no final is coming in time.
+      log.warn("stt.final.deadline", { sessionId, phase: "drain" });
+      void this.deleteSession(sessionId);
+      return { text: this.lastText, incomplete: audioLost ?? "stt_final_incomplete" };
+    }
 
     // Stop session and get final text. Anything short of the backend's own final
     // leaves only the last partial, which may miss the tail of the take.
     let data: { text?: string; committed_text?: string; active_text?: string };
     try {
-      const res = await this.fetchFn(`${this.basePath}/${sessionId}`, {
-        method: "DELETE",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) {
-        await res.arrayBuffer().catch(() => undefined);
-        throw new Error(`HTTP ${res.status}`);
-      }
-      data = (await res.json()) as typeof data;
+      data = await untilAborted(
+        (async () => {
+          const res = await this.fetchFn(`${this.basePath}/${sessionId}`, {
+            method: "DELETE",
+            signal: AbortSignal.any([AbortSignal.timeout(10_000), takeSignal]),
+          });
+          if (!res.ok) {
+            await res.arrayBuffer().catch(() => undefined);
+            throw new Error(`HTTP ${res.status}`);
+          }
+          return (await res.json()) as typeof data;
+        })(),
+        takeSignal,
+      );
     } catch (err) {
       log.warn("stt.final.failed", {
         sessionId,
@@ -382,6 +435,7 @@ export class StreamingSttProvider implements SttProvider {
       clearInterval(this.feedTimer);
       this.feedTimer = null;
     }
+    this.takeAbort.abort();
 
     if (this.sessionId) {
       await this.deleteSession(this.sessionId);
@@ -447,7 +501,8 @@ export class StreamingSttProvider implements SttProvider {
     }
   }
 
-  private async createSession(): Promise<void> {
+  /** `takeSignal` bounds a mid-take recreate by the take's stop deadline. */
+  private async createSession(takeSignal?: AbortSignal): Promise<void> {
     if (this.stopped) return;
     const sentHints =
       this.takeContextualStrings !== undefined && this.takeContextualStrings.length > 0;
@@ -457,7 +512,9 @@ export class StreamingSttProvider implements SttProvider {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: this.sessionCreateBody(),
-        signal: AbortSignal.timeout(10_000),
+        signal: takeSignal
+          ? AbortSignal.any([AbortSignal.timeout(10_000), takeSignal])
+          : AbortSignal.timeout(10_000),
       });
     } catch {
       throw new SttSessionCreateError({ category: "network" });
@@ -473,20 +530,32 @@ export class StreamingSttProvider implements SttProvider {
       throw new SttSessionCreateError({ category: "invalid_response", status: res.status });
     }
     const parsed = parseSttCreateEnvelope(data, sentHints);
+    if (takeSignal?.aborted) {
+      // The take ended while this recreate was in flight; release it instead of adopting it.
+      void this.deleteSession(parsed.sessionId);
+      return;
+    }
     this.sessionId = parsed.sessionId;
     this.contextApplied = parsed.contextApplied;
   }
 
-  private async drainAudioQueue(): Promise<void> {
-    while (this.sessionId && !this.audioLost) {
-      if (this.inFlightFlush) {
-        await this.inFlightFlush;
-        continue;
+  /** Returns early once `takeSignal` aborts, even if an upload ignores its abort. */
+  private async drainAudioQueue(takeSignal: AbortSignal): Promise<void> {
+    try {
+      while (this.sessionId && !this.audioLost && !takeSignal.aborted) {
+        if (this.inFlightFlush) {
+          await untilAborted(this.inFlightFlush, takeSignal);
+          continue;
+        }
+        if (this.audioQueue.length === 0) return;
+        // Space retries like the live feed timer would, so a brief blip can recover.
+        if (this.consecutiveFeedFailures > 0) await delay(this.feedIntervalMs);
+        if (takeSignal.aborted) break;
+        await untilAborted(this.flushAudio(), takeSignal);
       }
-      if (this.audioQueue.length === 0) return;
-      // Space retries like the live feed timer would, so a brief blip can recover.
-      if (this.consecutiveFeedFailures > 0) await delay(this.feedIntervalMs);
-      await this.flushAudio();
+    } catch (err) {
+      // Aborted at the stop deadline; the caller settles the take with what it has.
+      if (!takeSignal.aborted) throw err;
     }
   }
 
@@ -560,6 +629,7 @@ export class StreamingSttProvider implements SttProvider {
   /** One upload. Resolves true when the backend accepted the chunk (or there was none). */
   private async flushAudioOnce(): Promise<boolean> {
     this.feeding = true;
+    const take = this.takeAbort.signal;
 
     try {
       const pcm = this.dequeueFlushPcm();
@@ -571,12 +641,18 @@ export class StreamingSttProvider implements SttProvider {
           method: "POST",
           headers: { "Content-Type": "application/octet-stream" },
           body: new Uint8Array(pcm),
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.any([AbortSignal.timeout(10_000), take]),
         });
       } catch (err) {
+        // An aborted take has settled (or is settling) without this chunk; leave its state alone.
+        if (take.aborted) return false;
         const error = err instanceof Error ? err.message : String(err);
         log.warn("stt.feed.failed", { error });
         this.requeueFailedChunk(pcm, error);
+        return false;
+      }
+      if (take.aborted) {
+        await res.body?.cancel().catch(() => undefined);
         return false;
       }
 
@@ -591,6 +667,7 @@ export class StreamingSttProvider implements SttProvider {
           committed_text?: string;
           active_text?: string;
         } & Record<string, unknown>;
+        if (take.aborted) return false;
         const text = (data.text ?? "").trim();
         if (
           this.startupFeed &&
@@ -620,6 +697,7 @@ export class StreamingSttProvider implements SttProvider {
       }
 
       await res.arrayBuffer().catch(() => undefined);
+      if (take.aborted) return false;
       this.requeueFailedChunk(pcm, `HTTP ${res.status}`);
       if (res.status === 404 && !this.audioLost) {
         // Stale session — server likely restarted. The chunk goes to the new
@@ -630,12 +708,13 @@ export class StreamingSttProvider implements SttProvider {
         });
         this.sessionId = null;
         try {
-          await this.createSession();
+          await this.createSession(take);
         } catch (err) {
           log.warn("stt.session_recreate.failed", {
             error: err instanceof Error ? err.message : String(err),
           });
         }
+        if (take.aborted) return false;
         // No session (failed, or stop already began) leaves the requeued chunk nowhere to go.
         if (this.sessionId) {
           this.startupFeed = true;
@@ -648,13 +727,15 @@ export class StreamingSttProvider implements SttProvider {
       }
       return false;
     } catch (err) {
+      if (take.aborted) return false;
       // The backend accepted the chunk but its reply was unreadable; the audio is not replayed.
       log.warn("stt.feed.response_invalid", {
         error: err instanceof Error ? err.message : String(err),
       });
       return true;
     } finally {
-      this.feeding = false;
+      // A late upload of an ended take must not clear a newer take's in-flight flag.
+      if (this.takeAbort.signal === take) this.feeding = false;
     }
   }
 }
