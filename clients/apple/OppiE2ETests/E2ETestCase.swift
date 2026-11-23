@@ -1169,9 +1169,14 @@ class E2ETestCase: XCTestCase {
     /// not through the screen middle: a content control under the finger there
     /// (a stopped-sessions header, a Settings summary row) can win the touch
     /// over the edge pop.
+    ///
+    /// The drag ends well past half the width. The synthesized drag slows
+    /// before it lets go, and a release near halfway leaves UIKit to decide from
+    /// that slowing velocity: with animations on, the same swipe ending at 47%
+    /// popped some runs and cancelled others.
     func swipeBackFromLeadingEdge() {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.15))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.15))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.15))
         start.press(forDuration: 0.05, thenDragTo: end)
     }
 
