@@ -10,6 +10,7 @@ const [piTools, piSettings, piSystemPrompt] = await Promise.all([
   importPiDist("core/settings-manager.js", [
     "DEFAULT_TOOL_NAMES",
     "applyToolModifiers",
+    "getToolListError",
     "isToolModifier",
   ]),
   importPiDist("core/system-prompt.js", ["buildSystemPromptSections"]),
@@ -25,6 +26,24 @@ export const PI_DEFAULT_TOOL_NAMES = piSettings.DEFAULT_TOOL_NAMES as readonly s
 
 /** The tools Pi's own extensions register off, which `defaultTools` turns on. */
 export const PI_OPTIONAL_TOOL_NAMES = PI_DISCOVERY_TOOL_NAMES;
+
+/** Pi's `isToolModifier`: whether a selection entry is `+name` or `-name` rather than a name. */
+export const isPiToolModifier = piSettings.isToolModifier as (entry: string) => boolean;
+
+/** Pi's `applyToolModifiers`: `+name` adds a tool and `-name` removes one, in list order. */
+export const applyPiToolModifiers = piSettings.applyToolModifiers as (
+  base: readonly string[],
+  entries: readonly string[],
+) => string[];
+
+/**
+ * Pi's `getToolListError`: what is wrong with a tool list Pi is handed as the session's `tools`,
+ * or undefined when it is a valid one. A mixed list, and a `+name` / `-name` entry carrying a `*`
+ * pattern, are refused (`createAgentSession` throws on them).
+ */
+export const piToolListError = piSettings.getToolListError as (
+  entries: readonly string[],
+) => string | undefined;
 
 /** Pi's built-in tools an Oppi host can run: every one but PowerShell, as no host is Windows. */
 const SETTING_TOOL_NAMES = new Set(
@@ -96,17 +115,12 @@ export function piToolNames(setting: readonly string[] | null): string[] {
 export function resolvedPiDefaultTools(agentDir: string): string[] {
   const { defaultTools } = readPiDefaultTools(agentDir);
   const entries = defaultTools ?? [];
-  const isModifier = piSettings.isToolModifier as (entry: string) => boolean;
-  const applyModifiers = piSettings.applyToolModifiers as (
-    base: readonly string[],
-    entries: readonly string[],
-  ) => string[];
-  const plain = entries.filter((entry) => !isModifier(entry));
+  const plain = entries.filter((entry) => !isPiToolModifier(entry));
   const base =
     defaultTools === null || (plain.length === 0 && entries.length > 0)
       ? [...PI_DEFAULT_TOOL_NAMES]
       : plain;
-  return applyModifiers(base, entries);
+  return applyPiToolModifiers(base, entries);
 }
 
 /**

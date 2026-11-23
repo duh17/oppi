@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineExtension, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import {
+  effectiveAllowedTools,
   resolveDurableAgent,
+  selectedPiTools,
   sessionPiTools,
   toolAllowed,
   type DurableToolNarrowing,
@@ -54,6 +57,36 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+/** A real stdio MCP server: one `echo` tool, so a direct server offers exactly one name. */
+const ECHO_SERVER = fileURLToPath(new URL("./fixtures/mcp-echo-server.mjs", import.meta.url));
+
+/**
+ * An MCP root holding `servers`, opened for `policy` as a durable session opens it: Pi's own
+ * reading of the launch policy (`effectiveAllowedTools`), never the raw `allowed` list.
+ */
+async function openMcp(
+  policy: Policy,
+  piTools: ReadonlySet<string> = EVERY_PI_TOOL,
+  servers: Record<string, unknown> = { echo: { command: "/nonexistent/mcp-server" } },
+): Promise<DurableMcp | undefined> {
+  const agentDir = mkdtempSync(join(tmpdir(), "oppi-durable-tool-policy-"));
+  dirs.push(agentDir);
+  writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: servers }));
+  return DurableMcp.open({
+    sessionId: "s1",
+    cwd: agentDir,
+    agentDir,
+    projectTrusted: false,
+    allowed: effectiveAllowedTools(policy),
+    ...(policy.excluded ? { excluded: policy.excluded } : {}),
+    piTools: selectedPiTools(policy, piTools),
+    providerToken: async () => undefined,
+    toolCache: new McpToolCache(mcpToolCachePath(agentDir), "host"),
+    install: () => {},
+    uninstall: () => {},
+  });
+}
 
 /** The tools a sandbox session launched with `policy` starts with, narrowed as a spawn asks. */
 function toolsFor(policy: Policy, narrow?: DurableToolNarrowing): string[] {
@@ -265,6 +298,92 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
     ).toEqual(["read"]);
   });
 
+  it("hides and keeps tools by pattern, as a classic session does", () => {
+    // `mcp__*` is what an Agent that admits no server compiles to; it hides every MCP tool and
+    // keeps the session's own.
+    expect(toolAllowed({ excluded: ["mcp__*"] }, "mcp__gmail__search", EVERY_PI_TOOL)).toBe(false);
+    expect(toolAllowed({ excluded: ["mcp__*"] }, "read", EVERY_PI_TOOL)).toBe(true);
+    // A server's own pattern hides that server, and only it.
+    expect(toolAllowed({ excluded: ["mcp__gmail__*"] }, "mcp__gmail__search", EVERY_PI_TOOL)).toBe(
+      false,
+    );
+    expect(toolAllowed({ excluded: ["mcp__gmail__*"] }, "mcp__notion__ping", EVERY_PI_TOOL)).toBe(
+      true,
+    );
+    // `*` matches every name, in an allow list and in an exclusion list alike.
+    expect(toolAllowed({ allowed: ["*"] }, "read", EVERY_PI_TOOL)).toBe(true);
+    expect(toolAllowed({ allowed: ["*"] }, "mcp__gmail__search", EVERY_PI_TOOL)).toBe(true);
+    expect(toolAllowed({ excluded: ["*"] }, "read", EVERY_PI_TOOL)).toBe(false);
+  });
+
+  it("reads a list of only +name / -name entries as an edit to the session's Pi tools", () => {
+    // The selection this session starts from: Pi's defaultTools for the Pi Tools setting, or the
+    // Agent's own set, whatever `piTools` holds.
+    const starting: ReadonlySet<string> = new Set(["read", "edit"]);
+    // `+name` adds to it; `-name` removes one and keeps the rest.
+    expect(toolAllowed({ allowed: ["+bash"] }, "bash", starting)).toBe(true);
+    expect(toolAllowed({ allowed: ["+bash"] }, "codemode", starting)).toBe(false);
+    expect(toolAllowed({ allowed: ["-read"] }, "read", starting)).toBe(false);
+    expect(toolAllowed({ allowed: ["-read"] }, "edit", starting)).toBe(true);
+    // Such a list is not an allow list, so an extension's tool is untouched.
+    expect(toolAllowed({ allowed: ["-read"] }, "ask", starting)).toBe(true);
+    // Under `noTools: all` there is no selection to edit, so the result is the whole allow list.
+    expect(toolAllowed({ noTools: "all", allowed: ["+bash"] }, "bash", starting)).toBe(true);
+    expect(toolAllowed({ noTools: "all", allowed: ["+bash"] }, "read", starting)).toBe(false);
+    // `--no-builtin-tools --tools +read` names `read` back, as a classic session does; the plain
+    // `--no-builtin-tools` still drops it.
+    expect(toolAllowed({ noTools: "builtin", allowed: ["+read"] }, "read", starting)).toBe(true);
+    expect(toolAllowed({ noTools: "builtin", allowed: ["+read"] }, "edit", starting)).toBe(false);
+    expect(toolAllowed({ noTools: "builtin" }, "read", starting)).toBe(false);
+    // An empty list allows nothing; it is not a list of modifiers.
+    expect(toolAllowed({ allowed: [] }, "read", starting)).toBe(false);
+  });
+
+  it("hides an MCP tool by pattern, for an Agent that admits no server", () => {
+    // What the compiler hands a durable session: `mcp: {}` denies every server by `mcp__*`.
+    const compiled = compileAgentCapabilities({
+      definition: {
+        name: "Sealed",
+        capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
+      },
+      engine: "durable",
+      runtime: "host",
+      piToolNames: [...EVERY_PI_TOOL],
+    });
+    const policy: Policy = { excluded: [...compiled.excluded] };
+    expect(compiled.excluded).toContain("mcp__*");
+    expect(toolAllowed(policy, "mcp__gmail__search", EVERY_PI_TOOL)).toBe(false);
+    expect(toolAllowed(policy, "list_mcp_resources", EVERY_PI_TOOL)).toBe(false);
+    expect(toolAllowed(policy, "read", EVERY_PI_TOOL)).toBe(true);
+  });
+
+  it("honours a spawn's exclude pattern, not only the names it lists", () => {
+    const tools = ["mcp__gmail__search", "mcp__notion__ping"].map(
+      (name) => ({ name }) as unknown as ToolRegistration,
+    );
+    const spawned = (narrow: DurableToolNarrowing): string[] =>
+      resolveDurableAgent({
+        narrow,
+        runtime: "host",
+        base: [defineExtension({ name: "mcp-for-test", tools })],
+        loaded: [],
+        classic: { bundled: new Set(), names: new Map() },
+        enabled: () => true,
+        piTools: EVERY_PI_TOOL,
+        codemode: Codemode,
+        sessions: defineExtension({ name: "oppi.sessions" }),
+        spawn: false,
+        grant: false,
+        notify: defineExtension({ name: "oppi.notify" }),
+        notifies: false,
+      }).change.tools.map((kept) => kept.name);
+    const parentTools = ["mcp__gmail__search", "mcp__notion__ping"];
+    expect(spawned({ parentTools, excludeTools: ["mcp__gmail__search"] })).toEqual([
+      "mcp__notion__ping",
+    ]);
+    expect(spawned({ parentTools, excludeTools: ["mcp__*"] })).toEqual([]);
+  });
+
   it("excludeTools removes only what it names, so a later MCP tool is not dropped", () => {
     const narrow: DurableToolNarrowing = {
       parentTools: ["read", "write", "ask"],
@@ -450,25 +569,7 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
   });
 
   it("opens MCP for noTools builtin and for an allow list under noTools all, not for all alone", async () => {
-    const agentDir = mkdtempSync(join(tmpdir(), "oppi-durable-tool-policy-"));
-    dirs.push(agentDir);
-    writeFileSync(
-      join(agentDir, "mcp.json"),
-      JSON.stringify({ mcpServers: { echo: { command: "/nonexistent/mcp-server" } } }),
-    );
-    const open = (policy: Policy) =>
-      DurableMcp.open({
-        sessionId: "s1",
-        cwd: agentDir,
-        agentDir,
-        projectTrusted: false,
-        policy,
-        piTools: EVERY_PI_TOOL,
-        providerToken: async () => undefined,
-        toolCache: new McpToolCache(mcpToolCachePath(agentDir), "host"),
-        install: () => {},
-        uninstall: () => {},
-      });
+    const open = (policy: Policy) => openMcp(policy);
 
     expect(await open({ noTools: "all" })).toBeUndefined();
     for (const policy of [
@@ -478,6 +579,47 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
       const mcp = await open(policy);
       expect(mcp, JSON.stringify(policy)).toBeDefined();
       await mcp?.close();
+    }
+  });
+
+  it("keeps MCP reachable for a --tools -bash session, as a classic session does", async () => {
+    // `-bash` edits the session's Pi tools; it is no allow list, so it hides no MCP tool. Classic
+    // hands Pi the same list, whose `allowedToolNames` is undefined in exactly this case.
+    const policy: Policy = { allowed: ["-bash"] };
+    expect(effectiveAllowedTools(policy)).toBeUndefined();
+    const piTools: ReadonlySet<string> = new Set(["read", "bash", "codemode", "tool_search"]);
+    const agent = { tools: [] as string[] };
+    const mcp = await openMcp(policy, piTools, {
+      // A direct server, whose tools are offered to the model, and a codemode one.
+      echo: { command: process.execPath, args: [ECHO_SERVER], exposure: "direct" },
+      docs: { command: process.execPath, args: [ECHO_SERVER], exposure: "codemode" },
+    });
+    expect(mcp).toBeDefined();
+    try {
+      mcp!.attach({
+        id: "c1",
+        commit: async (run: (tx: unknown) => Promise<unknown>) =>
+          run({ doc: async () => ({ tools: agent.tools, modelTools: [] }) }),
+        agent: async () => ({ tools: agent.tools.map((name) => ({ name })) }),
+      } as never);
+      await mcp!.waitForStartup(10_000);
+      await mcp!.beforePrompt();
+      // The direct tool, and the two discovery tools the Pi selection still has.
+      expect(agent.tools).toContain("mcp__echo__echo");
+      expect(agent.tools).toContain("codemode");
+      expect(agent.tools).toContain("tool_search");
+    } finally {
+      await mcp!.close();
+    }
+  }, 30_000);
+
+  it("allows nothing for a tool list Pi refuses, since a stored session cannot report it", () => {
+    // Launch refuses either list (the session-create route asks Pi's `getToolListError` first);
+    // a session stored before that check still has to read as a list nobody can use.
+    for (const allowed of [["read", "+bash"], ["+mcp__*"], ["-*"]]) {
+      expect(effectiveAllowedTools({ allowed }), JSON.stringify(allowed)).toEqual([]);
+      for (const name of ["read", "bash", "mcp__gmail__search"])
+        expect(toolAllowed({ allowed }, name, EVERY_PI_TOOL), `${name} ${allowed}`).toBe(false);
     }
   });
 });

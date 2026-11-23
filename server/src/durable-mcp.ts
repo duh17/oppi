@@ -64,7 +64,6 @@ import {
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { AgentMcpServerFact } from "./agent-definition.js";
 import type { SandboxMcpOptions } from "./sandbox-mcp.js";
-import type { Session } from "./types.js";
 
 const log = createLogger({ base: { component: "durable_mcp" } });
 
@@ -73,8 +72,6 @@ export const DURABLE_MCP_STARTUP_WAIT_MS = 10_000;
 export const DURABLE_TOOL_SEARCH_NAME = "tool_search";
 /** Per-session MCP extension names start with this; a child conversation must not keep its parent's. */
 export const DURABLE_MCP_EXTENSION_PREFIX = "oppi.mcp/";
-
-type ToolPolicy = NonNullable<NonNullable<Session["launch"]>["tools"]>;
 
 interface Server {
   entry: McpServerEntry;
@@ -123,8 +120,17 @@ export interface DurableMcpOptions {
    * namespace, so a blocked server cannot appear in the MCP section or the codemode prompt.
    */
   servers?: readonly string[];
-  policy: ToolPolicy | undefined;
-  /** The Pi Tools setting's tools (`piDefaultTools`), which can turn `tool_search` on. */
+  /**
+   * Pi's effective `allowedToolNames` for this session (`effectiveAllowedTools`): the policy's
+   * allow list, undefined when it names none. The empty list allows nothing, so no server opens.
+   */
+  allowed?: readonly string[];
+  /** The policy's `excludeTools`, matched by name or `*` pattern as Pi matches them. */
+  excluded?: readonly string[];
+  /**
+   * The Pi tools this session runs with: the Pi Tools setting, edited by a `+name` / `-name`
+   * launch policy (`selectedPiTools`). They decide whether `tool_search` is on.
+   */
   piTools: ReadonlySet<string>;
   providerToken: (provider: string) => Promise<string | undefined>;
   /** Last-known tool lists, shared by the sessions of this one scope: the host or one sandbox. */
@@ -397,8 +403,8 @@ export class DurableMcp {
 
   /** Undefined when no server is enabled, no config error needs reporting, or the policy allows no tools. */
   static async open(options: DurableMcpOptions): Promise<DurableMcp | undefined> {
-    // An allow list overrides `noTools` (`toolAllowed`); `builtin` never covers MCP tools.
-    if (options.policy?.noTools === "all" && !options.policy.allowed) return undefined;
+    // An allow list that allows nothing (`noTools: "all"` included) leaves no tool to reach.
+    if (options.allowed?.length === 0) return undefined;
     const internals = await loadPiMcpInternals();
     const loaded = options.sandbox
       ? // The sandbox loader reads only `ctx.cwd` of Pi's extension context.
@@ -456,12 +462,11 @@ export class DurableMcp {
     this.serverLog = new internals.McpServerLog(
       options.sandbox?.logPath ?? join(options.agentDir, "mcp.log"),
     );
-    const { allowed, excluded } = options.policy ?? {};
-    this.excluded = excluded ? internals.createToolNameMatcher(excluded) : undefined;
+    const { allowed, excluded } = options;
+    this.excluded = excluded?.length ? internals.createToolNameMatcher(excluded) : undefined;
     this.allowed = allowed ? internals.createToolNameMatcher(allowed) : undefined;
     this.allowlistFiltersMcp =
-      allowed !== undefined &&
-      (allowed.length === 0 || allowed.some((entry) => entry.startsWith("mcp__")));
+      allowed !== undefined && allowed.some((entry) => entry.startsWith("mcp__"));
     const exposures = new Set(
       this.servers.flatMap((server) => [...configuredExposures(server.entry)]),
     );
@@ -472,7 +477,7 @@ export class DurableMcp {
         ? liveToolSearch(this.live, internals)
         : undefined;
     // Pi's `ensureDiscoveryActive`: the tool the servers' exposure asks for is on, as is one the
-    // Pi Tools setting (or an allow list) enables.
+    // Pi Tools setting (or the allow list) enables.
     const enabled = (name: string): boolean =>
       this.allowed ? this.allowed(name) : options.piTools.has(name);
     this.discoveryTools = [

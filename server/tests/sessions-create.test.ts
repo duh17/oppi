@@ -801,6 +801,18 @@ describe("POST /workspaces/:id/sessions", () => {
     expect(mock.storage.createSession).not.toHaveBeenCalled();
   });
 
+  it("rejects a tool list Pi would refuse, before it creates a session", async () => {
+    const mock = createMockContext();
+
+    await dispatchCreate(mock, { name: "mixed", tools: ["read", "+bash"] });
+
+    expect(mock.responses).toEqual([]);
+    expect(mock.errors).toEqual([
+      { status: 400, message: "tools: tool names cannot be mixed with +name or -name entries" },
+    ]);
+    expect(mock.storage.createSession).not.toHaveBeenCalled();
+  });
+
   it("stamps launch.autoStop when requested and omits it by default", async () => {
     const autoStopMock = createMockContext();
     await dispatchCreate(autoStopMock, { prompt: "Inspect", autoStop: true });
@@ -820,7 +832,9 @@ describe("POST /workspaces/:id/sessions", () => {
     const root = makeSession({ id: "root-1" });
     const launchChild = async (body: Record<string, unknown>) => {
       const mock = createMockContext();
-      mock.storage.getSession.mockImplementation((id: string) => (id === root.id ? root : undefined));
+      mock.storage.getSession.mockImplementation((id: string) =>
+        id === root.id ? root : undefined,
+      );
       await dispatchCreate(mock, { prompt: "Review", parentSessionId: root.id, ...body });
       expect(mock.errors).toEqual([]);
       return (mock.responses[0]!.data as { session: Session }).session.launch;

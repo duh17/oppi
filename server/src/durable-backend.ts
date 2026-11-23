@@ -50,7 +50,9 @@ import {
 } from "./session-stats.js";
 import { durableUnsupportedFeature, type AgentDefinition } from "./agent-launch-service.js";
 import {
+  effectiveAllowedTools,
   OppiAgentDoc,
+  selectedPiTools,
   piDefaultTools,
   resolveDurableAgent,
   sessionPiTools,
@@ -538,6 +540,7 @@ export class DurableBackend implements AgentBackend {
     // An Oppi Control session selects an exact extension list; it gets no MCP tools, and an
     // exact Extension selection without `builtin:mcp` gets none either. Nor does any session
     // while the server's MCP switch is off; its attach closes the servers an earlier one opened.
+    const launchPolicy = session.launch?.tools;
     const mcp =
       control || launched?.doc?.extensions?.mcp === false
         ? undefined
@@ -554,8 +557,12 @@ export class DurableBackend implements AgentBackend {
               // A server the Agent does not admit is dropped before it connects or prints a
               // codemode namespace; undefined admits every configured server.
               ...(compiled?.mcp.servers ? { servers: compiled.mcp.servers } : {}),
-              policy: session.launch?.tools,
-              piTools: resolvedPiTools,
+              // Pi's own reading of the launch policy: a `+name` / `-name` list edits the session's
+              // Pi tools instead of naming them, so it hides no MCP tool.
+              allowed: effectiveAllowedTools(launchPolicy),
+              ...(launchPolicy?.excluded ? { excluded: launchPolicy.excluded } : {}),
+              // The Pi tools the policy leaves, so the discovery tools follow the same selection.
+              piTools: selectedPiTools(launchPolicy, resolvedPiTools),
               providerToken: (provider) => registry.getApiKeyForProvider(provider),
               toolCache: new McpToolCache(
                 mcpToolCachePath(options.dataDir),

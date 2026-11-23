@@ -419,7 +419,6 @@ describe("durable engine", () => {
       agentDir,
       projectTrusted: false,
       servers,
-      policy: undefined,
       piTools: new Set(["read", "bash", "codemode"]),
       providerToken: async () => undefined,
       toolCache: new McpToolCache(mcpToolCachePath(agentDir), "host"),

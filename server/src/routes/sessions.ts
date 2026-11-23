@@ -30,6 +30,7 @@ import { parseClientCommand } from "../session-command-parse.js";
 import { readPromptContext } from "../prompt-context.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
 import { isThinkingLevel } from "../thinking-levels.js";
+import { piToolListError } from "../pi-global-config.js";
 
 const log = createLogger({ base: { component: "route_sessions" } });
 
@@ -45,6 +46,10 @@ function parseWorkspaceSessionToolPolicy(body: {
 } {
   const tools = parseOptionalStringArray(body.tools, "tools");
   if (typeof tools === "string") return { error: tools };
+  // Pi refuses a mixed list, and a `+name` / `-name` entry carrying a `*` pattern, when it starts
+  // the session (`getToolListError`); say so here, before a durable session reads it as names.
+  const toolsError = tools === undefined ? undefined : piToolListError(tools);
+  if (toolsError) return { error: `tools: ${toolsError}` };
   const excludeTools = parseOptionalStringArray(body.excludeTools, "excludeTools");
   if (typeof excludeTools === "string") return { error: excludeTools };
   if (body.noTools !== undefined && body.noTools !== "all" && body.noTools !== "builtin") {

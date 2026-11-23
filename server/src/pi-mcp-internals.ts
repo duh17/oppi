@@ -119,6 +119,21 @@ export interface PiMcpInternals {
 
 let loading: Promise<PiMcpInternals> | undefined;
 
+/**
+ * Pi's `createToolNameMatcher`: an entry names a tool exactly, or matches it as a `*` pattern.
+ * Loaded here, once, for both Pi's tool policy (`durable-agent.ts`) and MCP: this module already
+ * owns Pi's tool-name matching (`isMcpToolName`), and a synchronous tool policy cannot await the
+ * internals below.
+ */
+const toolNames = await importPiDist("core/mcp-servers.js", [
+  "createToolNameMatcher",
+  "isMcpToolName",
+]);
+
+export const piToolNameMatcher = toolNames.createToolNameMatcher as (
+  entries: readonly string[],
+) => (name: string) => boolean;
+
 export function loadPiMcpInternals(): Promise<PiMcpInternals> {
   return (loading ??= loadInternals().catch((error: unknown) => {
     loading = undefined;
@@ -128,7 +143,7 @@ export function loadPiMcpInternals(): Promise<PiMcpInternals> {
 
 async function loadInternals(): Promise<PiMcpInternals> {
   // Tool naming moved to Pi's `@earendil-works/pi-mcp` package in 1.5.1.
-  const [config, runtime, tools, resources, mcp, servers, search, naming] = await Promise.all([
+  const [config, runtime, tools, resources, mcp, search, naming] = await Promise.all([
     importPiDist("extensions/mcp/config.js", ["loadMcpConfig", "getMcpToolExposure"]),
     importPiDist("extensions/mcp/runtime.js", [
       "createDefaultTransport",
@@ -144,7 +159,6 @@ async function loadInternals(): Promise<PiMcpInternals> {
       "READ_MCP_RESOURCE_TOOL",
     ]),
     importPiDist("extensions/mcp/index.js", ["renderServersSection"]),
-    importPiDist("core/mcp-servers.js", ["createToolNameMatcher", "isMcpToolName"]),
     importPiDist("extensions/tool-search/tool.js", [
       "createToolSearchDocument",
       "Bm25Ranker",
@@ -165,8 +179,8 @@ async function loadInternals(): Promise<PiMcpInternals> {
     createMcpResourceToolDefinitions: resources.createMcpResourceToolDefinitions,
     renderServersSection: mcp.renderServersSection,
     mcpNamespace: naming.mcpNamespace,
-    createToolNameMatcher: servers.createToolNameMatcher,
-    isMcpToolName: servers.isMcpToolName,
+    createToolNameMatcher: toolNames.createToolNameMatcher,
+    isMcpToolName: toolNames.isMcpToolName,
     createToolSearchDocument: search.createToolSearchDocument,
     Bm25Ranker: search.Bm25Ranker,
     TOOL_SEARCH_DESCRIPTION: search.TOOL_SEARCH_DESCRIPTION,

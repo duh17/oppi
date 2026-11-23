@@ -10,7 +10,14 @@ import type { AgentDefinition } from "./agent-definition.js";
 import { agentPiTools, type CompiledAgentCapabilities } from "./agent-capabilities.js";
 import type { LoadedPlugin } from "./plugin-host.js";
 import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp.js";
-import { PI_BUILTIN_TOOL_NAMES, PI_DEFAULT_TOOL_NAMES } from "./pi-global-config.js";
+import {
+  applyPiToolModifiers,
+  isPiToolModifier,
+  PI_BUILTIN_TOOL_NAMES,
+  PI_DEFAULT_TOOL_NAMES,
+  piToolListError,
+} from "./pi-global-config.js";
+import { piToolNameMatcher } from "./pi-mcp-internals.js";
 import type { ThinkingLevel } from "./thinking-levels.js";
 import type { Session } from "./types.js";
 import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
@@ -146,22 +153,76 @@ export function sessionPiTools(
 }
 
 /**
- * Pi's tool policy (`createAgentSession` in `pi-coding-agent` dist/core/sdk.js): an allow list is
- * the enabled set and overrides `noTools` and `defaultTools`; otherwise `noTools: "all"` enables
- * nothing, `"builtin"` drops only Pi's built-in tools, keeping extension and MCP tools, and a tool
- * the Pi Tools setting governs is on only when `piTools` (`piDefaultTools`) names it. `excluded`
- * always applies.
+ * Pi's matcher for one name list, built once per list: a policy is asked about every tool a
+ * session offers, and Pi's matcher compiles a pattern per entry.
+ */
+const toolNameMatchers = new WeakMap<readonly string[], (name: string) => boolean>();
+
+function toolNameMatcher(entries: readonly string[]): (name: string) => boolean {
+  let matcher = toolNameMatchers.get(entries);
+  if (matcher === undefined) {
+    matcher = piToolNameMatcher(entries);
+    toolNameMatchers.set(entries, matcher);
+  }
+  return matcher;
+}
+
+/**
+ * Pi's effective `allowedToolNames` for a policy (`createAgentSession` in dist/core/sdk.js): the
+ * allow list, `undefined` when the policy names none, or `[]` when nothing may be allowed. A list
+ * of only `+name` / `-name` entries is no allow list at all: it edits the session's Pi tools, so
+ * under `noTools: "all"` the result is that edited selection and otherwise it filters nothing. A
+ * list Pi refuses (`piToolListError`) allows nothing, since a resumed session cannot report it.
+ */
+export function effectiveAllowedTools(
+  policy: DurableToolPolicy | undefined,
+): readonly string[] | undefined {
+  const allowed = policy?.allowed;
+  if (allowed === undefined) return policy?.noTools === "all" ? [] : undefined;
+  if (piToolListError(allowed) !== undefined) return [];
+  if (allowed.length > 0 && allowed.every(isPiToolModifier)) {
+    return policy?.noTools === "all" ? applyPiToolModifiers([], allowed) : undefined;
+  }
+  return allowed;
+}
+
+/**
+ * The Pi tools a policy leaves this session with (`createAgentSession`'s `selectedToolNames`): a
+ * modifier-only list edits the selection (`+name` adds, `-name` removes), and `noTools` leaves
+ * nothing to edit. Any other list names tools, so it answers `piTools` itself, unchanged.
+ */
+export function selectedPiTools(
+  policy: DurableToolPolicy | undefined,
+  piTools: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const modifiers = policy?.allowed;
+  if (!modifiers?.length || !modifiers.every(isPiToolModifier)) return piTools;
+  return new Set(applyPiToolModifiers(policy?.noTools ? [] : [...piTools], modifiers));
+}
+
+/**
+ * Pi's tool policy (`createAgentSession` in `pi-coding-agent` dist/core/sdk.js): the allow list
+ * (`effectiveAllowedTools`) is the enabled set and overrides `noTools` and `defaultTools`;
+ * otherwise `noTools: "all"` enables nothing, `"builtin"` drops only Pi's built-in tools, keeping
+ * extension and MCP tools, and a tool the Pi Tools setting governs is on only when the session's
+ * Pi tools (`piTools`, edited by a modifier-only list) name it. `excluded` always applies.
+ *
+ * Entries are matched as Pi matches them (`toolNameMatcher`): a name exactly, or a `*` pattern.
  */
 export function toolAllowed(
   policy: DurableToolPolicy | undefined,
   name: string,
   piTools: ReadonlySet<string>,
 ): boolean {
-  if (policy?.excluded?.includes(name)) return false;
-  if (policy?.allowed) return policy.allowed.includes(name);
-  if (policy?.noTools === "all") return false;
-  if (policy?.noTools === "builtin" && PI_BUILTIN_TOOL_NAMES.has(name)) return false;
-  return !PI_TOOLS_SETTING_NAMES.has(name) || piTools.has(name);
+  if (policy?.excluded?.length && toolNameMatcher(policy.excluded)(name)) return false;
+  const allowed = effectiveAllowedTools(policy);
+  if (allowed !== undefined) return toolNameMatcher(allowed)(name);
+  // No allow list: the session's Pi tools are its selection, which a modifier-only list may have
+  // edited. `builtin` drops the built-in ones unless that list names one back (`+read`).
+  const selected = selectedPiTools(policy, piTools);
+  const edited = selected !== piTools;
+  if (policy?.noTools === "builtin" && PI_BUILTIN_TOOL_NAMES.has(name) && !edited) return false;
+  return !PI_TOOLS_SETTING_NAMES.has(name) || selected.has(name);
 }
 
 /**
@@ -230,12 +291,14 @@ function narrowTools(
   const excluded = [
     ...new Set([...(policy?.excluded ?? []), ...(narrowing.excludeTools ?? []), ...unoffered]),
   ];
+  // The spawn's own exclusions are matched as Pi matches them, `*` patterns included.
+  const isExcluded = toolNameMatcher(excluded);
   const kept = tools.filter(
     (tool) =>
       offered.has(tool.name) &&
       toolAllowed(policy, tool.name, piTools) &&
       (wanted === undefined || wanted.has(tool.name)) &&
-      !excluded.includes(tool.name),
+      !isExcluded(tool.name),
   );
   return {
     tools: kept,
