@@ -163,6 +163,7 @@ export interface SessionLifecycleServiceDeps {
     runCommand(sessionId: string, command: Record<string, unknown>): Promise<unknown>;
     forkServerDurableConversation(sessionId: string, entryId: string): Promise<number | undefined>;
     deleteUnusedServerDurableStore(storeId: string): Promise<boolean>;
+    abortServerDurableWork(session: Session): Promise<void>;
     stopSession(sessionId: string): Promise<void>;
     recordOwnerStop(sessionId: string): Promise<void>;
   };
@@ -888,6 +889,20 @@ export class SessionLifecycleService {
     // First, so a call cannot keep sending the caller's words into a session being deleted.
     await this.deps.endSessionVoiceCalls?.(session.id);
     await this.deps.sessionRuntimes.stopSessionIfActive(session.id);
+    // Stop leaves background jobs running to wake the session; a deleted one has nothing to wake.
+    // A store that cannot open (locked, corrupt, sealed) runs nothing either: delete goes on.
+    const storeId = durableStoreId(session);
+    if (storeId !== undefined) {
+      try {
+        await this.deps.sessions.abortServerDurableWork(session);
+      } catch (error: unknown) {
+        log.error("sessions.delete.durable_work_abort_failed", {
+          sessionId: session.id,
+          storeId,
+          error: safeErrorMessage(error),
+        });
+      }
+    }
 
     let deletedTracePaths: string[];
     let deletedWorkspaceAttachmentCopies: boolean;
@@ -916,7 +931,6 @@ export class SessionLifecycleService {
     );
     // A durable store holds a whole session tree, so it goes with the tree's last session.
     // Removed after the row, so a failure leaves only an unreferenced store behind.
-    const storeId = durableStoreId(session);
     if (storeId !== undefined) {
       try {
         if (await this.deps.sessions.deleteUnusedServerDurableStore(storeId))

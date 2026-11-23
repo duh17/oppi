@@ -3,6 +3,7 @@ import {
   defineDoc,
   defineExtension,
   defineFacet,
+  defineSignal,
   defineTask,
   defineTool,
   DurableInputCards,
@@ -13,8 +14,8 @@ import {
   section,
   withAbortSignal,
   type Context,
+  type Activated,
   type ConversationId,
-  type DocumentObserver,
   type DocumentReader,
   type ExecutionEnv,
   type TaskId,
@@ -25,6 +26,7 @@ import {
   type InternalTarget,
   type SchemeReader,
   type SchemeViewer,
+  type Submission,
   type SurfaceConversation,
   type SurfacePublisher,
 } from "oppi/v1";
@@ -224,45 +226,42 @@ async function syncPanel(env: ExecutionEnv | undefined, context: Context): Promi
   }
 }
 
-/** Watch acquisition + initial read closes the edge-before-listener race. */
-async function waitForJob(
-  api: DocumentReader & DocumentObserver,
-  id: ConversationId,
-  jobId: string,
-  predicate: (job: Job) => boolean,
+/**
+ * Delivered to a foreground `bash` call under its job's id when the job stops running, in the
+ * runner's terminal commit. The call parks on it until the job's deadline, so it holds no
+ * invocation while the command runs, and a value that comes before the park wakes it at once.
+ */
+const JobSettled = defineSignal({
+  name: "oppi.background-job-settled",
+  version: 1,
+  schema: bool(),
+});
+
+/**
+ * Attach the Session of the conversation `api` is for, starting it again when it was stopped, and
+ * run `submit` while it counts that work. Undefined, without running `submit`, outside an Oppi
+ * server or for a conversation without a Session.
+ */
+async function wakeSession<T>(
+  api: DocumentReader & { readonly conversationId: ConversationId },
+  submit: () => Promise<T>,
   context: Context,
-  deadline?: number,
-): Promise<Job> {
-  const watch = await api.watchDoc(DurableJobs, id, context);
-  if (!watch) throw new Error("Background jobs document disappeared");
-  let cleanup = (): void => {};
+): Promise<Activated<T> | undefined> {
+  let host: ReturnType<typeof oppiHost>;
   try {
-    return await new Promise<Job>((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const abort = (): void =>
-        reject(context.abortSignal?.reason ?? new Error("Job wait aborted"));
-      cleanup = () => {
-        if (timer) clearTimeout(timer);
-        context.abortSignal?.removeEventListener("abort", abort);
-      };
-      const take = (value: typeof watch.value | null, expired = false): void => {
-        const job = value?.jobs.find((item) => item.id === jobId);
-        if (!job) reject(new Error(`No background job ${jobId}.`));
-        else if (expired || predicate(job)) resolve(job);
-      };
-      watch.start(async (call) => {
-        if (call.kind === "value") take(call.retired ? null : call.value);
-      });
-      context.abortSignal?.addEventListener("abort", abort, { once: true });
-      take(watch.value);
-      if (deadline !== undefined)
-        timer = setTimeout(() => take(watch.value, true), Math.max(0, deadline - Date.now()));
-      if (context.abortSignal?.aborted) abort();
-    });
-  } finally {
-    cleanup();
-    await watch.stop();
+    host = oppiHost();
+  } catch {
+    return undefined;
   }
+  return host.wakeSession(api, submit, context);
+}
+
+/** Rejects with `signal`'s reason once it aborts: a phase cut off by a stopping server reruns. */
+function aborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 }
 
 const INTERRUPTED_PROCESS_WARNING =
@@ -463,6 +462,9 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
         }
         await runtime.commit(async (tx) => {
           const current = jobById((await tx.doc(DurableJobs, runtime.conversationId)).jobs, job.id);
+          // A call that ended meanwhile refuses it (`closed`), which is fine: the report phase sees it.
+          if (current.decision === "waiting")
+            await tx.signal(current.starter, JobSettled, current.id, true);
           Object.assign(current, {
             status,
             exitCode,
@@ -474,11 +476,6 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
             output,
             truncated,
           });
-          if (
-            current.decision === "waiting" &&
-            (await tx.doc(LiveDoc, runtime.conversationId)).run === undefined
-          )
-            current.decision = "foreground";
           await retireLegacyPill(tx, runtime.conversationId);
           return { status: "running", checkpoint: { phase: "report" } };
         }, context);
@@ -487,39 +484,15 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
       }
     },
     async report(task, runtime, context) {
-      // Stop can win after exec completion but before the bash tool claims its
-      // result. Retire that foreground result instead of waiting for a dead tool.
-      const live = await runtime.watchDoc(LiveDoc, runtime.conversationId, context);
-      const retireStoppedForeground = async (): Promise<void> => {
-        await runtime.commit(async (tx) => {
-          const current = jobById(
-            (await tx.doc(DurableJobs, runtime.conversationId)).jobs,
-            task.input.jobId,
-          );
-          if (current.decision === "waiting") current.decision = "foreground";
-        }, context);
-      };
-      live?.start(async (call) => {
-        if (call.kind === "value" && (call.retired || call.value.run === undefined))
-          await retireStoppedForeground();
-      });
-      let job: Job;
-      try {
-        if (live?.value?.run === undefined) await retireStoppedForeground();
-        job = await waitForJob(
-          runtime,
-          runtime.conversationId,
-          task.input.jobId,
-          (item) => item.decision !== "waiting",
-          context,
-        );
-      } finally {
-        await live?.stop();
-      }
       const settle = async (
         tx: Tx,
       ): Promise<{ status: "terminal"; outcome: TaskOutcome<null> }> => {
-        const current = jobById((await tx.doc(DurableJobs, runtime.conversationId)).jobs, job.id);
+        const current = jobById(
+          (await tx.doc(DurableJobs, runtime.conversationId)).jobs,
+          task.input.jobId,
+        );
+        // Stop cut off the call before it took the result: it stays in the foreground, unheard.
+        if (current.decision === "waiting") current.decision = "foreground";
         // Terminal settlement retires this runner's JobOutput document.
         current.delivered = true;
         await retireLegacyPill(tx, runtime.conversationId);
@@ -528,62 +501,99 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
           outcome: { status: "completed", result: null },
         };
       };
-      if (job.decision === "background") {
-        // The result waits for delivery, so the panel shows it: after a restart this is where the
-        // panel comes back for a job that finished or was interrupted while the server was down.
-        await syncPanel(await envOf(runtime, context), context);
-        const conversation = await runtime.conversation(runtime.conversationId, context);
-        if (!conversation) throw new Error("Background job conversation disappeared");
-        // Follow pi-durable/test/examples/23-subagent-background.ts: one
-        // stable submission identity, then retire the reporter. Admission owns
-        // the bytes from here on. Stop may withdraw a queued report; replay must
-        // not resurrect it under a new identity.
-        const requestId = job.receiptId || `background-job:${job.id}`;
-        const result = report(job, await jobOutput(runtime, runtime.taskId, context));
-        const cardNote =
-          job.status === "interrupted"
-            ? job.resumed === "stopped"
-              ? "Stopped by the server restart; its process was killed and its output is lost."
-              : INTERRUPTED_PROCESS_WARNING
-            : undefined;
-        await runtime.commit(async (tx) => {
-          const cards = await tx.doc(DurableInputCards, runtime.conversationId);
-          cards.requests[requestId] ??= {
-            title: `Background job ${job.id}`,
-            output: result.output,
-            status: job.status,
-            body: cardNote === undefined ? job.command : `${job.command}\n${cardNote}`,
-            fields: [
-              {
-                label: "Result",
-                value: job.exitCode === null ? job.status : `Exit ${job.exitCode}`,
-              },
-            ],
-            accent:
-              job.status === "completed"
-                ? "success"
-                : job.status === "cancelled"
-                  ? "warning"
-                  : "error",
-            at: runtime.now(),
+      // A job not backgrounded belongs to its `bash` call, which reads the output from this
+      // runner's document: the runner joins the call (a wait, holding no invocation) and settles
+      // once it ended, with its result committed or cut off by Stop. Replay-safe: a rerun of the
+      // call still finds the output.
+      let job: Job | undefined;
+      await runtime.commit(async (tx) => {
+        const current = jobById(
+          (await tx.doc(DurableJobs, runtime.conversationId)).jobs,
+          task.input.jobId,
+        );
+        if (current.decision === "background") {
+          job = { ...current };
+          return undefined;
+        }
+        if ((await tx.task(current.starter))?.state.status !== "terminal")
+          return {
+            status: "waiting",
+            on: [current.starter],
+            policy: "allSettled",
+            checkpoint: { phase: "report" },
           };
-        }, context);
-        await conversation.submit(
+        return settle(tx);
+      }, context);
+      if (!job) return;
+      const background = job;
+      // The result waits for delivery, so the panel shows it: after a restart this is where the
+      // panel comes back for a job that finished or was interrupted while the server was down.
+      await syncPanel(await envOf(runtime, context), context);
+      const conversation = await runtime.conversation(runtime.conversationId, context);
+      if (!conversation) throw new Error("Background job conversation disappeared");
+      // Follow pi-durable/test/examples/23-subagent-background.ts: one stable submission
+      // identity, then retire the reporter. Admission owns the bytes from here on; replay must
+      // not resurrect the report under a new identity.
+      const requestId = background.receiptId || `background-job:${background.id}`;
+      const result = report(background, await jobOutput(runtime, runtime.taskId, context));
+      const cardNote =
+        background.status === "interrupted"
+          ? background.resumed === "stopped"
+            ? "Stopped by the server restart; its process was killed and its output is lost."
+            : INTERRUPTED_PROCESS_WARNING
+          : undefined;
+      await runtime.commit(async (tx) => {
+        const cards = await tx.doc(DurableInputCards, runtime.conversationId);
+        cards.requests[requestId] ??= {
+          title: `Background job ${background.id}`,
+          output: result.output,
+          status: background.status,
+          body: cardNote === undefined ? background.command : `${background.command}\n${cardNote}`,
+          fields: [
+            {
+              label: "Result",
+              value:
+                background.exitCode === null ? background.status : `Exit ${background.exitCode}`,
+            },
+          ],
+          accent:
+            background.status === "completed"
+              ? "success"
+              : background.status === "cancelled"
+                ? "warning"
+                : "error",
+          at: runtime.now(),
+        };
+      }, context);
+      // The result is input its sender cannot take back: a Stop leaves it queued (`keep`), and the
+      // next input places it. A conversation whose Session is stopped or auto-stopped gets its
+      // Session started again first, so the result starts a turn there.
+      const submit = (): Promise<Submission> =>
+        conversation.submit(
           {
             type: "input",
             content: result.content,
             whenBusy: "followUp",
+            onAbort: "keep",
             requestId,
           },
           context,
         );
-      } else {
-        // Foreground bash is replay-safe too. Keep its bytes until its starter
-        // has committed the tool result, not merely selected foreground mode.
-        await runtime.waitForTask(job.starter, context);
+      // Without an Oppi Session (a bare Harness) the result goes straight to the conversation.
+      const woken = await wakeSession(runtime, submit, context);
+      if (woken !== undefined && "failed" in woken) {
+        // A stopping server cut this off: this phase reruns after the restart. A Session that
+        // was live then is resumed and gets the result; the store's open fences a stopped one's
+        // conversation, which aborts this runner and drops the result.
+        if (woken.shuttingDown) await aborted(runtime.signal);
+        // A Session that cannot start still gets the result in its conversation.
+        runtime.report(
+          new Error(`Could not wake the session for ${background.id}: ${woken.failed}`),
+        );
       }
+      if (woken === undefined || "failed" in woken) await submit();
       await runtime.commit(settle, context);
-      if (job.decision === "background") await syncPanel(await envOf(runtime, context), context);
+      await syncPanel(await envOf(runtime, context), context);
     },
   },
   async abort(task, runtime, context) {
@@ -763,11 +773,14 @@ const bash = defineTool({
   executionMode: "parallel",
   async execute(args, api, context) {
     if (!args.command.trim()) throw new Error("bash requires command.");
-    const jobs = await api.snapshot(DurableJobs, api.conversationId, context);
-    const advice = bashBackgroundAdvice(
-      args.command,
-      jobs?.jobs.some((job) => job.status === "running" && job.starter !== api.taskId) ?? false,
-    );
+    const jobs = (await api.snapshot(DurableJobs, api.conversationId, context))?.jobs ?? [];
+    // A call woken from its park already started its job; the advice is for a new command.
+    const advice = jobs.some((job) => job.starter === api.taskId)
+      ? undefined
+      : bashBackgroundAdvice(
+          args.command,
+          jobs.some((job) => job.status === "running"),
+        );
     if (advice) throw new Error(advice);
     const disposition = backgroundDisposition(args.command, {
       timeoutSeconds: args.timeout,
@@ -782,17 +795,18 @@ const bash = defineTool({
       disposition.mode === "foreground-only" ? "only" : "fallback",
     );
     if (job.decision === "background") return backgrounded(job);
-    await waitForJob(
-      api,
-      api.conversationId,
-      job.id,
-      (item) => item.status !== "running",
-      context,
-      job.foregroundOnly ? undefined : job.deadline,
-    );
+    // Park until the runner says the command stopped, or until the deadline moves it to the
+    // background. A rerun after a crash parks again; a value already delivered wakes it at once.
+    if (api.wake === undefined && job.status === "running")
+      return {
+        sleep: {
+          signals: [JobSettled.key(job.id)],
+          ...(job.foregroundOnly ? {} : { until: job.deadline }),
+        },
+      };
     const selected = await api.commit(async (tx) => {
       const current = jobById((await tx.doc(DurableJobs, api.conversationId)).jobs, job.id);
-      // Decide against committed completion, not a stale watcher frame at the deadline.
+      // Decide against committed completion: the deadline and the job's end can meet.
       current.decision = current.status === "running" ? "background" : "foreground";
       await retireLegacyPill(tx, api.conversationId);
       return { ...current };
@@ -801,8 +815,8 @@ const bash = defineTool({
       await syncPanel(api.env, context);
       return backgrounded(selected);
     }
-    // The runner's report phase waits for this tool task before it settles, so
-    // its JobOutput is still current here.
+    // The runner's report phase waits for this tool task to end before it settles, so its
+    // JobOutput is still current here.
     const output = await jobOutput(api, selected.taskId, context);
     const formatted =
       selected.status === "interrupted"
@@ -889,7 +903,7 @@ const readProc: SchemeReader = async (target, api, context) => {
   return `${head}\n\n${
     saved
       ? saved.output
-      : "Its result was handed to the conversation as a follow-up: it is in the transcript once the current turn ends. A Stop before that discards it. The output is not kept here."
+      : "Its result was handed to the conversation as a follow-up: it is in the transcript once the current turn ends, or, after a Stop, with the next message. The output is not kept here."
   }`;
 };
 

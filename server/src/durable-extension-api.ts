@@ -218,6 +218,18 @@ export interface OppiDurableHost {
     context: Context,
   ): Promise<SurfacePublisher | undefined>;
   /**
+   * Work that reaches the conversation `api` is for from one of its own tasks (a background job's
+   * result), read like `sessionName`: attach its Oppi Session, starting it again when it was
+   * stopped or auto-stopped, then run `submit`, the commit that delivers the work, as
+   * `DurableSessionsHost.activate` does for a child. Undefined, without running `submit`, for a
+   * conversation without a Session, or until the server binds it.
+   */
+  wakeSession<T>(
+    api: DocumentReader & { readonly conversationId: ConversationId },
+    submit: () => Promise<T>,
+    context: Context,
+  ): Promise<Activated<T> | undefined>;
+  /**
    * Whether the store of the Session the conversation `api` is for finished its previous close
    * cleanly (every running process was killed before it closed), rather than crashing or failing a
    * guest kill. False outside an Oppi server, or when the previous close did not finish cleanly.

@@ -237,7 +237,13 @@ export class DurableThreads {
       : undefined;
   }
 
-  private async activate<T>(sessionId: string, submit: () => Promise<T>): Promise<Activated<T>> {
+  /**
+   * Attach a Session for work delivered to it from outside its socket: a parent's message to a
+   * child (`forCaller`), or a result one of the conversation's own tasks delivers
+   * (`oppiHost().wakeSession`). Deleting a Session aborts its conversations' tasks first, so
+   * nothing wakes a Session whose row is gone.
+   */
+  async activate<T>(sessionId: string, submit: () => Promise<T>): Promise<Activated<T>> {
     const session = this.deps.storage.getSession(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
     const workspace = session.workspaceId

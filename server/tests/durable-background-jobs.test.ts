@@ -117,6 +117,7 @@ vi.mock("oppi/v1", async (importOriginal) => {
         ? ({
             surfaces: publisher,
             storeClosedCleanly: async () => false,
+            wakeSession: async () => undefined,
           } as unknown as OppiDurableHost)
         : actual.oppiHost(),
   };
@@ -1073,9 +1074,17 @@ describe("native Durable background jobs", () => {
     let root = f.root;
     if (mode === "Stop") {
       await root.abort(context);
+      // Its sender cannot take it back: Stop leaves it queued, starting no turn of its own.
+      await root.waitForIdle(context);
       expect(await (await harness.submission(id, context))!.status(context)).toMatchObject({
-        status: "unanswered",
-        reason: "aborted",
+        status: "queued",
+      });
+      expect(JSON.stringify((await root.context(context)).messages)).not.toContain("FINAL-OUTPUT");
+      // The next message delivers it. (Oppi's prompt admission joins the two into one turn; the
+      // server-durable test of a kept result shows that order.)
+      await prompt(root, "Next message");
+      expect(await (await harness.submission(id, context))!.status(context)).toMatchObject({
+        status: "done",
       });
     } else {
       await harness.close(context);
@@ -1084,13 +1093,8 @@ describe("native Durable background jobs", () => {
       root = (await harness.conversation(root.id, context))!;
       harness.resume();
     }
-    if (mode === "restart") {
-      const reports = await delivery(harness, root);
-      expect(JSON.stringify(reports)).toContain("FINAL-OUTPUT");
-    } else {
-      await root.waitForIdle(context);
-      expect(JSON.stringify((await root.context(context)).messages)).not.toContain("FINAL-OUTPUT");
-    }
+    const reports = await delivery(harness, root);
+    expect(JSON.stringify(reports)).toContain("FINAL-OUTPUT");
     expect((await harness.snapshot(DurableJobs, root.id, context))!.jobs[0]).toMatchObject({
       delivered: true,
       receiptId: "background-job:bash-1",
@@ -1102,11 +1106,7 @@ describe("native Durable background jobs", () => {
     harness = await f.open();
     root = (await harness.conversation(root.id, context))!;
     harness.resume();
-    if (mode === "restart") await delivery(harness, root);
-    else {
-      await root.waitForIdle(context);
-      expect(JSON.stringify((await root.context(context)).messages)).not.toContain("FINAL-OUTPUT");
-    }
+    await delivery(harness, root);
     expect(f.faux.state.callCount).toBe(calls);
     expect(f.counts().executions).toBe(1);
   });

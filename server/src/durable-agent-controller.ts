@@ -170,13 +170,21 @@ export class DurableAgentController {
     const admission = this.admissions.then(async () => {
       options.signal?.throwIfAborted();
       this.host.assertSchedulingReady();
-      const existing = await this.conversation.commit(async (tx) => {
+      const { existing, joinsKept } = await this.conversation.commit(async (tx) => {
         const record = await tx.submissionByRequest(this.conversation.id, requestId);
+        const inbox = (await tx.doc(InboxDoc, this.conversation.id)).items;
+        // A Stop keeps a background job's result queued (`onAbort: "keep"`). An idle conversation
+        // queues new input behind it and places one follow-up per boundary, so the result would
+        // take a turn of its own before this input. Admitted as a steer, the input joins the
+        // result's boundary (one steer and one follow-up), and one run answers both, the result
+        // first. Should a run start before the admission below, the steer joins that run, which
+        // places the result: still one turn.
+        const joinsKept =
+          (await tx.doc(LiveDoc, this.conversation.id)).run === undefined &&
+          inbox.some((item) => item.mode === "followUp" && item.onAbort === "keep");
         const queued =
           record && record.entry === undefined
-            ? (await tx.doc(InboxDoc, this.conversation.id)).items.find(
-                (item) => item.id === record.id,
-              )
+            ? inbox.find((item) => item.id === record.id)
             : undefined;
         const stored =
           record?.entry !== undefined
@@ -193,7 +201,7 @@ export class DurableAgentController {
               createdAt: Date.now(),
               kind: options.whenBusy,
             } satisfies RequestDisplay);
-          return undefined;
+          return { existing: undefined, joinsKept };
         }
         if (
           stored !== undefined
@@ -203,14 +211,14 @@ export class DurableAgentController {
           throw new Error(
             "clientTurnId conflict: the stored durable submission has different content",
           );
-        return record;
+        return { existing: record, joinsKept };
       }, BACKGROUND_CONTEXT);
       const submission = await this.conversation.submit(
         {
           type: "input",
           content,
           requestId,
-          whenBusy: options.whenBusy ?? "reject",
+          whenBusy: joinsKept ? "steer" : (options.whenBusy ?? "reject"),
           ...(options.entry ? { entry: options.entry } : {}),
         },
         BACKGROUND_CONTEXT,

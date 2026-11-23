@@ -24,9 +24,15 @@ Then ask for a command that should keep running, or call the `background_job` to
 
 `server.ts`, the plugin for durable sessions, uses conversation-owned background tasks and the reporter pattern
 from pi-durable's `test/examples/23-subagent-background.ts`. A stable request ID
-makes follow-up admission replay-safe; the Harness handles the queue. Stop drops
-reports already queued, rather than retrying them. A job finishing later can
-still wake the model. Interrupted shell commands are reported, never rerun.
+makes follow-up admission replay-safe; the Harness handles the queue. A Stop
+keeps a report already queued. Oppi's next message joins it: one turn sees the
+report and then the message, so the agent never spends a turn on the report
+before it reads what you asked. A second report still queued waits for the turn
+after. A job that
+finishes while its session is stopped starts the session again and wakes the
+model. A `bash` command waiting in the foreground parks its call on a signal
+from the runner instead of watching the job list. Interrupted shell commands
+are reported, never rerun.
 
 The model receives the complete bounded result, while Oppi displays a compact
 result card instead of a synthetic user bubble containing raw output. This uses

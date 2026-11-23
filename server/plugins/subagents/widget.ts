@@ -220,10 +220,17 @@ type Shown = Child & { sessionId: string };
 /**
  * What a busy child is doing, from its `pi.live`: the newest running tool's name, else the last
  * line of text of the answer it is generating. Undefined while idle, waiting, or only thinking.
+ * A parked call (`sleeping`, `waiting`, as `bash` while its command runs in the foreground) is
+ * still running.
  */
 export function currentActivity(live: Readonly<LiveState> | null | undefined): string | undefined {
   if (live?.run === undefined) return undefined;
-  const running = (live.tools ?? []).filter((slot) => slot.status === "running").at(-1);
+  const running = (live.tools ?? [])
+    .filter(
+      (slot) =>
+        slot.status === "running" || slot.status === "sleeping" || slot.status === "waiting",
+    )
+    .at(-1);
   if (running) return clip(`Running ${running.name}`);
   const content = (live.generation?.message as { content?: unknown } | undefined)?.content;
   if (!Array.isArray(content)) return undefined;

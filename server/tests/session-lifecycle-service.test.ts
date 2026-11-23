@@ -254,6 +254,7 @@ function makeService(
       runCommand,
       forkServerDurableConversation,
       deleteUnusedServerDurableStore: vi.fn(async () => false),
+      abortServerDurableWork: vi.fn(async () => {}),
       sendPrompt,
       startSession,
       stopSession,

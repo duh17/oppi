@@ -864,6 +864,21 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
+   * Delete's end of a durable session's work: every task of its conversations, background jobs
+   * and their runners included, so none reports into a conversation whose Session is gone and
+   * starts a turn nobody watches. A session that never ran durable has none.
+   */
+  async abortServerDurableWork(session: Session): Promise<void> {
+    const ids = durableSessionConversations(session) as ConversationId[];
+    if (!ids.length || !durableStoreId(session)) return;
+    await (
+      await this.durableHarness
+    ).withSession(session, (_harness, host) =>
+      host.abortConversations(new Set(ids), { background: true }),
+    );
+  }
+
+  /**
    * Delete durable store `storeId` once no session names it. One store holds a whole session
    * tree (its root, the children it spawned, and forks), so it goes with the tree's last
    * session. Resolves whether the store was deleted.

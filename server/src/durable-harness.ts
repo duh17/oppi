@@ -8,6 +8,7 @@ import {
 import {
   AgentDoc,
   Harness,
+  InboxDoc,
   SessionFailed,
   defineDoc,
   type AnyTask,
@@ -20,6 +21,7 @@ import {
   type RegistryReader,
   type ReportInfo,
   type Storage,
+  type SubmissionId,
   type TaskGraph,
   type TaskId,
   type Tx,
@@ -426,6 +428,13 @@ const durableHost: Omit<OppiDurableHost, "godot" | "mcp" | "skills"> = {
   },
   sessionSurfaces: async (api, context) =>
     (await sessionHostOf(api, context))?.surfacesFor(api.conversationId),
+  wakeSession: async (api, submit, context) => {
+    const threads = boundSessionActivity?.runtime.boundThreads;
+    if (!threads) return undefined;
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    return sessionId ? threads.activate(sessionId, submit) : undefined;
+  },
   storeClosedCleanly: async (api, context) =>
     (await sessionHostOf(api, context))?.closedCleanly ?? false,
   files: fileToolsHost,
@@ -1433,12 +1442,25 @@ export class SessionHost {
   ): Promise<void> {
     const { harness } = await this.open();
     const live = await harness.inspect(BACKGROUND_CONTEXT);
+    // Input submitted with `onAbort: "keep"` (a background job's result) stays queued, as
+    // `Conversation.abort()` leaves it, for the next input to place; the store-open fence of a
+    // stopped conversation too, since it starts no run. Only conversations with queued input
+    // read their inbox.
+    const kept = new Map<ConversationId, Set<SubmissionId>>();
     for (const submission of live.submissions) {
-      if (
-        ids.has(submission.conversationId) &&
-        submission.type === "input" &&
-        submission.status === "queued"
-      )
+      const id = submission.conversationId;
+      if (!ids.has(id) || submission.type !== "input" || submission.status !== "queued") continue;
+      let keep = kept.get(id);
+      if (!keep) {
+        const items = (await harness.snapshot(InboxDoc, id, BACKGROUND_CONTEXT))?.items ?? [];
+        keep = new Set(
+          items.flatMap((item) =>
+            item.mode !== "write" && item.onAbort === "keep" ? [item.id] : [],
+          ),
+        );
+        kept.set(id, keep);
+      }
+      if (!keep.has(submission.id))
         await harness.abortSubmission(submission.id, BACKGROUND_CONTEXT);
     }
     // Only a foreground stop reads jobs: the store-open fence aborts every task, and its hundreds
@@ -2201,7 +2223,7 @@ function harnessSettings(
     // pi-durable ends a task cut off by 5 crashes in a row without committing a new state: a
     // tool call gets an error result, an extension task faults. Oppi's long in-process waits
     // commit nothing while they wait (a reporter delivering to a child, subagent `wait`, a
-    // background-job follower, a codemode script awaiting a parked confirm card), so a reporter
+    // codemode script awaiting a parked confirm card), so a reporter
     // would lose its child's answer after five restarts of an ordinary wait. Asks and confirm
     // cards themselves park (`requestUI`) and never count. Never end them, as 1.3.0 never
     // parked them.

@@ -3508,6 +3508,76 @@ describe("durable-native threads", () => {
     expect(f.storage.getSession(f.parent.id)).toBeUndefined();
   });
 
+  it("deleting a parent leaves its background child's running turn to finish, unreported", async () => {
+    let childStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      childStarted = resolve;
+    });
+    const childGate = gate();
+    let childAborted = false;
+    let reported = false;
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) {
+          reported = true;
+          return fauxAssistantMessage("NOTED");
+        }
+        if (text.includes("CHILD_TASK")) {
+          childStarted();
+          await childGate.wait(signal);
+          childAborted = signal?.aborted === true;
+          return fauxAssistantMessage("CHILD_ANSWER");
+        }
+        if (last.role === "toolResult") return fauxAssistantMessage("SPAWNED");
+        return spawnCall({ task: "CHILD_TASK long", name: "Long" });
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
+    await started;
+    const harness = await f.harness();
+    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    const childConversation = conversationOf(f.storage, child);
+    const parentConversation = conversationOf(f.storage, f.parent);
+    expect((await harness.snapshot(LiveDoc, childConversation, context))?.run).toBeDefined();
+
+    const dispatch = createSessionRoutes(
+      {
+        storage: f.storage,
+        sessions: f.manager,
+        sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
+        ensureSessionContextWindow: (session: Session) => session,
+      } as unknown as RouteContext,
+      createRouteHelpers(),
+    );
+    const path = `/workspaces/${f.workspace.id}/sessions/${f.parent.id}`;
+    const res = makeResponse();
+    await dispatch({
+      method: "DELETE",
+      path,
+      url: new URL(path, "http://localhost"),
+      req: makeRequest() as never,
+      res: res as never,
+    });
+    expect(res.statusCode).toBe(200);
+
+    // Delete aborts the parent conversation's work: its reporter and the anchor that owns the
+    // background child end, but the abort does not reach into the child's conversation. Its
+    // running turn goes on and answers; nobody reports that answer to the deleted parent.
+    const live = (await harness.inspect(context)).tasks.map(({ record }) => record);
+    expect(live.filter((task) => task.conversationId === parentConversation)).toEqual([]);
+    expect((await harness.snapshot(LiveDoc, childConversation, context))?.run).toBeDefined();
+    childGate.open();
+    // The child answers, settles and auto-stops; with nothing left the store closes too.
+    await until(() => !f.manager.isActive(child.id), "the child to answer and stop");
+    expect(childAborted).toBe(false);
+    const trace = (await f.manager.getServerDurableTrace(child.id, "full"))!;
+    expect(trace.filter((event) => event.type === "assistant").at(-1)?.text).toBe("CHILD_ANSWER");
+    expect(reported).toBe(false);
+    expect(f.storage.getSession(f.parent.id)).toBeUndefined();
+    expect(f.storage.getSession(child.id)).toBeDefined();
+  });
+
   it("deletes a session tree's store with its last Session and leaves other stores alone", async () => {
     const f = await fixture(
       model(({ last, text }) => {

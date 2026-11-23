@@ -1164,14 +1164,22 @@ export class DurableBackend implements AgentBackend {
     for (const id of this.branches()) if (await this.conversationHasWork(id)) return true;
     return false;
   }
-  /** A live run or queued input in conversation `id`, read from the store. */
+  /**
+   * A live run or queued input in conversation `id`, read from the store. Input a Stop kept
+   * (`onAbort: "keep"`, a background job's result) waits in an idle conversation for the next
+   * input to place it, so it starts no run and is no pending work: counting it would hold the
+   * session forever.
+   */
   private async conversationHasWork(id: ConversationId): Promise<boolean> {
     const { harness } = await this.host.open();
     const [live, inbox] = await Promise.all([
       harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT),
       harness.snapshot(InboxDoc, id, BACKGROUND_CONTEXT),
     ]);
-    return live?.run !== undefined || (inbox?.items.length ?? 0) > 0;
+    return (
+      live?.run !== undefined ||
+      (inbox?.items.some((item) => item.mode === "write" || item.onAbort !== "keep") ?? false)
+    );
   }
   /** Stopping the session stops every branch's work, the branches it left included. */
   private async abortBranches(): Promise<void> {

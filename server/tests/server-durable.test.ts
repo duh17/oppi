@@ -300,6 +300,34 @@ function createDurableSession(storage: Storage, name: string): Session {
   return session;
 }
 
+/** The sessions routes over `manager`, with the runtime router's stop, as the server builds them. */
+function sessionRoute(manager: SessionManager, storage: Storage) {
+  const dispatch = createSessionRoutes(
+    {
+      storage,
+      sessions: manager,
+      sessionRuntimes: Object.assign(Object.create(manager) as SessionManager, {
+        stopSessionIfActive: async (sessionId: string) => {
+          if (manager.isActive(sessionId)) await manager.stopSession(sessionId);
+        },
+      }),
+      ensureSessionContextWindow: (session: Session) => session,
+    } as unknown as RouteContext,
+    createRouteHelpers(),
+  );
+  return async (method: string, path: string, body?: unknown) => {
+    const res = makeResponse();
+    await dispatch({
+      method,
+      path,
+      url: new URL(path, "http://localhost"),
+      req: makeRequest(body),
+      res: res as never,
+    });
+    return res;
+  };
+}
+
 function attachHost(
   runtime: DurableHarness,
   harness: Harness,
@@ -2697,7 +2725,7 @@ describe("server durable managed runtime", () => {
     expect(f.faux.state.callCount).toBe(1);
   });
 
-  it("keeps a conversation-owned background job alive after a full server Stop and preserves its result on resume", async () => {
+  it("keeps a conversation-owned background job alive after a full server Stop, and its result wakes the session", async () => {
     const f = await fixture([
       fauxAssistantMessage(
         [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
@@ -2750,10 +2778,13 @@ describe("server durable managed runtime", () => {
         (await harness.inspect(context)).tasks.find(({ record }) => record.id === job.taskId)
           ?.record.state.status,
       ).toBe("running");
+      expect(f.manager.isActive(f.session.id)).toBe(false);
       finish();
       await harness.waitForTask(job.taskId, context);
+      // The stopped session started again for the result before it was submitted.
+      expect(f.manager.isActive(f.session.id)).toBe(true);
       await (await harness.conversation(id, context))!.waitForIdle(context);
-      await f.manager.startSession(f.session.id, f.workspace);
+      expect(f.faux.state.callCount).toBe(3);
       const history = (await f.manager.runCommand(f.session.id, {
         type: "get_messages",
       })) as Array<{ role: string; content: unknown }>;
@@ -2824,6 +2855,200 @@ describe("server durable managed runtime", () => {
       finish();
       observed.unsubscribe();
     }
+  });
+
+  it("auto-stops an idle autoStop session whose job result a Stop kept queued", async () => {
+    let holding!: () => void;
+    const held = new Promise<void>((resolve) => {
+      holding = resolve;
+    });
+    const f = await fixture([
+      fauxAssistantMessage(
+        [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("STARTED"),
+      async (_transcript, options) => {
+        holding();
+        await new Promise<void>((_resolve, reject) => {
+          options!.signal!.addEventListener("abort", () => reject(options!.signal!.reason), {
+            once: true,
+          });
+        });
+        return fauxAssistantMessage("Must not finish the interrupted turn");
+      },
+      fauxAssistantMessage("JOB_RESULT_RECEIVED"),
+    ]);
+    const row = f.storage.getSession(f.session.id)!;
+    row.launch = { ...row.launch, autoStop: true };
+    f.storage.saveSession(row);
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.spyOn(NodeExecutionEnv.prototype, "exec").mockImplementation(async (_command, options) => {
+      entered();
+      await gate;
+      options?.onOutput?.("HOST_RESULT");
+      return { ok: true, value: { exitCode: 0, stdout: "HOST_RESULT", stderr: "" } };
+    });
+    const opening = vi.spyOn(SessionHost.prototype, "open");
+    await f.manager.startSession(f.session.id, f.workspace);
+    const observed = observe(f.manager, f.session.id);
+    try {
+      const settled = observed.next((message) => message.type === "agent_settled");
+      await f.manager.sendPrompt(f.session.id, "Start background job");
+      await started;
+      await settled;
+      // The running job holds the session: its result will wake it.
+      expect(f.manager.isActive(f.session.id)).toBe(true);
+      const { harness } = await opening.mock.results[0]!.value;
+      const id = f.storage.getSession(f.session.id)!.serverDurable!
+        .conversationId as ConversationId;
+      await f.manager.sendPrompt(f.session.id, "Hold a turn");
+      await held;
+      const job = (await harness.snapshot(DurableJobs, id, context))!.jobs[0]!;
+      finish();
+      // The runner ends once the result is admitted, queued behind the held turn.
+      await harness.waitForTask(job.taskId, context);
+      await f.manager.sendAbort(f.session.id);
+      // Stop keeps the result queued for the next message, and it does not hold the session.
+      await vi.waitFor(() => expect(f.manager.isActive(f.session.id)).toBe(false), {
+        timeout: 8_000,
+      });
+      expect(f.faux.state.callCount).toBe(3);
+      // Its idle store closed with it; opening it again fences the stopped conversation, and the
+      // result, which starts no run, stays for the next message.
+      await f.manager.startSession(f.session.id, f.workspace);
+      const { harness: reopened } = await opening.mock.results.at(-1)!.value;
+      expect(reopened).not.toBe(harness);
+      expect((await reopened.snapshot(InboxDoc, id, context))!.items).toEqual([
+        expect.objectContaining({ mode: "followUp", onAbort: "keep" }),
+      ]);
+      // The next message joins the kept result: one turn reads the result, then the message, and
+      // answers once. The model never spends a turn on the result before it sees the message.
+      const next = observe(f.manager, f.session.id);
+      const settledAgain = next.next((message) => message.type === "agent_settled");
+      await f.manager.sendPrompt(f.session.id, "Next message");
+      await settledAgain;
+      next.unsubscribe();
+      expect(f.faux.state.callCount).toBe(4);
+      const messages = (await (await reopened.conversation(id, context))!.context(context))
+        .messages;
+      const result = messages.findIndex((message) =>
+        JSON.stringify(message.content).includes("HOST_RESULT"),
+      );
+      expect(
+        messages.slice(result).map((message) => {
+          const text = JSON.stringify(message.content);
+          return text.includes("HOST_RESULT")
+            ? "result"
+            : text.includes("Next message")
+              ? "next"
+              : text.includes("JOB_RESULT_RECEIVED")
+                ? "answer"
+                : message.role;
+        }),
+      ).toEqual(["result", "next", "answer"]);
+    } finally {
+      finish();
+      observed.unsubscribe();
+    }
+  });
+
+  it("kills a deleted session's background job instead of starting a turn nobody watches", async () => {
+    const f = await fixture([
+      fauxAssistantMessage(
+        [fauxToolCall("background_job", { action: "start", command: "controlled host job" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("STARTED"),
+      fauxAssistantMessage("UNATTENDED_TURN"),
+    ]);
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let cancelled = false;
+    vi.spyOn(NodeExecutionEnv.prototype, "exec").mockImplementation(
+      async (_command, _options, execContext) => {
+        entered();
+        await new Promise<void>((resolve) => {
+          execContext.abortSignal?.addEventListener(
+            "abort",
+            () => {
+              cancelled = true;
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        return { ok: false, error: { code: "aborted", message: "aborted" } } as never;
+      },
+    );
+    const opening = vi.spyOn(SessionHost.prototype, "open");
+    await f.manager.startSession(f.session.id, f.workspace);
+    const observed = observe(f.manager, f.session.id);
+    const settled = observed.next((message) => message.type === "agent_settled");
+    await f.manager.sendPrompt(f.session.id, "Start background job");
+    await started;
+    await settled;
+    observed.unsubscribe();
+    const { harness } = await opening.mock.results[0]!.value;
+    const id = f.storage.getSession(f.session.id)!.serverDurable!.conversationId as ConversationId;
+    const job = (await harness.snapshot(DurableJobs, id, context))!.jobs[0]!;
+    // A fork keeps the store open after the source goes, so the job's runner would live on.
+    const { messages: forkPoints } = (await f.manager.runCommand(f.session.id, {
+      type: "get_fork_messages",
+    })) as { messages: Array<{ entryId: string }> };
+    const route = sessionRoute(f.manager, f.storage);
+    const base = `/workspaces/${f.workspace.id}/sessions/${f.session.id}`;
+    const forked = await route("POST", `${base}/fork`, { entryId: forkPoints[0]!.entryId });
+    expect(forked.statusCode).toBe(201);
+    const fork = (JSON.parse(forked.body) as { session: Session }).session;
+    const storeId = f.storage.getSession(f.session.id)!.serverDurable!.storeId;
+    expect(storeId).toBeDefined();
+    expect(fork.serverDurable?.storeId).toBe(storeId);
+
+    expect((await route("DELETE", base)).statusCode).toBe(200);
+    // The job was killed and its runner ended without a report; no turn ran for it.
+    expect(cancelled).toBe(true);
+    await harness.waitForTask(job.taskId, context);
+    expect((await harness.snapshot(DurableJobs, id, context))!.jobs[0]).toMatchObject({
+      status: "cancelled",
+      delivered: true,
+    });
+    await (await harness.conversation(id, context))!.waitForIdle(context);
+    expect(f.faux.state.callCount).toBe(2);
+    expect(f.storage.getSession(f.session.id)).toBeUndefined();
+  });
+
+  it("deletes a session whose store cannot open", async () => {
+    const f = await fixture([]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    await f.manager.stopSession(f.session.id);
+    // Close every store, then corrupt this one's database: opening it now fails.
+    await f.manager.close();
+    managers.splice(managers.indexOf(f.manager), 1);
+    writeFileSync(
+      join(durableStoreDir(f.dir, f.session.id), "session.sqlite"),
+      "not a sqlite file",
+    );
+    const storage = new Storage(f.dir);
+    const restarted = new SessionManager(storage);
+    managers.push(restarted);
+    expect(storage.getSession(f.session.id)?.serverDurable?.conversationId).toBeDefined();
+
+    const deleted = await sessionRoute(restarted, storage)(
+      "DELETE",
+      `/workspaces/${f.workspace.id}/sessions/${f.session.id}`,
+    );
+    expect(deleted.statusCode).toBe(200);
+    expect(storage.getSession(f.session.id)).toBeUndefined();
   });
 
   it("does not confirm cancellation when the sandbox environment cannot prove the guest stopped", async () => {
