@@ -290,20 +290,24 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         buildBottomChrome()
 
         let hairline = 1 / max(traitCollection.displayScale, 1)
+        // The Duo's vertical status rail takes a side of the safe area and swallows
+        // touches; content pinned to the view's edge put Collapse and the options'
+        // trailing ends under it.
+        let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            divider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            header.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            header.topAnchor.constraint(equalTo: safe.topAnchor),
+            divider.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             divider.topAnchor.constraint(equalTo: header.bottomAnchor),
             divider.heightAnchor.constraint(equalToConstant: hairline),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: divider.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomChrome.topAnchor),
-            bottomChrome.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomChrome.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomChrome.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            bottomChrome.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             // The custom answer stays above the keyboard, so a long option list
             // cannot scroll it out of reach.
             bottomChrome.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),

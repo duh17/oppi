@@ -681,6 +681,14 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let sheet = app.descendants(matching: .any)["ask.approval.scroll"]
         XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "Expanded ask sheet did not open")
         attachScreenshot("ask-sheet")
+        // The row's trailing end: on the Duo the system status rail sits over the sheet's
+        // top-trailing corner and swallows touches unless the content keeps to the safe area.
+        sheet.buttons["ask.option.sheet"].coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        XCTAssertTrue(
+            sheet.buttons.matching(NSPredicate(format: "identifier == %@ AND value == %@", "ask.option.sheet", "Selected"))
+                .firstMatch.waitUntilExists(timeout: 5),
+            "A tap on the first option's trailing end must select it"
+        )
         sheet.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Popover")).firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Next")).firstMatch.tap()
         XCTAssertTrue(
