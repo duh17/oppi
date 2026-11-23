@@ -473,7 +473,7 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
       BACKGROUND_POLICY.afterWait,
       BACKGROUND_POLICY.immediate,
       "A running background job shows a pill. Finished results arrive together at the next safe boundary, or once if this session is idle. Do not reply only to acknowledge them. Never poll with sleep, ps, pgrep, top, pidwait, or log tailing.",
-      "Do not use bash or background_job for commands that read or print secrets. Use secret_run.",
+      "Do not use bash or background_job for commands that read or print secrets.",
     ],
     executionMode: "parallel",
     parameters: BashParams as ClassicParams<typeof BashParams>,

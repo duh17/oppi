@@ -1006,7 +1006,7 @@ export const DurableBackgroundJobs = defineExtension({
         `${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.stayForeground} ` +
         "background_job start backgrounds immediately. cancel only stops a job. Finished output is delivered as a follow-up. " +
         POLL_RULE +
-        " Do not use bash or background_job for commands that read or print secrets. Use secret_run.",
+        " Do not use bash or background_job for commands that read or print secrets.",
     ),
   ],
 });
