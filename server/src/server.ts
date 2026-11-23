@@ -203,6 +203,8 @@ const LIVE_ACTIVITY_STOP_END_MS = 3_000;
 const LIVE_ACTIVITY_REVOKE_END_MS = 3_000;
 /** Longest shutdown waits for a post-restart resume start already in flight. */
 const RESTART_RESUME_DRAIN_MS = 10_000;
+/** Longest shutdown waits for a model catalog refresh and Pi's credential writes to finish. */
+const MODEL_WRITES_DRAIN_MS = 10_000;
 const MIN_UPLOAD_GC_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_UPLOAD_GC_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -1335,6 +1337,7 @@ export class Server {
       this.socketAccess.clear();
       await this.uploadGcInFlight;
       await this.extensionProviderCatalog?.dispose();
+      await this.settleModelWrites();
       await this.mcp?.dispose();
     }
 
@@ -1349,6 +1352,27 @@ export class Server {
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
     if (closeFailure) throw closeFailure.reason;
+  }
+
+  /**
+   * Start leaves a catalog refresh running, and Pi's refresh reads `auth.json` under a lock that
+   * creates it and writes `models-store.json`. Wait for it, and for credential writes such as a
+   * rotated OAuth token, so nothing lands in the agent directory after stop. Bounded: a refresh
+   * stuck on the network must not hold shutdown.
+   */
+  private async settleModelWrites(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const settled = await Promise.race([
+      Promise.all([this.models?.settled(), this.modelRuntime?.settleCredentialWrites()]).then(
+        () => true,
+        () => true,
+      ),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), MODEL_WRITES_DRAIN_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!settled) log.warn("models.shutdown_drain_timeout", { ms: MODEL_WRITES_DRAIN_MS });
   }
 
   private releaseLocalApiBinding(): void {

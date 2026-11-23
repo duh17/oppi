@@ -27,6 +27,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { DurableBackgroundJobs } from "../plugins/background-jobs/server.js";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
+import { POLL_RULE } from "../plugins/background-jobs/jobs.js";
 import { DurableBackend } from "../src/durable-backend.js";
 import { DurableSessionDoc } from "../src/durable-session-doc.js";
 import { DurableUI } from "../src/durable-ui.js";
@@ -1221,7 +1222,7 @@ describe("native Durable background jobs", () => {
     expect(f.counts().executions).toBe(1);
     const results = (await f.root.context(context)).messages.filter((m) => m.role === "toolResult");
     expect(results.at(-1)).toMatchObject({ isError: true });
-    expect(JSON.stringify(results.at(-1))).toContain("Do NOT poll");
+    expect(JSON.stringify(results.at(-1))).toContain(POLL_RULE);
     f.finish.resolve();
     await delivery(f.harness, f.root);
   });

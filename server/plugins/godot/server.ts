@@ -270,7 +270,15 @@ export const DurableGodot = defineExtension({
   name: GODOT_EXTENSION,
   runtimes: ["host", "sandbox"],
   tools: [godotStatus, godotLogs, godotCapture, godotInput, godotReload, godotExport],
-  sections: [section("godot-guidelines", () => GODOT_GUIDELINES.join("\n"))],
+  // Only when this request offers a Godot tool: an Agent that cannot edit loads the extension
+  // without its tools, and guidance for tools it lacks is noise.
+  sections: [
+    section("godot-guidelines", ({ agent }) =>
+      agent.tools.some((tool) => (Object.values(GODOT_TOOL_NAMES) as string[]).includes(tool.name))
+        ? GODOT_GUIDELINES.join("\n")
+        : undefined,
+    ),
+  ],
 });
 
 /** The plugin facet. */

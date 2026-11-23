@@ -145,6 +145,15 @@ export class ModelCatalog {
     }
   }
 
+  /**
+   * The background refresh `refresh()` started, if one is still running; never rejects. Pi's
+   * refresh reads `auth.json` under a lock that creates it and writes `models-store.json`, so a
+   * stop waits for it rather than leave those writes behind.
+   */
+  settled(): Promise<void> {
+    return this.refreshInFlight ?? Promise.resolve();
+  }
+
   private populateFromRegistry(): void {
     const defaultModel = this.defaultModelRef();
     this.catalog = modelCandidatesFromRegistry(this.registry, this.getAllowlist()).map(

@@ -1023,16 +1023,10 @@ describe("plugins on the extension list", () => {
         },
       ],
     });
-    // Oppi's own: Ask's guidelines are one sentence for every conversation; Project Context
-    // reads each conversation's document.
+    // Oppi's own: Ask's guidelines render only for a request that offers the ask tool, and Project
+    // Context reads each conversation's document, so neither has one text to show.
     const ask = await detail("ask");
-    expect(ask.promptSections).toEqual([
-      {
-        name: "ask-guidelines",
-        text: expect.stringContaining("Call ask at most ONCE per turn"),
-        perConversation: false,
-      },
-    ]);
+    expect(ask.promptSections).toEqual([{ name: "ask-guidelines", perConversation: true }]);
     expect((ask.toolDefinitions as { name: string }[]).map((tool) => tool.name)).toEqual(["ask"]);
     const projectContext = await detail("oppi-project-context");
     expect(projectContext.promptSections).not.toHaveLength(0);

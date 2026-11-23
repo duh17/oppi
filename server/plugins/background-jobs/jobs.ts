@@ -8,7 +8,7 @@
  */
 
 export const POLL_RULE =
-  "Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken.";
+  "Do not poll for it (`sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): the result arrives on its own, and each poll spends a turn. Do other work, or end your reply and wait to be woken.";
 
 const MAX_TIMEOUT_SECONDS = 2_147_483_647 / 1000;
 const DEFAULT_MAX_RUNNING = 8;

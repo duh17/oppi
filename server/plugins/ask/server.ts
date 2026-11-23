@@ -124,10 +124,13 @@ export const DurableAsk = defineExtension({
   sections: [
     section(
       "ask-guidelines",
-      () =>
-        "Call ask at most ONCE per turn. Bundle all questions. Explore discoverable facts with tools first; " +
-        "ask early for preferences and tradeoffs. Provide 2-6 clear options, recommended first. " +
-        "Use multiSelect when several options can apply. If ignored, use your best judgment; do not re-ask.",
+      // Only when this request offers the tool: an Agent without `ask` still loads the extension.
+      ({ agent }) =>
+        agent.tools.some((tool) => tool.name === ask.name)
+          ? "Call ask at most once per turn, with every question bundled into that call. Explore discoverable facts with tools first; " +
+            "ask early for preferences and tradeoffs. Provide 2-6 clear options, recommended first. " +
+            "Use multiSelect when several options can apply. If ignored, use your best judgment; do not re-ask."
+          : undefined,
     ),
   ],
 });

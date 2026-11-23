@@ -279,7 +279,7 @@ export function createAskFactory(): ExtensionFactory {
       promptSnippet:
         "Ask the user clarifying questions — prefer asking over guessing when intent is ambiguous",
       promptGuidelines: [
-        "Call ask at most ONCE per turn. Bundle all your questions into that one call.",
+        "Call ask at most once per turn, with every question bundled into that call.",
         "Two kinds of unknowns — treat them differently:" +
           "\n  - Discoverable facts (file locations, existing patterns, API shapes): explore first via read/bash/grep. Never ask what you can look up." +
           "\n  - Preferences and tradeoffs (approaches, scope, naming, conventions): ask early. These can't be discovered from the codebase.",

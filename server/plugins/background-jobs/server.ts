@@ -1000,14 +1000,22 @@ export const DurableBackgroundJobs = defineExtension({
   // Drawn again from the job list when a Session attaches, after a server restart too.
   surfaces: [panel],
   sections: [
-    section(
-      "background-jobs",
-      () =>
+    // Rendered for the tools this request offers: a read-only Agent can keep `bash` without
+    // `background_job`, and neither needs guidance for a tool it lacks.
+    section("background-jobs", ({ agent }) => {
+      const offered = (name: string): boolean => agent.tools.some((tool) => tool.name === name);
+      const hasJobTool = offered(backgroundJob.name);
+      if (!offered(bash.name) && !hasJobTool) return undefined;
+      return (
         `${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.stayForeground} ` +
-        "background_job start backgrounds immediately. cancel only stops a job. Finished output is delivered as a follow-up. " +
+        (hasJobTool
+          ? "background_job start backgrounds immediately. cancel only stops a job. "
+          : "") +
+        "Finished output is delivered as a follow-up. " +
         POLL_RULE +
-        " Do not use bash or background_job for commands that read or print secrets.",
-    ),
+        ` Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.`
+      );
+    }),
   ],
 });
 

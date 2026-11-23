@@ -12,6 +12,7 @@ import {
   createJobManager,
   formatBackgroundNotice,
   type JobExecRequest,
+  POLL_RULE,
   runBackgroundPolicy,
   wrapBackgroundCommand,
 } from "./jobs.ts";
@@ -57,7 +58,7 @@ describe("background job notice", () => {
     const notice = formatBackgroundNotice("bash-1");
     expect(notice).toContain("bash-1");
     expect(notice).toContain("follow-up");
-    expect(notice).toContain("Do NOT poll");
+    expect(notice).toContain(POLL_RULE);
     expect(notice).toContain("sleep");
     expect(notice).toContain("end your reply");
   });
@@ -69,10 +70,10 @@ describe("bash background advice", () => {
     expect(bashBackgroundAdvice("npm test && echo done", false)).toBeUndefined();
     expect(bashBackgroundAdvice("cmd >& /tmp/out", false)).toBeUndefined();
     expect(bashBackgroundAdvice("sleep 2", false)).toBeUndefined();
-    expect(bashBackgroundAdvice("sleep 2", true)).toContain("Do NOT poll");
-    expect(bashBackgroundAdvice("ps aux", true)).toContain("Do NOT poll");
-    expect(bashBackgroundAdvice("sleep 1 && pgrep npm", true)).toContain("Do NOT poll");
-    expect(bashBackgroundAdvice("tail -f /tmp/build.log", true)).toContain("Do NOT poll");
+    expect(bashBackgroundAdvice("sleep 2", true)).toContain(POLL_RULE);
+    expect(bashBackgroundAdvice("ps aux", true)).toContain(POLL_RULE);
+    expect(bashBackgroundAdvice("sleep 1 && pgrep npm", true)).toContain(POLL_RULE);
+    expect(bashBackgroundAdvice("tail -f /tmp/build.log", true)).toContain(POLL_RULE);
     expect(bashBackgroundAdvice("tail -n 20 /tmp/build.log", true)).toBeUndefined();
     expect(bashBackgroundAdvice("printf hi", true)).toBeUndefined();
   });
@@ -372,7 +373,7 @@ describe("job manager", () => {
     expect("error" in started).toBe(false);
     if ("error" in started) return;
     expect(started.jobId).toBe("bash-1");
-    expect(started.notice).toContain("Do NOT poll");
+    expect(started.notice).toContain(POLL_RULE);
     expect(deliveries).toHaveLength(0);
     expect(runner.pending).toHaveLength(1);
 
