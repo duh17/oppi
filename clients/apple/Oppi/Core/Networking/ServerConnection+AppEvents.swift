@@ -227,6 +227,20 @@ extension ServerConnection {
 
     static let sessionDeletedNotification = Notification.Name("ServerConnection.sessionDeleted")
 
+    /// Tells the windows `workspaceId` on `serverId` is gone: a catalog read
+    /// that succeeded no longer lists it (`WorkspaceStore.loadServer`). The
+    /// window leaves it as it does after this device's own delete
+    /// (`SceneNavigation.leaveDeletedWorkspace`).
+    static func postWorkspaceDeleted(serverId: String, workspaceId: String) {
+        NotificationCenter.default.post(
+            name: workspaceDeletedNotification,
+            object: nil,
+            userInfo: ["serverId": serverId, "workspaceId": workspaceId]
+        )
+    }
+
+    static let workspaceDeletedNotification = Notification.Name("ServerConnection.workspaceDeleted")
+
     /// What a pane can offer while this connection's server is unreachable
     /// (`PaneConnectionStatus.unreachable`). Every connection today is to a
     /// remote server, which can only be tried again; the Mac's own server will

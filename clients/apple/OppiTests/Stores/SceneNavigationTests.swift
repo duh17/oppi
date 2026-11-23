@@ -381,6 +381,16 @@ struct SceneNavigationShellRoutingTests {
         #expect(navigation.visibleHostSwitcherDestination == .serverSettings)
     }
 
+    @Test func leaveDeletedWorkspaceKeepsTheSameIdOnAnotherServer() {
+        let navigation = SceneNavigation()
+        let selected = WorkspaceNavTarget(serverId: "server-1", workspace: makeTestWorkspace(id: "workspace-1"))
+        navigation.open(.place(.sessions(selected)))
+
+        navigation.leaveDeletedWorkspace(serverId: "server-2", workspaceId: "workspace-1")
+
+        #expect(navigation.currentPlace == .sessions(selected))
+    }
+
     @Test func leaveDeletedWorkspaceNoopsWhenNothingIsSelected() {
         let navigation = SceneNavigation()
         navigation.app.launchPhase = .ready

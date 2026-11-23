@@ -314,6 +314,13 @@ final class OppiApp {
                   let sessionId = notification.userInfo?["sessionId"] as? String else { return }
             app.navigation.removeSessionRoute(serverId: serverId, sessionId: sessionId)
         }
+        // A workspace deleted elsewhere (another device, the CLI) is left as
+        // after this device's own delete.
+        observeAppEvent(ServerConnection.workspaceDeletedNotification) { app, notification in
+            guard let serverId = notification.userInfo?["serverId"] as? String,
+                  let workspaceId = notification.userInfo?["workspaceId"] as? String else { return }
+            app.navigation.leaveDeletedWorkspace(serverId: serverId, workspaceId: workspaceId)
+        }
         observeAppEvent(AppFont.didRebuildNotification) { _, _ in
             MarkdownSegmentCache.shared.clearAll()
             ToolRowRenderCache.evictAll()

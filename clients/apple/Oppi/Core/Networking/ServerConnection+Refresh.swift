@@ -330,7 +330,15 @@ extension ServerConnection {
             case .superseded:
                 return
 
-            case .success:
+            case .success(_, _, let removedWorkspaceIds):
+                // Deleted on another device or from the CLI: the window leaves
+                // its screen. Only a successful complete list says so; a failed
+                // read keeps the catalog as it was.
+                if let serverId = self.currentServerId {
+                    for workspaceId in removedWorkspaceIds {
+                        Self.postWorkspaceDeleted(serverId: serverId, workspaceId: workspaceId)
+                    }
+                }
                 self.recordRefreshEvent(
                     "workspace_catalog.end",
                     metadata: [

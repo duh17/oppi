@@ -87,7 +87,10 @@ enum WorkspaceCatalogMerge {
 }
 
 enum WorkspaceCatalogLoadOutcome: Equatable, Sendable {
-    case success(workspaceCount: Int, skillCount: Int)
+    /// `removedWorkspaceIds`: workspaces the store held (fetched or cached)
+    /// when the read began that this complete list no longer has, so the
+    /// server deleted them.
+    case success(workspaceCount: Int, skillCount: Int, removedWorkspaceIds: [String])
     case failure(WorkspaceCatalogLoadFailure)
     case superseded
 }
@@ -453,6 +456,9 @@ final class WorkspaceStore {
         defer { finishSyncIfOwned(forServer: serverId, token: syncToken) }
         guard !Task.isCancelled, isCurrent() else { return .superseded }
 
+        // Only a workspace held before the request went out can be missing
+        // from its answer: one this device creates meanwhile is newer than it.
+        let idsBeforeFetch = workspacesByServer[serverId]?.map(\.id) ?? []
         async let fetchCatalog = api.listWorkspaceCatalog()
         async let fetchSkills = api.listSkills()
 
@@ -470,6 +476,8 @@ final class WorkspaceStore {
                 stored: workspacesByServer[serverId] ?? [],
                 deleted: deleted
             )
+            let listedIds = Set(catalog.workspaces.map(\.id))
+            let removedWorkspaceIds = idsBeforeFetch.filter { !listedIds.contains($0) }
             workspacesByServer[serverId] = ws
             // A marker is done once the server stops listing that workspace or
             // lists a newer row for it.
@@ -507,7 +515,11 @@ final class WorkspaceStore {
                 await cache.saveWorkspaces(ws, serverId: serverId)
                 await cache.saveSkills(sk, serverId: serverId)
             }
-            return .success(workspaceCount: ws.count, skillCount: sk.count)
+            return .success(
+                workspaceCount: ws.count,
+                skillCount: sk.count,
+                removedWorkspaceIds: removedWorkspaceIds
+            )
         } catch {
             guard !Task.isCancelled,
                   isCurrent(),
