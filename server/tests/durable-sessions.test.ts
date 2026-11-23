@@ -4192,6 +4192,59 @@ describe("durable engine on create requests", () => {
     expect(f.storage.getSession(pluggedId)?.warnings ?? []).toEqual([]);
   });
 
+  it("starts a plain durable session with only the tools its --tools or --no-tools names", async () => {
+    const f = await fixture(model(() => fauxAssistantMessage("PLAIN_ANSWER")));
+    for (const [policy, expected] of [
+      [{ tools: ["read"] }, ["read"]],
+      [{ noTools: "all" }, []],
+    ] as const) {
+      const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
+        prompt: "Look around",
+        engine: "durable",
+        ...policy,
+      });
+      expect(created.status).toBe(201);
+      const sessionId = (created.body.session as Session).id;
+      const conversation = conversationOf(f.storage, sessionId);
+      const harness = await f.openStore(sessionId);
+      await until(
+        async () => (await userTexts(harness, conversation)).includes("Look around"),
+        "the plain session's first prompt",
+      );
+      expect((await harness.snapshot(AgentDoc, conversation, context))?.tools).toEqual(expected);
+    }
+  });
+
+  it("keeps a tool an Agent turned off out of its durable session when it attaches again", async () => {
+    const f = await fixture(model(() => fauxAssistantMessage("QUIET_ANSWER")));
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Quiet",
+      capabilities: { ask: false },
+    });
+    const created = await route(f, "POST", `/agents/${agent.id}/sessions`, {
+      prompt: { text: "Work quietly" },
+      target: { workspaceId: f.workspace.id },
+      engine: "durable",
+    });
+    expect(created.status).toBe(201);
+    const sessionId = (created.body.session as Session).id;
+    const conversation = conversationOf(f.storage, sessionId);
+    const tools = async () =>
+      (await (await f.openStore(sessionId)).snapshot(AgentDoc, conversation, context))?.tools;
+    await until(
+      async () =>
+        (await userTexts(await f.openStore(sessionId), conversation)).includes("Work quietly"),
+      "the agent's first prompt",
+    );
+    expect(await tools()).toContain("read");
+    expect(await tools()).not.toContain("ask");
+
+    await f.manager.stopSession(sessionId);
+    await f.manager.startSession(sessionId, f.workspace);
+    expect(await tools()).toContain("read");
+    expect(await tools()).not.toContain("ask");
+  });
+
   it.each([true, false])(
     "runs a durable-only Agent's schedule durable, never classic (durable on: %s)",
     async (durableOn) => {

@@ -62,7 +62,7 @@ import {
   type ToolSearchDocument,
 } from "./pi-mcp-internals.js";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
-import type { AgentMcpServerFact } from "./agent-definition.js";
+import type { AgentMcpSelection, AgentMcpServerFact } from "./agent-definition.js";
 import type { SandboxMcpOptions } from "./sandbox-mcp.js";
 
 const log = createLogger({ base: { component: "durable_mcp" } });
@@ -93,6 +93,8 @@ interface Server {
   /** When the first connection attempt began; undefined before it. */
   connectStartedAt?: number;
   connectRecorded: boolean;
+  /** The MCP tool names an Agent lets this server offer; undefined offers every one. */
+  tools?: ReadonlySet<string>;
 }
 
 interface Registered {
@@ -120,6 +122,13 @@ export interface DurableMcpOptions {
    * namespace, so a blocked server cannot appear in the MCP section or the codemode prompt.
    */
   servers?: readonly string[];
+  /**
+   * An Agent's per-server tool lists, keyed by `mcp.json` name (`compiled.mcp.tools`). A server
+   * with a list registers only those tools, so the model, codemode scripts and `tool_search`
+   * never see the rest, also before its tool list is known and the Agent's compile could name
+   * them. A server with no entry, or `"all"`, offers every tool.
+   */
+  tools?: AgentMcpSelection;
   /**
    * Pi's effective `allowedToolNames` for this session (`effectiveAllowedTools`): the policy's
    * allow list, undefined when it names none. The empty list allows nothing, so no server opens.
@@ -455,7 +464,19 @@ export class DurableMcp {
       const key = options.toolCache.key(entry);
       const cacheable = reachedOnlyByCodemode(entry);
       const snapshot = cacheable ? cached.get(key) : undefined;
-      return { entry, key, cacheable, connectRecorded: false, ...(snapshot ? { snapshot } : {}) };
+      // Matched by namespace, as `servers` is: `chrome-devtools` and `chrome_devtools` are one.
+      const namespace = internals.mcpNamespace(entry.name);
+      const selected = Object.entries(options.tools ?? {}).find(
+        ([name]) => internals.mcpNamespace(name) === namespace,
+      )?.[1];
+      return {
+        entry,
+        key,
+        cacheable,
+        connectRecorded: false,
+        ...(snapshot ? { snapshot } : {}),
+        ...(selected && selected !== "all" ? { tools: new Set(selected) } : {}),
+      };
     });
     this.configErrors = configErrors;
     this.credentials = new internals.McpOAuthCredentialStore();
@@ -726,7 +747,7 @@ export class DurableMcp {
     this.offerTools(this.enabledToolNames());
   }
 
-  private setTools({ entry, connection, snapshot }: Server): void {
+  private setTools({ entry, connection, snapshot, tools }: Server): void {
     if (!connection || !snapshot) return;
     const server = entry.name;
     const description = entry.config.description?.trim();
@@ -755,6 +776,8 @@ export class DurableMcp {
       return name;
     };
     for (const tool of snapshot.tools) {
+      // A tool the Agent did not name is never registered: nothing can offer, load or call it.
+      if (tools && !tools.has(tool.name)) continue;
       const name = assignName(tool);
       const exposure = this.internals.getMcpToolExposure(entry.config, tool.name);
       if (exposure === "hidden") continue;

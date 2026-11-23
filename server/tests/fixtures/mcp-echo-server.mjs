@@ -3,7 +3,9 @@
 // Appends a line to $MCP_ECHO_MARKER at process start (proves a spawn) and one
 // per tools/call (proves the call reached the server). With MCP_ECHO_ROOTS set it also
 // asks the client for `roots/list` after initialization and records the answer. With
-// MCP_ECHO_IMAGE set to a PNG file, each call's result also carries that image.
+// MCP_ECHO_IMAGE set to a PNG file, each call's result also carries that image. With
+// MCP_ECHO_SHOUT set it also lists a `shout` tool, which answers as `echo` does, so a test can
+// narrow a server to one of its tools.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -47,6 +49,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             },
             annotations: { readOnlyHint: true },
           },
+          ...(process.env.MCP_ECHO_SHOUT
+            ? [
+                {
+                  name: "shout",
+                  description: "Shout the given text back.",
+                  inputSchema: {
+                    type: "object",
+                    properties: { text: { type: "string" } },
+                    required: ["text"],
+                  },
+                },
+              ]
+            : []),
         ],
       });
       break;

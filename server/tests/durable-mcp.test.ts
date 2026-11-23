@@ -507,6 +507,80 @@ describe("server durable MCP (host)", () => {
     expect(results[2]).toContain("mcp__loud__echo unavailable");
   }, 30_000);
 
+  it("keeps an Agent's MCP server to the tools it names, directly, from scripts and through tool_search", async () => {
+    const marker = (name: string) => join(agentDir, `${name}.marker`);
+    // Two tools per server, and no cached list: the compiler cannot name `shout` to exclude it.
+    const server = (name: string, extra: Record<string, unknown> = {}) => ({
+      ...echoServer(marker(name), extra),
+      env: { MCP_ECHO_MARKER: marker(name), MCP_ECHO_SHOUT: "1" },
+    });
+    writeMcpJson(agentDir, {
+      loud: server("loud", { exposure: "direct" }),
+      docs: server("docs"),
+    });
+    const f = await fixture(
+      [
+        fauxAssistantMessage([fauxToolCall("mcp__loud__shout", { text: "direct" })], {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: [
+                'console.log(await tools.mcp__docs__echo({ text: "script" }));',
+                'for (const name of ["mcp__docs__shout", "mcp__loud__shout"]) {',
+                '  try { await tools[name]({ text: "no" }); console.log(name, "called"); }',
+                '  catch { console.log(name, "unavailable"); }',
+                "}",
+              ].join("\n"),
+            }),
+          ],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage([fauxToolCall("tool_search", { query: "shout the given text" })], {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage([fauxToolCall("mcp__docs__shout", { text: "found" })], {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage([fauxToolCall("mcp__loud__echo", { text: "loud" })], {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("NARROWED_DONE"),
+      ],
+      undefined,
+      undefined,
+      ["+tool_search"],
+    );
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Echoer",
+      capabilities: { mcp: { loud: ["echo"], docs: ["echo"] } },
+    });
+    f.session.launch = {
+      status: "accepted",
+      requestedAt: Date.now(),
+      agentId: agent.id,
+      agentVersion: agent.version,
+    };
+    f.storage.saveSession(f.session);
+    await f.manager.startSession(f.session.id, f.workspace);
+    await prompt(f.manager, f.session.id, "Shout everywhere");
+
+    const calls = (name: string) =>
+      read(marker(name))
+        .split("\n")
+        .filter((line) => line.startsWith("call "));
+    expect(calls("loud")).toEqual(['call echo {"text":"loud"}']);
+    expect(calls("docs")).toEqual(['call echo {"text":"script"}']);
+    const results = await toolResults(f.manager, f.session.id);
+    expect(results).toHaveLength(5);
+    expect(results[1]).toContain("echo:script");
+    expect(results[1]).toContain("mcp__docs__shout unavailable");
+    expect(results[1]).toContain("mcp__loud__shout unavailable");
+    expect(results[2]).not.toContain("mcp__docs__shout");
+    expect(results[4]).toContain("echo:loud");
+  }, 30_000);
+
   it("connects a cached codemode server at its first call, not at session start, and fails that call when the server is down", async () => {
     const marker = join(agentDir, "echo.marker");
     const down = join(agentDir, "echo.down");

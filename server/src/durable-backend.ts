@@ -540,7 +540,9 @@ export class DurableBackend implements AgentBackend {
     // An Oppi Control session selects an exact extension list; it gets no MCP tools, and an
     // exact Extension selection without `builtin:mcp` gets none either. Nor does any session
     // while the server's MCP switch is off; its attach closes the servers an earlier one opened.
-    const launchPolicy = session.launch?.tools;
+    // The conversation's stored policy: what it launched with, an Agent's or `--tools`'s, and for
+    // a child the narrowed copy of its parent's.
+    const launchPolicy = launched?.doc?.tools;
     const mcp =
       control || launched?.doc?.extensions?.mcp === false
         ? undefined
@@ -557,6 +559,8 @@ export class DurableBackend implements AgentBackend {
               // A server the Agent does not admit is dropped before it connects or prints a
               // codemode namespace; undefined admits every configured server.
               ...(compiled?.mcp.servers ? { servers: compiled.mcp.servers } : {}),
+              // An admitted server offers only the tools the Agent names, known yet or not.
+              ...(compiled?.mcp.tools ? { tools: compiled.mcp.tools } : {}),
               // Pi's own reading of the launch policy: a `+name` / `-name` list edits the session's
               // Pi tools instead of naming them, so it hides no MCP tool.
               allowed: effectiveAllowedTools(launchPolicy),
@@ -649,6 +653,10 @@ export class DurableBackend implements AgentBackend {
         : {}),
       ...seedModel(options.models, target.hostCwd, session),
       ...(target.compiled ? { compiled: target.compiled } : {}),
+      // A session without an Agent (`oppi session create --tools`, `--no-tools`) launches with
+      // its row's policy, which the conversation then stores; an Agent's compiled policy wins,
+      // as in classic.
+      ...(!target.compiled && session.launch?.tools ? { policy: session.launch.tools } : {}),
       runtime,
       base: [
         ...offeredGodot(host.runtime.builtInsFor(runtime), options),
@@ -768,7 +776,8 @@ export class DurableBackend implements AgentBackend {
         BACKGROUND_CONTEXT,
       );
       const agent = await conversation.agent(BACKGROUND_CONTEXT);
-      const policy = session.launch?.tools;
+      // The conversation's stored policy, so a tool its Agent turned off is not added back.
+      const policy = launched?.doc?.tools;
       const selected = new Set(agent.tools.map((tool) => tool.name));
       // As Pi's `/reload`: a tool the Pi Tools setting newly enables joins; one it no longer
       // enables stays until the session ends.
@@ -1371,15 +1380,16 @@ export class DurableBackend implements AgentBackend {
   private selectLiveVoice(attached: boolean): void {
     const extension = this.host.runtime.liveVoiceExtension;
     const on = attached && this.host.runtime.isExtensionEnabled(extension.name);
-    const policy = this.session.launch?.tools;
-    // `speak` is no tool of the Pi Tools setting: only the policy decides.
-    const tools = (extension.tools ?? [])
-      .map((tool) => tool.name)
-      .filter((name) => toolAllowed(policy, name, new Set()));
     const id = this.conversation.id;
     this.liveVoiceSelection = this.liveVoiceSelection
       .then(async () => {
         if (this.disposed) return;
+        // The conversation's stored policy. `speak` is no tool of the Pi Tools setting: only
+        // the policy decides.
+        const policy = (await this.harness.snapshot(OppiAgentDoc, id, BACKGROUND_CONTEXT))?.tools;
+        const tools = (extension.tools ?? [])
+          .map((tool) => tool.name)
+          .filter((name) => toolAllowed(policy, name, new Set()));
         await this.conversation.commit(
           async (tx) => selectExtension(await tx.doc(AgentDoc, id), extension.name, tools, on),
           BACKGROUND_CONTEXT,
