@@ -85,9 +85,6 @@ final class PaneHostController: UIViewController {
 
     /// The finger's raw target at the drag's start; nil outside a drag.
     private var dragStartWidth: CGFloat?
-    /// Whether the companion filled the window when its owner left, so it
-    /// returns as it was.
-    private var zoomedWhenParked = false
     private var dragZone: PaneSnapZone?
     private var settleAnimator: UIViewPropertyAnimator?
 
@@ -442,7 +439,11 @@ final class PaneHostController: UIViewController {
 
     /// Shows `controller` beside the primary. `opening` slides it in from
     /// zero width out of the remembered width, else it returns at once at
-    /// the width it rests at (its owner came back, or it was rebuilt).
+    /// the width it rests at (its owner came back, or it was rebuilt). A
+    /// panel that opens takes the window's restored zoom; one whose owner
+    /// comes back takes the state that owner's leaf kept for it
+    /// (`AttachedLeafController.fillsWindowWhenParked`), so a panel on a
+    /// screen above or below the owner cannot change it.
     func mountCompanion(
         _ controller: UIViewController,
         widths: PaneCompanionWidths,
@@ -462,7 +463,7 @@ final class PaneHostController: UIViewController {
         companion = Companion(controller: controller, owner: owner, widths: widths, pairing: pairing, route: route)
         panes.companionDidOpen(route, pairing: pairing) { [weak self] in self?.drawnShare }
         let restored = panes.takeRestoredCompanionState()
-        panes.setCompanionZoomed(opening ? restored.zoomed : zoomedWhenParked)
+        panes.setCompanionZoomed(opening ? restored.zoomed : owner.fillsWindowWhenParked)
         applyFitRule()
         controller.view.focusGroupIdentifier = "pane.\(panes.mainLeafID.raw).companion"
         if controller.parent !== self {
@@ -554,7 +555,10 @@ final class PaneHostController: UIViewController {
         }
         guard companion?.controller === controller else { return }
         endMotion()
-        zoomedWhenParked = isFull
+        // The panel comes back as its screen left it: its own leaf keeps
+        // that, so the panels of the screens above and below keep their own
+        // (`mountCompanion`).
+        companion?.owner?.fillsWindowWhenParked = isFull
         companion = nil
         controller.view.isHidden = true
         let timer = Timer.scheduledTimer(withTimeInterval: parkedViewLifetime, repeats: false) { [weak self, weak controller] _ in

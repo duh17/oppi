@@ -80,6 +80,61 @@ struct PaneHostControllerTests {
         #expect(host.screenWidth < 1000)
     }
 
+    /// R4 with two screens on one stack: each screen's panel comes back as
+    /// that screen left it. A chat's panel, made full, is still full when the
+    /// chat pushed over it comes back, though the panel above it was beside.
+    @Test func aFullPanelComesBackFullWhenTheScreenPushedOverItReturns() throws {
+        let host = PaneTestHost(width: 1000, inNavigation: true)
+        defer { host.hide() }
+        host.showPanel()
+        host.act { host.screen.leaf.setFillsWindow(true) }
+        #expect(host.screen.leaf.fillsWindow == true, "the chat's panel fills the window")
+
+        let stack = try #require(host.panes.primary as? UINavigationController)
+        let second = PaneLeafScreen()
+        stack.pushViewController(second, animated: false)
+        host.window.layoutIfNeeded()
+        host.act {
+            second.showPanel(
+                root: host.root, minWidth: 320, idealWidth: 400, maxWidth: 640, beside: .chat,
+                makeScreen: { PaneCompanionScreen() }
+            )
+        }
+        #expect(second.leaf.fillsWindow == false, "the screen above opens its own panel beside it")
+
+        stack.popViewController(animated: false)
+        host.window.layoutIfNeeded()
+        #expect(host.screen.leaf.fillsWindow == true, "the chat's panel comes back full")
+        #expect(host.divider.mode == .full)
+    }
+
+    /// The other way round: the panel beside the chat stays beside when the
+    /// screen above it, whose own panel was full, closes.
+    @Test func aPanelBesideComesBackBesideWhenTheFullPanelAboveItCloses() throws {
+        let host = PaneTestHost(width: 1000, inNavigation: true)
+        defer { host.hide() }
+        host.showPanel()
+        #expect(host.screen.leaf.fillsWindow == false, "the chat's panel sits beside it")
+
+        let stack = try #require(host.panes.primary as? UINavigationController)
+        let second = PaneLeafScreen()
+        stack.pushViewController(second, animated: false)
+        host.window.layoutIfNeeded()
+        host.act {
+            second.showPanel(
+                root: host.root, minWidth: 320, idealWidth: 400, maxWidth: 640, beside: .chat,
+                makeScreen: { PaneCompanionScreen() }
+            )
+        }
+        host.act { second.leaf.setFillsWindow(true) }
+        #expect(second.leaf.fillsWindow == true)
+
+        stack.popViewController(animated: false)
+        host.window.layoutIfNeeded()
+        #expect(host.screen.leaf.fillsWindow == false, "the chat's panel comes back beside it")
+        #expect(host.divider.mode == .beside)
+    }
+
     /// R4 and the fit rule (build plan §1.3): a window too narrow for both
     /// minimums zooms the companion over its leaf, offering only Close; once
     /// the window fits both again the zoom ends and the companion is back

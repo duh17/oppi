@@ -14,8 +14,11 @@ import UIKit
 /// It mounts while its screen is in the window, so a page pushed above the
 /// screen, or a full-screen modal over it, parks the leaf
 /// (`PaneHostController.parkCompanion`), and the leaf's own pushed pages
-/// survive until the screen returns. A memory warning while parked drops the
-/// leaf's screens; it is rebuilt from the panel when the screen returns.
+/// survive until the screen returns. The leaf keeps its panel's own
+/// full-or-beside state across that park (`fillsWindowWhenParked`), so two
+/// screens on one stack each come back to their own panel as they left it. A
+/// memory warning while parked drops the leaf's screens; it is rebuilt from
+/// the panel, in that state, when the screen returns.
 final class AttachedLeafController: UIViewController {
     struct Panel {
         let id: AnyHashable
@@ -64,6 +67,11 @@ final class AttachedLeafController: UIViewController {
     private weak var host: PaneHostController?
     private var isMounted = false
     private var isOnScreen = false
+    /// Whether the panel filled the window by the person's choice when its
+    /// screen left it, so that screen comes back to the panel as it left it.
+    /// The host records it as it parks the panel; each leaf keeps its own, so
+    /// two screens on one stack each return their own panel's state.
+    var fillsWindowWhenParked = false
     /// True while a removed panel waits for its search to end and slide out.
     private var isRemoving = false
     /// Work waiting for the panel being removed to be gone (`whenClosed`).

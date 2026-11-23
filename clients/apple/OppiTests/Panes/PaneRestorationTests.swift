@@ -118,6 +118,32 @@ struct PaneRestorationTests: PaneFixtureBuilding {
         #expect(!host.panes.primary.view.accessibilityElementsHidden, "both leaves show")
     }
 
+    /// Relaunched while its panel filled the window: the panel mounts full,
+    /// over its chat, with the covered chat out of VoiceOver.
+    @Test func aRestoredPanelMountsFullWhenTheRelaunchLeftItFull() async throws {
+        let store = try makeStore()
+        let before = try await makeRoot(sessions: [session("s-1")])
+        showChat("s-1", in: before.navigation)
+        let saved = before.navigation.panes
+        saved.companionDidOpen(
+            PaneStackEntry(serverId: serverId, route: .panel(session: "s-1", id: "jobs")), pairing: PaneTestHost.pairing
+        )
+        saved.setCompanionShare(0.45)
+        saved.setCompanionZoomed(true)
+        save(saved, scene: "scene-panel-full", store: store)
+
+        let after = try await makeRoot(sessions: [session("s-1")])
+        after.navigation.panes.connect(scene: "scene-panel-full", store: store)
+        after.navigation.panes.restore(navigation: after.navigation, coordinator: after.coordinator)
+        let host = PaneTestHost(width: 1000, scenePanes: after.navigation.panes)
+        defer { host.hide() }
+        host.showPanel(minWidth: 320, idealWidth: 400, maxWidth: 640)
+
+        #expect(host.screen.leaf.fillsWindow == true, "the panel comes back full, as it was left")
+        #expect(host.companionWidth == 1000 - PaneWidthPolicy.fullWindowGrabEdge)
+        #expect(host.panes.primary.view.accessibilityElementsHidden, "the covered chat leaves VoiceOver")
+    }
+
     /// Relaunched while a pane filled the window: it comes back zoomed with
     /// its grip shown, whose menu leads with Restore, and Restore brings the
     /// chat back beside it.
