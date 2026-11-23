@@ -75,7 +75,15 @@ final class ReviewFileSummaryBarView: UIView {
         addSubview(row)
         // The text takes the room the counts leave; the counts stay trailing.
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // A top-aligned stack holds its height only at the stack's weak fitting
+        // priority, so under this bar a page body with an intrinsic height (a
+        // load-state placeholder, the binary file card) kept its own height and
+        // the bar took the rest of the page. Hug the content above default
+        // hugging so the body below is what stretches.
+        let hugContent = row.heightAnchor.constraint(equalToConstant: 0)
+        hugContent.priority = .defaultLow + 1
         NSLayoutConstraint.activate([
+            hugContent,
             iconTile.widthAnchor.constraint(equalToConstant: 26),
             iconTile.heightAnchor.constraint(equalToConstant: 26),
             iconView.centerXAnchor.constraint(equalTo: iconTile.centerXAnchor),
