@@ -19,10 +19,10 @@ describe("extensionScopeFromPath", () => {
 
   it("attributes repo pi-extensions directories and built-in plugins' classic entries", () => {
     expect(
-      extensionScopeFromPath("/Users/me/oppi/pi-extensions/browser-automation-video/index.ts"),
+      extensionScopeFromPath("/Users/me/oppi/pi-extensions/example-tool/index.ts"),
     ).toEqual({
-      extensionScopeId: "repo:browser-automation-video",
-      extensionDisplayName: "Browser Automation Video",
+      extensionScopeId: "repo:example-tool",
+      extensionDisplayName: "Example Tool",
     });
     expect(extensionScopeFromPath("/Users/me/oppi/server/plugins/ask/extensions/ask.ts")).toEqual({
       extensionScopeId: "repo:ask",

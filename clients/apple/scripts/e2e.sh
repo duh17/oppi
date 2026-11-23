@@ -232,7 +232,7 @@ apply_group_defaults() {
             SKIP_TESTING+=(
                 "${TWO_SERVER_SUITES[@]}"
                 "${QA_JOURNEY_SUITES[@]}"
-                "OppiE2ETests/BrowserAutomationVideoToolRowE2ETests"
+                "OppiE2ETests/ToolRowVideoAttachmentE2ETests"
                 "OppiE2ETests/ExtensionUISnapshotLabE2ETests"
                 "OppiE2ETests/FileBrowserVideoPlaybackE2ETests"
                 "OppiE2ETests/IPadAdaptiveShellScreenshotE2ETests"
@@ -243,7 +243,7 @@ apply_group_defaults() {
             ;;
         media)
             ONLY_TESTING+=(
-                "OppiE2ETests/BrowserAutomationVideoToolRowE2ETests"
+                "OppiE2ETests/ToolRowVideoAttachmentE2ETests"
                 "OppiE2ETests/FileBrowserVideoPlaybackE2ETests"
                 "OppiE2ETests/ToolRowAudioArtifactE2ETests"
                 "OppiE2ETests/ToolRowImageViewportE2ETests"

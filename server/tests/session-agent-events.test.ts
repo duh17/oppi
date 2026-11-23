@@ -1216,7 +1216,7 @@ describe("SessionAgentEventCoordinator", () => {
     coordinator.handlePiEvent(active.session.id, {
       type: "tool_execution_end",
       toolCallId: "video-tool-1",
-      toolName: "browser_automation_video",
+      toolName: "example_video_tool",
       result: {
         content: [{ type: "text", text: "Recorded browser run" }],
         details: {

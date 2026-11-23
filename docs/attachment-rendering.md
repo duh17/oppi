@@ -83,7 +83,7 @@ return {
 
 ### Video and generic media rows
 
-Video uses `details.media[]` with `kind: "video"`. Use H.264 MP4 for Apple compatibility. The expanded tool row shows a video card and streams playback through authenticated range requests. `pi-extensions/browser-automation-video` records WebM with `agent-browser`, converts it to H.264 MP4, stores it with `ctx.attachments.addFile()`, and returns it in `details.media[]`.
+Video uses `details.media[]` with `kind: "video"`. Use H.264 MP4 for Apple compatibility. The expanded tool row shows a video card and streams playback through authenticated range requests. Store the MP4 with `ctx.attachments.addFile()` where that helper is available, and return it in `details.media[]`.
 
 ```ts
 return {

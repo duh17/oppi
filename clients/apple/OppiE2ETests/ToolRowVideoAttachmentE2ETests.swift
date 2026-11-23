@@ -1,13 +1,13 @@
 import Foundation
 import XCTest
 
-/// Paired-server proof for a browser_automation_video-style tool result:
-/// a recorded browser MP4 is materialized as a session attachment, appears in
-/// the extension tool row, and launches the authenticated native video player.
+/// Paired-server proof for a tool result that returns a video in `details.media[]`:
+/// the MP4 is materialized as a session attachment, appears in the tool row, and
+/// launches the authenticated native video player.
 @MainActor
-final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
-    func testBrowserAutomationVideoAttachmentPlaysBackFromExtensionToolRow() throws {
-        let (_, fileName) = try publishBrowserAutomationVideoToolRow()
+final class ToolRowVideoAttachmentE2ETests: E2ETestCase {
+    func testMediaVideoAttachmentPlaysBackFromToolRow() throws {
+        let (_, fileName) = try publishVideoToolRow()
 
         let videoTitle = app.descendants(matching: .any)["toolRow.videoAttachment.title"]
         let videoSubtitle = app.descendants(matching: .any)["toolRow.videoAttachment.subtitle"]
@@ -18,24 +18,24 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         XCTAssertEqual(videoTitle.label, fileName)
         XCTAssertTrue(videoSubtitle.label.contains("video/mp4"), "Video subtitle should describe MP4 media")
 
-        tap(videoPlayButton, named: "browser automation video play button", timeout: 5)
+        tap(videoPlayButton, named: "tool row video play button", timeout: 5)
         XCTAssertTrue(
             app.otherElements["videoPlayer.native"].waitForExistence(timeout: 15),
-            "Native video player did not launch from the extension tool row"
+            "Native video player did not launch from the tool row"
         )
 
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        try saveLabScreenshot(name: "browser-automation-video-tool-row-playback-e2e")
+        try saveLabScreenshot(name: "tool-row-video-attachment-playback-e2e")
     }
 
     /// The tool row's Play pushes the full-screen `.video` reader; its own
     /// Back and the chat's Back must each land once (reader, then list).
     func testFullScreenVideoReaderBackReturnsToChatThenSessionList() throws {
-        let (_, fileName) = try publishBrowserAutomationVideoToolRow()
+        let (_, fileName) = try publishVideoToolRow()
 
         let videoPlayButton = app.descendants(matching: .any)["toolRow.videoAttachment.play"]
         XCTAssertTrue(videoPlayButton.waitForExistence(timeout: 10), "Expanded video play button did not appear")
-        tap(videoPlayButton, named: "browser automation video play button", timeout: 5)
+        tap(videoPlayButton, named: "tool row video play button", timeout: 5)
 
         let readerBack = app.buttons["fullscreen-video.back"]
         XCTAssertTrue(
@@ -44,7 +44,7 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         )
         let player = app.otherElements["videoPlayer.native"]
         XCTAssertTrue(player.waitForExistence(timeout: 15), "Reader video player did not appear")
-        try saveLabScreenshot(name: "browser-automation-video-reader")
+        try saveLabScreenshot(name: "tool-row-video-attachment-reader")
 
         readerBack.tap()
         XCTAssertTrue(
@@ -65,12 +65,12 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         )
     }
 
-    private func publishBrowserAutomationVideoToolRow() throws -> (toolId: String, fileName: String) {
+    private func publishVideoToolRow() throws -> (toolId: String, fileName: String) {
         createAndEnterSession()
         _ = waitForWebSocketConnected(timeout: 20)
         let sessionId = waitForFocusedSessionId(timeout: 20)
-        let toolId = "browser-automation-video-e2e-\(UUID().uuidString.prefix(6).lowercased())"
-        let (videoData, fileName) = try browserAutomationVideoFixture()
+        let toolId = "video-tool-row-e2e-\(UUID().uuidString.prefix(6).lowercased())"
+        let (videoData, fileName) = try videoFixture()
 
         try sendE2EHarnessMessage(sessionId: sessionId, [
             "type": "extension_ui_notification",
@@ -80,25 +80,16 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_start"])
         try sendE2EHarnessMessage(sessionId: sessionId, [
             "type": "tool_start",
-            "tool": "browser_automation_video",
+            "tool": "video_tool",
             "toolCallId": toolId,
-            "args": [
-                "url": "https://www.google.com",
-                "commands": [
-                    "type Hacker News into Google",
-                    "submit search",
-                    "open Hacker News result",
-                ],
-            ],
+            "args": ["source": "demo-run.mp4"],
         ])
 
         let summary = [
-            "Browser automation video recorded.",
-            "URL: https://www.google.com",
-            "Final URL: https://news.ycombinator.com/",
-            "Title: Hacker News",
+            "Recording stored as a session attachment.",
+            "Source: demo-run.mp4",
             "MP4: stored session attachment",
-            "Verified: Google query was entered and the browser reached Hacker News.",
+            "Duration: 9.4s",
         ].joined(separator: "\n")
 
         try sendE2EHarnessMessage(sessionId: sessionId, [
@@ -108,14 +99,12 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         ])
         try sendE2EHarnessMessage(sessionId: sessionId, [
             "type": "tool_end",
-            "tool": "browser_automation_video",
+            "tool": "video_tool",
             "toolCallId": toolId,
             "details": [
                 "expandedText": summary,
                 "presentationFormat": "markdown",
-                "url": "https://www.google.com",
-                "finalURL": "https://news.ycombinator.com/",
-                "title": "Hacker News",
+                "source": "demo-run.mp4",
                 "media": [[
                     "kind": "video",
                     "mimeType": "video/mp4",
@@ -130,24 +119,14 @@ final class BrowserAutomationVideoToolRowE2ETests: E2ETestCase {
         try sendE2EHarnessMessage(sessionId: sessionId, ["type": "agent_end"])
 
         let toolRow = app.descendants(matching: .any)["chat.timeline.row.\(toolId)"]
-        XCTAssertTrue(toolRow.waitForExistence(timeout: 10), "Browser automation tool row did not appear")
+        XCTAssertTrue(toolRow.waitForExistence(timeout: 10), "Video tool row did not appear")
         tapToolRowChrome(toolRow)
         return (toolId, fileName)
     }
 
-    /// The recording a run of browser_automation_video left, when
-    /// `OPPI_BROWSER_VIDEO_FIXTURE_PATH` names one; otherwise the bundle's
-    /// H.264 fixture, so the journey runs in every lane instead of skipping.
-    private func browserAutomationVideoFixture() throws -> (data: Data, fileName: String) {
-        let env = ProcessInfo.processInfo.environment
-        if let path = env["OPPI_BROWSER_VIDEO_FIXTURE_PATH"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !path.isEmpty {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "Browser automation video fixture missing at \(path)")
-            let url = URL(fileURLWithPath: path)
-            return (try Data(contentsOf: url), url.lastPathComponent)
-        }
-        return (try E2EFixtures.data("known-good-h264", "mp4"), "known-good-h264.mp4")
+    /// The bundle's H.264 fixture, so the journey runs in every lane instead of skipping.
+    private func videoFixture() throws -> (data: Data, fileName: String) {
+        (try E2EFixtures.data("known-good-h264", "mp4"), "known-good-h264.mp4")
     }
 
     private func tapToolRowChrome(_ row: XCUIElement) {

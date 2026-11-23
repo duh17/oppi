@@ -297,7 +297,7 @@ Durable sessions do not use this channel: their background jobs and subagent rep
 
 ## Reference extension examples
 
-These packages are copyable classic Pi extensions; installing Oppi does not enable them in classic sessions or terminal Pi. `ask`, `subagents`, `background-jobs`, and `auto-name` live with their durable plugins in `server/plugins/<name>`, the others in `pi-extensions/<name>`. Link a package into `~/.pi/agent/extensions/` or run `pi -e <path>`.
+These packages are copyable classic Pi extensions; installing Oppi does not enable them in classic sessions or terminal Pi. Each lives with its durable plugin in `server/plugins/<name>`. Link a package into `~/.pi/agent/extensions/` or run `pi -e <path>`.
 
 | Package | Registers | Behavior |
 | --- | --- | --- |
@@ -305,7 +305,6 @@ These packages are copyable classic Pi extensions; installing Oppi does not enab
 | `subagents` | `subagent` | A launch returns at once; one async `oppi session wait` per parent updates the widget (Done when idle, Needs attention on a pending dialog). Supervised launches start a parent turn on settle or attention and otherwise check in about every 4 minutes to keep the prompt cache warm. Durable sessions have a built-in `subagent` tool and do not need it. |
 | `background-jobs` | `background_job` | A shell command still running after 15 seconds, or ending in `&`, becomes a job shown in the composer pill, and its output arrives as a follow-up. In a durable session, the pill shows the latest output line, and tapping it lists the jobs; each one still running shows its live output and **Stop**. The live output stays in server memory and never reaches the model. Polling a running job is blocked. It reports through the [pending wake API](#pending-wake-extension-api) and keeps the final turn open unless `oppi session get` confirms the session does not auto-stop. A job that dies with its process (restart, reload, Stop) is reported once with the next turn and is not rerun. |
 | `auto-name` | none | Names an unnamed session from its first message with a small model, in terminal Pi, classic sessions, and durable sessions. Shipped with Oppi and listed off; see [Auto-Name](#auto-name). |
-| `browser-automation-video` | A browser tool | Records WebM with `agent-browser`, converts it to H.264 MP4, stores it with `ctx.attachments.addFile()` when available, and returns it in `details.media[]`. |
 
 Oppi loads no `ask` tool of its own. Install or enable an extension named `ask` when a workspace session needs one.
 
