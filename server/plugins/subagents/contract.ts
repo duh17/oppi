@@ -60,6 +60,11 @@ export const Subagents = defineDoc<{
   reporters?: Record<string, TaskId>;
   /** The pill's watcher (`SUBAGENT_WIDGET_TASK`), once a child exists. */
   widget?: TaskId;
+  /**
+   * Calls and reporters parked until a child changes, by the child's conversation id: the task,
+   * the key it sleeps on, and the child's state it saw. The watcher wakes and drops each one.
+   */
+  followers?: Record<string, Array<{ task: TaskId; key: string; seen: string }>>;
 }>({
   kind: "oppi.subagents",
   version: 1,

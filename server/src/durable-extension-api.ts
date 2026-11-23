@@ -442,11 +442,11 @@ export interface DurableSessionsHost {
    */
   pendingWakers(child: ConversationId): Promise<TaskId[]>;
   /**
-   * Wait until a child's conversation is idle. Undefined on success, otherwise an error message.
-   * Rejects with `signal`'s reason once it aborts, and then waits no longer: the child's run is
-   * not the caller's to wait out (Stop of the caller does not cascade to a background child).
+   * Undefined when a Session is bound to a child conversation the caller owns, otherwise why
+   * not, as a message for the model. `subagent` follows a child in parked rounds that read its
+   * state in commits, so it asks only this of the host before each round.
    */
-  waitForIdle(sessionId: string, signal?: AbortSignal): Promise<string | undefined>;
+  checkChild(sessionId: string): Promise<string | undefined>;
   /**
    * Attach a child's Session (or keep it attached) and run `submit`, the commit that delivers
    * a message to it. A child stops once it settles with no pending wake; until `submit`

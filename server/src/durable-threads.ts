@@ -197,8 +197,7 @@ export class DurableThreads {
           throw new Error(`Conversation ${child} is not a child of this session`);
         return host.pendingWakers(child);
       },
-      waitForIdle: async (sessionId, signal) =>
-        (await refuse(sessionId)) ?? this.waitForIdle(sessionId, signal),
+      checkChild: refuse,
       activate: async (sessionId, submit) => {
         const refused = await refuse(sessionId);
         if (refused !== undefined) throw new Error(refused);
@@ -618,19 +617,6 @@ export class DurableThreads {
     );
     this.materializing.set(key, created);
     return created;
-  }
-
-  async waitForIdle(sessionId: string, signal?: AbortSignal): Promise<string | undefined> {
-    const session = this.deps.storage.getSession(sessionId);
-    const conversationId = session?.serverDurable?.conversationId as ConversationId | undefined;
-    if (!session || conversationId === undefined)
-      return `Session ${sessionId} has no conversation.`;
-    return this.deps.runtime.withSession(session, async (harness, host) => {
-      if (!(await harness.conversation(conversationId, BACKGROUND_CONTEXT)))
-        return `Session ${sessionId} has no conversation.`;
-      await (await host.controller(conversationId)).waitForPrompt(signal);
-      return undefined;
-    });
   }
 
   private async materializeOnce(

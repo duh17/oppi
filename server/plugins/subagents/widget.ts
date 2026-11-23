@@ -24,7 +24,13 @@ import {
 import { SUBAGENT_WIDGET_TASK, SubagentPill, Subagents, type Child } from "./contract.js";
 import { DurableJobs } from "../background-jobs/contract.js";
 import { panel, subagentView } from "./panel.js";
-import { liveTasks, wakingReporters } from "./wakers.js";
+import {
+  ChildChanged,
+  childState,
+  liveTasks,
+  wakingReporters,
+  type ChildOutside,
+} from "./wakers.js";
 import {
   ANSWER_EXCERPT_MAX,
   EARLIER_EXCERPT_MAX,
@@ -66,6 +72,11 @@ import {
 // while its VM is attached. A commit cannot see which tasks the scheduler blocked, so a blocked
 // waker (parked by the restart limit, or with no definition) keeps its row Working, where
 // `pendingWakers` drops it; the work it stands for did not finish either.
+//
+// It also wakes the `subagent` calls and reporters parked until a child changes (`followers` of
+// `oppi.subagents`; see `wakers.ts`): each pass's commit reads every followed child's state and
+// signals the followers that parked on another one. The passes those changes start are the run
+// edges and waker ends above, and a new registration.
 //
 // The watch never ends on its own, but its invocation does, every `WATCH_INVOCATION_MS`: pi-durable
 // keeps the registry snapshot an invocation was reserved with until the invocation ends, and that
@@ -680,6 +691,19 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
             rowsOf.push({ name, child, entry });
           }
 
+          // What the commit needs to read the state of each child that a call or reporter parked
+          // on (`childState`). A child registered after this read waits for the next pass, which
+          // its registration, a change of this document, starts.
+          const followed = list.value?.followers ?? {};
+          const outsideOf = new Map<ConversationId, ChildOutside>();
+          for (const { child } of rowsOf)
+            if (followed[String(child.conversationId)]?.length)
+              outsideOf.set(child.conversationId, {
+                started:
+                  (await runtime.snapshot(LiveDoc, child.conversationId, context)) !== undefined,
+                jobs: await runtime.snapshot(DurableJobs, child.conversationId, context),
+              });
+
           let shownIds = new Set<string>();
           let carry: Record<string, Carried> = {};
           /** The commit changed the rows the panel draws: publish it now. */
@@ -805,6 +829,26 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
               saved.rows = rows;
               if (threadSessionId) saved.threadSessionId = threadSessionId;
               else delete saved.threadSessionId;
+            }
+            // Wake each follower whose child is no longer in the state it parked on, and drop it.
+            // Every state is read first: a delivery writes its task, and a commit reads no table
+            // after a write.
+            const registry = await tx.doc(Subagents, parent);
+            const due: Array<{ id: string; task: TaskId; key: string }> = [];
+            for (const [id, outside] of outsideOf) {
+              const registered = registry.followers?.[String(id)] ?? [];
+              if (registered.length === 0) continue;
+              const { seen } = await childState(tx, id, outside);
+              for (const { task, key, seen: saw } of registered)
+                if (saw !== seen) due.push({ id: String(id), task, key });
+            }
+            await Promise.all(due.map(({ task, key }) => tx.signal(task, ChildChanged, key, {})));
+            for (const { id, task, key } of due) {
+              const registered = registry.followers?.[id];
+              const index =
+                registered?.findIndex((entry) => entry.task === task && entry.key === key) ?? -1;
+              if (index >= 0) registered?.splice(index, 1);
+              if (registered?.length === 0) delete registry.followers?.[id];
             }
             // A sleep that is already due, not a running checkpoint: only a new invocation takes
             // a new snapshot (one that goes on to the next phase keeps the one it was reserved with).

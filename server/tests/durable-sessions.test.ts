@@ -46,6 +46,7 @@ import { ACTIVITY_INTERVAL_MS, WATCH_INVOCATION_MS } from "../plugins/subagents/
 import { collected } from "./helpers/collected.js";
 import { OppiAgentDoc } from "../src/durable-agent.js";
 import { createWorkspaceWorktree, listWorkspaceWorktrees } from "../src/worktrees.js";
+import { DurableThreads } from "../src/durable-threads.js";
 import {
   DurableHarness,
   DurableRuntime,
@@ -321,6 +322,9 @@ async function toolResults(harness: Harness, id: ConversationId): Promise<ToolRe
     ];
   });
 }
+/** The `subagent` call of a conversation's current tool round, from its `pi.live`. */
+const subagentSlot = async (harness: Harness, id: ConversationId) =>
+  (await harness.snapshot(LiveDoc, id, context))?.tools?.find((slot) => slot.name === "subagent");
 const userTexts = async (harness: Harness, id: ConversationId): Promise<string[]> =>
   (await (await harness.conversation(id, context))!.entries({}, 200, undefined, context)).items
     .toReversed()
@@ -1578,7 +1582,7 @@ describe("durable-native threads", () => {
     ).rejects.toThrow("reserved durable requestId namespace");
   });
 
-  it("reruns a foreground spawn after a restart against the same child and Session", async () => {
+  it("parks a foreground spawn on its child's answer through a restart, with the same child and Session", async () => {
     let childCalls = 0;
     const firstCall = gate();
     const f = await fixture(
@@ -1599,6 +1603,12 @@ describe("durable-native threads", () => {
     await until(() => childCalls === 1, "the child's first model call");
     const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
     const parentConversation = conversationOf(f.storage, f.parent);
+    // The call holds no process while the child answers: a restart runs none of its code.
+    await until(
+      async () =>
+        (await subagentSlot(await f.harness(), parentConversation))?.status === "sleeping",
+      "the spawn parked",
+    );
 
     recordLiveSessionsForRestart(f.storage, [
       f.manager.getActiveSession(f.parent.id)!,
@@ -1624,6 +1634,240 @@ describe("durable-native threads", () => {
     // One child, one Session: the rerun found them instead of making more.
     expect(reopened.listSessions().filter((session) => session.id !== f.parent.id)).toHaveLength(1);
     expect(childCalls).toBe(2);
+  });
+
+  /**
+   * A parent whose child is busy in its first model call: that call waits for the restart, which
+   * cuts it off, and the child's rerun answers `answer`.
+   */
+  async function busyChildFixture(answer: string) {
+    let childCalls = 0;
+    const firstCall = gate();
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Delegate")) return spawnCall({ task: "CHILD_TASK busy", name: "Busy" });
+        if (text.includes("Wait for Busy")) return subagentCall("wait", { names: ["Busy"] });
+        childCalls += 1;
+        if (childCalls === 1) {
+          await firstCall.wait(signal);
+          throw new Error("interrupted by shutdown");
+        }
+        return fauxAssistantMessage(answer);
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
+    await until(() => childCalls === 1, "the child's first model call");
+    const parentConversation = conversationOf(f.storage, f.parent);
+    await (await (await f.harness()).conversation(parentConversation, context))!.waitForIdle(
+      context,
+    );
+    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    const restart = async () => {
+      recordLiveSessionsForRestart(f.storage, [
+        f.manager.getActiveSession(f.parent.id)!,
+        f.manager.getActiveSession(child.id)!,
+      ]);
+      await f.manager.close();
+      managers.splice(managers.indexOf(f.manager), 1);
+      const restarted = new SessionManager(new Storage(f.dir));
+      managers.push(restarted);
+      await restarted.resumeDurableSessions();
+      return f.harness();
+    };
+    return { f, child, parentConversation, restart, childCalls: () => childCalls };
+  }
+
+  it("parks a background child's reporter while the child answers its task, and reports the answer after a restart", async () => {
+    const { f, child, parentConversation, restart, childCalls } =
+      await busyChildFixture("BUSY_ANSWER");
+    const harness = await f.harness();
+    const reporter = (await harness.snapshot(Subagents, parentConversation, context))!.children
+      .Busy!.reporter!;
+    await until(
+      async () => (await harness.getTask(reporter, context))?.state.status === "sleeping",
+      "the reporter parked on the delivery",
+    );
+
+    const reopened = await restart();
+    await until(
+      async () => (await reports(reopened, parentConversation)).length === 1,
+      "the report",
+    );
+    expect(await reports(reopened, parentConversation)).toEqual([
+      `[session Busy (${child.id}) finished, no reply needed] BUSY_ANSWER`,
+    ]);
+    expect(childCalls()).toBe(2);
+  });
+
+  it("parks wait on a busy child through a restart, and returns the answer the child gives after it", async () => {
+    const { f, parentConversation, restart, childCalls } = await busyChildFixture("BUSY_ANSWER");
+    await f.manager.sendPrompt(f.parent.id, "Wait for Busy");
+    // The call holds no process while the child works.
+    await until(
+      async () =>
+        (await subagentSlot(await f.harness(), parentConversation))?.status === "sleeping",
+      "the wait parked",
+    );
+
+    const reopened = await restart();
+    await until(
+      async () => (await toolResults(reopened, parentConversation)).length === 2,
+      "the wait result",
+    );
+    expect((await toolResults(reopened, parentConversation))[1]).toMatchObject({
+      toolName: "subagent",
+      text: "Busy: BUSY_ANSWER",
+    });
+    // wait took the answer, so it is not also reported.
+    await (await reopened.conversation(parentConversation, context))!.waitForIdle(context);
+    expect(await reports(reopened, parentConversation)).toEqual([]);
+    expect(childCalls()).toBe(2);
+  });
+
+  it("keeps a multi-child wait's finished child through a restart while it waits on the other", async () => {
+    let busyCalls = 0;
+    const firstCall = gate();
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Delegate both"))
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("subagent", { action: "spawn", name: "Quick", task: "QUICK_TASK" }),
+              fauxToolCall("subagent", { action: "spawn", name: "Busy", task: "BUSY_TASK" }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        if (text.includes("Wait for both"))
+          return subagentCall("wait", { names: ["Quick", "Busy"] });
+        if (text.includes("QUICK_TASK")) return fauxAssistantMessage("QUICK_ANSWER");
+        busyCalls += 1;
+        if (busyCalls === 1) {
+          await firstCall.wait(signal);
+          throw new Error("interrupted by shutdown");
+        }
+        return fauxAssistantMessage("BUSY_ANSWER");
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const harness = await f.harness();
+    await f.manager.sendPrompt(f.parent.id, "Delegate both");
+    await until(async () => (await reports(harness, parentConversation)).length === 1, "Quick");
+    await until(() => busyCalls === 1, "Busy's first model call");
+    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+
+    await f.manager.sendPrompt(f.parent.id, "Wait for both");
+    await until(
+      async () => (await subagentSlot(harness, parentConversation))?.status === "sleeping",
+      "the wait parked on Busy",
+    );
+
+    const sessions = f.storage.listSessions().filter((session) => session.id !== f.parent.id);
+    recordLiveSessionsForRestart(f.storage, [
+      f.manager.getActiveSession(f.parent.id)!,
+      ...sessions.flatMap((session) => f.manager.getActiveSession(session.id) ?? []),
+    ]);
+    await f.manager.close();
+    managers.splice(managers.indexOf(f.manager), 1);
+    const restarted = new SessionManager(new Storage(f.dir));
+    managers.push(restarted);
+    await restarted.resumeDurableSessions();
+    const reopened = await f.harness();
+    await until(
+      async () => (await toolResults(reopened, parentConversation)).length === 3,
+      "the wait result",
+    );
+    expect((await toolResults(reopened, parentConversation))[2]).toMatchObject({
+      toolName: "subagent",
+      text: "Quick: QUICK_ANSWER\n\nBusy: BUSY_ANSWER",
+    });
+    expect(busyCalls).toBe(2);
+  });
+
+  /**
+   * Make the next `activate` of a child first submit what a release before parks did: the same
+   * request id (`requestIdOf`) without `notify`. The new submit then returns that record.
+   */
+  function submitLegacyFirst(f: Fixture, requestIdOf: () => Promise<string>, content: string) {
+    const threads = DurableThreads.prototype as unknown as {
+      activate(sessionId: string, submit: () => Promise<unknown>): Promise<unknown>;
+    };
+    const original = threads.activate;
+    const spy = vi.spyOn(threads, "activate").mockImplementation(async function (
+      this: unknown,
+      sessionId,
+      submit,
+    ) {
+      spy.mockRestore();
+      const harness = await f.harness();
+      const child = await harness.conversation(conversationOf(f.storage, sessionId), context);
+      await child!.submit({ type: "input", content, requestId: await requestIdOf() }, context);
+      return original.call(this, sessionId, submit);
+    });
+  }
+
+  it("finishes a foreground spawn whose task a release before parks submitted", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (last.role === "toolResult") return fauxAssistantMessage("PARENT_DONE");
+        if (text.includes("Delegate"))
+          return spawnCall({ task: "CHILD_TASK legacy", name: "Legacy", wait: true });
+        return fauxAssistantMessage("LEGACY_ANSWER");
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    submitLegacyFirst(
+      f,
+      async () => `oppi-spawn:${(await subagentSlot(harness, parentConversation))!.taskId}`,
+      "CHILD_TASK legacy",
+    );
+    await f.manager.sendPrompt(f.parent.id, "Delegate and wait");
+    await until(
+      async () => (await toolResults(harness, parentConversation)).length === 1,
+      "the spawn result",
+    );
+    expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
+      toolName: "subagent",
+      text: "LEGACY_ANSWER",
+    });
+  });
+
+  it("reports the answer to a background task a release before parks submitted", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
+        if (text.includes("Delegate"))
+          return spawnCall({ task: "CHILD_TASK legacy", name: "Legacy" });
+        return fauxAssistantMessage("LEGACY_ANSWER");
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    submitLegacyFirst(
+      f,
+      async () =>
+        `oppi-spawn:${(await harness.snapshot(Subagents, parentConversation, context))!.children.Legacy!.reporter}`,
+      "CHILD_TASK legacy",
+    );
+    await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
+    const child = async () =>
+      f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    await until(
+      async () => (await reports(harness, parentConversation)).length === 1,
+      "the report",
+    );
+    expect(await reports(harness, parentConversation)).toEqual([
+      `[session Legacy (${(await child()).id}) finished, no reply needed] LEGACY_ANSWER`,
+    ]);
   });
 
   it("reruns a worktree spawn after a restart into one child and one worktree", async () => {
@@ -2646,9 +2890,10 @@ describe("durable-native threads", () => {
       (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find(
         (candidate) => candidate.name === "subagent",
       );
-    await until(async () => (await slot())?.status === "running", "the wait call");
+    // Parked until Lead changes, with no process.
+    await until(async () => (await slot())?.status === "sleeping", "the wait call parked");
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect((await slot())?.status).toBe("running");
+    expect((await slot())?.status).toBe("sleeping");
     expect(await toolResults(harness, parentConversation)).toHaveLength(1);
     // Deciding that Lead waits on its own subagent wrote nothing for jobs it never started.
     expect(await harness.snapshot(DurableJobs, leadConversation, context)).toBeUndefined();
@@ -2853,9 +3098,9 @@ describe("durable-native threads", () => {
         (await harness.snapshot(LiveDoc, parentConversation, context))?.tools?.find(
           (candidate) => candidate.name === "subagent",
         );
-      await until(async () => (await slot())?.status === "running", "the wait call");
+      await until(async () => (await slot())?.status === "sleeping", "the wait call parked");
       await new Promise((resolve) => setTimeout(resolve, 500));
-      expect((await slot())?.status).toBe("running");
+      expect((await slot())?.status).toBe("sleeping");
       expect((await harness.snapshot(LiveDoc, childConversation, context))?.run).toBeDefined();
       expect(await toolResults(harness, parentConversation)).toHaveLength(1);
 
@@ -2993,8 +3238,18 @@ describe("durable-native threads", () => {
       await expectTwoReports(f, child, parentConversation);
     });
 
-    it("reports its answer once when a restart interrupts the job", async () => {
+    it("reports its answer once when a restart interrupts the job its parked follower waits on", async () => {
       const { f, child, parentConversation } = await jobFixture();
+      // The parent's reporter follows the child with no process while the job runs.
+      const harness = await f.harness();
+      await until(async () => {
+        const follower = (await harness.snapshot(Subagents, parentConversation, context))?.children
+          .Builder?.follower;
+        return (
+          follower !== undefined &&
+          (await harness.getTask(follower, context))?.state.status === "sleeping"
+        );
+      }, "the follower parked");
 
       recordLiveSessionsForRestart(f.storage, [
         f.manager.getActiveSession(f.parent.id)!,
@@ -3059,14 +3314,22 @@ describe("durable-native threads", () => {
       );
 
       await f.manager.sendPrompt(f.parent.id, "Wait for Builder");
-      // The wait holds the store open while it waits for the child's turn to end.
+      // The wait parks until the child's turn ends, registered with the pill's watcher.
       await until(
-        async () => (await f.owner()).holdReasons.includes("use"),
-        "the wait for the child to be idle",
+        async () => (await subagentSlot(harness, parentConversation))?.status === "sleeping",
+        "the wait parked on the child",
       );
+      const waitTask = (await subagentSlot(harness, parentConversation))!.taskId!;
+      const registered = async () =>
+        (
+          (await harness.snapshot(Subagents, parentConversation, context))?.followers?.[
+            String(childConversation)
+          ] ?? []
+        ).some((entry) => entry.task === waitTask);
+      expect(await registered()).toBe(true);
       await f.manager.sendAbort(f.parent.id);
       // Stop does not cascade to a background child, whose turn goes on: the parent's Stop must
-      // not wait for it, and its cut-off wait must let go of the store.
+      // not wait for it, and it ends the parked wait.
       const idle = (await harness.conversation(parentConversation, context))!.waitForIdle(context);
       const outcome = await Promise.race([
         idle.then(() => "idle"),
@@ -3074,33 +3337,35 @@ describe("durable-native threads", () => {
       ]);
       expect(outcome).toBe("idle");
       expect((await harness.snapshot(LiveDoc, childConversation, context))?.run).toBeDefined();
-      await until(
-        async () => !(await f.owner()).holdReasons.includes("use"),
-        "the cut-off wait to release the store",
-      );
+      expect((await harness.getTask(waitTask, context))?.state.status).toBe("terminal");
       expect(
         (await toolResults(harness, parentConversation)).filter((result) =>
           result.text.includes("BUILD_"),
         ),
       ).toEqual([]);
 
-      // The child's turn is unaffected; its answer reaches the parent as a report.
+      // The child's turn is unaffected; its answer reaches the parent as a report, and the turn's
+      // end drops the ended wait's registration.
       receiptTurn.open();
       await until(
         async () => (await reports(harness, parentConversation)).length === 2,
         "the report after the receipt turn",
       );
+      await until(async () => !(await registered()), "the ended wait's registration dropped");
     });
 
     it("lets the parent idle when its follower cannot run", async () => {
-      const { f, child, parentConversation } = await jobFixture();
+      const { f, child, parentConversation, open } = await jobFixture();
       // Stored by a newer Oppi than this one: no installed definition takes it.
       const follower = await restartWithFollower(f, [child], parentConversation, "$.version", 99);
       const harness = await f.harness();
-      const inspected = (await harness.inspect(context)).tasks.find(
-        ({ record }) => record.id === follower,
-      );
-      expect(inspected?.state).toMatchObject({ kind: "blocked", reason: "task_too_old" });
+      const inspected = async () =>
+        (await harness.inspect(context)).tasks.find(({ record }) => record.id === follower)?.state;
+      // Parked, it runs nothing until the child changes; the job's end wakes it, and then no
+      // definition can run it.
+      open();
+      await until(async () => (await inspected())?.kind === "blocked", "the follower woken");
+      expect(await inspected()).toMatchObject({ kind: "blocked", reason: "task_too_old" });
       // A blocked task never ends by itself, so it must not hold the parent's idle timeout.
       expect(await (await f.owner()).hasPendingWake(parentConversation)).toBe(false);
     });

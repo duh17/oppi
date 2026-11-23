@@ -674,7 +674,7 @@ describe("plugins from Pi packages", () => {
       "        control: host.control(api.env) !== undefined,",
       "        activate: await attempt(() => sessions.activate(target)),",
       "        pendingWakers: await attempt(() => sessions.pendingWakers(Number(process.env.OPPI_TEST_TARGET_CONVERSATION))),",
-      "        waitForIdle: await attempt(() => sessions.waitForIdle(target)),",
+      "        checkChild: await attempt(() => sessions.checkChild(target)),",
       "      };",
       '      return { output: [{ type: "text", text: JSON.stringify(seen) }] };',
       "    },",
@@ -711,7 +711,7 @@ describe("plugins from Pi packages", () => {
       control: false,
       activate: `threw: ${refused}`,
       pendingWakers: `threw: Conversation ${otherConversation} is not a child of this session`,
-      waitForIdle: refused,
+      checkChild: refused,
     });
   });
 

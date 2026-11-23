@@ -1,0 +1,1 @@
+- **Server:** In durable sessions, `subagent` with `wait`, `spawn` with `wait: true`, and background children's reports no longer hold a running process while a child works. A server restart in that time no longer runs them again, and they continue when the child answers.

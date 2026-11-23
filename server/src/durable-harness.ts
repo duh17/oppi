@@ -2221,12 +2221,11 @@ function harnessSettings(
       return extensions();
     },
     // pi-durable ends a task cut off by 5 crashes in a row without committing a new state: a
-    // tool call gets an error result, an extension task faults. Oppi's long in-process waits
-    // commit nothing while they wait (a reporter delivering to a child, subagent `wait`, a
-    // codemode script awaiting a parked confirm card), so a reporter
-    // would lose its child's answer after five restarts of an ordinary wait. Asks and confirm
-    // cards themselves park (`requestUI`) and never count. Never end them, as 1.3.0 never
-    // parked them.
+    // tool call gets an error result, an extension task faults. Oppi's remaining in-process
+    // waits commit nothing while they wait (a subagent `wait` behind earlier `subagent` calls of
+    // its round, a codemode script awaiting a parked confirm card). Asks, confirm cards, and
+    // subagent waits on children park and never count. Never end them, as 1.3.0 never parked
+    // them.
     restartLimit: Number.POSITIVE_INFINITY,
     get stream() {
       const provider = settings.getProviderRetrySettings();

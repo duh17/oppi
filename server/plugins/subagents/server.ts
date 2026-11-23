@@ -12,23 +12,24 @@ import {
   Extensions,
   oppiHost,
   section,
-  withCancel,
+  SubmissionSettled,
   type AssistantMessage,
   type Context,
   type ConversationId,
   type DurableSessionsHost,
-  type DocumentWatch,
+  type DocumentReader,
   type EntryId,
   type ExecutionEnv,
   type Extension,
   type InputSubmissionDraft,
   type JsonValue,
-  type LiveState,
+  type SignalKey,
   type Task,
   type TaskId,
   type TaskRecord,
   type ToolExecutionApi,
   type ToolExecutionResult,
+  type ToolPark,
   type Tx,
   type SessionSender,
   type SubagentWorktreeRequest,
@@ -36,7 +37,7 @@ import {
 import { DurableJobs, endsOnItsOwn } from "../background-jobs/contract.js";
 import { agentMessageEntry, type MessageOrigin } from "./agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
-import { isLive, liveTasks } from "./wakers.js";
+import { ChildChanged, childState, isLive, liveTasks, type ChildOutside } from "./wakers.js";
 import { panel } from "./panel.js";
 import { SubagentWidget } from "./widget.js";
 
@@ -95,7 +96,12 @@ type ReporterState =
       /** The child's answer this report carries; its request id is `reportRequestId`. */
       answer?: EntryId;
     }
-  | { phase: "follow"; after: EntryId };
+  | {
+      phase: "follow";
+      after: EntryId;
+      /** Rounds parked so far after `after`; with it, names the next round's key. */
+      round?: number;
+    };
 
 /** Model-only header of a finished child's report; the transcript shows the text after it. */
 function reportHeader(name: string, sessionId: string): string {
@@ -145,111 +151,54 @@ async function newestAnswer(
   return undefined;
 }
 
-/** What `followChild` uses of a task runtime or a tool call. */
-type Follower = {
-  watchDoc(
-    token: typeof LiveDoc,
-    conversationId: ConversationId,
-    context: Context,
-  ): Promise<DocumentWatch<LiveState> | undefined>;
-  commit(change: (tx: Tx) => Promise<undefined>, context: Context): Promise<unknown>;
-  waitForTask(id: TaskId, context: Context): Promise<unknown>;
-};
+/**
+ * What one follow round of child `conversationId` reads before its deciding commit: what
+ * `childState` needs, then the child's pending wakers from the host (blocked tasks dropped), and
+ * before those `mark`, its newest entry (from `newest`, a commit). The deciding commit goes round
+ * again at once when the child is idle with a newer entry than `mark`: a run that started a job
+ * or answered since, so the wakers read may be stale. A busy child parks the round instead.
+ */
+async function lookAt(
+  reader: DocumentReader,
+  newest: () => Promise<EntryId>,
+  sessions: DurableSessionsHost,
+  conversationId: ConversationId,
+  context: Context,
+): Promise<ChildOutside & { mark: EntryId; wakers: TaskId[] }> {
+  // After the mark: a first run that starts later places an entry after it, so a round that
+  // missed its `pi.live` goes round again.
+  const mark = await newest();
+  const started = (await reader.snapshot(LiveDoc, conversationId, context)) !== undefined;
+  const jobs = await reader.snapshot(DurableJobs, conversationId, context);
+  return { started, jobs, mark, wakers: await sessions.pendingWakers(conversationId) };
+}
 
 /**
- * Follows child `conversationId` round by round until it is idle with no pending wakers (its
- * background jobs not yet delivered, its own reporters), or with none `decide` waits for. Each
- * round waits for the child to be idle (`idle`, whose error ends the follow and is returned), marks its
- * newest entry, reads its pending wakers, and calls `decide`, which runs its own commit and
- * calls `check` in it: "again" when the child runs or committed since the mark (a run that
- * started a job or answered, so the wakers read may be stale), else the wakers still live.
- * `decide` returns "again" to go round, no wakers to end, or the wakers to wait for: the round
- * then waits until one of them ends (its receipt may wake the child) or the child's `pi.live`
- * changes, and goes round. Each waker is waited on once, however many rounds. Rejects with
- * `signal`'s reason once it aborts.
+ * In a follower's deciding commit, after its reads: with `park`, register `task` as parked on
+ * `park.key` until child `child` of `parent` is no longer in state `park.seen` (`ChildChanged`),
+ * and make sure the pill's watcher that wakes it runs; without, drop its registration. A task
+ * registers once per child: a new round replaces its earlier key.
  */
-async function followChild(
-  follower: Follower,
-  conversationId: ConversationId,
-  io: {
-    idle: () => Promise<string | undefined>;
-    wakers: () => Promise<TaskId[]>;
-    decide: (check: (tx: Tx) => Promise<"again" | TaskId[]>) => Promise<"again" | TaskId[]>;
-    signal: AbortSignal | undefined;
-  },
-  context: Context,
-): Promise<string | undefined> {
-  const { signal } = io;
-  // `pi.live` exists once the child's first run started; a commit must not create it.
-  let live = await follower.watchDoc(LiveDoc, conversationId, context);
-  /** The child's `pi.live` changed or a waker ended since the round began. */
-  let changed = false;
-  let wake: (() => void) | undefined;
-  const poke = (): void => {
-    changed = true;
-    wake?.();
-  };
-  const listen = (): void => live?.start(async () => poke());
-  listen();
-  /** Wakers already waited on: one waiter each, however many rounds. */
-  const watched = new Set<TaskId>();
-  // The waiters end with the follow, not with the task or call that follows.
-  const waiters = withCancel(context);
-  try {
-    for (;;) {
-      const error = await io.idle();
-      if (error !== undefined) return error;
-      signal?.throwIfAborted();
-      changed = false;
-      if (!live) {
-        live = await follower.watchDoc(LiveDoc, conversationId, context);
-        listen();
-      }
-      // Any child commit after this mark (a run that starts a job, or answers) means the
-      // wakers read next may be stale: decide again.
-      let mark: EntryId | undefined;
-      await follower.commit(async (tx) => {
-        mark = await newestEntry(tx, conversationId);
-        return undefined;
-      }, context);
-      const wakers = await io.wakers();
-      const pending = await io.decide(async (tx) => {
-        const busy =
-          live !== undefined && (await tx.doc(LiveDoc, conversationId)).run !== undefined;
-        if (busy || (await newestEntry(tx, conversationId)) !== mark) return "again";
-        return liveTasks(tx, wakers);
-      });
-      if (pending !== "again" && pending.length === 0) return undefined;
-      if (pending === "again" || changed) continue;
-      // Until a waker ends (its receipt may wake the child) or the child starts a run.
-      for (const id of pending)
-        if (!watched.has(id)) {
-          watched.add(id);
-          follower.waitForTask(id, waiters.context).then(poke, poke);
-        }
-      await new Promise<void>((resolve, reject) => {
-        const cleanup = (): void => {
-          signal?.removeEventListener("abort", abort);
-          wake = undefined;
-        };
-        const finish = (): void => {
-          cleanup();
-          resolve();
-        };
-        const abort = (): void => {
-          cleanup();
-          reject(signal?.reason);
-        };
-        wake = finish;
-        signal?.addEventListener("abort", abort, { once: true });
-        if (signal?.aborted) abort();
-        else if (changed) finish();
-      });
-    }
-  } finally {
-    waiters.cancel();
-    await live?.stop();
-  }
+async function awaitChange(
+  tx: Tx,
+  parent: ConversationId,
+  child: ConversationId,
+  task: TaskId,
+  park?: { key: string; seen: string },
+): Promise<void> {
+  const state = await tx.doc(Subagents, parent);
+  const id = String(child);
+  const registered = state.followers?.[id] ?? [];
+  if (!park && !registered.some((entry) => entry.task === task)) return;
+  const kept = registered
+    .filter((entry) => entry.task !== task)
+    .map(({ task, key, seen }) => ({ task, key, seen }));
+  if (park) kept.push({ task, key: park.key, seen: park.seen });
+  if (kept.length > 0) {
+    state.followers ??= {};
+    state.followers[id] = kept;
+  } else if (state.followers) delete state.followers[id];
+  if (park) await ensureSubagentWidget(tx, parent, SubagentWidget);
 }
 
 /** A background job of a child whose command still runs. */
@@ -392,11 +341,30 @@ function stillRunning(name: string, jobs: readonly RunningJob[], followed: boole
  */
 function answerWithNote(
   latest: { id: EntryId; text: string } | undefined,
-  note: { text: string; answer: EntryId | undefined } | undefined,
+  note: { text: string; answer?: EntryId } | undefined,
 ): string {
   const text = latest?.text ?? "(no answer yet)";
   return note !== undefined && latest?.id === note.answer ? `${text}\n\n${note.text}` : text;
 }
+
+/**
+ * How following a child ended for `wait` or `spawn`: why the caller cannot follow it, or the note
+ * for an answer given while only jobs of its own still run. A parked `wait` keeps each child's in
+ * its checkpoint.
+ */
+type Followed = { error?: string; note?: { text: string; answer?: EntryId }; park?: never };
+
+/** A parked `wait` or foreground `spawn`: its rounds so far, and the children `wait` finished. */
+type FollowCheckpoint = { round: number; done?: Record<string, Followed> };
+
+/** A parked `wait` or foreground `spawn` until one of `signals` comes. */
+function parkOn(signals: Array<SignalKey<unknown>>, checkpoint: FollowCheckpoint): ToolPark {
+  // `Followed`'s optional fields are absent, never undefined: the checkpoint is JSON.
+  return { sleep: { signals, checkpoint: checkpoint as unknown as JsonValue } };
+}
+
+/** The key under which a foreground spawn's task, settled, signals the call. */
+const SPAWN_KEY = "spawn";
 
 const COMPLETED = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 
@@ -464,27 +432,34 @@ async function recordProgress(
   }, context);
 }
 
+/** The key under which a reporter's message, settled, signals it (`SubmissionSettled`). */
+const DELIVER_KEY = "deliver";
+
 /**
- * The submission a reporter makes of its message. `wait` submits the same draft to wait for a
- * message not delivered yet; the request id makes both one submission.
+ * The submission a reporter makes of its message. `wait` submits the same draft to deliver a
+ * message not delivered yet; the request id makes both one submission, which signals the reporter
+ * when it settles, whichever submitted it.
  */
 function messageDraft(
   reporter: TaskId,
   input: ReporterInput,
 ): InputSubmissionDraft & { requestId: string } {
   const { task, parent, send } = input;
+  const notify = { taskId: reporter, key: DELIVER_KEY };
   return send
     ? {
         type: "input",
         content: task,
         whenBusy: send.whenBusy,
         requestId: send.requestId,
+        notify,
         ...sentBy(parent, "message"),
       }
     : {
         type: "input",
         content: task,
         requestId: `oppi-spawn:${reporter}`,
+        notify,
         ...sentBy(parent, "task"),
       };
 }
@@ -501,14 +476,15 @@ function aborted(signal: AbortSignal | undefined): Promise<never> {
   });
 }
 
-/** The live (pending or running) reporters of `parent` for its child `child`. */
+/** The live (not yet ended) reporters of `parent` for its child `child`. */
 async function liveReporters(
   tx: Tx,
   parent: ConversationId,
   child: ConversationId,
 ): Promise<Array<TaskRecord<JsonValue, JsonValue, JsonValue>>> {
   const found: Array<TaskRecord<JsonValue, JsonValue, JsonValue>> = [];
-  for (const status of ["pending", "running"] as const) {
+  // A reporter parks while its message is delivered and while it follows the child.
+  for (const status of ["pending", "running", "waiting", "sleeping"] as const) {
     let cursor;
     do {
       const page = await tx.scanTasks(
@@ -573,42 +549,58 @@ function defineReporter(
     phases: {
       deliver: async (reporter, runtime, context) => {
         const { conversationId, sessionId, name } = reporter.input;
-        const child = await runtime.conversation(conversationId, context);
-        if (!child) throw new Error(`Subagent ${name} (${sessionId}) conversation disappeared`);
-        const draft = messageDraft(reporter.id, reporter.input);
-        // A child stops once it settles with nothing pending: attach it while the message lands.
-        // A rerun whose message the child already settled has no work to attach it for.
-        let settledBefore = false;
-        await runtime.commit(async (tx) => {
-          const known = await tx.submissionByRequest(conversationId, draft.requestId);
-          settledBefore = known?.status === "done" || known?.status === "unanswered";
-          return undefined;
-        }, context);
-        const delivered = settledBefore
-          ? { submitted: await child.submit(draft, context) }
-          : await host(await runtime.env(context)).activate(sessionId, () =>
-              child.submit(draft, context),
-            );
-        if ("failed" in delivered) {
-          // A stopping server cut this off: rerun after the restart instead of reporting.
-          if (delivered.shuttingDown) await aborted(runtime.signal);
-          // The message never reached the child; the parent hears why, and this reporter ends.
-          await runtime.commit(
-            () => ({
-              status: "running",
-              checkpoint: {
-                phase: "report",
-                report: `[session ${name} (${sessionId}) failed: could not start: ${delivered.failed}]`,
-              },
-            }),
-            context,
+        const delivery = await runtime.readSignal(SubmissionSettled, DELIVER_KEY, context);
+        if (delivery === undefined) {
+          const child = await runtime.conversation(conversationId, context);
+          if (!child) throw new Error(`Subagent ${name} (${sessionId}) conversation disappeared`);
+          // A child stops once it settles with nothing pending: attach it while the message lands.
+          const delivered = await host(await runtime.env(context)).activate(sessionId, () =>
+            child.submit(messageDraft(reporter.id, reporter.input), context),
           );
+          if ("failed" in delivered) {
+            // A stopping server cut this off: rerun after the restart instead of reporting.
+            if (delivered.shuttingDown) await aborted(runtime.signal);
+            // The message never reached the child; the parent hears why, and this reporter ends.
+            await runtime.commit(
+              () => ({
+                status: "running",
+                checkpoint: {
+                  phase: "report",
+                  report: `[session ${name} (${sessionId}) failed: could not start: ${delivered.failed}]`,
+                },
+              }),
+              context,
+            );
+            return;
+          }
+          // Until the child settles the message, which signals this task (the draft's `notify`),
+          // whoever submitted it first: this reporter, or a `wait`. A message submitted by a
+          // release before parks has no `notify`, and submitting it again returns that record:
+          // nothing would signal, so follow the child from its entry instead.
+          const { requestId } = messageDraft(reporter.id, reporter.input);
+          await runtime.commit(async (tx) => {
+            const record = await tx.submissionByRequest(conversationId, requestId);
+            if (record && record.notify === undefined)
+              return {
+                status: "running",
+                checkpoint: {
+                  phase: "follow",
+                  after: record.entry ?? (await newestEntry(tx, conversationId)),
+                },
+              };
+            return {
+              status: "sleeping",
+              signals: [SubmissionSettled.key(DELIVER_KEY)],
+              checkpoint: { phase: "deliver" },
+            };
+          }, context);
           return;
         }
-        const settled = await delivered.submitted.wait(context);
+        if ("expired" in delivery) throw new Error("A delivery without a deadline expired");
+        const settled = delivery.value;
         const answered = settled.status === "done" && settled.type === "input";
         const sessions = host(await runtime.env(context));
-        // Read outside the commit, as `followChild` does; the commit keeps those still live.
+        // Read outside the commit, as a follow round does; the commit keeps those still live.
         const wakers = answered ? await sessions.pendingWakers(conversationId) : [];
         // Read outside the commit: where a worktree child's tree stands is git work, not a
         // document read, and the Session line must not wait on it.
@@ -689,64 +681,75 @@ function defineReporter(
         );
       },
       follow: async (reporter, runtime, context) => {
-        const { conversationId, sessionId, name } = reporter.input;
-        const { after } = reporter.state.checkpoint;
+        const { conversationId, name } = reporter.input;
+        const { after, round = 0 } = reporter.state.checkpoint;
         const sessions = host(await runtime.env(context));
-        const child = await runtime.conversation(conversationId, context);
-        if (!child) throw new Error(`Subagent ${name} (${sessionId}) conversation disappeared`);
-        await followChild(
-          runtime,
-          conversationId,
-          {
-            idle: async () => {
-              await child.waitForIdle(context);
-              return undefined;
-            },
-            wakers: () => sessions.pendingWakers(conversationId),
-            // Ends (no wakers) once this commit reports the child's newest answer or ends the
-            // reporter.
-            decide: async (check) => {
-              let pending = [] as "again" | TaskId[];
-              const worktree = await worktreeReport(
-                sessions,
-                (await runtime.snapshot(Subagents, runtime.conversationId, context))?.children[name]
-                  ?.worktree,
-              );
-              const state = worktree?.line;
+        // Round by round: one that finds the child idle with a newer entry than it marked goes
+        // round at once; otherwise its commit reports the child's newest answer, ends the
+        // reporter (no wakers left), or parks it until the child changes.
+        for (;;) {
+          let mark = 0 as EntryId;
+          const outside = await lookAt(
+            runtime,
+            async () => {
               await runtime.commit(async (tx) => {
-                pending = [];
-                const record = (await tx.doc(Subagents, runtime.conversationId)).children[name];
-                if (!record) return COMPLETED;
-                noteProgress(record, worktree);
-                if (record.follower !== reporter.id) {
-                  // Another reporter already follows this child.
-                  if (record.follower !== undefined && isLive(await tx.task(record.follower)))
-                    return COMPLETED;
-                  record.follower = reporter.id;
-                }
-                const live = await check(tx);
-                if (live === "again") {
-                  pending = "again";
-                  return undefined;
-                }
-                const answer = await newestAnswer(tx, conversationId);
-                if (
-                  answer &&
-                  answer.id > after &&
-                  !record.reported?.includes(answer.id) &&
-                  !(await holds(tx, conversationId, live))
-                )
-                  return answerReport(tx, reporter.input, record, answer, after, state);
-                if (live.length === 0) return COMPLETED;
-                pending = live;
+                mark = await newestEntry(tx, conversationId);
                 return undefined;
               }, context);
-              return pending;
+              return mark;
             },
-            signal: runtime.signal,
-          },
-          context,
-        );
+            sessions,
+            conversationId,
+            context,
+          );
+          const worktree = await worktreeReport(
+            sessions,
+            (await runtime.snapshot(Subagents, runtime.conversationId, context))?.children[name]
+              ?.worktree,
+          );
+          let again = false;
+          await runtime.commit(async (tx) => {
+            const record = (await tx.doc(Subagents, runtime.conversationId)).children[name];
+            if (!record) return COMPLETED;
+            noteProgress(record, worktree);
+            if (record.follower !== reporter.id) {
+              // Another reporter already follows this child.
+              if (record.follower !== undefined && isLive(await tx.task(record.follower)))
+                return COMPLETED;
+              record.follower = reporter.id;
+            }
+            const { busy, head, seen } = await childState(tx, conversationId, outside);
+            if (!busy) {
+              if (head !== outside.mark) {
+                again = true;
+                return undefined;
+              }
+              const live = await liveTasks(tx, outside.wakers);
+              const answer = await newestAnswer(tx, conversationId);
+              if (
+                answer &&
+                answer.id > after &&
+                !record.reported?.includes(answer.id) &&
+                !(await holds(tx, conversationId, live))
+              )
+                return answerReport(tx, reporter.input, record, answer, after, worktree?.line);
+              if (live.length === 0) return COMPLETED;
+            }
+            // Busy, or idle with wakers that will wake it. `after` grows with each report, so
+            // with the round it names a key this reporter never slept on.
+            const key = `${after}:${round + 1}`;
+            await awaitChange(tx, runtime.conversationId, conversationId, reporter.id, {
+              key,
+              seen,
+            });
+            return {
+              status: "sleeping",
+              signals: [ChildChanged.key(key)],
+              checkpoint: { phase: "follow", after, round: round + 1 },
+            };
+          }, context);
+          if (!again) return;
+        }
       },
     },
     abort: (_reporter, runtime, context) =>
@@ -812,14 +815,15 @@ export function createDurableSessions(
       : bound(api.env).materialize({ conversationId: child.conversationId, name });
   const Reporter = defineReporter(bound);
   /**
-   * Waits until child `name` (`conversationId`) of the caller is idle with no background work
-   * of its own pending: idle alone may be an interim answer ("still waiting on the job"), and the
-   * waker's receipt wakes it to answer again. Its `error` when it failed. Idle with only jobs of
-   * its own still running is enough, as such a job may never end: then `note` names them, for
-   * the child's newest answer then (`note.answer`). The call's abort (the parent's Stop) ends
-   * the wait.
+   * One round of following child `name` (`conversationId`) of the caller until it is idle with
+   * no background work of its own pending: idle alone may be an interim answer ("still waiting on
+   * the job"), and the waker's receipt wakes it to answer again. Its `error` when the caller cannot
+   * follow it. Idle with only jobs of its own still running is enough, as such a job may never
+   * end: then `note` names them, for the child's newest answer then (`note.answer`). Otherwise
+   * the key of `round` to park the call on until the child changes (`awaitChange`): the call's
+   * abort (the parent's Stop) ends that wait, and a restart keeps it.
    */
-  const finished = async (
+  const follow = async (
     api: ToolExecutionApi,
     sessions: DurableSessionsHost,
     {
@@ -827,25 +831,37 @@ export function createDurableSessions(
       conversationId,
       sessionId,
     }: { name: string; conversationId: ConversationId; sessionId: string },
+    round: number,
     context: Context,
-  ): Promise<{ error?: string; note?: { text: string; answer: EntryId | undefined } }> => {
-    let note: { text: string; answer: EntryId | undefined } | undefined;
-    const error = await followChild(
-      api,
-      conversationId,
-      {
-        idle: () => sessions.waitForIdle(sessionId, context.abortSignal),
-        wakers: () => sessions.pendingWakers(conversationId),
-        decide: (check) =>
-          api.commit(async (tx) => {
-            note = undefined;
-            const live = await check(tx);
-            if (live === "again" || live.length === 0) return live;
+  ): Promise<Followed | { park: SignalKey<unknown> }> => {
+    const refused = await sessions.checkChild(sessionId);
+    if (refused !== undefined) return { error: refused };
+    for (;;) {
+      const outside = await lookAt(
+        api,
+        () => api.commit((tx) => newestEntry(tx, conversationId), context),
+        sessions,
+        conversationId,
+        context,
+      );
+      const decided = await api.commit(
+        async (tx): Promise<"again" | Followed | { park: SignalKey<unknown> }> => {
+          const { busy, head, seen } = await childState(tx, conversationId, outside);
+          const park = async (): Promise<{ park: SignalKey<unknown> }> => {
+            const key = `${conversationId}:${round}`;
+            await awaitChange(tx, api.conversationId, conversationId, api.taskId, { key, seen });
+            return { park: ChildChanged.key(key) };
+          };
+          if (busy) return park();
+          if (head !== outside.mark) return "again";
+          const live = await liveTasks(tx, outside.wakers);
+          let followed: Followed = {};
+          if (live.length > 0) {
             const { running: jobs, others } = await wakerJobs(tx, conversationId, live);
-            if (others) return live;
+            if (others) return park();
             // A reporter that follows the child reports its next answer to the caller. One that
             // only reports a failure to start (`report` without `after`) ends after it.
-            const followed = (await liveReporters(tx, api.conversationId, conversationId)).some(
+            const reported = (await liveReporters(tx, api.conversationId, conversationId)).some(
               (task) => {
                 const checkpoint = task.state.checkpoint as { phase?: string; after?: EntryId };
                 return (
@@ -856,17 +872,53 @@ export function createDurableSessions(
                 );
               },
             );
-            note = {
-              text: stillRunning(name, jobs, followed),
-              answer: (await latestText(tx, conversationId))?.id,
+            const answer = (await latestText(tx, conversationId))?.id;
+            followed = {
+              note: {
+                text: stillRunning(name, jobs, reported),
+                ...(answer === undefined ? {} : { answer }),
+              },
             };
-            return [];
-          }, context),
-        signal: context.abortSignal,
-      },
-      context,
-    );
-    return error !== undefined ? { error } : note !== undefined ? { note } : {};
+          }
+          await awaitChange(tx, api.conversationId, conversationId, api.taskId);
+          return followed;
+        },
+        context,
+      );
+      if (decided !== "again") return decided;
+    }
+  };
+  /**
+   * `wait` for child `name`: on the call's first run (`first`), it delivers the child's messages
+   * whose reporters have not yet: such a message is not in the child, so the child can look idle
+   * with the previous answer. Submitting a reporter's draft returns the reporter's submission (one
+   * request id), which signals the reporter when it settles; the child runs it, so following the
+   * child waits for its answer. Then one round of `follow`.
+   */
+  const waitFor = async (
+    api: ToolExecutionApi,
+    sessions: DurableSessionsHost,
+    ids: { name: string; conversationId: ConversationId; sessionId: string },
+    first: boolean,
+    round: number,
+    context: Context,
+  ): Promise<Followed | { park: SignalKey<unknown> }> => {
+    const { name, conversationId, sessionId } = ids;
+    if (first) {
+      const conversation = await api.conversation(conversationId, context);
+      if (!conversation) return { error: `Subagent ${name} has no conversation.` };
+      // The child is attached while they land, as their reporters attach it.
+      for (const { id, input } of await undelivered(api, conversationId, context)) {
+        const delivered = await sessions.activate(sessionId, () =>
+          conversation.submit(messageDraft(id, input), context),
+        );
+        if ("failed" in delivered) {
+          if (delivered.shuttingDown) await aborted(context.abortSignal);
+          return { error: `Subagent ${name} could not start: ${delivered.failed}` };
+        }
+      }
+    }
+    return follow(api, sessions, ids, round, context);
   };
   const background = { ownership: { kind: "conversation" }, background: true } as const;
 
@@ -992,8 +1044,8 @@ export function createDurableSessions(
             return reply(`No subagent named ${missing.join(", ")}.`, { missing }, true);
           const sessions = bound(api.env);
           // Earlier subagent calls of this round (a `send` in the same answer) take effect first.
-          const round = (await api.snapshot(LiveDoc, api.conversationId, context))?.tools ?? [];
-          for (const slot of round)
+          const slots = (await api.snapshot(LiveDoc, api.conversationId, context))?.tools ?? [];
+          for (const slot of slots)
             if (
               slot.name === SUBAGENT_TOOL &&
               slot.taskId !== undefined &&
@@ -1001,34 +1053,27 @@ export function createDurableSessions(
               slot.status !== "done"
             )
               await api.waitForTask(slot.taskId, context);
-          const waited = await Promise.all(
+          // Parked until a child it follows changes; each run follows those not done yet.
+          const parked = api.checkpoint as FollowCheckpoint | undefined;
+          const round = (parked?.round ?? 0) + 1;
+          const done: Record<string, Followed> = { ...parked?.done };
+          const parks: Array<SignalKey<unknown>> = [];
+          const outcomes = await Promise.all(
             found.map(async ({ name, child }) => {
               const sessionId = await sessionIdOf(api, name, child);
               const ids = { name, conversationId: child.conversationId, sessionId };
-              // A message whose reporter has not delivered it yet is not in the child, so the
-              // child can look idle with the previous answer. Wait for its answer: submitting
-              // the reporter's draft returns the reporter's submission (one request id).
-              const conversation = await api.conversation(child.conversationId, context);
-              if (!conversation)
-                return { ids, name, error: `Subagent ${name} has no conversation.` };
-              // The child is attached while they land, as their reporters attach it.
-              for (const { id, input } of await undelivered(api, child.conversationId, context)) {
-                const delivered = await sessions.activate(sessionId, () =>
-                  conversation.submit(messageDraft(id, input), context),
-                );
-                if ("failed" in delivered) {
-                  if (delivered.shuttingDown) await aborted(context.abortSignal);
-                  return {
-                    ids,
-                    name,
-                    error: `Subagent ${name} could not start: ${delivered.failed}`,
-                  };
-                }
-                await delivered.submitted.wait(context);
+              const outcome =
+                done[name] ?? (await waitFor(api, sessions, ids, !parked, round, context));
+              if (outcome.park) {
+                parks.push(outcome.park);
+                return [];
               }
-              return { ids, name, ...(await finished(api, sessions, ids, context)) };
+              done[name] = outcome;
+              return [{ ids, name, ...outcome }];
             }),
           );
+          if (parks.length > 0) return parkOn(parks, { round, done });
+          const waited = outcomes.flat();
           // Only once every child is done: an answer taken (and its report withdrawn) is in
           // this call's result, so no abort or other child's error can lose it.
           const idle = waited.filter((result) => result.error === undefined);
@@ -1131,7 +1176,7 @@ export function createDurableSessions(
     },
     api: ToolExecutionApi,
     context: Context,
-  ): Promise<ToolExecutionResult<ReplyDetails>> {
+  ): Promise<ToolExecutionResult<ReplyDetails> | ToolPark> {
     const sessions = bound(api.env);
     const name = args.name?.trim();
     const task = args.task?.trim();
@@ -1202,7 +1247,8 @@ export function createDurableSessions(
       state.calls[call] = name;
       return child.id;
     }, context);
-    const sessionId = await sessions.materialize({ conversationId, name });
+    // A rerun or wake keeps the Session it bound, also one deleted since: as `sessionIdOf`.
+    const sessionId = earlier?.sessionId ?? (await sessions.materialize({ conversationId, name }));
     await api.commit(async (tx) => {
       const child = (await tx.doc(Subagents, api.conversationId)).children[name];
       if (child && child.sessionId === undefined) child.sessionId = sessionId;
@@ -1229,33 +1275,56 @@ export function createDurableSessions(
       );
     }
 
-    const child = await api.conversation(conversationId, context);
-    if (!child) throw new Error(`Subagent ${name} (${sessionId}) conversation disappeared`);
-    const delivered = await sessions.activate(sessionId, () =>
-      child.submit(
-        {
-          type: "input",
-          content: prompt,
-          requestId: `oppi-spawn:${api.taskId}`,
-          ...sentBy(parent, "task"),
-        },
-        context,
-      ),
-    );
-    if ("failed" in delivered) {
-      if (delivered.shuttingDown) await aborted(context.abortSignal);
-      throw new Error(`Subagent ${name} (${sessionId}) could not start: ${delivered.failed}`);
+    // A follow round's park carries a checkpoint; the delivery's does not.
+    const following = api.checkpoint as FollowCheckpoint | undefined;
+    const delivery = following
+      ? undefined
+      : await api.readSignal(SubmissionSettled, SPAWN_KEY, context);
+    if (!following && delivery === undefined) {
+      const requestId = `oppi-spawn:${api.taskId}`;
+      const child = await api.conversation(conversationId, context);
+      if (!child) throw new Error(`Subagent ${name} (${sessionId}) conversation disappeared`);
+      const delivered = await sessions.activate(sessionId, () =>
+        child.submit(
+          {
+            type: "input",
+            content: prompt,
+            requestId,
+            notify: { taskId: api.taskId, key: SPAWN_KEY },
+            ...sentBy(parent, "task"),
+          },
+          context,
+        ),
+      );
+      if ("failed" in delivered) {
+        if (delivered.shuttingDown) await aborted(context.abortSignal);
+        throw new Error(`Subagent ${name} (${sessionId}) could not start: ${delivered.failed}`);
+      }
+      // Until the child settles its task, which signals this call (`notify`). A task submitted
+      // by a release before parks has no `notify`, and submitting it again returns that record:
+      // nothing would signal, so follow the child instead, which waits for it to be idle.
+      const legacy = await api.commit(async (tx) => {
+        const record = await tx.submissionByRequest(conversationId, requestId);
+        return record !== undefined && record.notify === undefined;
+      }, context);
+      if (!legacy) return { sleep: { signals: [SubmissionSettled.key(SPAWN_KEY)] } };
+    } else if (delivery !== undefined) {
+      if ("expired" in delivery) throw new Error("A delivery without a deadline expired");
+      const settled = delivery.value;
+      if (settled.status !== "done" || settled.type !== "input")
+        throw new Error(`Subagent ${name} (${sessionId}) did not answer: ${settled.status}`);
     }
-    const settled = await delivered.submitted.wait(context);
-    if (settled.status !== "done" || settled.type !== "input")
-      throw new Error(`Subagent ${name} (${sessionId}) did not answer: ${settled.status}`);
     // Its answer to the task may be interim, given while a job of its own runs: as `wait`.
-    const { error, note } = await finished(
+    const round = (following?.round ?? 0) + 1;
+    const followed = await follow(
       api,
       sessions,
       { name, conversationId, sessionId },
+      round,
       context,
     );
+    if (followed.park) return parkOn([followed.park], { round });
+    const { error, note } = followed;
     if (error !== undefined) throw new Error(`Subagent ${name} (${sessionId}): ${error}`);
     const latest = await api.commit((tx) => latestText(tx, conversationId), context);
     const report = await worktreeReport(

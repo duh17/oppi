@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   ConversationBusy,
   InboxDoc,
@@ -390,16 +390,6 @@ export class DurableAgentController {
         ? message.content
         : message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
     return { summary, firstKeptEntryId: String(entry?.head) };
-  }
-
-  /**
-   * Resolves once the conversation has no run and no queued input. Rejects with `signal`'s
-   * reason once it aborts, and then waits no longer.
-   */
-  waitForPrompt(signal?: AbortSignal): Promise<void> {
-    return this.conversation.waitForIdle(
-      signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT,
-    );
   }
 
   /** A new ownerless conversation branched at `entryId`; see `SessionHost.forkConversation`. */
