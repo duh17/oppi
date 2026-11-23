@@ -233,7 +233,6 @@ targets:
         # call holds it, its audio stops, and this mode keeps the app running so the call's
         # socket and keepalive survive the hold. No PushKit: calls are outgoing only.
         UIBackgroundModes:
-          - remote-notification
           - audio
           - voip
         NSSupportsLiveActivities: true

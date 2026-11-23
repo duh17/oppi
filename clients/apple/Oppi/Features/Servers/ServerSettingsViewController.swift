@@ -309,7 +309,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case .workspaces:
             return AnyHashable(workspaceCount ?? "")
         case .features:
-            return AnyHashable(settings.flatMap(ServerFeaturesViewController.summary) ?? "")
+            return AnyHashable(settings.flatMap { ServerFeaturesViewController.summary($0) } ?? "")
         case .pairedDevices:
             return AnyHashable(pairedDeviceCount ?? "")
         case .about:
@@ -511,7 +511,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             cell.configure(
                 title: String(localized: "Features"),
                 image: .symbol("switch.2"),
-                value: settings.flatMap(ServerFeaturesViewController.summary),
+                value: settings.flatMap { ServerFeaturesViewController.summary($0) },
                 identifier: "server.row.features"
             ) { [weak self] in self?.open(.features) }
         case .dictionary:
