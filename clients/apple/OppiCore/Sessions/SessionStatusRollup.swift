@@ -51,11 +51,6 @@ struct SessionStatusRollup: Equatable, Sendable {
         }
     }
 
-    /// The root's own chip text, e.g. "Root: Idle".
-    var rootChipText: String? {
-        root.map { "Root: \($0.label)" }
-    }
-
     /// Chips joined for a compact line.
     var summaryText: String {
         chips.map(\.text).joined(separator: " · ")

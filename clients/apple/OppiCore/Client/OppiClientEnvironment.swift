@@ -36,12 +36,4 @@ struct OppiClientEnvironment: Equatable, Sendable {
         self.tlsServerName = tlsServerName
         self.processOwnership = processOwnership
     }
-
-    var requiresLocalProcessAdapter: Bool {
-        processOwnership != .clientOnly
-    }
-
-    var usesPinnedCertificate: Bool {
-        pinnedCertificateFingerprint?.isEmpty == false
-    }
 }

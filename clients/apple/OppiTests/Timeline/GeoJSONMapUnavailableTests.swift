@@ -35,7 +35,6 @@ struct GeoJSONMapUnavailableTests {
     @Test func emptyLineStringSaysThereIsNoMapInsteadOfADecoderError() {
         let contents = Self.load(Self.emptyLoop)
         #expect(contents.failureReason == "No map to show")
-        #expect(!contents.hasDrawableGeometry)
         let shown = contents.failureReason ?? ""
         #expect(!shown.contains("GenericObjCError"))
         #expect(!shown.contains("couldn't be completed"))

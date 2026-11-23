@@ -131,7 +131,6 @@ struct SessionRowPresentation: Equatable, Sendable {
     let session: Session
     let pendingAskCount: Int
     let attentionText: String?
-    let lineageHint: String?
     let workspaceContext: String?
     let modelSummaries: [SessionModelSummary]
     /// When this device last saw the session; nil if never.
@@ -162,7 +161,6 @@ enum SessionRowPresentationBuilder {
         session: Session,
         pendingAskCount: Int = 0,
         pendingAsk: AskRequest? = nil,
-        lineageHint: String? = nil,
         workspaceContext: String? = nil,
         seenAt: Date? = nil,
         searchSnippet: AttributedString? = nil,
@@ -172,7 +170,6 @@ enum SessionRowPresentationBuilder {
             session: session,
             pendingAskCount: pendingAskCount,
             attentionText: attentionText(for: pendingAsk) ?? attentionText(forPendingAskCount: pendingAskCount),
-            lineageHint: lineageHint,
             workspaceContext: normalizedWorkspaceContext(workspaceContext),
             modelSummaries: modelSummaries(for: session, catalogModels: catalogModels),
             seenAt: seenAt,

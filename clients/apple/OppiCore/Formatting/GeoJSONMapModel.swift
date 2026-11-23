@@ -46,10 +46,6 @@ enum GeoJSONMapModel {
         /// Set when nothing could be drawn. Never carries a decoder message.
         var failure: Failure?
 
-        var hasDrawableGeometry: Bool {
-            !annotations.isEmpty || !overlays.isEmpty
-        }
-
         /// The one-line form, for a surface that shows the state as a sentence
         /// instead of a title and detail.
         var failureReason: String? {

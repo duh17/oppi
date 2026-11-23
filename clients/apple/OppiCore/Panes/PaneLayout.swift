@@ -139,7 +139,6 @@ enum PaneLayoutError: Error, Hashable, Sendable {
 struct PaneLayout: Hashable, Sendable {
     static let maximumLeaves = 8
     static let maximumDepth = 3
-    static let maximumSplitChildren = 8
 
     var root: PaneNode
     var focus: PaneID

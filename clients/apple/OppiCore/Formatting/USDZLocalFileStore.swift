@@ -70,9 +70,5 @@ actor USDZLocalFileStore {
     func debugRetainCount(for key: String) -> Int? {
         entries[key]?.retainCount
     }
-
-    func debugURL(for key: String) -> URL? {
-        entries[key]?.url
-    }
 #endif
 }

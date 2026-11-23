@@ -128,7 +128,6 @@ struct ScheduleCalendarAgenda: Sendable {
         let name: String
         let outcome: ScheduleCalendarOutcome
         let runId: String?
-        let runKind: AgentScheduleRunKind?
         let sessionId: String?
         let workspaceId: String
         /// The saved Agent the schedule launches, if any.
@@ -243,7 +242,6 @@ struct ScheduleCalendarAgenda: Sendable {
                 name: schedule.name,
                 outcome: outcome,
                 runId: run?.id,
-                runKind: run?.kind,
                 sessionId: run?.session?.id,
                 workspaceId: run?.session?.workspaceId ?? schedule.action.workspaceId,
                 agentId: schedule.action.agentId,

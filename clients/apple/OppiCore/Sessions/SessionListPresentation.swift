@@ -137,12 +137,6 @@ enum SessionListPresentation {
         return lhs.id < rhs.id
     }
 
-    /// List matches `ForEach` ids across sections. Stopped rows must not reuse the
-    /// live row id, or Stop flies the same cell from Your Turn / Working.
-    static func stoppedRowID(_ rowID: String) -> String {
-        "stopped:\(rowID)"
-    }
-
     static func compareWorking(_ lhs: Session, _ rhs: Session) -> Bool {
         if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
         if lhs.lastActivity != rhs.lastActivity { return lhs.lastActivity > rhs.lastActivity }

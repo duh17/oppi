@@ -240,8 +240,6 @@ struct SessionListEntry: Sendable, Equatable, Identifiable {
     var stoppedFold: SessionThreadStoppedFold?
 
     var id: String { stoppedFold?.rowID ?? session.id }
-    /// `ForEach` id for stopped sections; see `SessionListPresentation.stoppedRowID`.
-    var stoppedListID: String { SessionListPresentation.stoppedRowID(id) }
 
     /// Session that dates and orders the row: a thread sorts by its latest member.
     var representative: Session {

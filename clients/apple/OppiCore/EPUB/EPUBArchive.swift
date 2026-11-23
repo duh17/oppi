@@ -25,9 +25,6 @@ enum EPUBArchiveLimits {
 }
 
 enum EPUBArchiveError: Error, Equatable {
-    /// The file is not a ZIP container we can read (no end record, ZIP64,
-    /// an entry outside the file).
-    case notAnArchive
     /// The entry is absent, encrypted, uses a method we do not read, or is
     /// over its budget.
     case entryUnavailable(String)

@@ -98,7 +98,6 @@ struct SSHTerminalProgramStatusPresentationTests {
         #expect(rollup?.count(.needsApproval) == 1)
         #expect(rollup?.count(.done) == 0)
         #expect(rollup?.count(.idle) == 1)
-        #expect(rollup?.rootChipText == "Root: Working")
         #expect(rollup?.summaryText.contains("needs approval") == true)
 
         let empty = SSHTerminalProgramStatusStore()

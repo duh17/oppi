@@ -37,19 +37,6 @@ enum FreshnessState: String, CaseIterable, Sendable {
 
         return "Updated \(lastSuccessfulSyncAt.relativeString(relativeTo: now))"
     }
-
-    var accessibilityText: String {
-        switch self {
-        case .live:
-            return "Live"
-        case .syncing:
-            return "Syncing"
-        case .offline:
-            return "Offline"
-        case .stale:
-            return "Stale"
-        }
-    }
 }
 
 /// Server-level health combines live transports with the last catalog sync.

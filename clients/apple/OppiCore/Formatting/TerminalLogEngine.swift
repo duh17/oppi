@@ -191,13 +191,6 @@ final class TerminalLogEngine {
         return formatted
     }
 
-    var memoryUsage: GhosttyTerminalMemoryUsage {
-        var usage = GhosttyTerminalMemoryUsage()
-        usage.size = MemoryLayout<GhosttyTerminalMemoryUsage>.size
-        _ = ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &usage)
-        return usage
-    }
-
     private func point(x: UInt16, y: Int) -> GhosttyPoint {
         var value = GhosttyPointValue()
         value.coordinate = GhosttyPointCoordinate(x: x, y: UInt32(y))

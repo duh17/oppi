@@ -14,8 +14,6 @@ struct OppiClientEnvironmentTests {
         #expect(environment.baseURL == baseURL)
         #expect(environment.bearerToken == "device-token")
         #expect(environment.processOwnership == .clientOnly)
-        #expect(environment.requiresLocalProcessAdapter == false)
-        #expect(environment.usesPinnedCertificate == false)
     }
 
     @Test func localProcessEnvironmentKeepsTrustAndOwnershipExplicit() throws {
@@ -29,8 +27,6 @@ struct OppiClientEnvironmentTests {
 
         #expect(environment.baseURL == baseURL)
         #expect(environment.processOwnership == .ownedLocalProcess)
-        #expect(environment.requiresLocalProcessAdapter == true)
-        #expect(environment.usesPinnedCertificate == true)
     }
 
     @Test func apiClientInitializesFromSharedEnvironment() async throws {

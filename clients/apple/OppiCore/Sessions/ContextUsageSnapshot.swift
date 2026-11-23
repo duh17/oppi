@@ -25,8 +25,6 @@ struct ContextUsageSnapshot: Sendable, Equatable {
 
     var windowTokens: Int { max(window ?? 0, 0) }
 
-    var remainingTokens: Int { max(windowTokens - usedTokens, 0) }
-
     var accessibilityLabel: String {
         guard let window, window > 0 else {
             return "Context usage unavailable"

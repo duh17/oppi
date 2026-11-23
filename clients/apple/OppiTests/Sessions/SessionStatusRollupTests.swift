@@ -51,7 +51,6 @@ struct SessionStatusRollupTests {
     @Test func rootGetsItsOwnChipAndIsNotCountedTwice() {
         let rollup = SessionStatusRollup(root: .working, others: [.working])
 
-        #expect(rollup.rootChipText == "Root: Working")
         #expect(rollup.count(.working) == 1)
         #expect(rollup.chips.map(\.text) == ["1 working"])
     }
@@ -71,7 +70,6 @@ struct SessionStatusRollupTests {
     @Test func emptyStatesProduceNoChips() {
         let rollup = SessionStatusRollup(root: nil, others: [])
         #expect(rollup.chips.isEmpty)
-        #expect(rollup.rootChipText == nil)
         #expect(rollup.summaryText.isEmpty)
     }
 

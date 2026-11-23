@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_SCHEMES = ["OppiUnitTests"];
 const DEFAULT_REPORT_INCLUDES = [
   "Oppi/**/*.swift",
+  "OppiCore/**/*.swift",
   "OppiDebugHarness/**/*.swift",
   "Shared/**/*.swift",
 ];
+const DEFAULT_DESTINATION = "generic/platform=iOS Simulator";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 type Options = {
@@ -32,8 +34,19 @@ Usage:
 Defaults:
   - scans Oppi.xcodeproj, generated first by scripts/generate-project.sh
   - scans schemes: ${DEFAULT_SCHEMES.join(", ")}
+  - builds for '${DEFAULT_DESTINATION}'
   - reports only app sources: ${DEFAULT_REPORT_INCLUDES.join(", ")}
   - retains ObjC-accessible declarations, Codable properties, and SwiftUI previews
+
+  The unit-test scheme is indexed, so definitions used only by tests count as
+  alive. Pass '-- --exclude-tests --no-superfluous-ignore-comments' to report
+  code with no production caller instead.
+
+  A finding still needs the guards checked: this is a simulator build, so
+  device-only code (the '#else' of 'targetEnvironment(simulator)') and the
+  '#if targetEnvironment(macCatalyst)' branches are not compiled and read as
+  unused. Periphery's index also keeps records of deleted declarations, so
+  re-scan with --clean-build after deleting code.
 
 Options:
   --json                   Emit structured JSON to stdout
@@ -151,6 +164,12 @@ function buildPeripheryArgs(options: Options, resultPath: string): string[] {
   if (options.verbose) args.push("--verbose");
   else args.push("--quiet");
   args.push(...options.passthrough);
+  // The project also supports Catalyst, where `#if targetEnvironment(macCatalyst)`
+  // replaces app types and the test target does not compile. Periphery passes
+  // build arguments to xcodebuild only after `--`, so pin the platform last.
+  // The generic simulator destination is not single-arch (`ONLY_ACTIVE_ARCH` is
+  // NO), and its x86_64 slice cannot link the arm64-only libghostty-vt-fat.a.
+  args.push("--", "-destination", DEFAULT_DESTINATION, "ARCHS=arm64");
   return args;
 }
 
