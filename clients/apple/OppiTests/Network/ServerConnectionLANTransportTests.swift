@@ -84,6 +84,96 @@ struct ServerConnectionLANTransportTests {
         #expect(await connection.apiClient?.baseURL.absoluteString == "https://my-server.tail00000.ts.net:7749")
     }
 
+    /// A server restart drops its Bonjour advertisement, and the rebuild that
+    /// follows finds the server still down. The route retries on its own until
+    /// the server answers; a returning advertisement is not what brings it back.
+    @Test func rebuildThatFindsTheServerDownRetriesUntilItAnswers() async {
+        let clock = ManualRetryClock()
+        let server = TestServerAnswer()
+        let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
+        #expect(connection.availability == .reconnecting)
+
+        // Still down: the next wait backs off.
+        await clock.fire()
+        #expect(await clock.waitForSleepers(1))
+        #expect(connection.apiClient == nil)
+
+        server.failure = nil
+        await clock.fire()
+        for _ in 0..<2_000 where connection.apiClient == nil { await Task.yield() }
+
+        #expect(connection.transportPath == .paired)
+        #expect(await connection.apiClient?.baseURL.absoluteString == "https://my-server.tail00000.ts.net:7749")
+        #expect(await clock.delays == [.seconds(1), .seconds(2)])
+        #expect(await clock.pendingCount == 0, "a committed route must end the retry")
+    }
+
+    /// A retry that gets an answer waiting cannot change (401) stops retrying.
+    @Test func rebuildRetryAnsweredUnauthorizedStopsRetrying() async {
+        let clock = ManualRetryClock()
+        let server = TestServerAnswer()
+        let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
+
+        let callsBefore = server.calls
+        server.failure = SetupRetryFailure.unauthorized.error
+        await clock.fire()
+        for _ in 0..<2_000 where server.calls == callsBefore { await Task.yield() }
+        for _ in 0..<200 { await Task.yield() }
+
+        #expect(server.calls == callsBefore + 1)
+        #expect(connection.apiClient == nil)
+        #expect(await clock.pendingCount == 0, "a 401 must not arm another wait")
+        #expect(await clock.delays == [.seconds(1)])
+    }
+
+    /// A pass started elsewhere (a foreground, a path change) replaces the
+    /// pending wait; its own failure arms the next one.
+    @Test func newerPassReplacesThePendingRebuildRetry() async {
+        let clock = ManualRetryClock()
+        let server = TestServerAnswer()
+        let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
+
+        await connection.route.reevaluateNetworkEndpointAtBoundary()
+
+        #expect(await clock.waitForCancelled(1), "the newer pass must cancel the old wait")
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.pendingCount == 1)
+    }
+
+    /// An established LAN connection whose server just went down: Bonjour
+    /// dropped, the paired rebuild timed out, and one retry wait is pending.
+    private func connectionWaitingOnRebuildRetry(
+        clock: ManualRetryClock,
+        server: TestServerAnswer
+    ) async -> ServerConnection {
+        let connection = ServerConnection()
+        connection.route.rebuildRetrySleep = { try await clock.sleep($0) }
+        let info = makeTestServerInfo()
+        #expect(await connection.route.configureForUse(
+            credentials: makeCredentials(),
+            serverInfoBootstrap: { _, _ in
+                server.calls += 1
+                if let failure = server.failure { throw failure }
+                return info
+            }
+        ))
+        await discoverTestLANEndpoint(on: connection,
+            LANDiscoveredEndpoint(
+                host: "192.168.1.42",
+                port: 7749,
+                serverFingerprintPrefix: "SERVERFINGERPRINT",
+                tlsCertFingerprintPrefix: "TLSFINGERPRINT"
+            )
+        )
+        #expect(connection.transportPath == .lan)
+
+        server.failure = URLError(.timedOut)
+        await connection.route.setDiscoveredLANEndpoint(nil)?.value
+        #expect(connection.apiClient == nil)
+        #expect(await clock.waitForSleepers(1))
+        return connection
+    }
+
     @Test func mismatchedLANDiscoveryKeepsPairedTransport() async {
         let connection = ServerConnection()
         let credentials = makeCredentials()
@@ -134,4 +224,11 @@ struct ServerConnectionLANTransportTests {
             tlsCertFingerprint: tlsFingerprint
         )
     }
+}
+
+/// What the fake server answers `/server/info` with: nil is up.
+@MainActor
+final class TestServerAnswer {
+    var failure: Error?
+    var calls = 0
 }

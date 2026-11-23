@@ -75,6 +75,8 @@ final class ServerRouteController {
         await ServerRouteController.probeAutomaticRoute(selection, credentials: credentials, route: route)
     }
     @ObservationIgnored var lanBootstrapDeadline: ServerConnectionBootstrapDeadlineFactory = { .after(.seconds(1)) }
+    /// The wait before each `rebuildRetry` pass; tests replace it.
+    @ObservationIgnored var rebuildRetrySleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var prepareTailnetProxy: @MainActor () async throws -> Void = {
         guard AppPreferences.Tailnet.isEnabled else { return }
         let node = TailnetNodeController.shared
@@ -133,6 +135,22 @@ final class ServerRouteController {
     /// replacement commit (or budgeted retry) is still outstanding. UI and stream
     /// open paths treat this as recovering, not settled offline-on-LAN.
     private(set) var isTransportDemoting = false
+    /// An established connection (it keeps its credentials) whose last setup
+    /// pass left it with no client for a reason waiting can clear: a rebuild that
+    /// tore the route down while the server was restarting. Nothing else retries
+    /// it: a returning Bonjour advertisement is ignored after a LAN demotion and
+    /// there is no stream left to fail. `attempt` counts passes this timer ran;
+    /// `task` is the pending wait. First setup (no credentials yet) is
+    /// `ConnectionCoordinator`'s retry.
+    @ObservationIgnored private var rebuildRetry: (attempt: Int, task: Task<Void, Never>?)?
+    /// The server was removed: a pass still in flight must not arm another wait.
+    @ObservationIgnored private var rebuildRetryEnded = false
+
+    /// 1, 2, 4, 8, 16 s, then 30 s: the wait before an automatic retry of a
+    /// setup pass that failed for a reason waiting can clear.
+    nonisolated static func setupRetryDelay(attempt: Int) -> Duration {
+        .seconds(min(30, 1 << min(attempt, 5)))
+    }
 
     init(host: ServerRouteHost) {
         self.host = host
@@ -222,6 +240,9 @@ final class ServerRouteController {
         transportConfigurationGeneration &+= 1
         let generation = transportConfigurationGeneration
         activeTransportConfigurationGenerations.insert(generation)
+        // This pass replaces a pending retry wait; its own failure arms the next.
+        rebuildRetry?.task?.cancel()
+        rebuildRetry?.task = nil
         configuredHTTPBootstrapDeadlineFactory = httpBootstrapDeadline
         configuredAPIClientFactory = apiClientFactory
         configuredServerInfoBootstrap = serverInfoBootstrap
@@ -433,7 +454,40 @@ final class ServerRouteController {
             )
             return rebuilt
         }
+        if !result, transportConfigurationGeneration == generation {
+            armRebuildRetryIfNeeded(host: host)
+        }
         return result
+    }
+
+    private func armRebuildRetryIfNeeded(host: ServerRouteHost) {
+        guard !rebuildRetryEnded, host.credentials != nil, host.apiClient == nil, canRetryInitialTransportOnTimer else {
+            endRebuildRetry()
+            return
+        }
+        let attempt = rebuildRetry?.attempt ?? 0
+        let delay = Self.setupRetryDelay(attempt: attempt)
+        let task = Task { @MainActor [weak self] in
+            guard let sleep = self?.rebuildRetrySleep else { return }
+            do { try await sleep(delay) } catch { return }
+            guard !Task.isCancelled, let self, !self.rebuildRetryEnded else { return }
+            self.rebuildRetry = (attempt + 1, nil)
+            await self.reevaluateNetworkEndpointAtBoundary()
+        }
+        rebuildRetry = (attempt, task)
+    }
+
+    /// The server was removed. The connection can outlive its removal (callers
+    /// still hold it), so end the wait for good: no later pass arms another one
+    /// and no signed bootstrap goes to an unpaired server.
+    func endRebuildRetryForRemoval() {
+        rebuildRetryEnded = true
+        endRebuildRetry()
+    }
+
+    private func endRebuildRetry() {
+        rebuildRetry?.task?.cancel()
+        rebuildRetry = nil
     }
 
     private func makeCandidateAPIClient(
@@ -483,6 +537,7 @@ final class ServerRouteController {
         host: ServerRouteHost
     ) {
         persistentStreamGeneration &+= 1
+        endRebuildRetry()
         transportFailureDisposition = nil
         retryableFailureIsTransient = false
         configuredTailnetRoute = apiClient.tailnetRoute
@@ -839,6 +894,7 @@ final class ServerRouteController {
 
     private func invalidateTransportAfterTerminalFailure(_ error: Error, host: ServerRouteHost) {
         host.tearDownAfterTerminalFailure()
+        endRebuildRetry()
         isTransportDemoting = false
         transportFailureDisposition = .failClosed
         ClientLog.error("Network", "Terminal HTTPS failure; fallback disabled", metadata: [

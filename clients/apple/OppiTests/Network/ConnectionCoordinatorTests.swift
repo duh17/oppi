@@ -31,7 +31,7 @@ private actor CoordinatorPreparationGate {
 
 /// A sleeper that returns only when a test fires it, and records every delay it
 /// was asked for. A cancelled sleep throws, like `Task.sleep`.
-private actor ManualRetryClock {
+actor ManualRetryClock {
     private(set) var delays: [Duration] = []
     private(set) var cancelledCount = 0
     private var sleepers: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
@@ -2013,7 +2013,7 @@ struct ConnectionCoordinatorTests {
     }
 
     @Test func setupRetryDelayDoublesFromOneSecondAndCapsAtThirty() {
-        let delays = (0..<8).map { ConnectionCoordinator.initialSetupRetryDelay(attempt: $0) }
+        let delays = (0..<8).map { ServerRouteController.setupRetryDelay(attempt: $0) }
         #expect(delays == [1, 2, 4, 8, 16, 30, 30, 30].map { Duration.seconds($0) })
     }
 
@@ -2152,6 +2152,44 @@ struct ConnectionCoordinatorTests {
 
         #expect(bootstrapCalls == 1)
         #expect(await clock.pendingCount == 0)
+    }
+
+    /// A removed connection can outlive its removal, so its route must stop
+    /// retrying for good: no pending wait, and a pass still in flight when the
+    /// server was removed does not arm another.
+    @Test func removingAServerEndsItsRouteRebuildRetry() async {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:rebuild-removed", name: "Removed", host: "studio.tail1234.ts.net")
+        coordinator.serverStore.addOrUpdate(server)
+        coordinator.activatePairedServerShell(server)
+        var serverIsUp = true
+        var bootstrapCalls = 0
+        let info = successfulServerInfo()
+        coordinator._serverInfoBootstrapForTesting = { _, _ in
+            bootstrapCalls += 1
+            guard serverIsUp else { throw URLError(.timedOut) }
+            return info
+        }
+        let connection = await coordinator.ensureConnectionReady(for: server)
+        #expect(connection.apiClient != nil)
+        let clock = ManualRetryClock()
+        connection.route.rebuildRetrySleep = { try await clock.sleep($0) }
+
+        serverIsUp = false
+        await connection.route.reevaluateNetworkEndpointAtBoundary()
+        #expect(await clock.waitForSleepers(1), "a rebuild that finds the server down arms a retry")
+
+        await coordinator.removeServer(id: server.id)
+        #expect(await clock.waitForCancelled(1))
+        #expect(await clock.pendingCount == 0)
+
+        // A pass still in flight at removal finishes after it.
+        let callsBefore = bootstrapCalls
+        await connection.route.reevaluateNetworkEndpointAtBoundary()
+        #expect(bootstrapCalls == callsBefore + 1)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(await clock.pendingCount == 0, "a removed server's route must not arm another wait")
+        #expect(await clock.delays == [.seconds(1)])
     }
 
     // MARK: - Helpers

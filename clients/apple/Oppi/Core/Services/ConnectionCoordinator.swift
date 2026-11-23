@@ -1150,6 +1150,7 @@ final class ConnectionCoordinator {
         preparingServerIds.remove(id)
         retryPreparationAfterBoundaryServerIds.remove(id)
         endInitialSetupRetry(id)
+        connections[id]?.route.endRebuildRetryForRemoval()
         // Remove identity before suspension so a re-pair cannot observe or reuse it.
         let removedConnection = connections.removeValue(forKey: id)
         // The call holds the microphone on its own socket; with the server gone there is no
@@ -1256,11 +1257,6 @@ final class ConnectionCoordinator {
     /// reports each scene phase change.
     private var sceneIsActive = false
 
-    /// 1, 2, 4, 8, 16 s, then 30 s.
-    nonisolated static func initialSetupRetryDelay(attempt: Int) -> Duration {
-        .seconds(min(30, 1 << min(attempt, 5)))
-    }
-
     /// The scene is active: resume the waits that going inactive stopped.
     func sceneDidBecomeActive() {
         sceneIsActive = true
@@ -1287,7 +1283,7 @@ final class ConnectionCoordinator {
         preparationID: UUID
     ) {
         // A superseded pass says nothing about the server; an established
-        // connection's failed reconfigure is the stream recovery's business.
+        // connection's failed pass is retried by its route (`ServerRouteController`).
         guard isCurrentPreparation(preparationID, serverId: serverId),
               connection.credentials == nil else { return }
         guard connection.route.canRetryInitialTransportOnTimer else {
@@ -1300,7 +1296,7 @@ final class ConnectionCoordinator {
 
     private func armInitialSetupRetry(_ serverId: String) {
         guard sceneIsActive, let retry = initialSetupRetries[serverId], retry.task == nil else { return }
-        let delay = Self.initialSetupRetryDelay(attempt: retry.attempt)
+        let delay = ServerRouteController.setupRetryDelay(attempt: retry.attempt)
         initialSetupRetries[serverId]?.task = Task { @MainActor [weak self] in
             do { try await self?.initialSetupRetrySleep(delay) } catch { return }
             // A wait that ends as the scene goes inactive is stale: its entry
