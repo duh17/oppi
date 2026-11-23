@@ -461,6 +461,64 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
     expect(toolAllowed(doc.tools, "mcp_echo_run", EVERY_PI_TOOL)).toBe(true);
   });
 
+  it("selects a saved Agent's plugins by plugin name, whatever its extension is called", () => {
+    // The package `digest-sources-v2` registers the extension `digest-sources`.
+    const digest = defineExtension({
+      name: "digest-sources",
+      tools: [{ name: "hacker_news" } as unknown as ToolRegistration],
+    });
+    const launch = (plugins: string[], agentOptsIn: boolean) =>
+      resolveDurableAgent({
+        saved: { id: "agent-1", version: 1, definition: { name: "Reviewer" } },
+        compiled: {
+          tools: ["read", "bash"],
+          readOnly: true,
+          excluded: [],
+          discovery: [],
+          mcp: { enabled: false },
+          plugins,
+          contextFiles: true,
+          sessionHistory: true,
+          ask: false,
+          notify: false,
+          subagent: false,
+          warnings: [],
+        },
+        runtime: "host",
+        // A top-level launch starts from every owner plugin; a child from its parent's selection.
+        base: [CodingTools, digest],
+        loaded: [
+          {
+            name: "digest-sources-v2",
+            extension: digest,
+            runtimes: ["host", "sandbox"],
+            extensionIds: [],
+          } as never,
+        ],
+        agentOptsIn,
+        enabled: () => true,
+        piTools: new Set(["read", "bash"]),
+        codemode: Codemode,
+        sessions: defineExtension({ name: "oppi.sessions" }),
+        spawn: false,
+        grant: false,
+        notify: defineExtension({ name: "oppi.notify" }),
+        notifies: false,
+      });
+    for (const agentOptsIn of [true, false]) {
+      const unpinned = launch(["background-jobs"], agentOptsIn);
+      expect(unpinned.change.extensions.map((extension) => extension.name)).not.toContain(
+        "digest-sources",
+      );
+      expect(unpinned.change.tools.map((tool) => tool.name).sort()).toEqual(["bash", "read"]);
+      expect(unpinned.doc.extensions?.packages).toEqual([]);
+      const pinned = launch(["digest-sources-v2"], agentOptsIn);
+      expect(pinned.change.tools.map((tool) => tool.name)).toContain("hacker_news");
+      // An attach selects the stored packages by plugin name.
+      expect(pinned.doc.extensions?.packages).toEqual(["digest-sources-v2"]);
+    }
+  });
+
   it("gives a sandbox a host-only package only by an Agent's plugin selection or the workspace's opt-in", () => {
     const hostTool = { name: "host_only" } as unknown as ToolRegistration;
     const pkg = defineExtension({ name: "host-pkg", tools: [hostTool] });

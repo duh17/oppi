@@ -6,6 +6,7 @@ import type { BackendRunState } from "./agent-backend.js";
 import type { SessionBackendEvent } from "./pi-events.js";
 import type { ProgramStatusChangeListener } from "./program-status.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
+import type { SessionStartCoordinatorDeps } from "./session-start.js";
 import type { LayoutFiles } from "./layout-files.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
@@ -70,6 +71,7 @@ export interface SessionCoordinatorBundleDeps {
   stopTimers?: SessionStopTimers;
   getContextWindowResolver: () => ((modelId: string) => number) | null;
   getSkillPathResolver: () => ((skillNames: string[]) => Promise<string[]>) | null;
+  getBuiltinPluginFacts: NonNullable<SessionStartCoordinatorDeps["getBuiltinPluginFacts"]>;
   getNotifyPort: () => SessionNotifyPort | null;
   getLayoutFiles?: () => LayoutFiles | null;
   emitSessionEvent: (payload: SessionBroadcastEvent) => void;
@@ -166,6 +168,7 @@ export function createSessionCoordinatorBundle(
     durableSessionsAvailable: deps.durableSessionsAvailable,
     eventRingCapacity: deps.eventRingCapacity,
     getSkillPathResolver: () => deps.getSkillPathResolver(),
+    getBuiltinPluginFacts: deps.getBuiltinPluginFacts,
     getNotifyPort: () => deps.getNotifyPort(),
     onPiEvent: (key, event) => deps.onPiEvent(key, event),
     onRunState: (key, state) => deps.onRunState(key, state),

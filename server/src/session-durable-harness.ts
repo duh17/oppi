@@ -21,7 +21,10 @@ export interface DurableHarnessOwner {
   storage: Storage;
   fenceStopped: (hosts: readonly SessionHost[]) => Promise<void>;
   recoverSessions: (host: SessionHost, failure: unknown) => Promise<void>;
-  threads: Pick<DurableThreadsDeps, "withIncomingWork" | "onCreated" | "trace">;
+  threads: Pick<
+    DurableThreadsDeps,
+    "withIncomingWork" | "onCreated" | "trace" | "getBuiltinPluginFacts"
+  >;
   /** A running Session's surfaces, whose `publisher` is what `oppiHost().surfaces(env)` returns. */
   surfacesFor: (sessionId: string) => SessionSurfaces | undefined;
   /** A running Session's record, newer than the stored one until it is saved. */

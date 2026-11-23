@@ -787,6 +787,35 @@ describe("durable built-in selection", () => {
     }
   });
 
+  it("gives a read-only saved Agent launched top-level exactly the tools and plugins it pins", async () => {
+    const f = await fixture();
+    // As the server does: the built-in inventory reaches the manager after it was constructed.
+    f.manager.builtinPluginFacts = async () => [
+      { name: "oppi-sql-explorer", tools: ["sqlite_schema", "sqlite_query"] },
+      { name: "background-jobs", tools: ["background_job", "bash"] },
+    ];
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Reviewer",
+      capabilities: {
+        tools: ["read", "bash"],
+        ask: false,
+        notify: false,
+        subagent: false,
+        plugins: ["background-jobs"],
+        mcp: {},
+      },
+    });
+    const { session, workspace } = workspaceSession(f, "host", {
+      status: "launching",
+      requestedAt: 1,
+      agentId: agent.id,
+      agentVersion: 1,
+    } as Session["launch"]);
+    const { created, reattached } = await createdAndReattached(f, session, workspace);
+    expect(created.tools.sort()).toEqual(["background_job", "bash", "read"]);
+    expect(reattached.tools.sort()).toEqual(["background_job", "bash", "read"]);
+  });
+
   it("gives speak only during a Live Voice call and says each reply's opening as it is written", async () => {
     const f = await fixture([
       fauxAssistantMessage([fauxToolCall("speak", { text: "On it." })], {

@@ -390,7 +390,11 @@ export function resolveDurableAgent(input: DurableAgentInput): {
 } {
   const { saved, runtime, loaded, compiled } = input;
   const definition = saved?.definition;
-  const pluginNames = new Set(loaded.filter((entry) => entry.extension).map((entry) => entry.name));
+  // A plugin is selected by its package name, but its extension carries its own name
+  // (`digest-sources-v2` registers `digest-sources`): the base is matched by the extension's.
+  const pluginExtensions = new Set(
+    loaded.filter((entry) => entry.extension).map((entry) => entry.extension.name),
+  );
   const kept = input.base.filter(
     (extension) =>
       !extension.name.startsWith(DURABLE_MCP_EXTENSION_PREFIX) &&
@@ -399,7 +403,7 @@ export function resolveDurableAgent(input: DurableAgentInput): {
       // A call belongs to the session it attached to; a child spawned during one has no voice.
       extension.name !== LIVE_VOICE_EXTENSION &&
       // A saved Agent picks its own plugins; a copy keeps the parent's.
-      !(saved && pluginNames.has(extension.name)),
+      !(saved && pluginExtensions.has(extension.name)),
   );
   // An Agent with its own tool set keeps codemode only when it names it or an admitted MCP
   // server is reached through it; one that follows the Pi Tools setting keeps the setting's.
@@ -411,16 +415,16 @@ export function resolveDurableAgent(input: DurableAgentInput): {
     ...(input.hostExtensionIds ?? []),
     ...(input.agentOptsIn && compiled?.plugins ? compiled.plugins : []),
   ];
-  const packages = !saved
+  const selectedPlugins = !saved
     ? []
-    : (compiled?.plugins === undefined
-        ? loaded.filter((entry) => pluginAllowedIn(entry, runtime, optedIn))
-        : loaded.filter(
-            (entry) =>
-              compiled.plugins?.includes(entry.name) === true &&
-              pluginAllowedIn(entry, runtime, optedIn),
-          )
-      ).map((entry) => entry.extension);
+    : compiled?.plugins === undefined
+      ? loaded.filter((entry) => pluginAllowedIn(entry, runtime, optedIn))
+      : loaded.filter(
+          (entry) =>
+            compiled.plugins?.includes(entry.name) === true &&
+            pluginAllowedIn(entry, runtime, optedIn),
+        );
+  const packages = selectedPlugins.map((entry) => entry.extension);
   // A disabled extension leaves every selection, a child's copy of its parent's included.
   const extensions = [
     ...base,
@@ -497,7 +501,8 @@ export function resolveDurableAgent(input: DurableAgentInput): {
               extensions: {
                 // The packages this session actually selected: a host-only plugin a sandbox did
                 // not opt into must not reach the document, or the next attach would load it.
-                packages: packages.map((extension) => extension.name),
+                // By plugin name, as an attach matches them (`LoadedPlugin.name`).
+                packages: selectedPlugins.map((entry) => entry.name),
                 mcp: compiled.mcp.enabled,
                 codemode: compiled.tools === undefined || compiled.discovery.includes("codemode"),
               },

@@ -183,6 +183,12 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     // Every server runs the Harness: Oppi Control sessions are durable whether or not
     // `experimental.serverDurable` is on. The flag gates only ordinary durable sessions
     // (`engine: "durable"` creates and `capabilities.durableSessions`).
+    // The server injects the inventory after construction, so both launch paths (a top-level start
+    // and `subagent spawn`) read the field when they compile an Agent, never here: a launch that
+    // missed it would hand a read-only Agent every built-in tool it did not name. Without one
+    // (tests), `[]` excludes nothing, as no catalog does.
+    const builtinPluginFacts = (): Promise<readonly AgentBuiltinPluginFact[] | null> =>
+      this.builtinPluginFacts?.() ?? Promise.resolve([]);
     this.loadDurableHarness = () =>
       loadDurableHarness({
         storage,
@@ -193,7 +199,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
             this.withIncomingWork(sessionId, workspace, submit),
           onCreated: (session) => this.emit("session_created", session),
           trace: (sessionId) => this.getServerDurableTrace(sessionId, "context"),
-          ...(this.builtinPluginFacts ? { getBuiltinPluginFacts: this.builtinPluginFacts } : {}),
+          getBuiltinPluginFacts: builtinPluginFacts,
         },
         surfacesFor: (sessionId) => this.surfacesFor(sessionId),
         activeSession: (sessionId) => this.getActiveSession(sessionId),
@@ -221,7 +227,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       stopTimers,
       getContextWindowResolver: () => this.contextWindowResolver,
       getSkillPathResolver: () => this.skillPathResolver,
-      ...(this.builtinPluginFacts ? { getBuiltinPluginFacts: this.builtinPluginFacts } : {}),
+      getBuiltinPluginFacts: builtinPluginFacts,
       getNotifyPort: () => this.notifyPort,
       getLayoutFiles: () => this.layoutFiles,
       emitSessionEvent: (payload) => this.emit("session_event", payload),
