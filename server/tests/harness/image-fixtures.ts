@@ -79,3 +79,15 @@ export function webpFixture(
     }
   }
 }
+
+/** Width and height from base64 of a PNG's IHDR or a JPEG's start-of-frame segment. */
+export function imageSize(data: string): { width: number; height: number } {
+  const bytes = Buffer.from(data, "base64");
+  if (bytes[0] === 0x89) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  for (let at = 2; at < bytes.length; at += 2 + bytes.readUInt16BE(at + 2)) {
+    const marker = bytes[at + 1]!;
+    if (marker >= 0xc0 && marker <= 0xc3)
+      return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+  }
+  throw new Error("no image size");
+}

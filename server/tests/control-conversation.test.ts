@@ -279,6 +279,7 @@ describe("control conversation lifecycle on the durable harness", () => {
       "project-context",
       "codemode",
       "coding-tools",
+      "fit-images",
     ]);
     expect(agent?.tools).toEqual(expect.arrayContaining(["read", "bash", "edit", "write"]));
     expect(agent?.extensions).toEqual((await owner).controlExtensions.map((e) => e.name));

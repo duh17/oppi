@@ -29,6 +29,8 @@ import { Storage } from "../src/storage.js";
 import type { ServerMessage, Session, Workspace } from "../src/types.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 import { makeTempDir } from "./harness/temp-dir.js";
+import { imageSize, pngFixture } from "./harness/image-fixtures.js";
+import { IMAGE_MAX_EDGE } from "../src/coding-tools.js";
 
 // The first durable runtime in a worker imports every built-in plugin; boot that once here, on
 // its own budget, instead of inside whichever test runs first.
@@ -277,6 +279,34 @@ describe("server durable MCP (host)", () => {
     }, "echo server to exit after Stop");
   }, 30_000);
 
+  it("fits an oversized MCP image before the model sees it", async () => {
+    const image = join(agentDir, "wide.png");
+    writeFileSync(image, pngFixture({ width: 3000, height: 1000 }));
+    writeMcpJson(agentDir, {
+      echo: echoServer(join(agentDir, "echo.marker"), {
+        exposure: "direct",
+        env: { MCP_ECHO_MARKER: join(agentDir, "echo.marker"), MCP_ECHO_IMAGE: image },
+      }),
+    });
+    const seen: { width: number; height: number }[] = [];
+    const f = await fixture([
+      fauxAssistantMessage([fauxToolCall("mcp__echo__echo", { text: "hi" })], {
+        stopReason: "toolUse",
+      }),
+      (context) => {
+        for (const message of context.messages)
+          if (message.role === "toolResult")
+            for (const block of message.content)
+              if (block.type === "image") seen.push(imageSize(block.data));
+        return fauxAssistantMessage("IMAGE_DONE");
+      },
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+
+    await prompt(f.manager, f.session.id, "Echo hi");
+    expect(seen).toEqual([{ width: IMAGE_MAX_EDGE, height: 523 }]);
+  }, 30_000);
+
   it("frees a stopped session while an older registry snapshot still holds its MCP extension", async () => {
     writeMcpJson(agentDir, {
       echo: echoServer(join(agentDir, "echo.marker"), { exposure: "direct" }),
@@ -418,7 +448,9 @@ describe("server durable MCP (host)", () => {
     expect(prompts[0]).not.toContain("A second line the prompt leaves out.");
     expect(prompts[0]).toContain('## mcp__down\\nTools of the MCP server \\"down\\".');
     const result = (await toolResults(f.manager, f.session.id)).at(-1);
-    expect(result).toContain('{\\"echo\\":[\\"mcp__echo__echo\\"],\\"found\\":[\\"mcp__echo__echo\\"],\\"down\\":[]}');
+    expect(result).toContain(
+      '{\\"echo\\":[\\"mcp__echo__echo\\"],\\"found\\":[\\"mcp__echo__echo\\"],\\"down\\":[]}',
+    );
   }, 30_000);
 
   it("follows Pi's tool policy: an allow list naming codemode lets scripts reach MCP tools, never direct or excluded ones", async () => {

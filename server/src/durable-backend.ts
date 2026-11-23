@@ -25,7 +25,10 @@ import {
   type EntryRecord,
   type Extension,
 } from "@earendil-works/pi-durable";
-import { CodingTools } from "./coding-tools.js";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { fitImages } from "@earendil-works/pi-durable/images/fit";
+import { imageLimits } from "@earendil-works/pi-durable/tools";
+import { CodingTools, FitImages, modelImages } from "./coding-tools.js";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { computeCacheWaste } from "./cache-miss.js";
 import {
@@ -742,7 +745,8 @@ export class DurableBackend implements AgentBackend {
             }
           : {
               extensions: {
-                add: [...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
+                // `fit-images` too: a conversation bound before it joined the defaults gets it.
+                add: [FitImages, ...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
                 // The host default selection includes all three.
                 remove: [
                   ...(spawn ? [] : [host.runtime.sessionsExtension]),
@@ -1256,7 +1260,7 @@ export class DurableBackend implements AgentBackend {
     const placed = context ? withPromptContext(expanded, context) : undefined;
     const text = placed?.text ?? expanded;
     const content = options?.images?.length
-      ? [{ type: "text" as const, text }, ...options.images]
+      ? [{ type: "text" as const, text }, ...(await this.fitPromptImages(options.images))]
       : text;
     await this.mcp?.beforePrompt();
     // Admission, not the whole generation, holds the permit. Abort must not
@@ -1284,6 +1288,37 @@ export class DurableBackend implements AgentBackend {
         });
     });
     if (duplicate) return { duplicate: true };
+  }
+
+  /**
+   * The phone's images fitted to the current model, each on its own, before the user message
+   * stores them. One Photon cannot decode (HEIC, AVIF, SVG) is kept as it was sent, as before
+   * fitting existed, rather than left out of the user's message; `fit-images` still leaves such
+   * an image out of a tool result. The fitting notes (resized, converted) are not added: they
+   * would show in the user's message, and its attached-files block already names each image by
+   * path for `read`.
+   */
+  private async fitPromptImages(images: ImageContent[]): Promise<ImageContent[]> {
+    const ref = this.agent.model;
+    const model = ref ? this.registry.find(ref.provider, ref.modelId) : undefined;
+    const limits = imageLimits(model);
+    const unfitted: string[] = [];
+    const fitted = await Promise.all(
+      images.map(async (image) => {
+        const result = await fitImages([image], limits, modelImages);
+        if (result.kind === "unchanged") return image;
+        const [kept] = result.content;
+        if (kept?.type === "image") return kept;
+        unfitted.push(image.mimeType);
+        return image;
+      }),
+    );
+    if (unfitted.length)
+      log.warn("durable_prompt.images_unfitted", {
+        sessionId: this.session.id,
+        mimeTypes: unfitted,
+      });
+    return fitted;
   }
 
   async abort(permit?: SessionRuntimeTransactionPermit): Promise<void> {

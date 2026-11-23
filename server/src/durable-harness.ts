@@ -25,7 +25,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { CodingTools } from "./coding-tools.js";
+import { CodingTools, FitImages } from "./coding-tools.js";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1694,18 +1694,24 @@ export class DurableHarness {
 
   /** Every Oppi Control session's exact selection. Never part of `defaultExtensions`. */
   get controlExtensions(): readonly Extension[] {
-    return controlConversationExtensions((name) => this.builtIn(name), this.codemode, CodingTools);
+    return controlConversationExtensions(
+      (name) => this.builtIn(name),
+      this.codemode,
+      CodingTools,
+      FitImages,
+    );
   }
 
   /**
-   * The Harness default selection: CodingTools, every built-in but control and live voice, in
-   * install order, and codemode.
+   * The Harness default selection: CodingTools, `fit-images`, every built-in but control and live
+   * voice, in install order, and codemode.
    * A conversation whose stored selection is an `{ add }` edit starts from it, so it never picks
    * up another session's MCP extension from the registry.
    */
   get defaultExtensions(): Extension[] {
     return [
       CodingTools,
+      FitImages,
       ...this.bundled
         .filter(
           (builtIn) =>
@@ -1718,12 +1724,13 @@ export class DurableHarness {
   }
 
   /**
-   * What a new session of `runtime` starts from: CodingTools, the enabled built-ins it allows, and
-   * codemode. Which of their Pi tools it offers is the Pi Tools setting's (`toolAllowed`).
+   * What a new session of `runtime` starts from: CodingTools, `fit-images`, the enabled built-ins
+   * it allows, and codemode. Which of their Pi tools it offers is the Pi Tools setting's (`toolAllowed`).
    */
   builtInsFor(runtime: PluginRuntime): Extension[] {
     return [
       CodingTools,
+      FitImages,
       ...this.bundled
         .filter(
           (builtIn) =>
@@ -1998,7 +2005,8 @@ export class DurableHarness {
       agentDir,
       required: REQUIRED_PLUGINS,
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
-      core: { first: [CodingTools], afterBuiltIns: [this.codemode] },
+      // `fit-images` goes first, so a later extension's `afterTool` hook would see fitted images.
+      core: { first: [FitImages, CodingTools], afterBuiltIns: [this.codemode] },
     });
     await plugins.load();
     this.pluginHost = plugins;

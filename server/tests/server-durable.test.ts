@@ -106,6 +106,8 @@ import type { TracePageResult } from "../src/trace-paging.js";
 import type { TraceOutlineResult } from "../src/trace-outline.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
+import { imageSize, pngFixture } from "./harness/image-fixtures.js";
+import { IMAGE_MAX_EDGE } from "../src/coding-tools.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
 
 const TURN_METRICS = new Set([
@@ -3120,10 +3122,7 @@ describe("server durable managed runtime", () => {
         return submit(...args);
       });
       vi.spyOn(harness, "conversation").mockResolvedValue(conversation);
-      const png = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jE0YAAAAASUVORK5CYII=",
-        "base64",
-      );
+      const png = pngFixture();
       writeFileSync(join(f.dir, "queue.png"), png);
       const attachment: ChatAttachmentRef = {
         type: "attachment",
@@ -5212,6 +5211,46 @@ describe("server durable managed runtime", () => {
     await b.detachForRestart();
   });
 
+  it("fits a decodable phone image and keeps one the server cannot decode as it was sent", async () => {
+    const seen: { mimeType: string; data: string }[] = [];
+    const f = await fixture([
+      (transcript) => {
+        for (const message of transcript.messages)
+          if (message.role === "user" && Array.isArray(message.content))
+            for (const block of message.content)
+              if (block.type === "image") seen.push({ mimeType: block.mimeType, data: block.data });
+        return fauxAssistantMessage("SEEN");
+      },
+    ]);
+    const harness = await openHarness(f.dir, f.models);
+    const b = await backend(harness, f.models, f.session, f.dir);
+    // A HEIC's `ftyp` box with a token payload: Photon has no HEIC decoder.
+    const heic = {
+      type: "image" as const,
+      data: Buffer.concat([
+        Buffer.from([0, 0, 0, 0x18]),
+        Buffer.from("ftypheic\0\0\0\0mif1heic", "latin1"),
+        Buffer.alloc(256, 7),
+      ]).toString("base64"),
+      mimeType: "image/heic",
+    };
+    await b.prompt("Look at these", {
+      images: [
+        heic,
+        {
+          type: "image",
+          data: pngFixture({ width: 4000, height: 3000 }).toString("base64"),
+          mimeType: "image/png",
+        },
+      ],
+    });
+    await harness.waitForIdle(context);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toEqual({ mimeType: heic.mimeType, data: heic.data });
+    expect(imageSize(seen[1]!.data)).toEqual({ width: IMAGE_MAX_EDGE, height: 1176 });
+    await b.detachForRestart();
+  });
+
   it("stores a queued image prompt's content once and still refuses a changed replay after withdrawal", async () => {
     const f = await fixture([]);
     const harness = await openHarness(f.dir, f.models);
@@ -5227,9 +5266,10 @@ describe("server durable managed runtime", () => {
         turns: 0,
       };
     }, context);
+    // Real images within the model's limits, which fitting keeps as they are; several KB each.
     const image = (fill: string) => ({
       type: "image" as const,
-      data: Buffer.alloc(64 * 1024, fill).toString("base64"),
+      data: pngFixture({ width: 1500, height: fill === "a" ? 1500 : 1499 }).toString("base64"),
       mimeType: "image/png",
     });
     const send = (data: ReturnType<typeof image>) =>
@@ -5285,9 +5325,10 @@ describe("server durable managed runtime", () => {
         turns: 0,
       };
     }, context);
+    // Real images within the model's limits, which fitting keeps as they are.
     const image = (fill: string) => ({
       type: "image" as const,
-      data: Buffer.alloc(1024, fill).toString("base64"),
+      data: pngFixture({ width: 8, height: fill === "a" ? 8 : 9 }).toString("base64"),
       mimeType: "image/png",
     });
     const content = [{ type: "text" as const, text: "Older input" }, image("a")];

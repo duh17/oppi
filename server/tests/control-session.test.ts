@@ -208,6 +208,7 @@ describe("Oppi Control sessions on the durable harness, experimental.serverDurab
       "project-context",
       "codemode",
       "coding-tools",
+      "fit-images",
     ]);
     expect(agent?.tools).toEqual(
       controlConversationTools(owner.controlExtensions).map((tool) => tool.name),

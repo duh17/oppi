@@ -5,7 +5,8 @@ import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
  * `POST /control-sessions` session), in order: the built-ins `ask`,
  * `working-words`, `oppi.control`, and `project-context` (found by name in the loaded built-ins),
  * pi-durable's `codemode` extension, whose scripts call the control tools, and pi-durable's
- * CodingTools (`read`, `write`, `edit`, `bash`). It is stored
+ * CodingTools (`read`, `write`, `edit`, `bash`), and its `fit-images`, which fits the images of
+ * tool results to the model. It is stored
  * as an array, never an `{ add }` edit, and is never part of `DurableHarness.defaultExtensions`: a
  * control session gets no sandbox tools, sessions tools, AGENTS files, Skills, MCP, or Pi package
  * extensions. `project-context` renders only Oppi's appends there: the Mobile Output Guide, under
@@ -20,6 +21,7 @@ export function controlConversationExtensions(
   builtIn: (name: string) => Extension,
   codemode: Extension,
   codingTools: Extension,
+  fitImages: Extension,
 ): readonly Extension[] {
   return [
     builtIn("ask"),
@@ -28,6 +30,7 @@ export function controlConversationExtensions(
     builtIn("project-context"),
     codemode,
     codingTools,
+    fitImages,
   ];
 }
 

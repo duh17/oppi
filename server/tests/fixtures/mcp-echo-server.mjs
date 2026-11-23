@@ -2,8 +2,9 @@
 // Minimal stdio MCP server for host-MCP activation tests: one `echo` tool.
 // Appends a line to $MCP_ECHO_MARKER at process start (proves a spawn) and one
 // per tools/call (proves the call reached the server). With MCP_ECHO_ROOTS set it also
-// asks the client for `roots/list` after initialization and records the answer.
-import { appendFileSync } from "node:fs";
+// asks the client for `roots/list` after initialization and records the answer. With
+// MCP_ECHO_IMAGE set to a PNG file, each call's result also carries that image.
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const marker = process.env.MCP_ECHO_MARKER;
@@ -52,7 +53,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "tools/call":
       note(`call ${message.params?.name} ${JSON.stringify(message.params?.arguments)}`);
       reply(message.id, {
-        content: [{ type: "text", text: `echo:${message.params?.arguments?.text}` }],
+        content: [
+          { type: "text", text: `echo:${message.params?.arguments?.text}` },
+          ...(process.env.MCP_ECHO_IMAGE
+            ? [
+                {
+                  type: "image",
+                  data: readFileSync(process.env.MCP_ECHO_IMAGE).toString("base64"),
+                  mimeType: "image/png",
+                },
+              ]
+            : []),
+        ],
       });
       break;
     case "ping":

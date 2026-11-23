@@ -3,7 +3,8 @@ import { crc32, deflateSync } from "node:zlib";
 import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
 import { describe, expect, it } from "vitest";
 
-import { READ_IMAGE_MAX_EDGE, readImages } from "../src/coding-tools.js";
+import { IMAGE_MAX_EDGE, modelImages } from "../src/coding-tools.js";
+import { imageSize as size } from "./harness/image-fixtures.js";
 
 function chunk(type: string, data: Buffer): Buffer {
   const length = Buffer.alloc(4);
@@ -34,28 +35,16 @@ function png(width: number, height: number): Buffer {
   ]);
 }
 
-/** Width and height from a PNG's IHDR or a JPEG's start-of-frame segment. */
-function size(data: string): { width: number; height: number } {
-  const bytes = Buffer.from(data, "base64");
-  if (bytes[0] === 0x89) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-  for (let at = 2; at < bytes.length; at += 2 + bytes.readUInt16BE(at + 2)) {
-    const marker = bytes[at + 1]!;
-    if (marker >= 0xc0 && marker <= 0xc3)
-      return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
-  }
-  throw new Error("no image size");
-}
-
 describe("read images", () => {
   it("shrinks an image past the 2000 px default to the read edge instead of refusing it", async () => {
-    const prepared = await readImages.prepare(png(3000, 1000), "image/png", DEFAULT_IMAGE_LIMITS);
-    expect(prepared && size(prepared.data)).toEqual({ width: READ_IMAGE_MAX_EDGE, height: 523 });
+    const prepared = await modelImages.prepare(png(3000, 1000), "image/png", DEFAULT_IMAGE_LIMITS);
+    expect(prepared && size(prepared.data)).toEqual({ width: IMAGE_MAX_EDGE, height: 523 });
     expect(prepared?.resized?.from).toEqual({ width: 3000, height: 1000 });
   });
 
   it("shrinks a tall image within the default limits by its long edge", async () => {
-    const prepared = await readImages.prepare(png(900, 1920), "image/png", DEFAULT_IMAGE_LIMITS);
-    expect(prepared && size(prepared.data)).toEqual({ width: 735, height: READ_IMAGE_MAX_EDGE });
+    const prepared = await modelImages.prepare(png(900, 1920), "image/png", DEFAULT_IMAGE_LIMITS);
+    expect(prepared && size(prepared.data)).toEqual({ width: 735, height: IMAGE_MAX_EDGE });
   });
 
   it("reads a small image from a pooled Buffer and leaves the caller's bytes intact", async () => {
@@ -63,14 +52,14 @@ describe("read images", () => {
     // A view into a larger ArrayBuffer at an offset, like a small Buffer from Node's shared pool.
     const view = Buffer.alloc(file.length + 64).subarray(32, 32 + file.length);
     file.copy(view);
-    const prepared = await readImages.prepare(view, "image/png", DEFAULT_IMAGE_LIMITS);
+    const prepared = await modelImages.prepare(view, "image/png", DEFAULT_IMAGE_LIMITS);
     expect(prepared && size(prepared.data)).toEqual({ width: 40, height: 10 });
     expect(view.equals(file)).toBe(true);
   });
 
   it("keeps a model limit tighter than the read edge", async () => {
     const limits = { ...DEFAULT_IMAGE_LIMITS, maxWidth: 800, maxHeight: 800 };
-    const prepared = await readImages.prepare(png(1600, 400), "image/png", limits);
+    const prepared = await modelImages.prepare(png(1600, 400), "image/png", limits);
     expect(prepared && size(prepared.data)).toEqual({ width: 800, height: 200 });
   });
 });

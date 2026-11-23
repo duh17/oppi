@@ -49,6 +49,7 @@ const PINNED = {
     created: {
       stored: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -60,6 +61,7 @@ const PINNED = {
       ],
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -92,6 +94,7 @@ const PINNED = {
     reattached: {
       stored: {
         add: [
+          "fit-images",
           "oppi.file-tools",
           "ask",
           "working-words",
@@ -105,6 +108,7 @@ const PINNED = {
       },
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -139,6 +143,7 @@ const PINNED = {
     created: {
       stored: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -150,6 +155,7 @@ const PINNED = {
       ],
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -182,6 +188,7 @@ const PINNED = {
     reattached: {
       stored: {
         add: [
+          "fit-images",
           "oppi.file-tools",
           "ask",
           "working-words",
@@ -195,6 +202,7 @@ const PINNED = {
       },
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -229,6 +237,7 @@ const PINNED = {
     created: {
       stored: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -239,6 +248,7 @@ const PINNED = {
       ],
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -268,6 +278,7 @@ const PINNED = {
     reattached: {
       stored: {
         add: [
+          "fit-images",
           "oppi.file-tools",
           "ask",
           "working-words",
@@ -280,6 +291,7 @@ const PINNED = {
       },
       extensions: [
         "coding-tools",
+        "fit-images",
         "oppi.file-tools",
         "ask",
         "working-words",
@@ -316,6 +328,7 @@ const PINNED = {
         "project-context",
         "codemode",
         "coding-tools",
+        "fit-images",
       ],
       extensions: [
         "ask",
@@ -324,6 +337,7 @@ const PINNED = {
         "project-context",
         "codemode",
         "coding-tools",
+        "fit-images",
       ],
       tools: [
         "ask",
@@ -360,6 +374,7 @@ const PINNED = {
         "project-context",
         "codemode",
         "coding-tools",
+        "fit-images",
       ],
       extensions: [
         "ask",
@@ -368,6 +383,7 @@ const PINNED = {
         "project-context",
         "codemode",
         "coding-tools",
+        "fit-images",
       ],
       tools: [
         "ask",
