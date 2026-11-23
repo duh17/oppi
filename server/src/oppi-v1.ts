@@ -29,9 +29,34 @@ import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
  * Chord's facet: a plugin's declarations on a host (`self.contribute`).
  * @public
  */
-export { defineFacet, type Facet, type FacetHost, type FacetSelf } from "@earendil-works/chord";
+export {
+  defineFacet,
+  sleep,
+  type Facet,
+  type FacetHost,
+  type FacetSelf,
+} from "@earendil-works/chord";
+/** Chord's cancellation context, and the JSON values documents hold. */
+export {
+  BACKGROUND_CONTEXT,
+  withAbortSignal,
+  withCancel,
+  type Context,
+} from "@earendil-works/chord/context";
+export type { JsonValue } from "@earendil-works/chord/json";
 /** pi-durable's authoring API: tools, tasks, hooks, sections, wraps, documents. */
 export * from "@earendil-works/pi-durable";
+/** A session's command and file runtime (`api.env`), and pi-durable's built-in `read` tool. */
+export type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+export { createReadTool } from "@earendil-works/pi-durable/tools";
+/** Model messages, usage, and cost from pi-ai. */
+export {
+  calculateCost,
+  type AssistantMessage,
+  type Message,
+  type Model,
+  type Usage,
+} from "@earendil-works/pi-ai";
 /** What only Oppi provides: its host (`oppiHost()`), extension UI dialogs and cards. */
 export * from "./durable-extension-api.js";
 

@@ -14,7 +14,6 @@
  */
 import { createHash } from "node:crypto";
 
-import type { Context } from "@earendil-works/chord/context";
 import {
   blocks,
   defineExtension,
@@ -29,6 +28,7 @@ import {
   surface,
   text,
   tiles,
+  type Context,
   type SurfaceConversation,
 } from "oppi/v1";
 

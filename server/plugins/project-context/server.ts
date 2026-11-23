@@ -1,5 +1,4 @@
-import { section } from "@earendil-works/pi-durable";
-import { defineExtension, defineFacet, Extensions } from "oppi/v1";
+import { defineExtension, defineFacet, Extensions, section } from "oppi/v1";
 import { PROJECT_CONTEXT_SECTIONS, ProjectContextDoc } from "./contract.js";
 
 /**

@@ -1,11 +1,11 @@
-import { sleep } from "@earendil-works/chord";
-import type { Context } from "@earendil-works/chord/context";
 import {
   defineFacet,
   defineScreen,
   oppiHost,
   Sidebar,
   SCREEN_REFRESH_ACTION,
+  sleep,
+  type Context,
   type OppiMcpHost,
   type ScreenActArgs,
   type ScreenActResult,

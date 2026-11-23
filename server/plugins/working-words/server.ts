@@ -1,5 +1,13 @@
-import { defineTask, LiveDoc, type LiveState } from "@earendil-works/pi-durable";
-import { defineExtension, defineFacet, DurableUI, Extensions, type UINotification } from "oppi/v1";
+import {
+  defineExtension,
+  defineFacet,
+  defineTask,
+  DurableUI,
+  Extensions,
+  LiveDoc,
+  type LiveState,
+  type UINotification,
+} from "oppi/v1";
 import { WORKING_WORDS_EXTENSION, WORKING_WORDS_TASK } from "./contract.js";
 
 // Durable port of the global `working-message` Pi extension: an activity

@@ -1,5 +1,13 @@
-import { AgentDoc, GenerationTask, hook } from "@earendil-works/pi-durable";
-import { defineExtension, defineFacet, Extensions, oppiHost, stripPromptContext } from "oppi/v1";
+import {
+  AgentDoc,
+  defineExtension,
+  defineFacet,
+  Extensions,
+  GenerationTask,
+  hook,
+  oppiHost,
+  stripPromptContext,
+} from "oppi/v1";
 import { autoName, userText } from "./core.js";
 
 // Durable port of `index.ts`. A hook on the generation task sees the conversation's first request,

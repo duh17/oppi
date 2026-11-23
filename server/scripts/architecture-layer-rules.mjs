@@ -53,6 +53,29 @@ const SERVER_PI_PRIVATE_FILE = "server/src/pi-private.ts";
 const SERVER_PI_PACKAGE_LOCATE =
   /import\.meta\.resolve\(\s*["']@earendil-works\/pi-coding-agent["']/;
 
+// Plugin code the plugin host loads imports upstream Pi packages only through `oppi/v1`, so the
+// next pi-durable or Chord bump lands in `oppi-v1.ts`. Exempt: classic Pi extensions (and code
+// only they share), which Pi itself loads, and files the server imports natively; `oppi/v1`
+// resolves only inside the plugin host.
+const SERVER_PLUGIN_UPSTREAM_IMPORT = /^@earendil-works\//;
+const SERVER_PLUGIN_UPSTREAM_IMPORT_ALLOWED_FILES = new Set([
+  // Classic Pi extensions, also published as Pi packages.
+  "server/plugins/ask/extensions/ask.ts",
+  "server/plugins/ask/extensions/ask-terminal.ts",
+  "server/plugins/auto-name/index.ts",
+  "server/plugins/auto-name/core.ts",
+  "server/plugins/background-jobs/index.ts",
+  "server/plugins/background-jobs/index.test.ts",
+  "server/plugins/subagents/index.ts",
+  "server/plugins/classic-params.ts",
+  // Imported natively by server/src.
+  "server/plugins/background-jobs/contract.ts",
+  "server/plugins/project-context/contract.ts",
+  "server/plugins/subagents/contract.ts",
+  "server/plugins/subagents/agent-message.ts",
+  "server/plugins/working-words/contract.ts",
+]);
+
 // `session-lifecycle-state.ts` is the only writer of `Session.status`. The match is textual: any
 // `.status`/`["status"]` assignment, comments ignored, so files that own a different `status`
 // field are listed by name. New rows set their status in an object literal, which this allows.
@@ -697,6 +720,41 @@ export function findFileLineBudgetViolations(repoRoot, scope) {
   );
 
   return { violations, notices };
+}
+
+export function findServerPluginImportViolations(repoRoot, files = undefined) {
+  const candidateFiles = (
+    files ??
+    listFilesRecursively(path.join(repoRoot, "server", "plugins"), ".ts").map((absolutePath) =>
+      normalizeRepoPath(path.relative(repoRoot, absolutePath)),
+    )
+  )
+    .map(normalizeRepoPath)
+    .filter((file) => file.startsWith("server/plugins/") && file.endsWith(".ts"))
+    .filter((file) => !SERVER_PLUGIN_UPSTREAM_IMPORT_ALLOWED_FILES.has(file))
+    .sort();
+
+  const violations = [];
+  for (const importer of candidateFiles) {
+    const absolutePath = path.join(repoRoot, importer);
+    if (!existsSync(absolutePath)) continue;
+    for (const entry of readImportEntriesFromFile(absolutePath)) {
+      if (!SERVER_PLUGIN_UPSTREAM_IMPORT.test(entry.specifier)) continue;
+      violations.push(
+        makeServerViolation({
+          rule: "plugin-upstream-imports",
+          importer,
+          target: entry.specifier,
+          line: entry.line,
+          column: entry.column,
+          reason: "Plugin code imports upstream Pi packages only through oppi/v1.",
+          remediation:
+            "Import it from oppi/v1 (schema builders from oppi/v1/schema); re-export what is missing from server/src/oppi-v1.ts.",
+        }),
+      );
+    }
+  }
+  return violations;
 }
 
 export function findServerLayerViolations(repoRoot, files = undefined) {

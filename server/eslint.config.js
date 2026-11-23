@@ -7,6 +7,7 @@ import prettier from "eslint-config-prettier";
 
 import {
   findServerLayerViolations,
+  findServerPluginImportViolations,
   normalizeRepoPath,
 } from "./scripts/architecture-layer-rules.mjs";
 
@@ -146,11 +147,17 @@ const localPlugin = {
             const relativePath = normalizeRepoPath(
               path.relative(repoRoot, context.physicalFilename),
             );
-            if (!relativePath.startsWith("server/src/") || !relativePath.endsWith(".ts")) {
+            if (!relativePath.endsWith(".ts")) {
               return;
             }
-
-            const violations = findServerLayerViolations(repoRoot, [relativePath]);
+            let violations;
+            if (relativePath.startsWith("server/src/")) {
+              violations = findServerLayerViolations(repoRoot, [relativePath]);
+            } else if (relativePath.startsWith("server/plugins/")) {
+              violations = findServerPluginImportViolations(repoRoot, [relativePath]);
+            } else {
+              return;
+            }
 
             for (const violation of violations) {
               const line = violation.line ?? 1;

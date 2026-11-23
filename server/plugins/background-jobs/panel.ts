@@ -14,9 +14,9 @@ import {
   type Surface,
   type SurfaceConversation,
   type SurfaceDefinition,
+  type Context,
   type SurfaceView,
 } from "oppi/v1";
-import type { Context } from "@earendil-works/chord/context";
 import { DurableJobs } from "./contract.js";
 import { backgroundPill, displayCommand, displayLines, type JobStatus } from "./jobs.js";
 

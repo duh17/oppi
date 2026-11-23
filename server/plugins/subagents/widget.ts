@@ -1,11 +1,16 @@
-import type { Context } from "@earendil-works/chord/context";
-import { withCancel } from "@earendil-works/chord/context";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
+  DurableSessionDoc,
+  DurableUI,
   LiveDoc,
+  SESSION_REPORTER_TASK,
   UsageDoc,
   defineTask,
+  oppiHost,
+  wakingTasks,
+  withCancel,
+  type AssistantMessage,
+  type Context,
   type ConversationId,
   type DocumentWatch,
   type EntryId,
@@ -13,16 +18,9 @@ import {
   type RunFailure,
   type TaskId,
   type Tx,
-} from "@earendil-works/pi-durable";
-import {
-  DurableSessionDoc,
-  DurableUI,
-  SESSION_REPORTER_TASK,
-  oppiHost,
-  wakingTasks,
   type UIState,
+  type UsageState,
 } from "oppi/v1";
-import type { UsageState } from "@earendil-works/pi-durable";
 import { SUBAGENT_WIDGET_TASK, SubagentPill, Subagents, type Child } from "./contract.js";
 import { DurableJobs } from "../background-jobs/contract.js";
 import { panel, subagentView } from "./panel.js";

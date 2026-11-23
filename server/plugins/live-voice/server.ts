@@ -1,6 +1,5 @@
-import { defineTool, section } from "@earendil-works/pi-durable";
-import { obj, str } from "@earendil-works/pi-schema";
-import { defineExtension, defineFacet, Extensions, oppiHost } from "oppi/v1";
+import { obj, str } from "oppi/v1/schema";
+import { defineExtension, defineFacet, defineTool, Extensions, oppiHost, section } from "oppi/v1";
 import {
   CALL_STARTED,
   LIVE_VOICE_EXTENSION,

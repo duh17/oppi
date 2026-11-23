@@ -1,5 +1,4 @@
-import type { ConversationId, TaskId, Tx } from "@earendil-works/pi-durable";
-import { SESSION_REPORTER_TASK } from "oppi/v1";
+import { SESSION_REPORTER_TASK, type ConversationId, type TaskId, type Tx } from "oppi/v1";
 
 // A child's pending wakers: `subagent` reads them from the host (`pendingWakers`) outside a
 // commit, so some may have ended by the time a commit decides on them; the pill reads its

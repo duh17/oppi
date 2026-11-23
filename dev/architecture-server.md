@@ -118,8 +118,9 @@ Pi resource failures (Skills, Extensions) map to HTTP by error class through `ht
 - `session-*` modules never import the `sessions.ts` facade.
 - `.updateConfig(` only in `server/src/storage/**` and `server/src/settings/**`; declared settings save through the registry and `applySetting`, other locked writes use `Storage.mutateConfig`.
 - `server/src/storage/**` is an infrastructure leaf: no routes, streams, or session runtime imports.
+- Host-loaded plugins import `@earendil-works/*` only via `oppi/v1`; exceptions in `architecture-layer-rules.mjs`.
 - No `@earendil-works/pi-ai/compat`: model/auth requests use `ModelRuntime`; static pricing reads `@earendil-works/pi-ai/providers/all`.
 - `mirror-session-resume.ts` is imported only by `session-lifecycle-service.ts`.
 - `runtime == "pi-tui"` checks live only in runtime, lifecycle, mirror-resume, and input-command boundary modules; others consume typed results or capabilities.
 - Generic extension UI relay and rendering never branch on tool, extension, status, widget, or display names; add protocol metadata at the producer.
-- Production sources under `server/src` and `server/plugins` stay at or under 1,500 lines; bigger files have a budget in `scripts/file-line-budget-baseline.json` that only goes down, and fail once they grow more than 10% past it (`file-line-budget`; `server/tests` is reported, not enforced).
+- Production sources under `server/src` and `server/plugins` stay at or under 1,500 lines; bigger files have a budget in `scripts/file-line-budget-baseline.json` and fail past 10% growth (`server/tests` is only reported).

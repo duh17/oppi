@@ -1,5 +1,3 @@
-import type { Context } from "@earendil-works/chord/context";
-import { defineTool, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import {
   arr,
   bool,
@@ -13,8 +11,18 @@ import {
   union,
   type Optional,
   type Schema,
-} from "@earendil-works/pi-schema";
-import { defineExtension, defineFacet, Extensions, oppiHost, type OppiGodotHost } from "oppi/v1";
+} from "oppi/v1/schema";
+import {
+  defineExtension,
+  defineFacet,
+  defineTool,
+  Extensions,
+  oppiHost,
+  section,
+  type Context,
+  type OppiGodotHost,
+  type ToolExecutionApi,
+} from "oppi/v1";
 import type { GodotCommandResult, GodotProject } from "../../src/types.js";
 import {
   formatCommandResult,

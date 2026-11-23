@@ -1,29 +1,27 @@
-import { bool, lit, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
-import { withAbortSignal } from "@earendil-works/chord/context";
-import type { Context } from "@earendil-works/chord/context";
+import { bool, lit, num, obj, oneOf, opt, str, union } from "oppi/v1/schema";
 import {
   defineDoc,
+  defineExtension,
+  defineFacet,
   defineTask,
   defineTool,
+  DurableInputCards,
+  DurableUI,
+  Extensions,
   LiveDoc,
+  oppiHost,
   section,
+  withAbortSignal,
+  type Context,
   type ConversationId,
   type DocumentObserver,
   type DocumentReader,
+  type ExecutionEnv,
   type TaskId,
   type TaskOutcome,
   type ToolExecutionApi,
   type ToolExecutionResult,
   type Tx,
-} from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import {
-  defineExtension,
-  defineFacet,
-  DurableInputCards,
-  DurableUI,
-  Extensions,
-  oppiHost,
   type InternalTarget,
   type SchemeReader,
   type SchemeViewer,

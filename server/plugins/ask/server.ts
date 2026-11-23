@@ -1,6 +1,14 @@
-import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
-import { defineDoc, defineTool, section } from "@earendil-works/pi-durable";
-import { defineExtension, defineFacet, Extensions, requestUI, withdrawUI } from "oppi/v1";
+import { arr, bool, obj, opt, str } from "oppi/v1/schema";
+import {
+  defineDoc,
+  defineExtension,
+  defineFacet,
+  defineTool,
+  Extensions,
+  requestUI,
+  section,
+  withdrawUI,
+} from "oppi/v1";
 import { buildAskToolResult } from "./extensions/ask-shared.js";
 
 const AskTurn = defineDoc<{ assistant?: number; task?: number }>({

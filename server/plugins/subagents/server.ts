@@ -1,22 +1,28 @@
-import { arr, bool, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
-import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
-import { withCancel } from "@earendil-works/chord/context";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { arr, bool, lit, obj, oneOf, opt, str, union } from "oppi/v1/schema";
 import {
   AgentDoc,
   AssistantEntry,
   InboxDoc,
   LiveDoc,
+  SESSION_REPORTER_TASK,
+  defineExtension,
+  defineFacet,
   defineTask,
   defineTool,
+  Extensions,
+  oppiHost,
   section,
+  withCancel,
+  type AssistantMessage,
+  type Context,
   type ConversationId,
+  type DurableSessionsHost,
   type DocumentWatch,
   type EntryId,
+  type ExecutionEnv,
   type Extension,
   type InputSubmissionDraft,
+  type JsonValue,
   type LiveState,
   type Task,
   type TaskId,
@@ -24,14 +30,6 @@ import {
   type ToolExecutionApi,
   type ToolExecutionResult,
   type Tx,
-} from "@earendil-works/pi-durable";
-import {
-  SESSION_REPORTER_TASK,
-  defineExtension,
-  defineFacet,
-  Extensions,
-  oppiHost,
-  type DurableSessionsHost,
   type SessionSender,
   type SubagentWorktreeRequest,
 } from "oppi/v1";

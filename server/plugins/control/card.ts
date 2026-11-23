@@ -1,5 +1,4 @@
-import type { JsonValue } from "@earendil-works/chord/json";
-import { answerRecord, decodePathSegment, type ControlWrite } from "oppi/v1";
+import { answerRecord, decodePathSegment, type ControlWrite, type JsonValue } from "oppi/v1";
 
 /**
  * The owner's confirm card for one write, in plain words. It is computed only from the request

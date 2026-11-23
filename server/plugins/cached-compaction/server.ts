@@ -1,22 +1,22 @@
-import type { Context } from "@earendil-works/chord/context";
 import {
   calculateCost,
-  type AssistantMessage,
-  type Message,
-  type Model,
-  type Usage,
-} from "@earendil-works/pi-ai";
-import {
   CompactionTask,
+  defineExtension,
+  defineFacet,
+  Extensions,
   hook,
   ProviderDoc,
   UsageDoc,
+  type AssistantMessage,
+  type Context,
   type ContextView,
   type EntryId,
   type HookApi,
+  type Message,
+  type Model,
   type TaskRuntime,
-} from "@earendil-works/pi-durable";
-import { defineExtension, defineFacet, Extensions } from "oppi/v1";
+  type Usage,
+} from "oppi/v1";
 
 // Compaction that reads the prompt cache. pi-durable's summarizer sends the summarized history
 // as one new serialized user message with `cacheRetention: "none"`, so every compaction pays the

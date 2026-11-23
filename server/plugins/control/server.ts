@@ -1,5 +1,3 @@
-import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import {
   arr,
   bool,
@@ -11,27 +9,27 @@ import {
   unknown,
   type Properties,
   type Schema,
-} from "@earendil-works/pi-schema";
+} from "oppi/v1/schema";
 import {
   defineDoc,
+  defineExtension,
+  answerUI,
+  defineFacet,
   defineTool,
+  Extensions,
+  oppiHost,
+  requestUI,
   section,
+  UIAnswer,
+  withdrawUI,
+  type Context,
+  type ExecutionEnv,
   type Extension,
+  type JsonValue,
   type TaskId,
   type ToolPark,
   type ToolRegistration,
   type ToolExecutionApi,
-} from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import {
-  defineExtension,
-  answerUI,
-  defineFacet,
-  Extensions,
-  oppiHost,
-  requestUI,
-  UIAnswer,
-  withdrawUI,
   type ControlJson,
   type ControlWrite,
   type DurableControlHost,

@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
-import type { ExtensionUISurface, SurfaceConversation } from "oppi/v1";
+import {
+  BACKGROUND_CONTEXT,
+  type Context,
+  type ConversationId,
+  type ExtensionUISurface,
+  type SurfaceConversation,
+} from "oppi/v1";
 import { SubagentDismissals, SubagentPill } from "./contract.ts";
 import { ANSWER_EXCERPT_MAX } from "./subagents.ts";
 import {

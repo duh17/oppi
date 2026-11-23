@@ -1,11 +1,15 @@
 import {
+  createReadTool,
+  defineExtension,
+  defineFacet,
   defineTool,
+  Extensions,
+  oppiHost,
   wrapTool,
   type Extension,
+  type OppiFileTool,
   type ToolRegistration,
-} from "@earendil-works/pi-durable";
-import { createReadTool } from "@earendil-works/pi-durable/tools";
-import { defineExtension, defineFacet, Extensions, oppiHost, type OppiFileTool } from "oppi/v1";
+} from "oppi/v1";
 
 // Pi's ls, find, and grep for durable sessions, and `read` that also reads images in a sandbox.
 // The operations are the server's (`oppiHost().files`): Pi's own tools over the host for a host

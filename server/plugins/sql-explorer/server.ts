@@ -1,11 +1,14 @@
-import { obj, str } from "@earendil-works/pi-schema";
+import { obj, str } from "oppi/v1/schema";
 import {
+  defineExtension,
+  defineFacet,
   defineTool,
+  DurableUI,
+  Extensions,
+  type Context,
   type ToolExecutionApi,
   type ToolExecutionResult,
-} from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord/context";
-import { defineExtension, defineFacet, DurableUI, Extensions } from "oppi/v1";
+} from "oppi/v1";
 
 const QUERY_TIMEOUT_SECONDS = 15;
 const QUERY_OUTPUT_MAX_BYTES = 256 * 1024;

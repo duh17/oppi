@@ -1,4 +1,3 @@
-import type { Context } from "@earendil-works/chord/context";
 import {
   badge,
   blocks,
@@ -12,6 +11,7 @@ import {
   stack,
   surface,
   text,
+  type Context,
   type Surface,
   type SurfaceConversation,
   type SurfaceView,
