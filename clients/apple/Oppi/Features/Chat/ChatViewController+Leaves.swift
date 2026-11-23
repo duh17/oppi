@@ -360,6 +360,15 @@ extension ChatViewController: ChatComposerSource {
             // The input bar is the call surface while a call holds the composer.
             liveVoiceCall: liveVoiceCall?.composerCall,
             askRequest: ask,
+            askMarkdownResourceAccess: ask.map {
+                connection.sessionContent.markdownResourceAccess(
+                    serverID: resolvedServerId,
+                    workspaceID: $0.workspaceId ?? timelineWorkspaceId,
+                    sessionID: $0.sessionId,
+                    audioPlayer: audioPlayer,
+                    includesInlineMedia: true
+                )
+            } ?? .empty,
             slashCommands: availableSlashCommands,
             fileSuggestions: chatState.fileSuggestions,
             modelCatalog: chatState.cachedModels,

@@ -160,6 +160,33 @@ struct FullScreenViewerPresentationPolicyTests {
         #expect(navigated)
     }
 
+    @Test("a sheet under the covering viewer closes with it before navigation")
+    func sheetUnderCoveringViewerClosesWithItBeforeNavigation() async throws {
+        let harness = OverlayHarness.make()
+        defer { harness.teardown() }
+
+        // The sheet must be in the window before it can present the viewer.
+        let sheet = UIViewController()
+        harness.root.present(sheet, animated: false)
+        let deadline = Date().addingTimeInterval(2)
+        while sheet.view.window == nil || sheet.isBeingPresented, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        sheet.present(makeViewer(), animated: false)
+        try #require(sheet.presentedViewController is FullScreenCodeViewController)
+
+        var presentedWhenNavigating: UIViewController?
+        await FullScreenViewerPresentationPolicy.dismissCoveringOverlayThenNavigate(
+            from: harness.root,
+            animated: false
+        ) {
+            presentedWhenNavigating = harness.root.presentedViewController
+        }
+
+        #expect(harness.root.presentedViewController == nil)
+        #expect(presentedWhenNavigating == nil)
+    }
+
     @Test("embedded viewer is left in place and navigation still runs")
     func embeddedViewerIsLeftInPlaceAndNavigationStillRuns() async throws {
         let harness = OverlayHarness.make()

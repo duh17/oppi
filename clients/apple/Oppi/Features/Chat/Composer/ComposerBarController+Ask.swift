@@ -63,7 +63,8 @@ extension ComposerBarController {
             responseFailed: askFailed(for: request),
             isCollapsed: askClearing.isCollapsed,
             colors: content.colors,
-            reduceMotion: content.reduceMotion
+            reduceMotion: content.reduceMotion,
+            resourceAccess: content.askMarkdownResourceAccess
         )
         measureAskCard(slotWidth: askContainer.bounds.width > 1
             ? askContainer.bounds.width

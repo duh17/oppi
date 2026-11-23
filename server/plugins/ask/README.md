@@ -9,6 +9,7 @@ It supports:
 - multiple questions in one tool call
 - single-select and multi-select options
 - optional custom text answers
+- optional Markdown `context` per question and `detail` page per option; Oppi opens a detail in its reader, terminal Pi prints them as text
 - native Oppi AskCard rendering through the documented `ctx.ui.ask()` request when available
 - terminal TUI fallback through `ctx.ui.custom()`; on Pi 1.1.0+ the dialog reports OSC 7501 `blocked` (kind `question`) while it waits, then hands the terminal back to Pi's own status when it closes; it also emits `herdr:blocked` so Herdr's Pi integration shows the pane as blocked instead of working
 - portable `select` / `input` fallback for other Pi UI contexts

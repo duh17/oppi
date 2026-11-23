@@ -1,4 +1,11 @@
-import { Editor, Key, matchesKey, truncateToWidth, type EditorTheme } from "@earendil-works/pi-tui";
+import {
+  Editor,
+  Key,
+  matchesKey,
+  truncateToWidth,
+  wrapTextWithAnsi,
+  type EditorTheme,
+} from "@earendil-works/pi-tui";
 
 import {
   singleLine,
@@ -503,6 +510,17 @@ export async function runTerminalAskDialog(
       lines.push("");
     };
 
+    // Markdown notes print as written, wrapped and indented; paths and links stay plain text.
+    const renderNote = (width: number, lines: string[], text: string, indent: string): void => {
+      const wrapWidth = Math.max(10, width - indent.length);
+      for (const paragraph of text.trim().split(/\r?\n/)) {
+        const wrapped = paragraph.trim() === "" ? [""] : wrapTextWithAnsi(paragraph, wrapWidth);
+        for (const line of wrapped) {
+          lines.push(truncateToWidth(`${indent}${theme.fg("muted", line)}`, width));
+        }
+      }
+    };
+
     const renderQuestion = (width: number, lines: string[], question: AskQuestion): void => {
       const state = states.get(question.id);
       const entries = buildEntries(question);
@@ -514,6 +532,9 @@ export async function runTerminalAskDialog(
           width,
         ),
       );
+      if (question.context?.trim()) {
+        renderNote(width, lines, question.context, " ");
+      }
       const affordances = [question.multiSelect ? "multi-select" : "single-select"];
       if (allowCustom) {
         affordances.push("custom answer");
@@ -611,6 +632,19 @@ export async function runTerminalAskDialog(
             : "→ Continue without selecting anything";
         const color = selected ? "accent" : selectedCount > 0 ? "success" : "dim";
         lines.push(truncateToWidth(`${prefix}${theme.fg(color, label)}`, width));
+      }
+
+      // The highlighted option's detail page, so moving the cursor compares options.
+      const focused = entries[optionIndex];
+      if (focused?.kind === "option" && focused.option.detail?.trim()) {
+        lines.push("");
+        lines.push(
+          truncateToWidth(
+            theme.fg("accent", ` Details: ${singleLine(focused.option.label)}`),
+            width,
+          ),
+        );
+        renderNote(width, lines, focused.option.detail, "   ");
       }
 
       renderProgressSummary(width, lines);

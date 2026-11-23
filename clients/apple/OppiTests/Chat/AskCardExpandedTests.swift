@@ -95,6 +95,32 @@ struct AskCardExpandedTests {
         #expect(sheet.view.hitTest(outside, with: nil) !== mic)
     }
 
+    @Test("A typed answer survives the sheet closing without Send")
+    func typedAnswerSurvivesDismissal() async throws {
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.rootViewController = nil; window.isHidden = true }
+
+        let sheet = AskCardExpandedViewController()
+        sheet.apply(
+            request: Self.singleSelectRequest(), currentPage: 0, answers: [:],
+            colors: .placeholder, reduceMotion: true
+        )
+        var reported: [String: AskAnswer]?
+        sheet.onAnswersChange = { reported = $0 }
+        root.present(sheet, animated: false)
+        Self.layout(sheet)
+
+        let input = try #require(Self.subview(identifier: "ask.input", in: sheet.view) as? UITextView)
+        input.text = "Snapshot tests only"
+        sheet.textViewDidChange(input)
+
+        await withCheckedContinuation { done in root.dismiss(animated: false) { done.resume() } }
+        #expect(reported?["approach"] == .custom("Snapshot tests only"))
+    }
+
     private static func host(
         _ request: AskRequest,
         voiceInputManager: VoiceInputManager? = nil

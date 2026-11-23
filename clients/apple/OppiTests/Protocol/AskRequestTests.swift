@@ -50,6 +50,41 @@ struct AskRequestTests {
         #expect(q.options[1].description == nil) // missing optional
     }
 
+    @Test func decodesQuestionContextAndOptionDetail() throws {
+        let json = """
+        {
+            "type": "extension_ui_request",
+            "id": "ask-ctx",
+            "sessionId": "s1",
+            "method": "ask",
+            "questions": [
+                {
+                    "id": "layout",
+                    "question": "Which settings layout?",
+                    "context": "Settings grew to 40 rows.\\n\\n![Now](shots/now.png)",
+                    "options": [
+                        {"value": "tabs", "label": "Tabs", "detail": "## Tabs\\n\\n[Mockup](mockups/tabs.html)"},
+                        {"value": "list", "label": "List", "detail": "  \\n "},
+                        {"value": "split", "label": "Split"}
+                    ]
+                }
+            ]
+        }
+        """
+        guard case .extensionUIRequest(let req) = try ServerMessage.decode(from: json) else {
+            Issue.record("Expected .extensionUIRequest")
+            return
+        }
+        let q = try #require(req.askQuestions?.first)
+        #expect(q.context == "Settings grew to 40 rows.\n\n![Now](shots/now.png)")
+        #expect(q.contextMarkdown == q.context)
+        #expect(q.options[0].detailMarkdown == "## Tabs\n\n[Mockup](mockups/tabs.html)")
+        // A blank detail is no detail: the option selects on tap as before.
+        #expect(q.options[1].detail != nil)
+        #expect(q.options[1].detailMarkdown == nil)
+        #expect(q.options[2].detail == nil)
+    }
+
     @Test func decodesMultiQuestionMixedSelect() throws {
         let json = """
         {

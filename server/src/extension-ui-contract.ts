@@ -769,10 +769,12 @@ function sanitizeExtensionUIAskQuestions(
   return questions?.map((question) => ({
     ...question,
     question: terminalLineVisibleText(question.question),
+    context: sanitizeExtensionUIDisplayText(question.context),
     options: question.options.map((option) => ({
       ...option,
       label: terminalLineVisibleText(option.label),
       description: sanitizeExtensionUIDisplayText(option.description),
+      detail: sanitizeExtensionUIDisplayText(option.detail),
     })),
   }));
 }

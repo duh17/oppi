@@ -34,11 +34,13 @@ const ask = defineTool({
         {
           id: str({ description: "Stable key for the answer map" }),
           question: str({ description: "Full question text" }),
+          context: opt(str({ description: "Optional Markdown: what this question is about" })),
           options: arr(
             obj({
               value: str({ description: "Return value when selected" }),
               label: str({ description: "Display label" }),
               description: opt(str({ description: "Short description below label" })),
+              detail: opt(str({ description: "Optional Markdown page explaining this option" })),
             }),
           ),
           multiSelect: opt(
@@ -129,6 +131,8 @@ export const DurableAsk = defineExtension({
         agent.tools.some((tool) => tool.name === ask.name)
           ? "Call ask at most once per turn, with every question bundled into that call. Explore discoverable facts with tools first; " +
             "ask early for preferences and tradeoffs. Provide 2-6 clear options, recommended first. " +
+            "For real choices (designs, tradeoffs), set question context and give every option a detail page, or none, " +
+            "embedding screenshots, HTML mockups, or file links with normal Markdown image and link syntax. " +
             "Use multiSelect when several options can apply. If ignored, use your best judgment; do not re-ask."
           : undefined,
     ),

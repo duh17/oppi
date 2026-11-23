@@ -2,11 +2,15 @@ export type AskOption = {
   value: string;
   label: string;
   description?: string;
+  /** Markdown page that explains the option (screenshots, mockup links, diffs). */
+  detail?: string;
 };
 
 export type AskQuestion = {
   id: string;
   question: string;
+  /** Markdown note on what the question is about. */
+  context?: string;
   options: AskOption[];
   multiSelect?: boolean;
 };

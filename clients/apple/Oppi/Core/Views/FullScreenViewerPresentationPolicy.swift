@@ -40,10 +40,12 @@ enum FullScreenViewerPresentationPolicy {
         return nil
     }
 
-    /// Dismiss the covering document overlay in `root`'s window, then run
-    /// `navigate` if `shouldNavigate` is still true. Session and file resource
-    /// opens share this seam so a wiki/file/session tap cannot push under a
-    /// modal reader.
+    /// Dismiss the covering document overlay in `root`'s window, and every
+    /// modal under it, then run `navigate` if `shouldNavigate` is still true.
+    /// Session and file resource opens share this seam so a wiki/file/session
+    /// tap cannot push under a modal reader, nor under the sheet the reader
+    /// was opened from (an Ask sheet's option detail, say): the push lands on
+    /// the window's stack, beneath every modal.
     static func dismissCoveringOverlayThenNavigate(
         from root: UIViewController?,
         animated: Bool = true,
@@ -72,8 +74,8 @@ enum FullScreenViewerPresentationPolicy {
         animated: Bool
     ) async {
         guard let root,
-              let overlay = coveringPresentedDocumentOverlay(from: root),
-              let presenter = overlay.presentingViewController else {
+              coveringPresentedDocumentOverlay(from: root) != nil,
+              let presenter = root.presentedViewController?.presentingViewController else {
             return
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

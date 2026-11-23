@@ -486,8 +486,9 @@ describe("server durable managed runtime", () => {
     {
       id: "color",
       question: "Favorite color?",
+      context: "The theme's accent.\n\n![Both](mockups/colors.png)",
       options: [
-        { value: "red", label: "Red" },
+        { value: "red", label: "Red", detail: "Warm.\n\n[Mockup](mockups/red.html)" },
         { value: "blue", label: "Blue" },
       ],
     },
@@ -536,6 +537,11 @@ describe("server durable managed runtime", () => {
       // SDK provenance comes from its caller stack (Vitest here, not ask).
       // All other wire fields are compared without overrides.
     );
+    // Question context and option detail reach the app as the agent wrote them.
+    expect(shown.questions?.[0]).toMatchObject({
+      context: questions[0].context,
+      options: [{ value: "red", detail: questions[0].options[0].detail }, { value: "blue" }],
+    });
     expect(f.manager.getPendingUIRequestMessages(f.session.id)).toContainEqual(shown);
     const end = observed.next((m) => m.type === "agent_end");
     const replies = await Promise.all([

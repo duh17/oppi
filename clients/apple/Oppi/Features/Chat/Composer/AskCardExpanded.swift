@@ -76,6 +76,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private var answers: [String: AskAnswer] = [:]
     private var colors = ComposerThemeColors.placeholder
     private var reduceMotion = false
+    private var resourceAccess = MarkdownResourceAccess.empty
+    private weak var optionDetail: AskOptionDetailViewController?
     private var customTexts: [String: String] = [:]
     private var focusedQuestionId: String?
     private var suppressKeyboard = false
@@ -181,13 +183,20 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         currentPage: Int,
         answers: [String: AskAnswer],
         colors: ComposerThemeColors,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        resourceAccess: MarkdownResourceAccess = .empty
     ) {
+        // A detail page belongs to the request it opened from; a replaced
+        // request closes it, so its Choose cannot answer the new one.
+        if let optionDetail, self.request?.id != request.id {
+            Router.finish(optionDetail)
+        }
         self.request = request
         self.currentPage = AskCard.clampedPage(currentPage, for: request)
         self.answers = answers
         self.colors = colors
         self.reduceMotion = reduceMotion
+        self.resourceAccess = resourceAccess
         if isViewLoaded {
             applyChrome()
         }
@@ -500,7 +509,10 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         // re-renders for a new question or a theme change (new palette).
         // The first plain paragraph leads as a title, split the way the folded card
         // splits it; the rest is Markdown.
-        let parts = AskCard.inlineQuestionParts(for: question.question, title: question.title)
+        let parts = AskCard.withContext(
+            AskCard.inlineQuestionParts(for: question.question, title: question.title),
+            of: question
+        )
         if let title = parts.title {
             questionTitleLabel.attributedText = AskQuestionPreviewView.titleText(
                 title,
@@ -518,7 +530,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
             content: parts.body ?? "",
             isStreaming: false,
             themeID: ThemeRuntimeState.currentThemeID(),
-            textSelectionEnabled: true
+            textSelectionEnabled: true,
+            resourceAccess: resourceAccess
         ))
         let pageChanged = builtRequest?.id != request.id || builtPage != currentPage
         if builtRequest != request || builtPage != currentPage {
@@ -572,7 +585,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         if !usesPinnedConfirmationActions {
             for option in question.options {
                 let row = AskOptionChoiceRowView(density: .expanded)
-                row.onTap = { [weak self] in self?.selectOption(option, question: question) }
+                row.onTap = { [weak self] in self?.openOrSelect(option, question: question) }
                 optionsStack.addArrangedSubview(row)
                 optionRows.append(row)
             }
@@ -743,6 +756,28 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     }
 
     // MARK: - Actions
+
+    /// An option with a detail page opens it over the sheet; the person picks
+    /// from there. Any other option answers on tap.
+    private func openOrSelect(_ option: AskOption, question: AskQuestion) {
+        guard option.detailMarkdown != nil else {
+            selectOption(option, question: question)
+            return
+        }
+        guard optionDetail == nil else { return }
+        optionDetail = AskOptionDetailViewController.present(
+            option: option,
+            question: question,
+            colors: colors,
+            resourceAccess: resourceAccess,
+            isSelected: { [weak self] option in
+                guard let self else { return false }
+                return AskCardShared.isOptionSelected(option, in: question, answers: self.answers)
+            },
+            from: self,
+            onChoose: { [weak self] option in self?.selectOption(option, question: question) }
+        )
+    }
 
     private func selectOption(_ option: AskOption, question: AskQuestion) {
         cancelDictationIfNeeded(for: question.id)

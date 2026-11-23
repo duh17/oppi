@@ -15,6 +15,8 @@ struct AskCardViewState {
     /// Folded to the one-line bar. Only the card's chrome changes: answers,
     /// page, and every row stay as they were.
     var isCollapsed = false
+    /// Resolves images and links in the question's Markdown.
+    var resourceAccess: MarkdownResourceAccess = .empty
 
     var question: AskQuestion? {
         page < request.questions.count ? request.questions[page] : nil
@@ -609,7 +611,10 @@ final class AskCardView: UIView, UIScrollViewDelegate {
         let display = AskCard.inlineQuestionDisplay(for: question.question, encoding: state.request.responseEncoding)
         let summary = display.summary.isEmpty ? "Review this request." : display.summary
         let category = traitCollection.preferredContentSizeCategory
-        let parts = AskCard.inlineQuestionParts(for: summary, title: question.title)
+        let parts = AskCard.withContext(
+            AskCard.inlineQuestionParts(for: summary, title: question.title),
+            of: question
+        )
         let titleLineLimit: Int
         if parts.body != nil {
             titleLineLimit = AskCard.inlineTitleLineLimit(for: category)
@@ -618,7 +623,12 @@ final class AskCardView: UIView, UIScrollViewDelegate {
                 ? AskCard.inlineQuestionLineLimit(for: category)
                 : 0
         }
-        questionPreview.apply(parts: parts, titleLineLimit: titleLineLimit, colors: colors)
+        questionPreview.apply(
+            parts: parts,
+            titleLineLimit: titleLineLimit,
+            colors: colors,
+            resourceAccess: state.resourceAccess
+        )
         expandButton.configuration?.baseForegroundColor = colors.comment
 
         selectionPill.apply(question: question, colors: colors)
@@ -841,11 +851,13 @@ final class AskCardViewController: UIViewController {
     private var renderedFailure = false
     private var colors = ComposerThemeColors.placeholder
     private var reduceMotion = false
+    private var resourceAccess = MarkdownResourceAccess.empty
     private var presentedAtNs: UInt64 = 0
     private var didRecordResponseMetric = false
     private let submission = AskResponseSubmission()
     private let ownedAutoAdvance = AskInlineAutoAdvanceController()
     private weak var expanded: AskCardExpandedViewController?
+    private weak var optionDetail: AskOptionDetailViewController?
 
     private var pageAdvance: AskInlineAutoAdvanceController {
         autoAdvanceController ?? ownedAutoAdvance
@@ -868,7 +880,7 @@ final class AskCardViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        card.onOptionTap = { [weak self] option, question in self?.handleOptionTap(option, question: question) }
+        card.onOptionTap = { [weak self] option, question in self?.openOrSelect(option, question: question) }
         card.onIgnore = { [weak self] in self?.handleIgnore() }
         card.onSend = { [weak self] in
             guard let self else { return }
@@ -916,7 +928,8 @@ final class AskCardViewController: UIViewController {
         responseFailed: Bool,
         isCollapsed: Bool,
         colors: ComposerThemeColors,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        resourceAccess: MarkdownResourceAccess = .empty
     ) {
         let previous = self.request
         if previous?.id != request.id {
@@ -934,6 +947,7 @@ final class AskCardViewController: UIViewController {
         self.isCollapsed = isCollapsed
         self.colors = colors
         self.reduceMotion = reduceMotion
+        self.resourceAccess = resourceAccess
         if previous != request {
             // A replaced request (or same-id content update) clamps the page
             // and cancels any pending advance.
@@ -955,15 +969,21 @@ final class AskCardViewController: UIViewController {
             currentPage: clamped,
             answers: answers,
             colors: colors,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            resourceAccess: resourceAccess
         )
+        if let optionDetail, previous?.id != request.id {
+            Router.finish(optionDetail)
+        }
     }
 
-    /// The Ask went away: close its expanded sheet and drop pending advances.
+    /// The Ask went away: close its expanded sheet or option detail and drop pending advances.
     func tearDown() {
         pageAdvance.invalidate()
         if let expanded {
             Router.finish(expanded)
+        } else if let optionDetail {
+            Router.finish(optionDetail)
         }
     }
 
@@ -1007,7 +1027,8 @@ final class AskCardViewController: UIViewController {
             responseFailed: failed,
             colors: colors,
             reduceMotion: reduceMotion,
-            isCollapsed: isCollapsed
+            isCollapsed: isCollapsed,
+            resourceAccess: resourceAccess
         ))
     }
 
@@ -1044,6 +1065,29 @@ final class AskCardViewController: UIViewController {
         let width = view.bounds.width
         guard width > 1 else { return }
         onHeightChange?(preferredHeight(for: width))
+    }
+
+    /// An option with a detail page opens it; the person picks from there.
+    /// Any other option answers on tap.
+    private func openOrSelect(_ option: AskOption, question: AskQuestion) {
+        guard option.detailMarkdown != nil else {
+            handleOptionTap(option, question: question)
+            return
+        }
+        guard !isAskSubmitted, optionDetail == nil else { return }
+        pageAdvance.invalidate()
+        optionDetail = AskOptionDetailViewController.present(
+            option: option,
+            question: question,
+            colors: colors,
+            resourceAccess: resourceAccess,
+            isSelected: { [weak self] option in
+                guard let self else { return false }
+                return AskCardShared.isOptionSelected(option, in: question, answers: self.answers)
+            },
+            from: self,
+            onChoose: { [weak self] option in self?.handleOptionTap(option, question: question) }
+        )
     }
 
     private func handleOptionTap(_ option: AskOption, question: AskQuestion) {
@@ -1172,7 +1216,8 @@ final class AskCardViewController: UIViewController {
             currentPage: currentPage,
             answers: answers,
             colors: colors,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            resourceAccess: resourceAccess
         )
         sheet.onPageChange = { [weak self] page in
             guard let self, page != self.currentPage else { return }

@@ -64,6 +64,9 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
     let id: String
     /// The full question text, title included.
     let question: String
+    /// Markdown on what the question is about, shown under it. Optional on the
+    /// wire; an app that predates it ignores the key.
+    let context: String?
     let options: [AskOption]
     let multiSelect: Bool
     /// A heading the sender wrote apart from the rest of `question` (an
@@ -71,9 +74,17 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
     /// decoded question has none. When set, `question` starts with it verbatim.
     let title: String?
 
-    init(id: String, question: String, options: [AskOption], multiSelect: Bool, title: String? = nil) {
+    init(
+        id: String,
+        question: String,
+        options: [AskOption],
+        multiSelect: Bool,
+        title: String? = nil,
+        context: String? = nil
+    ) {
         self.id = id
         self.question = question
+        self.context = context
         self.options = options
         self.multiSelect = multiSelect
         self.title = title
@@ -83,13 +94,19 @@ struct AskQuestion: Identifiable, Sendable, Equatable, Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         question = try c.decode(String.self, forKey: .question)
+        context = try c.decodeIfPresent(String.self, forKey: .context)
         options = try c.decode([AskOption].self, forKey: .options)
         multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
         title = nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, question, options, multiSelect
+        case id, question, context, options, multiSelect
+    }
+
+    /// The context note when it has text.
+    var contextMarkdown: String? {
+        AskOption.nonBlank(context)
     }
 }
 
@@ -98,10 +115,26 @@ struct AskOption: Sendable, Equatable, Decodable {
     let value: String
     let label: String
     let description: String?
+    /// A Markdown page that explains the option (screenshots, mockup links,
+    /// diffs). Optional on the wire; an app that predates it ignores the key.
+    let detail: String?
 
-    init(value: String, label: String, description: String? = nil) {
+    init(value: String, label: String, description: String? = nil, detail: String? = nil) {
         self.value = value
         self.label = label
         self.description = description
+        self.detail = detail
+    }
+
+    /// The detail page when it has text; the card opens it on tap.
+    var detailMarkdown: String? {
+        Self.nonBlank(detail)
+    }
+
+    static func nonBlank(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

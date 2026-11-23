@@ -29,7 +29,8 @@ export type UIRequest = {
   questions?: Array<{
     id: string;
     question: string;
-    options: Array<{ value: string; label: string; description?: string }>;
+    context?: string;
+    options: Array<{ value: string; label: string; description?: string; detail?: string }>;
     multiSelect?: boolean;
   }>;
   allowCustom?: boolean;

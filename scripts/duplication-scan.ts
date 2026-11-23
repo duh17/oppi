@@ -368,10 +368,11 @@ function runAppleGuardrails(): GuardrailResult {
   // the extension detail's reader (a pushed route whose prompt section or tool
   // schema is the whole page, with the reader's own floating Back), and the
   // internal-URL pane (a background job's output, mounted as a child with the
-  // reader's buttons joining the pane's own bar).
+  // reader's buttons joining the pane's own bar), and an Ask option's detail
+  // page (the reader above a pinned choice bar that pages between options).
   hits = filterAllowed(
     rgFiles("FullScreenCodeViewController\\(", ["Oppi/"], { cwd: appleRoot, type: "swift" }),
-    /(^|\/)(FullScreenCodeViewController|ChatReaderViewController|ToolTimelineRowHelpers|FileViewerViewController|WorkspaceFileEditChrome|ReviewableControlMarkdownViewController|SkillFileViewController|ServerExtensionReaderViewController|InternalURLViewController)\.swift$/,
+    /(^|\/)(FullScreenCodeViewController|ChatReaderViewController|ToolTimelineRowHelpers|FileViewerViewController|WorkspaceFileEditChrome|ReviewableControlMarkdownViewController|SkillFileViewController|ServerExtensionReaderViewController|InternalURLViewController|AskOptionDetailViewController)\.swift$/,
   );
   if (hits.length > 0) {
     err(

@@ -121,7 +121,8 @@ final class AskSelectionModePillView: UIView {
 /// description, so long multi-line options never clip. Multi-select rows lead
 /// with a checkbox; a selected single-select row shows a trailing checkmark.
 /// Selection also tints the fill and stroke, so the state does not rest on
-/// the glyph alone.
+/// the glyph alone. An option with a detail page says so under its text; the
+/// owner opens the page on tap instead of answering.
 final class AskOptionChoiceRowView: UIControl {
     enum Density {
         /// Inside the composer's Ask card.
@@ -140,6 +141,13 @@ final class AskOptionChoiceRowView: UIControl {
             switch self {
             case .inline: .footnote
             case .expanded: .subheadline
+            }
+        }
+
+        fileprivate var detailStyle: UIFont.TextStyle {
+            switch self {
+            case .inline: .caption1
+            case .expanded: .footnote
             }
         }
 
@@ -165,6 +173,7 @@ final class AskOptionChoiceRowView: UIControl {
     private let checkbox = AskMultiSelectCheckboxView()
     private let titleLabel = UILabel()
     private let descriptionLabel = UILabel()
+    private let detailLabel = UILabel()
     private let checkView = UIImageView()
     private let checkboxSlot = UIView()
     private let checkSlot = UIView()
@@ -195,7 +204,10 @@ final class AskOptionChoiceRowView: UIControl {
         checkView.setContentHuggingPriority(.required, for: .horizontal)
         checkView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let textStack = UIStackView(arrangedSubviews: [titleLabel, descriptionLabel])
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.numberOfLines = 0
+        detailLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, descriptionLabel, detailLabel])
         textStack.axis = .vertical
         textStack.alignment = .fill
         textStack.spacing = 3
@@ -295,6 +307,11 @@ final class AskOptionChoiceRowView: UIControl {
         descriptionLabel.text = description
         descriptionLabel.setHiddenIfChanged(description.isEmpty)
         descriptionLabel.textColor = colors.comment
+        let hasDetail = option.detailMarkdown != nil
+        detailLabel.setHiddenIfChanged(!hasDetail)
+        if hasDetail {
+            detailLabel.attributedText = Self.detailAffordance(font: UIFont.scaled(density.detailStyle, .semibold), color: colors.blue)
+        }
         // Multi-select leads with a checkbox. Single-select keeps its trailing
         // slot even while unselected, so selecting never rewraps the title.
         checkboxSlot.setHiddenIfChanged(!isMultiSelect)
@@ -310,10 +327,30 @@ final class AskOptionChoiceRowView: UIControl {
 
         accessibilityIdentifier = "ask.option.\(option.value)"
         accessibilityLabel = description.isEmpty ? option.label : "\(option.label). \(description)"
+        accessibilityHint = hasDetail ? "Opens its details, where you can choose it" : nil
         accessibilityValue = isMultiSelect
             ? (isSelected ? "Selected, multi-select" : "Not selected, multi-select")
             : (isSelected ? "Selected" : "Not selected")
         accessibilityTraits = isSelected ? [.button, .selected] : [.button]
+    }
+
+    /// "View details ›" in the accent color, under the option's text.
+    private static func detailAffordance(font: UIFont, color: UIColor) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        let symbol = UIImage.SymbolConfiguration(font: font)
+        if let icon = UIImage(systemName: "doc.text.magnifyingglass", withConfiguration: symbol)?
+            .withTintColor(color, renderingMode: .alwaysOriginal) {
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: icon)))
+            text.append(NSAttributedString(string: " "))
+        }
+        text.append(NSAttributedString(string: "View details"))
+        if let chevron = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small))?
+            .withTintColor(color, renderingMode: .alwaysOriginal) {
+            text.append(NSAttributedString(string: " "))
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: chevron)))
+        }
+        text.addAttributes([.font: font, .foregroundColor: color], range: NSRange(location: 0, length: text.length))
+        return text
     }
 
     private func applyFill(animated: Bool) {

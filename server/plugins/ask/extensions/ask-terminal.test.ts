@@ -47,6 +47,46 @@ async function createDialog(
 }
 
 describe("runTerminalAskDialog", () => {
+  it("prints the question context and the highlighted option's detail, paths as text", async () => {
+    const { component, dialogPromise } = await createDialog([
+      {
+        id: "layout",
+        question: "Which settings layout?",
+        context: "Settings grew to 40 rows.\nMockups live in `.internal/mockups/`.",
+        options: [
+          {
+            value: "tabs",
+            label: "Tabs",
+            detail:
+              "![Tabs](.internal/mockups/tabs.png)\n\nOpen [the mockup](.internal/mockups/tabs.html).",
+          },
+          { value: "list", label: "One list" },
+          { value: "split", label: "Split view", detail: "Sidebar on iPad." },
+        ],
+      },
+    ]);
+
+    const first = component.render(120).join("\n");
+    expect(first).toContain("Settings grew to 40 rows.");
+    expect(first).toContain("Mockups live in `.internal/mockups/`.");
+    expect(first).toContain("Details: Tabs");
+    expect(first).toContain("![Tabs](.internal/mockups/tabs.png)");
+    expect(first).toContain("Open [the mockup](.internal/mockups/tabs.html).");
+    expect(first).not.toContain("Sidebar on iPad.");
+
+    // An option without a detail shows none; moving on shows the next one's.
+    component.handleInput("\x1b[B");
+    expect(component.render(120).join("\n")).not.toContain("Details:");
+    component.handleInput("\x1b[B");
+    const third = component.render(120).join("\n");
+    expect(third).toContain("Details: Split view");
+    expect(third).toContain("Sidebar on iPad.");
+    expect(third).not.toContain("tabs.html");
+
+    component.handleInput("\x1b");
+    await dialogPromise;
+  });
+
   it("shows answers so far and a visible back action after advancing", async () => {
     const { component, dialogPromise } = await createDialog([
       {

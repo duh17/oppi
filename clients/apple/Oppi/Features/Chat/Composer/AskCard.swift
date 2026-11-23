@@ -240,6 +240,14 @@ enum AskCard {
         var titleIsVerbatim = false
     }
 
+    /// The question's context note follows its body, so the folded card's
+    /// fading preview and the expanded sheet show it under the question.
+    static func withContext(_ parts: InlineQuestionParts, of question: AskQuestion) -> InlineQuestionParts {
+        guard let context = question.contextMarkdown else { return parts }
+        let body = [parts.body, context].compactMap(\.self).joined(separator: "\n\n")
+        return InlineQuestionParts(title: parts.title, body: body, titleIsVerbatim: parts.titleIsVerbatim)
+    }
+
     /// A question's first paragraph leads the card as its title, whatever wrote
     /// it (an ask question, or a title joined to a message). A first paragraph
     /// that opens with block syntax (fence, list, heading, quote, table) is

@@ -357,12 +357,16 @@ export interface AskOption {
   value: string;
   label: string;
   description?: string;
+  /** Markdown page that explains the option; clients open it on tap. */
+  detail?: string;
 }
 
 /** A single question in an ask request, with its own options and selection mode. */
 export interface AskQuestion {
   id: string;
   question: string;
+  /** Markdown note on what the question is about. */
+  context?: string;
   options: AskOption[];
   multiSelect?: boolean;
 }

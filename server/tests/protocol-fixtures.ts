@@ -1251,7 +1251,8 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
       {
         id: "q1",
         question: "Proceed?",
-        options: [{ value: "yes", label: "Yes" }],
+        context: "Applies the migration.\n\n![Plan](plan.png)",
+        options: [{ value: "yes", label: "Yes", detail: "Runs `migrate`.\n\n[Diff](plan.diff)" }],
       },
     ],
     allowCustom: false,

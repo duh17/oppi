@@ -23,7 +23,7 @@ import Foundation
 /// - a cached row can exist before the client or the workspace catalog is ready
 ///   (`serverBaseURL` and `workspaceID` unset);
 /// - a control session has a session and server but no workspace;
-/// - a plain file, an export, or an ask card has no server context (``empty``).
+/// - a plain file or an export has no server context (``empty``).
 ///
 /// ## Providers
 ///
@@ -119,6 +119,6 @@ struct MarkdownResourceAccess {
         self.audioPlayer = audioPlayer
     }
 
-    /// No source and no providers: export, ask cards, and plain files.
+    /// No source and no providers: exports and plain files.
     static var empty: Self { Self() }
 }

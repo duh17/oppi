@@ -28,6 +28,10 @@ const AskParams: Schema<{ questions: AskQuestion[]; allowCustom?: boolean }> = {
         properties: {
           id: { type: "string", description: "Stable key for the answer map" },
           question: { type: "string", description: "Full question text" },
+          context: {
+            type: "string",
+            description: "Optional Markdown: what this question is about",
+          },
           options: {
             type: "array",
             items: {
@@ -36,6 +40,10 @@ const AskParams: Schema<{ questions: AskQuestion[]; allowCustom?: boolean }> = {
                 value: { type: "string", description: "Return value when selected" },
                 label: { type: "string", description: "Display label" },
                 description: { type: "string", description: "Short description below label" },
+                detail: {
+                  type: "string",
+                  description: "Optional Markdown page explaining this option",
+                },
               },
               required: ["value", "label"],
             },
@@ -288,6 +296,8 @@ export function createAskFactory(): ExtensionFactory {
           "Prefer asking over guessing when the decision materially changes the implementation.",
         "Provide 2-6 clear options per question. Put your recommended option first. " +
           "Include a description when the label alone is ambiguous.",
+        "For real choices (designs, tradeoffs), set question context and give every option a detail page, or none, " +
+          "embedding screenshots, HTML mockups, or file links with normal Markdown image and link syntax.",
         "Set multiSelect: true when more than one option can apply (e.g. 'which of these should I include?').",
         "The user can always type a custom answer or ignore any question — your options don't need to cover every possibility.",
         "If the user ignores a question, proceed using your best judgment — don't re-ask the same question.",

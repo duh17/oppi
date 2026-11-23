@@ -575,10 +575,12 @@
         {
           "id": "q1",
           "question": "Proceed?",
+          "context": "Applies the migration.\n\n![Plan](plan.png)",
           "options": [
             {
               "value": "yes",
-              "label": "Yes"
+              "label": "Yes",
+              "detail": "Runs `migrate`.\n\n[Diff](plan.diff)"
             }
           ]
         }

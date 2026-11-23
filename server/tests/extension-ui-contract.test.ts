@@ -312,6 +312,44 @@ describe("extension UI contract", () => {
     });
   });
 
+  it("keeps ask context and option detail Markdown, line breaks included, without terminal escapes", () => {
+    const message = buildExtensionUIRequestMessage("sess-1", {
+      id: "ask-detail-1",
+      method: "ask",
+      questions: [
+        {
+          id: "layout",
+          question: "Which layout?",
+          context: "\x1b[1mSettings\x1b[0m grew.\n\n![Now](shots/now.png)",
+          options: [
+            {
+              value: "tabs",
+              label: "Tabs",
+              detail: "## Tabs\n\n[Mockup](\x1b[4mtabs.html\x1b[0m)",
+            },
+            { value: "list", label: "List" },
+          ],
+        },
+      ],
+    });
+    expect(message).toMatchObject({
+      questions: [
+        {
+          context: "Settings grew.\n\n![Now](shots/now.png)",
+          options: [
+            { value: "tabs", detail: "## Tabs\n\n[Mockup](tabs.html)" },
+            { value: "list", label: "List" },
+          ],
+        },
+      ],
+    });
+    const question = (message as { questions: Array<{ options: object[] }> }).questions[0];
+    expect(JSON.parse(JSON.stringify(question.options[1]))).toEqual({
+      value: "list",
+      label: "List",
+    });
+  });
+
   it("sanitizes ask display labels without changing option values", () => {
     expect(
       buildExtensionUIRequestMessage("sess-1", {

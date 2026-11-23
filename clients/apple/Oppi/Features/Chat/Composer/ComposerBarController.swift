@@ -51,6 +51,9 @@ struct ComposerBarContent {
     /// Non-nil while a Live Voice call runs in this bar.
     var liveVoiceCall: ComposerLiveVoiceCall? = nil
     var askRequest: AskRequest?
+    /// Resolves images, media, and file links in the Ask's Markdown (question
+    /// context, option details) against the chat's session, as the timeline does.
+    var askMarkdownResourceAccess: MarkdownResourceAccess = .empty
     var slashCommands: [SlashCommand]
     var fileSuggestions: [FileSuggestion]
     /// The model catalog an `@` mention suggests from; empty offers no models.

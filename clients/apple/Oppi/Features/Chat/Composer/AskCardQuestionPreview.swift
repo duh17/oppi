@@ -95,7 +95,8 @@ final class AskQuestionPreviewView: UIView {
     func apply(
         parts: AskCard.InlineQuestionParts,
         titleLineLimit: Int,
-        colors: ComposerThemeColors
+        colors: ComposerThemeColors,
+        resourceAccess: MarkdownResourceAccess = .empty
     ) {
         hasTitle = parts.title != nil
         hasBody = parts.body != nil
@@ -125,6 +126,7 @@ final class AskQuestionPreviewView: UIView {
                 isStreaming: false,
                 themeID: ThemeRuntimeState.currentThemeID(),
                 textSelectionEnabled: false,
+                resourceAccess: resourceAccess,
                 readerPreferences: Self.preferences,
                 renderingMode: .staticReader,
                 compactCodeBlocks: true
