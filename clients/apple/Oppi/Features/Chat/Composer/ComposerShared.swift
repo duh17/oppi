@@ -425,11 +425,12 @@ enum ComposerShared {
         // Anything but a photo stays a file on disk and uploads by streaming it, so a
         // multi-gigabyte recording or archive is never read into memory. Photos load
         // for their thumbnail and annotation.
+        let isImage = mimeType.lowercased().hasPrefix("image/")
         let isVideo = mimeType.lowercased().hasPrefix("video/")
         if isVideo && store == nil {
             throw PhotoLibraryMediaImporter.ImportError.missingDraftStore
         }
-        if !mimeType.lowercased().hasPrefix("image/"), let store {
+        if !isImage, let store {
             let destination = try store.importAttachmentFile(from: url)
             return PendingAttachment.localFile(name: displayName, fileURL: destination, mimeType: mimeType)
         }
@@ -437,16 +438,21 @@ enum ComposerShared {
         let data = try await Task.detached {
             try Data(contentsOf: url)
         }.value
-        let thumbnail: UIImage? = if mimeType.hasPrefix("image/") {
-            UIImage(data: data)
-        } else {
-            nil
+        if isImage {
+            // Files-picked photos take the Photo Library route: `PendingImage`
+            // re-encodes an original no provider accepts (HEIC) as JPEG, and the
+            // upload then applies the server's auto-resize setting. Data that is
+            // not a decodable image stays the in-memory file it was.
+            let photo = await Task.detached(priority: .userInitiated) { () -> PendingAttachment? in
+                guard let image = UIImage(data: data) else { return nil }
+                return PendingImage.from(data: data, mimeType: mimeType, image: image).pendingAttachment
+            }.value
+            if let photo { return photo }
         }
         return PendingAttachment.localFile(
             name: displayName,
             data: data,
-            mimeType: mimeType,
-            thumbnail: thumbnail
+            mimeType: mimeType
         )
     }
 

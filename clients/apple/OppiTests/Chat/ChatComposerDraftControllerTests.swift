@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
 @testable import Oppi
 
 @Suite("Chat composer draft controller")
@@ -955,6 +956,54 @@ struct ChatComposerDraftControllerTests {
         #expect(imported.localMimeType == "text/plain")
     }
 
+    /// The bug: a HEIC from Files reached the server as `image/heic`, which it cannot
+    /// resize and both providers reject. It now takes the Photo Library route.
+    @Test func filesPickedHEICBecomesResizableJPEGWhileOtherFilesStayUntouched() async throws {
+        let heic = try TestFixtures.url("files-picked-photo.heic")
+        let text = FileManager.default.temporaryDirectory.appending(
+            path: "\(UUID().uuidString).txt",
+            directoryHint: .notDirectory
+        )
+        let textBytes = Data("notes beside a photo".utf8)
+        try textBytes.write(to: text)
+        defer { try? FileManager.default.removeItem(at: text) }
+
+        var pending: [PendingAttachment] = []
+        var importError: String?
+        await ComposerShared.importSelectedFiles(
+            .success([heic, text]),
+            getAttachments: { pending },
+            setAttachments: { pending = $0 },
+            store: nil,
+            shouldAccept: { true },
+            onFailure: { importError = $0 }
+        )
+
+        #expect(importError == nil)
+        let photo = try #require(pending.first)
+        let file = try #require(pending.last)
+
+        #expect(photo.source == .image)
+        #expect(photo.thumbnail != nil)
+        let attachment = try #require(photo.imageAttachment)
+        #expect(attachment.mimeType == "image/jpeg")
+        let jpeg = try #require(Data(base64Encoded: attachment.data, options: .ignoreUnknownCharacters))
+        #expect(jpeg.starts(with: [0xFF, 0xD8, 0xFF]))
+        #expect(try maxPixelDimension(from: attachment) == 2_400)
+
+        // The uploader's step, so the server's auto-resize setting reaches it.
+        let resized = PendingImage.uploadAttachment(from: attachment, autoResize: true)
+        #expect(try maxPixelDimension(from: resized) == Int(PendingImage.autoResizeMaxDimension))
+        #expect(resized.mimeType == "image/png" || resized.mimeType == "image/jpeg")
+        let untouched = PendingImage.uploadAttachment(from: attachment, autoResize: false)
+        #expect(untouched == attachment)
+
+        #expect(file.source == .localFile)
+        #expect(file.localMimeType == "text/plain")
+        #expect(file.localFileData == textBytes)
+        #expect(file.imageAttachment == nil)
+    }
+
     @Test func filesPickedVideoRefusedImportDeletesDraftFile() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -1156,6 +1205,13 @@ struct ChatComposerDraftControllerTests {
 
         #expect(controller.text == "private after transition")
         #expect(store.record(for: key) == nil)
+    }
+
+    private func maxPixelDimension(from attachment: ImageAttachment) throws -> Int {
+        let data = try #require(Data(base64Encoded: attachment.data, options: .ignoreUnknownCharacters))
+        let image = try #require(UIImage(data: data))
+        let cgImage = try #require(image.cgImage)
+        return max(cgImage.width, cgImage.height)
     }
 
     private struct Fixture {
