@@ -120,6 +120,32 @@ final class NavigationJourneyUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// The compact shell: a right swipe from the leading edge that closes a
+    /// row's open swipe actions only closes them; with none open, the same
+    /// edge drag opens the drawer.
+    func testEdgeSwipeClosingRowActionsLeavesTheDrawerShut() {
+        launchShell(orientation: .portrait)
+        let allSessions = app.buttons["workspace.allSessions.open"]
+        let list = app.collectionViews["workspace.sessionList"]
+        let row = app.buttons["session.nav.rail-2"]
+        XCTAssertTrue(row.waitUntilExists(timeout: 10), "All Sessions lists the session")
+        row.swipeLeft()
+        // UIContextualAction has no identifier; the open swipe shows its title.
+        let stop = app.buttons["Stop"]
+        XCTAssertTrue(stop.waitUntilExists(timeout: 5), "The trailing swipe did not open the row's actions")
+
+        let rowY = row.frame.midY - list.frame.minY
+        let edge = list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: rowY))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 260, dy: 0)))
+        XCTAssertTrue(stop.waitUntilGone(timeout: 5), "The right swipe did not close the row's actions")
+        hold()
+        XCTAssertFalse(isShowing(allSessions), "Closing the row's actions opened the drawer")
+
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 260, dy: 0)))
+        XCTAssertTrue(waitFor(isShowing(allSessions)), "An edge swipe with no row actions open did not open the drawer")
+        assertRunning()
+    }
+
     /// The compact shell (iPhone, and the iPad mini in portrait): Pinned
     /// opened from the drawer replaces the chat that showed, on All Sessions,
     /// and Back from a pinned chat returns to Pinned, then Back to All

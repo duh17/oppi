@@ -638,10 +638,19 @@ final class WorkspaceDrawerController: UIViewController, UIGestureRecognizerDele
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === revealPan else { return true }
-        // Armed at the stack root only, from the leading edge.
+        // Armed at the stack root only, from the leading edge, and never while
+        // a row's swipe actions are open: that drag only closes them.
         return !isOpen
             && stack?.viewControllers.count == 1
             && touch.location(in: foreground).x <= Self.edgePanWidth
+            && !Self.listHasOpenSwipeActions(under: touch)
+    }
+
+    private static func listHasOpenSwipeActions(under touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view, !(current is UICollectionView) { view = current.superview }
+        guard let list = view as? UICollectionView else { return false }
+        return list.visibleCells.contains { $0.configurationState.isSwiped }
     }
 
     /// Horizontal drags only: a vertical one never moves the drawer.
