@@ -182,7 +182,7 @@ describe("Storage config validation", () => {
     expect(result.config?.runtimePathEntries?.length).toBeGreaterThan(0);
   });
 
-  it("keeps the built-in features a config from before minimal defaults had on, once, without background jobs", () => {
+  it("keeps the built-in features a config from before minimal defaults had on, background jobs included, once", () => {
     const before = {
       ...Storage.getDefaultConfig(dir),
       configVersion: 2,
@@ -193,10 +193,10 @@ describe("Storage config validation", () => {
     const migrated = Storage.validateConfig(before, dir, true).config;
     expect(migrated?.configVersion).toBe(3);
     // The owner had turned the SQL explorer off: it stays out of `enabled`, its one list from now
-    // on, so its `disabled` entry goes. Background jobs is never kept.
+    // on, so its `disabled` entry goes. Background jobs was on like the rest, so it is kept.
     expect(migrated?.experimental?.durableExtensions).toEqual({
       disabled: [],
-      enabled: ["cached-compaction", "ask", "oppi.sessions", "oppi.godot"],
+      enabled: ["cached-compaction", "ask", "background-jobs", "oppi.sessions", "oppi.godot"],
     });
     // Once: a version-3 config that turned one of them off again keeps it off.
     const later = {
@@ -205,6 +205,25 @@ describe("Storage config validation", () => {
     };
     expect(Storage.validateConfig(later, dir, true).config?.experimental).toEqual({
       durableExtensions: { enabled: ["ask"] },
+    });
+  });
+
+  it("keeps background jobs off for a config whose owner had turned it off, where a new config starts with it off", () => {
+    // A new config keeps no formerly-default extension: `background-jobs` off means `bash` is Pi's.
+    const fresh = Storage.validateConfig(Storage.getDefaultConfig(dir), dir, true).config;
+    expect(fresh?.experimental?.durableExtensions).toBeUndefined();
+    // Upgrading, the rest of the formerly-default extensions are kept as before, and background
+    // jobs stays off.
+    const before = {
+      ...fresh,
+      configVersion: 2,
+      experimental: { durableExtensions: { disabled: ["background-jobs"] } },
+    };
+    expect(
+      Storage.validateConfig(before, dir, true).config?.experimental?.durableExtensions,
+    ).toEqual({
+      disabled: [],
+      enabled: ["ask", "oppi.sessions", "sql-explorer", "oppi.godot"],
     });
   });
 

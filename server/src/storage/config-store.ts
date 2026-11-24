@@ -41,10 +41,17 @@ const CONFIG_VERSION = 3;
 /** The config version from which a bare durable session is plain Pi (`normalizeConfig`). */
 const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
 /**
- * The extensions of the built-in features that shipped on before version 3: `ask`, `subagent`'s
- * `oppi.sessions`, the SQL explorer and Godot (`OFF_BY_DEFAULT_PLUGINS` in `durable-harness.ts`).
+ * The extensions of the built-in features that shipped on before version 3: `ask`, background
+ * jobs, `subagent`'s `oppi.sessions`, the SQL explorer and Godot (`OFF_BY_DEFAULT_PLUGINS` in
+ * `durable-harness.ts`).
  */
-const FORMERLY_DEFAULT_EXTENSIONS = ["ask", "oppi.sessions", "sql-explorer", "oppi.godot"];
+const FORMERLY_DEFAULT_EXTENSIONS = [
+  "ask",
+  "background-jobs",
+  "oppi.sessions",
+  "sql-explorer",
+  "oppi.godot",
+];
 const RETIRED_DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const RETIRED_DEFAULT_MAX_TURN_BYTES = 100 * 1024 * 1024;
 
@@ -457,9 +464,8 @@ function normalizeConfig(
     config.configVersion = configVersion;
   }
   // Version 3: a bare session became plain Pi, and the built-in features that shipped on now ship
-  // off. A config.json from before that never chose them, so it keeps each one it had on, written
-  // into `enabled` once with the new version; a new config.json starts minimal. Background jobs
-  // is not kept: it goes off on every server, and `bash` is Pi's again.
+  // off. A config.json from before that never chose them kept each one on, so it keeps it in
+  // `enabled` once with the new version; a new config.json starts minimal.
   if ((configVersion ?? 0) < MINIMAL_DEFAULTS_CONFIG_VERSION) {
     // Each of them has one list from now on, `enabled`: one the owner had disabled stays out of
     // it, and its `disabled` entry goes.

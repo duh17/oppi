@@ -470,18 +470,18 @@ describe("AgentDefinitionStore", () => {
 
       const store = new AgentDefinitionStore(dir);
       store.migrateStoredAgentTools(liveSetting);
-      // Then the rewrite for minimal defaults, as the server runs both: only background jobs goes.
+      // Then the rewrite for minimal defaults, as the server runs both: every built-in the server
+      // has on is written into the Agent that reached it, background jobs included.
       store.migrateStoredCapabilityDefaults({
-        builtIns: ["oppi-sql-explorer"],
-        plugins: ["oppi-sql-explorer"],
-        durablePlugins: ["oppi-sql-explorer"],
+        builtIns: ["background-jobs", "oppi-sql-explorer"],
+        plugins: ["background-jobs", "oppi-sql-explorer"],
+        durablePlugins: ["background-jobs", "oppi-sql-explorer"],
         mcpServers: ["gmail", "xcode"],
       });
       for (const shape of shapes) {
         const migrated = store.getAgent(shape.id)?.definition;
         expect(migrated, shape.id).toBeDefined();
         const before = compileBefore(shape.def, liveSetting);
-        const namesJobs = shape.def.capabilities?.plugins?.includes("background-jobs") === true;
         expect(
           compileAfter(migrated!, liveSetting),
           `${shape.id} (${liveSetting.join(",")})`,
@@ -496,7 +496,6 @@ describe("AgentDefinitionStore", () => {
                   tools: { gmail: "all", xcode: "all" },
                 }
               : before.mcp,
-          offered: before.offered.filter((tool) => namesJobs || tool !== "background_job"),
         });
       }
       store.close();

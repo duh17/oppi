@@ -166,8 +166,7 @@ export class Storage {
 
   /**
    * Once per data directory: writes into every stored Agent what omission gave it before a bare
-   * Agent became plain Pi (`agent-capability-defaults-migration.ts`), so none changes but for
-   * background jobs.
+   * Agent became plain Pi (`agent-capability-defaults-migration.ts`), so none changes.
    */
   get agentCapabilityDefaultsPending(): boolean {
     return !this.sessionStore.hasCompletedMigration(AGENT_CAPABILITY_DEFAULTS_MIGRATION);

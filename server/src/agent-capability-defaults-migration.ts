@@ -4,10 +4,7 @@
  * could edit files had every built-in feature plugin whether it named it or not; now each means
  * none. Each Agent stored at that moment gets what it had written in: `ask`, `notify`,
  * `subagent` and `context.sessionHistory` true, the plugins it had, the built-in feature plugins it
- * had without naming them, and every MCP server.
- *
- * Background jobs is the one exception, on every server: it ships off, so an Agent keeps it only
- * when it already named it.
+ * had without naming them (background jobs included), and every MCP server.
  */
 import { AGENT_TOGGLE_TOOLS } from "./agent-capabilities.js";
 import { isRecord } from "./json-shape.js";
@@ -25,19 +22,20 @@ export interface AgentCapabilityDefaults {
   readonly mcpServers: readonly string[];
 }
 
-/** The built-in plugins that stay off for an Agent that did not name them. */
-const NOT_KEPT_BUILT_INS: ReadonlySet<string> = new Set([
-  "background-jobs",
-  // Each is the switch's (`ask`, `notify`, `subagent`), which the rewrite turns on instead.
-  ...Object.values(AGENT_TOGGLE_TOOLS).map((toggle) => toggle.plugin as string),
-]);
+/**
+ * The built-in plugins that stay off for an Agent that did not name them: each is the switch's
+ * (`ask`, `notify`, `subagent`), which the rewrite turns on instead.
+ */
+const NOT_KEPT_BUILT_INS: ReadonlySet<string> = new Set(
+  Object.values(AGENT_TOGGLE_TOOLS).map((toggle) => toggle.plugin as string),
+);
 
 /**
  * The plugins an Agent with no `plugins` had, from the extension list: every owner plugin and Pi
  * extension that is on, with tools or only hooks (a permission gate), and Oppi's built-in feature
- * plugins that are on, but not background jobs and not a switch's package. A Pi package's row
- * counts once, by its name. An Agent that may run classic gets the rows a classic session can
- * name (Pi extensions); a durable-only one gets the rows that are plugins.
+ * plugins that are on, but not a switch's package. A Pi package's row counts once, by its name. An
+ * Agent that may run classic gets the rows a classic session can name (Pi extensions); a
+ * durable-only one gets the rows that are plugins.
  */
 export function agentCapabilityDefaults(
   extensions: readonly ServerExtensionSummary[],
@@ -47,8 +45,6 @@ export function agentCapabilityDefaults(
   const plugins: string[] = [];
   const durablePlugins: string[] = [];
   for (const row of extensions) {
-    // The owner's link of a built-in (`background-jobs` in `~/.pi/agent/extensions`) is that
-    // built-in, so it stays off too.
     if (row.state !== "on" || NOT_KEPT_BUILT_INS.has(row.name)) continue;
     if (row.source === "built-in") {
       // A built-in feature: one with tools, not the core, a call's, or Oppi Control's. Every other

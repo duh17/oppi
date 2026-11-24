@@ -7,7 +7,7 @@ import {
 import type { ServerExtensionSummary } from "../src/server-resource-service.js";
 
 // When a bare Agent became plain Pi, every stored Agent got what omission gave it written in, so
-// none loses anything but background jobs.
+// none loses anything.
 
 function row(
   name: string,
@@ -76,16 +76,45 @@ const defaults = agentCapabilityDefaults(
 );
 
 describe("the rewrite to explicit capabilities", () => {
-  it("counts every owner plugin that is on, hooks included, without background jobs, a switch's package, or the core", () => {
+  it("counts every plugin that is on, background jobs and hooks included, without a switch's package or the core", () => {
     expect(defaults).toEqual({
-      builtIns: ["oppi-sql-explorer"],
-      plugins: ["oppi-sql-explorer", "permission-gate", "status-bar", "webtools"],
-      durablePlugins: ["durable-only", "oppi-sql-explorer", "permission-gate", "webtools"],
+      builtIns: ["background-jobs", "oppi-sql-explorer"],
+      plugins: [
+        "background-jobs",
+        "oppi-sql-explorer",
+        "permission-gate",
+        "status-bar",
+        "webtools",
+      ],
+      durablePlugins: [
+        "background-jobs",
+        "durable-only",
+        "oppi-sql-explorer",
+        "permission-gate",
+        "webtools",
+      ],
       mcpServers: ["gmail", "xcode"],
     });
   });
 
-  it("writes in what a bare Agent had, and the durable plugins for a durable-only one", () => {
+  it("writes in what a bare Agent had, background jobs included, and the durable plugins for a durable-only one", () => {
+    expect(withExplicitCapabilities({ name: "Scout" }, defaults)).toEqual({
+      name: "Scout",
+      capabilities: {
+        ask: true,
+        notify: true,
+        subagent: true,
+        plugins: [
+          "background-jobs",
+          "oppi-sql-explorer",
+          "permission-gate",
+          "status-bar",
+          "webtools",
+        ],
+        mcp: { gmail: "all", xcode: "all" },
+      },
+      context: { sessionHistory: true },
+    });
     expect(
       withExplicitCapabilities(
         { name: "Gemini", launchConstraints: { requiredEngine: "durable" } },
@@ -98,7 +127,13 @@ describe("the rewrite to explicit capabilities", () => {
         ask: true,
         notify: true,
         subagent: true,
-        plugins: ["durable-only", "oppi-sql-explorer", "permission-gate", "webtools"],
+        plugins: [
+          "background-jobs",
+          "durable-only",
+          "oppi-sql-explorer",
+          "permission-gate",
+          "webtools",
+        ],
         mcp: { gmail: "all", xcode: "all" },
       },
       context: { sessionHistory: true },

@@ -1000,7 +1000,7 @@ export class Server {
     }
     // A bare Agent became plain Pi: what omission gave each stored Agent (its switches on, every
     // plugin that is on, every MCP server) is written in once, from what is installed now, so no
-    // saved Agent changes but for background jobs. A failure is retried at the next start, and so
+    // saved Agent changes. A failure is retried at the next start, and so
     // is a start whose plugins could not be listed (what an Agent had would be missing) or whose
     // older Agent rewrites are still pending (their rows would be skipped, then read as minimal).
     const store = this.storage.getAgentDefinitionStore();
