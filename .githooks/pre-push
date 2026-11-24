@@ -5,6 +5,10 @@
 # `cd server && npm run test:gate:ci-coverage` and
 # `clients/apple/scripts/check-coverage.sh`.
 #
+# The gate runs only for a push to GitHub, and for a direct call (the land queue and batch-gate.ts
+# run `.githooks/pre-push origin`). A push to any other remote, such as dotfiles' sync-mini.sh
+# copying a branch to the owner's Mac mini, prints one line and exits 0: see gate_skip_reason.
+#
 # Bypass: git push --no-verify
 
 set -euo pipefail
@@ -41,6 +45,22 @@ run_without_git_local_env() {
     done <<< "$GIT_LOCAL_ENV_VARS"
     "$@"
   )
+}
+
+# Prints why this push skips the gate and returns 0, or returns 1 when the gate runs. Git passes the
+# remote's name and URL as $1 and $2. Only GitHub publishes main, so only a push there needs the
+# gate; a push between the owner's own machines just moves a branch. A direct call has no URL: the
+# name's push URL decides (the land queue's `origin` is GitHub), and a name that resolves to no URL
+# runs the gate rather than skip it.
+gate_skip_reason() {
+  local name="${1:-origin}" url="${2:-}"
+  if [[ -z "$url" ]]; then
+    url="$(git remote get-url --push "$name" 2>/dev/null)" || return 1
+  fi
+  case "$url" in
+    *github.com[:/]*) return 1 ;;
+  esac
+  echo "$url is not GitHub; the gate runs on the push to GitHub and in the land queue"
 }
 
 ensure_server_deps() {
@@ -534,7 +554,7 @@ FAIL_FAST
       exit 1
     }
     chmod +x .git/hooks/pre-push
-    # A delete row has no range, so the gate returns at once and only the hook git runs is under test.
+    # The push goes to a local path, so the gate skips at once and only the hook git runs is under test.
     git -c core.hooksPath=.git/hooks push --quiet "$1/remote.git" --delete main
   ' bash "$push_fixture" "$REPO_ROOT" >"$push_fixture/push.log" 2>&1
   push_status=$?
@@ -545,6 +565,41 @@ FAIL_FAST
     exit 1
   }
   rm -rf "$push_fixture"
+
+  # Which pushes run the gate: only GitHub, and a direct call naming a remote whose URL is GitHub or
+  # unknown (the land queue passes `origin` and no URL). Never skip a push to GitHub.
+  local remote_fixture remote_status
+  remote_fixture="$(mktemp -d -t oppi-pre-push-remote.XXXXXX)"
+  set +e
+  run_without_git_local_env bash -c '
+    set -uo pipefail
+    eval "$1"
+    cd "$2" && git init --quiet
+    git remote add origin git@github.com:example/oppi.git
+    git remote add mini ssh://mac-mini/Users/example/oppi
+    expect() {
+      local want="$1"; shift
+      if gate_skip_reason "$@" >/dev/null; then got=skip; else got=gate; fi
+      [[ "$got" == "$want" ]] || { echo "gate_skip_reason $*: want $want, got $got"; exit 1; }
+    }
+    expect gate origin git@github.com:example/oppi.git
+    expect gate origin https://github.com/example/oppi.git
+    expect gate fork ssh://git@github.com/example/oppi.git
+    expect skip mini ssh://mac-mini/Users/example/oppi
+    expect skip /tmp/remote.git /tmp/remote.git
+    expect gate origin ""
+    expect gate "" ""
+    expect skip mini ""
+    expect gate no-such-remote ""
+  ' bash "$(declare -f gate_skip_reason)" "$remote_fixture" >"$remote_fixture.log" 2>&1
+  remote_status=$?
+  set -e
+  [[ "$remote_status" -eq 0 ]] || {
+    echo "pre-push self-test: only a push to GitHub or a direct call may run the gate" >&2
+    sed 's/^/  /' "$remote_fixture.log" >&2 || true
+    exit 1
+  }
+  rm -rf "$remote_fixture" "$remote_fixture.log"
 
   echo "pre-push self-test passed."
 }
@@ -557,6 +612,11 @@ fi
 if [[ "${1:-}" == "--plan" ]]; then
   shift
   exec bun "$PLANNER" "$@"
+fi
+
+if skip_reason="$(gate_skip_reason "${1:-}" "${2:-}")"; then
+  echo "pre-push: gate skipped: $skip_reason."
+  exit 0
 fi
 
 # Queued heavy.sh jobs give up when this hook is gone (e.g. killed by a timeout).
@@ -988,6 +1048,13 @@ run_compile_lane() {
   # The project is generated, not tracked. A no-op once the Apple build's sim-pool run generated it;
   # the script's lock keeps the two lanes from writing it at once.
   "$REPO_ROOT/clients/apple/scripts/generate-project.sh" || return $?
+  # Create the folder first, as sim-pool does for its own. xcodebuild keeps a missing
+  # -derivedDataPath as spelled (.build/... under the checkout) but resolves an existing one through
+  # the .build link, so the run after a cold one saw every product under a new path. It took the old
+  # spelling's outputs for stale and deleted them, which are the same files: GhosttyVt's module map and
+  # library went, its build database still called them current, and every later run failed with
+  # "Unable to resolve module dependency: 'GhosttyVt'".
+  mkdir -p "$REPO_ROOT/clients/apple/$derived_data"
   # sim-pool's shared SwiftPM clone and compilation cache, keyed by this Xcode: a fresh worktree
   # compiles from the cache instead of from source, and clones no packages over the network.
   while IFS= read -r -d '' cache_arg; do cache_args+=("$cache_arg"); done < <(

@@ -25,6 +25,7 @@
 
 ## The pre-push gate
 
+- Only a push to GitHub, or a direct call such as the land queue's `.githooks/pre-push origin`, runs the gate; a push to another remote prints `pre-push: gate skipped: …` and exits 0 (`gate_skip_reason`).
 - The hook classifies changed paths (`scripts/pre-push-plan.ts`) and runs lanes concurrently: `server-bun` (below), `apple` (build-for-testing and its [warnings ratchet](apple.md#warnings-ratchet), the whole OppiUnitTests suite in 4 slots via `unit-shards.ts`, `ios-release` when needed, `catalyst`), `harness` (the hook's self-test), and a docs check for `dev/**/*.md`. Each lane requires its relevant worktree paths to match the pushed commit; passes are cached by commit, range, lane mode, path set, and toolchain.
 - The first failing lane or `apple` part stops the others' process trees (SIGTERM, SIGKILL after `OPPI_PRE_PUSH_STOP_GRACE`, 30 s).
 - A planned server or harness lane first runs `server/scripts/ensure-installed-deps.mjs` (`npm ci` when `server/node_modules` is missing or differs from the lockfile). Never symlink or copy main's `node_modules` (a symlink counts as not installed).
