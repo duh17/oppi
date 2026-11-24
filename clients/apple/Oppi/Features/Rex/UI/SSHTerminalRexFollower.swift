@@ -383,7 +383,8 @@ final class SSHTerminalRexFollower: SSHTerminalRexListFollowing {
 /// (`SSHTerminalRexFollower`, signed in over SSH) or one reached over Tailscale
 /// alone (`RexTailnetFollower`). The tab draws both with the same rows
 /// (`SSHTerminalRexListRow`) and runs the same actions on them: open a session
-/// or a pane, show a session's panes, and make, rename, or close sessions.
+/// or a pane, show a session's panes, close a pane, and make, rename, or close
+/// sessions.
 @MainActor
 protocol SSHTerminalRexListFollowing: AnyObject {
     var monitor: RexMonitor { get }
@@ -437,6 +438,14 @@ extension SSHTerminalRexListFollowing {
     func close(session sessionID: String) async {
         await manage("Could not close the session.") {
             try await monitor.destroy(session: sessionID)
+        }
+    }
+
+    /// Ends one pane's program. The session keeps its others, and the list
+    /// follows from Rex's own events.
+    func close(pane blockID: String, in sessionID: String) async {
+        await manage("Could not close the pane.") {
+            try await monitor.closePane(blockID, in: sessionID)
         }
     }
 

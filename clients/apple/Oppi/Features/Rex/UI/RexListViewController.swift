@@ -6,8 +6,9 @@ import UIKit
 /// in Rex on Your Tailnet), with no SSH and no sign-in; then the saved SSH hosts,
 /// whose Rex is read over that host. A saved host whose Rex is one of the direct
 /// ones is left out (`RexListDedupe`). A tap opens that session or pane in a
-/// terminal; a session's swipe renames or closes it, its ⊕ adds a pane, and ＋
-/// or a heading's ⋯ makes a session.
+/// terminal; a pane's swipe or menu closes that pane, a session's swipe or ⋯
+/// renames or closes the session, its ⊕ adds a pane, and ＋ or a heading's ⋯
+/// makes a session.
 ///
 /// A `ListScreenController`: the base owns the list, the theme, the snapshot,
 /// the swipe actions, and the rows' redraw keys. This page owns the followers
@@ -756,6 +757,17 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
                     return true
                 },
             ] : [],
+            menu: session.manages ? UIMenu(children: [
+                UIAction(title: String(localized: "Rename"), image: UIImage(systemName: "textformat")) { [weak self] _ in
+                    self?.renameRexSession(host: hostID, id: id)
+                },
+                UIAction(
+                    title: String(localized: "Close Session"), image: UIImage(systemName: "xmark.circle"),
+                    attributes: .destructive
+                ) { [weak self] _ in
+                    self?.closeRexSession(host: hostID, id: id)
+                },
+            ]) : nil,
             perform: { [weak self] in self?.activateRexRow(host: hostID, id: id) },
             toggle: { [weak self] in self?.toggleRexSession(host: hostID, id: id) },
             newPane: session.manages ? { [weak self] in self?.newRexPane(host: hostID, session: session.sessionID) } : nil
@@ -764,13 +776,32 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
 
     // MARK: - Changing Rex
 
+    /// A session row's target, resolved when the action runs: the follower that
+    /// can change it now, its id, its name, and how many panes would end with it.
+    private struct ManageableSession {
+        let follower: any SSHTerminalRexListFollowing
+        let id: String
+        let name: String
+        let paneCount: Int
+    }
+
     /// The session a row stands for and the follower that can change it now,
     /// resolved when the action runs from the row's identity.
-    private func manageableSession(host hostID: UUID, id: String) -> (follower: any SSHTerminalRexListFollowing, sessionID: String, name: String)? {
+    private func manageableSession(host hostID: UUID, id: String) -> ManageableSession? {
         guard let follower = rexFollower(hostID), follower.canManage,
               case .session(let session)? = rexRows[.rexRow(host: hostID, id: id)]?.kind else { return nil }
         let label = follower.monitor.snapshot?.sessions.first { $0.sessionID == session.sessionID }?.label
-        return (follower, session.sessionID, label ?? "")
+        return ManageableSession(follower: follower, id: session.sessionID, name: label ?? "", paneCount: session.paneCount)
+    }
+
+    /// The pane a row stands for and the follower that can change it now,
+    /// resolved when the action runs from the row's identity.
+    private func manageablePane(
+        host hostID: UUID, id: String
+    ) -> (follower: any SSHTerminalRexListFollowing, pane: SSHTerminalRexListPane)? {
+        guard let follower = rexFollower(hostID), follower.canManage,
+              case .pane(let pane)? = rexRows[.rexRow(host: hostID, id: id)]?.kind else { return nil }
+        return (follower, pane)
     }
 
     /// Rename: an empty name gives the session back the name Rex chose for it.
@@ -781,13 +812,18 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
             placeholder: "Session name", text: target.name, actionTitle: "Rename",
             fieldIdentifier: "sshTerminal.rexList.rename.field", actionIdentifier: "sshTerminal.rexList.rename.confirm"
         ).present(from: self) { name in
-            Task { await target.follower.rename(session: target.sessionID, to: name) }
+            Task { await target.follower.rename(session: target.id, to: name) }
         }
     }
 
-    /// Close asks first: every pane's program ends.
+    /// Close asks first when panes' programs will end; a session with no panes
+    /// has nothing to end, so it closes on the tap (that is how an empty one goes).
     private func closeRexSession(host hostID: UUID, id: String) {
         guard let target = manageableSession(host: hostID, id: id) else { return }
+        guard target.paneCount > 0 else {
+            Task { await target.follower.close(session: target.id) }
+            return
+        }
         let name = target.name.isEmpty ? "Session" : target.name
         Confirmation(
             title: "Close session \u{201C}\(name)\u{201D}?",
@@ -796,8 +832,16 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
             style: .alert,
             actionIdentifier: "sshTerminal.rexList.close.confirm"
         ).present(from: self, anchor: nil) {
-            Task { await target.follower.close(session: target.sessionID) }
+            Task { await target.follower.close(session: target.id) }
         }
+    }
+
+    /// Close Pane ends one pane's program. Nothing is asked: one pane ends, the
+    /// session keeps its others, and a terminal showing that pane closes as its
+    /// program does.
+    private func closeRexPane(host hostID: UUID, id: String) {
+        guard let target = manageablePane(host: hostID, id: id) else { return }
+        Task { await target.follower.close(pane: target.pane.blockID, in: target.pane.sessionID) }
     }
 
     /// A session's ⊕: a new pane in it, opened in a terminal of its own.
@@ -846,9 +890,19 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         }
     }
 
-    /// A session's swipe: Rename, and Close, which asks first (so a full swipe
-    /// must not run it). Only while Rex can be changed.
+    /// A row's swipe, and the actions its menu carries: a pane's Close, which
+    /// ends its program; a session's Rename, and Close, which asks when panes'
+    /// programs will end (so a full swipe must not run either close). Only while
+    /// Rex can be changed.
     private func rexRowActions(host hostID: UUID, id: String) -> [ListRowAction] {
+        if manageablePane(host: hostID, id: id) != nil {
+            return [
+                ListRowAction(title: "Close", systemImage: "xmark.circle", style: .destructive, performsWithFullSwipe: false) { [weak self] done in
+                    self?.closeRexPane(host: hostID, id: id)
+                    done(false)
+                },
+            ]
+        }
         guard manageableSession(host: hostID, id: id) != nil else { return [] }
         return [
             ListRowAction(title: "Close", systemImage: "xmark.circle", style: .destructive, performsWithFullSwipe: false) { [weak self] done in
@@ -864,8 +918,9 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
 
     // MARK: - Long press
 
-    /// A pane's row's long press: its own actions beside Open in New Pane to the
-    /// Right and Below on a window with panes (`rexPaneMenuItems(near:for:)`).
+    /// A row's long press: its own actions (a pane's Close, a session's Rename and
+    /// Close), and a pane's Open in New Pane to the Right and Below on a window
+    /// with panes (`rexPaneMenuItems(near:for:)`).
     override func collectionView(
         _ collectionView: UICollectionView,
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
@@ -874,11 +929,11 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         guard let item = indexPaths.first.flatMap({ dataSource?.itemIdentifier(for: $0)?.pageItem }) else {
             return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
         }
+        let own = rowActions(for: item).map(\.menuAction)
         let panes = rexPaneMenuItems(near: collectionView, for: item)
-        guard !panes.isEmpty else {
+        guard !own.isEmpty || !panes.isEmpty else {
             return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
         }
-        let own = rowActions(for: item).map(\.menuAction)
         return UIContextMenuConfiguration(actionProvider: { _ in UIMenu(children: own + panes.map(\.element)) })
     }
 
@@ -898,11 +953,19 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
 
     /// The same new-pane choices for VoiceOver and Full Keyboard Access.
     private func rexPaneAccessibilityActions(near view: UIView, for item: Item) -> [UIAccessibilityCustomAction] {
-        guard case .rexRow(let hostID, _) = item, case .pane(let pane)? = rexRows[item]?.kind,
+        guard case .rexRow(let hostID, let id) = item, case .pane(let pane)? = rexRows[item]?.kind,
               rexFollower(hostID) != nil else { return [] }
-        return PaneOpenMenu.accessibilityActions(near: view, includesOpenHere: false, offersOtherPanes: false) { [weak self] placement in
+        var actions = PaneOpenMenu.accessibilityActions(near: view, includesOpenHere: false, offersOtherPanes: false) { [weak self] placement in
             self?.openRexPaneInNewPane(hostID: hostID, pane: pane, placement: placement, from: view)
         }
+        // The swipe's Close, for VoiceOver too, after the ways to open the pane.
+        if manageablePane(host: hostID, id: id) != nil {
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "Close Pane")) { [weak self] _ in
+                self?.closeRexPane(host: hostID, id: id)
+                return true
+            })
+        }
+        return actions
     }
 
     /// Opens `pane` on `hostID` in a new pane directly through the same connect

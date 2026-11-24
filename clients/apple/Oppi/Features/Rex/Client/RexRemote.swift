@@ -1242,6 +1242,14 @@ final class RexMonitor {
         _ = try await openControl().call("session.destroy", ["session_id": id])
     }
 
+    /// Closes one pane and ends its program. The session keeps its other panes;
+    /// Rex removes a window left empty, and a session whose last pane closed
+    /// stays with no windows until it is destroyed (what the screen shows as
+    /// "No panes").
+    func closePane(_ blockID: String, in sessionID: String) async throws {
+        _ = try await openControl().call("block.close", ["session_id": sessionID, "block_id": blockID])
+    }
+
     /// A pane row opens that pane on this device (`openPane`). Session rows
     /// offer nothing.
     func open(_ focus: SSHTerminalOverviewFocus) -> Bool {

@@ -1140,6 +1140,7 @@ struct SSHTerminalRexSectionTests {
 
     private let piBlock = "block:01a18a7e-911a-721b-a50b-14dfc0cc62ca"
     private let logsBlock = "block:01a18a7e-911a-721b-a50b-14dfc0cc62cb"
+    private let codexBlock = "block:01a18a7e-911a-721b-a50b-14dfc0cc62cc"
     private let dotfilesSession = "session:01a18a26-6620-76be-b529-4d9ad2b36c64"
 
     /// Every session shows its panes, grouped by window when it has more than
@@ -1316,7 +1317,7 @@ struct SSHTerminalRexSectionTests {
         let items = rig.list.rexPaneMenuItems(near: collection, for: row)
         #expect(items.map(\.title) == ["Open in New Pane to the Right", "Open in New Pane Below"])
         #expect(items.map(\.identifier) == ["pane.open.newPane.right", "pane.open.newPane.below"])
-        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below"])
+        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below", "Close Pane"])
 
         let listReadsBefore = world.requests("session.list").count
         items[0].run()
@@ -1425,10 +1426,10 @@ struct SSHTerminalRexSectionTests {
         #expect(items.map(\.title) == ["Open in New Pane to the Right", "Open in New Pane Below"])
         #expect(items.map(\.identifier) == ["pane.open.newPane.right", "pane.open.newPane.below"])
         let actions = try #require(cell.accessibilityCustomActions)
-        #expect(actions.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below"])
+        #expect(actions.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below", "Close Pane"])
 
         // Activate via VoiceOver's Below custom action.
-        let below = try #require(actions.last)
+        let below = try #require(actions.first { $0.name == "Open in New Pane Below" })
         _ = below.actionHandler?(below)
 
         var terminal: SSHTerminalViewController?
@@ -1447,8 +1448,8 @@ struct SSHTerminalRexSectionTests {
     }
 
     /// On a compact window (iPhone, narrow multitasking), a Rex pane row offers
-    /// neither a new-pane context menu nor new-pane accessibility custom actions,
-    /// and cell reuse clears them.
+    /// no new-pane items; its own Close stays, in the menu and for VoiceOver, and
+    /// cell reuse clears them.
     @Test func compactWidthShowsNoNewPaneItemsAndReuseClearsActions() async throws {
         let rig = try mountTab([rexHost], inPanes: true)
         defer { rig.tearDown() }
@@ -1462,17 +1463,18 @@ struct SSHTerminalRexSectionTests {
         let indexPath = try #require(rig.list.indexPath(for: row))
         let collection = try #require(collectionView(rig.list))
         let cell = try #require(actionCells(in: rig).first { $0.accessibilityIdentifier == cellID })
-        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below"])
+        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Open in New Pane to the Right", "Open in New Pane Below", "Close Pane"])
 
         rig.window.traitOverrides.horizontalSizeClass = .compact
         rig.window.layoutIfNeeded()
         #expect(rig.list.rexPaneMenuItems(near: collection, for: row).isEmpty)
-        #expect(rig.list.collectionView(collection, contextMenuConfigurationForItemsAt: [indexPath], point: .zero) == nil)
-        #expect(cell.accessibilityCustomActions == nil)
+        // Its own Close needs no split: the menu keeps it at any width.
+        #expect(rig.list.collectionView(collection, contextMenuConfigurationForItemsAt: [indexPath], point: .zero) != nil)
+        #expect(cell.accessibilityCustomActions?.map(\.name) == ["Close Pane"])
 
         rig.window.traitOverrides.horizontalSizeClass = .regular
         rig.window.layoutIfNeeded()
-        #expect(cell.accessibilityCustomActions?.count == 2)
+        #expect(cell.accessibilityCustomActions?.count == 3)
         cell.prepareForReuse()
         #expect(cell.accessibilityCustomActions == nil)
     }
@@ -1614,6 +1616,104 @@ struct SSHTerminalRexSectionTests {
         #expect(try json(try #require(world.requests("session.destroy").first)) == ["session_id": dotfilesSession] as NSDictionary)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { self.titles(follower) == ["oppi"] })
         #expect(follower.manageFailure == nil)
+    }
+
+    private func panes(_ follower: SSHTerminalRexFollower) -> [SSHTerminalRexListPane] {
+        SSHTerminalRexListRow.rows(hostName: "h", state: follower.listState).compactMap {
+            if case .pane(let pane) = $0.kind { pane } else { nil }
+        }
+    }
+
+    /// Close Pane asks Rex for that one block. The session keeps its other panes,
+    /// and the list follows Rex's own events.
+    @Test func closingAPaneSendsBlockCloseAndTheSessionKeepsItsOthers() async throws {
+        let world = RexFakeWorld.preview()
+        let follower = try await managedFollower(world)
+        defer { follower.close() }
+        #expect(panes(follower).contains { $0.blockID == claudeBlock })
+
+        await follower.close(pane: claudeBlock, in: oppiSession)
+        #expect(
+            try json(try #require(world.requests("block.close").first))
+                == ["session_id": oppiSession, "block_id": claudeBlock] as NSDictionary
+        )
+        #expect(follower.manageFailure == nil)
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                let left = self.panes(follower).map(\.blockID)
+                return left == [self.piBlock, self.logsBlock, self.codexBlock]
+            },
+            "the pane leaves its window; the session keeps its other one"
+        )
+    }
+
+    /// The pane rows' cells: the list's action cells that stand for a block.
+    private func paneCells(in rig: Rig) -> [SSHTerminalRexListActionCell] {
+        let block = "sshTerminal.rexList.\(rexHost.id.uuidString).block:"
+        return actionCells(in: rig).filter { $0.accessibilityIdentifier?.hasPrefix(block) == true }
+    }
+
+    private func paneCell(_ block: String, in rig: Rig) -> SSHTerminalRexListActionCell? {
+        let id = "sshTerminal.rexList.\(rexHost.id.uuidString).\(block)"
+        return paneCells(in: rig).first { $0.accessibilityIdentifier == id }
+    }
+
+    /// A pane's row closes that pane from its own action (the swipe's, for
+    /// VoiceOver); a session left with no pane says so, and closing that empty
+    /// session asks nothing: there is no program left to end.
+    @Test func closingAPaneLeavesNoPanesAndAnEmptySessionClosesWithoutAsking() async throws {
+        let world = RexFakeWorld.preview()
+        let rig = try mountTab([rexHost], standIn: { _ in RexPreviewStreamHost(world: world) })
+        defer { rig.tearDown() }
+        let prefix = "sshTerminal.rexList.\(rexHost.id.uuidString)."
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            self.pass(rig)
+            return self.paneCells(in: rig).count == 4
+        })
+
+        // dotfiles holds one pane (codex): closing it leaves the session with none.
+        let codex = try #require(paneCell(codexBlock, in: rig))
+        #expect(
+            codex.accessibilityCustomActions?.map(\.name) == ["Close Pane"],
+            "a compact window offers no new-pane items, and keeps Close Pane"
+        )
+        let close = try #require(codex.accessibilityCustomActions?.first { $0.name == "Close Pane" })
+        _ = close.actionHandler?(close)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { world.requests("block.close").count == 1 })
+        #expect(try json(world.requests("block.close")[0]) == ["session_id": dotfilesSession, "block_id": codexBlock] as NSDictionary)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            self.pass(rig)
+            return self.paneCells(in: rig).count == 3
+                && self.collectionCells(rig.list).contains { $0.accessibilityIdentifier == prefix + "nopanes|" + self.dotfilesSession }
+        }, "the closed pane leaves the card, and the session says it has none")
+
+        // The empty session's Close Session asks nothing and closes it.
+        let cell = try #require(self.sessionCells(in: rig).last)
+        let action = try customAction("Close Session", of: cell)
+        _ = action.actionHandler?(action)
+        #expect(rig.list.presentedViewController == nil, "an empty session has nothing to confirm")
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { world.requests("session.destroy").count == 1 })
+        #expect(try json(world.requests("session.destroy")[0]) == ["session_id": dotfilesSession] as NSDictionary)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            self.pass(rig)
+            return self.sessionCells(in: rig).count == 1
+                && !self.collectionCells(rig.list).contains { $0.accessibilityIdentifier == prefix + "nopanes|" + self.dotfilesSession }
+        })
+    }
+
+    /// The session heading's ⋯ carries the same Rename and Close Session the
+    /// swipe has, with stable ids, and VoiceOver reaches it.
+    @Test func aSessionHeadingOffersRenameAndCloseInItsEllipsis() async throws {
+        let rig = try mountTab([rexHost])
+        defer { rig.tearDown() }
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { !self.sessionCells(in: rig).isEmpty })
+        let cell = try #require(sessionCells(in: rig).first)
+        let menu = try #require(cell.actionsElement as? UIButton)
+        #expect(menu.accessibilityIdentifier == "sshTerminal.rexList.\(rexHost.id.uuidString).\(oppiSession).menu")
+        #expect(menu.accessibilityLabel == "Session Actions")
+        #expect(menu.showsMenuAsPrimaryAction, "a touch opens the menu")
+        #expect(menu.menu?.children.compactMap { ($0 as? UIAction)?.title } == ["Rename", "Close Session"])
+        #expect((cell.accessibilityElements ?? []).contains { ($0 as AnyObject) === menu }, "VoiceOver reaches the same menu")
     }
 
     /// A refusal shows under the heading as Rex said it, the list stays as it

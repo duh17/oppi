@@ -7,10 +7,10 @@ import Synchronization
 /// connection it makes (`host()`, one per stream the monitor opens, as a new
 /// SSH exec channel is a new bridge) answers `session.attach_all`,
 /// `session.view`, and the terminal block calls from that state, and the calls
-/// that change it (`session.create`, `session.set_label`, `session.destroy`)
-/// change it and tell every open connection with the events Rex sends, so the
-/// client under test sees what a real host's changes look like on the wire:
-/// the response first, then the event.
+/// that change it (`session.create`, `session.set_label`, `session.destroy`,
+/// `block.close`) change it and tell every open connection with the events Rex
+/// sends, so the client under test sees what a real host's changes look like on
+/// the wire: the response first, then the event.
 ///
 /// It records every request (`requests`), so a test can say what was asked of
 /// Rex and with which parameters.
@@ -125,6 +125,8 @@ final class RexFakeWorld: Sendable {
             return setLabel(request)
         case "session.destroy":
             return destroy(request)
+        case "block.close":
+            return closeBlock(request)
         case "session.disown_block", "session.own_block":
             return .result(#"{"blocks":[]}"#)
         default:
@@ -198,6 +200,30 @@ final class RexFakeWorld: Sendable {
         guard found else { return Self.notFound }
         emit(after: "session_destroyed", #"{"session_id":\#(Self.quoted(id))}"#)
         return .result("{}")
+    }
+
+    /// Closes one pane and drops the window it leaves empty, as Rex does, then
+    /// says so the way Rex does: `block_closed`, then the session's new revision.
+    private func closeBlock(_ request: RexFakeHost.Request) -> RexFakeHost.Answer {
+        guard let id = request.string("session_id") else { return .refuse(code: "bad_request", message: "no session_id") }
+        guard let block = request.string("block_id") else { return .refuse(code: "bad_request", message: "no block_id") }
+        let revision = state.withLock { state -> Int? in
+            guard let index = state.sessions.firstIndex(where: { $0.id == id }),
+                  state.sessions[index].windows.contains(where: { window in window.panes.contains { $0.block == block } })
+            else { return nil }
+            state.sessions[index].windows = state.sessions[index].windows.compactMap { window in
+                var window = window
+                window.panes.removeAll { $0.block == block }
+                if window.focused == block { window.focused = nil }
+                return window.panes.isEmpty ? nil : window
+            }
+            state.sessions[index].revision += 1
+            return state.sessions[index].revision
+        }
+        guard let revision else { return Self.notFound }
+        emit(after: "session_event", #"{"session_id":\#(Self.quoted(id)),"event":{"type":"block_closed","payload":{"block_id":\#(Self.quoted(block))}}}"#)
+        emit(after: "session_event", #"{"session_id":\#(Self.quoted(id)),"event":{"type":"session_view_changed","payload":{"revision":\#(revision)}}}"#)
+        return .result(#"{"block_id":\#(Self.quoted(block)),"revision":\#(revision)}"#)
     }
 
     /// Sends the event on every open connection once the response is out.

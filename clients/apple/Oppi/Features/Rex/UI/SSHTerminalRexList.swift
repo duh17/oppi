@@ -369,18 +369,19 @@ final class SSHTerminalRexListActionCell: SSHTerminalOverviewCell {
 }
 
 /// A session's heading over its panes' card: the session's name on the
-/// page's background, its status, its ⊕, and the chevron that folds the card.
-/// Its parts are buttons, as the host row's are (its own text drawn in a
+/// page's background, its status, its ⊕, its ⋯, and the chevron that folds the
+/// card. Its parts are buttons, as the host row's are (its own text drawn in a
 /// button, not in a list content configuration, which would make the cell one
 /// element): the name (identifier, label, value; a touch and VoiceOver's
 /// activation both open the session) and its disclosure, which shows or hides
-/// the panes. A test finds `app.buttons[id]` and `app.buttons[id + ".disclosure"]`.
-/// The row's custom actions carry what a swipe has, and the disclosure, so
-/// VoiceOver reaches all of it.
+/// the panes. A test finds `app.buttons[id]` and
+/// `app.buttons[id + ".disclosure"]`. The row's custom actions carry what a
+/// swipe has, the ⋯ menu, and the disclosure, so VoiceOver reaches all of it.
 final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
     private let rowButton = UIButton(type: .system)
     private let disclosure = UIButton(type: .system)
     private let newPaneButton = UIButton(type: .system)
+    private let actionsButton = UIButton(type: .system)
     private var performAction: UIAction?
     private var toggleAction: UIAction?
     private var newPaneAction: UIAction?
@@ -408,12 +409,16 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
     var disclosureElement: UIView { disclosure }
     /// The session's ⊕ New Pane, when the list offers one.
     var newPaneElement: UIView { newPaneButton }
+    /// The session's ⋯ menu (rename, close), when the list offers one.
+    var actionsElement: UIView { actionsButton }
 
     /// Resets what a reused cell carried, then sets the row's. `actions` are
-    /// the row's custom actions (rename, close); the disclosure's is added here.
+    /// the row's custom actions (rename, close); `menu` is the same pair as a
+    /// menu on the ⋯; the disclosure's action is added here.
     func configureSession(
         _ session: SSHTerminalRexListSession, identifier: String, themeID: ThemeID,
-        actions: [UIAccessibilityCustomAction], perform: @escaping () -> Void, toggle: @escaping () -> Void,
+        actions: [UIAccessibilityCustomAction], menu: UIMenu?,
+        perform: @escaping () -> Void, toggle: @escaping () -> Void,
         newPane: (() -> Void)? = nil
     ) {
         let palette = themeID.palette
@@ -473,6 +478,25 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
             newPaneAction = nil
             newPaneButton.accessibilityIdentifier = nil
         }
+        // The session's ⋯: the same Rename and Close Session the swipe has, where
+        // a touch finds them without knowing the swipe.
+        if let menu {
+            var more = UIButton.Configuration.plain()
+            more.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+            more.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 4)
+            more.baseForegroundColor = palette.ui.comment
+            actionsButton.configuration = more
+            actionsButton.showsMenuAsPrimaryAction = true
+            actionsButton.menu = menu
+            actionsButton.accessibilityIdentifier = identifier + ".menu"
+            actionsButton.accessibilityLabel = String(localized: "Session Actions")
+            actionsButton.accessibilityHint = String(localized: "Rename or close this session")
+            accessories.append(.customView(configuration: .init(customView: actionsButton, placement: .trailing())))
+        } else {
+            actionsButton.menu = nil
+            actionsButton.showsMenuAsPrimaryAction = false
+            actionsButton.accessibilityIdentifier = nil
+        }
         if let toggleAction { disclosure.removeAction(toggleAction, for: .touchUpInside) }
         toggleAction = nil
         var chevron = UIButton.Configuration.plain()
@@ -491,8 +515,12 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
             toggle()
             return true
         })
-        // On screen the ⊕ sits before the chevron, and VoiceOver follows the screen.
-        accessibilityElements = newPane == nil ? [rowButton, disclosure] : [rowButton, newPaneButton, disclosure]
+        // On screen the ⊕ and the ⋯ sit before the chevron, and VoiceOver follows
+        // the screen.
+        accessibilityElements = [rowButton]
+            + (newPane == nil ? [] : [newPaneButton])
+            + (menu == nil ? [] : [actionsButton])
+            + [disclosure]
         rowButton.accessibilityCustomActions = custom
         self.accessories = accessories
     }
@@ -506,6 +534,9 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
         toggleAction = nil
         newPaneAction = nil
         newPaneButton.accessibilityIdentifier = nil
+        actionsButton.menu = nil
+        actionsButton.showsMenuAsPrimaryAction = false
+        actionsButton.accessibilityIdentifier = nil
         rowButton.accessibilityIdentifier = nil
         rowButton.accessibilityCustomActions = nil
         disclosure.accessibilityIdentifier = nil

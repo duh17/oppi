@@ -55,4 +55,68 @@ final class RexListUITests: XCTestCase, PreviewUITestCase {
         attachScreenshot("rex-screen-panes")
         assertRunning()
     }
+
+    /// A pane's swipe closes that one pane, and the session keeps its other; a
+    /// session's ⋯ closes the whole session, asking while it still has panes, and
+    /// an emptied session closes on the same menu with nothing to ask.
+    func testClosingAPaneBySwipeAndASessionFromItsMenu() {
+        let hostID = "5E5E5E5E-0000-4000-8000-000000000001"
+        let oppi = "session:01a18a26-6620-76be-b529-4d9ad2b36c63"
+        let dotfiles = "session:01a18a26-6620-76be-b529-4d9ad2b36c64"
+        let pi = "block:01a18a7e-911a-721b-a50b-14dfc0cc62ca"
+        let claude = "block:01a18a26-6620-78ba-80d4-4e8caa018b37"
+        let codex = "block:01a18a7e-911a-721b-a50b-14dfc0cc62cc"
+        launchPreview(screen: "ssh-terminal-rex-list", colorScheme: "dark")
+        let prefix = "sshTerminal.rexList.\(hostID)."
+        XCTAssertTrue(app.buttons[prefix + oppi].waitUntilExists(timeout: 15), "The Rex section did not list its sessions")
+
+        // A pane's swipe offers Close; the pane's row goes, the session and its
+        // other pane stay.
+        let piRow = app.cells[prefix + pi]
+        XCTAssertTrue(piRow.waitUntilExists(timeout: 5), "The session lists its panes")
+        piRow.swipeLeft()
+        let closePane = app.buttons["Close"].firstMatch
+        XCTAssertTrue(closePane.waitUntilExists(timeout: 5), "A pane's swipe has no Close")
+        attachScreenshot("rex-pane-swipe-close")
+        closePane.tap()
+        XCTAssertTrue(waitFor(!piRow.exists, timeout: 5), "The closed pane leaves the list")
+        XCTAssertTrue(app.cells[prefix + claude].exists, "The session keeps its other pane")
+        XCTAssertTrue(app.buttons[prefix + oppi].exists, "Closing a pane leaves its session")
+
+        // The session's ⋯ carries Close Session; with a pane still in it, it asks
+        // first, and confirming takes the session and its panes away.
+        let menu = app.buttons[prefix + oppi + ".menu"]
+        XCTAssertTrue(menu.waitUntilExists(timeout: 5), "A session's heading has no ⋯")
+        menu.tap()
+        let closeSession = app.buttons["Close Session"].firstMatch
+        XCTAssertTrue(closeSession.waitUntilExists(timeout: 5), "The session menu offers Close Session")
+        attachScreenshot("rex-session-menu")
+        closeSession.tap()
+        // The alert's confirming button, by its identifier: iOS 27 exposes an
+        // alert's action twice in the tree, so the label is ambiguous.
+        let confirm = app.buttons["sshTerminal.rexList.close.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitUntilExists(timeout: 5), "Closing a session with panes asks first")
+        confirm.tap()
+        XCTAssertTrue(waitFor(!app.buttons[prefix + oppi].exists, timeout: 5), "The closed session leaves the list")
+        XCTAssertTrue(waitFor(!app.cells[prefix + claude].exists, timeout: 5), "Its panes go with it")
+
+        // dotfiles' only pane closes the same way; the session stays with No panes,
+        // and its ⋯ now closes it with nothing to ask.
+        let codexRow = app.cells[prefix + codex]
+        XCTAssertTrue(codexRow.waitUntilExists(timeout: 5))
+        codexRow.swipeLeft()
+        let closeLastPane = app.buttons["Close"].firstMatch
+        XCTAssertTrue(closeLastPane.waitUntilExists(timeout: 5))
+        closeLastPane.tap()
+        let noPanes = app.cells[prefix + "nopanes|" + dotfiles]
+        XCTAssertTrue(waitFor(noPanes.exists, timeout: 5), "An emptied session says it has no panes")
+        attachScreenshot("rex-session-no-panes")
+        app.buttons[prefix + dotfiles + ".menu"].tap()
+        let closeEmpty = app.buttons["Close Session"].firstMatch
+        XCTAssertTrue(closeEmpty.waitUntilExists(timeout: 5))
+        closeEmpty.tap()
+        XCTAssertTrue(waitFor(!app.buttons[prefix + dotfiles].exists, timeout: 5), "An empty session closes without asking")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Nothing was left to confirm")
+        assertRunning()
+    }
 }
