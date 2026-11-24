@@ -107,14 +107,14 @@ enum SessionInboxGrouping {
         session: (Item) -> Session,
         attention: (Item) -> SessionListAttentionCounts,
         sectionKind: ((Item) -> SessionListActiveSectionKind?)? = nil,
-        isBlocked: ((Item) -> Bool)? = nil
+        yourTurnOrder: ((Item) -> SessionYourTurnOrder)? = nil
     ) -> SessionInboxSections<Item> {
         let split = split(
             items: items,
             session: session,
             attention: attention,
             sectionKind: sectionKind,
-            isBlocked: isBlocked
+            yourTurnOrder: yourTurnOrder
         )
         return SessionInboxSections(
             yourTurn: split.yourTurn,
@@ -133,13 +133,8 @@ enum SessionInboxGrouping {
         session: (Item) -> Session,
         attention: (Item) -> SessionListAttentionCounts,
         sectionKind: ((Item) -> SessionListActiveSectionKind?)? = nil,
-        isBlocked: ((Item) -> Bool)? = nil
+        yourTurnOrder: ((Item) -> SessionYourTurnOrder)? = nil
     ) -> SessionListSplit<Item> {
-        // Threads wait on the person when any member does; plain rows by their own status.
-        func blocked(_ item: Item) -> Bool {
-            if let isBlocked { return isBlocked(item) }
-            return SessionListPresentation.isBlocked(session(item), attention: attention(item))
-        }
         var yourTurn: [Item] = []
         var working: [Item] = []
         var stopped: [Item] = []
@@ -158,14 +153,16 @@ enum SessionInboxGrouping {
             }
         }
 
-        yourTurn.sort { lhs, rhs in
-            SessionListPresentation.compareYourTurn(
-                session(lhs),
-                lhsBlocked: blocked(lhs),
-                session(rhs),
-                rhsBlocked: blocked(rhs)
-            )
+        // Your Turn holds its rows: a row that needs an answer first, then the most recent wait on the person,
+        // then the id. A thread row's key walks its members, so each row's key is read once.
+        func order(_ item: Item) -> SessionYourTurnOrder {
+            if let yourTurnOrder { return yourTurnOrder(item) }
+            return SessionListPresentation.yourTurnOrder(session(item), attention: attention(item))
         }
+        yourTurn = yourTurn
+            .map { (item: $0, order: order($0)) }
+            .sorted { $0.order < $1.order }
+            .map(\.item)
         working.sort { SessionListPresentation.compareWorking(session($0), session($1)) }
         stopped.sort {
             let lhs = session($0)

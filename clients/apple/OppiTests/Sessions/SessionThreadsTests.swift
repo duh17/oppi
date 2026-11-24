@@ -191,7 +191,6 @@ struct SessionThreadsTests {
         let rollup = SessionThreadGrouping.rollups(from: members)[0]
 
         #expect(SessionThreadGrouping.sectionKind(for: rollup, attention: attentionFree) == .yourTurn)
-        #expect(SessionThreadGrouping.isBlocked(rollup, attention: attentionFree))
     }
 
     // MARK: Expanded threads
@@ -304,10 +303,10 @@ struct SessionThreadsTests {
 
         let rows = expand(sessions)
 
-        // The list's own order: Your Turn (blocked first, then the oldest activity), then Working
+        // The list's own order: Your Turn (the wait that began most recently first), then Working
         // (newest launched first).
         #expect(rows.map(label) == [
-            "root", "blocked", "error", "done-old", "idle", "done-new", "working-new", "working-old", "fold(2)",
+            "root", "blocked", "error", "done-new", "done-old", "idle", "working-new", "working-old", "fold(2)",
         ])
         #expect(rows.map(\.isExpanded) == [true] + Array(repeating: false, count: 8))
         #expect(rows.dropFirst().allSatisfy { $0.thread == nil && $0.outsideRoot == nil }, "Children are ordinary rows")
@@ -410,13 +409,13 @@ struct SessionThreadsTests {
         #expect(Set(rows.map(\.id)).count == rows.count, "Each fold row has an id of its own")
     }
 
-    /// Depth counts listed ancestors: a live child under a live parent keeps its place under it;
-    /// a live member whose parent is stopped hangs off its nearest listed ancestor, or at depth 1.
+    /// Depth counts listed ancestors: a live child under a live parent keeps its place under it, and
+    /// a live member whose parents are stopped hangs off its nearest listed ancestor.
     @Test func depthIsRelativeToTheNearestListedAncestor() {
         let sessions = [
             session("root", status: .ready, created: 0),
-            live("parent", .working, parent: "root", created: 10),
-            live("child", .working, parent: "parent", created: 11),
+            live("parent", .done, parent: "root", created: 10),
+            live("child", .done, parent: "parent", created: 11),
             session("stopped-mid", parent: "child", created: 12, last: 20),
             live("under-stopped", .done, parent: "stopped-mid", created: 13),
             session("stopped-top", parent: "root", created: 14, last: 30),
@@ -428,30 +427,38 @@ struct SessionThreadsTests {
 
         #expect(rows.map(label) == [
             "root",
-            "parent", "child",           // working tree: parent, then its child
-            "under-stopped",             // done, under the stopped mid: nearest listed ancestor is `child`
-            "under-stopped-top",         // idle, parent stopped: nothing listed above it
+            "under-stopped-top",       // idle, parent stopped: nothing listed above it
+            // The branch below sorts by its newest wait, which is `under-stopped`'s.
+            "parent", "child", "under-stopped",  // done, under the stopped mid: nearest listed ancestor is `child`
             "fold(3, open)",
             "stopped-top", "stopped-mid", "stopped-leaf",
         ])
-        #expect(rows.map(\.depth) == [0, 1, 2, 3, 1, 1, 1, 1, 2])
+        #expect(rows.map(\.depth) == [0, 1, 1, 2, 3, 1, 1, 1, 2])
     }
 
-    /// A thread lists where its most urgent member would, so a blocked grandchild stays under
-    /// its working parent and drags that pair above an unrelated working member.
+    /// A branch lists where its first member would, so a tree's rows stay together in the section that
+    /// member sits in instead of floating off on their own.
     @Test func aLiveTreeSitsWhereItsMostUrgentMemberWould() {
         let sessions = [
             session("root", status: .ready, created: 0),
-            live("newer", .working, parent: "root", created: 50),
-            live("older", .working, parent: "root", created: 40),
-            live("asks", .blocked, parent: "older", created: 45),
-            live("newer-child", .done, parent: "newer", created: 60),
+            // Your Turn: the child waited most recently, so the pair lists above the row that waited less.
+            live("wait-parent", .done, parent: "root", created: 10),
+            live("wait-child", .done, parent: "wait-parent", created: 20),
+            live("wait-solo", .done, parent: "root", created: 15),
+            // Working: the child launched last, so the pair lists first there too.
+            live("work-parent", .working, parent: "root", created: 30),
+            live("work-child", .working, parent: "work-parent", created: 40),
+            live("work-solo", .working, parent: "root", created: 35),
         ]
 
         let rows = expand(sessions)
 
-        #expect(rows.map(\.id) == ["root", "older", "asks", "newer", "newer-child"])
-        #expect(rows.map(\.depth) == [0, 1, 2, 1, 2])
+        #expect(rows.map(\.id) == [
+            "root",
+            "wait-parent", "wait-child", "wait-solo",
+            "work-parent", "work-child", "work-solo",
+        ])
+        #expect(rows.map(\.depth) == [0, 1, 2, 1, 1, 2, 1])
     }
 
     @Test func collapsedAndUnknownRootsListNothingExtra() {

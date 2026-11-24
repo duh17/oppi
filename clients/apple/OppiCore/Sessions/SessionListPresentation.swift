@@ -86,6 +86,26 @@ struct SessionListRefreshPollingPolicy: Equatable {
     }
 }
 
+/// Where a Your Turn row lists: whether it needs an answer, when it started waiting on the person, then its
+/// id.
+///
+/// A row that needs an answer stays above the rows that only report a result, and that tier moves only when a
+/// row's state changes, never as activity streams. Below it rows hold their places while their sessions
+/// stream: a waiting member of a crew does not shift because a worker beside it is busy, and a row's own
+/// activity never reorders it.
+struct SessionYourTurnOrder: Comparable, Sendable {
+    let isBlocked: Bool
+    let waitingSince: Date
+    let id: String
+
+    /// A row that needs an answer first, then the row that started waiting most recently, then the id.
+    static func < (lhs: SessionYourTurnOrder, rhs: SessionYourTurnOrder) -> Bool {
+        if lhs.isBlocked != rhs.isBlocked { return lhs.isBlocked }
+        if lhs.waitingSince != rhs.waitingSince { return lhs.waitingSince > rhs.waitingSince }
+        return lhs.id < rhs.id
+    }
+}
+
 enum SessionListPresentation {
     /// The list's classification of a row: Working = working. Your Turn = blocked, done, error, and idle.
     /// A stopped session is in neither, whatever its settled outcome was. Whether a done or error outcome
@@ -116,25 +136,34 @@ enum SessionListPresentation {
         classify(session, attention: attention).section
     }
 
-    /// Whether the session waits on the person (any blocked kind, while it lists live). Server program status
-    /// owns this; `attention` covers a missing program status.
-    static func isBlocked(_ session: Session, attention: SessionListAttentionCounts = .none) -> Bool {
-        classify(session, attention: attention).isBlocked
+    /// Your Turn order for a row that is its own session: a row that needs an answer first, then when it
+    /// started waiting on the person, then its id. Blocking restarts the wait (`waitingSince`), so a question
+    /// that just arrived also lists above the other rows that need an answer.
+    static func yourTurnOrder(
+        _ session: Session,
+        attention: SessionListAttentionCounts = .none
+    ) -> SessionYourTurnOrder {
+        let classification = classify(session, attention: attention)
+        return SessionYourTurnOrder(
+            isBlocked: classification.isBlocked,
+            waitingSince: waitingSince(session),
+            id: session.id
+        )
     }
 
-    /// Your Turn order: blocked first, then the oldest visible activity, the
-    /// same timestamp the row shows.
-    static func compareYourTurn(
-        _ lhs: Session,
-        lhsBlocked: Bool,
-        _ rhs: Session,
-        rhsBlocked: Bool
-    ) -> Bool {
-        if lhsBlocked != rhsBlocked { return lhsBlocked }
-
-        if lhs.lastActivity != rhs.lastActivity { return lhs.lastActivity < rhs.lastActivity }
-        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-        return lhs.id < rhs.id
+    /// When a row started waiting on the person.
+    ///
+    /// `ProgramStatus.since` is the server's own change time for the state it derives, and the derivation
+    /// keeps it while `state` and `kind` stay put. So a pending question, a sign-in, an unseen Done or Error,
+    /// and an Idle each date the moment the row entered Your Turn, and streaming activity never touches it: it
+    /// is the one stable key the client already holds.
+    ///
+    /// A session whose server sends no program status (`programStatus` is absent on servers that predate it)
+    /// has no such record, so its own latest activity stands in. That is the closest thing this client knows
+    /// to the moment it started waiting, but it can still move, which is the one case where a Your Turn row
+    /// may reorder without entering or leaving the section.
+    static func waitingSince(_ session: Session) -> Date {
+        session.programStatus?.since ?? session.lastActivity
     }
 
     /// Working order: the newest launch first, then the id. Neither changes while a session works, so a

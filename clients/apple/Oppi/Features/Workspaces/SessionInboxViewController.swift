@@ -358,7 +358,7 @@ final class SessionInboxViewController: UIViewController {
             session: \.representative,
             attention: { attention($0.session) },
             sectionKind: { $0.sectionKind(attention: attention) },
-            isBlocked: { $0.isBlocked(attention: attention) }
+            yourTurnOrder: { $0.yourTurnOrder(attention: attention) }
         )
         return ViewData(
             yourTurn: grouped.yourTurn,

@@ -18,7 +18,7 @@ struct WorkspaceDetailSortTests {
             session: \.representative,
             attention: { attention($0.session) },
             sectionKind: { $0.sectionKind(attention: attention) },
-            isBlocked: { $0.isBlocked(attention: attention) }
+            yourTurnOrder: { $0.yourTurnOrder(attention: attention) }
         ).yourTurn
     }
 
@@ -26,19 +26,51 @@ struct WorkspaceDetailSortTests {
         yourTurn(SessionListEntries.flat(sessions), hasAskInQueue: hasAskInQueue).map(\.session)
     }
 
-    /// A question from a folded child ranks the whole thread like a question on its own row.
-    @Test func threadWithAskingChildSortsAboveOlderPlainRow() {
-        let plain = makeSession(id: "plain", lastActivity: baseTime)
-        let root = makeSession(id: "root", lastActivity: baseTime.addingTimeInterval(60))
-        let child = makeSession(id: "child", parent: "root", lastActivity: baseTime.addingTimeInterval(120))
-        let sessions = [plain, root, child]
+    /// A row that needs an answer stays above the rows that only report a result, however recently those
+    /// settled; below that tier the row that started waiting most recently lists first.
+    @Test func rowsThatNeedAnAnswerStayAboveTheRestAndThenTheNewestWaitLeads() {
+        let approval = makeSession(id: "approval", program: wait(.blocked, kind: .permission, since: -600))
+        let question = makeSession(id: "question", program: wait(.blocked, kind: .question, since: -60))
+        let idle = makeSession(id: "idle", program: wait(.idle, since: -30))
+        let done = makeSession(id: "done", program: wait(.done, since: -300))
 
-        let rows = yourTurn(
-            SessionListEntries.threads(listed: sessions, loaded: sessions),
-            hasAskInQueue: { $0 == "child" }
-        )
+        let sorted = yourTurnSorted([idle, approval, done, question], hasAskInQueue: { _ in false })
 
-        #expect(rows.map(\.id) == ["root", "plain"])
+        #expect(sorted.map(\.id) == ["question", "approval", "idle", "done"])
+    }
+
+    /// Two rows whose wait began at the same moment hold one order, by id, so a pass never swaps them.
+    @Test func equalWaitsSortById() {
+        let b = makeSession(id: "b", program: wait(.done, since: -120))
+        let a = makeSession(id: "a", program: wait(.idle, since: -120))
+
+        let sorted = yourTurnSorted([b, a], hasAskInQueue: { _ in false })
+
+        #expect(sorted.map(\.id) == ["a", "b"])
+    }
+
+    /// A thread takes the wait of the member that started it waiting most recently, so a crew whose
+    /// worker asks a question stays above a row that settled since, however long ago it asked.
+    @Test func threadSortsByTheWaitOfItsAskingChild() {
+        let settledNewer = makeSession(id: "settled", program: wait(.idle, since: -30))
+        let root = makeSession(id: "root", program: wait(.idle, since: -900))
+        let child = makeSession(id: "child", parent: "root", program: wait(.blocked, kind: .question, since: -600))
+        let sessions = [settledNewer, root, child]
+
+        let rows = yourTurn(SessionListEntries.threads(listed: sessions, loaded: sessions), hasAskInQueue: { _ in false })
+
+        #expect(rows.map(\.id) == ["root", "settled"])
+    }
+
+    /// A server that predates program status dates a row's wait by its own activity, so a pending ask
+    /// still lists by when it arrived.
+    @Test func aPendingAskDatesTheWaitWithoutProgramStatus() {
+        let plain = makeSession(id: "plain", lastActivity: baseTime.addingTimeInterval(-120))
+        let ask = makeSession(id: "ask", lastActivity: baseTime)
+
+        let sorted = yourTurnSorted([plain, ask], hasAskInQueue: { $0 == "ask" })
+
+        #expect(sorted.map(\.id) == ["ask", "plain"])
     }
 
     private func makeSession(
@@ -68,104 +100,13 @@ struct WorkspaceDetailSortTests {
         return session
     }
 
-    private func blocked(_ kind: ProgramStatusKind) -> ProgramStatus {
-        ProgramStatus(state: .blocked, kind: kind, since: baseTime)
-    }
-
-    /// Blocked comes from the server's program status, so an editor dialog (blocked, kind
-    /// question) sorts like an ask and needs no pending-ask count.
-    @Test func blockedSessionsSortAheadOfOlderPlainRowsWithoutAnAskCount() {
-        let plain = makeSession(id: "plain", lastActivity: baseTime.addingTimeInterval(-300))
-        let approval = makeSession(id: "approval", lastActivity: baseTime, program: blocked(.permission))
-        let editor = makeSession(id: "editor", lastActivity: baseTime.addingTimeInterval(60), program: blocked(.question))
-        let done = makeSession(
-            id: "done",
-            lastActivity: baseTime.addingTimeInterval(-600),
-            program: ProgramStatus(state: .done, since: baseTime)
-        )
-
-        let sorted = yourTurnSorted([plain, done, editor, approval], hasAskInQueue: { _ in false })
-
-        // Blocked first (oldest activity first among them), then done and idle in the existing order.
-        #expect(sorted.map(\.id) == ["approval", "editor", "done", "plain"])
-    }
-
-    @Test func threadWithABlockedChildSortsAsBlocked() {
-        let plain = makeSession(id: "plain", lastActivity: baseTime.addingTimeInterval(-300))
-        let root = makeSession(id: "root", lastActivity: baseTime)
-        let child = makeSession(id: "child", parent: "root", program: blocked(.auth))
-        let sessions = [plain, root, child]
-
-        let rows = yourTurn(
-            SessionListEntries.threads(listed: sessions, loaded: sessions),
-            hasAskInQueue: { _ in false }
-        )
-
-        #expect(rows.map(\.id) == ["root", "plain"])
-    }
-
-    @Test func sameTier_olderVisibleActivityComesFirst() {
-        let older = makeSession(id: "older", lastActivity: baseTime)
-        let newer = makeSession(id: "newer", lastActivity: baseTime.addingTimeInterval(60))
-
-        let sorted = yourTurnSorted(
-            [newer, older],
-            hasAskInQueue: { _ in false }
-        )
-
-        #expect(sorted.map(\.id) == ["older", "newer"])
-    }
-
-    @Test func visibleActivityWinsOverCreationTime() {
-        let createdEarlierButNewerActivity = makeSession(
-            id: "created-first",
-            createdAt: baseTime,
-            lastActivity: baseTime.addingTimeInterval(120)
-        )
-        let createdLaterButOlderActivity = makeSession(
-            id: "activity-first",
-            createdAt: baseTime.addingTimeInterval(60),
-            lastActivity: baseTime.addingTimeInterval(30)
-        )
-
-        let sorted = yourTurnSorted(
-            [createdEarlierButNewerActivity, createdLaterButOlderActivity],
-            hasAskInQueue: { _ in false }
-        )
-
-        #expect(sorted.map(\.id) == ["activity-first", "created-first"])
-    }
-
-    @Test func asksStayAheadOfPlainSessions() {
-        let ask = makeSession(id: "ask", lastActivity: baseTime)
-        let plain = makeSession(id: "plain", lastActivity: baseTime.addingTimeInterval(-120))
-
-        let sorted = yourTurnSorted(
-            [plain, ask],
-            hasAskInQueue: { $0 == "ask" }
-        )
-
-        #expect(sorted.map(\.id) == ["ask", "plain"])
-    }
-
-    @Test func equalVisibleActivityFallsBackToCreationTime() {
-        let older = makeSession(
-            id: "older",
-            createdAt: baseTime,
-            lastActivity: baseTime.addingTimeInterval(30)
-        )
-        let newer = makeSession(
-            id: "newer",
-            createdAt: baseTime.addingTimeInterval(60),
-            lastActivity: baseTime.addingTimeInterval(30)
-        )
-
-        let sorted = yourTurnSorted(
-            [newer, older],
-            hasAskInQueue: { _ in false }
-        )
-
-        #expect(sorted.map(\.id) == ["older", "newer"])
+    /// A program status whose state began `since` seconds from `baseTime`.
+    private func wait(
+        _ state: ProgramStatusState,
+        kind: ProgramStatusKind? = nil,
+        since offset: TimeInterval
+    ) -> ProgramStatus {
+        ProgramStatus(state: state, kind: kind, since: baseTime.addingTimeInterval(offset))
     }
 
     @Test func cancelledRefreshDoesNotPresentBlockingLoadError() {

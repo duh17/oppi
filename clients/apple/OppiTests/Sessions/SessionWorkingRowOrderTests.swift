@@ -132,22 +132,85 @@ struct SessionWorkingRowOrderTests {
         }
     }
 
-    /// Your Turn keeps its own order (blocked first, then the oldest activity):
-    /// a row moves there by changing state, not by streaming.
-    @Test func yourTurnKeepsItsOrder() {
-        let idleA = makeTestSession(
-            id: "idle-a", status: .ready,
-            createdAt: launch, lastActivity: launch.addingTimeInterval(-60),
+    /// A session waiting on the person, whose wait on him began at `since`: the program status is what
+    /// the list dates a row's wait by.
+    private func waiting(
+        _ id: String,
+        since: Date,
+        activity: Date? = nil,
+        parent: String? = nil
+    ) -> Session {
+        var session = makeTestSession(
+            id: id,
+            workspaceId: "ws-lada",
+            workspaceName: "lada",
+            name: id,
+            status: .ready,
+            createdAt: launch.addingTimeInterval(-900),
+            lastActivity: activity ?? since,
             messageCount: 2
         )
-        let idleB = makeTestSession(
-            id: "idle-b", status: .ready,
-            createdAt: launch.addingTimeInterval(1), lastActivity: launch.addingTimeInterval(-30),
-            messageCount: 2
-        )
-        let section = SessionInboxGrouping.split(
-            items: [idleA, idleB], session: { $0 }, attention: { _ in .none }
-        ).yourTurn
-        #expect(section.map(\.id) == ["idle-a", "idle-b"], "the oldest activity lists first")
+        session.programStatus = ProgramStatus(state: .idle, since: since)
+        session.parentSessionId = parent
+        return session
+    }
+
+    /// Your Turn holds its rows the way Working does: the section is ordered by when each row started
+    /// waiting on the person, never by the activity that arrives on it afterwards.
+    @Test func aWaitingRowKeepsItsPlaceAsActivityArrives() {
+        // The one that has waited a minute and the one that has waited ten. The turn that ended a minute
+        // ago wrote no message of its own, so the row's own activity is older than its wait.
+        var waitingNewer = waiting("waiting-newer", since: launch.addingTimeInterval(-60), activity: launch.addingTimeInterval(-600))
+        let waitingLonger = waiting("waiting-longer", since: launch.addingTimeInterval(-600), activity: launch.addingTimeInterval(-60))
+        func section(_ sessions: [Session]) -> [String] {
+            SessionInboxGrouping.split(items: sessions, session: { $0 }, attention: { _ in .none })
+                .yourTurn.map(\.id)
+        }
+        let newestWaitFirst = section([waitingNewer, waitingLonger])
+        #expect(newestWaitFirst == ["waiting-newer", "waiting-longer"], "the most recent wait lists first")
+
+        // Activity arrives on the row that waits: its place in Your Turn does not change.
+        for activity in [-30.0, -5.0, 5.0, 30.0] {
+            waitingNewer.lastActivity = launch.addingTimeInterval(activity)
+            #expect(
+                section([waitingNewer, waitingLonger]) == newestWaitFirst,
+                "Activity at \(activity) moved a waiting row: \(section([waitingNewer, waitingLonger])) was \(newestWaitFirst)"
+            )
+        }
+    }
+
+    /// The reported case: a thread sits in Your Turn because one member waits on the person, and its
+    /// other workers stream. The row dates from when its wait began, so it holds its place while they
+    /// work instead of sliding down Your Turn as their activity becomes the newest.
+    @Test func aWaitingThreadHoldsItsPlaceWhileItsWorkersStream() {
+        let root = waiting("thread-root", since: launch.addingTimeInterval(-60))
+        var blocked = worker("worker-blocked", activity: -120)
+        blocked.parentSessionId = "thread-root"
+        blocked.programStatus = ProgramStatus(state: .blocked, kind: .question, since: launch.addingTimeInterval(-120))
+        var working = worker("worker-working", activity: -10)
+        working.parentSessionId = "thread-root"
+        let plain = waiting("waiting-longer", since: launch.addingTimeInterval(-300))
+
+        func section() -> [String] {
+            // Rebuilt per call: a session is a value, so the rows must be made from the current ones.
+            let sessions = [root, blocked, working, plain]
+            let attention = { (_: Session) in SessionListAttentionCounts.none }
+            return SessionInboxGrouping.split(
+                items: SessionListEntries.threads(listed: sessions, loaded: sessions),
+                session: \.representative,
+                attention: { attention($0.session) },
+                sectionKind: { $0.sectionKind(attention: attention) }
+            ).yourTurn.map(\.id)
+        }
+
+        let waitingThreadFirst = section()
+        #expect(waitingThreadFirst == ["thread-root", "waiting-longer"], "Your Turn orders by wait, newest first")
+        for activity in stride(from: 5.0, through: 44.0, by: 3.0) {
+            working.lastActivity = launch.addingTimeInterval(activity)
+            #expect(
+                section() == waitingThreadFirst,
+                "Streaming activity moved the waiting thread: \(section()) was \(waitingThreadFirst)"
+            )
+        }
     }
 }

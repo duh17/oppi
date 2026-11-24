@@ -14,10 +14,11 @@ struct SessionThreadRollup: Sendable, Equatable {
     ///
     /// - `live`: members that are not stopped, in the order the list's own sections use: the
     ///   Your Turn ones (blocked, error, done, idle) first, sorted by
-    ///   `SessionListPresentation.compareYourTurn` (blocked first, then the oldest activity),
+    ///   `SessionListPresentation.yourTurnOrder` (the most recent wait on the person first, then the id),
     ///   then the Working ones, sorted by `compareWorking`. The section is the one the list
     ///   classifies by (`activeSectionKind`), without this device's seen state, so a glance
-    ///   never reorders the rows, and a working member's activity ticking never moves it.
+    ///   never reorders the rows, and neither a working member's activity ticking nor a waiting
+    ///   member's does.
     /// - `stopped`: the stopped members, most recent activity first, as the list sorts stopped rows.
     ///
     /// A group is a forest. A member's parent is its nearest ancestor in the same group, skipping
@@ -34,9 +35,8 @@ struct SessionThreadRollup: Sendable, Equatable {
     ) -> (live: [Member], stopped: [Member]) {
         var live: [Session] = []
         var stopped: [Session] = []
-        // Section and blocked state of each live member, as the list classifies a row.
+        // Section of each live member, as the list classifies a row.
         var sectionById: [String: SessionListActiveSectionKind] = [:]
-        var blockedIds: Set<String> = []
         for member in descendants {
             let classification = SessionListPresentation.classify(member, attention: attention(member))
             guard let section = classification.section else {
@@ -45,16 +45,13 @@ struct SessionThreadRollup: Sendable, Equatable {
             }
             live.append(member)
             sectionById[member.id] = section
-            if classification.isBlocked { blockedIds.insert(member.id) }
         }
         return (
             forest(live) { lhs, rhs in
                 let (lhsSection, rhsSection) = (sectionById[lhs.id] ?? .working, sectionById[rhs.id] ?? .working)
                 if lhsSection != rhsSection { return lhsSection == .yourTurn }
                 if lhsSection == .working { return SessionListPresentation.compareWorking(lhs, rhs) }
-                return SessionListPresentation.compareYourTurn(
-                    lhs, lhsBlocked: blockedIds.contains(lhs.id), rhs, rhsBlocked: blockedIds.contains(rhs.id)
-                )
+                return SessionListPresentation.yourTurnOrder(lhs) < SessionListPresentation.yourTurnOrder(rhs)
             },
             // The list's stopped sort: most recent activity first.
             forest(stopped) { lhs, rhs in
@@ -122,6 +119,27 @@ struct SessionThreadRollup: Sendable, Equatable {
     var totalCost: Double { members.reduce(0) { $0 + $1.cost } }
     /// Distinct workspaces the loaded members run in; above 1 marks a cross-workspace thread.
     var workspaceCount: Int { Set(members.compactMap(\.workspaceId)).count }
+
+    /// Where the thread lists in Your Turn: whether any live member needs an answer, under the root's id since
+    /// the thread is the root's row, at the wait of its most recently waiting live member. A member that is
+    /// still working does not wait on the person, so its streaming activity never moves the thread. A thread
+    /// with nothing waiting falls back to the root's own state.
+    func yourTurnOrder(attention: (Session) -> SessionListAttentionCounts) -> SessionYourTurnOrder {
+        var blocked = false
+        var newest: Date?
+        for member in members {
+            let classification = SessionListPresentation.classify(member, attention: attention(member))
+            blocked = blocked || classification.isBlocked
+            guard classification.section == .yourTurn else { continue }
+            let waiting = SessionListPresentation.waitingSince(member)
+            newest = newest.map { max($0, waiting) } ?? waiting
+        }
+        return SessionYourTurnOrder(
+            isBlocked: blocked,
+            waitingSince: newest ?? SessionListPresentation.waitingSince(root),
+            id: root.id
+        )
+    }
 }
 
 enum SessionThreadGrouping {
@@ -209,16 +227,6 @@ enum SessionThreadGrouping {
         if sawWorking { return .working }
         return sawYourTurn ? .yourTurn : nil
     }
-
-    /// Whether any live member waits on the person.
-    static func isBlocked(
-        _ rollup: SessionThreadRollup,
-        attention: (Session) -> SessionListAttentionCounts
-    ) -> Bool {
-        rollup.members.contains {
-            SessionListPresentation.classify($0, attention: attention($0)).isBlocked
-        }
-    }
 }
 
 // MARK: - List entries
@@ -241,7 +249,8 @@ struct SessionListEntry: Sendable, Equatable, Identifiable {
 
     var id: String { stoppedFold?.rowID ?? session.id }
 
-    /// Session that dates and orders the row: a thread sorts by its latest member.
+    /// Session that dates the row and orders the stopped groups: a thread by its latest member. Your Turn
+    /// orders rows by `yourTurnOrder` instead, so a thread whose workers stream holds its place.
     var representative: Session {
         guard let thread else { return session }
         var representative = session
@@ -249,10 +258,10 @@ struct SessionListEntry: Sendable, Equatable, Identifiable {
         return representative
     }
 
-    /// Whether the row waits on the person: a thread when any live member does.
-    func isBlocked(attention: (Session) -> SessionListAttentionCounts) -> Bool {
-        if let thread { return SessionThreadGrouping.isBlocked(thread, attention: attention) }
-        return SessionListPresentation.classify(session, attention: attention(session)).isBlocked
+    /// Where this row lists in Your Turn: a thread when any of its live members needs an answer or waits.
+    func yourTurnOrder(attention: (Session) -> SessionListAttentionCounts) -> SessionYourTurnOrder {
+        guard let thread else { return SessionListPresentation.yourTurnOrder(session, attention: attention(session)) }
+        return thread.yourTurnOrder(attention: attention)
     }
 
     /// A thread sits where its most urgent member would; a plain row by its own state.

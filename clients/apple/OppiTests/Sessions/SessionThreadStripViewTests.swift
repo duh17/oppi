@@ -294,7 +294,6 @@ struct SessionThreadStripViewTests {
 
         #expect(content.classification(child).status == .question, "The lingering ask still reads as a question")
         #expect(SessionThreadGrouping.sectionKind(for: rollup, attention: attention) == .working)
-        #expect(!SessionThreadGrouping.isBlocked(rollup, attention: attention))
         #expect(content.blockedMember == nil, "The strip named a stopped child as the one to answer")
         let summary = SessionThreadStripSummary(rollup: rollup, classify: content.classification)
         #expect(summary.counts.map(\.bucket) == [.stopped])
