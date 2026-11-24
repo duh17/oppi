@@ -158,6 +158,28 @@ function readItems(value: unknown): PromptContextItem[] | undefined {
 }
 
 /**
+ * Pi custom-entry type that keeps a placed message's structured form in the session file. The
+ * classic runtime sends the block as message text and records the items beside it, so the live
+ * echo and every replay show the typed text and its places. Reserved: the timeline never draws
+ * an `oppi-` entry.
+ */
+export const PROMPT_CONTEXT_ENTRY_TYPE = "oppi-prompt-context";
+
+/** What that entry stores. */
+type PromptContextEntryData = {
+  version: 1;
+  /** The block the model read, verbatim: the message whose text starts with it. */
+  block: string;
+  context: PromptContextItem[];
+};
+
+/** One message a session recorded: its block and the items it shows. */
+export type PromptContextRecord = {
+  block: string;
+  context: PromptContextItem[];
+};
+
+/**
  * A request's `context`, checked against the shape and every limit: undefined when absent or
  * empty. Throws `PromptContextError` naming the item and the limit; nothing is ever cut.
  */
@@ -299,6 +321,62 @@ export function withPromptContext(
 function shownItem(item: PromptContextItem): PromptContextItem {
   const { anchor: _anchor, ...shown } = item;
   return shown;
+}
+
+/**
+ * The session's record of `placed`, the model message `withPromptContext` made for `items`: the
+ * block before the typed text, which is all a reader needs to find the message and where the
+ * typed text starts (`block.length`, past which `userInputText` trims).
+ */
+export function promptContextEntry(
+  placed: { text: string; textOffset: number },
+  items: readonly PromptContextItem[],
+): { customType: string; data: PromptContextEntryData } {
+  return {
+    customType: PROMPT_CONTEXT_ENTRY_TYPE,
+    data: {
+      version: 1,
+      block: placed.text.slice(0, placed.textOffset),
+      context: items.map(shownItem),
+    },
+  };
+}
+
+/**
+ * The records a session keeps of the messages it sent with places, read from its custom
+ * entries. One malformed entry is skipped; it never costs the rest of the transcript.
+ */
+export function promptContextRecords(entries: readonly unknown[]): PromptContextRecord[] {
+  const records: PromptContextRecord[] = [];
+  for (const value of entries) {
+    const entry = asRecord(value);
+    if (!entry || entry.customType !== PROMPT_CONTEXT_ENTRY_TYPE) continue;
+    const data = asRecord(entry.data);
+    if (data?.version !== 1 || typeof data.block !== "string" || !data.block) continue;
+    try {
+      const context = readItems(data.context);
+      if (context) records.push({ block: data.block, context: context.map(shownItem) });
+    } catch {
+      continue;
+    }
+  }
+  return records;
+}
+
+/**
+ * The typed text and items of a recorded message: the record whose block starts `text`. Every
+ * record holding that block has its items, and the typed text starts right after the block, so
+ * a message that carried the same places with or without words of its own reads the same.
+ */
+export function recordedPromptContext(
+  text: string,
+  records: readonly PromptContextRecord[],
+): UserInputData | undefined {
+  for (const record of records) {
+    if (text.startsWith(record.block))
+      return { textOffset: record.block.length, context: record.context };
+  }
+  return undefined;
 }
 
 /** The pi-durable `InputEntry` a user input carrying `items` is placed as. */

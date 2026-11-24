@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  PROMPT_CONTEXT_ENTRY_TYPE,
   PROMPT_CONTEXT_MAX_BLOCK_BYTES,
+  promptContextEntry,
+  promptContextRecords,
   readPromptContext,
+  recordedPromptContext,
   renderPromptContext,
   stripPromptContext,
   userInputData,
@@ -88,6 +92,79 @@ describe("pane context block", () => {
     const alone = withPromptContext("", [pdfComment]);
     const aloneEntry = userInputEntry(alone.textOffset, [pdfComment]);
     expect(userInputText(alone.text, userInputData(aloneEntry.kind, aloneEntry.data)!)).toBe("");
+  });
+});
+
+describe("a classic message's record of the block", () => {
+  it("keeps the block and the items without their anchors", () => {
+    const anchored = { ...pdfComment, anchor: '- Element: `<h2 id="tents">`' };
+    const placed = withPromptContext("Please fix these.", [lineComment, anchored]);
+    const entry = promptContextEntry(placed, [lineComment, anchored]);
+    expect(entry).toEqual({
+      customType: PROMPT_CONTEXT_ENTRY_TYPE,
+      data: {
+        // The block before the typed text, blank line included: a record made from the same
+        // items without typed text differs only after this block.
+        version: 1,
+        block: `${renderPromptContext([lineComment, anchored])}\n\n`,
+        context: [lineComment, pdfComment],
+      },
+    });
+
+    // The transcript reads back the typed text and its places, never the block.
+    const [record] = promptContextRecords([entry]);
+    const input = recordedPromptContext(placed.text, [record!])!;
+    expect(userInputText(placed.text, input)).toBe("Please fix these.");
+    expect(input.context).toEqual([lineComment, pdfComment]);
+  });
+
+  it("reads the same block with and without typed text", () => {
+    // The same places twice: once sent alone, once with words of the person's own. Each record
+    // holds its own block, and either one answers for a message that block starts.
+    const alone = withPromptContext("", [pdfComment]);
+    const withWords = withPromptContext("Please fix these.", [pdfComment]);
+    const records = promptContextRecords([
+      promptContextEntry(alone, [pdfComment]),
+      promptContextEntry(withWords, [pdfComment]),
+    ]);
+
+    expect(userInputText(alone.text, recordedPromptContext(alone.text, records)!)).toBe("");
+    expect(userInputText(withWords.text, recordedPromptContext(withWords.text, records)!)).toBe(
+      "Please fix these.",
+    );
+    expect(recordedPromptContext(withWords.text, records)!.context).toEqual([pdfComment]);
+    // A different message is still not claimed by either record.
+    expect(recordedPromptContext("Please fix these.", records)).toBeUndefined();
+  });
+
+  it("claims only a message its block starts", () => {
+    const placed = withPromptContext("", [pdfComment]);
+    const records = promptContextRecords([promptContextEntry(placed, [pdfComment])]);
+    // A message that merely mentions the block later is not the one recorded.
+    expect(recordedPromptContext(`typed\n\n${placed.text}`, records)).toBeUndefined();
+  });
+
+  it("skips a malformed record rather than failing the transcript that holds it", () => {
+    const placed = withPromptContext("Please fix these.", [lineComment]);
+    const good = promptContextEntry(placed, [lineComment]);
+    expect(
+      promptContextRecords([
+        { customType: PROMPT_CONTEXT_ENTRY_TYPE, data: { version: 1, block: 5 } },
+        { customType: PROMPT_CONTEXT_ENTRY_TYPE, data: { version: 2, block: "x" } },
+        { customType: PROMPT_CONTEXT_ENTRY_TYPE, data: { version: 1, block: "x" } },
+        {
+          customType: PROMPT_CONTEXT_ENTRY_TYPE,
+          data: { ...good.data, context: [{ source: "nope" }] },
+        },
+        { customType: "oppi-lifecycle", data: good.data },
+        good,
+      ]),
+    ).toEqual([
+      {
+        block: `${renderPromptContext([lineComment])}\n\n`,
+        context: [lineComment],
+      },
+    ]);
   });
 });
 

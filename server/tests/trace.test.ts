@@ -16,6 +16,8 @@ import {
   replaceUnpairedSurrogates,
 } from "../src/trace.js";
 import { extractAssistantText, projectAssistantTextRuns } from "../src/session-protocol.js";
+import { promptContextEntry, withPromptContext } from "../src/prompt-context.js";
+import type { SessionEntry } from "../src/trace.js";
 
 // ─── parseJsonl unit tests ───
 
@@ -576,6 +578,85 @@ describe("parseJsonl", () => {
 });
 
 // ─── readSessionTraceFromFiles integration ───
+
+describe("a classic message sent with places from panes", () => {
+  const items = [
+    {
+      source: "file" as const,
+      path: "Sources/App.swift",
+      startLine: 12,
+      endLine: 14,
+      quote: "let total = items.count",
+      note: "Rename total; it shadows the property.",
+    },
+    {
+      source: "timeline_text" as const,
+      quote: "Grouping clips: 1-2 days.",
+      note: "Port this to MLX.",
+    },
+  ];
+
+  it("replays the typed text and its places from the session file, never the block", () => {
+    const placed = withPromptContext("Please fix these.", items);
+    const record = promptContextEntry(placed, items);
+    // In the order the classic runtime writes them: the record, then the message it describes.
+    const entries: SessionEntry[] = [
+      {
+        type: "custom",
+        id: "pc-1",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:00Z",
+        customType: record.customType,
+        data: record.data,
+      },
+      {
+        type: "message",
+        id: "u1",
+        parentId: "pc-1",
+        timestamp: "2026-01-01T00:00:01Z",
+        message: { role: "user", content: placed.text },
+      },
+      {
+        type: "message",
+        id: "a1",
+        parentId: "u1",
+        timestamp: "2026-01-01T00:00:02Z",
+        message: { role: "assistant", content: [{ type: "text", text: "Fixed." }] },
+      },
+    ];
+
+    const events = buildSessionContext(entries, { view: "full" });
+    expect(events.filter((event) => event.type === "user")).toEqual([
+      {
+        id: "u1",
+        type: "user",
+        timestamp: "2026-01-01T00:00:01Z",
+        text: "Please fix these.",
+        context: items,
+      },
+    ]);
+    // The record is a session note, not a row of its own.
+    expect(events.map((event) => event.type)).toEqual(["user", "assistant"]);
+    expect(JSON.stringify(events)).not.toContain("pane-context");
+  });
+
+  it("still shows a message whose record the session no longer holds", () => {
+    const placed = withPromptContext("Please fix these.", items);
+    const entries: SessionEntry[] = [
+      {
+        type: "message",
+        id: "u1",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:01Z",
+        message: { role: "user", content: placed.text },
+      },
+    ];
+
+    const [user] = buildSessionContext(entries, { view: "full" });
+    expect(user?.text).toBe(placed.text);
+    expect(user).not.toHaveProperty("context");
+  });
+});
 
 describe("readSessionTraceFromFiles", () => {
   let tmp: string;

@@ -95,6 +95,16 @@ export interface AgentBackend {
    */
   readonly placesPromptContext?: boolean;
 
+  /**
+   * Records the items of a message the coordinator sent with the rendered block in its text,
+   * in the session's own record. The live echo and every replay read it back to show the typed
+   * text and its places instead of the block. A backend without it sends plain text.
+   */
+  recordPromptContext?(
+    placed: { text: string; textOffset: number },
+    items: readonly PromptContextItem[],
+  ): void;
+
   prompt(
     message: string,
     options?: {

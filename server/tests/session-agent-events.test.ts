@@ -19,6 +19,7 @@ import {
 } from "../src/session-agent-events.js";
 import { SessionEventProcessor } from "../src/session-events.js";
 import { sessionAttachmentMediaDetailsForToolCall } from "../src/session-attachments.js";
+import { promptContextEntry, withPromptContext } from "../src/prompt-context.js";
 import { buildSessionSummary } from "../src/session-summary.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
 import type { Session } from "../src/types.js";
@@ -1297,5 +1298,53 @@ describe("SessionAgentEventCoordinator", () => {
     expect(toolEnd?.details?.audio?.storageKey).toContain("child-1/");
     expect(toolEnd?.details?.audio?.base64).toBeUndefined();
     expect(toolEnd?.details?.audio?.path).toBeUndefined();
+  });
+
+  it("shows the typed text and its places for a classic message that carried the block", () => {
+    const items = [
+      {
+        source: "file" as const,
+        path: "Sources/App.swift",
+        startLine: 12,
+        endLine: 14,
+        quote: "let total = items.count",
+        note: "Rename total; it shadows the property.",
+      },
+    ];
+    const placed = withPromptContext("Please fix these.", items);
+    const record = promptContextEntry(placed, items);
+    const message = { role: "user", content: placed.text, timestamp: 1 };
+    const entries = [
+      {
+        type: "custom",
+        id: "pc-1",
+        parentId: null,
+        customType: record.customType,
+        data: record.data,
+      },
+      { type: "message", id: "u1", parentId: "pc-1", message },
+    ];
+    const active = makeActiveSession({ status: "busy" });
+    active.sdkBackend = {
+      sessionTree: () => ({
+        getLeafId: () => "u1",
+        getLeafEntry: () => entries[1],
+        getEntry: (id: string) => entries.find((entry) => entry.id === id),
+        getEntries: () => entries,
+      }),
+      toolDefinition: () => undefined,
+    } as never;
+    const { broadcast, coordinator } = makeCoordinator(active);
+
+    coordinator.handlePiEvent(active.session.id, {
+      type: "message_end",
+      message,
+    } as unknown as SessionBackendEvent);
+
+    // The timeline row holds the typed text and each place; the model text is never shown.
+    expect(broadcast.mock.calls.find(([, sent]) => sent.type === "message_end")?.[1]).toMatchObject(
+      { type: "message_end", role: "user", content: "Please fix these.", context: items },
+    );
+    expect(JSON.stringify(broadcast.mock.calls)).not.toContain("pane-context");
   });
 });

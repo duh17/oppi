@@ -8,8 +8,9 @@ import XCTest
 /// comment sent alone, queued while the agent answers, shows the same card in the queue and
 /// then as a message with no empty text; the file card's place opens the real workspace file
 /// at the commented lines. Run through `clients/apple/scripts/e2e.sh --native --durable
-/// --faux-model` (iPad: `OPPI_SIM_DEVICE_PROFILE=ipad`): only a durable session hides the
-/// rendered block behind the cards.
+/// --faux-model` (iPad: `OPPI_SIM_DEVICE_PROFILE=ipad`). The classic runtime shows the same
+/// cards in its own test, on the plain `--native` lane: it keeps only the rendered block in
+/// the message text and records the items beside it in the session file.
 @MainActor
 final class PromptContextCardE2ETests: E2ETestCase {
     nonisolated(unsafe) private var workspaceId = ""
@@ -181,6 +182,127 @@ final class PromptContextCardE2ETests: E2ETestCase {
                        "The file opened, but not at lines 12–14: \(code.value as? String ?? "no value")")
         Thread.sleep(forTimeInterval: 1)
         try saveLabScreenshot(name: "pane-context-cards-opened-\(device)")
+    }
+
+    /// A classic session keeps the block in the message text; its transcript still shows the typed
+    /// text and each place, and a relaunch that rebuilds the timeline from the server's history
+    /// keeps them. Runs on the plain `--native` lane, whose model is the DeepSeek lane: the faux
+    /// model serves durable sessions only.
+    func testAClassicSessionShowsTheCardsLiveAndAfterAReload() throws {
+        guard !E2ELabServerContext.durableSessions else {
+            throw XCTSkip("The classic runtime: a durable run uses the faux-model test")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let typed = "Rename total so it stops shadowing the property, and keep the tax rounding."
+        XCTAssertTrue(app.collectionViews["workspace.sessionList"].waitForExistence(timeout: 20), "All Sessions did not appear")
+        openSessionDeepLink(id: sessionId)
+
+        try send("prompt", message: typed, context: [
+            [
+                "id": "lineComment",
+                "source": "file",
+                "path": Self.filename,
+                "startLine": 12,
+                "endLine": 14,
+                "quote": Self.lineQuote,
+                "note": Self.lineNote,
+            ],
+            [
+                "id": "pdfComment",
+                "source": "file",
+                "path": "docs/field-guide.pdf",
+                "startPage": 3,
+                "quote": Self.pdfQuote,
+                "note": Self.pdfNote,
+            ],
+        ])
+
+        // Live: the bubble is the typed text, with a card per place, and never the block.
+        let line = card(in: "chat.timeline.user.", "lineComment")
+        XCTAssertTrue(line.note.waitForExistence(timeout: 60), "The card did not render in a classic session")
+        XCTAssertEqual(line.place.label, "CartTotals.swift:12–14")
+        XCTAssertEqual(line.quote.label, Self.lineQuote)
+        XCTAssertEqual(line.note.label, Self.lineNote)
+        let pdf = card(in: "chat.timeline.user.", "pdfComment")
+        XCTAssertEqual(pdf.quote.label, Self.pdfQuote)
+        XCTAssertEqual(pdf.note.label, Self.pdfNote)
+        XCTAssertTrue(
+            waitForTimelineTextContaining(typed, timeout: 10),
+            "The typed text is the bubble's text"
+        )
+        dismissBusySendTip()
+        // Let the turn finish: the server's echo of the message has then landed, so the bubble
+        // below is the committed row and not only the composer's optimistic one.
+        let stop = app.buttons["chat.stop"]
+        if stop.waitForExistence(timeout: 60) {
+            let settled = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: stop
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [settled], timeout: 180), .completed,
+                "The answer never finished"
+            )
+        }
+        XCTAssertEqual(blockBubbles().count, 0, "The classic bubble shows the model's block")
+        scrollToMessage(line.place)
+        Thread.sleep(forTimeInterval: 1)
+        try saveLabScreenshot(name: "pane-context-cards-classic-\(device)")
+
+        // A relaunch reads the session back from the server's history: the same cards, no block.
+        app.terminate()
+        app.launch()
+        openSessionDeepLink(id: sessionId, timeout: 30)
+        // The timeline opens at the end of the run, where a long answer's rows are the realized
+        // ones: scroll back to the message before asking whether its cards came back.
+        scrollToMessage(card(in: "chat.timeline.user.", "lineComment").place)
+        let reloaded = card(in: "chat.timeline.user.", "lineComment")
+        XCTAssertTrue(
+            reloaded.note.waitForExistence(timeout: 30),
+            "The card is gone after a reload of a classic session"
+        )
+        XCTAssertEqual(reloaded.place.label, "CartTotals.swift:12–14")
+        XCTAssertEqual(reloaded.quote.label, Self.lineQuote)
+        XCTAssertEqual(reloaded.note.label, Self.lineNote)
+        XCTAssertEqual(card(in: "chat.timeline.user.", "pdfComment").note.label, Self.pdfNote)
+        XCTAssertTrue(
+            waitForTimelineTextContaining(typed, timeout: 10),
+            "The reloaded bubble lost the typed text"
+        )
+        XCTAssertEqual(blockBubbles().count, 0, "The reloaded transcript shows the model's block")
+        scrollToMessage(reloaded.place)
+        Thread.sleep(forTimeInterval: 1)
+        try saveLabScreenshot(name: "pane-context-cards-classic-reloaded-\(device)")
+    }
+
+    /// Scrolls the message holding `card` into view a little at a time, until the card's place is
+    /// tappable and the row starts on screen: the person's words above it are then visible too.
+    /// The timeline only realizes the rows near the viewport, so a message further up does not
+    /// exist for a query until this has run.
+    private func scrollToMessage(_ card: XCUIElement) {
+        let timeline = app.collectionViews.firstMatch
+        let window = app.windows.firstMatch
+        for _ in 0..<24 {
+            if card.exists, card.isHittable {
+                let row = app.cells.containing(.any, identifier: card.identifier).firstMatch
+                if row.exists, row.frame.minY >= window.frame.minY - 1 { return }
+            }
+            // A short drag down (towards older content): a full swipe can jump past the message,
+            // leaving the typed text off the bottom of the screen.
+            let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+    }
+
+    /// Bubbles that show the model-only block: a message that carried it starts with its tag, so
+    /// an answer that merely mentions the tag is not one.
+    private func blockBubbles() -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ OR value BEGINSWITH %@",
+            "<pane-context>",
+            "<pane-context>"
+        ))
     }
 
     private func send(_ type: String, message: String, context: [[String: Any]]) throws {

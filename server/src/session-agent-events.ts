@@ -32,7 +32,13 @@ import {
 } from "./session-protocol.js";
 import { hasToolMediaDetails, materializeAgentEventMedia } from "./session-agent-event-media.js";
 import { agentMessageText, type AgentMessageData } from "../plugins/subagents/agent-message.js";
-import { userInputText, type UserInputData } from "./prompt-context.js";
+import {
+  userInputText,
+  stripPromptContext,
+  recordedPromptContext,
+  promptContextRecords,
+  type UserInputData,
+} from "./prompt-context.js";
 import type { EventProcessorSessionState, SessionEventProcessor } from "./session-events.js";
 import type { AgentBackend, BackendRunState } from "./agent-backend.js";
 import type { SessionStopCoordinator } from "./session-stop.js";
@@ -405,6 +411,20 @@ export class SessionAgentEventCoordinator {
     return sessionTreeFromUnknown(active.sdkBackend?.sessionTree?.());
   }
 
+  /**
+   * The items a classic message was sent with, from the record the backend wrote beside it in
+   * the session file. Read only for a message that starts with the block: every other message
+   * skips the session's entries.
+   */
+  private recordedUserInput(
+    active: SessionAgentEventState,
+    text: string,
+  ): UserInputData | undefined {
+    if (stripPromptContext(text) === text) return undefined;
+    const entries = this.sessionTreeFor(active)?.getEntries?.();
+    return entries ? recordedPromptContext(text, promptContextRecords(entries)) : undefined;
+  }
+
   private flushPendingCanonicalMessage(key: string, active: SessionAgentEventState): void {
     const pending = this.pendingCanonicalByKey.get(key);
     if (!pending) {
@@ -426,7 +446,7 @@ export class SessionAgentEventCoordinator {
         eventType: pending.event.type,
       });
     }
-    this.broadcastResolvedMessageEnd(key, pending.event, entry, pending.cacheMissNotice);
+    this.broadcastResolvedMessageEnd(key, active, pending.event, entry, pending.cacheMissNotice);
   }
 
   private queueOrBroadcastMessageEnd(
@@ -442,6 +462,7 @@ export class SessionAgentEventCoordinator {
     if (incomingEntryId) {
       this.broadcastResolvedMessageEnd(
         key,
+        active,
         event,
         {
           type: "message",
@@ -457,13 +478,13 @@ export class SessionAgentEventCoordinator {
 
     const tree = this.sessionTreeFor(active);
     if (!tree) {
-      this.broadcastResolvedMessageEnd(key, event, null, cacheMissNotice);
+      this.broadcastResolvedMessageEnd(key, active, event, null, cacheMissNotice);
       return;
     }
 
     const leaf = tree.getLeafEntry();
     if (leaf?.type === "message" && leaf.message === event.message) {
-      this.broadcastResolvedMessageEnd(key, event, leaf, cacheMissNotice);
+      this.broadcastResolvedMessageEnd(key, active, event, leaf, cacheMissNotice);
       return;
     }
 
@@ -484,6 +505,7 @@ export class SessionAgentEventCoordinator {
 
   private broadcastResolvedMessageEnd(
     key: string,
+    active: SessionAgentEventState,
     event: Extract<AgentSessionEvent, { type: "message_end" }> | PendingCanonicalMessage["event"],
     entry: Extract<SessionEntry, { type: "message" }> | null,
     cacheMissNotice?: CacheMissNotice,
@@ -503,23 +525,24 @@ export class SessionAgentEventCoordinator {
         ),
       });
     } else if (role === "user") {
-      // The durable adapter attaches an agent message's origin and a user input's context;
-      // classic events never carry them.
-      const { agentMessage, userInput } = event as {
+      // The durable adapter attaches an agent message's origin and a user input's context; the
+      // classic runtime records the input's items in the session file instead.
+      const attached = event as {
         agentMessage?: AgentMessageData;
         userInput?: UserInputData;
       };
       const content = extractAssistantText(message);
+      const userInput = attached.userInput ?? this.recordedUserInput(active, content);
       this.deps.broadcast(key, {
         type: "message_end",
         role,
-        content: agentMessage
-          ? agentMessageText(content, agentMessage)
+        content: attached.agentMessage
+          ? agentMessageText(content, attached.agentMessage)
           : userInput
             ? userInputText(content, userInput)
             : content,
         ...(entryId ? { entryId } : {}),
-        ...(agentMessage ? { origin: agentMessage.origin } : {}),
+        ...(attached.agentMessage ? { origin: attached.agentMessage.origin } : {}),
         ...(userInput ? { context: userInput.context } : {}),
       });
     }

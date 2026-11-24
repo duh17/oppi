@@ -1,0 +1,1 @@
+- **Server:** A classic (Pi runtime) session shows a message that carried review comments from the app's panes the way a durable session does: your own words, with each comment as a card holding its place, the selected text and your note. The pasted `<pane-context>` block no longer appears in the bubble, live or after you reopen the session; the model still reads the block.

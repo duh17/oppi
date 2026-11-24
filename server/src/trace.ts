@@ -23,7 +23,13 @@ import {
   agentMessageText,
   type MessageOrigin,
 } from "../plugins/subagents/agent-message.js";
-import { userInputData, userInputText } from "./prompt-context.js";
+import {
+  promptContextRecords,
+  recordedPromptContext,
+  userInputData,
+  userInputText,
+  type PromptContextRecord,
+} from "./prompt-context.js";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -619,6 +625,10 @@ export function buildSessionContext(
       )
     : undefined;
 
+  // From every entry, not just the visible ones: a context record sits before the compaction
+  // boundary as often as after it, and the message it belongs to may still be visible.
+  const promptContext = promptContextRecords(entries);
+
   // Convert visible entries to TraceEvents. Structural lifecycle is carried in
   // optional metadata on the nearest renderable event so older Apple clients
   // keep decoding the original TraceEvent.type discriminator unchanged.
@@ -636,7 +646,7 @@ export function buildSessionContext(
 
     switch (entry.type) {
       case "message": {
-        emitMessageEvents(entry, timestamp, events, options);
+        emitMessageEvents(entry, timestamp, events, options, promptContext);
         const notice = cacheMissNotices?.get(entry.id);
         if (notice) {
           events.push({
@@ -988,6 +998,7 @@ function emitMessageEvents(
   timestamp: string,
   events: TraceEvent[],
   options: TraceReadOptions = {},
+  promptContext: readonly PromptContextRecord[] = [],
 ): void {
   const msg = entry.message;
   if (!msg) return;
@@ -1014,9 +1025,11 @@ function emitMessageEvents(
     );
     const media = userMessageMedia(content, storedImages);
     if (text || media.length > 0) {
-      // Durable agent messages keep their kind and data on the projected entry.
+      // Durable agent messages keep their kind and data on the projected entry; a classic
+      // message's items are a record the session file keeps beside the block in its text.
       const agentMessage = agentMessageOrigin(entry.customType, entry.data);
-      const userInput = userInputData(entry.customType, entry.data);
+      const userInput =
+        userInputData(entry.customType, entry.data) ?? recordedPromptContext(text, promptContext);
       events.push({
         id: entry.id,
         type: "user",

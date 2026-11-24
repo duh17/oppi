@@ -5,7 +5,8 @@ import { SessionInputCoordinator } from "../src/session-input.js";
 import { SessionTurnCoordinator } from "../src/session-turns.js";
 import { SessionRuntimeTransaction } from "../src/session-runtime-transaction.js";
 import { TurnDedupeCache } from "../src/turn-cache.js";
-import type { ServerConfig, ServerMessage, Session } from "../src/types.js";
+import type { PromptContextItem, ServerConfig, ServerMessage, Session } from "../src/types.js";
+import { withPromptContext } from "../src/prompt-context.js";
 
 const TEST_CONFIG: ServerConfig = {
   port: 7749,
@@ -425,4 +426,77 @@ describe("SessionInputCoordinator runtime admission", () => {
       ]);
     },
   );
+});
+
+describe("SessionInputCoordinator prompt context", () => {
+  const items: PromptContextItem[] = [
+    {
+      source: "file",
+      path: "Sources/App.swift",
+      startLine: 12,
+      endLine: 14,
+      quote: "let total = items.count",
+      note: "Rename total; it shadows the property.",
+    },
+  ];
+
+  function coordinatorFor(sdkBackend: SessionInputSessionState["sdkBackend"]): {
+    active: SessionInputSessionState;
+    command: () => Record<string, unknown>;
+    sendPrompt: (text: string) => Promise<unknown>;
+  } {
+    const active: SessionInputSessionState = {
+      session: makeSession(),
+      turnCache: new TurnDedupeCache(),
+      pendingTurnStarts: [],
+      sdkBackend: { isStreaming: false, isCompacting: false, ...sdkBackend },
+    };
+    const sendCommand = vi.fn(
+      async (
+        _key: string,
+        _command: Record<string, unknown>,
+        _permit?: object,
+        onPreflightAccepted?: () => void,
+      ) => {
+        onPreflightAccepted?.();
+      },
+    );
+    const coordinator = new SessionInputCoordinator({
+      config: TEST_CONFIG,
+      getActiveSession: () => active,
+      turnCoordinator: new SessionTurnCoordinator({ broadcast: () => {} }),
+      sendCommand,
+    });
+    return {
+      active,
+      command: () => sendCommand.mock.calls[0]![1],
+      sendPrompt: (text: string) => coordinator.sendPrompt("s1", text, { context: items }),
+    };
+  }
+
+  it("sends the block in the message text and records the placement for a classic runtime", async () => {
+    const recordPromptContext = vi.fn();
+    const prompt = coordinatorFor({ recordPromptContext });
+
+    await prompt.sendPrompt("Please fix these.");
+
+    // The model reads what it read before: the block, with no context field beside it.
+    const placed = withPromptContext("Please fix these.", items);
+    expect(prompt.command()).toMatchObject({ type: "prompt", message: placed.text });
+    expect(prompt.command()).not.toHaveProperty("context");
+  });
+
+  it("hands the items to a runtime that places them itself", async () => {
+    const recordPromptContext = vi.fn();
+    const prompt = coordinatorFor({ placesPromptContext: true, recordPromptContext });
+
+    await prompt.sendPrompt("Please fix these.");
+
+    expect(prompt.command()).toMatchObject({
+      type: "prompt",
+      message: "Please fix these.",
+      context: items,
+    });
+    expect(recordPromptContext).not.toHaveBeenCalled();
+  });
 });

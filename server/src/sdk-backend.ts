@@ -94,6 +94,10 @@ import {
 } from "./host-mcp-extensions.js";
 import { classicSandboxMcp, sandboxMcpForWorkspace } from "./sandbox-mcp.js";
 import { createLifecycleJournalExtension } from "./lifecycle-journal-extension.js";
+import {
+  createPromptContextJournalExtension,
+  PromptContextJournal,
+} from "./prompt-context-journal.js";
 import { createNotifyExtension } from "./session-notify-extension.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import {
@@ -127,7 +131,7 @@ import {
   SANDBOX_RESOURCE_MAX_BYTES,
   type GondolinVm,
 } from "./gondolin-ops.js";
-import type { ServerConfig, Session, Workspace } from "./types.js";
+import type { PromptContextItem, ServerConfig, Session, Workspace } from "./types.js";
 import { callerSessionIdentityShellPrefix } from "./session-caller-identity.js";
 import {
   SessionRuntimeTransaction,
@@ -997,6 +1001,7 @@ export class SdkBackend implements AgentBackend {
   private disposed = false;
   private localCleanupFailures: string[] = [];
   private readonly pendingWake: PendingWakeTracker;
+  private readonly promptContextJournal?: { current?: PromptContextJournal };
 
   private constructor(
     runtime: AgentSessionRuntime,
@@ -1016,8 +1021,10 @@ export class SdkBackend implements AgentBackend {
       lostOnRestart: () => false,
       reportsLostWork: () => false,
     },
+    promptContextJournal?: { current?: PromptContextJournal },
   ) {
     this.pendingWake = pendingWake;
+    this.promptContextJournal = promptContextJournal;
     this.runtime = runtime;
     this.emitEvent = emitEvent;
     this.oppiSessionId = oppiSessionId;
@@ -1113,6 +1120,9 @@ export class SdkBackend implements AgentBackend {
     };
     let bridgeDisposed = false;
     const backendRef: { current?: SdkBackend } = {};
+    // The running runtime's journal of placed prompt context: a reload builds a new runtime and
+    // replaces it, so a placement never reaches the session file of a runtime Pi no longer runs.
+    const promptContextJournal: { current?: PromptContextJournal } = {};
     // One bus for every loader this backend builds, so a reload or session replacement
     // keeps reporting pending wakes to the same listener.
     const extensionEvents = createEventBus();
@@ -1387,6 +1397,8 @@ export class SdkBackend implements AgentBackend {
           )
           .flatMap((extension) => [...extension.tools.keys()]);
       };
+      const journal = new PromptContextJournal(sessionManager);
+      promptContextJournal.current = journal;
       const loader = new DefaultResourceLoader({
         cwd: hostCwd,
         agentDir: runtimeAgentDir,
@@ -1395,6 +1407,7 @@ export class SdkBackend implements AgentBackend {
         appendSystemPromptOverride: (base) => buildCurrentAppendSystemPrompt(base),
         extensionFactories: [
           createLifecycleJournalExtension(sessionManager),
+          createPromptContextJournalExtension(journal),
           ...(config.notify
             ? [
                 createNotifyExtension(
@@ -1736,6 +1749,7 @@ export class SdkBackend implements AgentBackend {
       () => consumeSelectedResourceReloadError?.(),
       uiBridge,
       pendingWake,
+      promptContextJournal,
     );
 
     backendRef.current = backend;
@@ -1838,6 +1852,18 @@ export class SdkBackend implements AgentBackend {
 
   compact(customInstructions?: string): ReturnType<AgentBackend["compact"]> {
     return this.piSession.compact(customInstructions);
+  }
+
+  /**
+   * Queues a message's record for Pi to write when it starts the user message, so the record
+   * lands with that message in the session file; a history page keeps the record of the message
+   * it ends on, because the record draws no row of its own.
+   */
+  recordPromptContext(
+    placed: { text: string; textOffset: number },
+    items: readonly PromptContextItem[],
+  ): void {
+    this.promptContextJournal?.current?.place({ ...placed, items });
   }
 
   appendAssistantMessage(content: string, fallbackModel?: string): void {

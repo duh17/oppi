@@ -2,6 +2,7 @@ import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "./lifecycle-journal-extension.js";
+import { PROMPT_CONTEXT_ENTRY_TYPE } from "./prompt-context.js";
 import {
   buildSessionContext,
   projectCustomEntry,
@@ -1019,7 +1020,26 @@ function selectPageEntries(
     if (selectedTraceCount >= targetEvents) break;
   }
 
+  addPromptContextRecords(eligible, selected);
   return eligible.filter((line) => selected.has(lineKey(line)));
+}
+
+/**
+ * Adds the record of each selected user message that carried places from panes. The record draws
+ * no row of its own, so the count above never spends the budget on it: a page that ends exactly
+ * on the message would otherwise hold the model's block without the items that hide it.
+ */
+function addPromptContextRecords(eligible: ParsedLine[], selected: Set<string>): void {
+  const byId = new Map(eligible.map((line) => [line.entry.id, line]));
+  for (const line of eligible) {
+    if (!selected.has(lineKey(line))) continue;
+    const entry = line.entry;
+    if (entry.type !== "message" || entry.message?.role !== "user") continue;
+    const parent = typeof entry.parentId === "string" ? byId.get(entry.parentId) : undefined;
+    if (parent?.entry.type !== "custom") continue;
+    if (parent.entry.customType !== PROMPT_CONTEXT_ENTRY_TYPE) continue;
+    selected.add(lineKey(parent));
+  }
 }
 
 function selectAroundPageEntries(

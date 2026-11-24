@@ -33,6 +33,7 @@ export interface SessionInputSessionState extends TurnSessionState {
       | "abortClearsQueuedModelTurns"
       | "nativeMessageQueue"
       | "placesPromptContext"
+      | "recordPromptContext"
     >
   >;
 }
@@ -60,7 +61,8 @@ type EnqueueQueuedMessage = (
 /**
  * A message and its context items as the runtime takes them: the items for a backend that
  * places them itself (Durable), else the rendered block in the message text (classic Pi,
- * the pi-tui mirror), so the model sees the same block either way.
+ * the pi-tui mirror), so the model sees the same block either way. A runtime that keeps the
+ * block in the text but can record the items does, so the transcript hides the block.
  */
 function withContext(
   active: SessionInputSessionState,
@@ -69,7 +71,9 @@ function withContext(
 ): { message: string; context?: PromptContextItem[] } {
   if (!context?.length) return { message };
   if (active.sdkBackend?.placesPromptContext) return { message, context };
-  return { message: withPromptContext(message, context).text };
+  const placed = withPromptContext(message, context);
+  active.sdkBackend?.recordPromptContext?.(placed, context);
+  return { message: placed.text };
 }
 
 function requireAcceptedTurn(turn: { clientTurnId?: string; duplicate: boolean } | undefined): {
