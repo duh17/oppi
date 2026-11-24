@@ -225,7 +225,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             ),
             ListSection(
                 .serverMetrics,
-                footer: String(localized: "Off by default. When on, this server samples its CPU, memory, and disk every 30 seconds for the Server Metrics page, and keeps the samples for 30 days."),
+                footer: String(localized: "Off by default. When on, this server samples its CPU, memory, disk, and GPU every 30 seconds for the Server Metrics page, and keeps the samples for 30 days."),
                 items: settingRows(SettingsCatalog.serverMetricsEnabled, .serverMetrics) { .settingFailure($0) }
             ),
             ListSection(

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   HostResourceProbe,
+  parseIOAcceleratorStats,
   parseMeminfoUsedBytes,
   parseVmStatUsedBytes,
 } from "../src/host-resource-probe.js";
@@ -28,7 +29,7 @@ const MB = 1024 * 1024;
 
 function record(
   ts: number,
-  values: { cpu: number; rss?: number; hostCpu?: number },
+  values: { cpu: number; rss?: number; hostCpu?: number; gpuBusy?: number },
 ): ServerResourceRecord {
   return {
     ts,
@@ -37,9 +38,16 @@ function record(
     sessions: { busy: 0, ready: 1, starting: 0, total: 1, peak: 1 },
     wsConnections: 2,
     eventLoop: { p50: 1, p95: 2, p99: 3, max: 4 },
-    ...(values.hostCpu === undefined
+    ...(values.hostCpu === undefined && values.gpuBusy === undefined
       ? {}
-      : { host: { scope: "host" as const, cpu: values.hostCpu, memUsed: 1000 } }),
+      : {
+          host: {
+            scope: "host" as const,
+            cpu: values.hostCpu,
+            memUsed: 1000,
+            gpuBusy: values.gpuBusy,
+          },
+        }),
   };
 }
 
@@ -110,6 +118,28 @@ describe("server metrics history", () => {
     expect(history.series.cpu.avg.at(-1)).toBe(5);
     expect(history.series.hostCpu.avg.at(-1)).toBeNull();
     expect(history.series.cpu.max).not.toContain(99);
+  });
+
+  it("buckets the GPU series and leaves hosts without one as gaps", async () => {
+    const now = DAY0 + 10 * HOUR + 30 * 1000;
+    writeRaw(
+      dir,
+      "2026-10-16",
+      [
+        record(now - 50 * MINUTE, { cpu: 10, gpuBusy: 20 }),
+        record(now - 50 * MINUTE + 20_000, { cpu: 30, gpuBusy: 60 }),
+        // A sample from a host that reported no GPU: absent, never zero.
+        record(now - 49 * MINUTE, { cpu: 12, hostCpu: 30 }),
+      ].map(eventLine),
+    );
+
+    const history = await readServerMetricsHistory(dir, "1h", now);
+
+    const i = history.ts.indexOf(DAY0 + 9 * HOUR + 10 * MINUTE);
+    expect(history.series.gpuBusy.avg[i]).toBe(40);
+    expect(history.series.gpuBusy.max[i]).toBe(60);
+    expect(history.series.gpuBusy.avg[i + 1]).toBeNull();
+    expect(history.series.hostCpu.avg[i + 1]).toBe(30);
   });
 
   it("reads every UTC day file a long range touches, skipping torn lines", async () => {
@@ -396,5 +426,104 @@ describe("host memory parsing", () => {
       used: 12000000 * 1024,
       total: 16000000 * 1024,
     });
+  });
+});
+
+describe("host GPU", () => {
+  /**
+   * `ioreg -r -d 1 -c IOAccelerator` on an M3 Ultra, trimmed to the accelerator
+   * node: the real properties, the real key order, and the driver's own
+   * "In use system memory (driver)" beside the GPU's "In use system memory".
+   */
+  const ACCELERATOR = `+-o AGXAcceleratorG15X  <class AGXAcceleratorG15X, id 0x10000082c, registered, matched, active, busy 0 (48655 ms), retain 101>
+    {
+      "SchedulerState" = {"Stamps"=(),"BusyWorkQueues"=()}
+      "vendor-id" = <6b100000>
+      "AGCInfo" = {"fLastSubmissionPID"=57297,"fSubmissionsSinceLastCheck"=0,"fBusyCount"=0}
+      "IONameMatched" = "gpu,t6032"
+      "MetalPluginName" = "AGXMetalG15X_M2"
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=288142442496,"Tiler Utilization %"=1,"recoveryCount"=0,"lastRecoveryTime"=0,"Renderer Utilization %"=1,"TiledSceneBytes"=2359296,"Device Utilization %"=96,"SplitSceneCount"=0,"Allocated PB Size"=303562752,"In use system memory"=937213952}
+      "IOPowerManagement" = {"CurrentPowerState"=1,"CapabilityFlags"=2,"MaxPowerState"=1,"DriverPowerState"=1}
+      "model" = "Apple M3 Ultra"
+      "gpu-core-count" = 80
+      "IONameMatch" = ("gpu,t8015","gpu,t8027","gpu,t8030","gpu,t8103","gpu,t6031","gpu,t6032","gpu,t6034")
+      "IOClass" = "AGXAcceleratorG15X"
+      "GPUConfigurationVariable" = {"num_gps"=32,"gpu_gen"=15,"is_sksm"=0,"usc_gen"=3,"num_cores"=80,"num_mgpus"=8,"gpu_var"="D","core_mask_list"=(1023,1023,1023,1023,1023,1023,1023,1023),"num_frags"=80}
+      "IOReportLegend" = ({"IOReportChannels"=((1,6442450945,"Alloc system memory"),(2,6442450945,"In use system memory"),(3,6442450945,"GPU Restart Count"),(4,6442450945,"In use system memory (driver)"),(5,6442450945,"Last GPU Restart")),"IOReportGroupName"="GPU Stats"})
+      "IOMatchCategory" = "IOAccelerator"
+      "SurfaceList" = ()
+    }`;
+
+  it("reads utilization, in-use memory, and cores from PerformanceStatistics", () => {
+    expect(parseIOAcceleratorStats(ACCELERATOR)).toEqual({
+      busy: 96,
+      cores: 80,
+      memUsedBytes: 937213952,
+    });
+  });
+
+  it("reports the busier GPU, never one device's use beside another's memory", () => {
+    const second = ACCELERATOR.replace("AGXAcceleratorG15X", "AGXAcceleratorG14X")
+      .replace('"Device Utilization %"=96', '"Device Utilization %"=7')
+      .replace('"In use system memory"=937213952', '"In use system memory"=1048576')
+      .replace('"gpu-core-count" = 80', '"gpu-core-count" = 16');
+    expect(parseIOAcceleratorStats(`${second}\n${ACCELERATOR}`)).toEqual({
+      busy: 96,
+      cores: 80,
+      memUsedBytes: 937213952,
+    });
+  });
+
+  it("has no reading without an accelerator, or without utilization", () => {
+    expect(parseIOAcceleratorStats("")).toBeUndefined();
+    expect(
+      parseIOAcceleratorStats('+-o AGXAcceleratorG15X\n    {\n      "gpu-core-count" = 80\n    }'),
+    ).toBeUndefined();
+  });
+
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "oppi-host-gpu-"));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("samples a macOS host's GPU readings from ioreg", async () => {
+    const probe = new HostResourceProbe({
+      diskPath: root,
+      platform: "darwin",
+      ioregOutput: async () => ACCELERATOR,
+    });
+
+    expect(await probe.sample()).toMatchObject({ gpuBusy: 96, gpuCores: 80, gpuMemUsed: 893.8 });
+  });
+
+  it("leaves the GPU out when ioreg cannot answer, and on hosts that have none", async () => {
+    const failing = new HostResourceProbe({
+      diskPath: root,
+      platform: "darwin",
+      ioregOutput: async () => {
+        throw new Error("ioreg failed");
+      },
+    });
+    expect((await failing.sample()).gpuBusy).toBeUndefined();
+
+    let read = false;
+    const linux = new HostResourceProbe({
+      diskPath: root,
+      platform: "linux",
+      fsRoot: root,
+      env: {},
+      ioregOutput: async () => {
+        read = true;
+        return ACCELERATOR;
+      },
+    });
+    const sample = await linux.sample();
+    expect(sample.gpuBusy).toBeUndefined();
+    expect(read).toBe(false);
   });
 });

@@ -70,8 +70,8 @@
       "reason": "Transport owners and trust boundaries: credentials and pairing, iOS route selection and LAN policy, reverse-proxy trust, embedded Tailscale, machine setup over SSH. 1150 words; headroom max(15%, 100 words)."
     },
     "dev/telemetry.md": {
-      "words": 2000,
-      "reason": "Telemetry review commands, privacy model, upload channels and retention, resource sampling, catalog invariants (naming, units, tag vocabulary, wire format, Apple recording), reading rules, hang correlation, build identity, importer, and the add-an-event steps. 1738 words; headroom max(15%, 100 words). The generated event tables are not counted."
+      "words": 2020,
+      "reason": "Telemetry review commands, privacy model, upload channels and retention, resource sampling, catalog invariants (naming, units, tag vocabulary, wire format, Apple recording), reading rules, hang correlation, build identity, importer, and the add-an-event steps. 1738 words; headroom max(15%, 100 words). The generated event tables are not counted. Plus 20 for the GPU reading the host probe adds (2026-11-24)."
     },
     "dev/testing/README.md": {
       "words": 2160,

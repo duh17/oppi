@@ -16,6 +16,11 @@
  * Disk is `statfs` on the Oppi data directory, which inside a container is the
  * mounted volume. A reading that fails is left out of the sample, never
  * estimated or replaced with the host's.
+ *
+ * GPU use is read on macOS only, from IOKit's IOAccelerator
+ * `PerformanceStatistics` through `ioreg` (no privileges, no native binding).
+ * Linux has no reader yet, so its hosts report no GPU at all and the page
+ * hides the card rather than showing a blank one.
  */
 
 import { execFile } from "node:child_process";
@@ -32,6 +37,10 @@ const log = createLogger({ base: { component: "host_resource_probe" } });
 
 const BYTES_PER_MB = 1024 * 1024;
 const VM_STAT_TIMEOUT_MS = 5_000;
+const IOREG_TIMEOUT_MS = 5_000;
+/** `ioreg` prints ~55 KB of properties per accelerator; keep headroom. */
+const IOREG_MAX_BUFFER = 4 * 1024 * 1024;
+const IOREG_PATH = "/usr/sbin/ioreg";
 /** cgroup v1 reports "no limit" as a page-rounded INT64_MAX. */
 const CGROUP_V1_UNLIMITED = 2 ** 62;
 
@@ -84,6 +93,66 @@ function runVmStat(): Promise<string> {
   });
 }
 
+/**
+ * The accelerators' properties. Absolute path: a launchd agent's PATH is not
+ * the shell's. -r -d 1 keeps it to the accelerator node itself.
+ */
+function runIoreg(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      IOREG_PATH,
+      ["-r", "-d", "1", "-c", "IOAccelerator"],
+      { timeout: IOREG_TIMEOUT_MS, maxBuffer: IOREG_MAX_BUFFER },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
+/** One GPU's readings, as its IOAccelerator driver reports them. */
+export interface GpuReading {
+  /** Busy share of the GPU's cores, 0–100. */
+  busy: number;
+  cores?: number;
+  /** System memory the GPU holds in use, in bytes. */
+  memUsedBytes?: number;
+}
+
+/**
+ * GPU use from `ioreg -r -d 1 -c IOAccelerator`, which prints one block per
+ * accelerator: `"Device Utilization %"` is the headline, `"In use system
+ * memory"` its memory (not `"… (driver)"`, the driver's own share), and
+ * `gpu-core-count` the cores. A Mac with two GPUs reports the busier one, so a
+ * reading is always one device's, never two devices' numbers mixed.
+ */
+export function parseIOAcceleratorStats(output: string): GpuReading | undefined {
+  const reading = (block: string): GpuReading | undefined => {
+    const stats = /"PerformanceStatistics" = \{([^}]*)\}/.exec(block)?.[1];
+    if (stats === undefined) return undefined;
+    const value = (key: string): number | undefined => {
+      const match = new RegExp(`"${key}"=(\\d+)`).exec(stats);
+      return match ? Number(match[1]) : undefined;
+    };
+    const busy = value("Device Utilization %");
+    if (busy === undefined || !Number.isFinite(busy)) return undefined;
+    const cores = /"gpu-core-count" = (\d+)/.exec(block)?.[1];
+    const memUsedBytes = value("In use system memory");
+    return {
+      busy: Math.min(Math.max(busy, 0), 100),
+      ...(cores === undefined ? {} : { cores: Number(cores) }),
+      ...(memUsedBytes === undefined ? {} : { memUsedBytes }),
+    };
+  };
+  let busiest: GpuReading | undefined;
+  for (const block of output.split(/^(?=\+-o )/m)) {
+    const candidate = reading(block);
+    if (candidate && (!busiest || candidate.busy > busiest.busy)) busiest = candidate;
+  }
+  return busiest;
+}
+
 interface Reading {
   used: number;
   total: number;
@@ -118,6 +187,8 @@ export interface HostProbeOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
+  /** `ioreg` output in place of the real read. Tests only. */
+  ioregOutput?: () => Promise<string>;
 }
 
 function isContainer(fsRoot: string, env: NodeJS.ProcessEnv): boolean {
@@ -180,6 +251,7 @@ export class HostResourceProbe {
   private readonly fsRoot: string;
   private readonly platform: NodeJS.Platform;
   private readonly now: () => number;
+  private readonly readIoreg: () => Promise<string>;
   private readonly cgroup: Cgroup | undefined;
   readonly scope: HostRecord["scope"];
   private last: { usageUs: number; at: number } | undefined;
@@ -192,6 +264,7 @@ export class HostResourceProbe {
     this.fsRoot = options.fsRoot ?? "/";
     this.platform = options.platform ?? process.platform;
     this.now = options.now ?? Date.now;
+    this.readIoreg = options.ioregOutput ?? runIoreg;
     const containerized =
       this.platform === "linux" && isContainer(this.fsRoot, options.env ?? process.env);
     this.cgroup = containerized ? findCgroup(this.fsRoot) : undefined;
@@ -219,10 +292,11 @@ export class HostResourceProbe {
 
   async sample(): Promise<HostRecord> {
     const generation = this.generation;
-    const [memory, disk, cpu] = await Promise.all([
+    const [memory, disk, cpu, gpu] = await Promise.all([
       this.readMemory(),
       this.readDisk(),
       this.readCpu(),
+      this.readGpu(),
     ]);
     const record: HostRecord = { scope: this.scope };
     // A read that straddled reset() belongs to the stopped run; keep the new baseline.
@@ -249,6 +323,13 @@ export class HostResourceProbe {
     if (disk) {
       record.diskUsed = round2(disk.used / BYTES_PER_MB);
       record.diskTotal = round2(disk.total / BYTES_PER_MB);
+    }
+    if (gpu) {
+      record.gpuBusy = round2(gpu.busy);
+      if (gpu.cores !== undefined) record.gpuCores = gpu.cores;
+      if (gpu.memUsedBytes !== undefined) {
+        record.gpuMemUsed = round2(gpu.memUsedBytes / BYTES_PER_MB);
+      }
     }
     return record;
   }
@@ -350,6 +431,19 @@ export class HostResourceProbe {
     // No memory limit: the container may use the whole machine.
     const meminfo = parseMeminfoUsedBytes(await this.read(this.fsRoot, "proc/meminfo"));
     return { used, total: meminfo?.total ?? totalmem() };
+  }
+
+  /** macOS only: Linux and containers have no reader, so they report no GPU. */
+  private async readGpu(): Promise<GpuReading | undefined> {
+    if (this.platform !== "darwin" || this.scope !== "host") return undefined;
+    try {
+      const reading = parseIOAcceleratorStats(await this.readIoreg());
+      if (!reading) throw new Error("no IOAccelerator utilization");
+      return reading;
+    } catch (err) {
+      this.warnOnce("gpu", err);
+      return undefined;
+    }
   }
 
   private async readDisk(): Promise<Reading | undefined> {

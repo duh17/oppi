@@ -22,7 +22,8 @@ struct ServerMetricsPageTests {
         "wsConnections": 0,
         "eventLoop": { "p50": 21.79, "p95": 22.43, "p99": 23.95, "max": 141.82 },
         "host": { "scope": "host", "cpu": 12.5, "cpuCores": 32, "load1": 4.43,
-                  "memUsed": 283000, "memTotal": 524288, "diskUsed": 1500000, "diskTotal": 3800000 }
+                  "memUsed": 283000, "memTotal": 524288, "diskUsed": 1500000, "diskTotal": 3800000,
+                  "gpuBusy": 72, "gpuCores": 80, "gpuMemUsed": 1740 }
       },
       "history": {
         "range": "24h",
@@ -31,6 +32,7 @@ struct ServerMetricsPageTests {
         "series": {
           "cpu": { "avg": [null, 9.58], "max": [null, 30] },
           "hostCpu": { "avg": [null, 12.5], "max": [null, 40] },
+          "gpuBusy": { "avg": [null, 48], "max": [null, 72] },
           "sessions": { "avg": [null, 6], "max": [null, 7] }
         }
       }
@@ -44,7 +46,11 @@ struct ServerMetricsPageTests {
     @Test func decodesTheServerResponseWithGaps() throws {
         let value = try snapshot()
         #expect(value.latest?.host?.memTotal == 524288)
+        #expect(value.latest?.host?.gpuBusy == 72)
+        #expect(value.latest?.host?.gpuCores == 80)
+        #expect(value.latest?.host?.gpuMemUsed == 1740)
         #expect(value.history?.series(.cpu)?.avg == [nil, 9.58])
+        #expect(value.history?.series(.gpuBusy)?.max == [nil, 72])
         #expect(value.history?.series(.diskUsed) == nil)
     }
 
@@ -68,6 +74,9 @@ struct ServerMetricsPageTests {
         #expect(model.hostTitle == "Host")
         #expect(model.hostCPU(palette: palette).value == "13%")
         #expect(model.hostCPU(palette: palette).detail == "32 cores · load 4.43 · peak 40%")
+        #expect(model.hasGPU)
+        #expect(model.hostGPU(palette: palette).value == "72%")
+        #expect(model.hostGPU(palette: palette).detail == "80 cores · 1.7 GB in use · peak 72%")
         #expect(model.hostMemory(palette: palette).value == "276 GB of 512 GB")
         #expect(model.processCPU(palette: palette).detail == "Share of one core · peak 30%")
         #expect(model.activity(palette: palette).value == "6 active · 2 busy")
@@ -116,6 +125,26 @@ struct ServerMetricsPageTests {
 
         let model = ServerMetricsPageModel(snapshot: try snapshot(json), range: .day, now: Date())
         #expect(!model.hasHostData)
+    }
+
+    /// A host with no readable GPU (Linux, a container) has no GPU reading, and
+    /// the page shows no GPU card at all rather than one with a dash.
+    @Test func gpuCardHidesOnAHostWithoutAReadableGPU() throws {
+        var root = try #require(
+            JSONSerialization.jsonObject(with: Data(Self.responseJSON.utf8)) as? [String: Any]
+        )
+        var latest = try #require(root["latest"] as? [String: Any])
+        var host = try #require(latest["host"] as? [String: Any])
+        host.removeValue(forKey: "gpuBusy")
+        host.removeValue(forKey: "gpuCores")
+        host.removeValue(forKey: "gpuMemUsed")
+        latest["host"] = host
+        root["latest"] = latest
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: root), as: UTF8.self)
+
+        let model = ServerMetricsPageModel(snapshot: try snapshot(json), range: .day, now: Date())
+        #expect(model.hasHostData)
+        #expect(!model.hasGPU)
     }
 
     @Test func scrubReadoutNamesGapsInsteadOfInventingValues() throws {

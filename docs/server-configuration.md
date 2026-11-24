@@ -251,19 +251,21 @@ Turn them on and off in Server Settings → **Features**, which applies at once 
 
 ## Server Metrics
 
-**Server Metrics** in the host pill menu shows the server's CPU, memory, and disk (the volume holding the data directory) and the Oppi process's CPU, memory, sessions, and connections over the last hour, 24 hours, 7 days, or 30 days. Press and drag a chart to read a past value.
+**Server Metrics** in the host pill menu shows the server's CPU, GPU (on macOS), memory, and disk (the volume holding the data directory) and the Oppi process's CPU, memory, sessions, and connections over the last hour, 24 hours, 7 days, or 30 days. Press and drag a chart to read a past value.
 
 Sampling is opt-in and off by default; off runs nothing (no timer, reads, or files) and the menu item is hidden. Turn it on with the **Server Metrics** switch in Server Settings (applies at once) or `oppi config set serverMetrics.enabled true` (applies at restart).
 
-When on, the server takes one sample every 30 seconds (about 1 ms of work) and keeps 30 days of samples, about 2 MB a day (`OPPI_SERVER_METRICS_RETENTION_DAYS` changes it, together with the retention of the server's other diagnostic events). Samples stay in the `diagnostics/telemetry/` directory and also feed the optional Grafana dashboards. The app reads samples only while the page is open: the 1-hour and 24-hour views refresh every 30 seconds, and the 7-day and 30-day views load once and refresh when pulled. Turning sampling off stops new samples; files already written stay until they pass retention, and expired files are removed when you turn it off and at each server start.
+When on, the server takes one sample every 30 seconds (about 1 ms of work, or 30 ms on macOS, where the GPU reading runs `ioreg`) and keeps 30 days of samples, about 2 MB a day (`OPPI_SERVER_METRICS_RETENTION_DAYS` changes it, together with the retention of the server's other diagnostic events). Samples stay in the `diagnostics/telemetry/` directory and also feed the optional Grafana dashboards. The app reads samples only while the page is open: the 1-hour and 24-hour views refresh every 30 seconds, and the 7-day and 30-day views load once and refresh when pulled. Turning sampling off stops new samples; files already written stay until they pass retention, and expired files are removed when you turn it off and at each server start.
 
-| Server runs on | Section | CPU | Memory |
-| --- | --- | --- | --- |
-| macOS | Host | All cores, with load average | Activity Monitor's Memory Used (app, wired, compressed) |
-| Linux | Host | All cores, with load average | Total minus available, like `free` |
-| Linux container | Container | The container's CPU limit, or every CPU without one | Usage minus file cache against the memory limit, like `docker stats` |
+| Server runs on | Section | CPU | Memory | GPU |
+| --- | --- | --- | --- | --- |
+| macOS | Host | All cores, with load average | Activity Monitor's Memory Used (app, wired, compressed) | Utilization, memory in use, and core count |
+| Linux | Host | All cores, with load average | Total minus available, like `free` | No card |
+| Linux container | Container | The container's CPU limit, or every CPU without one | Usage minus file cache against the memory limit, like `docker stats` | No card |
 
 In a container, disk is the volume mounted at the data directory. Docker Desktop bind mounts from a Mac can report the shared folder's size wrongly; a named volume reports the VM disk.
+
+The GPU card has no per-core view: macOS reports no per-core GPU use, and one job spreads across all of a GPU's cores, so a single utilization line is the honest picture.
 
 ## Running sessions across a restart
 

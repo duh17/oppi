@@ -1,10 +1,10 @@
 import UIKit
 
 /// Server Metrics (route `.utility(.serverMetrics)`): the visible host's CPU,
-/// memory, and disk and the Oppi server process over a chosen range, read from
-/// the server's resource sampler. Activity Monitor for a phone: a current value
-/// per card and its history. The host switcher in the bar changes the server;
-/// the page follows it and reloads.
+/// GPU, memory, and disk and the Oppi server process over a chosen range, read
+/// from the server's resource sampler. Activity Monitor for a phone: a current
+/// value per card and its history. The host switcher in the bar changes the
+/// server; the page follows it and reloads.
 @MainActor
 final class ServerMetricsViewController: UIViewController {
     private let root: AppRootEnvironment
@@ -39,13 +39,16 @@ final class ServerMetricsViewController: UIViewController {
     private let footerLabel = UILabel()
 
     private let hostCPUCard = ServerMetricCardView(identifier: "hostCpu", title: "CPU")
+    private let hostGPUCard = ServerMetricCardView(identifier: "hostGpu", title: "GPU")
     private let hostMemoryCard = ServerMetricCardView(identifier: "hostMemory", title: "Memory")
     private let hostDiskCard = ServerMetricCardView(identifier: "hostDisk", title: "Disk")
     private let processCPUCard = ServerMetricCardView(identifier: "processCpu", title: "CPU")
     private let processMemoryCard = ServerMetricCardView(identifier: "processMemory", title: "Memory")
     private let activityCard = ServerMetricCardView(identifier: "activity", title: "Sessions")
 
-    private var hostViews: [UIView] { [hostHeader, hostCPUCard, hostMemoryCard, hostDiskCard] }
+    private var hostViews: [UIView] {
+        [hostHeader, hostCPUCard, hostGPUCard, hostMemoryCard, hostDiskCard]
+    }
     private var processViews: [UIView] {
         [processHeader, processCPUCard, processMemoryCard, activityCard, footerLabel]
     }
@@ -281,7 +284,7 @@ final class ServerMetricsViewController: UIViewController {
         }
         footerLabel.textColor = palette.ui.comment
         statusView.apply(palette)
-        for card in [hostCPUCard, hostMemoryCard, hostDiskCard, processCPUCard, processMemoryCard, activityCard] {
+        for card in [hostCPUCard, hostGPUCard, hostMemoryCard, hostDiskCard, processCPUCard, processMemoryCard, activityCard] {
             card.apply(palette)
         }
     }
@@ -447,11 +450,15 @@ final class ServerMetricsViewController: UIViewController {
             return
         }
         let model = ServerMetricsPageModel(snapshot: snapshot, range: range, now: Date())
+        // A host with no readable GPU (Linux, a container) has no card at all,
+        // never one with a dash.
+        hostGPUCard.isHidden = !model.hasHostData || !model.hasGPU
         hostViews.forEach { $0.isHidden = !model.hasHostData }
         processViews.forEach { $0.isHidden = false }
         hostHeader.text = model.hostTitle
 
         hostCPUCard.configure(model.hostCPU(palette: palette))
+        hostGPUCard.configure(model.hostGPU(palette: palette))
         hostMemoryCard.configure(model.hostMemory(palette: palette))
         hostDiskCard.configure(model.hostDisk(palette: palette))
         processCPUCard.configure(model.processCPU(palette: palette))
@@ -482,6 +489,9 @@ struct ServerMetricsPageModel {
         if latest?.host != nil { return true }
         return history?.series(.hostCpu)?.avg.contains { $0 != nil } == true
     }
+
+    /// A GPU reading exists only where the server could read one.
+    var hasGPU: Bool { latest?.host?.gpuBusy != nil }
 
     private var isContainer: Bool { latest?.host?.scope == .container }
 
@@ -538,6 +548,29 @@ struct ServerMetricsPageModel {
             detail: detail.joined(separator: " · "),
             chart: chart(
                 [.init(values: avg(.hostCpu), color: palette.ui.blue, filled: true)],
+                yMax: 100,
+                yLabel: "100%",
+                format: ServerMetricsFormat.percent
+            )
+        )
+    }
+
+    /// No per-core view: macOS exposes no per-core GPU data, and one job spreads
+    /// across all of the GPU's cores, so a single utilization line is the honest
+    /// one.
+    func hostGPU(palette: ThemePalette) -> ServerMetricCardView.Content {
+        let host = latest?.host
+        var detail: [String] = []
+        if let cores = host?.gpuCores { detail.append(ServerMetricsFormat.cores(cores)) }
+        if let memory = host?.gpuMemUsed {
+            detail.append("\(ServerMetricsFormat.megabytes(memory)) in use")
+        }
+        if let peak = peak(.gpuBusy) { detail.append("peak \(ServerMetricsFormat.percent(peak))") }
+        return ServerMetricCardView.Content(
+            value: host?.gpuBusy.map(ServerMetricsFormat.percent) ?? "—",
+            detail: detail.joined(separator: " · "),
+            chart: chart(
+                [.init(values: avg(.gpuBusy), color: palette.ui.yellow, filled: true)],
                 yMax: 100,
                 yLabel: "100%",
                 format: ServerMetricsFormat.percent
@@ -794,7 +827,7 @@ final class ServerMetricsStatusView: UIView {
                     title: String(localized: "Server metrics are off"),
                     systemImage: "chart.xyaxis.line",
                     message: error
-                        ?? String(localized: "Turn on to sample this server's CPU, memory, and disk every 30 seconds. Samples stay on the server.")
+                        ?? String(localized: "Turn on to sample this server's CPU, memory, disk, and GPU every 30 seconds. Samples stay on the server.")
                 ),
                 palette: palette
             )

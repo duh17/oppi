@@ -370,7 +370,7 @@ enum SettingsCatalog {
 
     // MARK: - Server Metrics
 
-    /// Whether the server samples its CPU, memory, and disk, for every device
+    /// Whether the server samples its CPU, memory, disk, and GPU, for every device
     /// that uses it (`serverMetrics` in `protocol/settings.json`).
     static let serverMetricsEnabled = SettingDeclaration<Bool>(
         id: "server.metrics.enabled",
@@ -379,7 +379,7 @@ enum SettingsCatalog {
         default: false,
         copy: SettingCopy(
             title: String(localized: "Server Metrics"),
-            footer: String(localized: "Samples this server's CPU, memory, and disk every 30 seconds. Samples stay on the server.")
+            footer: String(localized: "Samples this server's CPU, memory, disk, and GPU every 30 seconds. Samples stay on the server.")
         )
     )
 

@@ -4,13 +4,14 @@ import XCTest
 /// Server Metrics while sampling is off. Turning it on there starts the server's
 /// sampler and adds the pill item; the page then shows its own samples: process
 /// cards from `GET /server/metrics`, host cards once a sample with host
-/// readings exists. There is no Event Loop card.
+/// readings exists. There is no Event Loop card. The GPU card follows the
+/// server's own reading: present on a macOS host, absent where there is none.
 @MainActor
 final class ServerMetricsE2ETests: E2ETestCase {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
 
-    func testServerMetricsShowsLiveServerSamples() {
+    func testServerMetricsShowsLiveServerSamples() throws {
         let switcher = app.buttons["server.switcher"]
         tap(switcher, named: "server switcher", timeout: 10)
         XCTAssertTrue(
@@ -53,6 +54,21 @@ final class ServerMetricsE2ETests: E2ETestCase {
             (hostCPU.value as? String ?? "").hasPrefix("—"),
             "Host CPU card has no current value"
         )
+
+        // The GPU card is on the page exactly when the server could read a GPU:
+        // a macOS host reports one, a Linux or container host has no reader.
+        let metrics = try e2eLabAPIJSON(method: "GET", path: "/server/metrics?range=1h")
+        let host = (metrics["latest"] as? [String: Any])?["host"] as? [String: Any]
+        let gpuCard = app.otherElements["server.metrics.card.hostGpu"]
+        if host?["gpuBusy"] != nil {
+            XCTAssertTrue(gpuCard.waitForExistence(timeout: 5), "The host reports a GPU but the page has no GPU card")
+            XCTAssertFalse(
+                (gpuCard.value as? String ?? "").hasPrefix("—"),
+                "GPU card has no current value"
+            )
+        } else {
+            XCTAssertFalse(gpuCard.exists, "The host has no GPU, so the page must show no GPU card")
+        }
 
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(uprightScreenshot: screenshot)

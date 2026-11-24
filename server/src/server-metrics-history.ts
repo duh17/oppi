@@ -32,6 +32,7 @@ export const SERVER_METRIC_SERIES = [
   "hostCpu",
   "memUsed",
   "diskUsed",
+  "gpuBusy",
 ] as const;
 export type ServerMetricSeriesKey = (typeof SERVER_METRIC_SERIES)[number];
 
@@ -68,6 +69,12 @@ export interface HostRecord {
   memLimited?: boolean;
   diskUsed?: number;
   diskTotal?: number;
+  /** GPU busy share of `gpuCores`, 0–100. Absent when the host has no readable GPU. */
+  gpuBusy?: number;
+  /** GPU cores, as the driver reports them; macOS exposes no per-core readings. */
+  gpuCores?: number;
+  /** System memory the GPU holds in use, MB. */
+  gpuMemUsed?: number;
 }
 
 export const SERVER_METRICS_RANGES = {
@@ -115,6 +122,7 @@ const SERIES_FIELDS: Record<ServerMetricSeriesKey, string> = {
   hostCpu: "host_cpu_pct",
   memUsed: "host_mem_used_mb",
   diskUsed: "host_disk_used_mb",
+  gpuBusy: "host_gpu_pct",
 };
 
 interface ResourceSample {

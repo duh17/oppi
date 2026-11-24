@@ -61,6 +61,13 @@ struct ServerResourceSample: Decodable, Sendable, Equatable {
         let memLimited: Bool?
         let diskUsed: Double?
         let diskTotal: Double?
+        /// GPU busy share of `gpuCores`, 0–100. Absent when the host has no
+        /// readable GPU (Linux, containers), so the page shows no GPU card.
+        let gpuBusy: Double?
+        /// GPU cores; macOS exposes no per-core readings.
+        let gpuCores: Double?
+        /// System memory the GPU holds in use, MB.
+        let gpuMemUsed: Double?
     }
 
     let ts: Double
@@ -99,6 +106,7 @@ enum ServerMetricSeries: String, Sendable {
     case hostCpu
     case memUsed
     case diskUsed
+    case gpuBusy
 }
 
 enum ServerMetricsRange: String, CaseIterable, Sendable {

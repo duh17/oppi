@@ -1623,7 +1623,7 @@ const EVENTS = {
   // ─── Server: resources ───
   "server.resources": {
     description:
-      "How much CPU, memory, event-loop delay, and concurrency did the server and its host use? Sampled every 30 s while server metrics are on.",
+      "How much CPU, memory, GPU, event-loop delay, and concurrency did the server and its host use? Sampled every 30 s while server metrics are on.",
     group: "server",
     fields: {
       cpu_total_pct: "pct",
@@ -1653,6 +1653,9 @@ const EVENTS = {
       host_mem_limited: OPT_BOOL,
       host_disk_used_mb: OPT_MB,
       host_disk_total_mb: OPT_MB,
+      host_gpu_pct: { unit: "pct", optional: true },
+      host_gpu_cores: OPT_COUNT,
+      host_gpu_mem_used_mb: OPT_MB,
     },
     tags: { host_scope: {} },
     slo: [

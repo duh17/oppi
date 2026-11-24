@@ -3,9 +3,10 @@
  *
  * Periodically samples the server process (CPU, memory, event loop lag, active
  * sessions, WebSocket connections, event ring fill) and the host or container
- * it runs in (CPU, memory, disk). Each sample is one `server.resources` catalog
- * event written immediately to `server-events-*.jsonl`; the Server Metrics page
- * reads them back through `server-metrics-history.ts`.
+ * it runs in (CPU, memory, disk, and on macOS the GPU). Each sample is one
+ * `server.resources` catalog event written immediately to
+ * `server-events-*.jsonl`; the Server Metrics page reads them back through
+ * `server-metrics-history.ts`.
  */
 
 import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
@@ -92,6 +93,9 @@ export function resourceEventFields(
     host_mem_limited: bool(host?.memLimited),
     host_disk_used_mb: host?.diskUsed,
     host_disk_total_mb: host?.diskTotal,
+    host_gpu_pct: host?.gpuBusy,
+    host_gpu_cores: host?.gpuCores,
+    host_gpu_mem_used_mb: host?.gpuMemUsed,
   };
   for (const key of Object.keys(fields) as Array<keyof typeof fields>) {
     if (fields[key] === undefined) delete fields[key];
