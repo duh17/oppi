@@ -1,7 +1,8 @@
 /**
  * MCP elicitation in durable sessions: a server whose `mcp.json` entry sets
  * `"oppi": { "elicitation": "form" }` may ask the person for input while one of its tool calls
- * runs. The question is an `ask` UI request, drawn as the Ask card, synced to every device, and
+ * runs, and one set to `"form-and-links"` may also ask them to open a page in a browser Oppi
+ * cannot read. The question is an `ask` UI request, drawn as the Ask card, synced to every device, and
  * replayed on reconnect; `mcp-elicitation.ts` maps the form and its answer.
  *
  * The seam. Pi's `McpServerConnection` builds its `McpClient` with no capabilities and offers no
@@ -52,11 +53,14 @@ import { createLogger } from "./logger.js";
 import {
   askQuestions,
   firstAsk,
+  linkRequest,
   parseElicitation,
+  parseUrlElicitation,
   readAnswer,
   type ElicitContent,
   type ElicitResult,
   type ElicitationForm,
+  type ElicitationLink,
 } from "./mcp-elicitation.js";
 
 const log = createLogger({ base: { component: "durable_mcp" } });
@@ -81,18 +85,24 @@ interface OpenCall {
   card?: Promise<Card>;
 }
 
-type Questions = Pick<UIRequest, "questions" | "allowCustom">;
+/** What one card asks: a form's questions, or one confirm carrying a URL to open. */
+type CardContent = Pick<
+  UIRequest,
+  "method" | "questions" | "allowCustom" | "title" | "message" | "url"
+>;
+
+/** What a server asked for: a form to fill in, or one address to open. */
+type Question = { mode: "url"; link: ElicitationLink } | { mode: "form"; form: ElicitationForm };
 
 /** What one card came to: an answer, none (deadline, Stop, the server's cancel), or a move. */
 type Card = { response?: UIResponse; moved?: undefined } | { moved: true; response?: undefined };
 
-function declaringElicitation(message: JsonRpcRequest): JsonRpcRequest {
+/** `form`, plus `url` when the entry turns links on: a server may only ask for what it hears. */
+function declaringElicitation(message: JsonRpcRequest, links: boolean): JsonRpcRequest {
   const params = isRecord(message.params) ? message.params : {};
   const capabilities = isRecord(params.capabilities) ? params.capabilities : {};
-  return {
-    ...message,
-    params: { ...params, capabilities: { ...capabilities, elicitation: { form: {} } } },
-  };
+  const elicitation = links ? { form: {}, url: {} } : { form: {} };
+  return { ...message, params: { ...params, capabilities: { ...capabilities, elicitation } } };
 }
 
 /** A request's progress token: Pi's MCP tool calls carry one so their server can report progress. */
@@ -145,6 +155,8 @@ export class McpServerElicitation {
   private readonly renewals = new Set<() => void>();
   /** The server's one open question. */
   private asking = false;
+  /** Its open URL questions by `elicitationId`, so its completion notification can take one down. */
+  private readonly openLinks = new Map<string, () => void>();
   private renewal: ReturnType<typeof setInterval> | undefined;
   private closed = false;
 
@@ -156,6 +168,8 @@ export class McpServerElicitation {
       timeoutMs: () => number;
       /** Where a card goes down even after its call was stopped. */
       conversation: Conversation;
+      /** The entry says `form-and-links`: URL mode is declared and served beside form mode. */
+      links: boolean;
     },
   ) {}
 
@@ -190,7 +204,7 @@ export class McpServerElicitation {
         const token = progressTokenOf(message);
         if (token !== undefined) waiting.set(message.id, token);
         if (message.method === "initialize")
-          return inner.send(declaringElicitation(message), options);
+          return inner.send(declaringElicitation(message, this.options.links), options);
       } else if (isJsonRpcNotification(message) && message.method === "notifications/cancelled") {
         const id = isRecord(message.params) ? message.params.requestId : undefined;
         if (typeof id === "string" || typeof id === "number") waiting.delete(id);
@@ -221,11 +235,15 @@ export class McpServerElicitation {
     });
   }
 
-  /** Serve the server's questions on a client that just connected through `transport()`. */
-  serve(client: Pick<McpClient, "setRequestHandler">): void {
+  /**
+   * Serve the server's questions on a client that just connected through `transport()`: a question
+   * to answer on a card, and the server's later word that a link it sent is done.
+   */
+  serve(client: Pick<McpClient, "setRequestHandler" | "onNotification">): void {
     client.setRequestHandler("elicitation/create", (params, { signal }) =>
       this.elicit(params, signal),
     );
+    client.onNotification("notifications/elicitation/complete", (params) => this.completed(params));
   }
 
   /** A tool call of this server begins; a card can go up under it until the returned end. */
@@ -242,6 +260,7 @@ export class McpServerElicitation {
 
   close(): void {
     this.closed = true;
+    this.openLinks.clear();
     clearInterval(this.renewal);
     this.renewal = undefined;
   }
@@ -252,14 +271,20 @@ export class McpServerElicitation {
   }
 
   private async elicit(params: unknown, signal: AbortSignal): Promise<ElicitResult> {
-    // Throws `invalidParams` for URL mode or an unsupported schema; the client returns it.
-    const form = parseElicitation(params);
+    // A URL question is served only when the entry turns links on. Otherwise the form parser
+    // refuses the mode with invalid params, as it always has: the capability was never declared.
+    // Either parse throws `invalidParams` for what its mode cannot ask; the client returns it.
+    const question: Question =
+      isRecord(params) && params.mode === "url" && this.options.links
+        ? { mode: "url", link: parseUrlElicitation(params) }
+        : { mode: "form", form: parseElicitation(params) };
     const call = this.next();
     if (!call || this.asking || this.closed) {
       // Asked outside a tool call (a resource read, say), or while the server's one card is up.
       log.info("durable_mcp.elicitation", {
         sessionId: this.options.sessionId,
         server: this.options.server,
+        mode: question.mode,
         action: "cancel",
         reason: this.closed ? "closed" : call ? "another_question_open" : "no_tool_call",
       });
@@ -267,10 +292,93 @@ export class McpServerElicitation {
     }
     this.asking = true;
     try {
-      return await this.ask(call, form, signal);
+      return question.mode === "url"
+        ? await this.askLink(call, question.link, signal)
+        : await this.ask(call, question.form, signal);
     } finally {
       this.asking = false;
     }
+  }
+
+  /**
+   * A URL-mode question: the card offers one address, and `accept` means the person opened it,
+   * not that the sign-in behind it worked. Ignoring the card declines; the deadline, Stop, or the
+   * server's own cancel is `cancel`. The server's `notifications/elicitation/complete` for this
+   * interaction takes a card still up down as `accept`: the person finished it out of band.
+   */
+  private async askLink(
+    first: OpenCall,
+    link: ElicitationLink,
+    signal: AbortSignal,
+  ): Promise<ElicitResult> {
+    const completed = new AbortController();
+    this.openLinks.set(link.elicitationId, () => completed.abort());
+    try {
+      return await this.link(first, link, AbortSignal.any([signal, completed.signal]), completed);
+    } finally {
+      this.openLinks.delete(link.elicitationId);
+    }
+  }
+
+  private async link(
+    first: OpenCall,
+    link: ElicitationLink,
+    stop: AbortSignal,
+    completed: AbortController,
+  ): Promise<ElicitResult> {
+    const deadline = first.api.now() + this.options.timeoutMs();
+    let call: OpenCall | undefined = first;
+    let result: ElicitResult = { action: "cancel" };
+    this.renewing(true);
+    try {
+      while (call) {
+        const shown = this.card(call, linkRequest(link, this.options.server), deadline, stop);
+        call.card = shown;
+        const card = await shown;
+        if (card.moved) {
+          // Its call ended first: the same card goes up under the next running call, if any.
+          call = this.next();
+          continue;
+        }
+        if (completed.signal.aborted) result = { action: "accept" };
+        // Ignore sends the card's cancelled answer: the person declined to open it.
+        else if (card.response)
+          result = { action: card.response.confirmed === true ? "accept" : "decline" };
+        break;
+      }
+    } catch (error) {
+      log.warn("durable_mcp.elicitation_failed", {
+        sessionId: this.options.sessionId,
+        server: this.options.server,
+        mode: "url",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.renewing(false);
+    }
+    log.info("durable_mcp.elicitation", {
+      sessionId: this.options.sessionId,
+      server: this.options.server,
+      mode: "url",
+      action: result.action,
+    });
+    return result;
+  }
+
+  /**
+   * The server's word that an out-of-band interaction finished. A card still up for that id goes
+   * down and answers `accept`; an id that is not open is ignored, as the spec requires.
+   */
+  private completed(params: unknown): void {
+    const id = isRecord(params) ? params.elicitationId : undefined;
+    if (typeof id !== "string") return;
+    const finish = this.openLinks.get(id);
+    if (!finish) return;
+    log.info("durable_mcp.elicitation_complete", {
+      sessionId: this.options.sessionId,
+      server: this.options.server,
+    });
+    finish();
   }
 
   /** Ask until the answer fits the form; the deadline, Stop, or the server's cancel is `cancel`. */
@@ -326,7 +434,7 @@ export class McpServerElicitation {
   /** One card under `call`: up until it is answered, its call ends, the deadline, or `stop`. */
   private async card(
     call: OpenCall,
-    questions: Questions,
+    content: CardContent,
     deadline: number,
     stop: AbortSignal,
   ): Promise<Card> {
@@ -345,8 +453,7 @@ export class McpServerElicitation {
         api,
         {
           id,
-          method: "ask",
-          ...questions,
+          ...content,
           // Every card of one question, moved or asked again, has the same deadline.
           timeout: remaining,
           timeoutAt: deadline,

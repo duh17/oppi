@@ -170,6 +170,7 @@ export interface ExtensionUIProtocolRequest {
   timeoutAt?: number;
   questions?: AskQuestion[];
   allowCustom?: boolean;
+  url?: string;
   nativeSurface?: unknown;
 }
 
@@ -1010,6 +1011,7 @@ export function buildExtensionUIRequestMessage(
     prefill: req.prefill,
     timeout,
     timeoutAt,
+    url: sanitizeExtensionUIDisplayText(req.url),
     extensionScopeId: sanitizeExtensionUIDisplayText(req.extensionScopeId),
     extensionDisplayName: sanitizeExtensionUIDisplayText(req.extensionDisplayName),
   };

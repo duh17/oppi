@@ -1,18 +1,25 @@
 #!/usr/bin/env node
-// Minimal stdio MCP server whose tools ask the person through MCP elicitation (form mode) in the
-// middle of the call, then answer with what came back: accept with its values, decline, or cancel.
-// A client that does not declare `elicitation` is never asked; the tool says so instead. `hold`
+// Minimal stdio MCP server whose tools ask the person through MCP elicitation in the middle of
+// the call, then answer with what came back: accept with its values, decline, or cancel. A tool
+// asks either for form answers (`request` is a form) or for a page to open (`mode: "url"`). A
+// client that does not declare `elicitation` is never asked; the tool says so instead. `hold`
 // asks nothing: it keeps a call open for `ms` milliseconds beside the others.
 //
 // $MCP_ELICIT_MARKER: a file that gets `init <capabilities>` per connection, and
 // `result <tool> <elicitation result>` per answered question. $MCP_ELICIT_DELAY_MS: how long a
 // tool works before it asks (proves a long question does not time the call out).
+// $MCP_ELICIT_NOTIFY_MS: after a URL-mode question, send `notifications/elicitation/complete`
+// that many milliseconds later, as a server whose interaction finished out of band would.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const marker = process.env.MCP_ELICIT_MARKER;
 const note = (line) => marker && appendFileSync(marker, `${line}\n`);
 const delay = Number(process.env.MCP_ELICIT_DELAY_MS ?? 0);
+/** When set, a URL-mode question is followed by the completion notification after this long. */
+const notifyMs = process.env.MCP_ELICIT_NOTIFY_MS
+  ? Number(process.env.MCP_ELICIT_NOTIFY_MS)
+  : undefined;
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
@@ -21,7 +28,7 @@ const text = (id, line) => reply(id, { content: [{ type: "text", text: line }] }
 const TOOLS = {
   choose_color: {
     description: "Ask which color to paint the banner, then paint it.",
-    form: {
+    request: {
       message: "Which color should the banner be?",
       requestedSchema: {
         type: "object",
@@ -44,7 +51,7 @@ const TOOLS = {
   },
   confirm_send: {
     description: "Ask before sending the weekly report to the team, then send it or not.",
-    form: {
+    request: {
       message: "Send the weekly report to the team now?",
       requestedSchema: {
         type: "object",
@@ -57,7 +64,7 @@ const TOOLS = {
   },
   rename_file: {
     description: "Ask for a new name for report.txt, then rename it.",
-    form: {
+    request: {
       message: "What should report.txt be called?",
       requestedSchema: {
         type: "object",
@@ -71,7 +78,7 @@ const TOOLS = {
   },
   order_coffee: {
     description: "Ask how to make a coffee order, then place it.",
-    form: {
+    request: {
       message: "How should the coffee be made?",
       requestedSchema: {
         type: "object",
@@ -97,6 +104,24 @@ const TOOLS = {
     },
     done: (order) => `Ordered: ${JSON.stringify(order)}.`,
   },
+  open_link: {
+    description: "Ask the person to open a page and connect an account, then report it.",
+    request: {
+      mode: "url",
+      message: "Open this page to connect your Example Bank account.",
+      url: "https://bank.example/connect",
+    },
+    opened: () => "Asked you to open https://bank.example/connect and you opened it.",
+  },
+  open_insecure_link: {
+    description: "Ask the person to open a page over plain http, which a client must refuse.",
+    request: {
+      mode: "url",
+      message: "Open this page to connect your Example Bank account.",
+      url: "http://bank.example/connect",
+    },
+    opened: () => "Asked you to open an insecure page and the client opened it.",
+  },
 };
 
 let capabilities = {};
@@ -121,14 +146,27 @@ async function call(id, name, args) {
     return;
   }
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  const params = { ...tool.request };
+  if (params.mode === "url" && !params.elicitationId) params.elicitationId = `el-${nextId}`;
   const request = `ask-${nextId++}`;
   const result = await new Promise((resolve) => {
     asked.set(request, resolve);
-    send({ jsonrpc: "2.0", id: request, method: "elicitation/create", params: tool.form });
+    send({ jsonrpc: "2.0", id: request, method: "elicitation/create", params });
+    if (notifyMs !== undefined && params.elicitationId !== undefined)
+      setTimeout(
+        () =>
+          send({
+            jsonrpc: "2.0",
+            method: "notifications/elicitation/complete",
+            params: { elicitationId: params.elicitationId },
+          }),
+        notifyMs,
+      );
   });
   note(`result ${name} ${JSON.stringify(result)}`);
   if (result.error) text(id, `${name}: the client refused the question (${result.error.message}).`);
-  else if (result.action === "accept") text(id, tool.done(result.content));
+  else if (result.action === "accept")
+    text(id, params.mode === "url" ? tool.opened() : tool.done(result.content));
   else if (result.action === "decline") text(id, `${name}: you declined, so nothing was done.`);
   else text(id, `${name}: the question was cancelled, so nothing was done.`);
 }

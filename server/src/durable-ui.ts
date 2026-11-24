@@ -34,6 +34,11 @@ export type UIRequest = {
     multiSelect?: boolean;
   }>;
   allowCustom?: boolean;
+  /**
+   * A `confirm` that asks the person to open this address: shown whole, with its host named, and
+   * opened in a browser the app cannot read. Only an MCP server's URL-mode question sets it.
+   */
+  url?: string;
   timeout?: number;
   timeoutAt?: number;
   extensionScopeId?: string;
@@ -96,6 +101,7 @@ export function sanitizeUIRequest(id: string, value: unknown): UIRequest | undef
       "prefill",
       "questions",
       "allowCustom",
+      "url",
       "timeout",
       "timeoutAt",
       "extensionScopeId",

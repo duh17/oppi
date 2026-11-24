@@ -83,7 +83,7 @@ export function parseMcpPatchRequest(value: unknown): McpPatchServerRequest {
     body.elicitation !== undefined &&
     !MCP_ELICITATIONS.includes(body.elicitation as McpElicitation)
   )
-    throw new McpError(400, "elicitation must be off or form");
+    throw new McpError(400, "elicitation must be off, form, or form-and-links");
   return body as McpPatchServerRequest;
 }
 export function parseMcpLoginRequest(value: unknown): ProviderAuthLaunchMode {

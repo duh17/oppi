@@ -86,6 +86,7 @@ final class AskCardView: UIView, UIScrollViewDelegate {
     private let collapsedLabel = UILabel()
     private let collapsedChevron = UIImageView()
     private var collapsedBarHeight: NSLayoutConstraint?
+    private let linkRow = AskLinkRowView()
     private let selectionPill = AskSelectionModePillView()
     private let commandPreview = AskCommandPreviewView()
     private let optionsStack = UIStackView()
@@ -179,11 +180,12 @@ final class AskCardView: UIView, UIScrollViewDelegate {
         optionsStack.spacing = 8
         buildPager()
 
-        for view in [tipHost, questionRow, selectionPillRow, commandPreview, optionsStack, pagerRow] as [UIView] {
+        for view in [tipHost, questionRow, linkRow, selectionPillRow, commandPreview, optionsStack, pagerRow] as [UIView] {
             contentStack.addArrangedSubview(view)
         }
         contentStack.setCustomSpacing(4, after: tipHost)
         contentStack.setCustomSpacing(10, after: questionRow)
+        contentStack.setCustomSpacing(12, after: linkRow)
         contentStack.setCustomSpacing(10, after: selectionPillRow)
         contentStack.setCustomSpacing(10, after: commandPreview)
         contentStack.setCustomSpacing(2, after: optionsStack)
@@ -551,6 +553,8 @@ final class AskCardView: UIView, UIScrollViewDelegate {
         topEdge.backgroundColor = colors.comment.withAlphaComponent(0.25)
         footerEdge.backgroundColor = colors.comment.withAlphaComponent(0.25)
 
+        linkRow.setHiddenIfChanged(state.request.link == nil)
+        linkRow.apply(link: state.request.link, colors: colors)
         if let question = state.question {
             applyQuestion(question, state: state)
             for (row, option) in zip(optionRows, question.options) {
@@ -1092,6 +1096,10 @@ final class AskCardViewController: UIViewController {
 
     private func handleOptionTap(_ option: AskOption, question: AskQuestion) {
         guard let request, !isAskSubmitted else { return }
+        if let link = request.link, option.value == ExtensionUIRequest.confirmValue {
+            // The person consented: open the page where the app cannot read it, then answer.
+            AskLinkOpener.open(link, from: self)
+        }
         var next = answers
         var selectedSingle = false
         AskCardShared.handleOptionTap(option, question: question, answers: &next) {

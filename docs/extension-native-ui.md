@@ -200,11 +200,19 @@ Blocking prompts are not native-surface blocks. They stay Pi-shaped in `extensio
 | --- | --- |
 | `ask` | AskCard inline, full-screen when expanded |
 | `select`, `confirm`, `input` | Inline AskCard-style prompt card |
+| `confirm` with `url` | Inline AskCard showing the host and the whole address, one **Open in Browser** action |
 | `editor` | Native editor sheet |
 
 `ask` is Oppi-defined, because Pi's standard dialog API has no portable multi-select or multi-question form; it adds `questions`, `options`, `multiSelect`, and `allowCustom`. A question may carry `context` and an option `detail`, both optional Markdown: the card shows the context under the question, and an option with a detail opens it in the reader, where the person can page between options and choose one. Images, file and HTML links, diffs, and video in either render as they do in chat; the answer format is the same. The reference package `server/plugins/ask` uses `ctx.ui.ask()` when available and falls back to `ctx.ui.custom()`, `select()`, and `input()` in plain Pi.
 
 A question an MCP server asks during a tool call ([Questions from MCP servers](server-configuration.md#questions-from-mcp-servers)) is an `ask` request too, with `extensionScopeId` `mcp:<server>` and a `timeout`: one question per field of the server's form, the server's own words escaped as plain text, and the server named in the first question's `context`. Clients draw it like any `ask`.
+
+A server that asks you to open a page (MCP URL mode, `oppi.elicitation` `form-and-links`) sends `confirm` with an optional `url` instead, and the server's message as `message`. A client that draws a `url`:
+
+- shows the host on its own, large, and the whole address under it, so the person can see where the link goes; it warns when the host is Punycode (`xn--`) or outside ASCII, both of which can pass for another site;
+- offers one **Open in Browser** action (the confirm value) and no Cancel: Ignore declines;
+- opens the address in a browser it cannot read — `SFSafariViewController` on iOS, the default browser on the Mac — and nothing is fetched before the tap;
+- answers `confirmed` once it opened the page: that means the person consented, not that the sign-in behind it worked. A client without `url` support falls back to the plain Confirm and Cancel card.
 
 Responses return through `extension_ui_response`:
 

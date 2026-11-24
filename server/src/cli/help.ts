@@ -2338,20 +2338,22 @@ const HELP_TOPICS: HelpTopic[] = [
   {
     path: ["mcp", "set"],
     title: "Change an MCP server's settings",
-    summary: "Turn whether a server may ask you questions on or off.",
-    usage: "oppi mcp set <server> --elicitation <form|off> [--workspace <id>] [--json]",
+    summary:
+      "Choose whether a server may ask you questions, and whether it may send you to a page.",
+    usage:
+      "oppi mcp set <server> --elicitation <off|form|form-and-links> [--workspace <id>] [--json]",
     flags: [
       {
         name: "--elicitation",
-        value: "<form|off>",
-        summary: "whether the server may ask questions (Ask Questions): form or off",
+        value: "<off|form|form-and-links>",
+        summary: "never asks, asks on a card, or also opens a link you consent to",
         required: true,
       },
       { name: "--workspace", value: "<id>", summary: "a host workspace's own server" },
       { name: "--json", summary: "write the standard JSON envelope" },
     ],
     notes: [
-      'Writes "oppi": {"elicitation": "form"} in the server\'s mcp.json entry, or removes it. In durable sessions a server with it on may ask you for input while one of its tools runs: an Ask card, which waits up to the server\'s timeout (60 seconds unless its entry sets timeout). New sessions pick the change up.',
+      'Writes "oppi": {"elicitation": "<value>"} in the server\'s mcp.json entry, or removes it for off. In durable sessions a server with it on may ask you for input while one of its tools runs: an Ask card, which waits up to the server\'s timeout (60 seconds unless its entry sets timeout). form-and-links also lets it ask you to open a page, shown with its host and opened in your browser only when you tap Open in Browser. New sessions pick the change up.',
     ],
     examples: [{ command: "oppi mcp set gmail --elicitation form" }],
   },

@@ -811,6 +811,60 @@ final class ExtensionUISnapshotLabE2ETests: E2ETestCase {
         XCTAssertNil(response["cancelled"])
     }
 
+    /// An MCP server's URL-mode question: the card names the host and shows the whole address,
+    /// and Open in Browser opens the page in Safari's own sheet (never Oppi's browser, whose web
+    /// view it could read) before it answers `confirmed`.
+    @MainActor
+    func testURLConfirmCardOpensThePageAndAnswersConfirmed() throws {
+        createAndEnterSession()
+        _ = waitForWebSocketConnected(timeout: 20)
+        let sessionId = waitForFocusedSessionId(timeout: 20)
+        try clearHarnessResponses(sessionId: sessionId)
+
+        let requestId = "mcp-link-card"
+        let address = "https://example.com/connect?state=abc"
+        try sendHarnessMessage(sessionId: sessionId, [
+            "type": "extension_ui_request",
+            "id": requestId,
+            "method": "confirm",
+            "title": "Asked by the MCP server \"demo\"",
+            "message": "Open this page to connect your Example Bank account.",
+            "url": address,
+            "timeout": 120_000,
+            "extensionScopeId": "mcp:demo",
+            "extensionDisplayName": "MCP · demo",
+        ])
+
+        let host = app.staticTexts["ask.link.host"]
+        XCTAssertTrue(host.waitForExistence(timeout: 20), "The link card did not show the host")
+        XCTAssertEqual(host.label, "Host: example.com")
+        let full = app.staticTexts["ask.link.address"]
+        XCTAssertTrue(full.exists, "The link card did not show the whole address")
+        XCTAssertEqual(full.label, "Address: \(address)")
+        XCTAssertFalse(
+            app.staticTexts["ask.link.warning"].exists,
+            "A plain host must not warn"
+        )
+
+        let open = app.descendants(matching: .any)["ask.option.__oppi_confirm"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "The card did not offer Open in Browser")
+        XCTAssertEqual(open.label, "Open in Browser")
+        open.tap()
+
+        // Safari's own sheet, in SafariViewService: the app cannot read the page.
+        let browser = app.descendants(matching: .any)["inAppBrowser.view"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 20), "Open in Browser did not open Safari")
+        // The page is in a browser Oppi cannot read: nothing here comes from the app's own drawing.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+
+        let response = try waitForHarnessResponse(sessionId: sessionId, requestId: requestId)
+        XCTAssertEqual(response["confirmed"] as? Bool, true)
+        XCTAssertNil(response["cancelled"])
+        XCTAssertNil(response["value"])
+        // The sheet's dismiss chrome lives in another process; the next case relaunches the app.
+        app.terminate()
+    }
+
     /// Injects one protocol message into a live session. The harness only
     /// broadcasts to sockets the server has attached for that session, so a
     /// message injected before the chat's stream attaches is dropped without an

@@ -989,6 +989,8 @@ export type AppEventMessage =
       timeoutAt?: number;
       questions?: AskQuestion[];
       allowCustom?: boolean;
+      /** A confirm's address to open, shown whole with its host named. */
+      url?: string;
       extensionScopeId?: string;
       extensionDisplayName?: string;
     })
@@ -1243,6 +1245,8 @@ export type ServerMessage =
         // ── Ask extension fields (method: "ask") ──
         questions?: AskQuestion[];
         allowCustom?: boolean;
+        /** A confirm's address to open, shown whole with its host named. */
+        url?: string;
         extensionScopeId?: string;
         extensionDisplayName?: string;
       }

@@ -4,10 +4,11 @@ import type { ProjectTrustState } from "./workspace.js";
 export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
 /**
  * Whether a server may ask the person questions (MCP elicitation) in durable sessions: `form`
- * declares the capability, `off` (the default) does not. Stored as `oppi.elicitation` in the
+ * declares form mode, `form-and-links` declares form mode and URL mode (a link the person opens
+ * in the browser), `off` (the default) declares neither. Stored as `oppi.elicitation` in the
  * server's `mcp.json` entry, absent when off.
  */
-export type McpElicitation = "off" | "form";
+export type McpElicitation = "off" | "form" | "form-and-links";
 export interface McpServerConfig {
   url?: string;
   command?: string;

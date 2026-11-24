@@ -46,7 +46,7 @@ export function buildMcpHttpFixture(): {
             },
             enabled: true,
             exposure: "codemode",
-            elicitation: "off",
+            elicitation: "form-and-links",
             state: "needs-auth",
             tools: [],
             error: "Sign-in required",

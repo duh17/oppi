@@ -10,7 +10,7 @@ import {
   type ScreenActArgs,
   type ScreenActResult,
 } from "oppi/v1";
-import type { McpAuthFlowSnapshot, McpExposure } from "../../src/types/mcp.js";
+import type { McpAuthFlowSnapshot, McpElicitation, McpExposure } from "../../src/types/mcp.js";
 import {
   addPage,
   addRequest,
@@ -139,7 +139,8 @@ export default defineFacet((host, self) => {
             await mcp().patch(scope, server, { exposure: value as McpExposure });
             break;
           case "elicitation":
-            await mcp().patch(scope, server, { elicitation: value === true ? "form" : "off" });
+            // Off, form, or form-and-links; the host's patch refuses anything else.
+            await mcp().patch(scope, server, { elicitation: value as McpElicitation });
             break;
           case "remove":
             await mcp().remove(scope, server);

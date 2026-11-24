@@ -15,9 +15,21 @@ function serversPath(scope: string): string {
   return `/mcp/scopes/${encodeURIComponent(scope)}/servers`;
 }
 
+/** The switch in a few words: never asks, asks on a card, or asks and opens links too. */
+function asksLine(elicitation: McpServerSummary["elicitation"]): string {
+  switch (elicitation) {
+    case "form":
+      return "asks questions";
+    case "form-and-links":
+      return "asks questions and opens links";
+    default:
+      return "never asks";
+  }
+}
+
 function listingLine(server: McpServerSummary): string {
   const enabled = server.enabled ? c.green("on ") : c.dim("off");
-  const asks = server.elicitation === "form" ? "asks questions" : "never asks";
+  const asks = asksLine(server.elicitation);
   const detail = [server.transport, server.exposure, asks, server.state].join(" \u00b7 ");
   return `${enabled}  ${server.name}  ${c.dim(detail)}`;
 }
@@ -52,7 +64,7 @@ export async function cmdMcp(
     const elicitation = flags.elicitation as McpElicitation | undefined;
     if (action !== "set" || !name || positional.length !== 1 || elicitation === undefined)
       throw new Error(
-        "Usage: oppi mcp list [--workspace <id>] | set <server> --elicitation <form|off> [--workspace <id>]",
+        "Usage: oppi mcp list [--workspace <id>] | set <server> --elicitation <off|form|form-and-links> [--workspace <id>]",
       );
     await call(`${serversPath(scope)}/${encodeURIComponent(name)}`, {
       method: "PATCH",
@@ -60,9 +72,11 @@ export async function cmdMcp(
     });
     output({ server: name, elicitation }, () =>
       writeHumanLine(
-        elicitation === "form"
-          ? `${name} may ask questions in durable sessions. New sessions pick it up.`
-          : `${name} is never told it may ask questions. New sessions pick it up.`,
+        elicitation === "off"
+          ? `${name} is never told it may ask questions. New sessions pick it up.`
+          : elicitation === "form"
+            ? `${name} may ask questions in durable sessions. New sessions pick it up.`
+            : `${name} may ask questions and open links in your browser in durable sessions. New sessions pick it up.`,
       ),
     );
   } catch (error) {

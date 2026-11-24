@@ -311,6 +311,9 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
     // Ask extension fields (method: "ask")
     var askQuestions: [AskQuestion]?
     var allowCustom: Bool?
+    /// A `confirm`'s address to open (an MCP server's URL-mode question): shown whole with its
+    /// host named, and opened in a browser the app cannot read.
+    var url: String?
 
     init(
         id: String,
@@ -327,7 +330,8 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
         extensionScopeId: String? = nil,
         extensionDisplayName: String? = nil,
         askQuestions: [AskQuestion]? = nil,
-        allowCustom: Bool? = nil
+        allowCustom: Bool? = nil,
+        url: String? = nil
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -344,6 +348,7 @@ struct ExtensionUIRequest: Sendable, Equatable, Identifiable {
         self.extensionDisplayName = extensionDisplayName
         self.askQuestions = askQuestions
         self.allowCustom = allowCustom
+        self.url = url
     }
 }
 

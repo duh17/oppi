@@ -1,5 +1,10 @@
 {
   "files": {
+    "clients/apple/Oppi/App/AppOpener.swift": {
+      "budget": 1522,
+      "owner": "MCP URL mode (B2)",
+      "reason": "The one open owner holds AppOpenRequest and its perform switch, so a consent link's case lands here; splitting AppOpener is its own change."
+    },
     "clients/apple/Oppi/Core/Networking/ServerConnection.swift": {
       "budget": 2300,
       "owner": "SC1-SC3 ServerConnection state owners",

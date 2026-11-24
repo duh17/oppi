@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   askQuestions,
   firstAsk,
+  linkRequest,
   parseElicitation,
+  parseUrlElicitation,
   readAnswer,
   type ElicitationAsk,
   type ElicitationForm,
@@ -190,6 +192,81 @@ describe("MCP elicitation form on the Ask card", () => {
   ])("refuses a request a form cannot ask with invalid params: %j", (params) => {
     expect(() => parseElicitation(params)).toThrow(
       expect.objectContaining({ code: JSON_RPC_ERROR_CODES.invalidParams }),
+    );
+  });
+});
+
+describe("MCP elicitation in URL mode", () => {
+  const url = (value: string, rest: Record<string, unknown> = {}) => ({
+    mode: "url",
+    message: "Open this page to connect your bank account.",
+    elicitationId: "el-1",
+    url: value,
+    ...rest,
+  });
+
+  it("asks the card as one confirm carrying the address, with the server named", () => {
+    const link = parseUrlElicitation(
+      url("https://bank.example/connect?state=abc", {
+        message: "Open [the page](https://evil.test) (then come back)",
+      }),
+    );
+    expect(link).toEqual({
+      message: "Open [the page](https://evil.test) (then come back)",
+      elicitationId: "el-1",
+      url: "https://bank.example/connect?state=abc",
+    });
+    expect(linkRequest(link, "bank")).toEqual({
+      method: "confirm",
+      title: 'Asked by the MCP server "bank"',
+      // The server's words are escaped, so the only address on the card is its own url field.
+      message: String.raw`Open &#91;the page&#93;(https\:\/\/evil\.test) (then come back)`,
+      url: "https://bank.example/connect?state=abc",
+    });
+  });
+
+  it("accepts a development address over http only on a loopback host", () => {
+    for (const address of [
+      "http://localhost:8080/connect",
+      "http://127.0.0.1:8765/connect",
+      "http://[::1]/connect",
+      "https://bank.example/connect",
+    ])
+      expect(parseUrlElicitation(url(address)).url).toBe(address);
+  });
+
+  it.each([
+    ["http://bank.example/connect", "Only https URLs can be opened"],
+    ["javascript:alert(1)", "Only https URLs can be opened"],
+    ["data:text/html,<b>x</b>", "Only https URLs can be opened"],
+    ["file:///etc/passwd", "Only https URLs can be opened"],
+    ["https://user:pw@bank.example/", "The requested URL carries credentials"],
+    ["https://bank.example/" + "a".repeat(2100), "longer than 2048 characters"],
+    ["not a url", "not a valid address"],
+    ["", "needs a url"],
+  ])("refuses %j with invalid params: %s", (address, reason) => {
+    expect(() => parseUrlElicitation(url(address))).toThrow(
+      expect.objectContaining({
+        code: JSON_RPC_ERROR_CODES.invalidParams,
+        message: expect.stringContaining(reason),
+      }),
+    );
+  });
+
+  it.each([
+    [{ mode: "form", message: "x", requestedSchema: { type: "object" } }, "not URL mode"],
+    [{ mode: "url", url: "https://bank.example/", elicitationId: "el-1" }, "needs a message"],
+    [{ mode: "url", message: "Open", url: "https://bank.example/" }, "needs an elicitationId"],
+    [
+      { mode: "url", message: "Open", url: "https://bank.example/", elicitationId: "" },
+      "needs an elicitationId",
+    ],
+  ])("refuses an incomplete request with invalid params: %j", (params, reason) => {
+    expect(() => parseUrlElicitation(params)).toThrow(
+      expect.objectContaining({
+        code: JSON_RPC_ERROR_CODES.invalidParams,
+        message: expect.stringContaining(reason),
+      }),
     );
   });
 });

@@ -29,6 +29,12 @@ enum PlatformCapabilities {
     /// resolves and connects like any other host there.
     static let inAppTailnet = !isMacCatalyst
 
+    /// Where a link the person consented to open in an Ask card goes. iOS shows
+    /// Safari's own sheet over the app, which cannot read the page; a Mac opens
+    /// the default browser, because that is where a Mac opens a page and its
+    /// sheet would hand the page to the app's own windows.
+    static let consentLinksOpenInApp = !isMacCatalyst
+
     /// The app's folders under `~/Library` are shared with every other app.
     /// The Mac build is not sandboxed (it ships with Developer ID and will run
     /// the server), so its Library is the user's own, not a container.

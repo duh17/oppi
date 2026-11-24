@@ -146,6 +146,13 @@ describe("Pi's MCP connection seam for elicitation", () => {
 
   const NO_FIELDS = { message: "Hi?", requestedSchema: { type: "object", properties: {} } };
 
+  const LINK = {
+    mode: "url",
+    message: "Open this page",
+    url: "https://bank.example/connect",
+    elicitationId: "el-1",
+  };
+
   it("declares form elicitation to a server whose switch is on, and its questions reach Oppi", async () => {
     const { mcp, initialized, ask } = await connect({ elicitation: "form" });
     try {
@@ -153,9 +160,21 @@ describe("Pi's MCP connection seam for elicitation", () => {
       // No tool call is open to show it from, so Oppi itself answers cancel.
       expect(await ask(NO_FIELDS)).toMatchObject({ result: { action: "cancel" } });
       // Only form mode is declared: a URL question is refused with invalid params.
-      expect(
-        await ask({ mode: "url", message: "Open", url: "https://x.test", elicitationId: "e1" }),
-      ).toMatchObject({ error: { code: -32602 } });
+      expect(await ask(LINK)).toMatchObject({ error: { code: -32602 } });
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("declares URL mode too for form-and-links, and takes its questions", async () => {
+    const { mcp, initialized, ask } = await connect({ elicitation: "form-and-links" });
+    try {
+      expect(initialized).toEqual([
+        expect.objectContaining({ elicitation: { form: {}, url: {} } }),
+      ]);
+      // Neither mode can be answered without an open tool call to show the card under.
+      expect(await ask(NO_FIELDS)).toMatchObject({ result: { action: "cancel" } });
+      expect(await ask(LINK)).toMatchObject({ result: { action: "cancel" } });
     } finally {
       await mcp.close();
     }
@@ -210,6 +229,7 @@ function writeMcpJson(servers: Record<string, unknown>): void {
 }
 
 const ASKS = { oppi: { elicitation: "form" } };
+const LINKS = { oppi: { elicitation: "form-and-links" } };
 
 async function fixture(responses: FauxResponseStep[]) {
   const dir = makeTempDir("oppi-mcp-elicit-test-");
@@ -248,12 +268,16 @@ async function fixture(responses: FauxResponseStep[]) {
   const settled: string[] = [];
   let ended = 0;
   manager.subscribe(session.id, (message) => {
-    if (message.type === "extension_ui_request" && message.method === "ask") cards.push(message);
+    // A form question is an `ask`; a URL-mode one is a `confirm` carrying the address.
+    if (message.type === "extension_ui_request" && ["ask", "confirm"].includes(message.method))
+      cards.push(message);
     if (message.type === "extension_ui_settled") settled.push(message.id);
     if (message.type === "agent_end") ended += 1;
   });
-  const answer = (id: string, response: { value?: string; cancelled?: boolean }) =>
-    manager.respondToUIRequest(session.id, { type: "extension_ui_response", id, ...response });
+  const answer = (
+    id: string,
+    response: { value?: string; confirmed?: boolean; cancelled?: boolean },
+  ) => manager.respondToUIRequest(session.id, { type: "extension_ui_response", id, ...response });
   const results = async (): Promise<string[]> => {
     const history = (await manager.runCommand(session.id, { type: "get_messages" })) as {
       role: string;
@@ -389,6 +413,100 @@ describe("MCP elicitation in durable sessions", () => {
     await waitFor(() => f.settled.includes(f.cards[0]!.id), "the card going down");
     await waitFor(() => read(marker).includes("result choose_color"), "the server's answer");
     expect(read(marker)).toContain('result choose_color {"action":"cancel"}');
+  }, 30_000);
+
+  it("asks the person to open a page, and the accepted link completes the call", async () => {
+    const marker = join(agentDir, "demo.marker");
+    writeMcpJson({ demo: demoServer(marker, LINKS) });
+    const f = await fixture([call("mcp__demo__open_link"), fauxAssistantMessage("DONE")]);
+    await f.prompt("Connect my bank account");
+    await waitFor(() => f.cards.length === 1, "the link card");
+    const card = f.cards[0]!;
+    // One confirm carrying the address: the app draws the host and the whole URL from it.
+    expect(card).toMatchObject({
+      method: "confirm",
+      url: "https://bank.example/connect",
+      title: 'Asked by the MCP server "demo"',
+      extensionScopeId: "mcp:demo",
+      extensionDisplayName: "MCP · demo",
+    });
+    expect(card.message).toContain("connect your Example Bank account");
+    expect(card.questions).toBeUndefined();
+    expect(await f.answer(card.id, { confirmed: true })).toBe(true);
+    await waitFor(() => f.ended() > 0, "agent_end");
+
+    expect(f.settled).toContain(card.id);
+    expect((await f.results())[0]).toContain("you opened it");
+    expect(read(marker)).toContain('result open_link {"action":"accept"}');
+  }, 30_000);
+
+  it("declines a link the person ignores, and cancels one left to its deadline", async () => {
+    const marker = join(agentDir, "demo.marker");
+    writeMcpJson({ demo: demoServer(marker, { ...LINKS, timeout: 1 }) });
+    const f = await fixture([
+      call("mcp__demo__open_link"),
+      call("mcp__demo__open_link"),
+      fauxAssistantMessage("DONE"),
+    ]);
+    await f.prompt("Connect my bank account twice");
+    await waitFor(() => f.cards.length === 1, "the first link card");
+    await f.answer(f.cards[0]!.id, { cancelled: true });
+    await waitFor(() => f.cards.length === 2, "the second link card", 10_000);
+    // The deadline: nobody answers the second card.
+    await waitFor(() => f.settled.includes(f.cards[1]!.id), "the deadline", 5_000);
+    await waitFor(() => f.ended() > 0, "agent_end");
+
+    const answers = read(marker)
+      .split("\n")
+      .filter((line) => line.startsWith("result open_link"));
+    expect(answers).toEqual([
+      'result open_link {"action":"decline"}',
+      'result open_link {"action":"cancel"}',
+    ]);
+    const results = await f.results();
+    expect(results[0]).toContain("you declined");
+    expect(results[1]).toContain("the question was cancelled");
+  }, 30_000);
+
+  it("takes the card down as accepted when the server says the interaction completed", async () => {
+    const marker = join(agentDir, "demo.marker");
+    // The page was finished out of band: nobody answers the card.
+    writeMcpJson({
+      demo: demoServer(marker, { ...LINKS, env: { MCP_ELICIT_NOTIFY_MS: "400" } }),
+    });
+    const f = await fixture([call("mcp__demo__open_link"), fauxAssistantMessage("DONE")]);
+    await f.prompt("Connect my bank account");
+    await waitFor(() => f.cards.length === 1, "the link card");
+    // The notification takes the card down and answers accept, so the call finishes at once.
+    await waitFor(() => f.settled.includes(f.cards[0]!.id), "the card going down", 10_000);
+    await waitFor(() => f.ended() > 0, "agent_end");
+
+    expect((await f.results())[0]).toContain("you opened it");
+    expect(read(marker)).toContain('result open_link {"action":"accept"}');
+  }, 30_000);
+
+  it("refuses a page that is not https with invalid params, and form mode alone refuses every link", async () => {
+    const marker = (name: string) => join(agentDir, `${name}.marker`);
+    writeMcpJson({
+      links: demoServer(marker("links"), LINKS),
+      forms: demoServer(marker("forms"), ASKS),
+    });
+    const f = await fixture([
+      call("mcp__links__open_insecure_link"),
+      call("mcp__forms__open_link"),
+      fauxAssistantMessage("DONE"),
+    ]);
+    await f.prompt("Open a page over http, then one from a server that may not ask for links");
+    await waitFor(() => f.ended() > 0, "agent_end");
+
+    const results = await f.results();
+    expect(results[0]).toContain("the client refused the question (Only https URLs can be opened)");
+    // A server whose switch is form never hears `url`, so its link question is refused the same way.
+    expect(results[1]).toContain("the client refused the question");
+    expect(f.cards).toHaveLength(0);
+    expect(read(marker("links"))).toContain('"elicitation":{"form":{},"url":{}}');
+    expect(read(marker("forms"))).toContain('"elicitation":{"form":{}}');
+    expect(read(marker("forms"))).not.toContain('"url":{}');
   }, 30_000);
 
   it("asks from inside a codemode script the same way", async () => {

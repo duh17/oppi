@@ -41,6 +41,10 @@ enum AppOpenRequest: Equatable, Sendable {
     case invite(URL)
     /// http(s): the browser preference decides in-app or system.
     case webLink(URL)
+    /// A page the person consented to open in an Ask card (an MCP server's URL-mode question).
+    /// It must be a browser Oppi cannot read, so it never takes Oppi's browser pane: Safari's
+    /// sheet on iOS, the Mac's default browser, whatever the Browser setting says.
+    case consentLink(URL)
     /// `[[target]]`: a session, a workspace file, or a host file; may ask which.
     case resourceReference(ResourceReference)
     /// `[[file]]` inside a session-origin reader.
@@ -586,7 +590,7 @@ final class AppOpener {
     private func canRunNow(_ request: AppOpenRequest) -> Bool {
         if isInviteInFlight { return false }
         switch request {
-        case .webLink, .system:
+        case .webLink, .consentLink, .system:
             return true
         case .quickSession:
             return hasFinishedLaunch
@@ -661,6 +665,9 @@ final class AppOpener {
             outcome = .finished
         case .webLink(let url):
             presentWebLink(url)
+            outcome = .finished
+        case .consentLink(let url):
+            presentConsentLink(url)
             outcome = .finished
         case .system(let url):
             systemOpen(url)
@@ -1406,6 +1413,24 @@ final class AppOpener {
         }
         let replaced = InAppBrowserPresenter.present(url: url, from: screen)
         logWebLink(replaced ? .modalReplaced : .modal, fields)
+    }
+
+    /// A page an Ask card's person consented to open: Safari's sheet on iOS, which cannot read
+    /// it, and the Mac's default browser. It never takes a pane, whose web view Oppi reads, and
+    /// the Browser setting does not apply.
+    func presentConsentLink(_ url: URL) {
+        guard PlatformCapabilities.consentLinksOpenInApp else {
+            Self.logWebLink(.external)
+            systemOpen(url)
+            return
+        }
+        guard let window = navigation.window,
+              let screen = Router.focusedScreen(in: window) ?? window.rootViewController else {
+            Self.logWebLink(.noWindow)
+            return
+        }
+        let replaced = InAppBrowserPresenter.present(url: url, from: screen)
+        Self.logWebLink(replaced ? .modalReplaced : .modal)
     }
 
     // MARK: - Toasts

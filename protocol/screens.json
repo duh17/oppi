@@ -334,7 +334,7 @@
         },
         {
           "id": "config",
-          "footer": "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
+          "footer": "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session: on a card alone, or also as a link you consent to open in your browser. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
           "rows": [
             {
               "kind": "toggle",
@@ -375,10 +375,27 @@
               "disabled": false
             },
             {
-              "kind": "toggle",
+              "kind": "choice",
               "id": "elicitation",
               "label": "Ask Questions",
-              "value": false,
+              "value": "form-and-links",
+              "options": [
+                {
+                  "value": "off",
+                  "title": "Never",
+                  "footer": "The server is never told it may ask, and never asks."
+                },
+                {
+                  "value": "form",
+                  "title": "On a Card",
+                  "footer": "It may ask for typed answers on an Ask card while one of its tools runs."
+                },
+                {
+                  "value": "form-and-links",
+                  "title": "On a Card or Link",
+                  "footer": "It may also ask you to open a page, which the Ask card names and your browser opens."
+                }
+              ],
               "action": "elicitation",
               "disabled": false
             }
@@ -512,7 +529,7 @@
         },
         {
           "id": "config",
-          "footer": "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
+          "footer": "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session: on a card alone, or also as a link you consent to open in your browser. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
           "rows": [
             {
               "kind": "toggle",
@@ -553,10 +570,27 @@
               "disabled": false
             },
             {
-              "kind": "toggle",
+              "kind": "choice",
               "id": "elicitation",
               "label": "Ask Questions",
-              "value": true,
+              "value": "form",
+              "options": [
+                {
+                  "value": "off",
+                  "title": "Never",
+                  "footer": "The server is never told it may ask, and never asks."
+                },
+                {
+                  "value": "form",
+                  "title": "On a Card",
+                  "footer": "It may ask for typed answers on an Ask card while one of its tools runs."
+                },
+                {
+                  "value": "form-and-links",
+                  "title": "On a Card or Link",
+                  "footer": "It may also ask you to open a page, which the Ask card names and your browser opens."
+                }
+              ],
               "action": "elicitation",
               "disabled": false
             }

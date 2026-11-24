@@ -102,6 +102,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     private let questionTitleLabel = UILabel()
     private let markdownView = AssistantMarkdownContentView()
     private let selectionPillRow = UIView()
+    private let linkRow = AskLinkRowView()
     private let selectionPill = AskSelectionModePillView()
     private let optionsStack = UIStackView()
     private let multiSelectDone = UIButton(type: .system)
@@ -283,10 +284,13 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         ])
         questionTitleLabel.numberOfLines = 0
         questionTitleLabel.adjustsFontForContentSizeCategory = true
-        for view in [questionTitleLabel, markdownView, selectionPillRow, optionsStack, doneRow] as [UIView] {
+        for view in [
+            questionTitleLabel, markdownView, linkRow, selectionPillRow, optionsStack, doneRow
+        ] as [UIView] {
             contentStack.addArrangedSubview(view)
         }
         contentStack.setCustomSpacing(10, after: questionTitleLabel)
+        contentStack.setCustomSpacing(12, after: linkRow)
 
         NSLayoutConstraint.activate([
             contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
@@ -503,6 +507,9 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         titleLabel.setHiddenIfChanged(isSingleQuestionSingleSelect)
         backButton.setHiddenIfChanged(isSingleQuestionSingleSelect || currentPage == 0)
         backButton.configuration?.baseForegroundColor = colors.blue
+
+        linkRow.setHiddenIfChanged(request.link == nil)
+        linkRow.apply(link: request.link, colors: colors)
 
         guard let question = currentQuestion else { return }
         // The markdown view skips an unchanged configuration, so this only
@@ -780,6 +787,10 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     }
 
     private func selectOption(_ option: AskOption, question: AskQuestion) {
+        if let link = request?.link, option.value == ExtensionUIRequest.confirmValue {
+            // The person consented: open the page where the app cannot read it, then answer.
+            AskLinkOpener.open(link, from: self)
+        }
         cancelDictationIfNeeded(for: question.id)
         suppressKeyboard = false
         focusedQuestionId = nil

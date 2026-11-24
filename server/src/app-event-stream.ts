@@ -442,6 +442,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
           ...(event.timeoutAt !== undefined ? { timeoutAt: event.timeoutAt } : {}),
           ...(event.questions !== undefined ? { questions: event.questions } : {}),
           ...(event.allowCustom !== undefined ? { allowCustom: event.allowCustom } : {}),
+          ...(event.url !== undefined ? { url: event.url } : {}),
           ...(event.extensionScopeId !== undefined
             ? { extensionScopeId: event.extensionScopeId }
             : {}),

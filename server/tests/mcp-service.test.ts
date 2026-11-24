@@ -565,12 +565,13 @@ describe("MCP configuration boundary", () => {
     const entries = () => JSON.parse(readFileSync(path, "utf8")).mcpServers;
     const base = await routes(service);
     await api(base, `${GLOBAL}/echo`, "PATCH", { elicitation: "form" });
-    await api(base, `${GLOBAL}/other`, "PATCH", { elicitation: "form" });
+    await api(base, `${GLOBAL}/other`, "PATCH", { elicitation: "form-and-links" });
     expect(entries().echo.oppi).toEqual({ note: "kept", elicitation: "form" });
+    expect(entries().other.oppi).toEqual({ elicitation: "form-and-links" });
     const listed = await api<McpServersResponse>(base, `${GLOBAL}?cached=true`);
     expect(listed.scope.servers.map(({ name, elicitation }) => ({ name, elicitation }))).toEqual([
       { name: "echo", elicitation: "form" },
-      { name: "other", elicitation: "form" },
+      { name: "other", elicitation: "form-and-links" },
     ]);
 
     // Off is the default: the field goes, and an `oppi` object left empty goes with it.

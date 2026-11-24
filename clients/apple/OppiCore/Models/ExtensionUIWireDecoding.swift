@@ -3,7 +3,7 @@ import Foundation
 extension ExtensionUIRequest: Decodable {
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, method, title, options, message, placeholder, prefill
-        case timeout, timeoutAt, workspaceId, questions, allowCustom, extensionScopeId, extensionDisplayName
+        case timeout, timeoutAt, workspaceId, questions, allowCustom, url, extensionScopeId, extensionDisplayName
     }
 
     init(from decoder: Decoder) throws {
@@ -23,7 +23,8 @@ extension ExtensionUIRequest: Decodable {
             extensionScopeId: try c.decodeIfPresent(String.self, forKey: .extensionScopeId),
             extensionDisplayName: try c.decodeIfPresent(String.self, forKey: .extensionDisplayName),
             askQuestions: try c.decodeIfPresent([AskQuestion].self, forKey: .questions),
-            allowCustom: try c.decodeIfPresent(Bool.self, forKey: .allowCustom)
+            allowCustom: try c.decodeIfPresent(Bool.self, forKey: .allowCustom),
+            url: try c.decodeIfPresent(String.self, forKey: .url)
         )
     }
 }
@@ -46,10 +47,11 @@ extension ExtensionUIRequest {
         let extensionDisplayName: String?
         let questions: [AskQuestion]?
         let allowCustom: Bool?
+        let url: String?
 
         private enum CodingKeys: String, CodingKey {
             case id, method, title, options, message, placeholder, prefill
-            case timeout, timeoutAt, workspaceId, questions, allowCustom
+            case timeout, timeoutAt, workspaceId, questions, allowCustom, url
             case extensionScopeId, extensionDisplayName
         }
 
@@ -67,7 +69,8 @@ extension ExtensionUIRequest {
             extensionScopeId: String? = nil,
             extensionDisplayName: String? = nil,
             questions: [AskQuestion]? = nil,
-            allowCustom: Bool? = nil
+            allowCustom: Bool? = nil,
+            url: String? = nil
         ) {
             self.id = id
             self.method = method
@@ -83,6 +86,7 @@ extension ExtensionUIRequest {
             self.extensionDisplayName = extensionDisplayName
             self.questions = questions
             self.allowCustom = allowCustom
+            self.url = url
         }
 
         init(from decoder: Decoder) throws {
@@ -103,6 +107,7 @@ extension ExtensionUIRequest {
             extensionDisplayName = try c.decodeIfPresent(String.self, forKey: .extensionDisplayName)
             questions = try c.decodeIfPresent([AskQuestion].self, forKey: .questions)
             allowCustom = try c.decodeIfPresent(Bool.self, forKey: .allowCustom)
+            url = try c.decodeIfPresent(String.self, forKey: .url)
         }
     }
 
@@ -126,7 +131,8 @@ extension ExtensionUIRequest {
             extensionScopeId: snapshot.extensionScopeId,
             extensionDisplayName: snapshot.extensionDisplayName,
             askQuestions: snapshot.questions,
-            allowCustom: snapshot.allowCustom
+            allowCustom: snapshot.allowCustom,
+            url: snapshot.url
         )
     }
 }

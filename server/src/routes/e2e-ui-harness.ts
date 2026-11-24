@@ -780,6 +780,7 @@ function normalizeExtensionUIRequest(
     timeoutAt: numberField(body.timeoutAt),
     questions: askQuestionsField(body.questions),
     allowCustom: booleanField(body.allowCustom),
+    url: stringField(body.url),
     extensionScopeId: stringField(body.extensionScopeId),
     extensionDisplayName: stringField(body.extensionDisplayName),
   });

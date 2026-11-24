@@ -80,6 +80,8 @@ enum ExtensionSurfaceLinkRouting {
                 return "Opens the session's thread"
             case .webLink:
                 return "Opens the web page"
+            case .consentLink:
+                return "Opens the page in your browser"
             case .fileLink, .resourceReference, .sessionFile:
                 return "Opens the file"
             case .invite, .createWorkspace, .terminal, .pane, .pinned:

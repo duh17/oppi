@@ -71,6 +71,7 @@ extension ExtensionUIRequest {
         let allowCustom: Bool
         let customPlaceholder: String?
         let responseEncoding: AskResponseEncoding
+        var link: AskLink? = nil
         switch method {
         case "select":
             let values = options ?? []
@@ -83,10 +84,17 @@ extension ExtensionUIRequest {
             responseEncoding = .extensionSelect
 
         case "confirm":
-            askOptions = [
-                AskOption(value: Self.confirmValue, label: "Confirm"),
-                AskOption(value: Self.cancelValue, label: "Cancel"),
-            ]
+            // A URL-mode ask offers one address to open: the card names the host and shows the
+            // whole address, and Ignore declines. Nothing is fetched before the person taps.
+            if let asked = url.flatMap(AskLink.init(raw:)) {
+                askOptions = [AskOption(value: Self.confirmValue, label: "Open in Browser")]
+                link = asked
+            } else {
+                askOptions = [
+                    AskOption(value: Self.confirmValue, label: "Confirm"),
+                    AskOption(value: Self.cancelValue, label: "Cancel"),
+                ]
+            }
             allowCustom = false
             customPlaceholder = nil
             responseEncoding = .extensionConfirm
@@ -117,7 +125,8 @@ extension ExtensionUIRequest {
             timeout: timeout,
             workspaceId: workspaceId,
             customPlaceholder: customPlaceholder,
-            responseEncoding: responseEncoding
+            responseEncoding: responseEncoding,
+            link: link
         )
     }
 

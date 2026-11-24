@@ -5,14 +5,15 @@ import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./t
 
 export class McpError extends HttpStatusError {}
 export const MCP_EXPOSURES = ["codemode", "deferred", "direct", "hidden"] as const;
-export const MCP_ELICITATIONS: readonly McpElicitation[] = ["off", "form"];
+export const MCP_ELICITATIONS: readonly McpElicitation[] = ["off", "form", "form-and-links"];
 /**
  * A server entry's elicitation switch, Oppi's own field: `oppi.elicitation` in its `mcp.json`
- * entry, which Pi keeps and ignores. Anything but `form` is off.
+ * entry, which Pi keeps and ignores. Anything but `form` or `form-and-links` is off.
  */
 export function elicitationOf(entry: object): McpElicitation {
   const oppi = (entry as { oppi?: unknown }).oppi;
-  return isRecord(oppi) && oppi.elicitation === "form" ? "form" : "off";
+  const value = isRecord(oppi) ? oppi.elicitation : undefined;
+  return MCP_ELICITATIONS.includes(value as McpElicitation) ? (value as McpElicitation) : "off";
 }
 export function readMcpDocument(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};

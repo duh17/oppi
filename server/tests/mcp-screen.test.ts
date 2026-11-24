@@ -203,16 +203,25 @@ describe("MCP Servers plugin screen", () => {
         }),
       { timeout: 3000 },
     );
-    // Ask Questions: on writes the server's elicitation switch, off clears it.
+    // Ask Questions: one choice of three, each written to the server's elicitation switch.
     const asks = () =>
       c
         .page("detail")
         ?.sections.find((s) => s.id === "config")
         ?.rows.find((row) => row.id === "elicitation");
-    expect(asks()).toMatchObject({ kind: "toggle", value: false });
+    expect(asks()).toMatchObject({
+      kind: "choice",
+      value: "off",
+      options: [
+        expect.objectContaining({ value: "off" }),
+        expect.objectContaining({ value: "form" }),
+        expect.objectContaining({ value: "form-and-links" }),
+      ],
+    });
     for (const [call, value, saved] of [
-      ["q1", true, "form"],
-      ["q2", false, "off"],
+      ["q1", "form", "form"],
+      ["q2", "form-and-links", "form-and-links"],
+      ["q3", "off", "off"],
     ] as const) {
       c.send({
         type: "act",
@@ -224,7 +233,7 @@ describe("MCP Servers plugin screen", () => {
       });
       expect(await c.result(call)).toEqual({ type: "result", call, ok: true });
       expect(calls.at(-1)).toEqual(["patch", "global", "echo", { elicitation: saved }]);
-      await vi.waitFor(() => expect(asks()).toMatchObject({ value }));
+      await vi.waitFor(() => expect(asks()).toMatchObject({ value: saved }));
     }
 
     c.watch("add", "add");

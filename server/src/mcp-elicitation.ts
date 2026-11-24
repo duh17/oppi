@@ -22,6 +22,12 @@
  * The server's words reach the card as written: its message and descriptions go into a
  * question's Markdown `context` escaped, so a server cannot add links, images, or HTML. The
  * first question's context names the server, which the spec requires the client to show.
+ *
+ * URL mode (`parseUrlElicitation`, `linkRequest`) is one `confirm` request carrying the server's
+ * `url`: the person reads the host and the whole address and opens it in a browser the app cannot
+ * read, which is the only way a server may collect a secret or a third-party sign-in. Its message
+ * is escaped the same way, because the spec forbids links in server text; the `url` field is the
+ * one address the card offers. `accept` means the person opened it, not that the sign-in worked.
  */
 import { JSON_RPC_ERROR_CODES, McpError } from "@earendil-works/pi-mcp";
 import { isRecord } from "./json-shape.js";
@@ -33,8 +39,9 @@ type AskOption = AskQuestion["options"][number];
 /** A value the server receives for one property. */
 export type ElicitValue = string | number | boolean | string[];
 export type ElicitContent = Record<string, ElicitValue>;
+/** A form-mode accept carries the content asked for; a URL-mode one only says the person opened it. */
 export type ElicitResult =
-  { action: "accept"; content: ElicitContent } | { action: "decline" } | { action: "cancel" };
+  { action: "accept"; content?: ElicitContent } | { action: "decline" } | { action: "cancel" };
 
 type Format = "email" | "uri" | "date" | "date-time";
 interface Option {
@@ -75,6 +82,14 @@ export interface ElicitationForm {
   readonly message: string;
   /** In the schema's property order. */
   readonly fields: readonly Field[];
+}
+
+/** A URL-mode question: the person opens `url` in a browser the app cannot read. */
+export interface ElicitationLink {
+  readonly message: string;
+  /** The server's opaque id for this interaction, which its completion notification repeats. */
+  readonly elicitationId: string;
+  readonly url: string;
 }
 
 /** What one card asks: every property first, then the ones an answer left missing or wrong. */
@@ -259,6 +274,77 @@ export function firstAsk(form: ElicitationForm): ElicitationAsk {
   return { fields: form.fields, reasons: new Map(), first: true };
 }
 
+/** A loopback host, where `http` is a development address rather than a leak. */
+function loopback(hostname: string): boolean {
+  return (
+    hostname === "[::1]" ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  );
+}
+
+/** The card shows the whole address, so a longer one is refused rather than shown cut. */
+const MAX_URL_CHARS = 2048;
+
+/**
+ * The address a URL-mode request asks the person to open, or the reason the request is refused
+ * (`invalidParams`, which the client returns to the server). The spec requires a valid URL and an
+ * `https` one outside development; only `http` on a loopback host is allowed beside it. A URL
+ * carrying credentials is refused: the spec forbids secrets in the address, and the host is the
+ * only thing the card can highlight. Every other scheme — `javascript:`, `data:`, `file:` — is
+ * never opened.
+ */
+function validUrl(value: unknown): string {
+  if (typeof value !== "string" || !value) throw invalid("A URL-mode request needs a url");
+  if (value.length > MAX_URL_CHARS)
+    throw invalid(`The requested URL is longer than ${MAX_URL_CHARS} characters`);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalid("The requested URL is not a valid address");
+  }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback(url.hostname)))
+    throw invalid("Only https URLs can be opened");
+  if (url.username || url.password) throw invalid("The requested URL carries credentials");
+  return url.href;
+}
+
+/**
+ * The URL-mode question an `elicitation/create` request asks: a message, the server's id, and the
+ * address to open. Throws `invalidParams` for a request that is not URL mode, an unusable URL, or
+ * a missing message (the title alone would then be drawn as Markdown).
+ */
+export function parseUrlElicitation(params: unknown): ElicitationLink {
+  if (!isRecord(params)) throw invalid("elicitation/create needs params");
+  if (params.mode !== "url") throw invalid("This elicitation is not URL mode");
+  const message = nonEmpty(params.message);
+  if (!message) throw invalid("A URL-mode request needs a message");
+  const url = validUrl(params.url);
+  const elicitationId = nonEmpty(params.elicitationId);
+  if (!elicitationId) throw invalid("A URL-mode request needs an elicitationId");
+  return { message, elicitationId, url };
+}
+
+/**
+ * The card a URL-mode question asks: one `confirm` carrying the address, which the app draws with
+ * the host named, the whole URL, and an Open in Browser button. The server's message is escaped
+ * like a form's, so the only address on the card is the one the person consents to.
+ */
+export function linkRequest(
+  link: ElicitationLink,
+  server: string,
+): Pick<UIRequest, "method" | "title" | "message" | "url"> {
+  return {
+    method: "confirm",
+    // A title with a message under it is drawn verbatim, so it carries no Markdown.
+    title: titleLine(`Asked by the MCP server "${server}"`),
+    message: escaped(link.message),
+    url: link.url,
+  };
+}
+
 function range(low: number | undefined, high: number | undefined, unit = ""): string {
   if (low !== undefined && high !== undefined) return `from ${low} to ${high}${unit}`;
   if (low !== undefined) return `of at least ${low}${unit}`;
@@ -336,11 +422,12 @@ export function askQuestions(
   form: ElicitationForm,
   ask: ElicitationAsk,
   server: string,
-): Pick<UIRequest, "questions" | "allowCustom"> {
+): Pick<UIRequest, "method" | "questions" | "allowCustom"> {
   const asking = `Asked by the MCP server \`${server}\``;
   const message = form.message.trim();
   if (form.fields.length === 0)
     return {
+      method: "ask",
       questions: [
         {
           id: CONFIRM,
@@ -380,6 +467,7 @@ export function askQuestions(
     };
   });
   return {
+    method: "ask",
     questions,
     allowCustom: ask.fields.some((field) => field.kind === "text" || field.kind === "number"),
   };

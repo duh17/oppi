@@ -5,6 +5,7 @@
 import type {
   McpAddServerRequest,
   McpAuthFlowSnapshot,
+  McpElicitation,
   McpExposure,
   McpScopeSnapshot,
   McpServerSummary,
@@ -79,6 +80,38 @@ const exposureOptions = EXPOSURES.map(({ value, title, explanation }) => ({
 }));
 const exposureOf = (value: McpExposure): Exposure =>
   EXPOSURES.find((exposure) => exposure.value === value) ?? CODE_MODE;
+
+interface Questions {
+  value: McpElicitation;
+  title: string;
+  footer: string;
+}
+/** The elicitation switch as the screen offers it: never, on a card, or also to a page. */
+const NEVER: Questions = {
+  value: "off",
+  title: "Never",
+  footer: "The server is never told it may ask, and never asks.",
+};
+const QUESTIONS: Questions[] = [
+  NEVER,
+  {
+    value: "form",
+    title: "On a Card",
+    footer: "It may ask for typed answers on an Ask card while one of its tools runs.",
+  },
+  {
+    value: "form-and-links",
+    title: "On a Card or Link",
+    footer: "It may also ask you to open a page, which the Ask card names and your browser opens.",
+  },
+];
+const questionsOptions = QUESTIONS.map(({ value, title, footer }) => ({
+  value,
+  title,
+  footer,
+}));
+const questionsOf = (value: McpElicitation): Questions =>
+  QUESTIONS.find((questions) => questions.value === value) ?? NEVER;
 
 const STATES: Record<string, { text: string; tone: ScreenTone }> = {
   connected: { text: "Connected", tone: "success" },
@@ -245,7 +278,7 @@ export function serverPage(probe: McpProbe, name: string): ScreenPage | { gone: 
     {
       id: "config",
       footer:
-        "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
+        "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session: on a card alone, or also as a link you consent to open in your browser. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
       rows: [
         {
           kind: "toggle",
@@ -265,10 +298,11 @@ export function serverPage(probe: McpProbe, name: string): ScreenPage | { gone: 
           disabled: locked,
         },
         {
-          kind: "toggle",
+          kind: "choice",
           id: "elicitation",
           label: "Ask Questions",
-          value: entry.elicitation === "form",
+          value: questionsOf(entry.elicitation).value,
+          options: questionsOptions,
           action: "elicitation",
           disabled: locked,
         },

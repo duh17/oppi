@@ -21,6 +21,8 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
     let workspaceId: String?
     let customPlaceholder: String?
     let responseEncoding: AskResponseEncoding
+    /// The address a `confirm` asks the person to open, when the request carries one.
+    let link: AskLink?
 
     init(
         id: String,
@@ -30,7 +32,8 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         timeout: Int?,
         workspaceId: String? = nil,
         customPlaceholder: String? = nil,
-        responseEncoding: AskResponseEncoding = .ask
+        responseEncoding: AskResponseEncoding = .ask,
+        link: AskLink? = nil
     ) {
         self.id = id
         self.sessionId = sessionId
@@ -40,6 +43,7 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         self.workspaceId = workspaceId
         self.customPlaceholder = customPlaceholder
         self.responseEncoding = responseEncoding
+        self.link = link
     }
 
     init(from decoder: Decoder) throws {
@@ -52,10 +56,56 @@ struct AskRequest: Identifiable, Sendable, Equatable, Decodable {
         workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
         customPlaceholder = try c.decodeIfPresent(String.self, forKey: .customPlaceholder)
         responseEncoding = .ask
+        // Built from an extension request rather than decoded: the wire carries no link.
+        link = nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, sessionId, questions, allowCustom, timeout, workspaceId, customPlaceholder
+    }
+}
+
+/// The address a `confirm` asks the person to open: an MCP server's URL-mode question.
+///
+/// The card names the host, shows the whole address, and warns when the host is written in a way
+/// that can pass for another site (Punycode, or characters outside ASCII). Nothing here fetches
+/// the address; the app opens it in a browser it cannot read, and only after a tap.
+struct AskLink: Sendable, Equatable {
+    let url: URL
+    /// The address as it was sent, shown whole for the person to read.
+    let address: String
+    /// The host on its own, which is the part that decides where this goes.
+    let host: String
+    /// Why the host deserves a second look, when it does.
+    let warning: String?
+
+    init?(raw: String) {
+        let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty,
+              let url = URL(string: address),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host(), !host.isEmpty
+        else { return nil }
+        self.url = url
+        self.address = address
+        self.host = host
+        self.warning = Self.lookAlike(host)
+    }
+
+    /// A host that can pass for another: a Punycode label, or anything outside ASCII.
+    private static func lookAlike(_ host: String) -> String? {
+        let punycode = host
+            .lowercased()
+            .split(separator: ".")
+            .contains { $0.hasPrefix("xn--") }
+        if punycode {
+            return "This address uses Punycode, which can disguise a different site."
+        }
+        if !host.allSatisfy(\.isASCII) {
+            return "This address has characters outside plain ASCII, which can look like another site."
+        }
+        return nil
     }
 }
 

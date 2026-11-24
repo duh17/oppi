@@ -579,21 +579,22 @@ export class DurableMcp {
     const createTransport =
       this.options.sandbox?.createTransport ?? this.internals.createDefaultTransport;
     for (const server of this.servers) {
-      const elicitation =
-        elicitationOf(server.entry.config) === "form"
+      const elicitation = elicitationOf(server.entry.config);
+      const ask =
+        elicitation !== "off"
           ? new McpServerElicitation({
               sessionId: this.options.sessionId,
               server: server.entry.name,
               timeoutMs: () => connection.timeoutMs,
               conversation,
+              links: elicitation === "form-and-links",
             })
           : undefined;
       const connection = new this.internals.McpServerConnection({
         entry: server.entry,
         cwd: this.options.cwd,
-        createTransport: elicitation
-          ? (entry, cwd, authProvider) =>
-              elicitation.transport(createTransport(entry, cwd, authProvider))
+        createTransport: ask
+          ? (entry, cwd, authProvider) => ask.transport(createTransport(entry, cwd, authProvider))
           : createTransport,
         credentials: this.credentials,
         providerToken: this.options.providerToken,
@@ -602,7 +603,7 @@ export class DurableMcp {
         onChange: (changed) => this.onConnectionChange(server, changed),
       });
       server.connection = connection;
-      if (elicitation) server.elicitation = elicitation;
+      if (ask) server.elicitation = ask;
       if (server.snapshot) continue;
       server.ready = connection.getClient().then(
         () => undefined,
