@@ -2,6 +2,15 @@ import UIKit
 
 // MARK: - Safe-sizing cell
 
+/// A row content view whose height, while it is live, stays fixed whatever
+/// its content does. `SafeSizingCell` measures such a row once per width and
+/// text size and reuses that height for its live ticks.
+protocol LiveFixedHeightRowContent: UIView {
+    /// The height the row holds while live, or nil when its height follows
+    /// its content (finished, or nothing shown yet).
+    var liveFixedHeight: CGFloat? { get }
+}
+
 /// UICollectionViewCell subclass that bypasses UIKit's content-view size
 /// assertion entirely.
 ///
@@ -37,6 +46,10 @@ final class SafeSizingCell: UICollectionViewCell {
     /// clears it in `prepareForReuse`.
     var configuredTimelineKind: TimelineCellFactory.Kind?
     var cachedStreamingHeight: CGFloat?
+    /// For a row that holds a fixed height while live
+    /// (`LiveFixedHeightRowContent`), what `cachedStreamingHeight` was
+    /// measured under; nil when the cache is the streaming assistant's.
+    private var cachedLiveFixedHeightKey: LiveFixedHeightKey?
     /// Width `cachedStreamingHeight` was measured at. A height cached at another
     /// width is wrong (too tall wider, clipped narrower), so it is discarded.
     private var cachedStreamingWidth: CGFloat?
@@ -220,7 +233,27 @@ final class SafeSizingCell: UICollectionViewCell {
     func invalidateStreamingHeightCache() {
         cachedStreamingHeight = nil
         cachedStreamingWidth = nil
+        cachedLiveFixedHeightKey = nil
         lastFullSizeComputeNs = 0
+    }
+
+    /// The key a live fixed-height row's measured height holds under: the
+    /// height its content keeps and the text size. The width is checked
+    /// apart, with the streaming assistant's.
+    private struct LiveFixedHeightKey: Equatable {
+        let fixedHeight: CGFloat
+        let contentSizeCategory: UIContentSizeCategory
+    }
+
+    private var liveFixedHeightKey: LiveFixedHeightKey? {
+        guard !isStreamingAssistant,
+              let fixedHeight = (contentView as? LiveFixedHeightRowContent)?.liveFixedHeight else {
+            return nil
+        }
+        return LiveFixedHeightKey(
+            fixedHeight: fixedHeight,
+            contentSizeCategory: traitCollection.preferredContentSizeCategory
+        )
     }
 
     override func preferredLayoutAttributesFitting(
@@ -240,6 +273,16 @@ final class SafeSizingCell: UICollectionViewCell {
         if !isStreamingAssistant, let layout = timelineLayout,
            let restored = layout.unmeasuredHeight(at: attributes.indexPath, width: attributes.size.width) {
             attributes.size = CGSize(width: attributes.size.width, height: restored)
+            return attributes
+        }
+
+        // A live row that holds a fixed height measures once per width and
+        // text size; its ticks change only what scrolls inside it. Once it
+        // stops holding (it finished), the key is nil and it measures again.
+        let fixedHeightKey = liveFixedHeightKey
+        if let fixedHeightKey, fixedHeightKey == cachedLiveFixedHeightKey,
+           let cached = cachedStreamingHeight {
+            attributes.size = CGSize(width: attributes.size.width, height: cached)
             return attributes
         }
 
@@ -289,6 +332,9 @@ final class SafeSizingCell: UICollectionViewCell {
             lastFullSizeComputeNs = DispatchTime.now().uptimeNanoseconds
         } else {
             resolvedHeight = height
+            cachedLiveFixedHeightKey = fixedHeightKey
+            cachedStreamingHeight = fixedHeightKey == nil ? nil : height
+            cachedStreamingWidth = fixedHeightKey == nil ? nil : width
         }
 
         attributes.size = CGSize(width: width, height: resolvedHeight)

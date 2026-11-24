@@ -82,7 +82,8 @@ struct ThinkingTimelineRowConfiguration: UIContentConfiguration {
     }
 }
 
-final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowInteractionProvider {
+final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowInteractionProvider,
+    LiveFixedHeightRowContent {
     private static let bubblePadding: CGFloat = 10
     private static let brainIndent: CGFloat = 14 + 6 // icon width + spacing
     /// Fraction of the bubble height where the fade begins (bottom 30%).
@@ -559,6 +560,13 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
     }
 
     // MARK: - Height
+
+    /// While streaming, the bubble is `maxBubbleHeight` at every width and
+    /// length (`updateBubbleHeight`); an empty live row hides it instead.
+    var liveFixedHeight: CGFloat? {
+        guard !currentConfiguration.isDone, !bubbleView.isHidden else { return nil }
+        return currentConfiguration.maxBubbleHeight
+    }
 
     private func updateBubbleHeight(forWidth width: CGFloat) {
         guard !bubbleView.isHidden, width > 0 else {

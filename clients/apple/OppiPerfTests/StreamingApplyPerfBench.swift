@@ -604,6 +604,64 @@ struct StreamingApplyPerfBench {
         measureTickBreakdown(name: "table", answer: Self.makeTableHeavyAnswer())
     }
 
+    /// A live thinking row growing at the bottom of an 80+ row timeline, each
+    /// tick reconfiguring that one row: the slow-apply case behind
+    /// `experience.tm99.app_timeline_apply_duration_ms`, where the snapshot
+    /// apply configures the row and then sizes it (`SafeSizingCell`). Reports
+    /// the tick time (apply plus layout) and the row measures per tick
+    /// (`ChatTimelinePerf.rowMeasureCount`).
+    @Test("Streaming tick: live thinking row")
+    func liveThinkingRowTick() {
+        let h = Harness()
+        let baseItems = Self.buildTimeline(turnCount: Self.turnCount)
+        let thinkingID = "thinking-live"
+        func items(_ preview: String) -> [ChatItem] {
+            baseItems + [
+                .userMessage(id: "user-live", text: "Why does the cache miss?", timestamp: Date()),
+                .thinking(id: thinkingID, preview: preview, hasMore: false, isDone: false),
+            ]
+        }
+
+        var preview = "Looking at the cache key first."
+        h.apply(items: items(preview))
+        h.collectionView.layoutIfNeeded()
+        let last = IndexPath(item: h.coordinator.currentIDs.count - 1, section: 0)
+        h.collectionView.scrollToItem(at: last, at: .bottom, animated: false)
+        h.collectionView.layoutIfNeeded()
+
+        var tick = PhaseSamples()
+        var measures = 0
+        for index in 0..<(Self.warmupTicks + Self.measureTicks) {
+            preview += index.isMultiple(of: 6)
+                ? "\n\nNext, the width the height was measured at (step \(index))."
+                : " The key also carries the text size, so step \(index) cannot reuse a stale height."
+            let tickItems = items(preview)
+            let measuresBefore = ChatTimelinePerf.rowMeasureCount
+            let start = DispatchTime.now().uptimeNanoseconds
+            h.apply(items: tickItems)
+            h.collectionView.layoutIfNeeded()
+            let elapsed = DispatchTime.now().uptimeNanoseconds &- start
+            if index >= Self.warmupTicks {
+                tick.ns.append(elapsed)
+                measures += ChatTimelinePerf.rowMeasureCount - measuresBefore
+            }
+        }
+
+        let stats = Stats(durationsNs: tick.ns)
+        print("[TickBreakdown] thinking \(tick.line("timeline-tick"))")
+        print("METRIC thinking_tick_avg_us=\(String(format: "%.1f", stats.avgUs))")
+        print("METRIC thinking_tick_p50_us=\(String(format: "%.1f", stats.p50Us))")
+        print("METRIC thinking_tick_p95_us=\(String(format: "%.1f", stats.p95Us))")
+        print("METRIC thinking_row_measures_per_tick=\(String(format: "%.2f", Double(measures) / Double(tick.ns.count)))")
+
+        let row = h.coordinator.currentItemByID[thinkingID]
+        if case .thinking(_, let finalPreview, _, false) = row {
+            #expect(finalPreview == preview, "the live row must have taken every tick")
+        } else {
+            Issue.record("Expected the live thinking row at the end of the bench")
+        }
+    }
+
     /// Cold configure+size of 80 real collapsed tool `SafeSizingCell`s.
     /// Descriptor-only builder time is not the measurement; each sample paints
     /// a cell and asks it to self-size.
