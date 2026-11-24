@@ -1,0 +1,1 @@
+- **Client:** A session row's saved-Agent picture no longer stays the generic person symbol when its icon could not be fetched: the app asks again with a growing delay, so the artwork appears on its own once the network allows it instead of waiting for a relaunch.

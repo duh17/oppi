@@ -52,9 +52,11 @@ final class IconAssetCache {
     private var inFlight: [String: InFlight] = [:]
     /// One fetch per asset at a time, shared by every decode size and `data`.
     private var byteLoads: [String: Task<Data, Error>] = [:]
-    /// Assets this cache could not load. Its fallback is what it draws for them
-    /// until a new cache replaces it, so a failing icon never refetches in a loop.
-    private var failed: Set<String> = []
+    /// Assets this cache could not load, each with whether the server's own
+    /// answer was final. Only an asset the server does not have stays failed:
+    /// a fetch that could not happen now (no route, a timeout, a server
+    /// restarting) is asked again, so a row never keeps a fallback for hours.
+    private var failures: [String: Bool] = [:]
 
     init(
         fetch: @escaping Fetch,
@@ -181,8 +183,44 @@ final class IconAssetCache {
         "\(assetId):\(Int(size.rounded(.up)))"
     }
 
+    /// Whether this cache could not draw the asset on its last ask: what it draws
+    /// for it now is the fallback, and `failureIsFinal` says whether that stands.
     func hasFailedLoad(assetId: String) -> Bool {
-        failed.contains(assetId)
+        failures[assetId] != nil
+    }
+
+    /// Whether the fallback this asset draws is the last thing it will draw: the
+    /// server answered that it has no such icon, so asking again cannot help.
+    func failureIsFinal(assetId: String) -> Bool {
+        failures[assetId] == true
+    }
+
+    /// Whether asking again could still draw this asset. Every failure but the
+    /// server's own missing-asset answer can pass.
+    func canRetryLoad(assetId: String) -> Bool {
+        failures[assetId] != true
+    }
+
+    /// Forgets a failure asking again could clear, so the redraw a retry asks for
+    /// fetches the asset instead of drawing the fallback as final. A final
+    /// failure stays, so an icon the server does not have never refetches in a loop.
+    @discardableResult
+    func clearRetryableFailure(assetId: String) -> Bool {
+        guard failures[assetId] == false else { return false }
+        failures[assetId] = nil
+        return true
+    }
+
+    /// Whether the server's answer means the asset will never come. Its bytes are
+    /// content-addressed, so an asset the server holds is those bytes on every
+    /// ask; one it does not have, or cannot store, never becomes one.
+    private static func isFinalFailure(_ error: Error) -> Bool {
+        switch error {
+        case APIError.server(let status, _), APIError.codedServer(let status, _, _):
+            return status == 404 || status == 410 || status == 422
+        default:
+            return false
+        }
     }
 
     /// Drops what this cache decoded and fetched, for a new API client. The
@@ -190,7 +228,7 @@ final class IconAssetCache {
     func removeAll() {
         entries.removeAllObjects()
         rawData.removeAllObjects()
-        failed.removeAll()
+        failures.removeAll()
         byteLoads.values.forEach { $0.cancel() }
         byteLoads.removeAll()
         let pending = inFlight.values
@@ -269,9 +307,10 @@ final class IconAssetCache {
             request.waiters.values.forEach { $0.resume(returning: entry.image) }
         case .failure(let error):
             // A cancel (a reconnect clears the cache) says nothing about the
-            // asset; anything else means this cache cannot draw it.
+            // asset. Anything else is remembered, with whether a later ask could
+            // still draw it.
             if !(error is CancellationError) {
-                failed.insert(assetId)
+                failures[assetId] = Self.isFinalFailure(error)
             }
             request.waiters.values.forEach { $0.resume(throwing: error) }
         }

@@ -40,8 +40,10 @@ enum IconShape: Hashable, Sendable {
 /// when it is decoded, and until then the fallback symbol draws and the load
 /// starts. `.oppiEntityIconDidLoad` announces pixels that arrived, and
 /// `loadGeneration` is the redraw key for a row that compares its inputs. A load
-/// that fails leaves the fallback final for that cache: no redraw, no second
-/// fetch. Every image is drawn always-original, so a `UIMenu` keeps its colors.
+/// that could not happen now is asked again on a backoff ladder, so a row drawn
+/// while the network was down draws the artwork once it is back; only an icon the
+/// server does not have leaves the fallback final. Every image is drawn
+/// always-original, so a `UIMenu` keeps its colors.
 @MainActor
 enum EntityIcon {
     /// A provider's or server's symbol takes 0.78 of the box it is asked for.
@@ -350,10 +352,11 @@ enum EntityIcon {
                 }
                 return (image, true)
             }
-            // No cache can load it, or this cache's load already failed: the
-            // fallback is final.
-            guard let assets, !assets.hasFailedLoad(assetId: assetId) else {
-                return (fallbackTile, true)
+            // No cache can load it, or this cache cannot draw it: the fallback is
+            // final only when asking again could not change that.
+            guard let assets else { return (fallbackTile, true) }
+            guard !assets.hasFailedLoad(assetId: assetId) else {
+                return (fallbackTile, assets.failureIsFinal(assetId: assetId))
             }
             startLoad(assetId: assetId, size: artworkSize(box), assets: assets)
             return (fallbackTile, false)
@@ -521,6 +524,17 @@ enum EntityIcon {
 
     // MARK: - Artwork loads
 
+    /// How long a load that could not happen now waits before the next ask: quick
+    /// enough that a row heals while the person watches, then slow enough that a
+    /// phone left offline asks the network rarely.
+    private static let retryWaits: [Duration] = [
+        .seconds(1), .seconds(3), .seconds(10), .seconds(30), .seconds(120), .seconds(300),
+    ]
+
+    /// The retry waiting for one asset in one cache, and how many asks it has had,
+    /// so a repeated failure backs off instead of hammering a network that is down.
+    private static var retries: [String: (task: Task<Void, Never>, attempts: Int)] = [:]
+
     private static func startLoad(assetId: String, size: CGFloat, assets: IconAssetCache) {
         // One load per asset, size, and cache: a replaced cache is a different
         // server's artwork, so it loads on its own.
@@ -531,13 +545,37 @@ enum EntityIcon {
             do {
                 _ = try await assets.image(assetId: assetId, size: size)
             } catch {
-                // The cache remembers the failure (and ignores a cancel), so its
-                // fallback is final with nothing announced and nothing refetched.
+                // The cache remembers the failure (and ignores a cancel). One the
+                // server may yet answer is asked again, so a row drawn while the
+                // network was down draws the icon instead of keeping the symbol.
+                retries[retryKey(assetId: assetId, assets: assets)]?.task.cancel()
+                scheduleRetry(assetId: assetId, assets: assets)
                 return
             }
+            retries[retryKey(assetId: assetId, assets: assets)] = nil
             loadGeneration += 1
             NotificationCenter.default.post(name: .oppiEntityIconDidLoad, object: assetId)
         }
+    }
+
+    /// The next ask for an asset this cache could not fetch: clearing the failure
+    /// is what makes the redraw fetch rather than draw the fallback as final, and
+    /// the announcement is what redraws every view that drew that fallback.
+    private static func scheduleRetry(assetId: String, assets: IconAssetCache) {
+        guard assets.canRetryLoad(assetId: assetId) else { return }
+        let key = retryKey(assetId: assetId, assets: assets)
+        let attempts = (retries[key]?.attempts ?? 0) + 1
+        let wait = retryWaits[min(attempts, retryWaits.count) - 1]
+        retries[key] = (Task { @MainActor in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, assets.clearRetryableFailure(assetId: assetId) else { return }
+            loadGeneration += 1
+            NotificationCenter.default.post(name: .oppiEntityIconDidLoad, object: assetId)
+        }, attempts)
+    }
+
+    private static func retryKey(assetId: String, assets: IconAssetCache) -> String {
+        "\(assetId):\(ObjectIdentifier(assets))"
     }
 
     // MARK: - Cache key

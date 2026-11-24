@@ -11,6 +11,10 @@ import UIKit
 @Suite("Session row Agent picture")
 struct SessionRowAgentPictureTests {
     private let assetId = "ia_" + String(repeating: "R", count: 43)
+    /// An asset no other test draws: `EntityIcon` keeps one process-wide raster
+    /// cache, keyed by the asset and the cache's identity, so tests that drew the
+    /// same asset could hand each other their fallbacks.
+    private let unreachableAssetId = "ia_" + String(repeating: "Q", count: 43)
 
     private func session(agentIcon: IconChoice) -> Session {
         var session = Session(
@@ -84,6 +88,31 @@ struct SessionRowAgentPictureTests {
 
         let picture = try await drawnCentre(onceItIsThePictureIn: { badge })
         #expect(picture.r > 180 && picture.b < 160, "the arriving picture replaces the fallback: \(picture)")
+    }
+
+    /// The owner's report: rows showed the person symbol on a launch whose icon
+    /// fetches could not reach the server, and kept it long after the network
+    /// came back. A fetch that could not happen now is asked again, so a row
+    /// heals itself instead of waiting for a relaunch.
+    @Test func theRowsCircleShowsThePictureWhenAFailedFetchIsAskedAgain() async throws {
+        let source = FlakyIconSource()
+        let cache = IconAssetCache(
+            fetch: { _ in try await source.bytes() },
+            decode: { _, _ in (Self.solid(.systemPink, side: 8), NSObject()) }
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 430, height: 300))
+        window.isHidden = false
+        defer { hideTestWindow(window) }
+
+        let row = makeRow(agentIcon: .image(assetId: unreachableAssetId), cache: cache, in: window)
+        let badge = try badge(in: row)
+        let fallback = drawnCentre(of: badge)
+        #expect(!(fallback.r > 180 && fallback.b < 160), "the row draws the person fallback first: \(fallback)")
+
+        // The first ask never reached the server; the row is what a person sees
+        // until the next one, which succeeds.
+        let picture = try await drawnCentre(onceItIsThePictureIn: { badge }, timeout: .seconds(8))
+        #expect(picture.r > 180 && picture.b < 160, "the retried fetch draws the picture: \(picture)")
     }
 
     /// The list's own configure: the row is drawn while the connection has no
@@ -191,6 +220,18 @@ struct SessionRowAgentPictureTests {
             colour.setFill()
             context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         }
+    }
+}
+
+/// An icon source whose first ask cannot reach the server, as a launch on a
+/// phone whose route is not up yet: every ask after it answers with bytes.
+private actor FlakyIconSource {
+    private var asked = 0
+
+    func bytes() async throws -> Data {
+        asked += 1
+        if asked == 1 { throw URLError(.networkConnectionLost) }
+        return Data([1, 2, 3])
     }
 }
 

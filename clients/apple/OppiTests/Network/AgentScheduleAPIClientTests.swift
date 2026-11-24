@@ -809,8 +809,24 @@ private actor IconAssetFetchCounter {
     }
 }
 
-private actor IconAssetFetchGate {
-    private var continuations: [CheckedContinuation<Data, Never>] = []
+/// An icon source whose first asks cannot reach the server, as a launch on a phone
+/// whose route is not up yet: every ask after them answers with bytes.
+private actor FlakyIconFetchSource {
+    private let failures: Int
+    private var asked = 0
+
+    init(failures: Int) {
+        self.failures = failures
+    }
+
+    func bytes() async throws -> Data {
+        asked += 1
+        if asked <= failures { throw URLError(.networkConnectionLost) }
+        return Data([1, 2, 3])
+    }
+}
+
+private actor IconAssetFetchGate {    private var continuations: [CheckedContinuation<Data, Never>] = []
 
     func wait() async -> Data {
         await withCheckedContinuation { continuation in
@@ -1186,6 +1202,42 @@ struct IconAssetCacheTests {
 
         cache.removeAll()
         #expect(!cache.hasFailedLoad(assetId: assetId), "a new connection retries the asset")
+    }
+
+    /// The owner's report: a row kept the person symbol for hours because one
+    /// fetch never reached the server. The server's own "no such icon" is final,
+    /// because the bytes are content-addressed and a later ask cannot draw it;
+    /// every other failure (no route, a timeout, a restart, an expired token)
+    /// can pass, so it is asked again instead of standing in for the picture.
+    @Test func onlyTheServersMissingAssetAnswerIsFinal() async throws {
+        let missing = "ia_" + String(repeating: "E", count: 43)
+        let unreachable = "ia_" + String(repeating: "N", count: 43)
+        let source = FlakyIconFetchSource(failures: 1)
+        let cache = IconAssetCache(
+            fetch: { assetId in
+                guard assetId == unreachable else {
+                    throw APIError.server(status: 404, message: "no such icon")
+                }
+                return try await source.bytes()
+            },
+            decode: { _, _ in (decodedImage(), NSObject()) }
+        )
+
+        _ = try? await cache.image(assetId: missing, size: 32)
+        #expect(cache.hasFailedLoad(assetId: missing))
+        #expect(cache.failureIsFinal(assetId: missing))
+        #expect(!cache.clearRetryableFailure(assetId: missing), "a missing icon stays missing")
+
+        _ = try? await cache.image(assetId: unreachable, size: 32)
+        #expect(cache.hasFailedLoad(assetId: unreachable))
+        #expect(!cache.failureIsFinal(assetId: unreachable), "a lost connection is not a missing icon")
+        #expect(cache.canRetryLoad(assetId: unreachable))
+
+        // The retry asks again, and this time the bytes reach the device.
+        #expect(cache.clearRetryableFailure(assetId: unreachable))
+        let drawn = try await cache.image(assetId: unreachable, size: 32)
+        #expect(drawn.size.width > 0)
+        #expect(!cache.hasFailedLoad(assetId: unreachable))
     }
 
     @Test func productionRemoteDecoderAcceptsVisibleGeneratedHEIF() throws {

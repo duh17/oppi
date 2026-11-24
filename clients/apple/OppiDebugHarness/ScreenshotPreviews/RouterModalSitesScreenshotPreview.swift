@@ -344,8 +344,11 @@ private enum RouterModalSitesFixtures {
     /// adds that many plain idle sessions, which list above the thread.
     /// `SCREENSHOT_THREAD_FOCUS=<root id>` (the inbox site) opens that thread as a thread link does.
     /// `SCREENSHOT_SESSION_ICONS=1` launches the tree's sessions from saved Agents with their icons
-    /// (an emoji, symbols, and a stored image served when `SCREENSHOT_ICON_IMAGE` names a PNG on
-    /// this Mac); the plain sessions stay Pi's.
+    /// (an emoji, symbols, and stored images served when `SCREENSHOT_ICON_IMAGE` names an image or a
+    /// folder of them on this Mac); the plain sessions stay Pi's. `SCREENSHOT_ICON_SOURCE` decides
+    /// whether that icon route answers at all: `cannot-answer` never does (a cold launch with no
+    /// route to the server), and `fail-once` refuses each asset's first ask, as a phone whose route
+    /// was not up yet does.
     private static var threadSessions: [Session] {
         let now = Date()
         let icons = ProcessInfo.processInfo.environment["SCREENSHOT_SESSION_ICONS"] == "1"
@@ -412,12 +415,30 @@ private enum RouterModalSitesFixtures {
                 "plain", "Fix the flaky upload test", status: .ready, minutesAgo: 10, cost: 0.18,
                 agent: ("agent-designer", .image(assetId: imageIconAssetId))
             ),
+            // Saved Agents whose icons are imported images, as the crew's and the
+            // scheduled runs' are: a row that has never had their bytes draws the
+            // person symbol until they arrive, and one that has draws them at once.
+            session(
+                "icon-house-check", "House check", status: .stopped, minutesAgo: 180, cost: 0.01,
+                agent: ("agent-house", .image(assetId: imageIconAssetId2))
+            ),
+            session(
+                "icon-mail-triage", "Twice-daily mail triage", status: .stopped, minutesAgo: 190, cost: 0.28,
+                agent: ("agent-triage", .image(assetId: imageIconAssetId3))
+            ),
+            session(
+                "icon-night-shift", "Night shift", status: .stopped, minutesAgo: 720, cost: 3.10,
+                agent: ("agent-night", .image(assetId: imageIconAssetId4))
+            ),
         ]
     }
 
-    /// The stored image one fixture Agent's icon is (`IconChoice.image`). The id is one the model
-    /// accepts: `ia_` and 43 URL-safe characters.
+    /// The stored images the fixture Agents' icons are (`IconChoice.image`). The ids are ones the
+    /// model accepts: `ia_` and 43 URL-safe characters.
     private static let imageIconAssetId = "ia_" + String(repeating: "c", count: 43)
+    private static let imageIconAssetId2 = "ia_" + String(repeating: "d", count: 43)
+    private static let imageIconAssetId3 = "ia_" + String(repeating: "e", count: 43)
+    private static let imageIconAssetId4 = "ia_" + String(repeating: "f", count: 43)
 
     private static let api: APIClient = {
         let config = URLSessionConfiguration.ephemeral
@@ -481,6 +502,12 @@ private final class RouterModalSitesURLProtocol: URLProtocol {
     override func startLoading() {
         let encoder = JSONEncoder()
         let path = request.url?.path ?? ""
+        // The icon route as this device reaches it: a capture can cut it off, or
+        // refuse each asset's first ask, to see what a row draws and whether it heals.
+        if request.httpMethod == "GET", path.hasPrefix("/icon-assets/"), Self.iconSourceRefuses(path) {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let list = request.httpMethod == "GET" ? Self.lists.withLock { $0[path] } : nil
         let response: (data: Data, contentType: String)? = switch (request.httpMethod, path) {
         case ("GET", _) where list != nil:
@@ -494,10 +521,11 @@ private final class RouterModalSitesURLProtocol: URLProtocol {
                 ModelInfo(id: "fixture-swift", name: "Fixture Swift", provider: "fixture", contextWindow: 200_000),
                 ModelInfo(id: "fixture-steady", name: "Fixture Steady", provider: "fixture", contextWindow: 200_000),
             ]))).map { ($0, "application/json") }
-        // A stored icon's bytes, so a capture draws a real image icon: the PNG
-        // `SCREENSHOT_ICON_IMAGE` names on this Mac, for the fixture Agent's asset.
+        // A stored icon's bytes, so a capture draws a real image icon: the images
+        // `SCREENSHOT_ICON_IMAGE` names on this Mac, for the fixture Agents' assets.
         case ("GET", let path) where path.hasPrefix("/icon-assets/"):
-            Self.storedIcon.map { ($0, "image/png") }
+            Self.storedIcon(forAssetId: String(path.dropFirst("/icon-assets/".count)))
+                .map { ($0, "image/png") }
         case ("GET", "/workspaces/oppi/worktrees"):
             (try? encoder.encode(Worktrees(worktrees: [
                 WorkspaceWorktree(id: WorkspaceWorktree.mainId, name: "oppi", path: "~/workspace/oppi", branch: "main", headSha: nil, isMain: true, isGitRepo: true, sessionCount: nil),
@@ -541,10 +569,38 @@ private final class RouterModalSitesURLProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    /// The fixture Agent's stored icon: the PNG at `SCREENSHOT_ICON_IMAGE`, when the capture names
-    /// one. Without it the agent's icon falls back to its symbol, as a missing asset does.
-    private static let storedIcon: Data? = ProcessInfo.processInfo.environment["SCREENSHOT_ICON_IMAGE"]
-        .flatMap { FileManager.default.contents(atPath: $0) }
+    /// `SCREENSHOT_ICON_SOURCE` decides whether the icon route answers: `cannot-answer`
+    /// never does (a cold launch with no route to the server), and `fail-once` refuses
+    /// each asset's first ask only, the shape of a fetch that could not happen at launch
+    /// and passes when it is asked again.
+    private static func iconSourceRefuses(_ path: String) -> Bool {
+        switch ProcessInfo.processInfo.environment["SCREENSHOT_ICON_SOURCE"] {
+        case "cannot-answer":
+            return true
+        case "fail-once":
+            return refusedAssetPaths.withLock { $0.insert(path).inserted }
+        default:
+            return false
+        }
+    }
+
+    /// The asks `fail-once` already refused, so only the first one fails.
+    private static let refusedAssetPaths = Mutex<Set<String>>([])
+
+    /// The icons the fixture Agents carry: the files under `SCREENSHOT_ICON_IMAGE`,
+    /// which names one image or a folder whose files are handed out by asset id, so a
+    /// capture draws each Agent's own artwork. Nil draws the Agent's symbol instead.
+    private static func storedIcon(forAssetId assetId: String) -> Data? {
+        guard let path = ProcessInfo.processInfo.environment["SCREENSHOT_ICON_IMAGE"] else { return nil }
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else { return nil }
+        guard isFolder.boolValue else { return FileManager.default.contents(atPath: path) }
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted()
+        guard !files.isEmpty else { return nil }
+        // One asset draws the same file on every launch of the capture.
+        let index = assetId.utf8.reduce(0) { ($0 + Int($1)) % files.count }
+        return FileManager.default.contents(atPath: path + "/" + files[index])
+    }
 
     override func stopLoading() {}
 }
