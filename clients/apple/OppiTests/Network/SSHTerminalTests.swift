@@ -1048,6 +1048,20 @@ struct SSHTerminalTests {
         channel.event(.eof)
         channel.event(.closed)
         #expect(channel.reason == "The SSH connection closed.")
+        #expect(!channel.ended, "the shell did not exit; only its connection went")
+    }
+
+    /// A pane the host closed ends the terminal as a shell's exit does: the
+    /// queue names that end, where a plain close is the connection going.
+    @Test func aPaneTheHostClosedEndsTheTerminal() async throws {
+        let channel = try SSHTerminalChannel()
+        channel.opened(TerminalConnectionFixture())
+        let queue = SSHTerminalEventQueue()
+        queue.end("The pane closed in Rex.")
+        await channel.consume(queue)
+        #expect(!channel.connected)
+        #expect(channel.ended)
+        #expect(channel.reason == "The pane closed in Rex.")
     }
 
     @Test func consumerAppliesStatusThatFollowsEOFInTheSameStream() async throws {
@@ -2988,6 +3002,40 @@ struct SSHTerminalTests {
         channel.close(reason: "done")
     }
 
+    /// The terminal itself ended (its shell or command exited): its screen
+    /// leaves, as Back does, because Reconnect has nothing to go back to.
+    @Test func theShellExitingClosesTheTerminalScreen() async throws {
+        let mounted = try MountedTerminalAboveRoot()
+        defer { mounted.tearDown() }
+        #expect(mounted.nav.topViewController === mounted.terminal)
+
+        mounted.channel.event(.exitStatus(0))
+        #expect(mounted.channel.ended, "the shell exited, so the terminal itself is over")
+        mounted.terminal.setNeedsUpdateProperties()
+        mounted.terminal.updatePropertiesIfNeeded()
+        #expect(mounted.nav.topViewController === mounted.root, "the view closed, as Back does")
+        // A pass between the pop and `viewDidDisappear` leaves no second time.
+        mounted.terminal.updateProperties()
+        #expect(mounted.nav.viewControllers == [mounted.root])
+    }
+
+    /// A connection that dropped without the terminal ending keeps the screen
+    /// and its Reconnect: the pane is still there to go back to.
+    @Test func aDroppedConnectionKeepsTheTerminalAndItsReconnect() async throws {
+        let mounted = try MountedTerminalAboveRoot()
+        defer { mounted.tearDown() }
+
+        mounted.channel.event(.closed)
+        #expect(!mounted.channel.ended, "only the connection went; the terminal did not end")
+        mounted.terminal.setNeedsUpdateProperties()
+        mounted.terminal.updatePropertiesIfNeeded()
+        #expect(mounted.nav.topViewController === mounted.terminal, "the view stays")
+        let banner = try #require(mounted.view("sshTerminal.status"))
+        #expect(!banner.isHidden, "it says the connection went")
+        let reconnect = try #require(mounted.view("sshTerminal.reconnect"))
+        #expect(!reconnect.isHidden, "Reconnect is offered")
+    }
+
     @Test func floatingControlsReplaceTheBarAndStepAsideForTheKeyboard() async throws {
         let channel = try SSHTerminalChannel()
         let fixture = TerminalConnectionFixture()
@@ -3616,6 +3664,48 @@ private final class MountedTerminalTestGrid {
             if let match = find(in: child, matching: predicate) { return match }
         }
         return nil
+    }
+}
+
+/// A router stack with a root below the terminal, so the terminal can leave
+/// itself the way Back does.
+@MainActor
+private struct MountedTerminalAboveRoot {
+    let channel: SSHTerminalChannel
+    let terminal: SSHTerminalViewController
+    let nav: RouterNavigationController
+    let root: UIViewController
+    let window: UIWindow
+
+    init() throws {
+        channel = try SSHTerminalChannel()
+        channel.opened(TerminalConnectionFixture())
+        terminal = SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {})
+        root = UIViewController()
+        nav = RouterNavigationController(rootViewController: root)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.pushViewController(terminal, animated: false)
+        nav.view.layoutIfNeeded()
+    }
+
+    /// The first view in the terminal with `identifier`.
+    func view(_ identifier: String) -> UIView? {
+        func find(_ view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == identifier { return view }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return find(terminal.view)
+    }
+
+    func tearDown() {
+        window.endEditing(true)  // a hidden window must not leave its keyboard up
+        window.isHidden = true
+        window.rootViewController = nil
+        channel.close(reason: "done")
     }
 }
 

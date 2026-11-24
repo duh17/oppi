@@ -171,6 +171,11 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var isSeen: Bool { isOnScreen && paneShown }
     /// Leaving was asked for since the session last showed a terminal.
     private var requestedFinish = false
+    /// The terminal itself ended and this screen asked to leave (`channel.ended`).
+    /// One way only: the session still says it shows the terminal until this
+    /// screen has gone, which re-arms `requestedFinish` on every pass, so a pass
+    /// before the pop finishes would otherwise leave a second time.
+    private var leftOnEnd = false
     private var presentingOverview = false
     private var presentingStatusDetail = false
     private var reduceMotion = UIAccessibility.isReduceMotionEnabled
@@ -406,6 +411,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         _ = channel.lastCopyLength
         _ = channel.command
         _ = channel.closedForBackground
+        _ = channel.ended
         _ = channel.programStatus.records
         _ = channel.programStatus.root
         _ = channel.progress.report
@@ -464,6 +470,13 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 requestedFinish = true
                 goBack()
             }
+        }
+        // The terminal itself ended: its shell or command exited, or the host
+        // closed its pane. Leave as Back does, since there is nothing left to
+        // reconnect to. A connection that only dropped stays, with Reconnect.
+        if channel.ended, isOnScreen, !isMovingFromParent, !requestedFinish, !leftOnEnd {
+            leftOnEnd = true
+            goBack()
         }
 
         navigationItem.title = channel.title.isEmpty ? "Terminal" : channel.title

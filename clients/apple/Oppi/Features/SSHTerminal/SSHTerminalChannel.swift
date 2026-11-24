@@ -403,6 +403,12 @@ final class SSHTerminalChannel {
     /// The registry closed this terminal because Oppi stayed in the background
     /// past the grace period. A terminal on screen reconnects on return.
     private(set) var closedForBackground = false
+    /// This terminal itself is over: its shell or command exited (`exit`), or
+    /// the pane it showed was closed by the host. Its screen leaves then,
+    /// because Reconnect has nothing to go back to. A connection that went
+    /// without this (a network drop, the background, the host edited) leaves
+    /// the pane alive on the remote side, so the screen stays with Reconnect.
+    private(set) var ended = false
     /// This terminal's screen is showing and the scene is active. The view
     /// reports it. A remote clipboard write is applied only then.
     @ObservationIgnored var isViewed = false
@@ -643,8 +649,8 @@ final class SSHTerminalChannel {
             writabilityRevision &+= 1
             writable = value
             if value { startPump() }
-        case .exitStatus(let status): close(reason: "\(exitSubject) exited with status \(status).")
-        case .exitSignal(let signal): close(reason: "\(exitSubject) exited on signal \(signal).")
+        case .exitStatus(let status): close(reason: "\(exitSubject) exited with status \(status).", ended: true)
+        case .exitSignal(let signal): close(reason: "\(exitSubject) exited on signal \(signal).", ended: true)
         case .eof: closeInput()
         case .closed: close(reason: "The SSH connection closed.")
         }
@@ -762,7 +768,9 @@ final class SSHTerminalChannel {
         case .data(let bytes, let block): interpret(bytes, block: block)
         case .snapshot(let snapshot, let block): restore(snapshot, block: block)
         case .snapshotRecords(let records, let block): restoreHistory(records, block: block)
-        case .ended(let reason): close(reason: reason)
+        // The queue ends for one reason its transport names: Rex closed this
+        // pane, its session ended, or the stream it carried is over.
+        case .ended(let reason): close(reason: reason, ended: true)
         case .overflow: close(reason: "The terminal stopped consuming remote output. The connection was closed.")
         }
     }
@@ -1069,7 +1077,12 @@ final class SSHTerminalChannel {
         close(reason: "Oppi went to the background.")
     }
 
-    func close(reason: String) {
+    /// Ends this terminal. `ended` says which kind of end it is: the terminal
+    /// itself (its shell or command exited, or the host closed the pane), where
+    /// its screen has nowhere to reconnect to and leaves; or its connection
+    /// going, where the screen stays with Reconnect.
+    func close(reason: String, ended: Bool = false) {
+        if ended { self.ended = true }
         connected = false
         connecting = false
         self.reason = reason
