@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Workspace } from "./types.js";
 import type {
   McpAddServerRequest,
+  McpElicitation,
   McpExposure,
   McpPatchServerRequest,
   McpScopeSnapshot,
@@ -13,7 +14,9 @@ import { McpCli, type McpCliProcess } from "./mcp-cli.js";
 import { McpAuthManager } from "./mcp-auth.js";
 import { isRecord } from "./json-shape.js";
 import {
+  elicitationOf,
   McpError,
+  MCP_ELICITATIONS,
   MCP_EXPOSURES,
   patchMcpConfig,
   readMcpDocument,
@@ -66,6 +69,7 @@ function summarize(
         exposure: MCP_EXPOSURES.includes(config.exposure as McpExposure)
           ? (config.exposure as McpExposure)
           : "codemode",
+        elicitation: elicitationOf(config),
         state: found?.state ?? unreportedState(name, enabled),
         tools: found?.tools ?? [],
         toolExposure: found?.toolExposure,
@@ -576,13 +580,15 @@ export class McpService {
       if (
         !isRecord(patch) ||
         !Object.keys(patch).length ||
-        Object.keys(patch).some((key) => !["enabled", "exposure"].includes(key)) ||
+        Object.keys(patch).some((key) => !["enabled", "exposure", "elicitation"].includes(key)) ||
         (patch.enabled !== undefined && typeof patch.enabled !== "boolean") ||
         (patch.exposure !== undefined &&
           (typeof patch.exposure !== "string" ||
-            !MCP_EXPOSURES.includes(patch.exposure as McpExposure)))
+            !MCP_EXPOSURES.includes(patch.exposure as McpExposure))) ||
+        (patch.elicitation !== undefined &&
+          !MCP_ELICITATIONS.includes(patch.elicitation as McpElicitation))
       )
-        throw new McpError(400, "Expected enabled and/or a valid exposure");
+        throw new McpError(400, "Expected enabled, a valid exposure, or a valid elicitation");
       const scope = this.scope(scopeId);
       this.entry(scope, name);
       patchMcpConfig(scope.path, name, patch);

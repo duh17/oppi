@@ -97,6 +97,7 @@ const HELP_TOPICS: HelpTopic[] = [
         name: "extensions",
         summary: "list, enable, disable, remove, restore, or reload extensions and plugins",
       },
+      { name: "mcp", summary: "list MCP servers and change a server's settings" },
       { name: "wait", summary: "poll session state until a condition is true" },
       { name: "token", summary: "rotate the owner bearer token" },
       { name: "devices", summary: "list paired devices or revoke one" },
@@ -2304,6 +2305,55 @@ const HELP_TOPICS: HelpTopic[] = [
       "JSON data: loaded, kept, removed, skipped, errors. loaded and kept items have name (the plugin's, as the list shows it), entry, runtimes, tools, builtIn (one of Oppi's built-in plugins), required; skipped and errors items have entry, message, and plugin when the issue is one plugin's.",
     ],
     examples: [{ command: "oppi extensions reload --json" }],
+  },
+  {
+    path: ["mcp"],
+    title: "MCP servers",
+    summary:
+      "List one mcp.json's MCP servers and change a server's settings, as the app's MCP Servers screen does.",
+    usage: "oppi mcp <list|set> [server] [--workspace <id>] [--json]",
+    subcommands: [
+      { name: "list", summary: "show the servers and their settings" },
+      { name: "set", summary: "change one server's settings" },
+    ],
+    notes: [
+      "Without --workspace: the global ~/.pi/agent/mcp.json. With it: that host workspace's .pi/mcp.json. Add, remove, and sign in with pi mcp on the host, or from MCP Servers in the app.",
+    ],
+    examples: [{ command: "oppi mcp list" }, { command: "oppi mcp set gmail --elicitation form" }],
+  },
+  {
+    path: ["mcp", "list"],
+    title: "List MCP servers",
+    summary: "Show one scope's MCP servers with their last known status.",
+    usage: "oppi mcp list [--workspace <id>] [--json]",
+    flags: [
+      { name: "--workspace", value: "<id>", summary: "a host workspace's own servers" },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      "JSON data: scope, as GET /mcp/scopes/<scope>/servers?cached=true answers: id, title, kind, errors, and servers (name, transport, enabled, exposure, elicitation, state, tools, error).",
+    ],
+    examples: [{ command: "oppi mcp list --json" }],
+  },
+  {
+    path: ["mcp", "set"],
+    title: "Change an MCP server's settings",
+    summary: "Turn whether a server may ask you questions on or off.",
+    usage: "oppi mcp set <server> --elicitation <form|off> [--workspace <id>] [--json]",
+    flags: [
+      {
+        name: "--elicitation",
+        value: "<form|off>",
+        summary: "whether the server may ask questions (Ask Questions): form or off",
+        required: true,
+      },
+      { name: "--workspace", value: "<id>", summary: "a host workspace's own server" },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      'Writes "oppi": {"elicitation": "form"} in the server\'s mcp.json entry, or removes it. In durable sessions a server with it on may ask you for input while one of its tools runs: an Ask card, which waits up to the server\'s timeout (60 seconds unless its entry sets timeout). New sessions pick the change up.',
+    ],
+    examples: [{ command: "oppi mcp set gmail --elicitation form" }],
   },
 ];
 

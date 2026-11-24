@@ -23,6 +23,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "form",
             "state": "connected",
             "tools": [
               "echo"
@@ -49,6 +50,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "off",
             "state": "needs-auth",
             "tools": [],
             "error": "Sign-in required",
@@ -62,6 +64,7 @@
             },
             "enabled": true,
             "exposure": "deferred",
+            "elicitation": "off",
             "state": "failed",
             "tools": [],
             "error": "Could not start command",
@@ -75,6 +78,7 @@
             },
             "enabled": false,
             "exposure": "hidden",
+            "elicitation": "off",
             "state": "disabled",
             "tools": [],
             "supportsOAuth": true
@@ -100,6 +104,7 @@
             },
             "enabled": true,
             "exposure": "direct",
+            "elicitation": "off",
             "state": "untrusted",
             "tools": [],
             "supportsOAuth": false
@@ -117,6 +122,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "form",
             "state": "connected",
             "tools": [
               "echo"
@@ -145,6 +151,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "off",
             "state": "connected",
             "tools": [
               "echo"
@@ -164,6 +171,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "form",
             "state": "replaced",
             "tools": [],
             "supportsOAuth": false
@@ -200,6 +208,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "form",
             "state": "available",
             "tools": [],
             "supportsOAuth": false
@@ -212,6 +221,7 @@
             },
             "enabled": true,
             "exposure": "codemode",
+            "elicitation": "off",
             "state": "blocked",
             "tools": [],
             "error": "example.test is not in this workspace's Allowed Hosts.",
@@ -244,6 +254,7 @@
           },
           "enabled": true,
           "exposure": "codemode",
+          "elicitation": "form",
           "state": "connected",
           "tools": [
             "echo"
@@ -270,6 +281,7 @@
           },
           "enabled": true,
           "exposure": "codemode",
+          "elicitation": "off",
           "state": "needs-auth",
           "tools": [],
           "error": "Sign-in required",
@@ -283,6 +295,7 @@
           },
           "enabled": true,
           "exposure": "deferred",
+          "elicitation": "off",
           "state": "failed",
           "tools": [],
           "error": "Could not start command",
@@ -296,6 +309,7 @@
           },
           "enabled": false,
           "exposure": "hidden",
+          "elicitation": "off",
           "state": "disabled",
           "tools": [],
           "supportsOAuth": true

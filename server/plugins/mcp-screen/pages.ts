@@ -245,7 +245,7 @@ export function serverPage(probe: McpProbe, name: string): ScreenPage | { gone: 
     {
       id: "config",
       footer:
-        "Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
+        "Ask Questions lets this server ask you for input on an Ask card while one of its tools runs in a durable session. Saved in this scope's mcp.json. New sessions or /reload pick up configuration changes.",
       rows: [
         {
           kind: "toggle",
@@ -262,6 +262,14 @@ export function serverPage(probe: McpProbe, name: string): ScreenPage | { gone: 
           value: entry.exposure,
           options: exposureOptions,
           action: "exposure",
+          disabled: locked,
+        },
+        {
+          kind: "toggle",
+          id: "elicitation",
+          label: "Ask Questions",
+          value: entry.elicitation === "form",
+          action: "elicitation",
           disabled: locked,
         },
       ],

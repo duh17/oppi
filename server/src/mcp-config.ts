@@ -1,10 +1,19 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { HttpStatusError } from "./http-status-error.js";
 import { isRecord } from "./json-shape.js";
-import type { McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
+import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
 
 export class McpError extends HttpStatusError {}
 export const MCP_EXPOSURES = ["codemode", "deferred", "direct", "hidden"] as const;
+export const MCP_ELICITATIONS: readonly McpElicitation[] = ["off", "form"];
+/**
+ * A server entry's elicitation switch, Oppi's own field: `oppi.elicitation` in its `mcp.json`
+ * entry, which Pi keeps and ignores. Anything but `form` is off.
+ */
+export function elicitationOf(entry: object): McpElicitation {
+  const oppi = (entry as { oppi?: unknown }).oppi;
+  return isRecord(oppi) && oppi.elicitation === "form" ? "form" : "off";
+}
 export function readMcpDocument(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};
   let document: unknown;
@@ -34,6 +43,14 @@ export function patchMcpConfig(path: string, name: string, patch: McpPatchServer
   if (patch.exposure !== undefined) {
     if (patch.exposure === "codemode") delete server.exposure;
     else server.exposure = patch.exposure;
+  }
+  if (patch.elicitation !== undefined) {
+    // Off is the default: the field goes, and so does an `oppi` object it leaves empty.
+    const oppi = isRecord(server.oppi) ? server.oppi : {};
+    if (patch.elicitation === "off") delete oppi.elicitation;
+    else oppi.elicitation = patch.elicitation;
+    if (Object.keys(oppi).length > 0) server.oppi = oppi;
+    else delete server.oppi;
   }
   const indent = /^([ \t]+)\S/m.exec(text)?.[1] || "  ";
   writeFileSync(path, `${JSON.stringify(document, null, indent)}\n`);

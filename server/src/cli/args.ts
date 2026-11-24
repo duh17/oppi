@@ -12,6 +12,7 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "worktree",
   "session",
   "extensions",
+  "mcp",
   "schedule",
   "wait",
   "config",

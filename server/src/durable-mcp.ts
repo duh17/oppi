@@ -34,6 +34,8 @@
  *   A server that connects at first use reports its problem in the failed call instead.
  * - In a sandbox workspace, `sandbox` (from `sandboxMcpForWorkspace`) replaces config
  *   loading, transports, and the log, so the classic sandbox boundary applies unchanged.
+ * - A server whose entry turns elicitation on (`oppi.elicitation`) may ask the person questions
+ *   while its tool calls run (`durable-mcp-elicitation.ts`); any other server is never told it may.
  */
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
@@ -64,6 +66,12 @@ import {
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { AgentMcpSelection, AgentMcpServerFact } from "./agent-definition.js";
 import type { SandboxMcpOptions } from "./sandbox-mcp.js";
+import { elicitationOf } from "./mcp-config.js";
+import {
+  McpServerElicitation,
+  withdrawStaleQuestions,
+  type EndCall,
+} from "./durable-mcp-elicitation.js";
 
 const log = createLogger({ base: { component: "durable_mcp" } });
 
@@ -95,6 +103,8 @@ interface Server {
   connectRecorded: boolean;
   /** The MCP tool names an Agent lets this server offer; undefined offers every one. */
   tools?: ReadonlySet<string>;
+  /** Its questions, from attach on, when its entry turns elicitation on. */
+  elicitation?: McpServerElicitation;
 }
 
 interface Registered {
@@ -238,11 +248,21 @@ function namespaceOf(
   };
 }
 
+/** Starts a tool call its server may ask questions in; undefined when it may not. */
+type OpenCall = (
+  api: Parameters<ToolRegistration["execute"]>[1],
+  context: Context,
+) => EndCall | undefined;
+
 /**
  * A classic Pi tool definition as a pi-durable tool. MCP definitions use only signal and
  * onUpdate. Only a `direct` tool is offered to the model before `tool_search` loads it.
  */
-function durableTool(definition: ToolDefinition, exposure: McpExposure): ToolRegistration {
+function durableTool(
+  definition: ToolDefinition,
+  exposure: McpExposure,
+  openCall?: OpenCall,
+): ToolRegistration {
   return {
     name: definition.name,
     description: definition.description,
@@ -251,28 +271,34 @@ function durableTool(definition: ToolDefinition, exposure: McpExposure): ToolReg
     replay: replayOf(definition),
     ...(exposure === "direct" ? {} : { deferred: true }),
     async execute(args, api, context) {
-      const result = await untilAborted(
-        definition.execute(
-          api.callId,
-          args,
+      // A question the server asks during the call shows until the call ends, Stop included.
+      const end = openCall?.(api, context);
+      try {
+        const result = await untilAborted(
+          definition.execute(
+            api.callId,
+            args,
+            context.abortSignal,
+            (partial) => {
+              const text = partial.content
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join("");
+              if (text) api.output(`${text}\n`);
+            },
+            // Pi's MCP tool and resource definitions never read the extension context.
+            undefined as never,
+          ),
           context.abortSignal,
-          (partial) => {
-            const text = partial.content
-              .flatMap((block) => (block.type === "text" ? [block.text] : []))
-              .join("");
-            if (text) api.output(`${text}\n`);
-          },
-          // Pi's MCP tool and resource definitions never read the extension context.
-          undefined as never,
-        ),
-        context.abortSignal,
-      );
-      const isError = (result as { isError?: boolean }).isError === true;
-      return {
-        output: result.content,
-        details: JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue,
-        ...(isError ? { isError } : {}),
-      };
+        );
+        const isError = (result as { isError?: boolean }).isError === true;
+        return {
+          output: result.content,
+          details: JSON.parse(JSON.stringify(result.details ?? null)) as JsonValue,
+          ...(isError ? { isError } : {}),
+        };
+      } finally {
+        await end?.();
+      }
     },
   };
 }
@@ -297,6 +323,7 @@ type ToolSearchArgs = { query: string; limit?: number };
 /** What a published extension may use of its session while the session is open. */
 interface LiveMcp {
   connectionOf(server: string): McpServerConnection | undefined;
+  elicitationOf(server: string): McpServerElicitation | undefined;
   resourceConnections(): McpServerConnection[];
   renderServersSection(): string | undefined;
   searchTools(
@@ -350,6 +377,10 @@ function liveToolClient(
 
 function liveResourceServers(live: LiveCell): () => McpServerConnection[] {
   return () => live.mcp?.resourceConnections() ?? [];
+}
+
+function liveCalls(live: LiveCell, server: string): OpenCall {
+  return (api, context) => live.mcp?.elicitationOf(server)?.open(api, context);
 }
 
 function liveServersSection(live: LiveCell): ReturnType<typeof section> {
@@ -453,6 +484,8 @@ export class DurableMcp {
     this.extensionName = `${DURABLE_MCP_EXTENSION_PREFIX}${options.sessionId}`;
     this.live.mcp = {
       connectionOf: (server) => this.connectionOf(server),
+      elicitationOf: (server) =>
+        this.servers.find((candidate) => candidate.entry.name === server)?.elicitation,
       resourceConnections: () => this.resourceConnections(),
       renderServersSection: () => this.renderServersSection(),
       searchTools: (args, api, context) => this.searchTools(args, api, context),
@@ -543,12 +576,25 @@ export class DurableMcp {
     this.offerTools(this.discoveryTools);
     const lazy = this.servers.filter((server) => server.snapshot);
     const readies: Promise<void>[] = [];
+    const createTransport =
+      this.options.sandbox?.createTransport ?? this.internals.createDefaultTransport;
     for (const server of this.servers) {
+      const elicitation =
+        elicitationOf(server.entry.config) === "form"
+          ? new McpServerElicitation({
+              sessionId: this.options.sessionId,
+              server: server.entry.name,
+              timeoutMs: () => connection.timeoutMs,
+              conversation,
+            })
+          : undefined;
       const connection = new this.internals.McpServerConnection({
         entry: server.entry,
         cwd: this.options.cwd,
-        createTransport:
-          this.options.sandbox?.createTransport ?? this.internals.createDefaultTransport,
+        createTransport: elicitation
+          ? (entry, cwd, authProvider) =>
+              elicitation.transport(createTransport(entry, cwd, authProvider))
+          : createTransport,
         credentials: this.credentials,
         providerToken: this.options.providerToken,
         log: this.serverLog,
@@ -556,6 +602,7 @@ export class DurableMcp {
         onChange: (changed) => this.onConnectionChange(server, changed),
       });
       server.connection = connection;
+      if (elicitation) server.elicitation = elicitation;
       if (server.snapshot) continue;
       server.ready = connection.getClient().then(
         () => undefined,
@@ -565,6 +612,13 @@ export class DurableMcp {
     }
     if (lazy.length) this.registerTools(lazy);
     this.startup = Promise.all(readies).then(() => undefined);
+    if (this.servers.some((server) => server.elicitation))
+      withdrawStaleQuestions(conversation).catch((error: unknown) =>
+        log.warn("durable_mcp.stale_questions_failed", {
+          sessionId: this.options.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
   }
 
   /** Wait (bounded) until every server's first connection attempt settled, for crash recovery. */
@@ -646,6 +700,7 @@ export class DurableMcp {
     this.closed = true;
     this.live.mcp = undefined;
     for (const extension of this.selection) this.options.uninstall(extension);
+    for (const server of this.servers) server.elicitation?.close();
     await Promise.allSettled(this.servers.map((server) => server.connection?.close()));
   }
 
@@ -707,6 +762,13 @@ export class DurableMcp {
 
   private onConnectionChange(server: Server, connection: McpServerConnection): void {
     this.recordFirstConnect(server, connection);
+    // Pi reports a connect after it holds the new client and before any call can use it.
+    const elicitation = server.elicitation;
+    if (elicitation && connection.state === "connected")
+      void connection.getClient().then(
+        (client) => elicitation.serve(client),
+        () => undefined,
+      );
     if (connection.state !== "needs-auth") this.tokensAtSignIn.delete(connection);
     else if (!this.tokensAtSignIn.has(connection))
       this.tokensAtSignIn.set(connection, this.storedTokens(connection));
@@ -747,9 +809,10 @@ export class DurableMcp {
     this.offerTools(this.enabledToolNames());
   }
 
-  private setTools({ entry, connection, snapshot, tools }: Server): void {
+  private setTools({ entry, connection, snapshot, tools, elicitation }: Server): void {
     if (!connection || !snapshot) return;
     const server = entry.name;
+    const openCall = elicitation ? liveCalls(this.live, server) : undefined;
     const description = entry.config.description?.trim();
     const namespace = {
       name: this.internals.mcpNamespace(server),
@@ -791,7 +854,7 @@ export class DurableMcp {
         ...liveToolClient(this.live, server),
       });
       current.set(name, {
-        tool: durableTool(definition, exposure),
+        tool: durableTool(definition, exposure, openCall),
         exposure,
         document: this.internals.createToolSearchDocument(definition, namespace),
       });

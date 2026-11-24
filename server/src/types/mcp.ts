@@ -2,6 +2,12 @@ import type { ProviderAuthFlowStatus, ProviderAuthLaunchMode } from "../provider
 import type { ProjectTrustState } from "./workspace.js";
 
 export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
+/**
+ * Whether a server may ask the person questions (MCP elicitation) in durable sessions: `form`
+ * declares the capability, `off` (the default) does not. Stored as `oppi.elicitation` in the
+ * server's `mcp.json` entry, absent when off.
+ */
+export type McpElicitation = "off" | "form";
 export interface McpServerConfig {
   url?: string;
   command?: string;
@@ -17,6 +23,7 @@ export interface McpServerSummary {
   config: McpServerConfig;
   enabled: boolean;
   exposure: McpExposure;
+  elicitation: McpElicitation;
   state: string;
   tools: string[];
   toolExposure?: Record<string, McpExposure>;
@@ -55,6 +62,7 @@ export interface McpAddServerRequest extends McpServerConfig {
 export interface McpPatchServerRequest {
   enabled?: boolean;
   exposure?: McpExposure;
+  elicitation?: McpElicitation;
 }
 export interface McpAuthFlowSnapshot {
   flowId: string;

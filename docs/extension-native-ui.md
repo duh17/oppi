@@ -204,6 +204,8 @@ Blocking prompts are not native-surface blocks. They stay Pi-shaped in `extensio
 
 `ask` is Oppi-defined, because Pi's standard dialog API has no portable multi-select or multi-question form; it adds `questions`, `options`, `multiSelect`, and `allowCustom`. A question may carry `context` and an option `detail`, both optional Markdown: the card shows the context under the question, and an option with a detail opens it in the reader, where the person can page between options and choose one. Images, file and HTML links, diffs, and video in either render as they do in chat; the answer format is the same. The reference package `server/plugins/ask` uses `ctx.ui.ask()` when available and falls back to `ctx.ui.custom()`, `select()`, and `input()` in plain Pi.
 
+A question an MCP server asks during a tool call ([Questions from MCP servers](server-configuration.md#questions-from-mcp-servers)) is an `ask` request too, with `extensionScopeId` `mcp:<server>` and a `timeout`: one question per field of the server's form, the server's own words escaped as plain text, and the server named in the first question's `context`. Clients draw it like any `ask`.
+
 Responses return through `extension_ui_response`:
 
 ```ts

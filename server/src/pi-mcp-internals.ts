@@ -6,6 +6,7 @@
  * the module instances (and their error classes) are shared.
  */
 import { importPiDist } from "./pi-private.js";
+import type { McpClient } from "@earendil-works/pi-mcp";
 import type {
   LoadedMcpConfig,
   McpExposure,
@@ -37,7 +38,8 @@ export interface McpServerConnection {
   readonly instructions: string | undefined;
   readonly timeoutMs: number;
   readonly oauthUrl: string | undefined;
-  getClient(): Promise<unknown>;
+  /** The connected client, connecting first when needed. */
+  getClient(): Promise<McpClient>;
   reconnect(): Promise<void>;
   close(): Promise<void>;
 }

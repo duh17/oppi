@@ -5,6 +5,7 @@ import { cmdAgent } from "./commands/agent.js";
 import { cmdConfig } from "./commands/config.js";
 import { cmdDictionary } from "./commands/dictionary.js";
 import { cmdExtensions } from "./commands/extensions.js";
+import { cmdMcp } from "./commands/mcp.js";
 import { cmdSchedule } from "./commands/schedule.js";
 import { cmdSession } from "./commands/session.js";
 import { cmdWait } from "./commands/wait.js";
@@ -174,6 +175,9 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "extensions":
       await cmdExtensions(connection, positional[0], positional.slice(1), flags, options.signal);
+      return;
+    case "mcp":
+      await cmdMcp(connection, positional[0], positional.slice(1), flags, options.signal);
       return;
     case "wait":
       await cmdWait(

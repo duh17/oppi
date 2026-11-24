@@ -550,6 +550,44 @@ describe("MCP configuration boundary", () => {
       exposure: "hidden",
     });
   });
+  it("turns Ask Questions on in the entry's oppi object and off again, and lists it", async () => {
+    const { service, agentDir } = fixture();
+    const path = join(agentDir, "mcp.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          echo: { command: process.execPath, args: [echo], oppi: { note: "kept" } },
+          other: { command: process.execPath, args: [echo] },
+        },
+      }),
+    );
+    const entries = () => JSON.parse(readFileSync(path, "utf8")).mcpServers;
+    const base = await routes(service);
+    await api(base, `${GLOBAL}/echo`, "PATCH", { elicitation: "form" });
+    await api(base, `${GLOBAL}/other`, "PATCH", { elicitation: "form" });
+    expect(entries().echo.oppi).toEqual({ note: "kept", elicitation: "form" });
+    const listed = await api<McpServersResponse>(base, `${GLOBAL}?cached=true`);
+    expect(listed.scope.servers.map(({ name, elicitation }) => ({ name, elicitation }))).toEqual([
+      { name: "echo", elicitation: "form" },
+      { name: "other", elicitation: "form" },
+    ]);
+
+    // Off is the default: the field goes, and an `oppi` object left empty goes with it.
+    await api(base, `${GLOBAL}/echo`, "PATCH", { elicitation: "off" });
+    await api(base, `${GLOBAL}/other`, "PATCH", { elicitation: "off" });
+    expect(entries()).toEqual({
+      echo: { command: process.execPath, args: [echo], oppi: { note: "kept" } },
+      other: { command: process.execPath, args: [echo] },
+    });
+    const refused = await fetch(`${base}${GLOBAL}/echo`, {
+      method: "PATCH",
+      body: JSON.stringify({ elicitation: "url" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(refused.status).toBe(400);
+    expect(entries().echo.oppi).toEqual({ note: "kept" });
+  });
   it.each([
     ["literal-key", "[redacted]"],
     ["Bearer literal", "[redacted]"],

@@ -56,6 +56,7 @@ A sandbox conversation persists its boundary in `oppi.execution-runtime` and att
 - A project `.pi/mcp.json` loads only after `resolveManagedProjectTrust`. MCP tools replay after a crash only with `readOnlyHint` or `idempotentHint`.
 - Codemode-only servers connect at first call; their tools come from `mcp-tool-cache.ts`, keyed per sandbox workspace (lists are guest-written).
 - Sandbox sessions use `sandboxMcpForWorkspace` (`sandbox-mcp.ts`): only owner-picked global servers load, HTTP servers connect only to Allowed Hosts, and stdio servers run in the workspace VM through `VmStdioTransport`, never a second VM.
+- `durable-mcp-elicitation.ts` owns MCP elicitation for servers whose entry sets `oppi.elicitation: "form"`: its transport proxy declares the capability in `initialize` and renews the server's open calls' timeouts while a card is up; the `elicitation/create` handler goes on each client Pi reports connected. One question per server at a time: an `ask` request under the server's oldest running call, moved to its next running call when that one ends first, and waited in process, never parked; a new process withdraws earlier cards. `durable-mcp-elicitation.test.ts` pins the Pi seam.
 
 ### Durable extensions
 

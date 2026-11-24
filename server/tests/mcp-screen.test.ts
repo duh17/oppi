@@ -55,13 +55,18 @@ const mcp = {
     calls.push(["add", scope, input]);
     servers.push(summary(input.name));
   },
-  patch: async (scope: string, name: string, patch: { enabled?: boolean }) => {
+  patch: async (
+    scope: string,
+    name: string,
+    patch: Pick<McpServerSummary, "enabled" | "elicitation">,
+  ) => {
     calls.push(["patch", scope, name, patch]);
     const entry = servers.find((server) => server.name === name)!;
     if (patch.enabled !== undefined) {
       entry.enabled = patch.enabled;
       entry.state = patch.enabled ? "connected" : "disabled";
     }
+    if (patch.elicitation !== undefined) entry.elicitation = patch.elicitation;
   },
   remove: async (scope: string, name: string) => {
     calls.push(["remove", scope, name]);
@@ -89,6 +94,7 @@ function summary(name: string): McpServerSummary {
     config: { url: `https://example.test/${name}` },
     enabled: true,
     exposure: "codemode",
+    elicitation: "off",
     state: "connected",
     tools: ["search"],
     supportsOAuth: false,
@@ -197,6 +203,29 @@ describe("MCP Servers plugin screen", () => {
         }),
       { timeout: 3000 },
     );
+    // Ask Questions: on writes the server's elicitation switch, off clears it.
+    const asks = () =>
+      c
+        .page("detail")
+        ?.sections.find((s) => s.id === "config")
+        ?.rows.find((row) => row.id === "elicitation");
+    expect(asks()).toMatchObject({ kind: "toggle", value: false });
+    for (const [call, value, saved] of [
+      ["q1", true, "form"],
+      ["q2", false, "off"],
+    ] as const) {
+      c.send({
+        type: "act",
+        watch: "detail",
+        call,
+        action: "elicitation",
+        row: "elicitation",
+        values: [{ field: "elicitation", value }],
+      });
+      expect(await c.result(call)).toEqual({ type: "result", call, ok: true });
+      expect(calls.at(-1)).toEqual(["patch", "global", "echo", { elicitation: saved }]);
+      await vi.waitFor(() => expect(asks()).toMatchObject({ value }));
+    }
 
     c.watch("add", "add");
     await vi.waitFor(() =>

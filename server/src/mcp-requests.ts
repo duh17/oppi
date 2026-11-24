@@ -1,7 +1,12 @@
-import type { McpAddServerRequest, McpExposure, McpPatchServerRequest } from "./types/mcp.js";
+import type {
+  McpAddServerRequest,
+  McpElicitation,
+  McpExposure,
+  McpPatchServerRequest,
+} from "./types/mcp.js";
 import type { ProviderAuthLaunchMode } from "./provider-auth/types.js";
 import { isRecord } from "./json-shape.js";
-import { McpError, MCP_EXPOSURES } from "./mcp-config.js";
+import { McpError, MCP_ELICITATIONS, MCP_EXPOSURES } from "./mcp-config.js";
 
 function object(value: unknown, allowed: string[]): Record<string, unknown> {
   if (!isRecord(value)) throw new McpError(400, "Expected a JSON object");
@@ -68,11 +73,17 @@ export function parseMcpAddRequest(value: unknown): McpAddServerRequest {
   return body as unknown as McpAddServerRequest;
 }
 export function parseMcpPatchRequest(value: unknown): McpPatchServerRequest {
-  const body = object(value, ["enabled", "exposure"]);
-  if (!Object.keys(body).length) throw new McpError(400, "Specify enabled or exposure");
+  const body = object(value, ["enabled", "exposure", "elicitation"]);
+  if (!Object.keys(body).length)
+    throw new McpError(400, "Specify enabled, exposure, or elicitation");
   if (body.enabled !== undefined && typeof body.enabled !== "boolean")
     throw new McpError(400, "enabled must be a boolean");
   exposure(body.exposure);
+  if (
+    body.elicitation !== undefined &&
+    !MCP_ELICITATIONS.includes(body.elicitation as McpElicitation)
+  )
+    throw new McpError(400, "elicitation must be off or form");
   return body as McpPatchServerRequest;
 }
 export function parseMcpLoginRequest(value: unknown): ProviderAuthLaunchMode {

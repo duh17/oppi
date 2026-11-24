@@ -138,6 +138,9 @@ export default defineFacet((host, self) => {
           case "exposure":
             await mcp().patch(scope, server, { exposure: value as McpExposure });
             break;
+          case "elicitation":
+            await mcp().patch(scope, server, { elicitation: value === true ? "form" : "off" });
+            break;
           case "remove":
             await mcp().remove(scope, server);
             return { ok: true, nav: { kind: "pop" } };
