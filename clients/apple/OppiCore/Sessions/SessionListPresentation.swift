@@ -137,9 +137,12 @@ enum SessionListPresentation {
         return lhs.id < rhs.id
     }
 
+    /// Working order: the newest launch first, then the id. Neither changes while a session works, so a
+    /// working row never moves as its own activity streams. `lastActivity` must not order these rows: a
+    /// fan-out launch creates its children in the same millisecond (three workers of one crew shared a
+    /// `createdAt`), so ordering them by activity swapped two rows on every streaming event.
     static func compareWorking(_ lhs: Session, _ rhs: Session) -> Bool {
         if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
-        if lhs.lastActivity != rhs.lastActivity { return lhs.lastActivity > rhs.lastActivity }
         return lhs.id < rhs.id
     }
 }

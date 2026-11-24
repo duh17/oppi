@@ -166,4 +166,45 @@ final class SessionThreadListUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(fold.label, "102 Stopped")
         XCTAssertFalse(app.buttons["session.nav.old-worker-0"].exists, "Stopped workers stay folded")
     }
+
+    /// The reported case: a crew's workers are launched in the same millisecond and stream activity while
+    /// the thread is open. Their rows hold the order the launch set, keep their own height, and none draws
+    /// collapsed into the row above it.
+    ///
+    /// Ordering a Working row by its activity swapped two of these rows on every event, and the list
+    /// animated those moves on every streaming pass. The fixture's ticker lights one worker per tick, so a
+    /// list that read activity into its order would change order within a second.
+    func testWorkingChildrenHoldTheirRowsWhileActivityArrives() {
+        launch(environment: [
+            "SCREENSHOT_THREAD_WORKING_COUNT": "3",
+            "SCREENSHOT_THREAD_ACTIVITY": "1",
+        ])
+        let strip = app.buttons["thread.nav.thread-root"]
+        XCTAssertTrue(strip.waitUntilExists(timeout: 15), "Thread strip missing")
+        strip.tap()
+        XCTAssertTrue(waitForValue(strip, "Expanded"), "The strip should open the thread")
+
+        let ids = ["live-worker-1", "live-worker-2", "live-worker-3"]
+        let rows = ids.map { app.buttons["session.nav.\($0)"] }
+        XCTAssertTrue(rows[0].waitUntilExists(timeout: 10), "The thread's working children should list")
+        for row in rows {
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame), "A working row is off screen")
+        }
+        // Each streaming pass, for a few seconds: no row trades places, and every row keeps its height.
+        let firstOrder = rows.map(\.frame.minY)
+        let heights = rows.map(\.frame.height)
+        for pass in 0..<20 {
+            hold(for: 0.4)
+            let order = rows.map(\.frame.minY)
+            let passHeights = rows.map(\.frame.height)
+            XCTAssertEqual(order, firstOrder, "A working row changed places while its session streamed")
+            let shortest = passHeights.min() ?? 0
+            let tallest = passHeights.max() ?? 0
+            XCTAssertLessThan(
+                tallest - shortest, 0.5,
+                "A working row drew collapsed into its neighbour: \(passHeights)"
+            )
+            XCTAssertEqual(passHeights, heights, "A working row changed height while its session streamed")
+        }
+    }
 }

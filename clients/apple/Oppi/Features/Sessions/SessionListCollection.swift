@@ -127,6 +127,23 @@ extension ServerConnection {
 
 // MARK: - Collection
 
+/// What a session list animates: a pass that lists the same rows in the same sections only reconfigures
+/// them, and a row configured inside an animated update can be drawn squeezed into the height the cell
+/// had (see `SessionRowView.arrangeDetailRows`). A row that is inserted, removed, or listed elsewhere
+/// moves, and that animates.
+enum SessionListSnapshotStructure {
+    static func movesRows<Section: Hashable & Sendable, Item: Hashable & Sendable>(
+        from applied: NSDiffableDataSourceSnapshot<Section, Item>,
+        to next: NSDiffableDataSourceSnapshot<Section, Item>
+    ) -> Bool {
+        // Sections first: `itemIdentifiers(inSection:)` traps for a section the snapshot does not hold.
+        guard applied.sectionIdentifiers == next.sectionIdentifiers else { return true }
+        return next.sectionIdentifiers.contains {
+            applied.itemIdentifiers(inSection: $0) != next.itemIdentifiers(inSection: $0)
+        }
+    }
+}
+
 /// A session list's collection view: the list layout, the diffable data
 /// source, the values each cell and header draws, and the row taps, trailing
 /// swipes, and long-press menu. Session rows draw `SessionListRowContent`;
@@ -302,7 +319,8 @@ final class SessionListCollection<
         configuredIconAssetCache = cache
 
         var items = next.items
-        let existing = Set(dataSource.snapshot().itemIdentifiers)
+        let applied = dataSource.snapshot()
+        let existing = Set(applied.itemIdentifiers)
         let changed = items.itemIdentifiers.filter { item in
             guard existing.contains(item) else { return false }
             if reconfigureAll { return true }
@@ -311,10 +329,14 @@ final class SessionListCollection<
             return current.rows[item] != next.rows[item]
         }
         let headersChanged = reconfigureAll || current.headers != next.headers
+        let rowsMoved = SessionListSnapshotStructure.movesRows(from: applied, to: items)
         current = next
         items.reconfigureItems(changed)
 
-        let animated = hasApplied && collectionView.window != nil
+        // A row that only streams new values (a working session's cost, tokens, and time) is
+        // reconfigured in place; animating that pass configures it inside an animated update, where a
+        // row can keep the height its cell had and draw squeezed. Rows animate when they move.
+        let animated = hasApplied && rowsMoved && collectionView.window != nil
         hasApplied = true
         dataSource.apply(items, animatingDifferences: animated) { [weak self] in
             if headersChanged { self?.refreshVisibleHeaders() }

@@ -310,6 +310,9 @@ private enum RouterModalSitesFixtures {
         }
         connection.sessionStore.switchServer(to: server.id)
         if let sessions { connection.sessionStore.sessions = sessions }
+        if threads, ProcessInfo.processInfo.environment["SCREENSHOT_THREAD_ACTIVITY"] == "1" {
+            startLiveActivity(on: connection)
+        }
         if playing {
             connection.audioPlayer._setPlaybackStateForTesting(playing: "router-modal-sites-audio", loading: nil)
             connection.audioPlayer._setNowPlayingItemTitleForTesting("Fixture narration")
@@ -342,6 +345,9 @@ private enum RouterModalSitesFixtures {
     /// `SCREENSHOT_THREAD_STOPPED_COUNT` adds that many day-old stopped workers to the tree, the
     /// shape of a big thread whose live members sit among stopped ones. `SCREENSHOT_LIST_FILLER`
     /// adds that many plain idle sessions, which list above the thread.
+    /// `SCREENSHOT_THREAD_WORKING_COUNT` adds that many of `liveWorkers`, launched in the same
+    /// millisecond as a crew's fan-out launch creates them; `SCREENSHOT_THREAD_ACTIVITY=1` streams
+    /// their activity.
     /// `SCREENSHOT_THREAD_FOCUS=<root id>` (the inbox site) opens that thread as a thread link does.
     /// `SCREENSHOT_SESSION_ICONS=1` launches the tree's sessions from saved Agents with their icons
     /// (an emoji, symbols, and stored images served when `SCREENSHOT_ICON_IMAGE` names an image or a
@@ -388,7 +394,17 @@ private enum RouterModalSitesFixtures {
         let filler = (0..<fillerCount).map { index in
             session("filler-\(index)", "Filler session \(index + 1)", status: .ready, minutesAgo: 5 + Double(index), cost: 0.01)
         }
-        return filler + oldWorkers + [
+        let liveCount = Int(ProcessInfo.processInfo.environment["SCREENSHOT_THREAD_WORKING_COUNT"] ?? "") ?? 0
+        let addedLiveWorkers = liveWorkers.prefix(liveCount).map { worker in
+            var workerSession = session(
+                worker.id, worker.name, parent: "thread-root", status: .busy, minutesAgo: 40, cost: worker.cost
+            )
+            // A context window, so the row's gauge shows a percentage the ticker moves.
+            workerSession.contextTokens = worker.contextTokens
+            workerSession.contextWindow = 100_000
+            return workerSession
+        }
+        return filler + oldWorkers + addedLiveWorkers + [
             session(
                 "thread-root", "Plan the router migration", status: .ready, minutesAgo: 60, cost: 1.42,
                 agent: ("agent-nanny", .emoji("🧸"))
@@ -431,6 +447,52 @@ private enum RouterModalSitesFixtures {
                 agent: ("agent-night", .image(assetId: imageIconAssetId4))
             ),
         ]
+    }
+
+    /// One working child `SCREENSHOT_THREAD_WORKING_COUNT` adds.
+    struct LiveWorker {
+        let id: String
+        let name: String
+        let cost: Double
+        let contextTokens: Int
+    }
+
+    /// The working children `SCREENSHOT_THREAD_WORKING_COUNT` adds: one crew's workers, launched in
+    /// the same millisecond the way a fan-out launch creates them, in the names the report used.
+    static let liveWorkers = [
+        LiveWorker(id: "live-worker-1", name: "worker-lada-decode-once", cost: 0.01, contextTokens: 31_000),
+        LiveWorker(id: "live-worker-2", name: "worker-lada-coreml-detect", cost: 0.02, contextTokens: 33_000),
+        LiveWorker(id: "live-worker-3", name: "worker-lada-mlx-batch", cost: 0.03, contextTokens: 35_000),
+    ]
+
+    /// The task streaming the added workers' activity; one per launch.
+    private static var liveActivity: Task<Void, Never>?
+
+    /// One worker's activity per tick, in turn, so the worker with the newest activity changes every
+    /// time: a list that ordered Working rows by activity swapped two of them on every tick. The
+    /// worker's cost and context percentage move with it, so a capture shows activity arriving.
+    private static func startLiveActivity(on connection: ServerConnection) {
+        liveActivity?.cancel()
+        liveActivity = Task { @MainActor in
+            var tick = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(650))
+                guard !Task.isCancelled else { return }
+                tick += 1
+                let lit = liveWorkers[tick % liveWorkers.count].id
+                var sessions = connection.sessionStore.sessions
+                for index in sessions.indices where sessions[index].id == lit {
+                    sessions[index].lastActivity = Date()
+                    sessions[index].cost += 0.42
+                    sessions[index].contextTokens = (sessions[index].contextTokens ?? 30_000) + 900
+                    sessions[index].tokens = TokenUsage(
+                        input: sessions[index].tokens.input + 900,
+                        output: sessions[index].tokens.output + 120
+                    )
+                }
+                connection.sessionStore.sessions = sessions
+            }
+        }
     }
 
     /// The stored images the fixture Agents' icons are (`IconChoice.image`). The ids are ones the
