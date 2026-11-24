@@ -67,6 +67,8 @@ export function agentMcpNamespace(serverName: string): string {
 /** One built-in plugin as a runtime loads it: its name, and the tools it contributes. */
 export interface AgentBuiltinPluginFact {
   readonly name: string;
+  /** Its extension's name, which an Agent may name it by too (`sql-explorer`). */
+  readonly extension?: string;
   readonly tools: readonly string[];
 }
 
@@ -76,13 +78,12 @@ export function agentToolSetReadOnly(tools: readonly string[]): boolean {
 }
 
 /**
- * The tools of Oppi's own built-in plugins an Agent that cannot edit files may not use, because it
- * did not name the plugin. Such an Agent states what it may reach; a feature plugin it never asked
- * for is also a way to write (`sqlite_query`, `godot_export`), so it does not arrive by omission.
- * Both engines call this with their own built-in inventory, so the two sessions get the same
- * answer. `kept` is the Pi tools the Agent kept (already filtered to `piToolNames`): a plugin that
- * wraps a coding tool the Agent kept must not take that tool away, and naming an arbitrary plugin
- * tool in `capabilities.tools` must not bypass this rule.
+ * The tools of Oppi's own built-in plugins an Agent may not use, because it did not name the
+ * plugin: a bare Agent is plain Pi, and a feature plugin it never asked for does not arrive by
+ * omission. Both engines call this with their own built-in inventory, so the two sessions get the
+ * same answer. `kept` is the Pi tools the Agent keeps (already filtered to `piToolNames`): a plugin
+ * that wraps a coding tool the Agent kept must not take that tool away, and naming an arbitrary
+ * plugin tool in `capabilities.tools` must not bypass this rule.
  */
 export function unchosenBuiltinToolExclusions(
   kept: readonly string[],
@@ -97,7 +98,7 @@ export function unchosenBuiltinToolExclusions(
   const keptTools = new Set(kept);
   const excluded: string[] = [];
   for (const builtin of builtins) {
-    if (named.has(builtin.name)) continue;
+    if (named.has(builtin.name) || (builtin.extension && named.has(builtin.extension))) continue;
     if (togglePlugins.has(builtin.name)) continue;
     if (AGENT_SESSION_OWN_PLUGINS.has(builtin.name)) continue;
     // A session's own MCP extensions are per session, not an Agent's choice.
@@ -148,11 +149,8 @@ export interface CompiledAgentCapabilities {
     readonly servers?: readonly string[];
     readonly tools?: AgentMcpSelection;
   };
-  /**
-   * The plugins the Agent itself selected; undefined means every plugin the runtime may load.
-   * A name here that cannot load fails the launch: the Agent asked for it.
-   */
-  readonly plugins?: readonly string[];
+  /** The plugins the Agent selected, the owner's and Oppi's built-in feature plugins; none when it named none. */
+  readonly plugins: readonly string[];
   /** Skill names to present; undefined means Pi discovery. */
   readonly skills?: readonly string[];
   readonly contextFiles: boolean;
@@ -227,13 +225,15 @@ export function compileAgentCapabilities(
         `Agent \`edit\` or \`write\` in its tools.`,
     );
   }
-  const ask = capabilities.ask ?? true;
-  const notify = capabilities.notify ?? true;
-  const subagent = capabilities.subagent ?? true;
-  const plugins = input.definition.capabilities?.plugins;
+  // A bare Agent is plain Pi: each of these is off until the Agent names it.
+  const ask = capabilities.ask === true;
+  const notify = capabilities.notify === true;
+  const subagent = capabilities.subagent === true;
+  const plugins = [...new Set(capabilities.plugins ?? [])];
 
   const mcp = compileMcp({
-    selection: capabilities.mcp,
+    // Omitted names no server, as `{}` does.
+    selection: capabilities.mcp ?? {},
     servers: input.mcpServers ?? [],
     available: input.mcpAvailable !== false,
     engine: input.engine,
@@ -260,19 +260,19 @@ export function compileAgentCapabilities(
     tools === undefined ? [] : input.piToolNames.filter((name) => !tools.includes(name))
   ).filter((name) => !(isAgentDiscoveryTool(name) && discovery.includes(name)));
   // Only Pi's own governed tools (such as `bash` wrapped by background-jobs) are kept past the
-  // unnamed built-in plugin rule; naming a feature plugin's tool in `tools` cannot bypass it.
+  // unnamed built-in plugin rule; naming a feature plugin's tool in `tools` cannot bypass it. An
+  // Agent that follows the Pi Tools setting keeps every one of them.
   const piToolSet = new Set(input.piToolNames);
-  const keptPiTools = tools === undefined ? [] : tools.filter((name) => piToolSet.has(name));
+  const keptPiTools =
+    tools === undefined ? input.piToolNames : tools.filter((name) => piToolSet.has(name));
   const excluded = [
     ...deniedPiTools,
     ...(ask ? [] : [AGENT_TOGGLE_TOOLS.ask.tool]),
     ...(notify ? [] : [AGENT_TOGGLE_TOOLS.notify.tool]),
     ...(subagent ? [] : [AGENT_TOGGLE_TOOLS.subagent.tool]),
     ...mcp.excludedTools,
-    // A feature plugin it never named is also a way to write (`sqlite_query`, `godot_export`).
-    ...(tools !== undefined && readOnly
-      ? unchosenBuiltinToolExclusions(keptPiTools, plugins, input.builtinPlugins)
-      : []),
+    // A feature plugin it never named stays out (`sqlite_query`, `godot_export`).
+    ...unchosenBuiltinToolExclusions(keptPiTools, plugins, input.builtinPlugins),
   ];
 
   return {
@@ -281,12 +281,12 @@ export function compileAgentCapabilities(
     excluded: [...new Set(excluded)],
     discovery,
     mcp: mcp.selection,
-    ...(plugins === undefined ? {} : { plugins: [...new Set(plugins)] }),
+    plugins,
     ...(input.definition.context?.skills === undefined
       ? {}
       : { skills: [...new Set(input.definition.context.skills)] }),
     contextFiles: input.definition.context?.contextFiles !== false,
-    sessionHistory: input.definition.context?.sessionHistory !== false,
+    sessionHistory: input.definition.context?.sessionHistory === true,
     ask,
     notify,
     subagent,
@@ -389,7 +389,7 @@ interface CompiledMcp {
  * before connecting, so a blocked server never prints a namespace into the codemode section.
  */
 function compileMcp(input: {
-  selection: AgentMcpSelection | undefined;
+  selection: AgentMcpSelection;
   servers: readonly AgentMcpServerFact[];
   available: boolean;
   engine: "classic" | "durable";
@@ -405,8 +405,8 @@ function compileMcp(input: {
     };
   }
   const configured = input.servers.filter((server) => server.enabled);
-  const names = input.selection === undefined ? undefined : Object.keys(input.selection);
-  if (names !== undefined && names.length === 0) {
+  const names = Object.keys(input.selection);
+  if (names.length === 0) {
     return {
       selection: { enabled: false, servers: [] },
       excludedTools: ["mcp__*", ...AGENT_MCP_RESOURCE_TOOL_NAMES],
@@ -414,12 +414,9 @@ function compileMcp(input: {
       warnings: [],
     };
   }
-  const admitted =
-    names === undefined
-      ? configured
-      : configured.filter((server) =>
-          names.some((name) => agentMcpNamespace(name) === agentMcpNamespace(server.name)),
-        );
+  const admitted = configured.filter((server) =>
+    names.some((name) => agentMcpNamespace(name) === agentMcpNamespace(server.name)),
+  );
   const admittedNamespaces = new Set(admitted.map((server) => agentMcpNamespace(server.name)));
   // A server this launch configures but the Agent does not admit: its tools are never available.
   const excludedTools = configured
@@ -439,7 +436,7 @@ function compileMcp(input: {
   // A per-server tool list is enforced by exclusion where the server's tools are known, so an
   // exclusion-only policy still narrows: exclusions can deny a tool, and nothing can allow one.
   for (const server of admitted) {
-    const selection = input.selection?.[matchingKey(input.selection, server.name) ?? ""];
+    const selection = input.selection[matchingKey(input.selection, server.name) ?? ""];
     if (selection === undefined || selection === "all") continue;
     const kept = new Set(selection);
     if (server.tools.length === 0 && input.engine === "classic") {
@@ -458,8 +455,8 @@ function compileMcp(input: {
   return {
     selection: {
       enabled: true,
-      ...(names === undefined ? {} : { servers: admitted.map((server) => server.name) }),
-      ...(names === undefined ? {} : { tools: input.selection }),
+      servers: admitted.map((server) => server.name),
+      tools: input.selection,
     },
     excludedTools,
     discovery,
@@ -467,11 +464,7 @@ function compileMcp(input: {
   };
 }
 
-function matchingKey(
-  selection: AgentMcpSelection | undefined,
-  serverName: string,
-): string | undefined {
-  if (!selection) return undefined;
+function matchingKey(selection: AgentMcpSelection, serverName: string): string | undefined {
   const namespace = agentMcpNamespace(serverName);
   return Object.keys(selection).find((key) => agentMcpNamespace(key) === namespace);
 }

@@ -62,10 +62,8 @@ final class AgentNativeEditDraft {
     var canAsk: Bool
     var canNotify: Bool
     var canDelegate: Bool
-    /// An omitted list is every plugin or every configured MCP server; a list is those.
-    var pluginsAll: Bool
+    /// The plugins and MCP servers the Agent names; it reaches no other (a bare Agent is plain Pi).
     var selectedPlugins: Set<String>
-    var mcpAll: Bool
     /// A server's tools: `.all`, or the exact names. A server with no tools is not reached,
     /// so it has no entry here.
     var mcpSelection: [String: AgentMcpTools]
@@ -121,17 +119,15 @@ final class AgentNativeEditDraft {
         toolsAll = capabilities?.tools == nil
         selectedTools = Set(capabilities?.tools ?? [])
         storedOrder = capabilities?.tools ?? []
-        canAsk = capabilities?.canAsk ?? true
-        canNotify = capabilities?.canNotify ?? true
-        canDelegate = capabilities?.canDelegate ?? true
-        pluginsAll = capabilities?.plugins == nil
+        canAsk = capabilities?.canAsk ?? false
+        canNotify = capabilities?.canNotify ?? false
+        canDelegate = capabilities?.canDelegate ?? false
         selectedPlugins = Set(capabilities?.plugins ?? [])
-        mcpAll = capabilities?.mcp == nil
         mcpSelection = capabilities?.mcp ?? [:]
         skillsAll = context?.skills == nil
         selectedSkills = Set(context?.skills ?? [])
         contextFiles = context?.readsContextFiles ?? true
-        sessionHistory = context?.readsSessionHistory ?? true
+        sessionHistory = context?.readsSessionHistory ?? false
         workspaceConstraintMode = definition.launchConstraints?.allowedWorkspaceIds == nil ? .inherit : .exact
         selectedAllowedWorkspaceIds = Set(definition.launchConstraints?.allowedWorkspaceIds ?? [])
         requiredRuntime = definition.launchConstraints?.requiredRuntime
@@ -159,11 +155,9 @@ final class AgentNativeEditDraft {
 
     // MARK: Capabilities
 
-    /// An Agent whose tools cannot change files names what it may reach: it never widens by
-    /// omission, so leaving an editable tool set for a read-only one clears both lists. Choosing a
-    /// set starts from the tools Pi itself starts a session with, as the Pi Tools page does.
+    /// Choosing a set starts from the tools Pi itself starts a session with, as the Pi Tools page
+    /// does.
     func setToolsMode(_ mode: AgentToolSelectionMode) {
-        let couldEdit = canEditFiles
         if mode == .inherit {
             toolsAll = true
             return
@@ -172,7 +166,6 @@ final class AgentNativeEditDraft {
             selectedTools = defaultToolNames
         }
         toolsAll = false
-        applyReadOnlyRule(couldEdit: couldEdit)
     }
 
     /// Pi's standard four tools (`DEFAULT_TOOL_NAMES` in Pi), used when switching to an exact set
@@ -187,28 +180,12 @@ final class AgentNativeEditDraft {
     }
 
     func selectTool(_ name: String, _ selected: Bool) {
-        let couldEdit = canEditFiles
         if selected { selectedTools.insert(name) } else { selectedTools.remove(name) }
-        applyReadOnlyRule(couldEdit: couldEdit)
     }
 
     /// The whole set at once, as the page's Select All, Select None, and its rows write it.
     func selectTools(_ names: Set<String>) {
-        let couldEdit = canEditFiles
         selectedTools = names
-        applyReadOnlyRule(couldEdit: couldEdit)
-    }
-
-    /// A set without `edit` and `write` cannot change files, and such an Agent states what it may
-    /// reach: the plugin and MCP lists start empty rather than following every one. Only the
-    /// transition from editable to read-only clears them, so editing a read-only Agent's tools
-    /// (turning `codemode` on, for instance) keeps the lists it already named.
-    private func applyReadOnlyRule(couldEdit: Bool) {
-        guard couldEdit, !canEditFiles else { return }
-        pluginsAll = false
-        selectedPlugins = []
-        mcpAll = false
-        mcpSelection = [:]
     }
 
     /// The set as a save sends it: in the tools page's own order, so a name the catalog cannot
@@ -227,24 +204,8 @@ final class AgentNativeEditDraft {
         return stored + selectedTools.filter { !known.contains($0) }.sorted()
     }
 
-    /// The capability as the editor shows it: whether these tools can change files.
-    var canEditFiles: Bool {
-        toolsAll || selectedTools.contains { AgentCapabilities.writeToolNames.contains($0) }
-    }
-
-    /// `false` starts from nothing: an explicit list names what the Agent may use.
-    func setPluginsAll(_ all: Bool) {
-        pluginsAll = all
-        if !all { selectedPlugins = [] }
-    }
-
     func selectPlugin(_ name: String, _ selected: Bool) {
         if selected { selectedPlugins.insert(name) } else { selectedPlugins.remove(name) }
-    }
-
-    func setMcpAll(_ all: Bool) {
-        mcpAll = all
-        if !all { mcpSelection = [:] }
     }
 
     func selectMcpServer(_ name: String, _ selected: Bool) {
@@ -274,8 +235,8 @@ final class AgentNativeEditDraft {
             ask: canAsk,
             notify: canNotify,
             subagent: canDelegate,
-            plugins: pluginsAll ? nil : selectedPlugins.sorted(),
-            mcp: mcpAll ? nil : Dictionary(uniqueKeysWithValues: mcpSelection.keys.sorted().map {
+            plugins: selectedPlugins.sorted(),
+            mcp: Dictionary(uniqueKeysWithValues: mcpSelection.keys.sorted().map {
                 ($0, mcpSelection[$0] ?? .all)
             })
         )
@@ -299,7 +260,7 @@ final class AgentNativeEditDraft {
     }
 
     /// The plugins an Agent may name, in name order: the server marks them (`agentSelectable`),
-    /// so a built-in plugin, a toggle's package, or a row with no tools is never offered, and a
+    /// so the core, a toggle's package, or a built-in with no tool is never offered, and a
     /// name the server does not offer shows as "Not on this server" instead. A row without a
     /// plugin summary is still a plugin (the live `secret` row is one): its tools are what it
     /// contributes. A plugin is selected by the name its installed extension has, which is the
@@ -423,8 +384,8 @@ final class AgentNativeEditDraft {
         return SessionFormatting.shortModelName(model) ?? model
     }
 
-    var pluginsSummary: String { selectionSummary(all: pluginsAll, selected: selectedPlugins.count) }
-    var mcpSummary: String { selectionSummary(all: mcpAll, selected: mcpSelection.count) }
+    var pluginsSummary: String { selectionSummary(all: false, selected: selectedPlugins.count) }
+    var mcpSummary: String { selectionSummary(all: false, selected: mcpSelection.count) }
     var skillsSummary: String { selectionSummary(all: skillsAll, selected: selectedSkills.count) }
 
     private func selectionSummary(all: Bool, selected: Int) -> String {

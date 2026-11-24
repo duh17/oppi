@@ -155,10 +155,60 @@ export function writePiDefaultTools(
 }
 
 /**
- * The part of Pi's default system prompt that `SYSTEM.md` replaces (Pi uses the file in place of
- * its preamble, tools, rules, and docs sections), built by Pi itself for its default tools.
+ * A sandbox session's base prompt, in place of Pi's: it must not name or infer host paths. Classic
+ * and durable sandbox sessions both start from it; `SYSTEM.md` does not replace it.
  */
-function buildPiDefaultSystemPromptTemplate(): string {
+export const SANDBOX_SYSTEM_PROMPT = `You are an expert coding assistant operating inside a sandboxed pi workspace. You help users by reading files, executing commands, editing code, and writing new files.
+
+You are inside an isolated VM. Treat the current working directory as the workspace root and the only filesystem environment available to you. Do not infer, use, or mention host paths, host usernames, host home directories, server runtime paths, or host machine details. If an implementation detail exposes a host path, ignore it and continue using sandbox paths.
+
+Guidelines:
+- Use bash for file operations like ls, rg, find.
+- Use read to examine files instead of cat or sed.
+- Be concise in your responses.
+- Show sandbox file paths clearly when working with files.`;
+
+/**
+ * A durable session's base prompt, as Pi's resource loader makes a classic session's: the trusted
+ * project's `.pi/SYSTEM.md`, else `~/.pi/agent/SYSTEM.md`, else Pi's own preamble, tool list,
+ * rules and docs for the Pi tools the session starts with (`SANDBOX_SYSTEM_PROMPT` in a sandbox);
+ * and `APPEND_SYSTEM.md` found the same way. Read once, when the session's agent is configured.
+ */
+export function piBaseSystemPrompt(options: {
+  /** The host folder a project's `.pi/` is in. */
+  cwd: string;
+  agentDir: string;
+  projectTrusted: boolean;
+  sandbox: boolean;
+  /** The session's tool names; Pi's own among them are the ones its default prompt lists. */
+  tools: Iterable<string>;
+}): { system: string; append?: string } {
+  const found = (name: string): string | undefined => {
+    const project = join(options.cwd, ".pi", name);
+    if (options.projectTrusted && existsSync(project)) return project;
+    const global = join(options.agentDir, name);
+    return existsSync(global) ? global : undefined;
+  };
+  const read = (path: string | undefined): string | undefined =>
+    path === undefined ? undefined : readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+  const system = options.sandbox
+    ? SANDBOX_SYSTEM_PROMPT
+    : (read(found("SYSTEM.md")) ??
+      buildPiDefaultSystemPromptTemplate(
+        [...options.tools].filter((name) => SETTING_TOOL_NAMES.has(name)),
+      ));
+  const append = read(found("APPEND_SYSTEM.md"));
+  return append === undefined ? { system } : { system, append };
+}
+
+/**
+ * The part of Pi's default system prompt that `SYSTEM.md` replaces (Pi uses the file in place of
+ * its preamble, tools, rules, and docs sections), built by Pi itself for `tools` (its default
+ * tools unless given).
+ */
+function buildPiDefaultSystemPromptTemplate(
+  tools: readonly string[] = PI_DEFAULT_TOOL_NAMES,
+): string {
   const createToolDefinition = piTools.createToolDefinition as (
     name: string,
     cwd: string,
@@ -171,7 +221,7 @@ function buildPiDefaultSystemPromptTemplate(): string {
   }) => Record<string, string>;
   const toolSnippets: Record<string, string> = {};
   const toolGuidelines: Record<string, string[]> = {};
-  for (const name of PI_DEFAULT_TOOL_NAMES) {
+  for (const name of tools) {
     const definition = createToolDefinition(name, "/");
     // As `AgentSession` reads them: a snippet as one line, empty guidelines left out.
     const snippet = definition.promptSnippet?.replace(/\s+/g, " ").trim();
@@ -180,7 +230,7 @@ function buildPiDefaultSystemPromptTemplate(): string {
   }
   const sections = buildSections({
     cwd: "/",
-    selectedTools: [...PI_DEFAULT_TOOL_NAMES],
+    selectedTools: [...tools],
     toolSnippets,
     toolGuidelines,
   });

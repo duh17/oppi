@@ -13,7 +13,11 @@ import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
 import { isThinkingLevel } from "./thinking-levels.js";
 import { isAgentDefinitionV1, type AgentDefinition } from "./agent-definition.js";
-import { agentToolSetReadOnly, isAgentDiscoveryTool } from "./agent-capabilities.js";
+import { isAgentDiscoveryTool } from "./agent-capabilities.js";
+import {
+  withExplicitCapabilities,
+  type AgentCapabilityDefaults,
+} from "./agent-capability-defaults-migration.js";
 import {
   migrateAgentDefinitionV1,
   type AgentMigrationCatalogs,
@@ -486,6 +490,81 @@ export class AgentDefinitionStore {
     return { migrated, notes };
   }
 
+  /**
+   * The rewrite that writes into every stored row and version what omission gave it before a bare
+   * Agent became plain Pi (`withExplicitCapabilities`), under a pre-migration backup and in one
+   * transaction. A row the rewrite cannot make valid is left alone and reported.
+   */
+  migrateStoredCapabilityDefaults(defaults: AgentCapabilityDefaults): {
+    migrated: number;
+    notes: Array<{ id: string; notes: string[] }>;
+    backupPath: string;
+  } {
+    const { backupPath, result } = migrateWithBackup(
+      this.db,
+      this.dataDir,
+      "agent-definitions-minimal-defaults",
+      () => this.rewriteEveryDefinition((parsed) => withExplicitCapabilities(parsed, defaults)),
+    );
+    return { ...result, backupPath };
+  }
+
+  /** Every stored row and version through `rewrite` (undefined: unchanged), each result validated. */
+  private rewriteEveryDefinition(
+    rewrite: (parsed: unknown) => Record<string, unknown> | undefined,
+  ): {
+    migrated: number;
+    notes: Array<{ id: string; notes: string[] }>;
+  } {
+    const currentRows = this.db.prepare("SELECT * FROM agent_definitions").all() as AgentRow[];
+    const versionRows = this.db
+      .prepare("SELECT * FROM agent_definition_versions")
+      .all() as AgentVersionRow[];
+    const updateCurrent = this.db.prepare(
+      "UPDATE agent_definitions SET definition_json = ? WHERE id = ?",
+    );
+    const updateVersion = this.db.prepare(
+      "UPDATE agent_definition_versions SET definition_json = ? WHERE id = ? AND version = ?",
+    );
+    let migrated = 0;
+    const notes: Array<{ id: string; notes: string[] }> = [];
+    const rewritten = (id: string, rawJson: string): string | undefined => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        return undefined;
+      }
+      if (isAgentDefinitionV1(parsed)) return undefined;
+      const next = rewrite(parsed);
+      if (next === undefined) return undefined;
+      try {
+        validateAgentDefinition(next);
+      } catch (error) {
+        notes.push({
+          id,
+          notes: [
+            `could not rewrite this Agent, so it is untouched: ${error instanceof Error ? error.message : String(error)}`,
+          ],
+        });
+        return undefined;
+      }
+      migrated += 1;
+      return JSON.stringify(next);
+    };
+    this.db.transaction(() => {
+      for (const row of currentRows) {
+        const next = rewritten(row.id, row.definition_json);
+        if (next !== undefined) updateCurrent.run(next, row.id);
+      }
+      for (const row of versionRows) {
+        const next = rewritten(`${row.id}@v${row.version}`, row.definition_json);
+        if (next !== undefined) updateVersion.run(next, row.id, row.version);
+      }
+    })();
+    return { migrated, notes };
+  }
+
   /** True while any stored row or version still holds the v1 shape. */
   hasV1Definitions(): boolean {
     const rows = this.db.prepare("SELECT definition_json FROM agent_definitions").all() as Array<{
@@ -826,19 +905,6 @@ function validateCapabilities(value: unknown): AgentDefinition["capabilities"] |
   const mcp = validateMcpSelection(value.mcp);
   if (tools !== undefined && new Set(tools).size !== tools.length) {
     throw new Error("capabilities.tools names a tool twice");
-  }
-
-  // An Agent that cannot edit files states what it may reach: "everything" is never implied by
-  // omission, which is the one property that made the old allow lists widen access by accident.
-  if (tools !== undefined && agentToolSetReadOnly(tools)) {
-    if (plugins === undefined) {
-      throw new Error(
-        "capabilities.plugins is required when capabilities.tools cannot write files",
-      );
-    }
-    if (mcp === undefined) {
-      throw new Error("capabilities.mcp is required when capabilities.tools cannot write files");
-    }
   }
 
   return {

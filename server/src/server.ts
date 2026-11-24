@@ -163,6 +163,7 @@ import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
 import { McpService } from "./mcp-service.js";
 import { buildAgentMigrationCatalogs } from "./agent-migration-catalogs.js";
 import { createBuiltinPluginFactsReader } from "./agent-capabilities.js";
+import { agentCapabilityDefaults } from "./agent-capability-defaults-migration.js";
 import { resolvedPiDefaultTools } from "./pi-global-config.js";
 import { ScreensStreamMux } from "./screens-stream.js";
 import { featureOn, serverFeatures } from "./server-features.js";
@@ -997,6 +998,45 @@ export class Server {
         });
       }
     }
+    // A bare Agent became plain Pi: what omission gave each stored Agent (its switches on, every
+    // plugin that is on, every MCP server) is written in once, from what is installed now, so no
+    // saved Agent changes but for background jobs. A failure is retried at the next start, and so
+    // is a start whose plugins could not be listed (what an Agent had would be missing) or whose
+    // older Agent rewrites are still pending (their rows would be skipped, then read as minimal).
+    const store = this.storage.getAgentDefinitionStore();
+    if (
+      this.storage.agentCapabilityDefaultsPending &&
+      !store.hasV1Definitions() &&
+      !store.hasCodingTierDefinitions()
+    ) {
+      try {
+        const { extensions, pluginsUnavailable } = await this.serverResources.listExtensions({
+          plugins: true,
+        });
+        if (pluginsUnavailable !== undefined)
+          throw new Error(`plugins could not be listed: ${pluginsUnavailable}`);
+        const catalogs = await buildAgentMigrationCatalogs({
+          extensions,
+          workspaces: this.storage.listWorkspaces(),
+          agentDir,
+          dataDir: this.storage.getDataDir(),
+        });
+        const { migrated, notes, backupPath } = this.storage.migrateAgentCapabilityDefaults(
+          agentCapabilityDefaults(extensions, [
+            ...catalogs.userMcpServers,
+            ...[...catalogs.workspaceMcpServers.values()].flat(),
+          ]),
+        );
+        for (const entry of notes) {
+          log.warn("agents.migrated_defaults_row", { agentId: entry.id, notes: entry.notes });
+        }
+        log.info("agents.migrated_to_minimal_defaults", { migrated, backupPath });
+      } catch (error) {
+        log.warn("agents.minimal_defaults_migration_failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     this.providerAuth = new ProviderAuthManager({
       modelRuntime: this.modelRuntime,
       // Same global-settings id the Pi CLI uses, so both share one ChatGPT agent host.
@@ -1748,16 +1788,20 @@ export class Server {
   }
 
   /**
-   * Oppi's own plugins and their tools, for a read-only Agent's exclusions: read from the catalog
-   * once per minute. A failed read with nothing cached answers `null`, and the compiler refuses a
-   * read-only Agent's launch rather than hand it tools the Agent never named.
+   * Oppi's own plugins and their tools, for every Agent's exclusions of the ones it does not name:
+   * read from the catalog once per minute. A failed read with nothing cached answers `null`, and the
+   * compiler refuses a read-only Agent's launch rather than hand it tools the Agent never named.
    */
   private readonly builtinPluginFacts = createBuiltinPluginFactsReader(
     async () => {
       const { extensions } = await this.serverResources.listExtensions({ plugins: true });
       return extensions
         .filter((row) => row.source === "built-in" && (row.plugin?.tools.length ?? 0) > 0)
-        .map((row) => ({ name: row.name, tools: [...(row.plugin?.tools ?? [])] }));
+        .map((row) => ({
+          name: row.name,
+          ...(row.plugin?.extension ? { extension: row.plugin.extension } : {}),
+          tools: [...(row.plugin?.tools ?? [])],
+        }));
     },
     {
       onError: (error: unknown) => {

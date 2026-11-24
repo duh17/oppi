@@ -107,6 +107,7 @@ actor APIClient: ClientLogUploading {
     private(set) var workspaceFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var skillFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var piFileEditing: ServerInfo.WorkspaceFileEditingCapability?
+    private(set) var oppiFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var fileEditOrigins: ServerInfo.WorkspaceFileEditingCapability?
 
     init(
@@ -261,6 +262,7 @@ actor APIClient: ClientLogUploading {
         workspaceFileEditing = info.capabilities?.workspaceFileEditing
         skillFileEditing = info.capabilities?.skillFileEditing
         piFileEditing = info.capabilities?.piFileEditing
+        oppiFileEditing = info.capabilities?.oppiFileEditing
         fileEditOrigins = info.capabilities?.fileEditOrigins
         return info
     }

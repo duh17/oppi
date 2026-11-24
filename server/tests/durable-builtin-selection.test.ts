@@ -12,6 +12,7 @@ import {
 import type { NotifyInput } from "../plugins/notify/contract.js";
 import { AgentDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { SessionHost } from "../src/durable-harness.js";
+import { OppiAgentDoc } from "../src/durable-agent.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
 import { LiveVoiceSpeech, type RunOutcome } from "../src/live-voice-speech.js";
 import { SdkBackend } from "../src/sdk-backend.js";
@@ -44,279 +45,72 @@ import { serveGodotToSessions } from "../src/godot/godot-sessions.js";
 /** The `project-context` sections: Oppi's appends, then AGENTS files and Skills. */
 const PROMPT_SECTIONS = ["oppi_append", "project_context", "skills"];
 
+/**
+ * A bare session is plain Pi: Pi's tools, the core built-ins (file tools, project context), the
+ * working words, and codemode. Every feature built-in ships off.
+ */
+const PLAIN_PI = [
+  "coding-tools",
+  "fit-images",
+  "oppi.file-tools",
+  "working-words",
+  "project-context",
+  "codemode",
+];
+const PLAIN_PI_TOOLS = ["read", "write", "edit", "bash"];
+/** `internal-urls` is selected but renders nothing for a bare session (`describe`). */
+const PLAIN_PI_SECTIONS = ["internal-urls", ...PROMPT_SECTIONS, "codemode", "instructions"];
+
 const PINNED = {
   host: {
     created: {
-      stored: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-        "oppi.sessions",
-      ],
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-        "oppi.sessions",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-        "subagent",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "sessions",
-        "instructions",
-      ],
+      stored: PLAIN_PI,
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
     reattached: {
       stored: {
-        add: [
-          "fit-images",
-          "oppi.file-tools",
-          "ask",
-          "working-words",
-          "background-jobs",
-          "oppi.sessions",
-          "project-context",
-          "sql-explorer",
-          "codemode",
-        ],
-        remove: ["oppi.notify", "oppi.godot"],
+        add: PLAIN_PI.filter((name) => name !== "coding-tools"),
+        remove: ["oppi.notify"],
       },
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "oppi.sessions",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-        "subagent",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        "sessions",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "instructions",
-      ],
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
   },
   sandbox: {
     created: {
-      stored: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-        "oppi.sessions",
-      ],
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-        "oppi.sessions",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-        "subagent",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "sessions",
-        "instructions",
-      ],
+      stored: PLAIN_PI,
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
     reattached: {
       stored: {
-        add: [
-          "fit-images",
-          "oppi.file-tools",
-          "ask",
-          "working-words",
-          "background-jobs",
-          "oppi.sessions",
-          "project-context",
-          "sql-explorer",
-          "codemode",
-        ],
-        remove: ["oppi.notify", "oppi.godot"],
+        add: PLAIN_PI.filter((name) => name !== "coding-tools"),
+        remove: ["oppi.notify"],
       },
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "oppi.sessions",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-        "subagent",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        "sessions",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "instructions",
-      ],
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
   },
   child: {
     created: {
-      stored: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-      ],
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "instructions",
-      ],
+      stored: PLAIN_PI,
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
     reattached: {
       stored: {
-        add: [
-          "fit-images",
-          "oppi.file-tools",
-          "ask",
-          "working-words",
-          "background-jobs",
-          "project-context",
-          "sql-explorer",
-          "codemode",
-        ],
-        remove: ["oppi.sessions", "oppi.notify", "oppi.godot"],
+        add: PLAIN_PI.filter((name) => name !== "coding-tools"),
+        remove: ["oppi.sessions", "oppi.notify"],
       },
-      extensions: [
-        "coding-tools",
-        "fit-images",
-        "oppi.file-tools",
-        "ask",
-        "working-words",
-        "background-jobs",
-        "project-context",
-        "sql-explorer",
-        "codemode",
-      ],
-      tools: [
-        "read",
-        "write",
-        "edit",
-        "bash",
-        "ask",
-        "background_job",
-        "sqlite_schema",
-        "sqlite_query",
-      ],
-      sections: [
-        "ask-guidelines",
-        "background-jobs",
-        ...PROMPT_SECTIONS,
-        "codemode",
-        "instructions",
-      ],
+      extensions: PLAIN_PI,
+      tools: PLAIN_PI_TOOLS,
+      sections: PLAIN_PI_SECTIONS,
     },
   },
   control: {
@@ -558,6 +352,39 @@ describe("durable built-in selection", () => {
     expect(pinned).toEqual(PINNED);
   }, 30_000);
 
+  it("selects a feature built-in once the server turns it on, and Pi's bash again once it is off", async () => {
+    const f = await fixture([], undefined, {
+      experimental: {
+        serverDurable: true,
+        durableExtensions: { enabled: ["ask", "background-jobs", "oppi.sessions"] },
+      },
+    });
+    const { session, workspace } = workspaceSession(f, "host");
+    await f.manager.startSession(session.id, workspace);
+    const on = await selection(f, session.id);
+    expect(on.tools).toEqual([
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "ask",
+      "background_job",
+      "subagent",
+    ]);
+    expect(on.sections).toEqual(
+      expect.arrayContaining(["ask-guidelines", "background-jobs", "sessions"]),
+    );
+    await f.manager.stopSession(session.id);
+
+    // Turned off again: a bound session drops it at its next attach, and `bash` is Pi's.
+    await f.manager.setPluginEnabled("background-jobs", false);
+    await f.manager.startSession(session.id, workspace);
+    const off = await selection(f, session.id);
+    expect(off.extensions).not.toContain("background-jobs");
+    expect(off.tools).toEqual(["read", "write", "edit", "bash", "ask", "subagent"]);
+    await f.manager.stopSession(session.id);
+  }, 30_000);
+
   it("offers the Pi tools the Pi Tools setting enables: host grep and a codemode script over them", async () => {
     const f = await fixture(
       [
@@ -753,7 +580,10 @@ describe("durable built-in selection", () => {
   });
 
   it("offers the game tools only while the session's workspace has a game", async () => {
-    const f = await fixture();
+    // Godot ships off: the owner turned it on.
+    const f = await fixture([], undefined, {
+      experimental: { serverDurable: true, durableExtensions: { enabled: ["oppi.godot"] } },
+    });
     const { session, workspace } = workspaceSession(f, "host");
     let gamesIn: string | undefined = workspace.id;
     serveGodotToSessions({ hasGodotProjects: (id) => id === gamesIn, forSession: () => undefined });
@@ -785,6 +615,63 @@ describe("durable built-in selection", () => {
     } finally {
       serveGodotToSessions(undefined);
     }
+  });
+
+  it("gives a saved Agent a built-in it names even when an old switch left it disabled", async () => {
+    // A version-3 config that still lists the SQL explorer under `disabled` from before it shipped
+    // off: an Agent that names it gets it, and switching it on drops the stale entry.
+    const f = await fixture([], undefined, {
+      experimental: { serverDurable: true, durableExtensions: { disabled: ["sql-explorer"] } },
+    });
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Analyst",
+      capabilities: { plugins: ["oppi-sql-explorer"] },
+    });
+    const { session, workspace } = workspaceSession(f, "host", {
+      status: "launching",
+      requestedAt: 1,
+      agentId: agent.id,
+      agentVersion: 1,
+    } as Session["launch"]);
+    const { created, reattached } = await createdAndReattached(f, session, workspace);
+    expect(created.tools).toContain("sqlite_query");
+    expect(reattached.tools).toContain("sqlite_query");
+    await f.manager.setPluginEnabled("sql-explorer", true);
+    expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
+      disabled: [],
+      enabled: ["sql-explorer"],
+    });
+  });
+
+  it("keeps the built-ins of a saved Agent's session launched before Agents chose them", async () => {
+    const f = await fixture();
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Crew",
+      capabilities: { tools: ["read", "bash"], plugins: ["background-jobs"] },
+    });
+    const { session, workspace } = workspaceSession(f, "host", {
+      status: "launching",
+      requestedAt: 1,
+      agentId: agent.id,
+      agentVersion: 1,
+    } as Session["launch"]);
+    await f.manager.startSession(session.id, workspace);
+    await f.manager.stopSession(session.id);
+    // As such a session's document reads: no `builtIns`, and a stored selection without them.
+    const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
+    const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+    const conversation = (await harness.conversation(id, context))!;
+    await conversation.commit(async (tx) => {
+      delete (await tx.doc(OppiAgentDoc, id)).builtIns;
+      const stored = await tx.doc(AgentDoc, id);
+      stored.extensions = (stored.extensions as string[]).filter(
+        (name) => name !== "background-jobs",
+      );
+    }, context);
+    // Background jobs is off for sessions without an Agent; this one had it, and keeps it.
+    await f.manager.startSession(session.id, workspace);
+    expect((await selection(f, session.id)).extensions).toContain("background-jobs");
+    await f.manager.stopSession(session.id);
   });
 
   it("gives a read-only saved Agent launched top-level exactly the tools and plugins it pins", async () => {
@@ -1077,6 +964,42 @@ describe("durable prompt appends", () => {
     expect(prompts[0]).not.toContain(DOCS);
     expect(prompts[0]).not.toContain(OPPI_CLI_SYSTEM_PROMPT_HINT);
     expect(prompts[0]).not.toContain(GUIDE);
+    // Nor anything of Oppi's internal URLs: a bare session's prompt is Pi's.
+    expect(prompts[0]).not.toContain("<internal-urls>");
+  });
+
+  it("names internal URLs only where they were opted into", async () => {
+    const { prompts, steps } = capturing(3);
+    const f = await fixture(steps, undefined, HINTS_ON);
+    const agents = f.storage.getAgentDefinitionStore();
+    const reader = agents.createAgent({ name: "Reader", context: { sessionHistory: true } });
+    const launch = (agentId?: string) =>
+      workspaceSession(
+        f,
+        "host",
+        agentId
+          ? ({ status: "launching", requestedAt: 1, agentId, agentVersion: 1 } as Session["launch"])
+          : undefined,
+      );
+    for (const { session, workspace } of [launch(), launch(reader.id)]) {
+      await f.manager.startSession(session.id, workspace);
+      await turn(f, session.id);
+      await f.manager.stopSession(session.id);
+    }
+    // A bare session is not told of session history; ssh:// comes with the docs hint, its opt-in.
+    expect(prompts[0]).not.toContain("history://<id>");
+    expect(prompts[0]).toContain("ssh://<host>");
+    // An Agent that turned session history on is told of it, and of ssh:// under the docs hint.
+    expect(prompts[1]).toContain("history://<id>");
+    expect(prompts[1]).toContain("ssh://<host>");
+    // Without the docs hint, no ssh://.
+    f.storage.mutateConfig(() => ({ oppiDocsPrompt: { enabled: false } }));
+    const again = launch(reader.id);
+    await f.manager.startSession(again.session.id, again.workspace);
+    await turn(f, again.session.id);
+    await f.manager.stopSession(again.session.id);
+    expect(prompts[2]).toContain("history://<id>");
+    expect(prompts[2]).not.toContain("ssh://<host>");
   });
 
   it("gives a bound conversation a Mobile Output Guide change on its next turn after it attaches again or reloads", async () => {

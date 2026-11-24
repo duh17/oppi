@@ -483,6 +483,22 @@ struct MobileOutputGuideConfiguration: Codable, Sendable, Equatable {
     let revision: Int
 }
 
+/// One of the texts Oppi adds to a session's prompt (`GET /server/prompt-texts`): the Mobile
+/// Output Guide, the docs hint, or the CLI hint. `content` is what sessions get: the owner's
+/// file at `path` (in the server's data directory) when there is one, else Oppi's default.
+struct OppiPromptText: Codable, Sendable, Equatable {
+    /// `output-guide`, `docs-hint`, or `cli-hint`; a name this build does not know still decodes.
+    let name: String
+    /// Data-directory-relative, as `/files/current?origin=oppi` edits it.
+    let path: String
+    let source: PiSystemPromptSnapshot.Source
+    let content: String
+}
+
+struct OppiPromptTexts: Codable, Sendable, Equatable {
+    let texts: [OppiPromptText]
+}
+
 struct PiSystemPromptSnapshot: Codable, Sendable, Equatable {
     enum Source: String, Codable, Sendable, Equatable {
         case file

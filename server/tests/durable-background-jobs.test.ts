@@ -41,6 +41,7 @@ import { RESULT_GUIDANCE } from "../plugins/background-jobs/delivery.js";
 import { readDurableInputCardOutput } from "../src/durable-input-cards.js";
 import { readDurableTrace } from "../src/durable-history.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
 
@@ -230,6 +231,8 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
       },
     );
   const bindRecords = (runtime: DurableHarness) => {
+    // Background jobs ship off: these tests turn them on.
+    runtime.bindExtensionSwitches(featuresOn);
     runtime.bindSessionRecords({
       activity: async () => undefined,
       storeIdOf: (id) => (id === "jobs-session" ? "jobs-host" : undefined),

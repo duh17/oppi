@@ -12,6 +12,7 @@
 import { dirname } from "node:path";
 import { AgentDefinitionStore } from "./agent-definitions.js";
 import type { AgentMigrationCatalogs } from "./agent-definition-migration.js";
+import type { AgentCapabilityDefaults } from "./agent-capability-defaults-migration.js";
 import { iconAssetId } from "./icon-choice.js";
 import { AgentScheduleStore } from "./agent-schedules.js";
 import { syncProgramStatus } from "./program-status.js";
@@ -55,6 +56,9 @@ import type {
 } from "./types.js";
 
 export type { ConfigValidationResult };
+
+/** The ledger key of the rewrite that keeps saved Agents as they were when a bare Agent became plain Pi. */
+const AGENT_CAPABILITY_DEFAULTS_MIGRATION = "agent_definitions_minimal_defaults";
 
 export class Storage {
   private readonly configStore: ConfigStore;
@@ -154,6 +158,34 @@ export class Storage {
     this.runMigrationOnceSync("agent_definitions_pi_tools", () => {
       const { backupPath, ...written } =
         this.agentDefinitionStore.migrateStoredAgentTools(piToolNames);
+      result = { ...written, backupPath };
+      return true;
+    });
+    return result;
+  }
+
+  /**
+   * Once per data directory: writes into every stored Agent what omission gave it before a bare
+   * Agent became plain Pi (`agent-capability-defaults-migration.ts`), so none changes but for
+   * background jobs.
+   */
+  get agentCapabilityDefaultsPending(): boolean {
+    return !this.sessionStore.hasCompletedMigration(AGENT_CAPABILITY_DEFAULTS_MIGRATION);
+  }
+
+  migrateAgentCapabilityDefaults(defaults: AgentCapabilityDefaults): {
+    migrated: number;
+    notes: Array<{ id: string; notes: string[] }>;
+    backupPath?: string;
+  } {
+    let result: {
+      migrated: number;
+      notes: Array<{ id: string; notes: string[] }>;
+      backupPath?: string;
+    } = { migrated: 0, notes: [] };
+    this.runMigrationOnceSync(AGENT_CAPABILITY_DEFAULTS_MIGRATION, () => {
+      const { backupPath, ...written } =
+        this.agentDefinitionStore.migrateStoredCapabilityDefaults(defaults);
       result = { ...written, backupPath };
       return true;
     });

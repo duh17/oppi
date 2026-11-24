@@ -21,6 +21,7 @@ import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
 import { WsMessageHandler } from "../src/ws-message-handler.js";
 import type { ClientMessage, ServerMessage, Session } from "../src/types.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const managers: SessionManager[] = [];
@@ -134,7 +135,10 @@ async function fixture(responses: FauxResponseStep[]) {
     }),
   );
   const storage = new Storage(dir);
-  storage.mutateConfig(() => ({ experimental: { serverDurable: true } }));
+  // Background jobs and the SQL explorer ship off: these tests turn them on.
+  storage.mutateConfig(() => ({
+    experimental: { serverDurable: true, durableExtensions: featuresOn() },
+  }));
   const workspace = storage.createWorkspace({ name: "Surface proof", hostMount: dir });
   const session = createDurableSession(storage, "Surface proof");
   session.workspaceId = workspace.id;

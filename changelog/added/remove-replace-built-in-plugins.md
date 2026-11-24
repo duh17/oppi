@@ -1,0 +1,1 @@
+- **Server:** Every built-in plugin but the core (file tools and project context) can be turned off, removed with `oppi extensions remove <name>` (`restore` brings it back), or replaced: a plugin of yours whose extension or a tool has a built-in's name loads instead of it, and the extension list says so on the built-in's row.

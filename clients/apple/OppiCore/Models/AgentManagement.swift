@@ -60,10 +60,10 @@ struct AgentCapabilities: Codable, Sendable, Equatable {
     var ask: Bool?
     var notify: Bool?
     var subagent: Bool?
-    /// Plugin names. `[]` is none; omitted is every enabled plugin.
+    /// Plugin names, the owner's and Oppi's built-in feature plugins. Omitted or `[]` is none:
+    /// a bare Agent is plain Pi.
     var plugins: [String]?
-    /// MCP servers by `mcp.json` name, and the tools each may call. `[:]` is none;
-    /// omitted is every configured server.
+    /// MCP servers by `mcp.json` name, and the tools each may call. Omitted or `[:]` is none.
     var mcp: [String: AgentMcpTools]?
 
     init(
@@ -91,9 +91,10 @@ struct AgentCapabilities: Codable, Sendable, Equatable {
         return tools.contains { Self.writeToolNames.contains($0) }
     }
 
-    var canAsk: Bool { ask ?? true }
-    var canNotify: Bool { notify ?? true }
-    var canDelegate: Bool { subagent ?? true }
+    // A bare Agent is plain Pi: each switch is off until the Agent turns it on.
+    var canAsk: Bool { ask ?? false }
+    var canNotify: Bool { notify ?? false }
+    var canDelegate: Bool { subagent ?? false }
 }
 
 /// What an Agent's session reads besides its own prompt.
@@ -102,7 +103,7 @@ struct AgentContext: Codable, Sendable, Equatable {
     var skills: [String]?
     /// The workspace's `AGENTS.md` and prompt. Default true.
     var contextFiles: Bool?
-    /// `history://` and `agent://` reads. Default true.
+    /// `history://` and `agent://` reads. Default false.
     var sessionHistory: Bool?
 
     init(skills: [String]? = nil, contextFiles: Bool? = nil, sessionHistory: Bool? = nil) {
@@ -112,7 +113,7 @@ struct AgentContext: Codable, Sendable, Equatable {
     }
 
     var readsContextFiles: Bool { contextFiles ?? true }
-    var readsSessionHistory: Bool { sessionHistory ?? true }
+    var readsSessionHistory: Bool { sessionHistory ?? false }
 }
 
 struct AgentLaunchConstraints: Codable, Sendable, Equatable {

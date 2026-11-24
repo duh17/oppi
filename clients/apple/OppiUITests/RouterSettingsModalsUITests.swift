@@ -115,6 +115,26 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
 
     /// Tools is a pushed screen of its own: a toggle there must show its new
     /// state and save at once, and Back returns to Pi.
+    /// Server Settings → Prompt Texts: each text as sessions get it, its reader, and Reset.
+    func testPromptTextsReaderAndReset() {
+        launchSettingsSweep(page: "prompt-texts")
+        let guide = app.buttons["server.promptTexts.output-guide"]
+        XCTAssertTrue(guide.waitUntilExists(timeout: 10), "Prompt Texts did not load")
+        XCTAssertTrue(app.buttons["server.promptTexts.cli-hint"].exists, "Every text is listed")
+        attachScreenshot("prompt-texts")
+        guide.tap()
+        let pencil = app.buttons["workspace-file-editor.edit"]
+        XCTAssertTrue(pencil.waitUntilExists(timeout: 10), "The guide opens in a reader that edits it")
+        attachScreenshot("prompt-texts-reader")
+        assertRunning()
+        dragToBottom(app.navigationBars.firstMatch)
+        let reset = app.buttons["server.promptTexts.output-guide.reset"]
+        XCTAssertTrue(reset.waitUntilExists(timeout: 10), "A changed text offers Reset")
+        reset.tap()
+        XCTAssertTrue(reset.waitUntilGone(timeout: 10), "Reset brings Oppi's default back")
+        assertRunning()
+    }
+
     func testPiToolsPushSavesAndGoesBack() {
         launch(page: "agents-pi")
         let toolsRow = app.buttons["agents.pi.tools"]
@@ -431,12 +451,14 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(skillsRow.value as? String, "2 selected")
         attachScreenshot("agent-editor-tools")
 
-        // Plugins: a list, because the fixture Agent names one.
+        // Plugins: a list the Agent names from, with no "All" (a bare Agent reaches none).
         tapScrolledIntoView(app.buttons["agent.nativeEdit.plugins"])
-        let pluginAll = app.switches["agent.nativeEdit.pluginAll"]
-        XCTAssertTrue(pluginAll.waitUntilExists(timeout: 10), "Plugins did not open")
-        XCTAssertEqual(pluginAll.value as? String, "0")
-        XCTAssertTrue(isSelected(app.buttons["agent.nativeEdit.plugin.notebook"]), "the Agent names notebook")
+        let notebook = app.buttons["agent.nativeEdit.plugin.notebook"]
+        XCTAssertTrue(notebook.waitUntilExists(timeout: 10), "Plugins did not open")
+        XCTAssertFalse(app.switches["agent.nativeEdit.pluginAll"].exists, "Plugins has no All switch")
+        XCTAssertTrue(isSelected(notebook), "the Agent names notebook")
+        // A built-in feature turned off server-wide is an Agent's to name too.
+        XCTAssertTrue(app.buttons["agent.nativeEdit.plugin.oppi-sql-explorer"].exists, "A built-in feature is offered")
         let webtools = app.buttons["agent.nativeEdit.plugin.webtools"]
         scrollIntoView(webtools)
         XCTAssertFalse(isSelected(webtools))

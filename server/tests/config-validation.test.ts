@@ -24,7 +24,9 @@ describe("Storage config validation", () => {
 
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
-    expect(result.config?.configVersion).toBe(2);
+    expect(result.config?.configVersion).toBe(3);
+    // A new server's bare session is plain Pi: no built-in feature is switched on.
+    expect(result.config?.experimental).toBeUndefined();
     expect(result.config?.maxSessionsPerWorkspace).toBe(100);
     expect(result.config?.maxSessionsGlobal).toBe(200);
     expect(result.config?.runtimePathEntries?.length).toBeGreaterThan(0);
@@ -176,8 +178,34 @@ describe("Storage config validation", () => {
     const result = Storage.validateConfig(minimalConfig, dir, false);
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
-    expect(result.config?.configVersion).toBe(2);
+    expect(result.config?.configVersion).toBe(3);
     expect(result.config?.runtimePathEntries?.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the built-in features a config from before minimal defaults had on, once, without background jobs", () => {
+    const before = {
+      ...Storage.getDefaultConfig(dir),
+      configVersion: 2,
+      experimental: {
+        durableExtensions: { disabled: ["sql-explorer"], enabled: ["cached-compaction"] },
+      },
+    };
+    const migrated = Storage.validateConfig(before, dir, true).config;
+    expect(migrated?.configVersion).toBe(3);
+    // The owner had turned the SQL explorer off: it stays out of `enabled`, its one list from now
+    // on, so its `disabled` entry goes. Background jobs is never kept.
+    expect(migrated?.experimental?.durableExtensions).toEqual({
+      disabled: [],
+      enabled: ["cached-compaction", "ask", "oppi.sessions", "oppi.godot"],
+    });
+    // Once: a version-3 config that turned one of them off again keeps it off.
+    const later = {
+      ...migrated,
+      experimental: { durableExtensions: { enabled: ["ask"] } },
+    };
+    expect(Storage.validateConfig(later, dir, true).config?.experimental).toEqual({
+      durableExtensions: { enabled: ["ask"] },
+    });
   });
 
   it("rejects unknown top-level keys in strict mode", () => {

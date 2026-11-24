@@ -215,7 +215,7 @@ describe("agent command", () => {
         json: "true",
         model: "gpt-5.3-codex:high",
         thinking: "low",
-        plugins: "all",
+        "clear-plugins": "true",
         mcp: "none",
         "no-subagent": "true",
         "definition-json": JSON.stringify({

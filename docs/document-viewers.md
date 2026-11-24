@@ -52,7 +52,7 @@ Reading a file is an owner action: pairing and authentication are the gate, not 
 
 ### Agent instructions
 
-When it is on, the Mobile Output Guide ([Oppi extension behavior](extensions.md#mobile-output-guide)) sends this text to managed sessions. For other agents, copy it into an `AGENTS.md` or system prompt:
+When it is on, the Mobile Output Guide ([Oppi extension behavior](extensions.md#mobile-output-guide)) sends this text to managed sessions, or your own version of it from **Server Settings → Prompt Texts**. For other agents, copy it into an `AGENTS.md` or system prompt:
 
 ````text
 You are running in Oppi: your Markdown renders in a native iPhone/iPad app.

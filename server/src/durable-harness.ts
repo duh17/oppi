@@ -280,31 +280,31 @@ function issueOf(issue: PluginIssue): DurableExtensionIssue {
 export const BUILT_IN_PLUGINS_DIR = fileURLToPath(new URL("../plugins/", import.meta.url));
 
 /**
- * The built-in plugins the server cannot run without, by plugin name: its code names their
- * extensions (Oppi Control's selection, `subagent`, `speak`, the background-jobs and
- * working-words documents), or a durable session needs them to match a classic one (file tools,
- * project context). They load first or the runtime does not open, and cannot be disabled.
- * `oppi-notify` is not one: it is one way to use push (`oppiHost().notify`), and its row turns
- * it off like any other plugin's.
+ * The core: the built-in plugins a durable session needs to match plain Pi (`ls`, `find`, `grep`;
+ * AGENTS.md, Skills and Oppi's appends). They load first or the runtime does not open, are always
+ * on, and cannot be removed or replaced. Every other built-in is a feature: the code that names
+ * one (Oppi Control's selection, `subagent`, `speak`) works without it, and the owner may turn it
+ * off, remove it, or replace it with a plugin of their own.
  */
-const REQUIRED_PLUGINS: ReadonlySet<string> = new Set([
-  "oppi-file-tools",
-  "ask",
-  "oppi-working-words",
-  "background-jobs",
-  "subagents",
-  "oppi-project-context",
-  "oppi-live-voice",
-  "oppi-control",
-]);
+const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-project-context"]);
 
 /**
- * Built-in plugins that ship off, by plugin name: the examples plugin authors read and copy, and
+ * Built-in plugins that ship off, by plugin name: a bare session is plain Pi, so every feature that
+ * adds a tool or prompt text is opted into: `ask`, background jobs (without it `bash` is Pi's),
+ * `subagent`, the SQL explorer and Godot; the examples plugin authors read and copy; and
  * `cached-compaction`, which changes how a session's compactions are summarized. A session
- * selects one only while the server config lists its extension in
- * `experimental.durableExtensions.enabled`; the `disabled` list is for every other plugin.
+ * without a saved Agent selects one only while the server config lists its extension in
+ * `experimental.durableExtensions.enabled`; the `disabled` list is for every other plugin. A saved
+ * Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not one: it
+ * follows push, on for a top-level session while a device takes agent messages. A config.json
+ * from before these shipped off keeps the ones it had on (`storage/config-store.ts`).
  */
 const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
+  "ask",
+  "background-jobs",
+  "subagents",
+  "oppi-sql-explorer",
+  "oppi-godot",
   "oppi-cached-compaction",
   "oppi-example-board",
   "oppi-example-bookmarks",
@@ -316,6 +316,8 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
 const CONTROL_EXTENSION = "oppi.control";
 /** Offers `subagent`; a session selects it only when it may spawn. */
 const SESSIONS_EXTENSION = "oppi.sessions";
+/** Offers `ask`. */
+const ASK_EXTENSION = "ask";
 /**
  * Built-ins no default selection carries: Oppi Control's, and `oppi.live-voice`,
  * which `DurableBackend` enrolls only while a Live Voice call is attached.
@@ -1688,25 +1690,32 @@ export class DurableHarness {
     return (this.pluginHost?.plugins ?? []).filter((plugin) => plugin.source === "owner");
   }
 
-  private builtIn(name: string): Extension {
-    const found = this.bundled.find((builtIn) => builtIn.extension.name === name);
-    if (!found) throw new Error(`Built-in durable extension ${name} is not loaded`);
-    return found.extension;
+  /**
+   * The installed extension `name`: a built-in's, or the owner plugin's that replaces it. None
+   * while the owner removed it or its plugin fails to load.
+   */
+  private installed(name: string): Extension | undefined {
+    return this.pluginHost?.plugins.find((plugin) => plugin.extension.name === name)?.extension;
   }
 
-  /** The installed `oppi.sessions`, which offers `subagent`. */
-  get sessionsExtension(): Extension {
-    return this.builtIn(SESSIONS_EXTENSION);
+  /** The installed `oppi.sessions`, which offers `subagent`; none while it is removed. */
+  get sessionsExtension(): Extension | undefined {
+    return this.installed(SESSIONS_EXTENSION);
   }
 
   /** The installed `oppi.notify`, which offers `notify`; none while its plugin fails to load. */
   get notifyExtension(): Extension | undefined {
-    return this.bundled.find((builtIn) => builtIn.extension.name === NOTIFY_EXTENSION)?.extension;
+    return this.installed(NOTIFY_EXTENSION);
   }
 
-  /** The installed `oppi.live-voice`, which offers `speak`. */
-  get liveVoiceExtension(): Extension {
-    return this.builtIn(LIVE_VOICE_EXTENSION);
+  /** The installed `ask`, which a saved Agent's `ask` switch selects; none while it is removed. */
+  get askExtension(): Extension | undefined {
+    return this.installed(ASK_EXTENSION);
+  }
+
+  /** The installed `oppi.live-voice`, which offers `speak`; none while it is removed. */
+  get liveVoiceExtension(): Extension | undefined {
+    return this.installed(LIVE_VOICE_EXTENSION);
   }
 
   /** Whether `sessionId` selects `oppi.notify` now: top-level, while push is on. */
@@ -1717,7 +1726,7 @@ export class DurableHarness {
   /** Every Oppi Control session's exact selection. Never part of `defaultExtensions`. */
   get controlExtensions(): readonly Extension[] {
     return controlConversationExtensions(
-      (name) => this.builtIn(name),
+      (name) => this.installed(name),
       this.codemode,
       CodingTools,
       FitImages,
@@ -1782,6 +1791,31 @@ export class DurableHarness {
   }
 
   /**
+   * Whether a saved Agent that names the extension `name` gets it. A built-in that ships off has
+   * one switch, `enabled`, for sessions without an Agent; an Agent gets it while it is installed
+   * (only `removed` takes it away). Any other extension: unless `disabled` names it.
+   */
+  isExtensionAllowed(name: string): boolean {
+    const builtIn = this.bundled.find((plugin) => plugin.extension.name === name);
+    if (builtIn?.required || (builtIn && OFF_BY_DEFAULT_PLUGINS.has(builtIn.name))) return true;
+    return !(this.extensionSwitches().disabled ?? []).includes(name);
+  }
+
+  /**
+   * The built-in feature plugins: every installed built-in that offers a tool, but the core,
+   * Oppi Control's, and Live Voice's (a call's, not an Agent's). A saved Agent selects exactly the
+   * ones it names (`resolveDurableAgent`).
+   */
+  get featureBuiltIns(): readonly LoadedPlugin[] {
+    return this.bundled.filter(
+      (plugin) =>
+        !plugin.required &&
+        !NEVER_DEFAULT.has(plugin.extension.name) &&
+        (plugin.extension.tools?.length ?? 0) > 0,
+    );
+  }
+
+  /**
    * Whether `name` is the extension of a built-in that ships off (`OFF_BY_DEFAULT_PLUGINS`):
    * `experimental.durableExtensions.enabled` turns it on, where `disabled` turns others off.
    */
@@ -1806,16 +1840,28 @@ export class DurableHarness {
   /**
    * The built-ins a bound conversation's `{ add }` edit enrolls on every attach, in install order:
    * those every runtime allows, with `oppi.sessions` only when the session may spawn and
-   * `oppi.notify` only when it is offered.
+   * `oppi.notify` only when it is offered. A saved Agent's session gets of the feature built-ins
+   * exactly those it chose (`chosen`, its `oppi.agent` document's `builtIns`). One launched before
+   * Agents chose built-ins (`"allowed"`) keeps what it had then: every one the owner left on.
    */
-  attachedBuiltIns(spawn: boolean, notifies: boolean): Extension[] {
+  attachedBuiltIns(
+    spawn: boolean,
+    notifies: boolean,
+    chosen?: readonly string[] | "allowed",
+  ): Extension[] {
+    const features = new Set(this.featureBuiltIns);
+    const selected = (builtIn: LoadedPlugin): boolean => {
+      const name = builtIn.extension.name;
+      if (!chosen || !features.has(builtIn)) return this.isExtensionEnabled(name);
+      return (chosen === "allowed" || chosen.includes(name)) && this.isExtensionAllowed(name);
+    };
     return this.bundled
       .filter(
         (builtIn) =>
           builtIn.runtimes.includes("host") &&
           builtIn.runtimes.includes("sandbox") &&
           builtIn.extension.name !== LIVE_VOICE_EXTENSION &&
-          this.isExtensionEnabled(builtIn.extension.name) &&
+          selected(builtIn) &&
           (spawn || builtIn.extension.name !== SESSIONS_EXTENSION) &&
           (notifies || builtIn.extension.name !== NOTIFY_EXTENSION),
       )
@@ -2026,6 +2072,7 @@ export class DurableHarness {
       builtInDir: this.builtInDir,
       agentDir,
       required: REQUIRED_PLUGINS,
+      removed: () => new Set(this.extensionSwitches().removed ?? []),
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
       // `fit-images` goes first, so a later extension's `afterTool` hook would see fitted images.
       core: { first: [FitImages, CodingTools], afterBuiltIns: [this.codemode] },

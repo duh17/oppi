@@ -102,6 +102,18 @@ extension APIClient {
         try makeURL(pathSegments: ["server", "mobile-output-guide"])
     }
 
+    /// `GET /server/prompt-texts`: Oppi's prompt texts, each the owner's file or Oppi's default.
+    func getOppiPromptTexts() async throws -> OppiPromptTexts {
+        try await get("/server/prompt-texts", as: OppiPromptTexts.self)
+    }
+
+    /// `DELETE /server/prompt-texts/{name}`: deletes the owner's file, so sessions get Oppi's
+    /// default again; answers the text as it is now.
+    func resetOppiPromptText(name: String) async throws -> OppiPromptText {
+        let segment = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        return try await delete("/server/prompt-texts/\(segment)", as: OppiPromptText.self)
+    }
+
     private struct ResourceEnabledRequest: Encodable {
         let enabled: Bool
     }

@@ -13,21 +13,30 @@ import {
 } from "./agent-capabilities.js";
 import type { PluginRuntime } from "./plugin-runtimes.js";
 
-/** The package names a durable host can load: its packages, plus Oppi's built-ins for `runtime`. */
+/**
+ * The plugin names a durable host can load: its packages, plus Oppi's built-in feature plugins for
+ * `runtime`, by plugin and by extension name (`oppi-sql-explorer`, `sql-explorer`).
+ */
 export function durableLoadablePlugins(
   runtime: {
     readonly loadedPackages: readonly { name: string }[];
-    builtInsFor?: (which: PluginRuntime) => readonly { readonly name: string }[];
+    readonly featureBuiltIns?: readonly {
+      readonly name: string;
+      readonly runtimes: readonly PluginRuntime[];
+      readonly extension: { readonly name: string };
+    }[];
   },
   which: PluginRuntime,
 ): string[] {
   return [
     ...runtime.loadedPackages.map((plugin) => plugin.name),
-    // The owner packages built into Oppi (`background-jobs`) load from the harness, not from
-    // `loadedPackages`, and they are exactly what most Agents name. A stand-in runtime in a test
-    // has no built-ins to report. `secret` is not one of them: it is a classic-only Pi extension,
-    // so a durable session naming it rightly warns.
-    ...(runtime.builtInsFor?.(which) ?? []).map((extension) => extension.name),
+    // The built-ins (`background-jobs`) load from the harness, not from `loadedPackages`, and they
+    // are what many Agents name, whether the server turns them on for other sessions or not. A
+    // stand-in runtime in a test has no built-ins to report. `secret` is not one of them: it is a
+    // classic-only Pi extension, so a durable session naming it rightly warns.
+    ...(runtime.featureBuiltIns ?? [])
+      .filter((plugin) => plugin.runtimes.includes(which))
+      .flatMap((plugin) => [plugin.name, plugin.extension.name]),
   ];
 }
 

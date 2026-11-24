@@ -840,6 +840,10 @@ extension APIClientEndpoint {
         APIClientEndpoint("setMobileOutputGuideConfiguration") {
             _ = try? await $0.setMobileOutputGuideConfiguration(enabled: true, baseRevision: 1)
         },
+        APIClientEndpoint("getOppiPromptTexts") { _ = try? await $0.getOppiPromptTexts() },
+        APIClientEndpoint("resetOppiPromptText") {
+            _ = try? await $0.resetOppiPromptText(name: "output-guide")
+        },
     ]
 
     // MARK: MCP

@@ -10,10 +10,12 @@ import {
   type FauxResponseStep,
 } from "@earendil-works/pi-ai/providers/faux";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { Storage } from "../src/storage.js";
 import { SessionManager } from "../src/sessions.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import type { ServerMessage } from "../src/types.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 
@@ -62,7 +64,10 @@ async function fixture(responses: FauxResponseStep[]) {
     }),
   );
   const storage = new Storage(dir);
-  storage.mutateConfig(() => ({ experimental: { serverDurable: true } }));
+  // Background jobs (`proc://`) and `subagent` ship off: these tests turn them on.
+  storage.mutateConfig(() => ({
+    experimental: { serverDurable: true, durableExtensions: featuresOn() },
+  }));
   const workspace = storage.createWorkspace({ name: "Internal URLs", hostMount: dir });
   const otherDir = join(dir, "other");
   mkdirSync(otherDir);
@@ -261,6 +266,7 @@ describe("internal URLs through the durable read tool", () => {
     const agents = f.storage.getAgentDefinitionStore();
     const sealedAgent = agents.createAgent({
       name: "Sealed",
+      capabilities: { subagent: true },
       context: { sessionHistory: false },
     });
     const open = agents.createAgent({ name: "Open" });
@@ -272,7 +278,9 @@ describe("internal URLs through the durable read tool", () => {
       agentVersion: sealedAgent.version,
     } as NonNullable<typeof parent.launch>;
     f.storage.saveSession(parent);
+    const prompts: string[] = [];
     const step: FauxResponseStep = (transcript) => {
+      prompts.push(getCurrentSystemPrompt(transcript.messages));
       const last = transcript.messages.findLast((message) => message.role !== "system")!;
       if (last.role === "toolResult")
         return fauxAssistantMessage(last.toolName === "read" ? "CHILD-DONE" : "PARENT-DONE");
@@ -327,6 +335,9 @@ describe("internal URLs through the durable read tool", () => {
       ]);
     }
     expect(f.storage.listSessions().find((s) => s.name === "Other")?.launch?.agentId).toBe(open.id);
+    // No prompt of the sealed tree offers what it cannot read.
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) expect(prompt).not.toContain("history://<id>");
   }, 30_000);
 
   it("reads a background job's live output and lists jobs through proc://", async () => {

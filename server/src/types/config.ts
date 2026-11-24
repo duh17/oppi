@@ -28,12 +28,14 @@ export interface UploadStoreConfig {
 
 /**
  * Which durable extensions (built-in and owner plugins) workspace sessions select, by extension
- * name. `disabled` turns a plugin off. `enabled` turns on a built-in that ships off (the
- * examples). A required built-in stays on whatever either list says.
+ * name. `disabled` turns a plugin off. `enabled` turns on a built-in that ships off (`ask`,
+ * background jobs, `subagent`, the examples). `removed` names built-in plugins, by plugin name,
+ * that do not load at all. A core built-in stays on whatever the lists say.
  */
 export interface DurableExtensionSwitches {
   disabled?: string[];
   enabled?: string[];
+  removed?: string[];
 }
 
 /** Coarse capability scope for an authenticated credential. */

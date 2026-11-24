@@ -212,11 +212,7 @@ final class AgentNativeEditViewController: ListScreenController<
     }
 
     private var toolsFooter: String {
-        let switching =
-            "Ask me, Notify me, and Delegate decide whether it can ask you a question, send a push when it is done, and start child sessions."
-        return draft.canEditFiles
-            ? "Pi Tools chooses the tools this Agent's sessions start with. \(switching)"
-            : "Without edit and write this Agent cannot change files, and it names the plugins and MCP servers it may use (both start at None). \(switching)"
+        "Pi Tools chooses the tools this Agent's sessions start with. Ask me, Notify me, and Delegate decide whether it can ask you a question, send a push when it is done, and start child sessions; each is off until turned on."
     }
 
     /// The draft values a row is drawn from. A pass reconfigures only the rows

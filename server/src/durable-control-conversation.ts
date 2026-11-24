@@ -16,18 +16,28 @@ import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
  * The confirm cards guard only `oppi.control`'s tools. `bash` can run any command, `oppi`
  * included, without a card: the prompt asks the model to show a write and wait for the
  * owner's yes, which is an instruction, not an enforced gate.
+ *
+ * `ask` and `working-words` are features the owner may remove; a Control session then goes
+ * without them. Without `oppi.control` there is no Control session.
  */
 export function controlConversationExtensions(
-  builtIn: (name: string) => Extension,
+  installed: (name: string) => Extension | undefined,
   codemode: Extension,
   codingTools: Extension,
   fitImages: Extension,
 ): readonly Extension[] {
+  const control = installed("oppi.control");
+  const context = installed("project-context");
+  if (!control || !context)
+    throw new Error(
+      "Oppi Control is removed: `oppi extensions restore oppi-control` brings it back",
+    );
   return [
-    builtIn("ask"),
-    builtIn("working-words"),
-    builtIn("oppi.control"),
-    builtIn("project-context"),
+    ...[installed("ask"), installed("working-words")].filter(
+      (extension) => extension !== undefined,
+    ),
+    control,
+    context,
     codemode,
     codingTools,
     fitImages,

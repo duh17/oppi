@@ -483,18 +483,17 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         XCTAssertEqual(promptMode.value as? String, "Replace")
         XCTAssertTrue(app.buttons["agent.nativeEdit.model"].exists, "Model picker did not appear")
         XCTAssertTrue(app.buttons["agent.nativeEdit.thinking"].exists, "Thinking picker did not appear")
-        // The Tools section: a capability switch, off then back on, so the editor's
-        // Save proves the capabilities it holds reach the server.
+        // The Tools section: a capability switch, off on a bare Agent, turned on, so the
+        // editor's Save proves the capabilities it holds reach the server.
         let askMe = app.switches["agent.nativeEdit.askMe"]
         for _ in 0..<3 where !askMe.exists {
             app.swipeUp()
         }
         XCTAssertTrue(askMe.waitForExistence(timeout: 5), "The editor has no Tools section")
+        XCTAssertEqual(askMe.value as? String, "0", "A bare Agent starts with Ask me off")
         tap(askMe, named: "Ask me switch")
-        XCTAssertEqual(askMe.value as? String, "0", "Ask me turned off")
+        XCTAssertEqual(askMe.value as? String, "1", "Ask me turned on")
         try saveLabScreenshot(name: "iphone-native-agent-tools-e2e")
-        tap(askMe, named: "Ask me switch")
-        XCTAssertEqual(askMe.value as? String, "1", "Ask me back on")
 
         tap(app.buttons["agent.nativeEdit.thinking"], named: "Agent thinking picker")
         tap(app.buttons["Max"], named: "Max Agent thinking")
@@ -513,11 +512,11 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         XCTAssertEqual(defaults["thinkingLevel"] as? String, "max")
         let capabilities = try XCTUnwrap(definition["capabilities"] as? [String: Any])
         XCTAssertEqual(capabilities["ask"] as? Bool, true)
-        XCTAssertEqual(capabilities["notify"] as? Bool, true)
-        XCTAssertEqual(capabilities["subagent"] as? Bool, true)
+        XCTAssertEqual(capabilities["notify"] as? Bool, false)
+        XCTAssertEqual(capabilities["subagent"] as? Bool, false)
         XCTAssertNil(capabilities["tools"], "Pi defaults is the default: no tool set is stored")
-        XCTAssertNil(capabilities["plugins"], "No plugin list means every enabled plugin")
-        XCTAssertNil(capabilities["mcp"], "No MCP map means every configured server")
+        XCTAssertEqual(capabilities["plugins"] as? [String], [], "The editor states the plugins it names")
+        XCTAssertEqual((capabilities["mcp"] as? [String: Any])?.count, 0, "and the MCP servers")
 
         // The saved definition and its chosen tools make the detail taller than the
         // screen, so Start Session sits below the fold until the list scrolls.

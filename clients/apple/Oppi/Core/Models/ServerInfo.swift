@@ -134,6 +134,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var skillFileEditing: WorkspaceFileEditingCapability? = nil
         /// Guarded `PUT /files/current?origin=pi` for Pi's own agent files. Missing means read-only.
         var piFileEditing: WorkspaceFileEditingCapability? = nil
+        /// Guarded `PUT /files/current?origin=oppi` for Oppi's own prompt texts (the Mobile Output
+        /// Guide, the docs and CLI hints). Missing means read-only.
+        var oppiFileEditing: WorkspaceFileEditingCapability? = nil
         /// An editor read with `X-Oppi-Edit-Resolve` names the origin that edits
         /// the file however it was reached, and `PUT /files/current?origin=host`
         /// writes a home file no other origin owns. Missing means only the origins

@@ -43,6 +43,31 @@ final class SettingsSweepPreviewController: PreviewRootController {
     /// The last write, where the SwiftUI preview's bottom-leading overlay put it.
     private let writeLabel = UILabel()
 
+    /// The start of Oppi's own Mobile Output Guide, as the server ships it.
+    private static let defaultGuide = """
+        You are running in Oppi: your Markdown renders in a native iPhone/iPad app.
+
+        - Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text.
+        - Embed images, audio, video, or USDZ you made or found: ![[path]] or ![alt](path). [[path]] only links. Only local files embed; remote https images load on tap.
+        - ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey, and kanban.
+        """
+
+    /// Prompt Texts: the guide as the owner changed it, the two hints as Oppi ships them.
+    private static let promptTexts: [OppiPromptText] = [
+        OppiPromptText(
+            name: "output-guide", path: "prompts/output-guide.md", source: .file,
+            content: SettingsSweepFixtureURLProtocol.changedGuide
+        ),
+        OppiPromptText(
+            name: "docs-hint", path: "prompts/docs-hint.md", source: .default,
+            content: "Oppi documentation (read only when asked about Oppi mobile/runtime behavior):\n- Docs directory: /opt/homebrew/lib/node_modules/oppi-server/dist/docs/oppi\n- Extensions: /opt/homebrew/lib/node_modules/oppi-server/dist/docs/oppi/extensions.md"
+        ),
+        OppiPromptText(
+            name: "cli-hint", path: "prompts/cli-hint.md", source: .default,
+            content: "Oppi CLI: use `oppi session` to list, create, inspect, steer, wait for, and stop sessions. Session targets accept a unique Session.id prefix, like official Pi `--session` (`oppi session inspect 11111111`)."
+        ),
+    ]
+
     private static let skills: [ServerSkillSummary] = [
         ServerSkillSummary(
             id: "release", name: "release", description: "Review release readiness before shipping.",
@@ -96,9 +121,10 @@ final class SettingsSweepPreviewController: PreviewRootController {
             kind: .file, provenance: .init(kind: .userSettings, label: "Pi user settings"), path: nil,
             state: .error, loadError: "Cannot find module './review'.", warnings: [], isRemovable: true
         ),
-        // Built-in plugins: one the runtime needs, and an optional one turned off.
+        // Built-in plugins: one the runtime needs, and an optional one turned off that an
+        // Agent may still name (a feature with a tool).
         builtInPlugin(id: "oppi-control", required: true, enabled: true, tools: ["oppi_control"]),
-        builtInPlugin(id: "oppi-sql-explorer", required: false, enabled: false, tools: ["sql_query"]),
+        builtInPlugin(id: "oppi-sql-explorer", required: false, enabled: false, tools: ["sql_query"], agentSelectable: true),
         // An Agent's own: the plugins it may name, with the tools each brings.
         ownerPlugin("notebook", description: "Keeps the household's running notes.", tools: ["notebook_todo"]),
         ownerPlugin("webtools", description: "Searches the web and reads pages.", tools: ["web_search", "web_fetch"]),
@@ -125,7 +151,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
         )
     }
 
-    private static func builtInPlugin(id: String, required: Bool, enabled: Bool, tools: [String]) -> ServerExtensionSummary {
+    private static func builtInPlugin(
+        id: String, required: Bool, enabled: Bool, tools: [String], agentSelectable: Bool? = nil
+    ) -> ServerExtensionSummary {
         ServerExtensionSummary(
             id: id, name: id, description: nil, kind: .builtIn,
             provenance: .init(kind: .builtIn, label: "Oppi"), path: nil,
@@ -134,7 +162,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
             plugin: ServerPluginSummary(
                 extensionName: id, required: required, enabled: enabled, runtimes: ["host"],
                 tools: tools, hooks: [], sections: [], wraps: [], tasks: [], loadError: nil, kept: false
-            )
+            ),
+            agentSelectable: agentSelectable
         )
     }
 
@@ -474,6 +503,13 @@ final class SettingsSweepPreviewController: PreviewRootController {
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
         case "server-settings":
             return stack { ServerSettingsViewController(server: server, root: root) }
+        case "prompt-texts":
+            // Oppi's prompt texts: the guide as the owner changed it, the hints as Oppi ships them.
+            // The reader's pencil needs the server's `oppiFileEditing` capability first.
+            return PreviewLoadingController(
+                prepare: { _ = try? await client.serverInfo() },
+                content: { stack { OppiPromptTextsViewController(root: root, connection: connection) } }
+            )
         case "paired-devices", "paired-devices-offline":
             // `-offline`: the devices request answers 404, so the page says why once.
             return stack {
@@ -842,6 +878,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
             "/server/mobile-output-guide": Data(#"{"enabled":true,"revision":3}"#.utf8),
             "/server/oppi-docs-prompt": Data(#"{"enabled":true,"revision":1}"#.utf8),
             "/server/oppi-cli-prompt": Data(#"{"enabled":false,"revision":2}"#.utf8),
+            "/server/prompt-texts": json(OppiPromptTexts(texts: Self.promptTexts)),
+            "DELETE /server/prompt-texts/output-guide": json(OppiPromptText(
+                name: "output-guide", path: "prompts/output-guide.md", source: .default,
+                content: Self.defaultGuide
+            )),
             // Server Settings' pages: the server's facts, its providers and its
             // devices. `paired-devices-offline` and `about-failed` drop one.
             "/auth/devices": Data(#"{"devices":[{"id":"dev-iphone","name":"Alex's iPhone","scope":"device","createdAt":1770000000000,"lastUsedAt":1770000900000,"revokedAt":null,"keyEnrolled":true},{"id":"dev-ipad","name":"Alex's iPad","scope":"device","createdAt":1769000000000,"lastUsedAt":1769900000000,"revokedAt":null,"keyEnrolled":true}]}"#.utf8),
@@ -858,7 +899,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // A Skill file is a host read; the fixture answers every one.
             "/files/current": Data("# Release\n\nReview release readiness.".utf8),
             // `skill-file-edit`: the server edits Skill files, read through the Skill.
-            "/server/info": Data(#"{"name":"mac-studio","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":1,"modelCount":0}}"#.utf8),
+            "/server/info": Data(#"{"name":"mac-studio","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"22","piVersion":"1","configVersion":1,"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":1,"modelCount":0}}"#.utf8),
             "PUT /files/current": Data(#"{"etag":"\"sha256-\#(String(repeating: "b", count: 64))\"","size":1,"mtimeMs":1}"#.utf8),
             "/server/resources/skills": json(ServerSkillsCatalog(skills: skills)),
             "PUT /server/resources/skills/release/enabled": json({ () -> ServerSkillSummary in
@@ -1061,6 +1102,9 @@ final class SettingsSweepFixtureURLProtocol: URLProtocol {
     /// `agents-pi` has no `SYSTEM.md`: its `origin=pi` read is the empty creatable
     /// base a first save would write, not a tagged document.
     nonisolated(unsafe) static var piSystemPromptIsAbsent = false
+    /// The Mobile Output Guide as the owner changed it (`prompts/output-guide.md`).
+    static let changedGuide =
+        "You are running in Oppi on my phone. Keep answers short, link every file you change as [[path]], and put a table before a long list."
     nonisolated(unsafe) static var writeDelay: TimeInterval = 0
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -1110,8 +1154,12 @@ final class SettingsSweepFixtureURLProtocol: URLProtocol {
             ?? Self.routes.first { $0.key.hasPrefix("/") && path.hasSuffix($0.key) }?.value
         if request.httpMethod == "GET",
            let query = request.url?.query,
-           query.contains("origin=skill") || query.contains("origin=pi") {
+           query.contains("origin=skill") || query.contains("origin=pi") || query.contains("origin=oppi") {
             headers["ETag"] = Self.skillSourceETag
+        }
+        // Oppi's prompt text the owner changed: the guide's file.
+        if request.httpMethod == "GET", request.url?.query?.contains("origin=oppi") == true {
+            body = Data(Self.changedGuide.utf8)
         }
         // Pi's own file that does not exist: no tag, no bytes, and the offer to
         // create it, which is what puts a pencil on the reader.

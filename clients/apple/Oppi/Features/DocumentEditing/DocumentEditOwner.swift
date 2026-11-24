@@ -53,7 +53,7 @@ final class DocumentEditOwner {
                 return .record(transport: .agentInstructions(api: api, agentId: agentId))
             case .schedulePrompt(let scheduleId):
                 return .record(transport: .schedulePrompt(api: api, scheduleId: scheduleId))
-            case .file, .snapshot, .piFile:
+            case .file, .snapshot, .piFile, .oppiFile:
                 return .api(api)
             }
         }
@@ -576,7 +576,7 @@ final class DocumentEditOwner {
         switch subject {
         case .agentInstructions: String(localized: "System Prompt")
         case .schedulePrompt: String(localized: "Prompt")
-        case .piFile(let path, _): (path as NSString).lastPathComponent
+        case .piFile(let path, _), .oppiFile(let path, _): (path as NSString).lastPathComponent
         case .file, .snapshot: String(localized: "Edit")
         }
     }
@@ -589,7 +589,7 @@ final class DocumentEditOwner {
         switch subject {
         case .agentInstructions: String(localized: "System Prompt")
         case .schedulePrompt: String(localized: "Prompt")
-        case .file, .piFile, .snapshot: (identity.path as NSString).lastPathComponent
+        case .file, .piFile, .oppiFile, .snapshot: (identity.path as NSString).lastPathComponent
         }
     }
 

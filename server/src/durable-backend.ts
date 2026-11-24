@@ -59,7 +59,8 @@ import {
   toolAllowed,
   type OppiAgentState,
 } from "./durable-agent.js";
-import { piToolNames } from "./pi-global-config.js";
+import { piBaseSystemPrompt, piToolNames } from "./pi-global-config.js";
+import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import type { AgentBackend, BackendRunState } from "./agent-backend.js";
 import { isControlConversation } from "./control-session.js";
 import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
@@ -470,6 +471,7 @@ export class DurableBackend implements AgentBackend {
           hostCwd,
           cwd,
           sandbox,
+          projectTrusted,
           piTools: resolvedPiTools,
           hostExtensionIds,
           ...(compiled ? { compiled } : {}),
@@ -510,6 +512,7 @@ export class DurableBackend implements AgentBackend {
         ).enabled,
         replace: launched?.doc?.replacePrompt === true,
         hostTools,
+        promptText: (name) => readOppiPromptText(options.dataDir, name).content,
       });
       if (control) return { contextFiles: [], skills: [], appends };
       const files = await loadDurableProjectResources({
@@ -628,6 +631,7 @@ export class DurableBackend implements AgentBackend {
       hostCwd: string;
       cwd: string;
       sandbox: boolean;
+      projectTrusted: boolean;
       piTools: ReadonlySet<string>;
       hostExtensionIds: readonly string[];
       compiled?: CompiledAgentCapabilities;
@@ -667,6 +671,11 @@ export class DurableBackend implements AgentBackend {
       // A launch through Oppi's API: whoever picked the Agent already acts on the host.
       agentOptsIn: true,
       enabled: (name) => host.runtime.isExtensionEnabled(name),
+      allowed: (name) => host.runtime.isExtensionAllowed(name),
+      features: host.runtime.featureBuiltIns.filter((plugin) =>
+        offeredGodot([plugin.extension], options).includes(plugin.extension),
+      ),
+      ask: host.runtime.askExtension,
       piTools: target.piTools,
       codemode: host.runtime.codemode,
       sessions: host.runtime.sessionsExtension,
@@ -674,7 +683,17 @@ export class DurableBackend implements AgentBackend {
       grant,
       notify: host.runtime.notifyExtension,
       notifies: host.runtime.offersNotify(session.id),
-      instructions: { cwd: target.cwd },
+      instructions: {
+        cwd: target.cwd,
+        base: piBaseSystemPrompt({
+          cwd: target.hostCwd,
+          agentDir: getAgentDir(),
+          // A sandbox's `.pi/` is in its guest-writable workspace: only the global files count.
+          projectTrusted: target.projectTrusted && !target.sandbox,
+          sandbox: target.sandbox,
+          tools: target.piTools,
+        }),
+      },
     });
     return { doc: created.doc, spawn, created };
   }
@@ -708,7 +727,12 @@ export class DurableBackend implements AgentBackend {
     const notifies = host.runtime.offersNotify(session.id);
     // A read-only Agent is offered codemode only through an admitted MCP server.
     const codemode = launched?.doc?.extensions?.codemode !== false;
-    const attached = host.runtime.attachedBuiltIns(spawn, notifies);
+    // A saved Agent's session launched before Agents chose built-ins has none recorded.
+    const attached = host.runtime.attachedBuiltIns(
+      spawn,
+      notifies,
+      launched?.doc?.builtIns ?? (launched?.doc?.agent ? "allowed" : undefined),
+    );
     const builtIns = [
       ...offeredGodot(attached, options),
       ...(codemode ? [host.runtime.codemode] : []),
@@ -764,7 +788,9 @@ export class DurableBackend implements AgentBackend {
                 add: [FitImages, ...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
                 // The host default selection includes all three.
                 remove: [
-                  ...(spawn ? [] : [host.runtime.sessionsExtension]),
+                  ...(spawn || !host.runtime.sessionsExtension
+                    ? []
+                    : [host.runtime.sessionsExtension]),
                   ...(notifies || !host.runtime.notifyExtension
                     ? []
                     : [host.runtime.notifyExtension]),
@@ -1379,6 +1405,8 @@ export class DurableBackend implements AgentBackend {
    */
   private selectLiveVoice(attached: boolean): void {
     const extension = this.host.runtime.liveVoiceExtension;
+    // Removed: the call still reads the final reply aloud, the agent just has no `speak`.
+    if (!extension) return;
     const on = attached && this.host.runtime.isExtensionEnabled(extension.name);
     const id = this.conversation.id;
     this.liveVoiceSelection = this.liveVoiceSelection

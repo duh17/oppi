@@ -517,6 +517,12 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
           version: 1,
           maxBytes: MAX_WORKSPACE_FILE_EDIT_BYTES,
         } satisfies WorkspaceFileEditingCapability,
+        // `/files/current?origin=oppi`: the same contract on Oppi's own prompt texts
+        // (`prompts/output-guide.md` and the hints), never the rest of the data directory.
+        oppiFileEditing: {
+          version: 1,
+          maxBytes: MAX_WORKSPACE_FILE_EDIT_BYTES,
+        } satisfies WorkspaceFileEditingCapability,
         // A `/files/current` read sent with `X-Oppi-Edit-Resolve: 1` names the
         // origin that edits its file however it was reached (`X-Oppi-Edit-Origin`)
         // or why it has none (`X-Oppi-Edit-Refusal`), and `origin=host` writes a

@@ -13,15 +13,17 @@ const SELECTABLE_EXTENSION_SCOPES = new Set(["user", "project"]);
  *
  * A name is a package's name as `oppi extensions list` shows it: the file name of a single-file
  * extension, else the folder holding its `index.ts` (for `plugins/background-jobs/index.ts`,
- * `background-jobs`). Undefined means every extension Pi discovers, which is what an Agent with
- * no plugin selection gets. A name nothing resolves is an `agent_plugins_unavailable` launch
- * failure: silently starting without a plugin the Agent needs is worse than not starting.
+ * `background-jobs`). Undefined means every extension Pi discovers. A name nothing resolves is an
+ * `agent_plugins_unavailable` launch failure: silently starting without a plugin the Agent needs
+ * is worse than not starting. The exception is `durableOnly`, the names of Oppi's built-in plugins:
+ * a classic session has none of them, so a name of one that no Pi extension answers is skipped.
  */
 export async function resolveAgentPluginPaths(
   pluginNames: readonly string[] | undefined,
   cwd: string,
   agentDir: string,
   settingsManager: SettingsManager,
+  durableOnly: ReadonlySet<string> = new Set(),
 ): Promise<string[] | undefined> {
   if (pluginNames === undefined) return undefined;
   if (pluginNames.length === 0) return [];
@@ -43,7 +45,7 @@ export async function resolveAgentPluginPaths(
   for (const name of new Set(pluginNames)) {
     const paths = pathsByName.get(name);
     if (!paths?.length) {
-      unavailable.push(name);
+      if (!durableOnly.has(name)) unavailable.push(name);
       continue;
     }
     for (const path of paths) if (!selected.includes(path)) selected.push(path);
@@ -56,6 +58,15 @@ export async function resolveAgentPluginPaths(
     );
   }
   return selected;
+}
+
+/** Every name an Agent may give one of Oppi's built-in plugins: its plugin's and its extension's. */
+export function builtinPluginNames(
+  facts: readonly { readonly name: string; readonly extension?: string }[] | null | undefined,
+): ReadonlySet<string> {
+  return new Set(
+    (facts ?? []).flatMap((fact) => (fact.extension ? [fact.name, fact.extension] : [fact.name])),
+  );
 }
 
 /** An extension's name as the catalog shows it: its file, or the folder of its `index.*`. */

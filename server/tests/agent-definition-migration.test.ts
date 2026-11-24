@@ -337,9 +337,7 @@ describe("AgentDefinitionStore", () => {
       const offered = universe
         .filter((tool) => {
           if (
-            excluded.some((p) =>
-              p.endsWith("__*") ? tool.startsWith(p.slice(0, -1)) : p === tool,
-            )
+            excluded.some((p) => (p.endsWith("__*") ? tool.startsWith(p.slice(0, -1)) : p === tool))
           ) {
             return false;
           }
@@ -472,12 +470,34 @@ describe("AgentDefinitionStore", () => {
 
       const store = new AgentDefinitionStore(dir);
       store.migrateStoredAgentTools(liveSetting);
+      // Then the rewrite for minimal defaults, as the server runs both: only background jobs goes.
+      store.migrateStoredCapabilityDefaults({
+        builtIns: ["oppi-sql-explorer"],
+        plugins: ["oppi-sql-explorer"],
+        durablePlugins: ["oppi-sql-explorer"],
+        mcpServers: ["gmail", "xcode"],
+      });
       for (const shape of shapes) {
         const migrated = store.getAgent(shape.id)?.definition;
         expect(migrated, shape.id).toBeDefined();
-        expect(compileAfter(migrated!, liveSetting), `${shape.id} (${liveSetting.join(",")})`).toEqual(
-          compileBefore(shape.def, liveSetting),
-        );
+        const before = compileBefore(shape.def, liveSetting);
+        const namesJobs = shape.def.capabilities?.plugins?.includes("background-jobs") === true;
+        expect(
+          compileAfter(migrated!, liveSetting),
+          `${shape.id} (${liveSetting.join(",")})`,
+        ).toEqual({
+          ...before,
+          // The MCP servers it reached are named now.
+          mcp:
+            before.mcp.enabled && !before.mcp.servers
+              ? {
+                  enabled: true,
+                  servers: ["gmail", "xcode"],
+                  tools: { gmail: "all", xcode: "all" },
+                }
+              : before.mcp,
+          offered: before.offered.filter((tool) => namesJobs || tool !== "background_job"),
+        });
       }
       store.close();
     }
@@ -493,25 +513,6 @@ describe("AgentDefinitionStore", () => {
     expect(() =>
       validateAgentDefinition({ name: "Old", sessionDefaults: { tools: ["read"] } }),
     ).toThrow(/sessionDefaults.tools was replaced by capabilities/);
-  });
-
-  it("requires an Agent that cannot edit files to state its plugins and MCP servers", () => {
-    expect(() =>
-      validateAgentDefinition({ name: "A", capabilities: { tools: ["read"], plugins: [] } }),
-    ).toThrow(/capabilities.mcp is required/);
-    expect(() =>
-      validateAgentDefinition({ name: "A", capabilities: { tools: ["read"], mcp: {} } }),
-    ).toThrow(/capabilities.plugins is required/);
-    expect(() =>
-      validateAgentDefinition({
-        name: "A",
-        capabilities: { tools: ["read"], plugins: [], mcp: {} },
-      }),
-    ).not.toThrow();
-    // A set that can write needs neither: it is a normal session that may change files.
-    expect(() =>
-      validateAgentDefinition({ name: "A", capabilities: { tools: ["read", "edit"] } }),
-    ).not.toThrow();
   });
 
   it("refuses one tool name twice, and refuses the old coding tier by name", () => {

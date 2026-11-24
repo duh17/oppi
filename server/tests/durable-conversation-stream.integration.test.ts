@@ -28,6 +28,7 @@ import {
   shownEntries,
   upsertEntries,
 } from "./harness/conversation-stream-reference.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 type Frame = Record<string, unknown> & { type: string };
@@ -229,7 +230,8 @@ beforeEach(async () => {
     port: 0,
     host: "127.0.0.1",
     tls: { mode: "self-signed" },
-    experimental: { serverDurable: true },
+    // `subagent` ships off: the subagent tests turn it on.
+    experimental: { serverDurable: true, durableExtensions: featuresOn() },
   }));
   storage.ensurePaired();
   token = enrollTestDevice(storage);

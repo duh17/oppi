@@ -57,13 +57,25 @@ export type OppiAgentState = {
    * Pi's discovered `APPEND_SYSTEM.md`. AGENTS.md is `resources.contextFiles`, never this.
    */
   replacePrompt?: true;
-  /** False when the Agent turns off `history://` and `agent://` reads (`resources.noSessionHistory`). */
-  sessionHistory?: false;
+  /**
+   * False when the Agent turns off `history://` and `agent://` reads; true when it turned them on,
+   * which is what lets the prompt name them. Unset (a session without an Agent) reads but is not
+   * told.
+   */
+  sessionHistory?: boolean;
   /**
    * The plugins this Agent selected by name, whether it reaches MCP at all, and whether it is
    * offered codemode (an Agent that never named it gets it only through an admitted server).
    */
   extensions?: { packages: string[]; mcp: boolean; codemode: boolean };
+  /**
+   * The built-in feature extensions a saved Agent chose, by extension name: the ones it names in
+   * `plugins` and those its `ask`, `subagent` and `notify` switches turn on. Each attach selects
+   * exactly these of the feature built-ins, whatever the server's switches for sessions without
+   * an Agent say; `oppi.sessions` still needs `spawn`, and `oppi.notify` push. Unset (a session
+   * without a saved Agent, or one launched before Agents chose built-ins) follows those switches.
+   */
+  builtIns?: string[];
   /** The tool policy, also applied to tools added when the session attaches again. */
   tools?: DurableToolPolicy;
 };
@@ -93,22 +105,27 @@ export interface SavedAgent {
   definition: AgentDefinition;
 }
 
-const DURABLE_DEFAULT_INSTRUCTIONS =
-  "You are an expert coding assistant. Use the available tools to inspect and change files. Be concise.";
+/** A durable session's base prompt, as `piBaseSystemPrompt` reads it. */
+export type DurableBasePrompt = { system: string; append?: string };
 
 /**
- * The `instructions` of a durable session: Oppi's default or the Agent's replacement, then cwd and
- * the Agent's append. The workspace prompt is one of Oppi's appends, rendered by the
- * `project-context` plugin's `oppi_append` section from the current workspace.
+ * The `instructions` of a durable session, as a classic session's prompt is made: Pi's base
+ * prompt (`SYSTEM.md`, or Pi's default) or the Agent's replacement, then cwd, `APPEND_SYSTEM.md`,
+ * and the Agent's append. A replacement is authoritative, so `APPEND_SYSTEM.md` does not follow
+ * it. The workspace prompt is one of Oppi's appends, rendered by the `project-context` plugin's
+ * `oppi_append` section from the current workspace.
  */
 function durableInstructions(options: {
   cwd: string;
+  base: DurableBasePrompt;
   instructions?: AgentDefinition["instructions"];
 }): string {
-  const { cwd, instructions } = options;
+  const { cwd, base, instructions } = options;
+  const replace = instructions?.mode === "replace";
   return [
-    instructions?.mode === "replace" ? instructions.text : DURABLE_DEFAULT_INSTRUCTIONS,
+    replace ? instructions.text : base.system,
     `Working directory: ${cwd}`,
+    replace ? undefined : base.append,
     instructions?.mode === "append" ? instructions.text : undefined,
   ]
     .filter(Boolean)
@@ -362,8 +379,20 @@ interface DurableAgentInput {
   piTools: ReadonlySet<string>;
   /** pi-durable's `codemode`; an Agent that did not name it gets it only through a named server. */
   codemode: Extension;
-  /** Oppi's extension that offers `subagent`. */
-  sessions: Extension;
+  /** Oppi's extension that offers `subagent`; none while the owner removed it. */
+  sessions: Extension | undefined;
+  /**
+   * Oppi's built-in feature plugins (`DurableHarness.featureBuiltIns`): a saved Agent selects only
+   * those it names, and none of them reaches it from `base`.
+   */
+  features?: readonly LoadedPlugin[];
+  /** The installed `ask`, which a saved Agent's `ask` switch selects. */
+  ask?: Extension | undefined;
+  /**
+   * Whether the owner left the extension `name` on (`DurableHarness.isExtensionAllowed`): a saved
+   * Agent's own choice needs only that, not the switch sessions without an Agent follow.
+   */
+  allowed?: (name: string) => boolean;
   spawn: boolean;
   /**
    * Oppi's extension that offers `notify` (none while its plugin fails to load), and whether this
@@ -372,8 +401,11 @@ interface DurableAgentInput {
   notify: Extension | undefined;
   notifies: boolean;
   grant: boolean;
-  /** Where the instructions come from; unset keeps the base agent's (a child without an Agent). */
-  instructions?: { cwd: string };
+  /**
+   * Where the instructions come from and the base prompt they start from; unset keeps the base
+   * agent's (a child without an Agent).
+   */
+  instructions?: { cwd: string; base: DurableBasePrompt };
 }
 
 /**
@@ -395,15 +427,38 @@ export function resolveDurableAgent(input: DurableAgentInput): {
   const pluginExtensions = new Set(
     loaded.filter((entry) => entry.extension).map((entry) => entry.extension.name),
   );
+  // A saved Agent picks its own built-in features, by plugin or extension name, and through its
+  // three switches; `oppi.sessions` and `oppi.notify` join below under `spawn` and push.
+  const features = input.features ?? [];
+  const featureExtensions = new Set(features.map((plugin) => plugin.extension.name));
+  const named = new Set(compiled?.plugins ?? []);
+  const chosen: Extension[] = !saved
+    ? []
+    : [
+        ...features
+          .filter(
+            (plugin) =>
+              (named.has(plugin.name) || named.has(plugin.extension.name)) &&
+              plugin.extension.name !== input.ask?.name &&
+              plugin.extension.name !== input.sessions?.name &&
+              plugin.extension.name !== input.notify?.name,
+          )
+          .map((plugin) => plugin.extension),
+        ...(compiled?.ask && input.ask ? [input.ask] : []),
+      ];
+  const wantsSessions = !saved || compiled?.subagent === true;
+  const wantsNotify = !saved || compiled?.notify === true;
   const kept = input.base.filter(
     (extension) =>
       !extension.name.startsWith(DURABLE_MCP_EXTENSION_PREFIX) &&
-      extension.name !== input.sessions.name &&
+      extension.name !== input.sessions?.name &&
       extension.name !== input.notify?.name &&
       // A call belongs to the session it attached to; a child spawned during one has no voice.
       extension.name !== LIVE_VOICE_EXTENSION &&
       // A saved Agent picks its own plugins; a copy keeps the parent's.
-      !(saved && pluginExtensions.has(extension.name)),
+      !(saved && pluginExtensions.has(extension.name)) &&
+      !(saved && featureExtensions.has(extension.name)) &&
+      !(saved && extension.name === input.ask?.name),
   );
   // An Agent with its own tool set keeps codemode only when it names it or an admitted MCP
   // server is reached through it; one that follows the Pi Tools setting keeps the setting's.
@@ -413,25 +468,31 @@ export function resolveDurableAgent(input: DurableAgentInput): {
       : kept;
   const optedIn = [
     ...(input.hostExtensionIds ?? []),
-    ...(input.agentOptsIn && compiled?.plugins ? compiled.plugins : []),
+    ...(input.agentOptsIn && compiled ? compiled.plugins : []),
   ];
+  // A saved Agent's owner plugins are the ones it names; a copy keeps the parent's.
   const selectedPlugins = !saved
     ? []
-    : compiled?.plugins === undefined
-      ? loaded.filter((entry) => pluginAllowedIn(entry, runtime, optedIn))
-      : loaded.filter(
-          (entry) =>
-            compiled.plugins?.includes(entry.name) === true &&
-            pluginAllowedIn(entry, runtime, optedIn),
-        );
+    : loaded.filter((entry) => named.has(entry.name) && pluginAllowedIn(entry, runtime, optedIn));
   const packages = selectedPlugins.map((entry) => entry.extension);
-  // A disabled extension leaves every selection, a child's copy of its parent's included.
+  const agentChosen = new Set<Extension>([
+    ...chosen,
+    ...(saved && input.sessions && wantsSessions ? [input.sessions] : []),
+    ...(saved && input.notify && wantsNotify ? [input.notify] : []),
+  ]);
+  // A disabled extension leaves every selection, a child's copy of its parent's included. A saved
+  // Agent's own choice of a built-in that ships off needs only that the owner left it on.
   const extensions = [
     ...base,
-    ...(input.spawn ? [input.sessions] : []),
-    ...(input.notifies && input.notify ? [input.notify] : []),
+    ...chosen,
+    ...(input.spawn && input.sessions && wantsSessions ? [input.sessions] : []),
+    ...(input.notifies && input.notify && wantsNotify ? [input.notify] : []),
     ...packages,
-  ].filter((extension) => input.enabled(extension.name));
+  ].filter((extension) =>
+    agentChosen.has(extension)
+      ? (input.allowed ?? input.enabled)(extension.name)
+      : input.enabled(extension.name),
+  );
 
   const policy: DurableToolPolicy | undefined =
     input.policy ??
@@ -493,9 +554,12 @@ export function resolveDurableAgent(input: DurableAgentInput): {
           : {}),
         // Sticky: a sealed parent's child stays sealed whatever Agent it launches as.
         ...(compiled?.sessionHistory === false || input.inherited?.sessionHistory === false
-          ? { sessionHistory: false as const }
-          : {}),
-        ...(compiled?.plugins === undefined
+          ? { sessionHistory: false }
+          : compiled?.sessionHistory
+            ? { sessionHistory: true }
+            : {}),
+        builtIns: [...agentChosen].map((extension) => extension.name),
+        ...(compiled === undefined
           ? {}
           : {
               extensions: {

@@ -95,7 +95,7 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "agent", summary: "create, inspect, update, archive, and launch saved Agents" },
       {
         name: "extensions",
-        summary: "list, enable, disable, or reload extensions and plugins",
+        summary: "list, enable, disable, remove, restore, or reload extensions and plugins",
       },
       { name: "wait", summary: "poll session state until a condition is true" },
       { name: "token", summary: "rotate the owner bearer token" },
@@ -1714,7 +1714,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Agent definitions are target-agnostic; workspace/worktree/cwd are launch inputs, not stored Agent fields.",
       "AgentDefinition top-level keys: name, icon, description, instructions, capabilities, context, sessionDefaults, launchConstraints. Anything else is rejected.",
       "Launch-only keys are forbidden in definitions: target, workspaceId, worktreeId, cwd, schedule, attachments, images.",
-      "capabilities states what the Agent may do: its Pi tools by name (read, bash, edit, write, codemode, a tool an extension registers off), ask/notify/subagent, plugins by name, and mcp servers with all or some of their tools. context names Skills and the two context toggles. Omit a list to follow every plugin, server or Skill; an empty list means none, and an Agent whose tools leave out edit and write must state plugins and mcp.",
+      "capabilities states what the Agent may do: its Pi tools by name (read, bash, edit, write, codemode, a tool an extension registers off), ask/notify/subagent, plugins by name, and mcp servers with all or some of their tools. context names Skills and the two context toggles. A bare Agent is plain Pi: ask, notify, subagent and session history are off until set true, and omitted plugins or mcp mean none, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer, oppi-godot) included. Omitted tools follow the Pi Tools setting and omitted Skills follow Pi discovery.",
       "Use 'oppi session create --agent <agent> --workspace <workspace> --prompt <text>' to launch a saved Agent.",
     ],
     examples: [
@@ -1754,7 +1754,7 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Create saved Agent",
     summary: "Create a saved Agent from first-class flags and optional file or inline JSON.",
     usage:
-      "oppi agent create [--name <name>] [--description <text>] [--icon <text> | --icon-image <file>] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <all|csv>] [--mcp <all|none|csv>] [--skills <all|csv>] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--required-runtime <host|sandbox>] [--required-engine durable] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--idempotency-key <key>] [--json]",
+      "oppi agent create [--name <name>] [--description <text>] [--icon <text> | --icon-image <file>] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--mcp <none|csv>] [--skills <all|csv>] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--required-runtime <host|sandbox>] [--required-engine durable] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--idempotency-key <key>] [--json]",
     flags: [
       {
         name: "--name",
@@ -1812,13 +1812,14 @@ const HELP_TOPICS: HelpTopic[] = [
       },
       {
         name: "--plugins",
-        value: "<all|csv>",
-        summary: "writes capabilities.plugins (plugin names); all or an empty value clears it",
+        value: "<none|csv>",
+        summary:
+          "writes capabilities.plugins (plugin names, Oppi's built-in feature plugins included); none for no plugin",
       },
       {
         name: "--mcp",
-        value: "<all|none|csv>",
-        summary: "writes capabilities.mcp (whole MCP servers by name); all clears it",
+        value: "<none|csv>",
+        summary: "writes capabilities.mcp (whole MCP servers by name); none for no server",
       },
       {
         name: "--skills",
@@ -1877,7 +1878,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "--model and --thinking write sessionDefaults and overlay the same keys from --definition / --definition-json; --thinking wins over a --model :thinking suffix.",
       "Allowed AgentDefinition keys: name, icon, description, instructions, sessionDefaults, capabilities, context, launchConstraints.",
       "Forbidden launch-only keys: target, workspaceId, worktreeId, cwd, schedule, attachments, images.",
-      "An Agent states capabilities, never Pi wiring: --tools by name, the ask/notify/subagent switches, --plugins by name, and --mcp by server name. Omit --tools for the server's Pi Tools setting; pass none for no Pi tool. Omit --plugins or --mcp for every enabled plugin or every configured server; pass none for no plugins or no servers. An Agent whose --tools leave out edit and write must state both (pass --plugins none, or the names, and --mcp none, or the servers).",
+      "An Agent states capabilities, never Pi wiring: --tools by name, the ask/notify/subagent switches, --plugins by name, and --mcp by server name. Omit --tools for the server's Pi Tools setting; pass none for no Pi tool. Omitted --plugins or --mcp mean none: an Agent reaches only the plugins and servers it names, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer, oppi-godot) included. The ask, notify, subagent and session-history switches are off until turned on.",
       "--skills takes Skill names (a Skill's folder name), not paths: omit it for Pi discovery, pass all to clear a selection. --no-context-files stops the workspace AGENTS.md and prompt from reaching the session; --no-session-history stops history:// and agent:// reads.",
       "--allowed-workspaces writes launchConstraints.allowedWorkspaceIds (workspace IDs) and must not be empty; omit it for any workspace. --required-runtime writes launchConstraints.requiredRuntime.",
       "--required-engine durable writes launchConstraints.requiredEngine: every launch of the Agent (session create, Quick Session, schedules, subagents) runs durable; an omitted --engine becomes durable, --engine classic is refused, and launches fail while durable sessions are off on the server.",
@@ -1907,7 +1908,7 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Update saved Agent",
     summary: "Patch a saved Agent from first-class flags and optional file or inline JSON.",
     usage:
-      "oppi agent update <agent> [--name <name>] [--description <text>] [--clear-description] [--icon <text> | --icon-image <file>] [--clear-icon] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--clear-instructions] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <all|csv>] [--clear-plugins] [--mcp <all|none|csv>] [--clear-mcp] [--skills <all|csv>] [--clear-skills] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--clear-allowed-workspaces] [--required-runtime <host|sandbox>] [--clear-required-runtime] [--required-engine durable] [--clear-required-engine] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--expected-version <version>] [--json]",
+      "oppi agent update <agent> [--name <name>] [--description <text>] [--clear-description] [--icon <text> | --icon-image <file>] [--clear-icon] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--clear-instructions] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--clear-plugins] [--mcp <none|csv>] [--clear-mcp] [--skills <all|csv>] [--clear-skills] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--clear-allowed-workspaces] [--required-runtime <host|sandbox>] [--clear-required-runtime] [--required-engine durable] [--clear-required-engine] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--expected-version <version>] [--json]",
     arguments: [{ name: "<agent>", summary: "agent id or unique name" }],
     flags: [
       {
@@ -1966,21 +1967,21 @@ const HELP_TOPICS: HelpTopic[] = [
       },
       {
         name: "--plugins",
-        value: "<all|csv>",
-        summary: "overlays capabilities.plugins (plugin names); all clears the selection",
+        value: "<none|csv>",
+        summary: "overlays capabilities.plugins (plugin names); none for no plugin",
       },
       {
         name: "--clear-plugins",
-        summary: "sets capabilities.plugins null (every enabled plugin)",
+        summary: "sets capabilities.plugins null (no plugin)",
       },
       {
         name: "--mcp",
-        value: "<all|none|csv>",
-        summary: "overlays capabilities.mcp (whole MCP servers by name); all clears it",
+        value: "<none|csv>",
+        summary: "overlays capabilities.mcp (whole MCP servers by name); none for no server",
       },
       {
         name: "--clear-mcp",
-        summary: "sets capabilities.mcp null (every configured server)",
+        summary: "sets capabilities.mcp null (no server)",
       },
       {
         name: "--skills",
@@ -2060,7 +2061,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Update is a PATCH: omitted fields keep their stored values; nested capabilities, context, sessionDefaults, and launchConstraints merge key by key; JSON null clears a field or nested key.",
       "Run 'oppi agent get <agent>' first, then patch only the changed fields; --expected-version with the reviewed version returns a conflict instead of overwriting newer changes.",
       "--model and --thinking overlay the same sessionDefaults keys from --definition / --definition-json; --thinking wins over a --model :thinking suffix.",
-      "--tools, --plugins, --skills, --mcp overlay capabilities/context; --plugins/--skills/--mcp take a CSV, 'none' for [], or 'all' to follow everything again, and an empty value is refused; the matching --clear-* sets null.",
+      "--tools, --plugins, --skills, --mcp overlay capabilities/context; --plugins/--skills/--mcp take a CSV or 'none' for [], --skills also 'all' to follow Pi discovery again, and an empty value is refused; the matching --clear-* sets null.",
       "--allowed-workspaces overlays launchConstraints.allowedWorkspaceIds (workspace IDs) and must not be empty; --clear-allowed-workspaces sets null (any). --required-runtime overlays launchConstraints.requiredRuntime; --clear-required-runtime sets null (either). --required-engine durable overlays launchConstraints.requiredEngine, so every launch runs durable and --engine classic is refused; --clear-required-engine sets null (either engine).",
       "Explicit flags override corresponding JSON keys without dropping sibling nested fields. Instructions replace as a whole. --name overlays definition.name.",
       "--instructions and --instructions-file are mutually exclusive. --instructions-mode requires --instructions, --instructions-file, or instructions.text in the definition JSON rather than dropping stored text.",
@@ -2207,8 +2208,8 @@ const HELP_TOPICS: HelpTopic[] = [
     path: ["extensions"],
     title: "Extensions and plugins",
     summary:
-      "List, enable, and disable the server's classic Pi extensions and plugins, and reload plugins.",
-    usage: "oppi extensions <list|enable|disable|reload> [name|id] [--json]",
+      "List, enable, and disable the server's classic Pi extensions and plugins, remove and restore built-in plugins, and reload plugins.",
+    usage: "oppi extensions <list|enable|disable|remove|restore|reload> [name|id] [--json]",
     description: [
       "Durable sessions load extensions from plugins: Oppi's built-in plugins, then the owner's in ~/.pi/agent/plugins/ and in enabled user-scope Pi packages. A plugin is a folder with a package.json name and a server.ts whose facet contributes one extension through oppi/v1; a package lists several in package.json chord.plugins, and <name>.server.ts in the plugin folder is a plugin too. The server loads them when its durable store opens and again on reload (or /reload in a durable session), without a restart.",
     ],
@@ -2216,10 +2217,14 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "list", summary: "show every extension and plugin and whether it is on" },
       { name: "enable", summary: "turn an extension or plugin on again" },
       { name: "disable", summary: "turn an extension or plugin off" },
+      { name: "remove", summary: "stop loading a built-in plugin at all" },
+      { name: "restore", summary: "load a removed built-in plugin again" },
       { name: "reload", summary: "discover and load every plugin again, replacing installed code" },
     ],
     notes: [
       "Works on every server, with or without experimental.serverDurable; extensions load when the server opens its durable store.",
+      "A session without a saved Agent is plain Pi: Pi's tools, AGENTS.md and Skills, the core built-ins (oppi-file-tools, oppi-project-context), and the plugins that are on. ask, background-jobs, subagents, oppi-sql-explorer, oppi-godot, and the example-* plugins ship off; a saved Agent gets the ones it names.",
+      "A plugin of yours whose extension or a tool has the name of a built-in's replaces that built-in: the list shows the built-in as replaced, and sessions select yours.",
     ],
     examples: [{ command: "oppi extensions list" }, { command: "oppi extensions reload" }],
   },
@@ -2230,8 +2235,8 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi extensions list [--json]",
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
-      "One row per classic Pi extension and per plugin; a Pi package with both is one row under its classic ID. Oppi's built-ins are listed, the required ones marked, Oppi Control's included.",
-      "JSON data: extensions, the rows of GET /server/resources/extensions?plugins=true (without the flag, rows that are only a plugin are left out): id, name, state (on, off, error), loadError, kinds (plugin, pi-extension), source (built-in, owner), and for a plugin, plugin: extension, required, enabled, runtimes, tools, hooks, sections, wraps, tasks, loadError, kept. pluginsUnavailable, when present, says why no plugin could be listed.",
+      "One row per classic Pi extension and per plugin; a Pi package with both is one row under its classic ID. Oppi's built-ins are listed, the core ones marked required, Oppi Control's included.",
+      "JSON data: extensions, the rows of GET /server/resources/extensions?plugins=true (without the flag, rows that are only a plugin are left out): id, name, state (on, off, error), loadError, warnings (a removed or replaced built-in says so here), kinds (plugin, pi-extension), source (built-in, owner), and for a plugin, plugin: extension, required, enabled, runtimes, tools, hooks, sections, wraps, tasks, loadError, kept. pluginsUnavailable, when present, says why no plugin could be listed.",
     ],
     examples: [{ command: "oppi extensions list --json" }],
   },
@@ -2243,7 +2248,7 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "Names a row by its ID, its name, or its plugin's extension name; a name two rows share needs the ID.",
-      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. A plugin of its own is turned on in experimental.durableExtensions.disabled in the server config, and a built-in that ships off (the example-* plugins) in experimental.durableExtensions.enabled: new sessions follow at once, an open session at its next attach (open, resume, or server restart). No restart needed.",
+      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. A plugin of its own is turned on in experimental.durableExtensions.disabled in the server config, and a built-in that ships off (ask, background-jobs, subagents, oppi-sql-explorer, oppi-godot, the example-* plugins) in experimental.durableExtensions.enabled: new sessions follow at once, an open session at its next attach (open, resume, or server restart). No restart needed.",
     ],
     examples: [
       { command: "oppi extensions enable sql-explorer" },
@@ -2258,10 +2263,33 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "Names a row as enable does. A classic extension (a Pi package with a plugin included) is turned off in Pi's settings, and its plugin is uninstalled by the reload that follows.",
-      "A plugin of its own stays installed so its pending work can finish; sessions just stop selecting it and its tools. A saved Agent that selects it starts without it and gets a session warning. Writes experimental.durableExtensions.disabled in the server config (for an example-* plugin, removes it from experimental.durableExtensions.enabled). New sessions follow at once; an open session at its next attach. No restart needed.",
-      "A required built-in (plugin.required in the list) cannot be disabled.",
+      "A plugin of its own stays installed so its pending work can finish; sessions just stop selecting it and its tools. A saved Agent that selects it starts without it and gets a session warning. Writes experimental.durableExtensions.disabled in the server config (for a built-in that ships off, removes it from experimental.durableExtensions.enabled). New sessions follow at once; an open session at its next attach. No restart needed.",
+      "A core built-in (plugin.required in the list) cannot be disabled.",
     ],
     examples: [{ command: "oppi extensions disable sql-explorer" }],
+  },
+  {
+    path: ["extensions", "remove"],
+    title: "Remove a built-in plugin",
+    summary: "Stop loading one of Oppi's built-in plugins.",
+    usage: "oppi extensions remove <name|id> [--json]",
+    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "Names a row as enable does. Writes the plugin's name to experimental.durableExtensions.removed in the server config and reloads the plugins: its tools, prompt sections, and tasks leave every session, and a saved Agent that names it starts without it. Oppi Control needs oppi-control; Live Voice calls work without oppi-live-voice but have no speak tool.",
+      "The core built-ins (plugin.required in the list) and your own plugins cannot be removed; uninstall your own package instead.",
+    ],
+    examples: [{ command: "oppi extensions remove oppi-sql-explorer" }],
+  },
+  {
+    path: ["extensions", "restore"],
+    title: "Restore a removed built-in plugin",
+    summary: "Load a built-in plugin you removed again.",
+    usage: "oppi extensions restore <name|id> [--json]",
+    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "Takes the plugin's name off experimental.durableExtensions.removed and reloads the plugins. Whether sessions select it is then its on/off switch, as before it was removed.",
+    ],
+    examples: [{ command: "oppi extensions restore oppi-sql-explorer" }],
   },
   {
     path: ["extensions", "reload"],
@@ -2271,7 +2299,7 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "A reloaded extension replaces the installed one with the same name: running tool calls finish on the old code, and the next request or call uses the new code.",
-      "A plugin that fails to load keeps its previous code installed and is listed under errors and kept. A plugin that is gone is uninstalled. A new plugin that takes a name, tool, or task another plugin has is an error; built-ins and plugins already loaded keep theirs.",
+      "A plugin that fails to load keeps its previous code installed and is listed under errors and kept. A plugin that is gone is uninstalled. A plugin of yours with a built-in's extension or tool name replaces that built-in (never the core); otherwise a new plugin that takes a name, tool, or task another plugin has is an error, and plugins already loaded keep theirs.",
       "Sessions pick up a newly added extension the next time they attach (open, resume, or server restart).",
       "JSON data: loaded, kept, removed, skipped, errors. loaded and kept items have name (the plugin's, as the list shows it), entry, runtimes, tools, builtIn (one of Oppi's built-in plugins), required; skipped and errors items have entry, message, and plugin when the issue is one plugin's.",
     ],

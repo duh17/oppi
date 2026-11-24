@@ -53,19 +53,25 @@ function compile(
 }
 
 describe("compileAgentCapabilities", () => {
-  it("makes a default Agent a normal session", () => {
+  it("makes a bare Agent plain Pi: the Pi Tools setting, AGENTS.md and Skills, nothing else", () => {
     const compiled = compile({ name: "A" });
     expect(compiled.tools).toBeUndefined();
     expect(compiled.readOnly).toBe(false);
-    expect(compiled.excluded).toEqual([]);
-    expect(compiled.mcp).toEqual({ enabled: true });
-    expect(compiled.plugins).toBeUndefined();
+    expect(compiled.excluded).toEqual([
+      "ask",
+      "notify",
+      "subagent",
+      "mcp__*",
+      ...AGENT_MCP_RESOURCE_TOOL_NAMES,
+    ]);
+    expect(compiled.mcp).toEqual({ enabled: false, servers: [] });
+    expect(compiled.plugins).toEqual([]);
     expect(compiled.skills).toBeUndefined();
     expect(compiled.contextFiles).toBe(true);
-    expect(compiled.sessionHistory).toBe(true);
-    expect(compiled.ask).toBe(true);
-    expect(compiled.notify).toBe(true);
-    expect(compiled.subagent).toBe(true);
+    expect(compiled.sessionHistory).toBe(false);
+    expect(compiled.ask).toBe(false);
+    expect(compiled.notify).toBe(false);
+    expect(compiled.subagent).toBe(false);
     expect(compiled.warnings).toEqual([]);
   });
 
@@ -74,7 +80,7 @@ describe("compileAgentCapabilities", () => {
     // Pi's own tools become exclusions. Plugin and MCP tools are untouched by it.
     const compiled = compile({
       name: "A",
-      capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
+      capabilities: { tools: ["read", "bash"], ask: true, notify: true, subagent: true },
     });
     expect(compiled.tools).toEqual(["read", "bash"]);
     expect(compiled.readOnly).toBe(true);
@@ -107,7 +113,7 @@ describe("compileAgentCapabilities", () => {
   it("derives codemode from a codemode-exposed server, and tool search from a deferred one", () => {
     const compiled = compile({
       name: "A",
-      capabilities: { mcp: { gmail: "all" } },
+      capabilities: { ask: true, notify: true, subagent: true, mcp: { gmail: "all" } },
     });
     expect(compiled.discovery).toEqual(["codemode", "tool_search"]);
     expect(compiled.mcp).toEqual({
@@ -140,16 +146,21 @@ describe("compileAgentCapabilities", () => {
       piToolNames,
     });
     expect(compiled.mcp.servers).toEqual(["chrome-devtools"]);
-    expect(compiled.excluded).toEqual([]);
+    expect(compiled.excluded.filter((name) => name.startsWith("mcp__"))).toEqual([]);
     expect(agentMcpNamespace("chrome-devtools")).toBe("mcp__chrome_devtools");
   });
 
   it("turns the toggles into exclusions and the plugin selection into names", () => {
     const compiled = compile({
       name: "A",
-      capabilities: { ask: false, notify: false, subagent: false, plugins: ["webtools"] },
+      capabilities: { ask: true, notify: false, plugins: ["webtools"], mcp: { gmail: "all" } },
     });
-    expect(compiled.excluded).toEqual(["ask", "notify", "subagent"]);
+    // Off unless set true: an omitted switch is off.
+    expect(compiled.excluded.filter((name) => !name.startsWith("mcp__"))).toEqual([
+      "notify",
+      "subagent",
+    ]);
+    expect(compiled.ask).toBe(true);
     expect(compiled.plugins).toEqual(["webtools"]);
   });
 
@@ -230,11 +241,11 @@ describe("compileAgentCapabilities", () => {
   it("carries the context toggles straight through", () => {
     const compiled = compile({
       name: "A",
-      context: { skills: ["qa", "qa", "testing"], contextFiles: false, sessionHistory: false },
+      context: { skills: ["qa", "qa", "testing"], contextFiles: false, sessionHistory: true },
     });
     expect(compiled.skills).toEqual(["qa", "testing"]);
     expect(compiled.contextFiles).toBe(false);
-    expect(compiled.sessionHistory).toBe(false);
+    expect(compiled.sessionHistory).toBe(true);
   });
 
   it("warns when a tool subset cannot be narrowed without the server's tool list", () => {
@@ -328,6 +339,14 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
     { name: "oppi-control", tools: ["agents_create", "sessions_send"] },
   ];
 
+  it("keeps every unnamed plugin's tools out of an Agent, whatever its tools", () => {
+    const compiled = compile({ name: "Worker" }, { builtinPlugins: catalog });
+    for (const tool of ["sqlite_query", "godot_export", "secret_run", "background_job"])
+      expect(compiled.excluded, tool).toContain(tool);
+    // It follows the Pi Tools setting, so Pi's own tools stay, `bash` included.
+    expect(compiled.excluded).not.toContain("bash");
+  });
+
   it("keeps every unnamed plugin's tools out of an Agent that cannot edit files", () => {
     const compiled = compile(
       { name: "Reviewer", capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} } },
@@ -347,7 +366,10 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
   it("keeps the tools the Agent names and the switch tools it has", () => {
     // `bash` arrives through background-jobs, but the Agent names it, so it stays.
     const compiled = compile(
-      { name: "Reviewer", capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} } },
+      {
+        name: "Reviewer",
+        capabilities: { tools: ["read", "bash"], notify: true, plugins: [], mcp: {} },
+      },
       { builtinPlugins: catalog },
     );
     expect(compiled.excluded).not.toContain("bash");
@@ -356,15 +378,20 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
     expect(compiled.excluded).not.toContain("speak");
   });
 
-  it("gives back a named plugin's tools", () => {
+  it("gives back a named plugin's tools, by its plugin's or its extension's name", () => {
     const compiled = compile(
       {
         name: "Reviewer",
-        capabilities: { tools: ["read", "bash"], plugins: ["background-jobs"], mcp: {} },
+        capabilities: { tools: ["read", "bash"], plugins: ["background-jobs", "godot"], mcp: {} },
       },
-      { builtinPlugins: catalog },
+      {
+        builtinPlugins: catalog.map((fact) =>
+          fact.name === "oppi-godot" ? { ...fact, extension: "godot" } : fact,
+        ),
+      },
     );
     expect(compiled.excluded).not.toContain("background_job");
+    expect(compiled.excluded).not.toContain("godot_export");
     expect(compiled.excluded).toContain("sqlite_query");
   });
 

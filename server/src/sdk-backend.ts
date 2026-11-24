@@ -104,9 +104,14 @@ import type { ExtensionErrorEvent, PiStateSnapshot, SessionBackendEvent } from "
 import { addSessionAttachmentFile, type SessionAttachmentKind } from "./session-attachments.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
-import { resolveAgentPluginPaths, resolveAgentSkillPaths } from "./agent-plugin-selection.js";
+import {
+  builtinPluginNames,
+  resolveAgentPluginPaths,
+  resolveAgentSkillPaths,
+} from "./agent-plugin-selection.js";
 import { piDefaultTools } from "./durable-agent.js";
-import { piToolNames } from "./pi-global-config.js";
+import { piToolNames, SANDBOX_SYSTEM_PROMPT } from "./pi-global-config.js";
+import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import { keepAutoDiscoveryOffHost, resolveSandboxExtensions } from "./sandbox-host-extensions.js";
 import { canonicalServerResourcePath } from "./server-resource-id.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
@@ -589,18 +594,6 @@ export function redactHostEnvironment(value: string, hostCwd: string, guestCwd: 
   return redacted;
 }
 
-function sandboxSystemPrompt(): string {
-  return `You are an expert coding assistant operating inside a sandboxed pi workspace. You help users by reading files, executing commands, editing code, and writing new files.
-
-You are inside an isolated VM. Treat the current working directory as the workspace root and the only filesystem environment available to you. Do not infer, use, or mention host paths, host usernames, host home directories, server runtime paths, or host machine details. If an implementation detail exposes a host path, ignore it and continue using sandbox paths.
-
-Guidelines:
-- Use bash for file operations like ls, rg, find.
-- Use read to examine files instead of cat or sed.
-- Be concise in your responses.
-- Show sandbox file paths clearly when working with files.`;
-}
-
 export interface SdkBackendConfig {
   session: Session;
   workspace?: Workspace;
@@ -716,8 +709,8 @@ async function withTogglePlugins(
   if (!definition) return paths;
   const capabilities = definition.capabilities ?? {};
   const wanted = [
-    ...(capabilities.ask === false ? [] : ["ask"]),
-    ...(capabilities.subagent === false ? [] : ["subagents"]),
+    ...(capabilities.ask === true ? ["ask"] : []),
+    ...(capabilities.subagent === true ? ["subagents"] : []),
   ];
   if (!wanted.length) return paths;
   try {
@@ -1156,12 +1149,19 @@ export class SdkBackend implements AgentBackend {
       // The Agent's own plugin selection decides the classic extension list; undefined is Pi
       // discovery. It is resolved before the trust decision, which bootstraps the project-trust
       // extensions from exactly these paths while the project is still untrusted.
-      const strictPluginPaths = await resolveAgentPluginPaths(
-        agentDefinition?.capabilities?.plugins,
-        hostCwd,
-        runtimeAgentDir,
-        settingsManager,
-      );
+      // A bare Agent names no plugin: plain Pi, with none of the owner's extensions. Oppi's
+      // built-in feature plugins are durable-only, so a classic session goes without them.
+      const strictPluginPaths = agentDefinition
+        ? await resolveAgentPluginPaths(
+            agentDefinition.capabilities?.plugins ?? [],
+            hostCwd,
+            runtimeAgentDir,
+            settingsManager,
+            builtinPluginNames(
+              config.getBuiltinPluginFacts ? await config.getBuiltinPluginFacts() : undefined,
+            ),
+          )
+        : undefined;
       const selectedAgentExtensionPaths =
         strictPluginPaths === undefined
           ? undefined
@@ -1299,6 +1299,7 @@ export class SdkBackend implements AgentBackend {
       // server setting on every reload, rather than the snapshot that
       // happened to exist when this loader was constructed.
       const replace = agentDefinition?.instructions?.mode === "replace";
+      const oppiDataDir = config.dataDir;
       const buildCurrentAppendSystemPrompt = (base: string[]): string[] => {
         const oppi = oppiAppendSystemPrompt({
           target: !managedSession ? "terminal" : sandboxMode ? "sandbox" : "host",
@@ -1307,6 +1308,9 @@ export class SdkBackend implements AgentBackend {
           mobileOutputGuide: mobileOutputGuideSettingsHolder.snapshot.enabled,
           replace,
           hostTools: sandboxHostTools(),
+          ...(oppiDataDir
+            ? { promptText: (name) => readOppiPromptText(oppiDataDir, name).content }
+            : {}),
         });
         // A saved-Agent replacement remains authoritative: Oppi's appends, when there are
         // any, stand in for Pi's discovered APPEND_SYSTEM.md.
@@ -1414,7 +1418,7 @@ export class SdkBackend implements AgentBackend {
           : {}),
         ...(sandboxMode
           ? {
-              systemPrompt: sandboxSystemPrompt(),
+              systemPrompt: SANDBOX_SYSTEM_PROMPT,
               // Pi reads no context file on the host: the guest can make the workspace's
               // `AGENTS.md` a link to a file the VM hides (`.env`), or a huge one. The VM's
               // read, taken before each load, is the only text the session presents.

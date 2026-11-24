@@ -481,7 +481,8 @@ enum AgentsLoadStateTests {
             #expect(values["Plugins"] == "notebook")
             #expect(values["MCP Servers"] == "coros: all tools, gmail: 2 tools")
             #expect(values["Read AGENTS.md"] == "No")
-            #expect(values["Read past sessions"] == "Yes")
+            // Not stated: a bare Agent does not read past sessions.
+            #expect(values["Read past sessions"] == "No")
             #expect(values["Skills"] == "nanny")
         }
 

@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { AGENT_TOGGLE_TOOLS } from "./agent-capabilities.js";
+import { withAgentChoices, withAgentSelectable } from "./agent-selectable-plugins.js";
 import { canonicalRealPath, expandHome, isPathWithinRoot } from "./path-utils.js";
 
 import {
@@ -151,7 +151,7 @@ export type ServerExtensionRowKind = "plugin" | "pi-extension";
 export interface ServerPluginSummary {
   /** Its installed extension's name; absent when it never loaded. */
   extension?: string;
-  /** A built-in the server cannot run without: it cannot be disabled. */
+  /** A core built-in: it cannot be disabled, removed, or replaced. */
   required: boolean;
   /** Whether workspace sessions select it; false when it has no code installed. */
   enabled: boolean;
@@ -172,6 +172,8 @@ export interface ServerPluginCatalog {
   listPlugins(): Promise<PluginCatalog>;
   /** Turn the installed extension `name` on or off for workspace sessions. */
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
+  /** Remove the built-in plugin `name` (it no longer loads) or restore it, and reload the plugins. */
+  setPluginRemoved(name: string, removed: boolean): Promise<void>;
 }
 
 export interface ServerExtensionDetail {
@@ -335,7 +337,7 @@ export class ServerResourceService {
         : []),
     ].sort(compareSummaries);
     return {
-      extensions: rows.map(copyExtensionSummary),
+      extensions: withAgentChoices(rows).map(copyExtensionSummary),
       builtInTools: builtInToolSummaries(this.catalogCwd),
       optionalTools: optionalTools.map(copyToolSummary),
       ...(withPluginRows && plugins.failure !== undefined
@@ -577,6 +579,31 @@ export class ServerResourceService {
     });
   }
 
+  /**
+   * Removes built-in row `id`'s plugin, so it no longer loads anywhere, or restores it. The core
+   * (`required`) and an owner's plugin are refused: an owner's is removed by uninstalling it.
+   */
+  async setBuiltInRemoved(id: string, removed: boolean): Promise<ServerExtensionSummary> {
+    return this.withMutationLock(async () => {
+      const plugin = (await this.pluginRows(await this.resolveContext())).own.get(id);
+      if (!plugin || !this.plugins) throw new ServerResourceNotFoundError("extension");
+      if (plugin.source !== "built-in")
+        throw new ServerResourceConflictError(
+          `${plugin.name} is not built into Oppi: uninstall the package to remove it`,
+        );
+      if (plugin.required)
+        throw new ServerResourceConflictError(
+          `${plugin.name} is part of Oppi's core and cannot be removed`,
+        );
+      await this.plugins.setPluginRemoved(plugin.name, removed);
+      const current = (await this.plugins.listPlugins()).plugins.find(
+        (listed) => listed.name === plugin.name,
+      );
+      if (!current) throw new ServerResourceNotFoundError("extension");
+      return pluginRow(id, current, this.agentDir);
+    });
+  }
+
   private async setPluginEnabled(
     id: string,
     plugin: PluginListing,
@@ -585,7 +612,7 @@ export class ServerResourceService {
     if (!this.plugins) throw new ServerResourceNotFoundError("extension");
     if (plugin.extension === undefined)
       throw new ServerResourceConflictError(
-        `${plugin.name} has no code loaded to turn on or off: ${plugin.loadError ?? "not loaded"}`,
+        `${plugin.name} has no code loaded to turn on or off: ${plugin.unloaded ?? plugin.loadError ?? "not loaded"}`,
       );
     if (plugin.required && !enabled)
       throw new ServerResourceConflictError(
@@ -1346,28 +1373,6 @@ function copyToolSummary(summary: ServerToolSummary): ServerToolSummary {
  * (the classic one first, when both failed). When the plugins could not be listed, a row whose
  * package holds a plugin says why instead.
  */
-/** The tools a row brings, whichever facet of the plugin they come from. */
-function rowTools(summary: ServerExtensionSummary): string[] {
-  return [...new Set([...(summary.plugin?.tools ?? []), ...(summary.contributedTools ?? [])])];
-}
-
-/**
- * Marks the rows a saved Agent may name. One rule for the server's list and the v1 migration's
- * catalog (`agent-migration-catalogs.ts`), so an Agent the app offers is one that launches.
- */
-export function withAgentSelectable(summary: ServerExtensionSummary): ServerExtensionSummary {
-  // A toggle's package is the switch's (`ask`, `subagents`): naming it in an Agent would say the
-  // same thing twice, and the migration leaves it to the toggle too.
-  const togglePackages = new Set<string>(
-    Object.values(AGENT_TOGGLE_TOOLS).map((toggle) => toggle.plugin as string),
-  );
-  const selectable =
-    summary.source !== "built-in" &&
-    summary.kinds.includes("pi-extension") &&
-    !togglePackages.has(summary.name) &&
-    rowTools(summary).length > 0;
-  return selectable ? { ...summary, agentSelectable: true } : summary;
-}
 
 function withPlugin(summary: ServerExtensionSummary, rows: PluginRows): ServerExtensionSummary {
   const plugin = rows.attached.get(summary.id);
@@ -1407,7 +1412,7 @@ function pluginRow(id: string, plugin: PluginListing, agentDir: string): ServerE
     path: canonicalPath(plugin.facet ?? plugin.dir),
     state: loadError ? "error" : plugin.enabled ? "on" : "off",
     ...(loadError ? { loadError } : {}),
-    warnings: [],
+    warnings: plugin.unloaded === undefined ? [] : [boundMessage(plugin.unloaded)],
     isRemovable: false,
     kinds: ["plugin"],
     source: plugin.source,

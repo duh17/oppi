@@ -5,6 +5,7 @@ import {
   defineTool,
   Extensions,
   oppiHost,
+  section,
   wrapTool,
   type Extension,
   type OppiFileTool,
@@ -35,7 +36,7 @@ export const DurableFileTools: Extension = defineExtension<ToolRegistration>({
   wraps: [
     wrapTool(createReadTool(), (read) => ({
       ...read,
-      description: `${read.description} Sandbox sessions can also read PNG, JPEG, GIF and WebP images. Also reads internal URLs, read only: agent://<id> (a session you launched), history://<id> (a session in this workspace), proc://<id> (a background job), mcp://<resource-uri>, ssh://<host>/<path> (a file or directory over the server's own ssh; /~ is the remote HOME); the bare scheme lists what is readable. Ids may be unique prefixes.`,
+      description: `${read.description} Sandbox sessions can also read PNG, JPEG, GIF and WebP images.`,
       async execute(args, api, context) {
         return (
           (await files.internalUrls.read(args, api, context)) ??
@@ -44,6 +45,12 @@ export const DurableFileTools: Extension = defineExtension<ToolRegistration>({
         );
       },
     })),
+  ],
+  // The internal URLs this request can reach, named only where they work: session history
+  // unless an Agent turned it off, MCP while a server is selected. A plugin's own scheme
+  // (`proc://`) is in its own section.
+  sections: [
+    section("internal-urls", (input, context) => files.internalUrls.describe(input, context)),
   ],
 });
 

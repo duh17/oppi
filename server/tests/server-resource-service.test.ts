@@ -13,9 +13,9 @@ import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { withAgentSelectable } from "../src/agent-selectable-plugins.js";
 import {
   ServerResourceService,
-  withAgentSelectable,
   type ServerExtensionSummary,
 } from "../src/server-resource-service.js";
 import { canonicalServerResourcePath } from "../src/server-resource-id.js";
@@ -910,8 +910,22 @@ describe("which rows a saved Agent may name", () => {
     }
   });
 
-  it("never offers a built-in or a row without tools", () => {
+  it("offers an owner package that only hooks, as a permission gate does", () => {
+    expect(withAgentSelectable(row({ contributedTools: [] })).agentSelectable).toBe(true);
+  });
+
+  it("offers a built-in only as a feature plugin with tools, never the core", () => {
+    const builtIn = (required: boolean, tools: string[]) =>
+      row({
+        name: "oppi-sql-explorer",
+        source: "built-in",
+        kinds: ["plugin"],
+        contributedTools: [],
+        plugin: { required, tools } as ServerExtensionSummary["plugin"],
+      });
     expect(withAgentSelectable(row({ source: "built-in" })).agentSelectable).toBeUndefined();
-    expect(withAgentSelectable(row({ contributedTools: [] })).agentSelectable).toBeUndefined();
+    expect(withAgentSelectable(builtIn(false, ["sqlite_query"])).agentSelectable).toBe(true);
+    expect(withAgentSelectable(builtIn(false, [])).agentSelectable).toBeUndefined();
+    expect(withAgentSelectable(builtIn(true, ["ls"])).agentSelectable).toBeUndefined();
   });
 });

@@ -951,7 +951,11 @@ describe("SdkBackend sandbox", () => {
             },
             extensions: [],
           } as Workspace,
-          agentDefinition: { name: "Sandbox Agent Host Extension" },
+          // The Agent names the plugin; the workspace's opt-in admits it in the sandbox.
+          agentDefinition: {
+            name: "Sandbox Agent Host Extension",
+            capabilities: { plugins: ["other-tool"] },
+          },
           onEvent: vi.fn(),
           onEnd: vi.fn(),
         });

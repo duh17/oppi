@@ -659,7 +659,12 @@ describe("the compiler gives both engines the same plan", () => {
     const compiled = compileAgentCapabilities({
       definition: {
         name: "Sealed",
-        capabilities: { tools: ["read", "bash", "ls", "find", "grep"], plugins: [], mcp: {} },
+        capabilities: {
+          tools: ["read", "bash", "ls", "find", "grep"],
+          ask: true,
+          notify: true,
+          subagent: true,
+        },
       },
       engine: "durable",
       runtime: "host",
@@ -684,18 +689,22 @@ describe("the compiler gives both engines the same plan", () => {
     expect(tools).toContain("subagent");
   });
 
-  it("leaves a full Agent every built-in plugin tool", () => {
-    const compiled = compileAgentCapabilities({
-      definition: { name: "Full" },
-      engine: "classic",
-      runtime: "host",
-      mcpServers: factServers,
-      builtinPlugins,
-      piToolNames: PI_TOOL_NAMES,
-    });
-    expect(offered(compiled)).toEqual(
-      expect.arrayContaining(["sqlite_query", "godot_export", "background_job"]),
-    );
+  it("gives an Agent that can edit files only the built-in plugin tools it names", () => {
+    const compile = (plugins?: string[]) =>
+      compileAgentCapabilities({
+        definition: { name: "Full", ...(plugins ? { capabilities: { plugins } } : {}) },
+        engine: "classic",
+        runtime: "host",
+        mcpServers: factServers,
+        builtinPlugins,
+        piToolNames: PI_TOOL_NAMES,
+      });
+    const bare = offered(compile());
+    for (const tool of ["sqlite_query", "godot_export", "background_job"])
+      expect(bare).not.toContain(tool);
+    // Pi's own `bash` stays: it is the Pi Tools setting's, not background jobs'.
+    expect(bare).toContain("bash");
+    expect(offered(compile(["oppi-sql-explorer"]))).toContain("sqlite_query");
   });
 
   it("warns about a named plugin only when the session really lacks it", () => {
@@ -704,11 +713,21 @@ describe("the compiler gives both engines the same plan", () => {
     // reader is asked for a real harness answer, which is where that bug lived.
     const harness = {
       loadedPackages: [{ name: "notebook" }, { name: "oppi-sql-explorer" }],
-      builtInsFor: (which: "host" | "sandbox") =>
-        which === "host" ? [{ name: "background-jobs" }] : [],
+      featureBuiltIns: [
+        {
+          name: "background-jobs",
+          runtimes: ["host"] as const,
+          extension: { name: "background-jobs" },
+        },
+      ],
     };
     const loadable = durableLoadablePlugins(harness, "host");
-    expect(loadable).toEqual(["notebook", "oppi-sql-explorer", "background-jobs"]);
+    expect(loadable).toEqual([
+      "notebook",
+      "oppi-sql-explorer",
+      "background-jobs",
+      "background-jobs",
+    ]);
     expect(missingDurablePlugins(["background-jobs", "notebook"], loadable)).toBeUndefined();
     // `secret` is a classic-only Pi extension: a durable session naming it says so.
     expect(missingDurablePlugins(["secret"], loadable)).toEqual(["secret"]);

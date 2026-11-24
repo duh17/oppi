@@ -469,9 +469,19 @@ if $NATIVE_MODE; then
         if [ "$E2E_SESSION_ENGINE" = "durable" ]; then
             OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable true
         fi
-        OPPI_DATA_DIR="$DATA_DIR" node --input-type=module -e '
+        # A bare session is plain Pi; the durable suites exercise ask, background jobs,
+        # subagents, and the SQL explorer, which ship off.
+        OPPI_DATA_DIR="$DATA_DIR" E2E_SESSION_ENGINE="$E2E_SESSION_ENGINE" node --input-type=module -e '
 import { Storage } from "./dist/src/storage.js";
-new Storage(process.env.OPPI_DATA_DIR).ensurePaired();
+const storage = new Storage(process.env.OPPI_DATA_DIR);
+if (process.env.E2E_SESSION_ENGINE === "durable")
+  storage.mutateConfig((config) => ({
+    experimental: {
+      ...config.experimental,
+      durableExtensions: { enabled: ["ask", "background-jobs", "oppi.sessions", "sql-explorer"] },
+    },
+  }));
+storage.ensurePaired();
 '
     )
 

@@ -58,7 +58,7 @@ function plugin(dir: string, name: string, source: string, manifest: object = {}
   write(join(dir, "server.ts"), source);
 }
 
-function fixture(options: { required?: string[]; builtIns: string[] }) {
+function fixture(options: { required?: string[]; builtIns: string[]; removed?: Set<string> }) {
   const base = makeTempDir("oppi-plugin-host-");
   const builtInDir = join(base, "built-in");
   const agentDir = join(base, "agent");
@@ -71,6 +71,7 @@ function fixture(options: { required?: string[]; builtIns: string[] }) {
     builtInDir,
     agentDir,
     required: new Set(options.required ?? []),
+    ...(options.removed ? { removed: () => options.removed! } : {}),
     core: { first: [CodingTools], afterBuiltIns: [codemode] },
   });
   hosts.push(host);
@@ -302,6 +303,89 @@ describe("plugin host", () => {
     expect(report.removed).toEqual(["gone"]);
     expect(report.kept.map((loaded) => loaded.name)).toEqual(["core"]);
     expect(f.installed()).toEqual(["coding-tools", "core", "codemode"]);
+  });
+
+  it("lets the owner's plugin replace a built-in by extension or tool name, but never the core", async () => {
+    const f = fixture({ builtIns: ["./core", "./ask", "./sql"], required: ["core"] });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", ["ls"]));
+    plugin(join(f.builtInDir, "ask"), "ask", facet("ask", ["ask"]));
+    plugin(join(f.builtInDir, "sql"), "oppi-sql", facet("sql", ["sqlite_query", "sqlite_schema"]));
+    // Same extension name, another package: the owner's own `ask`.
+    plugin(
+      join(f.agentDir, "plugins/my-ask"),
+      "my-ask",
+      facet("ask", ["ask"], { version: "mine" }),
+    );
+    // One shared tool name is enough.
+    write(join(f.agentDir, "plugins/db.server.ts"), facet("db", ["sqlite_query"]));
+    write(join(f.agentDir, "plugins/my-ls.server.ts"), facet("my-ls", ["ls"]));
+
+    const report = await f.host.load();
+
+    expect(report.skipped).toEqual([
+      expect.objectContaining({ plugin: "ask", message: '"ask" is replaced by plugin "my-ask"' }),
+      expect.objectContaining({
+        plugin: "oppi-sql",
+        message: '"oppi-sql" is replaced by plugin "db"',
+      }),
+    ]);
+    expect(report.errors).toEqual([
+      expect.objectContaining({ plugin: "my-ls", message: 'Tool "ls" is taken by plugin "core"' }),
+    ]);
+    expect(f.installed()).toEqual(["coding-tools", "core", "codemode", "ask", "db"]);
+    expect(f.description("ask")).toBe("mine");
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "oppi-sql",
+        source: "built-in",
+        enabled: false,
+        unloaded: '"oppi-sql" is replaced by plugin "db"',
+      }),
+    );
+
+    // The owner's plugin gone, the built-in loads again.
+    rmSync(join(f.agentDir, "plugins/db.server.ts"));
+    await f.host.reload();
+    expect(f.installed()).toContain("sql");
+
+    // A would-be replacement that loses a clash with a loaded owner plugin replaces nothing: the
+    // built-in stays.
+    write(join(f.agentDir, "plugins/greeter.server.ts"), facet("greeter", ["greet"]));
+    await f.host.reload();
+    write(join(f.agentDir, "plugins/db2.server.ts"), facet("db2", ["sqlite_query", "greet"]));
+    const lost = await f.host.reload();
+    // Its error is the clash it meets with the built-in back in place.
+    expect(lost.errors).toContainEqual(expect.objectContaining({ plugin: "db2" }));
+    expect(f.installed()).toContain("sql");
+    expect(f.installed()).not.toContain("db2");
+  });
+
+  it("leaves out a built-in the owner removed, lists it, and loads it again once restored", async () => {
+    const removed = new Set<string>();
+    const f = fixture({ builtIns: ["./core", "./sql"], required: ["core"], removed });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    plugin(join(f.builtInDir, "sql"), "oppi-sql", facet("sql", ["sqlite_query"]));
+    await f.host.load();
+    expect(f.installed()).toContain("sql");
+
+    removed.add("oppi-sql");
+    // The core loads whatever the list says.
+    removed.add("core");
+    const report = await f.host.reload();
+    expect(report.removed).toEqual(["sql"]);
+    expect(f.installed()).toEqual(["coding-tools", "core", "codemode"]);
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "oppi-sql",
+        enabled: false,
+        unloaded: expect.stringContaining("oppi extensions restore oppi-sql"),
+      }),
+    );
+
+    removed.delete("oppi-sql");
+    await f.host.reload();
+    expect(f.installed()).toContain("sql");
+    expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
   });
 
   it("serves host-owned extensions after the plugins and wakes the reader when they change", async () => {

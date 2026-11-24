@@ -15,9 +15,8 @@ export type AgentMcpTools = "all" | readonly string[];
 
 /**
  * MCP access, keyed by a server's `mcp.json` name (`"gmail"`, `"chrome-devtools"`); the server
- * matches by namespace, so the hyphen and underscore spellings are the same server. Omitted
- * means every configured server; `{}` means none. An Agent that cannot edit files must state it:
- * it never inherits every server by omission.
+ * matches by namespace, so the hyphen and underscore spellings are the same server. Omitted, or
+ * `{}`, means none: an Agent reaches only the servers it names.
  */
 export type AgentMcpSelection = Readonly<Record<string, AgentMcpTools>>;
 
@@ -28,19 +27,22 @@ export interface AgentCapabilities {
    * Tools setting; a list is this Agent's own set. Extension tools — a plugin's, an MCP server's —
    * stay enabled either way, so this is not an allow list for everything a session can reach.
    *
-   * An Agent whose set leaves out both `edit` and `write` cannot change files: it must then state
-   * `plugins` and `mcp`, and the tools of the plugins it does not name stay out of its sessions.
+   * A bare Agent is plain Pi: everything below is off until the Agent names it, and the tools of
+   * a plugin it does not name, Oppi's built-ins included, stay out of its sessions.
    */
   readonly tools?: readonly string[];
-  /** Ask the person a question. Default true. */
+  /** Ask the person a question. Default false. */
   readonly ask?: boolean;
-  /** Send a push when a result is ready. Default true. */
+  /** Send a push when a result is ready. Default false. */
   readonly notify?: boolean;
-  /** Delegate to child sessions. Default true. */
+  /** Delegate to child sessions. Default false. */
   readonly subagent?: boolean;
-  /** Tool-providing plugins by name. Omitted: every enabled plugin. */
+  /**
+   * Tool-providing plugins by name: the owner's and Oppi's built-in feature plugins
+   * (`background-jobs`, `oppi-sql-explorer`). Omitted: none.
+   */
   readonly plugins?: readonly string[];
-  /** MCP servers and tools. Omitted: every configured server; `{}`: none. */
+  /** MCP servers and tools. Omitted or `{}`: none. */
   readonly mcp?: AgentMcpSelection;
 }
 
@@ -50,7 +52,7 @@ export interface AgentContext {
   readonly skills?: readonly string[];
   /** The workspace's `AGENTS.md` and prompt. Default true; the only switch either engine reads. */
   readonly contextFiles?: boolean;
-  /** `history://` and `agent://` reads. Default true. */
+  /** `history://` and `agent://` reads. Default false. */
   readonly sessionHistory?: boolean;
 }
 

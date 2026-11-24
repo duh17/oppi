@@ -37,7 +37,14 @@ import type {
 import { isRecord } from "../json-shape.js";
 
 export const DEFAULT_DATA_DIR = join(homedir(), ".config", "oppi");
-const CONFIG_VERSION = 2;
+const CONFIG_VERSION = 3;
+/** The config version from which a bare durable session is plain Pi (`normalizeConfig`). */
+const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
+/**
+ * The extensions of the built-in features that shipped on before version 3: `ask`, `subagent`'s
+ * `oppi.sessions`, the SQL explorer and Godot (`OFF_BY_DEFAULT_PLUGINS` in `durable-harness.ts`).
+ */
+const FORMERLY_DEFAULT_EXTENSIONS = ["ask", "oppi.sessions", "sql-explorer", "oppi.godot"];
 const RETIRED_DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const RETIRED_DEFAULT_MAX_TURN_BYTES = 100 * 1024 * 1024;
 
@@ -420,18 +427,22 @@ function normalizeConfig(
           Array.isArray(list) && list.every((name) => typeof name === "string" && name.length > 0);
         if (
           !isRecord(value) ||
-          Object.keys(value).some((key) => key !== "disabled" && key !== "enabled") ||
+          Object.keys(value).some(
+            (key) => key !== "disabled" && key !== "enabled" && key !== "removed",
+          ) ||
           (value.disabled !== undefined && !names(value.disabled)) ||
-          (value.enabled !== undefined && !names(value.enabled))
+          (value.enabled !== undefined && !names(value.enabled)) ||
+          (value.removed !== undefined && !names(value.removed))
         ) {
           errors.push(
-            "config.experimental.durableExtensions: expected { disabled?: non-empty string[], enabled?: non-empty string[] }",
+            "config.experimental.durableExtensions: expected { disabled?: non-empty string[], enabled?: non-empty string[], removed?: non-empty string[] }",
           );
         } else {
-          const { disabled, enabled } = value as DurableExtensionSwitches;
+          const { disabled, enabled, removed } = value as DurableExtensionSwitches;
           experimental.durableExtensions = {
             ...(disabled ? { disabled: [...new Set(disabled)] } : {}),
             ...(enabled ? { enabled: [...new Set(enabled)] } : {}),
+            ...(removed ? { removed: [...new Set(removed)] } : {}),
           };
         }
       }
@@ -444,6 +455,35 @@ function normalizeConfig(
   const configVersion = readNumber("configVersion", { min: 1 });
   if (configVersion !== undefined) {
     config.configVersion = configVersion;
+  }
+  // Version 3: a bare session became plain Pi, and the built-in features that shipped on now ship
+  // off. A config.json from before that never chose them, so it keeps each one it had on, written
+  // into `enabled` once with the new version; a new config.json starts minimal. Background jobs
+  // is not kept: it goes off on every server, and `bash` is Pi's again.
+  if ((configVersion ?? 0) < MINIMAL_DEFAULTS_CONFIG_VERSION) {
+    // Each of them has one list from now on, `enabled`: one the owner had disabled stays out of
+    // it, and its `disabled` entry goes.
+    const switches = config.experimental?.durableExtensions ?? {};
+    const disabled = new Set(switches.disabled ?? []);
+    const enabled = [...(switches.enabled ?? [])];
+    for (const name of FORMERLY_DEFAULT_EXTENSIONS)
+      if (!disabled.has(name) && !enabled.includes(name)) enabled.push(name);
+    config.experimental = {
+      ...config.experimental,
+      durableExtensions: {
+        ...switches,
+        ...(switches.disabled
+          ? {
+              disabled: switches.disabled.filter(
+                (name) => !FORMERLY_DEFAULT_EXTENSIONS.includes(name),
+              ),
+            }
+          : {}),
+        enabled,
+      },
+    };
+    config.configVersion = MINIMAL_DEFAULTS_CONFIG_VERSION;
+    changed = true;
   }
 
   const port = readNumber("port", { min: 0 });

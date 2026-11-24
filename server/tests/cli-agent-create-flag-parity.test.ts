@@ -143,7 +143,7 @@ describe("agent create/update editor-flag parity", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("reads `none` as exact none, `all` as inherit, and refuses an empty value", async () => {
+  it("reads `none` as exact none, `all` as inherit where there is one, and refuses an empty value", async () => {
     await runAgent("create", [], {
       name: "Reviewer",
       skills: "none",
@@ -157,12 +157,17 @@ describe("agent create/update editor-flag parity", () => {
     });
     request.mockReset();
     request.mockResolvedValue(created as never);
-    await runAgent("create", [], { name: "Reviewer", skills: "all", mcp: "all" });
-    expect(postedBody()).toEqual({
-      name: "Reviewer",
-      capabilities: { mcp: null },
-      context: { skills: null },
+    await runAgent("create", [], { name: "Reviewer", skills: "all" });
+    expect(postedBody()).toEqual({ name: "Reviewer", context: { skills: null } });
+    // Plugins and MCP servers have no "all": an Agent reaches only what it names.
+    request.mockClear();
+    const all = await runAgent("create", [], { name: "Reviewer", mcp: "all" });
+    expect(all.exitCode).toBe(1);
+    expect(JSON.parse(all.stdout)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("--mcp all is not a choice") },
     });
+    expect(request).not.toHaveBeenCalled();
     // An empty value reads as "everything" to whoever meant "nothing": it is refused instead.
     request.mockClear();
     const refused = await runAgent("create", [], { name: "Reviewer", skills: "" });

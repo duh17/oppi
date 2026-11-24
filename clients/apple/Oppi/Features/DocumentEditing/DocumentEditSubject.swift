@@ -55,6 +55,11 @@ enum DocumentEditSubject: Equatable {
     /// Pi's built-in prompt, so its seed is that prompt — an editor opened empty
     /// there would replace it with nothing — and a prompt template has none.
     case piFile(path: String, seedText: String?)
+    /// One of Oppi's own prompt texts (`prompts/output-guide.md`), by
+    /// data-directory-relative path, allowlisted by the server. As with Pi's
+    /// `SYSTEM.md`, a missing file is Oppi's default text, which `seedText`
+    /// carries, so the editor starts from what sessions get now.
+    case oppiFile(path: String, seedText: String?)
     /// Bytes the app holds with no file behind them: the Pi prompt readers, a
     /// tool row. A snapshot is never editable; it may still offer Edit with
     /// Session.
@@ -115,6 +120,9 @@ extension DocumentEditSubject {
         case .piFile(let path, _):
             guard let serverId, !serverId.isEmpty, !path.isEmpty else { return nil }
             return FileEditLocation(serverId: serverId, origin: .pi, path: path)
+        case .oppiFile(let path, _):
+            guard let serverId, !serverId.isEmpty, !path.isEmpty else { return nil }
+            return FileEditLocation(serverId: serverId, origin: .oppi, path: path)
         case .agentInstructions, .schedulePrompt, .snapshot:
             return nil
         }
@@ -172,18 +180,21 @@ extension DocumentEditSubject {
         case .piFile(let path, _):
             guard let serverId, !serverId.isEmpty, !path.isEmpty else { return nil }
             return WorkspaceFileEditIdentity(serverId: serverId, piPath: path)
+        case .oppiFile(let path, _):
+            guard let serverId, !serverId.isEmpty, !path.isEmpty else { return nil }
+            return WorkspaceFileEditIdentity(serverId: serverId, oppiPath: path)
         case .snapshot:
             return nil
         }
     }
 
-    /// The text an editor starts from when the document does not exist yet. Only
-    /// Pi's own `SYSTEM.md` has one: it replaces Pi's built-in prompt, so the
-    /// editor starts from that prompt and a save that changes nothing writes
-    /// nothing.
+    /// The text an editor starts from when the document does not exist yet. Pi's
+    /// own `SYSTEM.md` and Oppi's prompt texts have one: each replaces a built-in
+    /// text, so the editor starts from that text and a save that changes nothing
+    /// writes nothing.
     var creatableSeedText: String? {
         switch self {
-        case .piFile(_, let seedText): seedText
+        case .piFile(_, let seedText), .oppiFile(_, let seedText): seedText
         case .file, .agentInstructions, .schedulePrompt, .snapshot: nil
         }
     }
@@ -194,7 +205,7 @@ extension DocumentEditSubject {
         switch self {
         case .file(let file): file.fileKind
         case .agentInstructions, .schedulePrompt: .markdown
-        case .piFile(let path, _): FileKind.detect(from: path)
+        case .piFile(let path, _), .oppiFile(let path, _): FileKind.detect(from: path)
         case .snapshot: nil
         }
     }

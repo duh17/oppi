@@ -371,7 +371,9 @@ export type CurrentFileOrigin =
   /** An editable Skill's directory; only Skill-relative paths inside it resolve. */
   | { kind: "skill"; root: string }
   /** Pi's agent directory; only the allowlisted agent-relative paths resolve. */
-  | { kind: "pi"; agentDir: string };
+  | { kind: "pi"; agentDir: string }
+  /** Oppi's data directory; only its allowlisted prompt texts resolve (`oppi-prompt-texts.ts`). */
+  | { kind: "oppi"; dataDir: string };
 
 export type CurrentFilePathResult =
   | { kind: "ok"; file: ResolvedCurrentFile }
@@ -396,12 +398,24 @@ export async function resolveCurrentFilePath(
 
   let realRoot: string;
   try {
-    realRoot = await realpath(origin.kind === "pi" ? origin.agentDir : origin.root);
+    realRoot = await realpath(
+      origin.kind === "pi"
+        ? origin.agentDir
+        : origin.kind === "oppi"
+          ? origin.dataDir
+          : origin.root,
+    );
   } catch {
     return { kind: "root-not-found" };
   }
-  if (origin.kind === "skill" || origin.kind === "pi") {
-    const root = resolve(origin.kind === "skill" ? origin.root : origin.agentDir);
+  if (origin.kind === "skill" || origin.kind === "pi" || origin.kind === "oppi") {
+    const root = resolve(
+      origin.kind === "skill"
+        ? origin.root
+        : origin.kind === "pi"
+          ? origin.agentDir
+          : origin.dataDir,
+    );
     const lexicalPath = isAbsolute(requestedPath) ? null : resolve(root, requestedPath);
     if (!lexicalPath || !isPathWithinRoot(lexicalPath, root)) return { kind: "outside-root" };
     if (lexicalPath === root) return { kind: "not-found" };

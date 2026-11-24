@@ -15,6 +15,7 @@ import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
 import { DurableHarness, DurableRuntime, durableStoreDir } from "../src/durable-harness.js";
 import { DurableSessionDoc } from "../src/durable-session-doc.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 /**
@@ -76,6 +77,8 @@ async function fixture(responses: FauxResponseStep[]) {
   );
   const openStore = async (dataDir = dir) => {
     const owner = new DurableHarness(dataDir);
+    // Background jobs ship off: these tests turn them on.
+    owner.bindExtensionSwitches(featuresOn);
     owner.bindSessionRecords({
       activity: async () => undefined,
       storeIdOf: (id) => (id === SESSION_ID ? STORE_ID : undefined),

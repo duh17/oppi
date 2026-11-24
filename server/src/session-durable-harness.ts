@@ -64,11 +64,14 @@ export function relativeChangedFiles(
 
 export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<DurableHarness> {
   const { storage } = owner;
-  const [{ DurableHarness }, { DurableThreads }, { DurableControlCli }] = await Promise.all([
-    import("./durable-harness.js"),
-    import("./durable-threads.js"),
-    import("./durable-control-cli.js"),
-  ]);
+  const [{ DurableHarness }, { DurableThreads }, { DurableControlCli }, { bindInternalUrlHints }] =
+    await Promise.all([
+      import("./durable-harness.js"),
+      import("./durable-threads.js"),
+      import("./durable-control-cli.js"),
+      import("./durable-internal-urls.js"),
+    ]);
+  bindInternalUrlHints(() => storage.getConfig().oppiDocsPrompt?.enabled === true);
   const runtime = new DurableHarness(storage.getDataDir());
   runtime.onHostOpened = (host) => owner.fenceStopped([host]);
   runtime.onHostRecovered = (host, failure) => owner.recoverSessions(host, failure);

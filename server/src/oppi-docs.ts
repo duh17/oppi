@@ -98,6 +98,11 @@ export function oppiAppendSystemPrompt(options: {
   replace: boolean;
   /** A sandbox session's tools that run on the host, outside its VM. */
   hostTools?: readonly string[];
+  /**
+   * The text of each of the three, as the owner may have changed it (`oppi-prompt-texts.ts`);
+   * Oppi's own text without it.
+   */
+  promptText?: (name: "output-guide" | "docs-hint" | "cli-hint") => string;
 }): string[] {
   const { target, promptHints, workspacePrompt } = options;
   const prompts: string[] = [];
@@ -105,14 +110,18 @@ export function oppiAppendSystemPrompt(options: {
     prompts.push(sandboxHostToolsNote(options.hostTools));
   const docs =
     target === "host" && promptHints?.oppiDocsPrompt?.enabled === true
-      ? buildOppiSystemPromptAppend()
+      ? (options.promptText?.("docs-hint") ?? buildOppiSystemPromptAppend())
       : undefined;
   if (docs) prompts.push(docs);
-  if (target === "host" && promptHints?.oppiCliPrompt?.enabled === true)
-    prompts.push(OPPI_CLI_SYSTEM_PROMPT_HINT);
+  if (target === "host" && promptHints?.oppiCliPrompt?.enabled === true) {
+    const cli = options.promptText?.("cli-hint") ?? OPPI_CLI_SYSTEM_PROMPT_HINT;
+    if (cli) prompts.push(cli);
+  }
   if (workspacePrompt && target !== "control") prompts.push(workspacePrompt);
-  if (options.mobileOutputGuide && target !== "terminal" && !options.replace)
-    prompts.push(buildMobileOutputGuide());
+  if (options.mobileOutputGuide && target !== "terminal" && !options.replace) {
+    const guide = options.promptText?.("output-guide") ?? buildMobileOutputGuide();
+    if (guide) prompts.push(guide);
+  }
   return prompts;
 }
 

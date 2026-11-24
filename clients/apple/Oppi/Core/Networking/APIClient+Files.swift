@@ -48,6 +48,8 @@ extension APIClient {
         case skill(skillId: String)
         /// Pi's own agent files (`SYSTEM.md`, `prompts/`), by agent-relative path.
         case pi
+        /// Oppi's own prompt texts (`prompts/output-guide.md`), by data-directory-relative path.
+        case oppi
     }
 
     /// `/files/current` and its per-file companions, which take the same query.
@@ -96,6 +98,8 @@ extension APIClient {
             ]
         case .pi:
             queryItems = [URLQueryItem(name: "origin", value: "pi")]
+        case .oppi:
+            queryItems = [URLQueryItem(name: "origin", value: "oppi")]
         }
         queryItems.append(URLQueryItem(name: "path", value: path))
         return try makeURL(pathSegments: route.pathSegments, queryItems: queryItems)
@@ -271,7 +275,8 @@ extension APIClient {
 extension APIClient {
     /// Editing capability for this server and owner. Nil means read-only:
     /// workspace files need `workspaceFileEditing`, Skill files `skillFileEditing`,
-    /// Pi's own agent files `piFileEditing`, host files `fileEditOrigins`.
+    /// Pi's own agent files `piFileEditing`, Oppi's prompt texts `oppiFileEditing`, host files
+    /// `fileEditOrigins`.
     func fileEditingCapability(
         for owner: WorkspaceFileEditIdentity.Owner
     ) -> ServerInfo.WorkspaceFileEditingCapability? {
@@ -279,6 +284,7 @@ extension APIClient {
         case .workspace: workspaceFileEditing
         case .skill: skillFileEditing
         case .pi: piFileEditing
+        case .oppi: oppiFileEditing
         case .host: fileEditOrigins
         // A record's prompt is edited through its own route, which every server of
         // this version answers; it has no file-editing capability to check.
@@ -406,6 +412,7 @@ extension APIClient {
         case .workspace(let workspaceId, let worktreeId): .workspace(workspaceId: workspaceId, worktreeId: worktreeId)
         case .skill(let skillId): .skill(skillId: skillId)
         case .pi: .pi
+        case .oppi: .oppi
         case .host: .host(controlSessionId: nil)
         case .agent, .schedule: throw CocoaError(.featureUnsupported)
         }

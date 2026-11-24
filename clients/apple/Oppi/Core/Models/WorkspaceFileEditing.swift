@@ -19,6 +19,9 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
         /// `origin=pi` on `/files/current`: Pi's own agent files, allowlisted by
         /// the server, never the rest of the host home.
         case pi
+        /// `origin=oppi` on `/files/current`: Oppi's own prompt texts in its data
+        /// directory, allowlisted by the server.
+        case oppi
         /// `origin=host` on `/files/current`: a home file no workspace, Skill, or
         /// Pi owns, by the canonical absolute path the server named.
         case host
@@ -31,7 +34,7 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
         /// editing for. A record's prompt is edited through its own route.
         var isFile: Bool {
             switch self {
-            case .workspace, .skill, .pi, .host: true
+            case .workspace, .skill, .pi, .oppi, .host: true
             case .agent, .schedule: false
             }
         }
@@ -63,6 +66,13 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
         self.path = piPath
     }
 
+    /// One of Oppi's prompt texts, by data-directory-relative path (`prompts/output-guide.md`).
+    init(serverId: String, oppiPath: String) {
+        self.serverId = serverId
+        self.owner = .oppi
+        self.path = oppiPath
+    }
+
     /// A host file, by the canonical absolute path the server named.
     init(serverId: String, hostPath: String) {
         self.serverId = serverId
@@ -92,6 +102,8 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
             self.init(serverId: serverId, skillId: skillId, path: path)
         case "pi":
             self.init(serverId: serverId, piPath: path)
+        case "oppi":
+            self.init(serverId: serverId, oppiPath: path)
         case "host":
             guard path.hasPrefix("/") else { return nil }
             self.init(serverId: serverId, hostPath: path)
@@ -120,6 +132,7 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
         case .workspace(let workspaceId, let worktreeId): ["v1", serverId, workspaceId, worktreeId ?? "", path]
         case .skill(let skillId): ["skill-v1", serverId, skillId, path]
         case .pi: ["pi-v1", serverId, path]
+        case .oppi: ["oppi-v1", serverId, path]
         case .host: ["host-v1", serverId, path]
         case .agent(let agentId): ["agent-v1", serverId, agentId]
         case .schedule(let scheduleId): ["schedule-v1", serverId, scheduleId]
@@ -132,7 +145,7 @@ struct WorkspaceFileEditIdentity: Hashable, Sendable {
 /// Flat keys, so drafts stored before Skill files decode as workspace files.
 extension WorkspaceFileEditIdentity: Codable {
     private enum CodingKeys: String, CodingKey {
-        case serverId, workspaceId, worktreeId, skillId, agentId, scheduleId, pi, host, path
+        case serverId, workspaceId, worktreeId, skillId, agentId, scheduleId, pi, oppi, host, path
     }
 
     init(from decoder: Decoder) throws {
@@ -147,6 +160,8 @@ extension WorkspaceFileEditIdentity: Codable {
             self.init(serverId: serverId, skillId: skillId, path: path)
         } else if try container.decodeIfPresent(Bool.self, forKey: .pi) == true {
             self.init(serverId: serverId, piPath: path)
+        } else if try container.decodeIfPresent(Bool.self, forKey: .oppi) == true {
+            self.init(serverId: serverId, oppiPath: path)
         } else if try container.decodeIfPresent(Bool.self, forKey: .host) == true {
             self.init(serverId: serverId, hostPath: path)
         } else {
@@ -175,6 +190,8 @@ extension WorkspaceFileEditIdentity: Codable {
             try container.encode(scheduleId, forKey: .scheduleId)
         case .pi:
             try container.encode(true, forKey: .pi)
+        case .oppi:
+            try container.encode(true, forKey: .oppi)
         case .host:
             try container.encode(true, forKey: .host)
         }

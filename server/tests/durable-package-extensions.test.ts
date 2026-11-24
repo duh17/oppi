@@ -286,37 +286,46 @@ describe("plugins from Pi packages", () => {
       await f.manager.stopSession(f.session.id);
       await f.manager.startSession(f.session.id, f.workspace);
     };
-    expect(await offered()).toEqual(["sqlite_schema", "sqlite_query", "probe_version"]);
+    // The SQL explorer ships off; the owner's plugin is on once installed.
+    expect(await offered()).toEqual(["probe_version"]);
 
     const before = await f.rows();
     const enabled = (row: ServerExtensionSummary, on: boolean) =>
       f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: on });
-    for (const name of ["probe", "oppi-sql-explorer"]) {
-      const off = await enabled(rowNamed(before, name), false);
-      expect(off).toMatchObject({
-        status: 200,
-        body: { name, state: "off", plugin: { enabled: false } },
-      });
-    }
+    expect(await enabled(rowNamed(before, "probe"), false)).toMatchObject({
+      status: 200,
+      body: { name: "probe", state: "off", plugin: { enabled: false } },
+    });
+    expect(await enabled(rowNamed(before, "oppi-sql-explorer"), true)).toMatchObject({
+      status: 200,
+      body: { name: "oppi-sql-explorer", state: "on", plugin: { enabled: true } },
+    });
     expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
-      disabled: ["probe", "sql-explorer"],
+      disabled: ["probe"],
+      enabled: ["sql-explorer"],
     });
     const listed = await f.rows();
-    // The examples and cached-compaction ship off.
-    expect(listed.filter((row) => row.plugin && !row.plugin.enabled)).toEqual([
-      expect.objectContaining({ name: "oppi-cached-compaction", state: "off" }),
-      expect.objectContaining({ name: "oppi-example-board", state: "off" }),
-      expect.objectContaining({ name: "oppi-example-bookmarks", state: "off" }),
-      expect.objectContaining({ name: "oppi-example-release-notes", state: "off" }),
-      expect.objectContaining({ name: "oppi-example-shelf", state: "off" }),
-      expect.objectContaining({ name: "oppi-sql-explorer", source: "built-in", state: "off" }),
-      expect.objectContaining({ name: "probe", source: "owner", state: "off" }),
+    // Every feature built-in but the SQL explorer ships off, with the examples and
+    // cached-compaction.
+    expect(
+      listed.filter((row) => row.plugin && !row.plugin.enabled).map((row) => row.name),
+    ).toEqual([
+      "ask",
+      "background-jobs",
+      "oppi-cached-compaction",
+      "oppi-example-board",
+      "oppi-example-bookmarks",
+      "oppi-example-release-notes",
+      "oppi-example-shelf",
+      "oppi-godot",
+      "probe",
+      "subagents",
     ]);
 
     // An open session keeps what it has until it attaches again.
-    expect(await offered()).toEqual(["sqlite_schema", "sqlite_query", "probe_version"]);
+    expect(await offered()).toEqual(["probe_version"]);
     await reattach();
-    expect(await offered()).toEqual([]);
+    expect(await offered()).toEqual(["sqlite_schema", "sqlite_query"]);
     await prompt(f.manager, f.session.id, "Which version?");
     expect((await toolResults(await f.harness(), conversation)).at(-1)).toMatchObject({
       toolName: "probe_version",
@@ -328,7 +337,7 @@ describe("plugins from Pi packages", () => {
       body: { name: "probe", state: "on", plugin: { enabled: true } },
     });
     await reattach();
-    expect(await offered()).toEqual(["probe_version"]);
+    expect(await offered()).toEqual(["probe_version", "sqlite_schema", "sqlite_query"]);
     await prompt(f.manager, f.session.id, "Which version now?");
     expect((await toolResults(await f.harness(), conversation)).at(-1)).toMatchObject({
       toolName: "probe_version",
@@ -342,13 +351,16 @@ describe("plugins from Pi packages", () => {
       }),
     ).toMatchObject({ status: 404 });
 
-    // A built-in the server needs stays on.
-    expect(await enabled(rowNamed(listed, "oppi-working-words"), false)).toMatchObject({
+    // The core stays on.
+    expect(await enabled(rowNamed(listed, "oppi-file-tools"), false)).toMatchObject({
       status: 409,
+    });
+    expect(await enabled(rowNamed(listed, "oppi-sql-explorer"), false)).toMatchObject({
+      status: 200,
     });
     expect(f.storage.getConfig().experimental).toEqual({
       serverDurable: true,
-      durableExtensions: { disabled: ["sql-explorer"] },
+      durableExtensions: { disabled: [], enabled: [] },
     });
     // A new session starts without what is off.
     const freshSession = async () => {
@@ -385,7 +397,6 @@ describe("plugins from Pi packages", () => {
       body: { name: "oppi-notify", state: "off" },
     });
     expect(f.storage.getConfig().experimental?.durableExtensions?.disabled).toEqual([
-      "sql-explorer",
       "oppi.notify",
     ]);
     expect((await freshSession()).tools).not.toContain("notify");
@@ -856,6 +867,10 @@ describe("plugins in a sandbox workspace", () => {
       capabilities: { plugins: ["hostpkg"] },
     });
     const sandbox = f.storage.updateWorkspace(f.workspace.id, { runtime: "sandbox" })!;
+    // `subagent` ships off: the owner turned it on.
+    f.storage.mutateConfig(() => ({
+      experimental: { serverDurable: true, durableExtensions: { enabled: ["oppi.sessions"] } },
+    }));
 
     await f.manager.startSession(f.session.id, sandbox);
     await prompt(f.manager, f.session.id, "Delegate");
@@ -956,8 +971,8 @@ describe("plugins on the extension list", () => {
       plugin: { extension: "both", tools: ["both_version"], kept: false },
     });
 
-    // Built-ins, the required ones marked, Oppi Control's included.
-    expect(rowNamed(rows, "oppi-working-words")).toMatchObject({
+    // Built-ins, the core marked required, Oppi Control's included.
+    expect(rowNamed(rows, "oppi-file-tools")).toMatchObject({
       kinds: ["plugin"],
       source: "built-in",
       kind: "builtIn",
@@ -965,15 +980,18 @@ describe("plugins on the extension list", () => {
     });
     expect(rowNamed(rows, "oppi-sql-explorer")).toMatchObject({
       source: "built-in",
-      plugin: { required: false, tools: ["sqlite_schema", "sqlite_query"] },
+      state: "off",
+      agentSelectable: true,
+      plugin: { required: false, enabled: false, tools: ["sqlite_schema", "sqlite_query"] },
     });
     expect(rowNamed(rows, "oppi-file-tools").plugin?.wraps).toContainEqual({ tool: "read" });
     expect(rowNamed(rows, "oppi-control")).toMatchObject({
       kinds: ["plugin"],
       source: "built-in",
       state: "on",
-      plugin: { required: true, enabled: true },
+      plugin: { required: false, enabled: true },
     });
+    expect(rowNamed(rows, "oppi-control").agentSelectable).toBeUndefined();
     // Like every plugin-only row, it is not offered to a client that predates plugins.
     expect((await f.rows({ plugins: false })).map((row) => row.name)).not.toContain("oppi-control");
   });
@@ -1271,17 +1289,36 @@ describe("plugins on the extension list", () => {
       expect(lines[noted - 1]).toMatch(/ask .*pi-extension/);
 
       // A name finds the row by its name or its extension's (`sql-explorer`).
-      const off = JSON.parse((await cli("disable", "sql-explorer", "--json")).stdout);
-      expect(off.data.extension).toMatchObject({ name: "oppi-sql-explorer", state: "off" });
+      const on = JSON.parse((await cli("enable", "sql-explorer", "--json")).stdout);
+      expect(on.data.extension).toMatchObject({ name: "oppi-sql-explorer", state: "on" });
       expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
-        disabled: ["sql-explorer"],
+        enabled: ["sql-explorer"],
       });
-      const on = JSON.parse((await cli("enable", "oppi-sql-explorer", "--json")).stdout);
-      expect(on.data.extension).toMatchObject({ state: "on" });
+      const off = JSON.parse((await cli("disable", "oppi-sql-explorer", "--json")).stdout);
+      expect(off.data.extension).toMatchObject({ state: "off" });
 
-      const required = await cli("disable", "oppi-working-words", "--json");
+      const required = await cli("disable", "oppi-file-tools", "--json");
       expect(required.code).not.toBe(0);
       expect(JSON.parse(required.stdout)).toMatchObject({ ok: false, error: { status: 409 } });
+
+      // A built-in that is not the core can be removed: it no longer loads, and its row says how
+      // to bring it back.
+      const removed = JSON.parse((await cli("remove", "oppi-sql-explorer", "--json")).stdout);
+      expect(removed.data.extension).toMatchObject({
+        name: "oppi-sql-explorer",
+        state: "off",
+        warnings: [expect.stringContaining("oppi extensions restore oppi-sql-explorer")],
+      });
+      expect(f.storage.getConfig().experimental?.durableExtensions?.removed).toEqual([
+        "oppi-sql-explorer",
+      ]);
+      const notLoaded = await cli("enable", "oppi-sql-explorer", "--json");
+      expect(JSON.parse(notLoaded.stdout)).toMatchObject({ ok: false, error: { status: 409 } });
+      const core = await cli("remove", "oppi-file-tools", "--json");
+      expect(JSON.parse(core.stdout)).toMatchObject({ ok: false, error: { status: 409 } });
+      const restored = JSON.parse((await cli("restore", "oppi-sql-explorer", "--json")).stdout);
+      expect(restored.data.extension).toMatchObject({ state: "off", warnings: [] });
+      expect(restored.data.extension.plugin.tools).toEqual(["sqlite_schema", "sqlite_query"]);
 
       const reloaded = JSON.parse((await cli("reload", "--json")).stdout);
       expect(fromPackages(reloaded.data)).toEqual({ loaded: ["probe"], kept: [] });

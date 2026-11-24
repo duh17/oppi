@@ -35,7 +35,9 @@ import {
 } from "./agent-capabilities.js";
 import { DurableRuntime, type DurableHarness, type SessionHost } from "./durable-harness.js";
 import { mcpServerFacts } from "./durable-mcp.js";
-import { piToolNames, readPiDefaultTools } from "./pi-global-config.js";
+import { piBaseSystemPrompt, piToolNames, readPiDefaultTools } from "./pi-global-config.js";
+import { GODOT_EXTENSION, workspaceHasGodot } from "./godot/godot-sessions.js";
+import { featureOn } from "./server-features.js";
 import { durableStoreId } from "./session-runtime-capabilities.js";
 import { DURABLE_THREAD_KEY_PREFIX } from "./reserved-launch-keys.js";
 import { mintSessionId } from "./id.js";
@@ -76,6 +78,7 @@ export interface DurableThreadsDeps {
     | "findSessionByDurableConversation"
     | "findSessionByLaunchIdempotencyKey"
     | "getAgentDefinitionStore"
+    | "getConfig"
     | "getDataDir"
     | "getSession"
     | "getWorkspace"
@@ -334,6 +337,13 @@ export class DurableThreads {
             // also holds plugin tools, and denying those would strip a child's `ask` or `notify`.
             piToolNames: piToolNames(readPiDefaultTools(getAgentDir()).defaultTools),
           });
+    // The child's own Pi tools: its saved Agent's (plus codemode when an admitted MCP server needs
+    // it), else what its parent offers.
+    const piTools = sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name)));
+    // Godot only where a top-level launch would offer it: the Godot Pane switch on and a game in
+    // the workspace.
+    const godotOffered =
+      featureOn(this.deps.storage.getConfig(), "godotPane") && workspaceHasGodot(workspace.id);
     const { change, doc } = resolveDurableAgent({
       ...(saved ? { saved } : {}),
       ...choice,
@@ -349,9 +359,12 @@ export class DurableThreads {
       agentOptsIn: false,
       ...(compiled ? { compiled } : {}),
       enabled: (name) => this.deps.runtime.isExtensionEnabled(name),
-      // A child spawned with a saved Agent runs with that Agent's own Pi tools (plus codemode when
-      // an admitted MCP server needs it); otherwise it inherits what its parent offers.
-      piTools: sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name))),
+      allowed: (name) => this.deps.runtime.isExtensionAllowed(name),
+      features: this.deps.runtime.featureBuiltIns.filter(
+        (plugin) => godotOffered || plugin.extension.name !== GODOT_EXTENSION,
+      ),
+      ask: this.deps.runtime.askExtension,
+      piTools,
       codemode: this.deps.runtime.codemode,
       sessions: this.deps.runtime.sessionsExtension,
       spawn: grant,
@@ -372,7 +385,22 @@ export class DurableThreads {
             },
           }
         : {}),
-      ...(saved ? { instructions: { cwd: agent.cwd ?? "" } } : {}),
+      // A saved Agent's child starts from Pi's base prompt as its own session would; the project's
+      // `.pi/` files count only for a top-level launch, which resolves the project's trust.
+      ...(saved
+        ? {
+            instructions: {
+              cwd: agent.cwd ?? "",
+              base: piBaseSystemPrompt({
+                cwd: workspace.hostMount,
+                agentDir: getAgentDir(),
+                projectTrusted: false,
+                sandbox: runtime === "sandbox",
+                tools: piTools,
+              }),
+            },
+          }
+        : {}),
     });
     const icon = saved?.definition.icon;
     return {

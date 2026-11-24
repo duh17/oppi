@@ -150,6 +150,11 @@
       "owner": "session lifecycle",
       "reason": "Session start, stop, restart and the durable harness wiring. Frozen at 1502 rather than trimming unrelated lines: the one line over 1500 hands the built-in plugin catalog reader to durable subagent spawns."
     },
+    "server/src/routes/registry.ts": {
+      "budget": 1503,
+      "owner": "route registry",
+      "reason": "The route table is one list of rows that RouteHandler, the metrics names, and protocol/routes.json read; split it only with a second table owner. Frozen at 1503 by the rows for removing a built-in plugin and Oppi's prompt texts."
+    },
     "server/src/durable-backend.ts": {
       "budget": 1800,
       "owner": "server durable session host",

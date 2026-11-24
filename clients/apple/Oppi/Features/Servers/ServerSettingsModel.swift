@@ -304,7 +304,12 @@ final class ServerSettingsModel {
     // MARK: - Transport
 
     private func noteServerVersionAfterUpdate(_ version: String, serverId: String) {
-        coordinator.connection(for: serverId)?.noteServerVersionAfterUpdate(version)
+        connection(for: serverId)?.noteServerVersionAfterUpdate(version)
+    }
+
+    /// A server's connection, when it has one: this page's server unless another is named.
+    func connection(for id: String? = nil) -> ServerConnection? {
+        coordinator.connection(for: id ?? serverId)
     }
 
     /// Reads the id before awaiting so the client and its id always agree.

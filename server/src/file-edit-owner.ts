@@ -38,6 +38,7 @@ import { isWorkspaceEditorTextPath } from "./file-serving-policy.js";
 import { LAYOUT_FILE_NAME, LAYOUTS_FOLDER } from "./layout-validation.js";
 import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
 import { piAgentCreatesIn, piAgentEditablePath } from "./pi-agent-files.js";
+import { OPPI_PROMPTS_DIRECTORY, oppiPromptEditablePath } from "./oppi-prompt-texts.js";
 import { workspaceMountRoot } from "./session-work-root.js";
 import type { Workspace } from "./types.js";
 import type { FileEditTarget } from "./workspace-file-edit.js";
@@ -52,6 +53,8 @@ export const FILE_EDIT_RESOLVE_HEADER = "x-oppi-edit-resolve";
 
 export type FileEditOwner =
   | { kind: "pi"; agentDir: string; path: string }
+  /** One of Oppi's prompt texts in its data directory (`oppi-prompt-texts.ts`). */
+  | { kind: "oppi"; dataDir: string; path: string }
   | { kind: "skill"; skillId: string; root: string; path: string }
   | { kind: "workspace"; workspace: Workspace; worktreeId?: string; root: string; path: string }
   /** `root` is the real home; `path` the file's canonical absolute path. */
@@ -448,6 +451,13 @@ export async function resolveFileEditOwner(input: {
     if (path) return { kind: "owner", owner: { kind: "pi", agentDir, path } };
   }
 
+  // Oppi's prompt texts are the data directory's one editable part; the rest stays protected.
+  const realDataDir = realpathOrNull(sources.dataDir);
+  if (realDataDir && isPathWithinRoot(realPath, realDataDir)) {
+    const path = oppiPromptEditablePath(toPosix(relative(realDataDir, realPath)));
+    if (path) return { kind: "owner", owner: { kind: "oppi", dataDir: sources.dataDir, path } };
+  }
+
   const skill = await sources.skillContaining(realPath);
   if (skill?.editable) {
     const { skillId, root, path } = skill;
@@ -488,6 +498,7 @@ export function fileEditOriginQuery(owner: FileEditOwner): string {
       params.set("skillId", owner.skillId);
       break;
     case "pi":
+    case "oppi":
     case "host":
       break;
   }
@@ -511,6 +522,8 @@ export function fileEditTargetForOwner(
       return { root: owner.root, requestedPath: owner.path };
     case "pi":
       return piFileEditTarget(owner.agentDir, owner.path);
+    case "oppi":
+      return oppiFileEditTarget(owner.dataDir, owner.path);
     case "host": {
       if (!roots) return null;
       return hostFileEditTarget(roots, owner.path);
@@ -553,6 +566,16 @@ export function piFileEditTarget(agentDir: string, path: string): FileEditTarget
     // directory is the real one and refuses a link, so a `prompts` symlink
     // creates nothing.
     createsIn: (parentRelativeToRealRoot) => piAgentCreatesIn(parentRelativeToRealRoot),
+  };
+}
+
+/** Oppi's data directory: its prompt texts only, created in its `prompts` folder. */
+export function oppiFileEditTarget(dataDir: string, path: string): FileEditTarget {
+  return {
+    root: dataDir,
+    requestedPath: path,
+    allowsCanonical: (relativeToRealRoot) => oppiPromptEditablePath(relativeToRealRoot) !== null,
+    createsIn: (parentRelativeToRealRoot) => parentRelativeToRealRoot === OPPI_PROMPTS_DIRECTORY,
   };
 }
 

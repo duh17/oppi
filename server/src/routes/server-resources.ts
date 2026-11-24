@@ -8,6 +8,12 @@ import { isRevision } from "../settings/revision.js";
 import { SettingValidationError, validateSetting, type SettingKey } from "../settings/registry.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
+import {
+  isOppiPromptTextName,
+  OPPI_PROMPT_TEXT_NAMES,
+  readOppiPromptText,
+  resetOppiPromptText,
+} from "../oppi-prompt-texts.js";
 
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 const MAX_CAUSAL_MESSAGE_CHARS = 512;
@@ -394,6 +400,35 @@ export function createServerResourceRoutes(
   }
 
   /**
+   * Remove a built-in plugin that is not part of the core, or restore one: the config's
+   * `experimental.durableExtensions.removed`, then a plugin reload, so it unloads or loads at once.
+   */
+  async function setExtensionRemoved(
+    id: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    let body: Record<string, unknown> | undefined;
+    try {
+      body = await parseJsonObject(req, helpers, ["removed"]);
+    } catch {
+      logRouteRejected("mutation", "extension", "validation");
+      error(res, helpers, "Request body must be valid JSON within 16 KiB");
+      return;
+    }
+    if (!body || typeof body.removed !== "boolean") {
+      logRouteRejected("mutation", "extension", "validation");
+      error(res, helpers, "Request body must be exactly { removed: boolean }");
+      return;
+    }
+    try {
+      helpers.json(res, await ctx.serverResources.setBuiltInRemoved(id, body.removed));
+    } catch (cause: unknown) {
+      errorForResource(res, helpers, "Extension", "mutation", cause);
+    }
+  }
+
+  /**
    * Discover and load every plugin again in the running server, without a restart: the report of
    * what loaded, kept its previous code, was removed, skipped, or failed.
    */
@@ -562,6 +597,22 @@ export function createServerResourceRoutes(
       await replacePiDefaultModel(url, req, res);
       return true;
     }
+    // Oppi's prompt texts as sessions get them; Reset deletes the owner's file. The editor writes
+    // one through `/files/current?origin=oppi`.
+    if (path === "/server/prompt-texts" && method === "GET") {
+      const dataDir = ctx.storage.getDataDir();
+      helpers.json(res, {
+        texts: OPPI_PROMPT_TEXT_NAMES.map((name) => readOppiPromptText(dataDir, name)),
+      });
+      return true;
+    }
+    const promptTextMatch = path.match(/^\/server\/prompt-texts\/([^/]+)$/);
+    if (promptTextMatch && method === "DELETE") {
+      const name = decodeSegment(promptTextMatch[1]);
+      if (!name || !isOppiPromptTextName(name)) helpers.error(res, 404, "Prompt text not found");
+      else helpers.json(res, resetOppiPromptText(ctx.storage.getDataDir(), name));
+      return true;
+    }
     if (path === "/server/mobile-output-guide") {
       if (method === "GET") getMobileOutputGuide(url, res);
       else if (method === "PUT") await replaceMobileOutputGuide(req, res);
@@ -599,6 +650,13 @@ export function createServerResourceRoutes(
       } else {
         await setExtensionEnabled(id, req, res);
       }
+      return true;
+    }
+    const extensionRemovedMatch = path.match(/^\/server\/resources\/extensions\/([^/]+)\/removed$/);
+    if (extensionRemovedMatch && method === "PUT") {
+      const id = decodeSegment(extensionRemovedMatch[1]);
+      if (!id || !EXTENSION_ID.test(id)) error(res, helpers, "Invalid extension identifier");
+      else await setExtensionRemoved(id, req, res);
       return true;
     }
     const extensionDetailMatch = path.match(/^\/server\/resources\/extensions\/([^/]+)$/);

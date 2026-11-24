@@ -729,13 +729,43 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       const experimental = latest.experimental ?? {};
       const switches = experimental.durableExtensions ?? {};
       const others = (switches[list] ?? []).filter((other) => other !== name);
+      // A built-in that ships off has one list, `enabled`: a `disabled` entry left from before
+      // it shipped off goes, so the two never disagree.
+      const disabled =
+        list === "enabled" && switches.disabled
+          ? { disabled: switches.disabled.filter((other) => other !== name) }
+          : {};
       return {
         experimental: {
           ...experimental,
-          durableExtensions: { ...switches, [list]: listed ? [...others, name] : others },
+          durableExtensions: {
+            ...switches,
+            ...disabled,
+            [list]: listed ? [...others, name] : others,
+          },
         },
       };
     });
+  }
+
+  /**
+   * Remove the built-in plugin `name` (it no longer loads), or restore it, in the server config's
+   * `experimental.durableExtensions.removed`, then reload the plugins so it unloads or loads now.
+   * A session that selected it loses it at its next request, as with an uninstalled package.
+   */
+  async setPluginRemoved(name: string, removed: boolean): Promise<void> {
+    this.storage.mutateConfig((latest) => {
+      const experimental = latest.experimental ?? {};
+      const switches = experimental.durableExtensions ?? {};
+      const others = (switches.removed ?? []).filter((other) => other !== name);
+      return {
+        experimental: {
+          ...experimental,
+          durableExtensions: { ...switches, removed: removed ? [...others, name] : others },
+        },
+      };
+    });
+    await (await this.durableHarness).reloadExtensions();
   }
 
   /**

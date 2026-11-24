@@ -105,6 +105,7 @@ import type { TraceEvent } from "../src/trace.js";
 import type { TracePageResult } from "../src/trace-paging.js";
 import type { TraceOutlineResult } from "../src/trace-outline.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { imageSize, pngFixture } from "./harness/image-fixtures.js";
 import { IMAGE_MAX_EDGE } from "../src/coding-tools.js";
@@ -170,7 +171,10 @@ async function fixture(
     }),
   );
   const storage = new Storage(dir);
-  storage.mutateConfig(() => ({ experimental: { serverDurable: true } }));
+  // These tests exercise `ask`, background jobs, and `subagent`, which ship off.
+  storage.mutateConfig(() => ({
+    experimental: { serverDurable: true, durableExtensions: featuresOn() },
+  }));
   const workspace = storage.createWorkspace({
     name: "Durable proof",
     hostMount: options?.hostMount ?? dir,
@@ -368,6 +372,8 @@ function mockDurableOpen(harness: Harness, models: ModelRuntime) {
 
 async function backend(harness: Harness, models: ModelRuntime, session: Session, dataDir: string) {
   const runtime = new DurableHarness(dataDir);
+  // Background jobs and `ask` ship off: these tests turn them on, as the fixture's config does.
+  runtime.bindExtensionSwitches(featuresOn);
   const host = await attachHost(
     runtime,
     harness,

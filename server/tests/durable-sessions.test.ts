@@ -79,6 +79,7 @@ import {
   makeResponse,
   makeUnconfiguredVoiceBackendHealth,
 } from "./harness/route-test-helpers.js";
+import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
 
@@ -189,7 +190,13 @@ async function fixture(
     gitIn(repo, ["commit", "-m", "initial"]);
   }
   const storage = new Storage(dir);
-  storage.mutateConfig(() => ({ experimental: { serverDurable: options?.serverDurable ?? true } }));
+  // These tests exercise `ask`, background jobs, and `subagent`, which ship off.
+  storage.mutateConfig(() => ({
+    experimental: {
+      serverDurable: options?.serverDurable ?? true,
+      durableExtensions: featuresOn(),
+    },
+  }));
   const workspace = storage.createWorkspace({
     name: "Durable threads",
     hostMount: options?.git ? repo : dir,
@@ -3529,7 +3536,7 @@ describe("durable-native threads", () => {
       name: "Reviewer",
       instructions: { mode: "replace", text: "REVIEWER_PROMPT" },
       sessionDefaults: { model: "faux/faux-2", thinkingLevel: "high" },
-      capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
+      capabilities: { tools: ["read", "bash"], ask: true, plugins: [], mcp: {} },
     });
     agents.createAgent({
       name: "Fenced",
@@ -4106,7 +4113,7 @@ describe("durable engine on create requests", () => {
       instructions: { mode: "append", text: "SCOUT_RULES" },
       sessionDefaults: { model: "faux/faux-2" },
       // A read-only Agent: the compiled policy (no write/edit) is what reaches the session.
-      capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
+      capabilities: { tools: ["read", "bash"], subagent: true, plugins: [], mcp: {} },
     });
     const created = await route(f, "POST", `/agents/${agent.id}/sessions`, {
       prompt: { text: "Scout around" },
@@ -4127,7 +4134,10 @@ describe("durable engine on create requests", () => {
     expect(stored?.tools).toContain("bash");
     expect(stored?.tools).not.toContain("write");
     expect(stored?.tools).not.toContain("edit");
-    expect(stored?.instructions).toMatch(/^You are an expert coding assistant[^]*SCOUT_RULES$/);
+    // Pi's own base prompt, as a classic session starts from, then the Agent's append.
+    expect(stored?.instructions).toMatch(
+      /^You are a coding assistant running inside pi[^]*SCOUT_RULES$/,
+    );
     expect(await harness.snapshot(OppiAgentDoc, conversation, context)).toMatchObject({
       agent: { id: agent.id, version: 1, name: "Scout" },
       spawn: true,

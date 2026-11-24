@@ -4,6 +4,7 @@ import type {
   Agent,
   ConversationId,
   DocumentReader,
+  PromptInput,
   TaskId,
   ToolExecutionApi,
   ToolExecutionResult,
@@ -608,6 +609,13 @@ export interface OppiInternalUrlsHost {
    * terminal output, opened from a link (`InternalUrlView`).
    */
   register(scheme: string, reader: SchemeReader, viewer?: SchemeViewer): void;
+  /**
+   * What `read` tells a request's model of the server's schemes it can reach there: `agent://`
+   * and `history://` unless its Agent turned session history off, `mcp://` while an MCP server
+   * is selected, `ssh://` outside a sandbox. Undefined when the request offers no `read`. A
+   * plugin's own scheme is its own prompt's to name.
+   */
+  describe(input: PromptInput, context: Context): Promise<string | undefined>;
 }
 
 // --- godot (`godot_*` tools) -------------------------------------------------------------------

@@ -430,11 +430,27 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
           sessionDefaults: { excludeTools: ["write"] },
         },
       },
+      // It names its package, so the child would get `pkg_only` but for the parent's cap.
+      compiled: {
+        readOnly: false,
+        excluded: [],
+        discovery: [],
+        mcp: { enabled: false },
+        plugins: ["pkg"],
+        contextFiles: true,
+        sessionHistory: false,
+        ask: true,
+        notify: false,
+        subagent: false,
+        warnings: [],
+      },
       narrow: { parentTools: ["read", "ask"], excludeTools: ["bash"] },
       runtime: "sandbox",
       base: [CodingTools, DurableAsk],
+      ask: DurableAsk,
       loaded: [
         {
+          name: "pkg",
           extension: pkg,
           runtimes: ["sandbox"],
           root: "/tmp/pkg",
@@ -535,7 +551,8 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
           excluded: [],
           discovery: [],
           mcp: { enabled: true },
-          ...(plugins === undefined ? {} : { plugins }),
+          // What the compiler makes of an Agent that names none.
+          plugins: plugins ?? [],
           contextFiles: true,
           sessionHistory: true,
           ask: true,
@@ -568,11 +585,11 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
         notifies: false,
       }).change.tools.map((tool) => tool.name);
 
-    expect(packagesOf("host")).toContain("host_only");
-    expect(packagesOf("sandbox")).not.toContain("host_only");
-    expect(packagesOf("sandbox", undefined, ["other.ext"])).not.toContain("host_only");
-    // The workspace names the package's classic extension ID; the Agent names the plugin.
-    expect(packagesOf("sandbox", undefined, ["host-pkg.ext"])).toContain("host_only");
+    // A bare Agent names no plugin, so it gets none, on the host or in a sandbox that opted in.
+    expect(packagesOf("host")).not.toContain("host_only");
+    expect(packagesOf("sandbox", undefined, ["host-pkg.ext"])).not.toContain("host_only");
+    expect(packagesOf("host", ["host-pkg"])).toContain("host_only");
+    // The Agent names the plugin, and an owner's launch opts its sandbox into it.
     expect(packagesOf("sandbox", ["host-pkg"])).toContain("host_only");
     // An Agent a sandbox's model picked (`subagent spawn`) needs the workspace's opt-in.
     expect(packagesOf("sandbox", ["host-pkg"], [], false)).not.toContain("host_only");

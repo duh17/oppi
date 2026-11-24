@@ -434,6 +434,12 @@ export class SessionSqliteStore {
     return true;
   }
 
+  /** Whether the migration ledger records `key`. */
+  hasCompletedMigration(key: string): boolean {
+    ensureMigrationsTable(this.db);
+    return hasCompletedMigration(this.db, key);
+  }
+
   clearRestartResume(sessionId: string): void {
     this.db.prepare("DELETE FROM session_restart_resume WHERE session_id = ?").run(sessionId);
   }

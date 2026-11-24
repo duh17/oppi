@@ -23,7 +23,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     enum Item: Hashable, Sendable {
         case summary
-        case modelProviders, workspaces, features, dictionary, pairedDevices, about
+        case modelProviders, workspaces, features, dictionary, promptTexts, pairedDevices, about
         case mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable, settingFailure(String)
         case pushSwitch, pushWorking, pushError
@@ -198,7 +198,10 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             ListSection(.summary, items: summary, state: summaryState),
             ListSection(.pages, items: [.modelProviders, .workspaces]
                 + (coordinator.serverHasFeatureSwitches(server.id) ? [.features] : [])
-                + [.dictionary, .pairedDevices, .about]),
+                + [.dictionary]
+                // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
+                + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
+                + [.pairedDevices, .about]),
             ListSection(
                 .badge,
                 footer: String(localized: "The badge color shows the connection: green connected, blue connecting, orange recovering, red offline."),
@@ -314,7 +317,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable(pairedDeviceCount ?? "")
         case .about:
             return AnyHashable(model.aboutSummary ?? "")
-        case .dictionary, .liveActivityError, .liveActivitySystemOff, .badge:
+        case .dictionary, .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
             return AnyHashable(0)
         case .mobileOutputGuide:
             return settingInputs(SettingsCatalog.mobileOutputGuideEnabled)
@@ -414,7 +417,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .modelProviders, .workspaces, .features, .dictionary, .pairedDevices, .about, .badge:
+        case .modelProviders, .workspaces, .features, .dictionary, .promptTexts, .pairedDevices, .about, .badge:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
              .liveActivityWorking, .liveActivityError, .liveActivitySystemOff:
@@ -521,6 +524,13 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 value: nil,
                 identifier: "server.dictationDictionary"
             ) { [weak self] in self?.open(.dictionary) }
+        case .promptTexts:
+            cell.configure(
+                title: String(localized: "Prompt Texts"),
+                image: .symbol("text.quote"),
+                value: nil,
+                identifier: "server.row.promptTexts"
+            ) { [weak self] in self?.open(.promptTexts) }
         case .pairedDevices:
             cell.configure(
                 title: String(localized: "Paired Devices"),
@@ -597,7 +607,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     override func isSelectable(_ item: Item) -> Bool {
         switch item {
-        case .modelProviders, .workspaces, .features, .dictionary, .pairedDevices, .about, .badge: true
+        case .modelProviders, .workspaces, .features, .dictionary, .promptTexts, .pairedDevices, .about, .badge: true
         default: false
         }
     }
@@ -623,6 +633,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             push(ServerFeaturesViewController(server: server, settings: settings))
         case .dictionary:
             push(DictationDictionaryViewController.make(root: root, serverId: server.id))
+        case .promptTexts:
+            push(OppiPromptTextsViewController(root: root, connection: model.connection()))
         case .pairedDevices:
             push(ServerPairedDevicesViewController(model: model, server: server, root: root))
         case .about:

@@ -1013,7 +1013,10 @@ export const DurableBackgroundJobs = defineExtension({
           : "") +
         "Finished output is delivered as a follow-up. " +
         POLL_RULE +
-        ` Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.`
+        ` Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.` +
+        (offered("read")
+          ? " `read proc://<id>` shows a job's output; `proc://` lists the jobs."
+          : "")
       );
     }),
   ],

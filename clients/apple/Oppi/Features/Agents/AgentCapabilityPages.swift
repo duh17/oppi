@@ -1,7 +1,7 @@
 import UIKit
 
-/// One of an Agent's capability pages: "All, including new ones" at the top, then the
-/// rows it follows when it is off. A row that opens a page of its own (an MCP server and
+/// One of an Agent's capability pages: "All, including new ones" at the top on a page that
+/// has one, then the rows it follows when it is off. A row that opens a page of its own (an MCP server and
 /// its tools) keeps its own switch and carries a disclosure beside it. The pages edit the
 /// editor's draft, so the editor's Save sends what they chose.
 final class AgentCapabilitySelectionViewController: ListScreenController<
@@ -13,7 +13,7 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
     /// What the page shows and does now: read on every pass, so a change on a pushed
     /// page shows here and a catalog that finishes loading fills the list.
     private let state: () -> AgentCapabilityPage
-    private let setAll: (Bool) -> Void
+    private let setAll: ((Bool) -> Void)?
     private let setChosen: (String, Bool) -> Void
     private let open: ((String) -> UIViewController?)?
 
@@ -26,12 +26,12 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
 
     /// - Parameters:
     ///   - page: the page as it stands now, asked on every pass.
-    ///   - setAll: turns "All, including new ones" on or off.
+    ///   - setAll: turns "All, including new ones" on or off; nil on a page without it.
     ///   - setChosen: chooses or unchoses one row's name.
     ///   - open: the page a row's disclosure opens, pushed from this page.
     init(
         page: @escaping () -> AgentCapabilityPage,
-        setAll: @escaping (Bool) -> Void,
+        setAll: ((Bool) -> Void)?,
         setChosen: @escaping (String, Bool) -> Void,
         open: ((String) -> UIViewController?)? = nil
     ) {
@@ -51,13 +51,12 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
 
     override func sections() -> [ListSection<Section, Item>] {
         let snapshot = state()
+        // Plugins and MCP servers have no "All": an Agent reaches only what it names.
+        var sections: [ListSection<Section, Item>] = snapshot.allKey == nil
+            ? []
+            : [.init(.all, footer: snapshot.allFooter, items: [.all])]
         // Everything, including what the server adds later: there is no list to show.
-        guard !snapshot.allIsOn else {
-            return [.init(.all, footer: snapshot.allFooter, items: [.all])]
-        }
-        var sections: [ListSection<Section, Item>] = [
-            .init(.all, footer: snapshot.allFooter, items: [.all])
-        ]
+        guard !snapshot.allIsOn else { return sections }
         if snapshot.status != nil {
             sections.append(.init(.status, items: [.status]))
         } else if snapshot.choices.isEmpty {
@@ -106,15 +105,15 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
     }
 
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
-        guard item == .all else { return }
         let page = state()
+        guard item == .all, let allKey = page.allKey else { return }
         toggleRow(
             cell,
             title: page.allTitle,
             isOn: page.allIsOn,
-            identifier: "agent.nativeEdit.\(page.allKey)",
+            identifier: "agent.nativeEdit.\(allKey)",
             isEnabled: page.allFooter == nil
-        ) { [weak self] in self?.setAll($0) }
+        ) { [weak self] in self?.setAll?($0) }
     }
 
     private func configureChoice(_ cell: SettingsSelectionRowCell, item: Item) {
@@ -170,11 +169,12 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
 /// pushed page shows here and a catalog that finishes loading fills the list.
 struct AgentCapabilityPage {
     var title: String
-    /// Rows are `agent.nativeEdit.<key>.<name>`; the switch is `agent.nativeEdit.<allKey>`.
+    /// Rows are `agent.nativeEdit.<key>.<name>`; the switch is `agent.nativeEdit.<allKey>`, and a
+    /// page without "All" has no `allKey`.
     var key: String
-    var allKey: String
-    var allTitle: String
-    var allIsOn: Bool
+    var allKey: String?
+    var allTitle: String = ""
+    var allIsOn: Bool = false
     /// Why the switch cannot be turned on (a read-only Agent names what it may reach).
     var allFooter: String?
     var listFooter: String?
@@ -189,22 +189,13 @@ struct AgentCapabilityPage {
 /// The editor's three capability pages and the tools page an MCP server opens.
 @MainActor
 enum AgentCapabilityPages {
-    /// Why an Agent that cannot edit files cannot follow every plugin or MCP server: it would widen
-    /// what it may reach by omission.
-    static let readOnlyFooter =
-        "An Agent whose Pi tools leave out edit and write names the plugins and MCP servers it may use. Turn on edit or write in Pi Tools to follow every one again."
-
     static func plugins(draft: AgentNativeEditDraft) -> AgentCapabilitySelectionViewController {
         AgentCapabilitySelectionViewController(
             page: {
                 AgentCapabilityPage(
                     title: "Plugins",
                     key: "plugin",
-                    allKey: "pluginAll",
-                    allTitle: "All, including new ones",
-                    allIsOn: draft.pluginsAll,
-                    allFooter: draft.canEditFiles ? nil : readOnlyFooter,
-                    listFooter: "Only the plugins chosen here load in this Agent's sessions. A plugin brings its own tools.",
+                    listFooter: "Only the plugins chosen here load in this Agent's sessions, Oppi's built-in ones included. A plugin brings its own tools.",
                     emptyMessage: "No Plugins\nThis server has no plugin to choose.",
                     choices: draft.pluginChoices,
                     isChosen: { draft.selectedPlugins.contains($0) },
@@ -212,7 +203,7 @@ enum AgentCapabilityPages {
                     isLoading: draft.isLoadingResources
                 )
             },
-            setAll: { draft.setPluginsAll($0) },
+            setAll: nil,
             setChosen: { draft.selectPlugin($0, $1) }
         )
     }
@@ -223,10 +214,6 @@ enum AgentCapabilityPages {
                 AgentCapabilityPage(
                     title: "MCP Servers",
                     key: "mcp",
-                    allKey: "mcpAll",
-                    allTitle: "All, including new ones",
-                    allIsOn: draft.mcpAll,
-                    allFooter: draft.canEditFiles ? nil : readOnlyFooter,
                     listFooter: "This Agent reaches a server through codemode or directly, as the server's exposure says. Each server's tools are chosen beside it.",
                     emptyMessage: "No MCP Servers\nThis server has no MCP server configured.",
                     choices: draft.mcpServerChoices,
@@ -235,7 +222,7 @@ enum AgentCapabilityPages {
                     isLoading: draft.isLoadingMcpServers
                 )
             },
-            setAll: { draft.setMcpAll($0) },
+            setAll: nil,
             setChosen: { draft.selectMcpServer($0, $1) },
             open: { server in Self.mcpTools(draft: draft, server: server) }
         )

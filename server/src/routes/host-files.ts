@@ -30,6 +30,7 @@ import {
   type FileEditOwnerResult,
   type FileEditOwnerSources,
   hostFileEditTarget,
+  oppiFileEditTarget,
   piFileEditTarget,
   protectedRoots,
   resolveFileEditOwner,
@@ -40,6 +41,7 @@ import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";
 import { readAudioMediaInfo } from "../media-info.js";
 import { piAgentEditablePath } from "../pi-agent-files.js";
+import { oppiPromptEditablePath } from "../oppi-prompt-texts.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { sessionWorkRoot, type SessionWorkRoot } from "../session-work-root.js";
 import {
@@ -106,6 +108,9 @@ function editTargetFor(request: {
   }
   if (request.originKind === "pi" && request.origin.kind === "pi") {
     return piFileEditTarget(request.origin.agentDir, request.path);
+  }
+  if (request.originKind === "oppi" && request.origin.kind === "oppi") {
+    return oppiFileEditTarget(request.origin.dataDir, request.path);
   }
   return null;
 }
@@ -297,6 +302,12 @@ export function createHostFileRoutes(
         if (!isAbsolute(agentDir)) return { kind: "error", status: 404, message: "File not found" };
         return { kind: "ok", origin: { kind: "pi", agentDir }, path: editablePath, originKind };
       }
+      case "oppi": {
+        if (workspaceId !== null || worktreeId !== null || sessionId !== null) return conflict;
+        const editablePath = oppiPromptEditablePath(path);
+        if (!editablePath) return { kind: "error", status: 404, message: "File not found" };
+        return { kind: "ok", origin: { kind: "oppi", dataDir }, path: editablePath, originKind };
+      }
       case "workspace": {
         if (!workspaceId || sessionId !== null) return conflict;
         const workspace = ctx.storage.getWorkspace(workspaceId);
@@ -463,6 +474,15 @@ export function createHostFileRoutes(
                   [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
                     kind: "pi",
                     agentDir: request.origin.agentDir,
+                    path: request.path,
+                  }),
+                }
+              : {}),
+            ...(asksForEditOrigin(req) && request.origin.kind === "oppi"
+              ? {
+                  [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
+                    kind: "oppi",
+                    dataDir: request.origin.dataDir,
                     path: request.path,
                   }),
                 }

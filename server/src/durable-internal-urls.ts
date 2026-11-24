@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ConversationId, Harness, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { OppiAgentDoc } from "./durable-agent.js";
+import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   oppiHost,
@@ -37,6 +38,16 @@ import type { InternalUrlView, Session } from "./types.js";
 // The caller's view of sessions is `oppiHost().sessions(env).reading`, scoped by the runtime's
 // bound threads to the conversation that runs the call.
 
+/**
+ * Whether a session's prompt names `ssh://`: only while the owner turned on the Oppi docs hint,
+ * Oppi's one opt-in for describing its own runtime. Process-wide, bound by the server.
+ */
+let advertisesSsh: () => boolean = () => false;
+
+export function bindInternalUrlHints(ssh: () => boolean): void {
+  advertisesSsh = ssh;
+}
+
 /** Schemes plugins registered, by name. */
 const registered = new Map<string, SchemeReader>();
 
@@ -46,6 +57,29 @@ export const internalUrls: OppiInternalUrlsHost = {
     registered.set(scheme, reader);
     if (viewer) internalUrlViewers.set(scheme, viewer);
     else internalUrlViewers.delete(scheme);
+  },
+  async describe({ agent, conversationId, env, read }, context) {
+    if (!agent.tools.some((tool) => tool.name === "read")) return undefined;
+    const launched = await read.snapshot(OppiAgentDoc, conversationId, context);
+    // Each is opt-in: a bare session's prompt names none of them.
+    const schemes = [
+      ...(launched?.sessionHistory === true
+        ? ["agent://<id> (a session you launched)", "history://<id> (a session in this workspace)"]
+        : []),
+      ...(agent.extensions.some((extension) =>
+        extension.name.startsWith(DURABLE_MCP_EXTENSION_PREFIX),
+      )
+        ? ["mcp://<resource-uri>"]
+        : []),
+      // `ssh://` reads over the server's ssh, which a sandbox does not reach.
+      ...(env instanceof GondolinExecutionEnv || !advertisesSsh()
+        ? []
+        : [
+            "ssh://<host>/<path> (a file or directory over the server's own ssh; /~ is the remote HOME)",
+          ]),
+    ];
+    if (schemes.length === 0) return undefined;
+    return `\`read\` also reads internal URLs, read only: ${schemes.join(", ")}; the bare scheme lists what is readable. Ids may be unique prefixes.`;
   },
   async read(args, api, context) {
     // Built-ins last: a plugin registration can never shadow one (`register` refuses them too).

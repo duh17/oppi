@@ -23,7 +23,7 @@ function listingLine(extension: ServerExtensionSummary): string {
       : extension.state === "error"
         ? c.red("error")
         : c.dim("off  ");
-  const origin = extension.plugin?.required ? "required" : extension.source;
+  const origin = extension.plugin?.required ? "core" : extension.source;
   const kinds = extension.kinds.join(" + ");
   const tools = extension.plugin?.tools ?? extension.contributedTools ?? [];
   const detail = [origin, kinds, tools.length ? tools.join(", ") : "no tools"].join(" \u00b7 ");
@@ -54,8 +54,8 @@ function rowFor(rows: readonly ServerExtensionSummary[], key: string): ServerExt
 }
 
 /**
- * `oppi extensions list|enable|disable|reload`: the server's extension list (classic Pi
- * extensions and plugins), and plugin reload.
+ * `oppi extensions list|enable|disable|remove|restore|reload`: the server's extension list
+ * (classic Pi extensions and plugins), removing and restoring built-in plugins, and plugin reload.
  */
 export async function cmdExtensions(
   connection: LocalApiConnection,
@@ -99,8 +99,29 @@ export async function cmdExtensions(
       });
       return;
     }
+    if ((action === "remove" || action === "restore") && key && positional.length === 1) {
+      const { extensions } = await call<{ extensions: ServerExtensionSummary[] }>(ALL_EXTENSIONS);
+      const { id } = rowFor(extensions, key);
+      const extension = await call<ServerExtensionSummary>(
+        `${EXTENSIONS}/${encodeURIComponent(id)}/removed`,
+        { method: "PUT", body: { removed: action === "remove" } },
+      );
+      output({ extension }, () => {
+        writeHumanLine(listingLine(extension));
+        writeHumanLine(
+          c.dim(
+            action === "remove"
+              ? "Unloaded: sessions lose its tools at their next request."
+              : "Loaded again: its on/off switch decides which sessions select it.",
+          ),
+        );
+      });
+      return;
+    }
     if (action !== "reload" || positional.length > 0)
-      throw new Error("Usage: oppi extensions list | enable <name> | disable <name> | reload");
+      throw new Error(
+        "Usage: oppi extensions list | enable <name> | disable <name> | remove <name> | restore <name> | reload",
+      );
     const report = await call<DurableExtensionReport>(`${EXTENSIONS}/reload`, {
       method: "POST",
       body: {},

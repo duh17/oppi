@@ -80,13 +80,16 @@ const log = createLogger({ base: { component: "plugins" } });
  * packages, resolved as Pi resolves classic extensions. Project-scope packages are never read: the
  * registry is shared by every session, and they need per-workspace trust.
  *
- * Clashes are decided before Chord sees the plugins: built-ins win over owner plugins, a plugin
- * already loaded over a new one, then listing order. The losing plugin is a load error and keeps its
- * previous code if it had any; Chord's own conflict rule (first by plugin name) would let a new
- * plugin push out a loaded one. Owner plugins may not take a tool of the server's own extensions;
- * built-ins may (background-jobs replaces CodingTools' `bash`). An owner package named like a
- * built-in is that built-in linked into Pi (a checkout's `ask`): skipped, and its classic IDs stand
- * for the built-in.
+ * Clashes are decided before Chord sees the plugins. An owner plugin whose extension or a tool has
+ * the name of a built-in's replaces that built-in: the user's own version wins, and the built-in is
+ * not loaded. A required built-in (the core) is never replaced, and a clash with it is the owner
+ * plugin's load error. Otherwise a plugin already loaded wins over a new one, then listing order.
+ * The losing plugin is a load error and keeps its previous code if it had any; Chord's own conflict
+ * rule (first by plugin name) would let a new plugin push out a loaded one. Owner plugins may not
+ * take a tool of the server's own extensions; built-ins may (background-jobs replaces CodingTools'
+ * `bash`). An owner package named like a built-in is that built-in linked into Pi (a checkout's
+ * `ask`): skipped, and its classic IDs stand for the built-in. A built-in the owner removed
+ * (`removed`) is not loaded either.
  */
 
 export type PluginSource = "built-in" | "owner";
@@ -158,6 +161,8 @@ export interface PluginListing extends PluginContributions {
   readonly runtimes: readonly PluginRuntime[];
   /** Why its last load or reload failed. */
   readonly loadError?: string;
+  /** Why a built-in is not loaded on purpose: the owner removed it, or a plugin of theirs replaces it. */
+  readonly unloaded?: string;
   /** A failed reload left its previous code installed. */
   readonly kept: boolean;
   /**
@@ -231,6 +236,11 @@ export interface PluginHostOptions {
   readonly agentDir: string;
   /** Names of the built-in plugins the server cannot run without. */
   readonly required: ReadonlySet<string>;
+  /**
+   * Names of the built-in plugins the owner removed, read at each load and reload. A required one
+   * loads anyway.
+   */
+  readonly removed?: () => ReadonlySet<string>;
   /** The server's own extensions: `first` before the built-ins, `afterBuiltIns` after them. */
   readonly core: {
     readonly first: readonly Extension[];
@@ -277,6 +287,8 @@ export class PluginHost {
   private entries: Entry[] = [];
   /** The plugins the last load or reload failed, by name. */
   private failed: PluginFailure[] = [];
+  /** The built-ins the last load or reload left out on purpose: removed or replaced. */
+  private unloaded: (Found & { readonly reason: string })[] = [];
   /** What the core facet's `compose` orders by: the plugin set Chord is committing or holds. */
   private composition: Composition = { order: new Map(), builtIns: new Set() };
   private classicIndex: ClassicPluginIndex = {
@@ -348,6 +360,21 @@ export class PluginHost {
         runtimes: [],
         ...contributionsOf(undefined),
         loadError: failure.message,
+        kept: false,
+        definitions: () => definitionsOf(undefined),
+      });
+    for (const builtIn of this.unloaded)
+      listings.push({
+        name: builtIn.name,
+        source: builtIn.source,
+        dir: builtIn.dir,
+        facet: builtIn.facet,
+        extensionIds: builtIn.extensionIds,
+        required: false,
+        enabled: false,
+        runtimes: [],
+        ...contributionsOf(undefined),
+        unloaded: builtIn.reason,
         kept: false,
         definitions: () => definitionsOf(undefined),
       });
@@ -538,11 +565,24 @@ export class PluginHost {
       });
     }
 
-    // Evaluation. A plugin whose new code fails keeps its previous code, if any.
+    // Evaluation. A plugin whose new code fails keeps its previous code, if any. A built-in the
+    // owner removed is not evaluated, and one loaded before is uninstalled below.
+    const removed = this.options.removed?.() ?? new Set<string>();
+    const unloaded: (Found & { reason: string })[] = [];
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
     for (const found of [...(builtIns ?? []), ...(owners ?? [])]) {
       if (!found.facet) continue;
+      if (
+        found.source === "built-in" &&
+        removed.has(found.name) &&
+        !this.options.required.has(found.name)
+      ) {
+        const reason = `"${found.name}" is removed; \`oppi extensions restore ${found.name}\` loads it again`;
+        skipped.push({ path: found.dir, plugin: found.name, message: reason });
+        unloaded.push({ ...found, reason });
+        continue;
+      }
       seen.add(found.name);
       const old = previous.get(found.name);
       try {
@@ -587,33 +627,84 @@ export class PluginHost {
       }
     }
 
+    // An owner plugin that offers a built-in's extension or one of its tools replaces it: the
+    // built-in is left out, so the owner's version takes its names. The core is never replaced,
+    // and an owner plugin that could not load next to the server's own extensions replaces
+    // nothing.
+    const core = this.takenByCore();
+    const replacements = candidates.filter(
+      (candidate) =>
+        candidate.loaded.source === "owner" &&
+        candidate.loaded.extension !== undefined &&
+        this.clashOf(candidate.loaded, core) === undefined,
+    );
+    const replaced = new Map<Candidate, Candidate>();
+    for (const candidate of candidates) {
+      const { extension, source, required } = candidate.loaded;
+      if (source !== "built-in" || required || !extension) continue;
+      const builtInTools = new Set((extension.tools ?? []).map((tool) => tool.name));
+      const by = replacements.find(
+        (owner) =>
+          owner.loaded.extension?.name === extension.name ||
+          (owner.loaded.extension?.tools ?? []).some((tool) => builtInTools.has(tool.name)),
+      );
+      if (by) replaced.set(candidate, by);
+    }
+
     // The pre-check: built-ins first, then plugins loaded before, then new ones, in found order.
     const rank = (candidate: Candidate): number =>
       candidate.loaded.source === "built-in" ? 0 : previous.has(candidate.loaded.name) ? 1 : 2;
-    const ordered = candidates
-      .map((candidate, index) => ({ candidate, index }))
-      .sort((a, b) => rank(a.candidate) - rank(b.candidate) || a.index - b.index)
-      .map(({ candidate }) => candidate);
-    const taken = this.takenByCore();
-    const accepted: Candidate[] = [];
-    for (const candidate of ordered) {
-      let chosen: Candidate | undefined = candidate;
-      const clash = this.clashOf(candidate.loaded, taken);
-      if (clash) {
-        errors.push({
-          path: candidate.loaded.facet,
-          plugin: candidate.loaded.name,
-          message: clash,
-        });
-        const old = previous.get(candidate.loaded.name);
-        chosen =
-          candidate.fresh && old && !this.clashOf(old.loaded, taken)
-            ? { ...old, fresh: false }
-            : undefined;
+    const precheck = (
+      list: readonly Candidate[],
+    ): { accepted: Candidate[]; issues: PluginIssue[] } => {
+      const taken = this.takenByCore();
+      const issues: PluginIssue[] = [];
+      const accepted: Candidate[] = [];
+      const ordered = list
+        .map((candidate, index) => ({ candidate, index }))
+        .sort((a, b) => rank(a.candidate) - rank(b.candidate) || a.index - b.index)
+        .map(({ candidate }) => candidate);
+      for (const candidate of ordered) {
+        let chosen: Candidate | undefined = candidate;
+        const clash = this.clashOf(candidate.loaded, taken);
+        if (clash) {
+          issues.push({
+            path: candidate.loaded.facet,
+            plugin: candidate.loaded.name,
+            message: clash,
+          });
+          const old = previous.get(candidate.loaded.name);
+          chosen =
+            candidate.fresh && old && !this.clashOf(old.loaded, taken)
+              ? { ...old, fresh: false }
+              : undefined;
+        }
+        if (!chosen) continue;
+        accepted.push(chosen);
+        take(taken, chosen.loaded);
       }
-      if (!chosen) continue;
-      accepted.push(chosen);
-      take(taken, chosen.loaded);
+      return { accepted, issues };
+    };
+    // A replacement holds only once its owner plugin is accepted: one that loses a clash with
+    // another owner plugin gives its built-in back, and the pre-check runs again without it.
+    let checked = precheck(candidates.filter((candidate) => !replaced.has(candidate)));
+    for (;;) {
+      const lost = [...replaced].filter(
+        ([, owner]) =>
+          !checked.accepted.some((accepted) => accepted.loaded.name === owner.loaded.name),
+      );
+      if (lost.length === 0) break;
+      for (const [builtIn] of lost) replaced.delete(builtIn);
+      checked = precheck(candidates.filter((candidate) => !replaced.has(candidate)));
+    }
+    const { accepted } = checked;
+    errors.push(...checked.issues);
+    for (const [builtIn, owner] of replaced) {
+      const { name, dir } = builtIn.loaded;
+      const reason = `"${name}" is replaced by plugin "${owner.loaded.name}"`;
+      skipped.push({ path: dir, plugin: name, message: reason });
+      const found = (builtIns ?? []).find((plugin) => plugin.name === name);
+      if (found) unloaded.push({ ...found, reason });
     }
     if (first) {
       const missing = [...this.options.required].filter(
@@ -693,6 +784,7 @@ export class PluginHost {
     this.entries = arranged(result);
     this.composition = compositionOf(this.entries);
     this.failed = this.failuresOf(errors, [...(builtIns ?? []), ...(owners ?? [])], previous);
+    this.unloaded = unloaded;
 
     const extensionName = (entry: Entry): string[] =>
       entry.loaded.extension ? [entry.loaded.extension.name] : [];

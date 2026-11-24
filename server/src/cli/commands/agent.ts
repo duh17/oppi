@@ -370,10 +370,21 @@ function instructionModeFromDefinition(
 }
 
 /**
- * The capability and context flags. A selection flag takes `all` (every plugin/server/Skill, which
- * is what omission means), `none` (an empty selection), or a comma-separated list of names.
- * `--mcp` names whole servers: an Agent's tool subset is `--definition-json`'s business.
+ * The capability and context flags. A selection flag takes `none` (an empty selection) or a
+ * comma-separated list of names; `--tools` and `--skills` also take `all` (follow the Pi Tools
+ * setting, or Pi discovery). Plugins and MCP servers have no `all`: an Agent reaches only those it
+ * names. `--mcp` names whole servers: an Agent's tool subset is `--definition-json`'s business.
  */
+/** `--plugins` or `--mcp`: `none` or names. `all` is refused: nothing follows every one. */
+function namedSelection(value: string | undefined, flag: "plugins" | "mcp"): string[] {
+  const selected = parseAgentSelectionFlag(value ?? "");
+  if (selected === null)
+    throw new Error(
+      `--${flag} all is not a choice: an Agent reaches only the ${flag === "mcp" ? "MCP servers" : "plugins"} it names. Pass names, or none.`,
+    );
+  return selected;
+}
+
 function applyCapabilityFlags(
   definition: Record<string, unknown>,
   flags: Record<string, string>,
@@ -390,21 +401,16 @@ function applyCapabilityFlags(
     if (off) overlayNested(definition, "capabilities", toggle, false);
   }
   if (hasFlag(flags, "plugins")) {
-    overlayNested(
-      definition,
-      "capabilities",
-      "plugins",
-      parseAgentSelectionFlag(flags.plugins ?? ""),
-    );
+    overlayNested(definition, "capabilities", "plugins", namedSelection(flags.plugins, "plugins"));
   }
   if (hasFlag(flags, "clear-plugins")) overlayNested(definition, "capabilities", "plugins", null);
   if (hasFlag(flags, "mcp")) {
-    const selected = parseAgentSelectionFlag(flags.mcp ?? "");
+    const selected = namedSelection(flags.mcp, "mcp");
     overlayNested(
       definition,
       "capabilities",
       "mcp",
-      selected === null ? null : Object.fromEntries(selected.map((name) => [name, "all"])),
+      Object.fromEntries(selected.map((name) => [name, "all"])),
     );
   }
   if (hasFlag(flags, "clear-mcp")) overlayNested(definition, "capabilities", "mcp", null);

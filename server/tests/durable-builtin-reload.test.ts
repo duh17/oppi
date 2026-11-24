@@ -21,69 +21,88 @@ describe("built-in plugins", () => {
   // The runtime boots from a fresh copy of the built-ins, so it imports every plugin again from
   // a new path (the shared boot above cannot warm that): that plugin-host boot, not the reload,
   // is most of this test, and a busy host stretches it past the default budget.
-  it("reloads a built-in in place, and keeps its running code when the reload fails", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-reload-"));
-    dirs.push(dir);
-    // A copy of Oppi's built-in plugins, so one can change under the runtime.
-    const bundled = join(dir, "bundled");
-    cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
-    const entry = join(bundled, "notify", "server.ts");
-    const original = readFileSync(entry, "utf8");
+  it(
+    "reloads a built-in in place, and keeps its running code when the reload fails",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-reload-"));
+      dirs.push(dir);
+      // A copy of Oppi's built-in plugins, so one can change under the runtime.
+      const bundled = join(dir, "bundled");
+      cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+      const entry = join(bundled, "notify", "server.ts");
+      const original = readFileSync(entry, "utf8");
 
-    const runtime = new DurableHarness(join(dir, "data"), bundled);
-    runtimes.push(runtime);
-    const { registry } = await runtime.ensureShared();
-    const installed = () =>
-      registry
-        .snapshot()
-        .installed()
-        .map((extension) => extension.name);
-    const order = installed();
-    const host = await runtime.openHost("reload", { cwd: dir });
-    const { harness } = await host.open();
-    const conversation = await harness.createConversation(
-      { ownership: { kind: "ownerless" }, agent: { extensions: runtime.builtInsFor("host") } },
-      context,
-    );
-    const sections = async () =>
-      (await conversation.agent(context)).sections.map((section) => section.key);
-    expect(await sections()).not.toContain("reload_probe");
+      const runtime = new DurableHarness(join(dir, "data"), bundled);
+      runtimes.push(runtime);
+      const { registry } = await runtime.ensureShared();
+      const installed = () =>
+        registry
+          .snapshot()
+          .installed()
+          .map((extension) => extension.name);
+      const order = installed();
+      const host = await runtime.openHost("reload", { cwd: dir });
+      const { harness } = await host.open();
+      const conversation = await harness.createConversation(
+        { ownership: { kind: "ownerless" }, agent: { extensions: runtime.builtInsFor("host") } },
+        context,
+      );
+      const sections = async () =>
+        (await conversation.agent(context)).sections.map((section) => section.key);
+      expect(await sections()).not.toContain("reload_probe");
 
-    writeFileSync(
-      entry,
-      original.replace("sections: [", 'sections: [section("reload_probe", () => "v2"),'),
-    );
-    const reloaded = await runtime.reloadExtensions();
-    expect(reloaded.errors).toEqual([]);
-    expect(reloaded.loaded).toContainEqual(
-      expect.objectContaining({ name: "oppi-notify", builtIn: true }),
-    );
-    // Replaced under its name: the next resolution uses the new code, in the same place.
-    expect(await sections()).toContain("reload_probe");
-    expect(installed()).toEqual(order);
+      writeFileSync(
+        entry,
+        original.replace("sections: [", 'sections: [section("reload_probe", () => "v2"),'),
+      );
+      const reloaded = await runtime.reloadExtensions();
+      expect(reloaded.errors).toEqual([]);
+      expect(reloaded.loaded).toContainEqual(
+        expect.objectContaining({ name: "oppi-notify", builtIn: true }),
+      );
+      // Replaced under its name: the next resolution uses the new code, in the same place.
+      expect(await sections()).toContain("reload_probe");
+      expect(installed()).toEqual(order);
 
-    writeFileSync(entry, "export default {\n");
-    const broken = await runtime.reloadExtensions();
-    expect(broken.errors).toEqual([
-      expect.objectContaining({ plugin: "oppi-notify", entry: realpathSync(entry) }),
-    ]);
-    expect(broken.kept).toEqual([
-      expect.objectContaining({ name: "oppi-notify", builtIn: true }),
-    ]);
-    expect(await sections()).toContain("reload_probe");
-    expect(installed()).toEqual(order);
-  }, DURABLE_BOOT_TIMEOUT_MS);
+      writeFileSync(entry, "export default {\n");
+      const broken = await runtime.reloadExtensions();
+      expect(broken.errors).toEqual([
+        expect.objectContaining({ plugin: "oppi-notify", entry: realpathSync(entry) }),
+      ]);
+      expect(broken.kept).toEqual([
+        expect.objectContaining({ name: "oppi-notify", builtIn: true }),
+      ]);
+      expect(await sections()).toContain("reload_probe");
+      expect(installed()).toEqual(order);
+    },
+    DURABLE_BOOT_TIMEOUT_MS,
+  );
 
-  it("refuses to open the runtime when a built-in fails its first load", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-broken-"));
-    dirs.push(dir);
-    const bundled = join(dir, "bundled");
-    cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
-    writeFileSync(join(bundled, "subagents", "server.ts"), "export default 42;\n");
-    const runtime = new DurableHarness(join(dir, "data"), bundled);
-    runtimes.push(runtime);
-    await expect(runtime.ensureShared()).rejects.toThrow(
-      /built-in plugins failed to load: subagents .*The default export must be a facet/,
-    );
-  });
+  it(
+    "refuses to open the runtime when a core built-in fails its first load, and opens without a feature one",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "oppi-durable-builtin-broken-"));
+      dirs.push(dir);
+      const bundled = join(dir, "bundled");
+      cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+      writeFileSync(join(bundled, "file-tools", "server.ts"), "export default 42;\n");
+      const runtime = new DurableHarness(join(dir, "data"), bundled);
+      runtimes.push(runtime);
+      await expect(runtime.ensureShared()).rejects.toThrow(
+        /built-in plugins failed to load: oppi-file-tools .*The default export must be a facet/,
+      );
+
+      // `subagent` is a feature: the runtime opens without it, and nothing offers the tool.
+      cpSync(BUILT_IN_PLUGINS_DIR, bundled, { recursive: true, dereference: true });
+      writeFileSync(join(bundled, "subagents", "server.ts"), "export default 42;\n");
+      const feature = new DurableHarness(join(dir, "data-feature"), bundled);
+      runtimes.push(feature);
+      await feature.ensureShared();
+      expect(feature.sessionsExtension).toBeUndefined();
+      expect(feature.listPlugins().plugins).toContainEqual(
+        expect.objectContaining({ name: "subagents", loadError: expect.any(String) }),
+      );
+    },
+    DURABLE_BOOT_TIMEOUT_MS,
+  );
 });
