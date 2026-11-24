@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -404,6 +405,82 @@ describe("telemetry-review on v2 events", () => {
         const ipad = review(loadSamples(dir, 1, "iPad"), options);
         expect(ipad.metrics["app.timeline_apply.duration_ms"]?.status).toBe("pass");
         expect(ipad.summary.violations).toBe(1);
+      },
+    );
+  });
+
+  it("judges dictation setup per microphone route: Bluetooth headsets at 700 ms, others at 350 ms", () => {
+    const now = Date.now();
+    const setup = (totalMs: number, audioInputs: string, deviceModel: string) => ({
+      v: 2,
+      ts: now,
+      origin: "app",
+      name: "app.dictation_setup",
+      fields: { total_ms: totalMs },
+      tags: { voice_engine: "server", status: "ok", audio_inputs: audioInputs },
+      client: { kind: "ios", deviceModel },
+    });
+    const times = (count: number, make: () => unknown) => Array.from({ length: count }, make);
+    withTelemetryDir(
+      {
+        "app-events-2026-10-27.jsonl": [
+          // iPhone: a headset within its 700 ms, a built-in mic over its 350 ms.
+          ...times(3, () => setup(600, "BluetoothHFP", "iPhone17,1")),
+          ...times(3, () => setup(400, "MicrophoneBuiltIn", "iPhone17,1")),
+          // iPad: a headset regression still shows; a built-in mic within 350 ms.
+          ...times(2, () => setup(800, "BluetoothHFP", "iPad19,1")),
+          setup(800, "BluetoothLE", "iPad19,1"),
+          ...times(3, () => setup(300, "MicrophoneBuiltIn", "iPad19,1")),
+        ],
+      },
+      (dir) => {
+        const result = review(loadSamples(dir, 1), {
+          days: 1,
+          dataDir: "/tmp/oppi-test-data",
+          dictationOnly: true,
+          byTags: [],
+        });
+        const setupMetric = result.metrics["app.dictation_setup.total_ms"];
+        expect(
+          Object.fromEntries(
+            (setupMetric?.devices ?? []).map((row) => [
+              row.device,
+              [row.value, row.status, row.limit],
+            ]),
+          ),
+        ).toEqual({
+          iPhone: [400, "over", undefined],
+          "iPhone bluetooth": [600, "pass", 700],
+          iPad: [300, "pass", undefined],
+          "iPad bluetooth": [800, "over", 700],
+        });
+        expect(setupMetric?.status).toBe("over");
+        // One series: the pooled statistic still counts every route.
+        expect(setupMetric?.count).toBe(12);
+        expect(result.summary.violations).toBe(2);
+
+        // --compact names a split row's own limit beside its value.
+        const telemetryDir = join(dir, "data", "diagnostics", "telemetry");
+        mkdirSync(telemetryDir, { recursive: true });
+        cpSync(join(dir, "app-events-2026-10-27.jsonl"), join(telemetryDir, "app-events-1.jsonl"));
+        const cli = spawnSync(
+          "bun",
+          [
+            join(process.cwd(), "scripts", "telemetry-review.ts"),
+            ...["--data-dir", join(dir, "data"), "--days", "1", "--dictation", "--compact"],
+          ],
+          { encoding: "utf8" },
+        );
+        expect(cli.stderr).toBe("");
+        const compact = JSON.parse(cli.stdout).m["app.dictation_setup.total_ms"];
+        expect(compact).toMatchObject({
+          slo: 350,
+          "v.iPhone": 400,
+          "v.iPhone bluetooth": 600,
+          "l.iPhone bluetooth": 700,
+          "l.iPad bluetooth": 700,
+        });
+        expect(compact).not.toHaveProperty("l.iPhone");
       },
     );
   });

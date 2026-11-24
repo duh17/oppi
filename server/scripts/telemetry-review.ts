@@ -47,6 +47,8 @@ interface SloThreshold {
   short: string;
   /** Unit of the SLO value: the field's unit, `per_min`, or `share`. */
   displayUnit: string;
+  /** Matching samples are judged in a scope `<device> <as>` against `limit`. */
+  split?: SloSpec["split"];
 }
 
 /** One stored v2 event inside the review window. */
@@ -98,6 +100,8 @@ interface SloDeviceResult extends MetricStats {
   device: string;
   value: number;
   status: "pass" | "over";
+  /** A split scope's own limit (`<device> <as>`); absent where the SLO's limit applies. */
+  limit?: number;
 }
 
 interface MetricResult extends MetricStats {
@@ -316,6 +320,7 @@ export const SLO_THRESHOLDS: Record<string, SloThreshold> = Object.fromEntries(
         label: slo.label,
         group: GROUPS[def.group].label,
         short: slo.label,
+        ...(slo.split ? { split: slo.split } : {}),
       } satisfies SloThreshold,
     ]),
   ),
@@ -363,8 +368,13 @@ export function sloValue(
   return foregroundMinutes ? above / foregroundMinutes : undefined;
 }
 
-function sloPasses(slo: SloThreshold, value: number): boolean {
-  return slo.kind === "p1" ? value >= slo.limit : value <= slo.limit;
+function sloPasses(slo: SloThreshold, value: number, limit: number): boolean {
+  return slo.kind === "p1" ? value >= limit : value <= limit;
+}
+
+/** A split scope's own limit, or undefined where the SLO's limit applies. */
+function splitLimit(slo: SloThreshold, scope: string): number | undefined {
+  return slo.split && scope.endsWith(` ${slo.split.as}`) ? slo.split.limit : undefined;
 }
 
 const DICTATION_COMPARE_METRICS = [
@@ -1220,11 +1230,13 @@ function buildMetricResult(
       const sorted = [...(byScope[scope] ?? [])].sort((a, b) => a - b);
       const value = sloValue(rule, sorted, foregroundMinutes[scope]);
       if (value === undefined) continue;
+      const limit = slo ? splitLimit(slo, scope) : undefined;
       devices.push({
         ...computeStats(sorted),
         device: scope,
         value,
-        status: sloPasses(rule, value) ? "pass" : "over",
+        status: sloPasses(rule, value, limit ?? rule.limit) ? "pass" : "over",
+        ...(limit === undefined ? {} : { limit }),
       });
     }
   }
@@ -1252,12 +1264,18 @@ function buildMetricResult(
   };
 }
 
-/** Each series' values split by SLO scope (device family, or `server`). */
+/**
+ * Each series' values split by SLO scope (device family, or `server`); an SLO's `split`
+ * samples go to `<device> <as>`.
+ */
 function valuesByScope(samples: LoadedSample[]): Record<string, Record<string, number[]>> {
   const out: Record<string, Record<string, number[]>> = {};
   for (const sample of samples) {
     if (!SLO_THRESHOLDS[sample.metric] && !APART_SERIES[sample.metric]) continue;
-    const scope = sloScope(sample.metric, sample.device);
+    const device = sloScope(sample.metric, sample.device);
+    const split = SLO_THRESHOLDS[sample.metric]?.split;
+    const scope =
+      split && tagsMatch(split.where, sample.tags ?? {}) ? `${device} ${split.as}` : device;
     ((out[sample.metric] ??= {})[scope] ??= []).push(sample.value);
   }
   return out;
@@ -1771,7 +1789,10 @@ export function buildTelemetryTrendSvg(
       const chartMax = Math.max(1e-9, maxSeriesValue, ...deviceValues, slo.limit);
       const thresholdY = chartY + chartHeight - (slo.limit / chartMax) * chartHeight;
       const verdicts = metricResult.devices
-        .map((row) => `${row.device} ${fmtValue(row.value, unit)}`)
+        .map(
+          (row) =>
+            `${row.device} ${fmtValue(row.value, unit)}${row.limit === undefined ? "" : ` (${fmtLimit(rowSlo(slo, row))})`}`,
+        )
         .join(" · ");
       const sparkPathData = seriesPath(series, chartX, chartY, chartWidth, chartHeight, chartMax);
 
@@ -1875,6 +1896,19 @@ export function fmtValue(n: number, unit: string = "ms"): string {
 function fmtLimit(slo: SloThreshold): string {
   const limit = `${slo.kind === "p1" ? "≥" : "≤"} ${fmtValue(slo.limit, slo.displayUnit)}`;
   return slo.over === undefined ? limit : `${limit} (> ${slo.over})`;
+}
+
+/** The SLO as a verdict row was judged: a split scope carries its own limit. */
+function rowSlo(slo: SloThreshold, row: SloDeviceResult): SloThreshold {
+  return row.limit === undefined ? slo : { ...slo, limit: row.limit };
+}
+
+/** The verdict column's width: device names, and split scopes such as `iPhone bluetooth`. */
+function scopeWidth(result: ReviewOutput): number {
+  return Math.max(
+    6,
+    ...Object.values(result.metrics).flatMap((r) => r.devices.map((row) => row.device.length)),
+  );
 }
 
 function fmtStorage(n: number): string {
@@ -2055,7 +2089,7 @@ function printNarrow(result: ReviewOutput, args: ParsedArgs): void {
   }
 
   const NAME_W = 26;
-  const DEVICE_W = 6;
+  const DEVICE_W = scopeWidth(result);
   const VAL_W = 9;
 
   for (const [groupName, metrics] of Object.entries(groups)) {
@@ -2071,7 +2105,7 @@ function printNarrow(result: ReviewOutput, args: ParsedArgs): void {
         const label = (index === 0 ? name : "").padEnd(NAME_W);
         const value = fmtValue(row.value, slo.displayUnit).padStart(VAL_W);
         console.log(
-          `  ${label} ${row.device.slice(0, DEVICE_W).padEnd(DEVICE_W)} ${over ? c.red : ""}${value}${c.reset} ${fmtLimit(slo)}  ${over ? `${c.red}OVER${c.reset}` : `${c.green}ok${c.reset}`}`,
+          `  ${label} ${row.device.padEnd(DEVICE_W)} ${over ? c.red : ""}${value}${c.reset} ${fmtLimit(rowSlo(slo, row))}  ${over ? `${c.red}OVER${c.reset}` : `${c.green}ok${c.reset}`}`,
         );
       });
       for (const apartMetric of apartSeriesOf(metric)) {
@@ -2080,7 +2114,7 @@ function printNarrow(result: ReviewOutput, args: ParsedArgs): void {
           const label = (index === 0 ? apartName : "").padEnd(NAME_W);
           const value = fmtValue(row.value, slo.displayUnit).padStart(VAL_W);
           console.log(
-            `  ${c.dim}${label} ${row.device.slice(0, DEVICE_W).padEnd(DEVICE_W)} ${value} ${fmtLimit(slo)}  not judged${c.reset}`,
+            `  ${c.dim}${label} ${row.device.padEnd(DEVICE_W)} ${value} ${fmtLimit(slo)}  not judged${c.reset}`,
           );
         });
       }
@@ -2096,6 +2130,7 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
   const c = makeColors(!args.noColor);
   const fields =
     args.fields ?? new Set(["count", "tm99", "p50", "p95", "p99", "max", "slo", "status"]);
+  const deviceWidth = scopeWidth(result);
   const title = args.dictation ? "Oppi Dictation Telemetry Review" : "Oppi Telemetry Review";
 
   console.error();
@@ -2118,7 +2153,7 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
   for (const [groupName, metrics] of Object.entries(groups)) {
     console.log(`${c.bold}${c.cyan}${groupName}${c.reset}`);
     printGroupNote(groupName, c);
-    const cols: string[] = [`  ${"Metric".padEnd(48)}`, "Device".padEnd(6)];
+    const cols: string[] = [`  ${"Metric".padEnd(48)}`, "Device".padEnd(deviceWidth)];
     if (fields.has("count")) cols.push("Count".padStart(8));
     if (fields.has("tm99")) cols.push("tm99".padStart(8));
     if (fields.has("p50")) cols.push("p50".padStart(8));
@@ -2142,7 +2177,7 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
       for (const { series, row, judged: isJudged } of [...judged, ...apart]) {
         const over = isJudged && row.status === "over";
         const unit = result.metrics[series]!.unit;
-        const vals: string[] = [`  ${series.padEnd(48)}`, row.device.slice(0, 6).padEnd(6)];
+        const vals: string[] = [`  ${series.padEnd(48)}`, row.device.padEnd(deviceWidth)];
         if (fields.has("count")) vals.push(row.count.toLocaleString().padStart(8));
         if (fields.has("tm99")) vals.push(fmtValue(row.tm99, unit).padStart(8));
         if (fields.has("p50")) vals.push(fmtValue(row.p50, unit).padStart(8));
@@ -2152,7 +2187,7 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
         if (fields.has("slo")) {
           vals.push(
             (over ? c.red : "") + fmtValue(row.value, slo.displayUnit).padStart(10) + c.reset,
-            fmtLimit(slo),
+            fmtLimit(rowSlo(slo, row)),
           );
         }
         if (fields.has("status")) {
@@ -2218,7 +2253,11 @@ function printCompact(result: ReviewOutput, args: ParsedArgs): void {
     if (fields.has("max")) entry.max = r.max;
     if (fields.has("slo")) entry.slo = r.slo?.limit ?? null;
     if (fields.has("status")) entry.s = r.status;
-    for (const row of r.devices) entry[`v.${row.device}`] = row.value;
+    for (const row of r.devices) {
+      entry[`v.${row.device}`] = row.value;
+      // A split scope's own limit; `slo` is the limit of every other row.
+      if (row.limit !== undefined) entry[`l.${row.device}`] = row.limit;
+    }
     metrics[metric] = entry;
   }
   console.log(

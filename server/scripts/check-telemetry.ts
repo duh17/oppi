@@ -296,6 +296,24 @@ function checkEvent(
         ...checkWhere(tags, name, event, `SLO on "${slo.field}" apart`, slo.apart.where),
       );
     }
+    if (slo.split) {
+      if ("perMinute" in slo) {
+        // Foreground minutes are counted for the whole device, not per split scope.
+        problems.push(`${name}: per-minute SLO on "${slo.field}" cannot split events`);
+      }
+      if (!/^[a-z][a-z0-9_]*$/.test(slo.split.as)) {
+        problems.push(`${name}: SLO on "${slo.field}" splits events as "${slo.split.as}"`);
+      }
+      if (Object.keys(slo.split.where).length === 0) {
+        problems.push(`${name}: SLO on "${slo.field}" splits events with no filter`);
+      }
+      if (!(slo.split.limit > 0)) {
+        problems.push(`${name}: SLO on "${slo.field}" needs a positive split limit`);
+      }
+      problems.push(
+        ...checkWhere(tags, name, event, `SLO on "${slo.field}" split`, slo.split.where),
+      );
+    }
   }
   return problems;
 }

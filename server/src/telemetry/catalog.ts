@@ -114,6 +114,16 @@ export type SloSpec = {
     readonly where: Readonly<Record<string, readonly string[]>>;
     readonly as: string;
   };
+  /**
+   * Events whose tags match stay in the SLO series but are judged per device in a verdict of their
+   * own, `<device> <as>`, against `limit` (the same statistic): a route that cannot meet the
+   * SLO's limit by design keeps a bound that still catches its regressions.
+   */
+  readonly split?: {
+    readonly where: Readonly<Record<string, readonly string[]>>;
+    readonly as: string;
+    readonly limit: number;
+  };
 } & (
   | { readonly tm99: number }
   | { readonly p1: number }
@@ -1110,7 +1120,19 @@ const EVENTS = {
       error_kind: {},
     },
     slo: [
-      { field: "total_ms", tm99: 350, label: "Dictation setup (ok)", where: { status: ["ok"] } },
+      {
+        field: "total_ms",
+        tm99: 350,
+        label: "Dictation setup (ok)",
+        where: { status: ["ok"] },
+        // Starting the audio engine on a Bluetooth headset microphone alone takes ~450 ms
+        // (owner decision 2026-11-23). Bluetooth input port types: HFP and LE audio.
+        split: {
+          where: { audio_inputs: ["BluetoothHFP", "BluetoothLE"] },
+          as: "bluetooth",
+          limit: 700,
+        },
+      },
     ],
   },
   "app.dictation_first_result": {
