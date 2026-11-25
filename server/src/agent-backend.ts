@@ -5,6 +5,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import type { CacheMissModelPriceSource } from "./cache-miss.js";
+import type { NoticeSettings } from "./notices.js";
 import type { CanonicalSessionTree } from "./canonical-message.js";
 import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
 import type { PiMessage, PiStateSnapshot } from "./pi-events.js";
@@ -56,7 +57,8 @@ export interface AgentBackend {
   readonly cancelsExtensionUIOnAbort?: boolean;
   /** History lives in a store, not a Pi session file, so share has no file to require. */
   readonly persistsWithoutSessionFile?: boolean;
-  readonly showCacheMissNotices: boolean;
+  /** Pi's own notice switches, read at each use; Oppi keeps no copy. */
+  readonly notices: NoticeSettings;
   readonly cacheMissModelPriceSource: CacheMissModelPriceSource;
   /** Saved history in `replayCacheMissHistory` form: answers, with compaction and branch summaries as resets. */
   cacheMissHistory(): Promise<readonly unknown[]>;

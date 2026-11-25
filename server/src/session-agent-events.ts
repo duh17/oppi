@@ -5,9 +5,8 @@ import {
   formatCacheMissNotice,
   observeCacheMiss,
   resetCacheMissTracker,
-  shouldDisplayCacheMissForMessage,
+  shouldShowAnswerNotice,
   type CacheMissModelPriceSource,
-  type CacheMissNotice,
   type CacheMissTrackerState,
 } from "./cache-miss.js";
 import {
@@ -31,6 +30,17 @@ import {
   translatePiEvent,
 } from "./session-protocol.js";
 import { hasToolMediaDetails, materializeAgentEventMedia } from "./session-agent-event-media.js";
+import {
+  detectReasoningDrop,
+  formatCacheWarmingNotice,
+  formatCompactionCostNotice,
+  formatReasoningDropNotice,
+  isNewReasoningDrop,
+  noticesOff,
+  type NoticeSettings,
+  type ReasoningDropSummary,
+  type SessionNotice,
+} from "./notices.js";
 import { agentMessageText, type AgentMessageData } from "../plugins/subagents/agent-message.js";
 import {
   userInputText,
@@ -57,7 +67,10 @@ export interface SessionAgentEventState extends EventProcessorSessionState, Turn
   sdkBackend?: AgentBackend;
   toolFullOutputPaths: Map<string, string>;
   cacheMissTracker: CacheMissTrackerState;
-  showCacheMissNotices: boolean;
+  /** Pi's notice switches, read from the backend at each event; Oppi keeps no copy. */
+  notices: NoticeSettings;
+  /** The drop the previous answer reported, so a repeated report does not show twice. */
+  lastReasoningDrop?: ReasoningDropSummary;
   cacheMissModelPriceSource?: CacheMissModelPriceSource;
 }
 
@@ -127,7 +140,7 @@ export class SessionAgentEventCoordinator {
   private readonly lastSummaryFingerprintBySession = new Map<string, string>();
   private readonly pendingCanonicalByKey = new Map<
     string,
-    PendingCanonicalMessage & { cacheMissNotice?: CacheMissNotice }
+    PendingCanonicalMessage & { notices?: SessionNotice[] }
   >();
 
   constructor(private readonly deps: SessionAgentEventCoordinatorDeps) {}
@@ -231,15 +244,29 @@ export class SessionAgentEventCoordinator {
     });
 
     active.cacheMissTracker ??= {};
-    active.showCacheMissNotices ??= false;
+    active.notices ??= noticesOff();
     if (active.sdkBackend) {
-      active.showCacheMissNotices = active.sdkBackend.showCacheMissNotices;
-      active.cacheMissModelPriceSource = active.sdkBackend.cacheMissModelPriceSource;
+      // A backend the coordinator is driven with directly (a test double of one path) may carry
+      // neither; keep what the state already has rather than clearing every notice.
+      if (active.sdkBackend.notices) active.notices = active.sdkBackend.notices;
+      if (active.sdkBackend.cacheMissModelPriceSource)
+        active.cacheMissModelPriceSource = active.sdkBackend.cacheMissModelPriceSource;
     }
 
-    let cacheMissNotice: CacheMissNotice | undefined;
+    // This answer's notices ride with its `message_end`, so each row lands under the answer
+    // Pi's transcript shows it under. A compaction's cost and a warmed cache follow theirs.
+    const answerNotices: SessionNotice[] = [];
+    const eventNotices: SessionNotice[] = [];
     if (event.type === "compaction_end" && !event.aborted && event.result) {
       resetCacheMissTracker(active.cacheMissTracker);
+      if (active.notices.compactionCosts) {
+        const cost = formatCompactionCostNotice({
+          kind: "compaction",
+          tokensBefore: event.result.tokensBefore,
+          usage: event.result.usage,
+        });
+        if (cost) eventNotices.push(cost);
+      }
     } else if (event.type === "message_end") {
       const assistantMessage = asCacheMissAssistantMessage(event.message);
       if (assistantMessage) {
@@ -248,13 +275,34 @@ export class SessionAgentEventCoordinator {
           assistantMessage,
           active.cacheMissModelPriceSource,
         );
-        if (
-          active.showCacheMissNotices &&
-          detected &&
-          shouldDisplayCacheMissForMessage(assistantMessage)
-        ) {
-          cacheMissNotice = detected;
+        if (active.notices.cacheMisses && detected && shouldShowAnswerNotice(assistantMessage)) {
+          answerNotices.push({
+            id: detected.id,
+            kind: "cacheMisses",
+            message: formatCacheMissNotice(detected),
+          });
         }
+        if (shouldShowAnswerNotice(assistantMessage)) {
+          const detectedDrop = detectReasoningDrop(event.message);
+          if (
+            active.notices.reasoningDrops &&
+            detectedDrop &&
+            isNewReasoningDrop(active.lastReasoningDrop, detectedDrop)
+          ) {
+            const dropped = formatReasoningDropNotice(event.message, assistantMessage);
+            if (dropped) answerNotices.push(dropped);
+          }
+          // Every answer replaces it: Pi compares with the answer right before this one.
+          active.lastReasoningDrop = detectedDrop
+            ? { droppedType: detectedDrop.diagnostic.droppedType, count: detectedDrop.count }
+            : undefined;
+        }
+      }
+    } else if (event.type === "entry_appended") {
+      const entry = event.entry as { type?: unknown; kind?: unknown };
+      if (active.notices.cacheWarming && entry?.type === "usage" && entry.kind === "cache_warm") {
+        const warmed = formatCacheWarmingNotice(event.entry as { id: string });
+        if (warmed) eventNotices.push(warmed);
       }
     }
 
@@ -331,6 +379,8 @@ export class SessionAgentEventCoordinator {
       }
     }
 
+    this.broadcastNotices(key, eventNotices);
+
     if (event.type === "agent_start") {
       this.deps.turnCoordinator.markNextTurnStarted(key, active);
     }
@@ -357,7 +407,7 @@ export class SessionAgentEventCoordinator {
     if (event.type === "message_end") {
       const role = event.message.role;
       if (role === "assistant" || role === "user") {
-        this.queueOrBroadcastMessageEnd(key, active, event, cacheMissNotice);
+        this.queueOrBroadcastMessageEnd(key, active, event, answerNotices);
       }
     }
 
@@ -446,14 +496,14 @@ export class SessionAgentEventCoordinator {
         eventType: pending.event.type,
       });
     }
-    this.broadcastResolvedMessageEnd(key, active, pending.event, entry, pending.cacheMissNotice);
+    this.broadcastResolvedMessageEnd(key, active, pending.event, entry, pending.notices);
   }
 
   private queueOrBroadcastMessageEnd(
     key: string,
     active: SessionAgentEventState,
     event: Extract<AgentSessionEvent, { type: "message_end" }>,
-    cacheMissNotice?: CacheMissNotice,
+    notices?: SessionNotice[],
   ): void {
     const incomingEntryId =
       "entryId" in event && typeof event.entryId === "string" && event.entryId.length > 0
@@ -471,27 +521,27 @@ export class SessionAgentEventCoordinator {
           timestamp: "",
           message: event.message,
         },
-        cacheMissNotice,
+        notices,
       );
       return;
     }
 
     const tree = this.sessionTreeFor(active);
     if (!tree) {
-      this.broadcastResolvedMessageEnd(key, active, event, null, cacheMissNotice);
+      this.broadcastResolvedMessageEnd(key, active, event, null, notices);
       return;
     }
 
     const leaf = tree.getLeafEntry();
     if (leaf?.type === "message" && leaf.message === event.message) {
-      this.broadcastResolvedMessageEnd(key, active, event, leaf, cacheMissNotice);
+      this.broadcastResolvedMessageEnd(key, active, event, leaf, notices);
       return;
     }
 
     this.pendingCanonicalByKey.set(key, {
       preAppendLeafId: tree.getLeafId(),
       event,
-      cacheMissNotice,
+      ...(notices ? { notices } : {}),
     });
     queueMicrotask(() => {
       const current = this.deps.getActiveSession(key);
@@ -508,7 +558,7 @@ export class SessionAgentEventCoordinator {
     active: SessionAgentEventState,
     event: Extract<AgentSessionEvent, { type: "message_end" }> | PendingCanonicalMessage["event"],
     entry: Extract<SessionEntry, { type: "message" }> | null,
-    cacheMissNotice?: CacheMissNotice,
+    notices?: SessionNotice[],
   ): void {
     const message = entry?.message ?? event.message;
     const role = message.role;
@@ -546,12 +596,22 @@ export class SessionAgentEventCoordinator {
         ...(userInput ? { context: userInput.context } : {}),
       });
     }
-    if (cacheMissNotice) {
-      this.deps.broadcast(key, {
-        type: "cache_miss",
-        id: cacheMissNotice.id,
-        message: formatCacheMissNotice(cacheMissNotice),
-      });
+    this.broadcastNotices(key, notices);
+  }
+
+  /**
+   * One notice row per kind through the frame its timeline row already has: a cache miss keeps
+   * the `cache_miss` frame, every other kind the generic `notice` frame. Both reconcile with the
+   * row history derives from the same entry, because the ids are the same.
+   */
+  private broadcastNotices(key: string, notices: readonly SessionNotice[] | undefined): void {
+    for (const notice of notices ?? []) {
+      this.deps.broadcast(
+        key,
+        notice.kind === "cacheMisses"
+          ? { type: "cache_miss", id: notice.id, message: notice.message }
+          : { type: "notice", id: notice.id, message: notice.message },
+      );
     }
   }
 

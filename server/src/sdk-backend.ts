@@ -7,6 +7,7 @@
 
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { safeErrorMessage } from "./log-utils.js";
+import { noticeSettings, type NoticeSettings } from "./notices.js";
 import { createLogger } from "./logger.js";
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -1894,8 +1895,8 @@ export class SdkBackend implements AgentBackend {
     );
   }
 
-  get showCacheMissNotices(): boolean {
-    return this.runtime.services.settingsManager.getShowCacheMissNotices();
+  get notices(): NoticeSettings {
+    return noticeSettings(this.runtime.services.settingsManager);
   }
 
   get cacheMissModelPriceSource(): CacheMissModelPriceSource {

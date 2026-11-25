@@ -60,10 +60,21 @@ import {
 } from "./session-attachments.js";
 import { projectAssistantTimelineBlocks } from "./session-protocol.js";
 import {
+  asCacheMissAssistantMessage,
   formatCacheMissNotice,
   replayCacheMissHistory,
-  type CacheMissNoticeSource,
+  shouldShowAnswerNotice,
 } from "./cache-miss.js";
+import {
+  detectReasoningDrop,
+  formatCacheWarmingNotice,
+  formatCompactionCostNotice,
+  formatReasoningDropNotice,
+  isNewReasoningDrop,
+  type NoticeSource,
+  type ReasoningDropSummary,
+  type SessionNotice,
+} from "./notices.js";
 import { asRecord } from "./json-shape.js";
 
 export type TraceViewMode = "context" | "full";
@@ -72,9 +83,9 @@ export interface TraceReadOptions {
   view?: TraceViewMode;
   /**
    * Show a cache-miss notice after each answer that paid for one, as Pi's transcript does.
-   * Absent while Pi's showCacheMissNotices is off or no runtime reports it.
+   * Absent while Pi's `notices.cacheMisses` is off or no runtime reports it.
    */
-  cacheMissNotices?: CacheMissNoticeSource;
+  notices?: NoticeSource;
   leafId?: string | null;
   attachmentDataDir?: string;
   attachmentSessionId?: string;
@@ -474,10 +485,14 @@ export interface SessionEntry {
     isError?: boolean;
     details?: unknown;
   };
-  // compaction entries
+  // compaction and branch_summary entries
   summary?: string;
   firstKeptEntryId?: string;
   tokensBefore?: number;
+  // usage entries (`kind`: "cache_warm") and the usage a compaction or branch summary billed
+  kind?: string;
+  usage?: unknown;
+  note?: string;
   // thinking_level_change entries
   thinkingLevel?: string;
   // model_change entries
@@ -608,6 +623,21 @@ export function selectVisibleSessionContext(
   return { view, path, visibleEntries, compaction };
 }
 
+/**
+ * One notice row: a system event a client paints as a notice, in the order Pi's transcript shows
+ * it. `cacheMiss` marks the row (a client reads it from when a cache miss was the only notice);
+ * the `id` is the one the live row for the same entry carried, so the two reconcile.
+ */
+function noticeRow(notice: SessionNotice, timestamp: string): TraceEvent {
+  return {
+    id: notice.id,
+    type: "system",
+    timestamp,
+    text: notice.message,
+    cacheMiss: true,
+  };
+}
+
 export function buildSessionContext(
   entries: SessionEntry[],
   options: TraceReadOptions = {},
@@ -616,14 +646,17 @@ export function buildSessionContext(
   if (path.length === 0) return [];
 
   const visibleEntryById = new Map(visibleEntries.map((entry) => [entry.id, entry]));
-  // Replayed over the whole path: a notice depends on answers a compaction hides.
-  const cacheMissNotices = options.cacheMissNotices
-    ? new Map(
-        replayCacheMissHistory({}, path, options.cacheMissNotices.models).map(
-          ({ index, notice }) => [path[index]?.id, notice] as const,
-        ),
-      )
-    : undefined;
+  // The kinds Pi's settings show now; each notice is derived only when its own kind is on.
+  const noticeSettings = options.notices?.settings;
+  // Replayed over the whole path: a cache miss depends on answers a compaction hides.
+  const cacheMisses =
+    options.notices && noticeSettings?.cacheMisses
+      ? new Map(
+          replayCacheMissHistory({}, path, options.notices.models).map(
+            ({ index, notice }) => [path[index]?.id, notice] as const,
+          ),
+        )
+      : undefined;
 
   // From every entry, not just the visible ones: a context record sits before the compaction
   // boundary as often as after it, and the message it belongs to may still be visible.
@@ -634,10 +667,20 @@ export function buildSessionContext(
   // keep decoding the original TraceEvent.type discriminator unchanged.
   const events: TraceEvent[] = [];
   let pendingLifecycle: TraceLifecycleEvent[] = [];
+  // Pi compares a reasoning drop with the answer right before it, so each answer replaces this.
+  let previousDrop: ReasoningDropSummary | undefined;
 
   // Context view preserves existing behavior: synthetic compaction summary first.
   if (view === "context" && compaction) {
     events.push(formatCompactionEvent(compaction));
+    const cost = noticeSettings?.compactionCosts
+      ? formatCompactionCostNotice({
+          kind: "compaction",
+          tokensBefore: compaction.tokensBefore,
+          usage: compaction.usage,
+        })
+      : undefined;
+    if (cost) events.push(noticeRow(cost, compaction.timestamp || new Date().toISOString()));
   }
 
   for (const entry of visibleEntries) {
@@ -647,22 +690,52 @@ export function buildSessionContext(
     switch (entry.type) {
       case "message": {
         emitMessageEvents(entry, timestamp, events, options, promptContext);
-        const notice = cacheMissNotices?.get(entry.id);
-        if (notice) {
-          events.push({
-            id: notice.id,
-            type: "system",
-            timestamp,
-            text: formatCacheMissNotice(notice),
-            cacheMiss: true,
-          });
+        const miss = cacheMisses?.get(entry.id);
+        if (miss)
+          events.push(
+            noticeRow(
+              { id: miss.id, kind: "cacheMisses", message: formatCacheMissNotice(miss) },
+              timestamp,
+            ),
+          );
+        const answer = noticeSettings?.reasoningDrops
+          ? asCacheMissAssistantMessage(entry.message)
+          : undefined;
+        if (answer && shouldShowAnswerNotice(answer)) {
+          const detected = detectReasoningDrop(entry.message);
+          // Pi compares with the answer right before this one, so each answer replaces it.
+          if (detected && isNewReasoningDrop(previousDrop, detected)) {
+            const dropped = formatReasoningDropNotice(entry.message, answer);
+            if (dropped) events.push(noticeRow(dropped, timestamp));
+          }
+          previousDrop = detected
+            ? { droppedType: detected.diagnostic.droppedType, count: detected.count }
+            : undefined;
         }
         break;
       }
 
-      case "compaction":
+      case "compaction": {
         events.push(formatCompactionEvent(entry));
+        const cost = noticeSettings?.compactionCosts
+          ? formatCompactionCostNotice({
+              kind: "compaction",
+              tokensBefore: entry.tokensBefore,
+              usage: entry.usage,
+            })
+          : undefined;
+        if (cost) events.push(noticeRow(cost, timestamp));
         break;
+      }
+
+      case "usage": {
+        const warmed =
+          noticeSettings?.cacheWarming && entry.kind === "cache_warm"
+            ? formatCacheWarmingNotice(entry)
+            : undefined;
+        if (warmed) events.push(noticeRow(warmed, timestamp));
+        break;
+      }
 
       case "thinking_level_change":
         if (entry.thinkingLevel) {
@@ -686,7 +759,7 @@ export function buildSessionContext(
         }
         break;
 
-      case "branch_summary":
+      case "branch_summary": {
         if (entry.summary) {
           events.push({
             id: entry.id,
@@ -695,7 +768,12 @@ export function buildSessionContext(
             text: `Branch context: ${entry.summary}`,
           });
         }
+        const cost = noticeSettings?.compactionCosts
+          ? formatCompactionCostNotice({ kind: "branchSummary", usage: entry.usage })
+          : undefined;
+        if (cost) events.push(noticeRow(cost, timestamp));
         break;
+      }
 
       case "custom_message": {
         const parent = entry.parentId ? visibleEntryById.get(entry.parentId) : undefined;

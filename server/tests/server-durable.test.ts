@@ -958,7 +958,7 @@ describe("server durable managed runtime", () => {
               { id: `gate:${api.taskId}`, method: "confirm", title: "Deploy?" },
               ctx,
             );
-            if (asked.park) return { sleep: asked.park.sleep };
+            if (asked.park) return { sleep: { signals: asked.park.signals } };
             return asked.response.confirmed ? undefined : { block: "Not approved" };
           },
         }),
@@ -1941,7 +1941,7 @@ describe("server durable managed runtime", () => {
   it.each([true, false])(
     "shows Pi's cache miss notice on a durable answer only when the setting is on (on=%s)",
     async (noticesShown) => {
-      const f = await fixture([], { settings: { showCacheMissNotices: noticesShown } });
+      const f = await fixture([], { settings: { notices: { cacheMisses: noticesShown } } });
       const opening = vi.spyOn(SessionHost.prototype, "open");
       await f.manager.startSession(f.session.id, f.workspace);
       const observed = observe(f.manager, f.session.id);
@@ -2019,7 +2019,7 @@ describe("server durable managed runtime", () => {
   ])(
     "compares the first live answer after a restart with the last saved one: $name",
     async ({ noticesShown, compacted }) => {
-      const f = await fixture([], { settings: { showCacheMissNotices: noticesShown } });
+      const f = await fixture([], { settings: { notices: { cacheMisses: noticesShown } } });
       const opening = vi.spyOn(SessionHost.prototype, "open");
       await f.manager.startSession(f.session.id, f.workspace);
       const { harness } = await opening.mock.results[0]!.value;
@@ -2102,7 +2102,7 @@ describe("server durable managed runtime", () => {
   );
 
   it("restarts a session with a long saved history without reading all of it", async () => {
-    const f = await fixture([], { settings: { showCacheMissNotices: true } });
+    const f = await fixture([], { settings: { notices: { cacheMisses: true } } });
     // Counts the rows every Conversation hands out once `counting` is set, whichever Harness a
     // restart opens.
     let counting = false;

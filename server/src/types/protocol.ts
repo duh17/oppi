@@ -1087,13 +1087,17 @@ export type ServerMessage =
         assistantContent?: AssistantMessageContentPart[];
       }
     | {
-        /** Experimental live-only projection, emitted only while Pi's showCacheMissNotices is enabled. */
+        /** Pi's cache-miss notice, live only, while `notices.cacheMisses` is on; its history row is a `system` event. */
         type: "cache_miss";
         id: string;
         message: string;
       }
     | {
-        /** live user notice, not transcript, not model context, not cache billing. */
+        /**
+         * Live user notice: not transcript, not model context, not cache billing. Also Pi's cache-warming,
+         * compaction-cost and reasoning-drop notice while that kind is on; history carries the same text as a
+         * `system` event with the same id.
+         */
         type: "notice";
         id: string;
         message: string;
@@ -1460,8 +1464,10 @@ export interface ConversationEntryView {
   context?: PromptContextItem[];
   /**
    * Assistant entries: this answer re-billed cached context, shown after it while Pi's
-   * showCacheMissNotices is on. `id` is the live `cache_miss` frame's id, so a client that holds
+   * `notices.cacheMisses` is on. `id` is the live `cache_miss` frame's id, so a client that holds
    * the live row updates it in place. Usage stays on the server, so clients cannot derive it.
+   * Cache warming, compaction costs and reasoning drops reach history as `system` events
+   * (`cacheMiss: true`, the marker for any notice row) instead.
    */
   cacheMiss?: { id: string; message: string };
 }

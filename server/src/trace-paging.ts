@@ -10,7 +10,7 @@ import {
   type SessionEntry,
   type TraceEvent,
 } from "./trace.js";
-import type { CacheMissNoticeSource } from "./cache-miss.js";
+import type { NoticeSource } from "./notices.js";
 import { asRecord } from "./json-shape.js";
 
 export interface TracePageOptions {
@@ -24,8 +24,8 @@ export interface TracePageOptions {
   /// Current in-memory tree leaf for the initial page. Omit for cursor and around-entry pages.
   leafId?: string | null;
   entryRenderers?: LiveEntryRendererSet | null;
-  /** See `TraceReadOptions.cacheMissNotices`; notices cover the entries of the page. */
-  cacheMissNotices?: CacheMissNoticeSource;
+  /** See `TraceReadOptions.notices`; notices cover the entries of the page. */
+  notices?: NoticeSource;
 }
 
 export interface TracePageMetadata {
@@ -104,9 +104,9 @@ const LINE_READ_CHUNK_BYTES = 64 * 1024;
  * cache-miss notices, which add events.
  */
 export function tracePageRendererVersion(
-  options: Pick<TracePageOptions, "entryRenderers" | "cacheMissNotices">,
+  options: Pick<TracePageOptions, "entryRenderers" | "notices">,
 ): string {
-  return `${options.entryRenderers?.version ?? ""}${options.cacheMissNotices ? "+cm" : ""}`;
+  return `${options.entryRenderers?.version ?? ""}${options.notices ? "+n" : ""}`;
 }
 
 export function readSessionTracePageFromFiles(
@@ -135,7 +135,7 @@ export function readSessionTracePageFromFiles(
       attachmentDataDir: options.attachmentDataDir,
       attachmentSessionId: options.attachmentSessionId,
       entryRenderers: options.entryRenderers,
-      cacheMissNotices: options.cacheMissNotices,
+      notices: options.notices,
     });
   }
 
@@ -259,7 +259,7 @@ export function readSessionTracePageFromFiles(
       attachmentSessionId: options.attachmentSessionId,
       leafId: requestedLeafId,
       entryRenderers: options.entryRenderers,
-      cacheMissNotices: options.cacheMissNotices,
+      notices: options.notices,
     });
   }
 
@@ -464,7 +464,7 @@ function readAroundTracePage(
     attachmentSessionId?: string;
     leafId?: string;
     entryRenderers?: LiveEntryRendererSet | null;
-    cacheMissNotices?: CacheMissNoticeSource;
+    notices?: NoticeSource;
   },
 ): TracePageResult {
   const readStart = performance.now();
@@ -1294,7 +1294,7 @@ function formatEntries(
   entries: SessionEntry[],
   options: Pick<
     TracePageOptions,
-    "attachmentDataDir" | "attachmentSessionId" | "leafId" | "entryRenderers" | "cacheMissNotices"
+    "attachmentDataDir" | "attachmentSessionId" | "leafId" | "entryRenderers" | "notices"
   >,
 ): TraceEvent[] {
   return buildSessionContext(entries, {
@@ -1303,7 +1303,7 @@ function formatEntries(
     attachmentSessionId: options.attachmentSessionId,
     ...(options.leafId !== undefined ? { leafId: options.leafId } : {}),
     ...(options.entryRenderers ? { entryRenderers: options.entryRenderers } : {}),
-    ...(options.cacheMissNotices ? { cacheMissNotices: options.cacheMissNotices } : {}),
+    ...(options.notices ? { notices: options.notices } : {}),
   });
 }
 

@@ -89,7 +89,13 @@ interface EditableAgentSession {
     getHeader?: () => { cwd?: string } | null;
   };
   settingsManager?: {
-    getShowCacheMissNotices?: () => boolean;
+    /** Pi's four transcript-notice switches; Oppi shows each notice while its own is on. */
+    getNotices?: () => {
+      cacheMisses?: boolean;
+      cacheWarming?: boolean;
+      compactionCosts?: boolean;
+      reasoningDrops?: boolean;
+    };
   };
   getSessionStats?: () => {
     tokens: {
@@ -368,7 +374,8 @@ function pruneOldMirrorLogFiles(
       Number.isNaN(fileDate) ||
       new Date(fileDate).toISOString().slice(0, 10) !== datePart ||
       fileDate >= cutoffMs
-    ) continue;
+    )
+      continue;
     try {
       unlinkSync(join(dir, entry));
     } catch {
@@ -1004,11 +1011,7 @@ export function sessionStatsWire(
 }
 
 type MirrorSessionTreeFilterMode =
-  | "default"
-  | "no-tools"
-  | "user-only"
-  | "labeled-only"
-  | "all";
+  "default" | "no-tools" | "user-only" | "labeled-only" | "all";
 
 interface MirrorSessionTreeEntry {
   id: string;
@@ -1537,7 +1540,11 @@ function cloneQueueItem(item: MessageQueueItem): MessageQueueItem {
       ? { images: item.images.map((image) => ({ ...image })) }
       : {}),
     ...(item.attachments?.length
-      ? { attachments: item.attachments.map((attachment) => ({ ...attachment })) }
+      ? {
+          attachments: item.attachments.map((attachment) => ({
+            ...attachment,
+          })),
+        }
       : {}),
     createdAt: item.createdAt,
   };
@@ -1749,7 +1756,11 @@ export class MirrorQueueProjection {
         ? { images: images.map((image) => ({ ...image })) }
         : {}),
       ...(options.attachments?.length
-        ? { attachments: options.attachments.map((attachment) => ({ ...attachment })) }
+        ? {
+            attachments: options.attachments.map((attachment) => ({
+              ...attachment,
+            })),
+          }
         : {}),
       createdAt: Date.now(),
     };
@@ -1778,7 +1789,9 @@ export class MirrorQueueProjection {
         if (images?.length)
           existing.images = images.map((image) => ({ ...image }));
         if (options.attachments?.length) {
-          existing.attachments = options.attachments.map((attachment) => ({ ...attachment }));
+          existing.attachments = options.attachments.map((attachment) => ({
+            ...attachment,
+          }));
         }
         this.queue.version = version;
         return { changed: true, queue: this.snapshot() };
@@ -2051,8 +2064,7 @@ function stateSnapshot(pi: ExtensionAPI, ctx: ExtensionContext) {
     thinkingLevel: pi.getThinkingLevel(),
     isIdle: ctx.isIdle(),
     contextUsage: contextUsageWire(ctx),
-    showCacheMissNotices:
-      session?.settingsManager?.getShowCacheMissNotices?.() ?? false,
+    notices: session?.settingsManager?.getNotices?.(),
     ...(typeof cacheReadCostPerMillion === "number"
       ? { cacheReadCostPerMillion }
       : {}),
@@ -2145,18 +2157,10 @@ function contentForMessage(message: string, images: QueueImageContent[]) {
 }
 
 type MirrorIndicatorMode =
-  | "connecting"
-  | "live"
-  | "reconnecting"
-  | "blocked"
-  | "error";
+  "connecting" | "live" | "reconnecting" | "blocked" | "error";
 
 type MirrorExtensionUIMethod =
-  | "ask"
-  | "select"
-  | "confirm"
-  | "input"
-  | "editor";
+  "ask" | "select" | "confirm" | "input" | "editor";
 
 interface NativeRenderContext {
   target: "oppi-native-v1";
@@ -3884,8 +3888,7 @@ async function createTuiMirrorRuntime(
       const message = String(command.message ?? "");
       const images = imagesFromCommand(command.images);
       const display = command.queueDisplay as
-        | { message?: unknown; attachments?: unknown }
-        | undefined;
+        { message?: unknown; attachments?: unknown } | undefined;
       const displayMessage =
         typeof display?.message === "string" ? display.message : message;
       const attachments = Array.isArray(display?.attachments)
@@ -4866,14 +4869,22 @@ async function createTuiMirrorRuntime(
       case "remove_queued_message":
       case "take_queue": {
         const latest = refreshQueueFromRuntime();
-        if (command.type === "remove_queued_message" &&
-            (typeof command.itemId !== "string" || !command.itemId.trim())) {
+        if (
+          command.type === "remove_queued_message" &&
+          (typeof command.itemId !== "string" || !command.itemId.trim())
+        ) {
           throw new Error("Invalid payload: expected itemId");
         }
         const take = command.type === "take_queue";
-        const selected = (items: MessageQueueItem[]) => items.filter((item) => take || item.id === command.itemId);
-        const remaining = (items: MessageQueueItem[]) => items.filter((item) => !take && item.id !== command.itemId);
-        const withdrawn = { version: latest.version, steering: selected(latest.steering), followUp: selected(latest.followUp) };
+        const selected = (items: MessageQueueItem[]) =>
+          items.filter((item) => take || item.id === command.itemId);
+        const remaining = (items: MessageQueueItem[]) =>
+          items.filter((item) => !take && item.id !== command.itemId);
+        const withdrawn = {
+          version: latest.version,
+          steering: selected(latest.steering),
+          followUp: selected(latest.followUp),
+        };
         if (withdrawn.steering.length || withdrawn.followUp.length) {
           replaceLocalQueue(ctx, {
             version: nextOppiMirrorQueueVersion(latest.version),
@@ -4883,7 +4894,10 @@ async function createTuiMirrorRuntime(
         }
         sendQueueState();
         renderIndicator();
-        return { queue: queueProjection.snapshot(), ...(take ? { withdrawn } : {}) };
+        return {
+          queue: queueProjection.snapshot(),
+          ...(take ? { withdrawn } : {}),
+        };
       }
 
       case "get_state":

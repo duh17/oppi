@@ -55,11 +55,8 @@ import {
   readRetryEvidence,
   trackDurableCacheMisses,
 } from "./durable-history.js";
-import type {
-  CacheMissNotice,
-  CacheMissNoticeSource,
-  CacheMissTrackerState,
-} from "./cache-miss.js";
+import type { CacheMissNotice, CacheMissTrackerState } from "./cache-miss.js";
+import type { NoticeSource } from "./notices.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
@@ -184,7 +181,7 @@ class ConversationRoom implements DocPresenter {
     /** Where this conversation's user-message and tool-result media is stored. */
     private readonly media?: MessageMediaStoreScope,
     /** Present while the session shows cache-miss notices; read when notices are derived. */
-    private readonly cacheMissNotices?: () => CacheMissNoticeSource | undefined,
+    private readonly notices?: () => NoticeSource | undefined,
   ) {
     // Subscribe before reading so no commit falls between the read and the listener.
     const commits = harness.observeCommits({
@@ -234,7 +231,7 @@ class ConversationRoom implements DocPresenter {
     let first: number | undefined;
     for (const entry of this.entries) first = Math.min(first ?? entry.id, entry.id);
     // In id order the head entry follows the entries it keeps, as it does in the history.
-    if (this.cacheMissNotices && first !== undefined)
+    if (this.notices && first !== undefined)
       this.trackCacheMisses([
         ...(await readCacheMissSeed(conversation, first)),
         ...[...this.entries].sort((left, right) => left.id - right.id),
@@ -380,7 +377,7 @@ class ConversationRoom implements DocPresenter {
    * the session hides notices the tracker still follows, and the answers get none.
    */
   private trackCacheMisses(entries: readonly EntryRecord[]): void {
-    const source = this.cacheMissNotices?.();
+    const source = this.notices?.();
     const notices = trackDurableCacheMisses(this.cacheMissTracker, entries, source?.models);
     if (!source) return;
     for (const [id, notice] of notices) {
@@ -475,7 +472,7 @@ class ConversationRoom implements DocPresenter {
     }
     entries.sort((left, right) => left.id - right.id);
     const added = entries.filter((entry) => this.addEntry(entry));
-    if (this.cacheMissNotices) this.trackCacheMisses(added);
+    if (this.notices) this.trackCacheMisses(added);
     if (added.length || cardsChanged || inboxChanged || attemptTaskChanged) {
       // Card metadata is published before its input, but a late one still applies to it.
       const users = cardsChanged ? this.entries.filter(isUserEntry) : added.filter(isUserEntry);
@@ -849,7 +846,7 @@ async function roomFor(
   conversationId: ConversationId,
   renderers: MobileRendererRegistry,
   scope?: MessageMediaStoreScope,
-  cacheMissNotices?: () => CacheMissNoticeSource | undefined,
+  notices?: () => NoticeSource | undefined,
 ): Promise<ConversationRoom> {
   let rooms = ROOMS.get(harness);
   if (!rooms) {
@@ -858,7 +855,7 @@ async function roomFor(
   }
   let room = rooms.get(conversationId);
   if (!room) {
-    room = new ConversationRoom(harness, conversationId, renderers, scope, cacheMissNotices);
+    room = new ConversationRoom(harness, conversationId, renderers, scope, notices);
     rooms.set(conversationId, room);
   }
   await room.ready;
@@ -877,7 +874,7 @@ export async function attachConversationStream(options: {
   /** Where the conversation's user-message and tool-result media is stored. */
   media?: MessageMediaStoreScope;
   /** Present while the session shows cache-miss notices, which entries then carry. */
-  cacheMissNotices?: () => CacheMissNoticeSource | undefined;
+  notices?: () => NoticeSource | undefined;
   /** Default `full`. */
   mode?: ConversationStreamMode;
   /** `full` mode's resume cursor. */
@@ -892,7 +889,7 @@ export async function attachConversationStream(options: {
       options.conversationId,
       options.renderers,
       options.media,
-      options.cacheMissNotices,
+      options.notices,
     );
     // The first frame shows decided presentation only.
     await room.settled();
@@ -931,7 +928,7 @@ export async function readOlderConversationEntries(options: {
   /** Where the conversation's user-message and tool-result media is stored. */
   media?: MessageMediaStoreScope;
   /** Present while the session shows cache-miss notices, which entries then carry. */
-  cacheMissNotices?: CacheMissNoticeSource;
+  notices?: NoticeSource;
   beforeEntryId: number;
   limit?: number;
 }): Promise<OlderFrame> {
@@ -978,11 +975,11 @@ export async function readOlderConversationEntries(options: {
   // `scanned` is newest first and contiguous; the seed compares its oldest answer.
   const oldest = scanned.at(-1);
   const notices =
-    options.cacheMissNotices && oldest
+    options.notices && oldest
       ? trackDurableCacheMisses(
           {},
           [...(await readCacheMissSeed(conversation, oldest.id)), ...[...scanned].reverse()],
-          options.cacheMissNotices.models,
+          options.notices.models,
         )
       : new Map<number, CacheMissNotice>();
   const tools: ToolPresenter = {

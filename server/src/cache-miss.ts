@@ -4,7 +4,7 @@
  * A runtime seeds its tracker from saved history (`replayCacheMissHistory`), so the first
  * live answer after a restart is compared with the last saved one, and history loads derive
  * the same notices Pi's transcript re-injects on resume. Notices remain gated by Pi's
- * showCacheMissNotices setting. Session diagnostics reconstruct cache re-billing from the
+ * `notices.cacheMisses` setting. Session diagnostics reconstruct cache re-billing from the
  * same history.
  */
 
@@ -37,26 +37,6 @@ export interface CacheMissTrackerState {
     timestamp: number;
     reportedCache: boolean;
   };
-}
-
-/**
- * Present while Pi's showCacheMissNotices is on: history then derives notices, priced from
- * `models` when an answer's own usage carries no cache-read price.
- */
-export interface CacheMissNoticeSource {
-  models?: CacheMissModelPriceSource;
-}
-
-/** The source a running backend gives history: absent while its Pi settings hide notices. */
-export function cacheMissNoticeSource(
-  backend:
-    | {
-        showCacheMissNotices: boolean;
-        cacheMissModelPriceSource: CacheMissModelPriceSource;
-      }
-    | undefined,
-): CacheMissNoticeSource | undefined {
-  return backend?.showCacheMissNotices ? { models: backend.cacheMissModelPriceSource } : undefined;
 }
 
 export interface CacheMissModelPriceSource {
@@ -291,7 +271,7 @@ export function replayCacheMissHistory(
   const notices: CacheMissHistoryNotice[] = [];
   replayHistory(tracker, entries, models, (index, message, miss) => {
     const notice = noticeForMiss(message, miss);
-    if (notice && shouldDisplayCacheMissForMessage(message)) notices.push({ index, notice });
+    if (notice && shouldShowAnswerNotice(message)) notices.push({ index, notice });
   });
   return notices;
 }
@@ -321,7 +301,8 @@ export function navigationCreatedBranchSummary(value: unknown): boolean {
   return typeof summaryEntry === "object" && summaryEntry !== null;
 }
 
-export function shouldDisplayCacheMissForMessage(message: CacheMissAssistantMessage): boolean {
+/** Whether an answer shows Pi's notices: an aborted or failed answer shows none. */
+export function shouldShowAnswerNotice(message: CacheMissAssistantMessage): boolean {
   return message.stopReason !== "aborted" && message.stopReason !== "error";
 }
 

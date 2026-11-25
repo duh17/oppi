@@ -27,6 +27,7 @@ import {
   type ExtensionUIRequest,
   type ExtensionUIResponse,
 } from "./extension-ui-state.js";
+import { noticesOff, type NoticeSettings } from "./notices.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
@@ -126,7 +127,8 @@ export interface PiBridgeStateSnapshot {
   thinkingLevel?: string;
   isIdle?: boolean;
   contextUsage?: { tokens?: unknown; contextWindow?: unknown } | null;
-  showCacheMissNotices?: boolean;
+  /** Pi's notice switches as the mirrored session's Pi settings have them. */
+  notices?: Partial<Record<string, unknown>>;
   cacheReadCostPerMillion?: number;
   cwd?: string;
 }
@@ -1924,9 +1926,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
     const model = normalizeModelId(state.model);
     if (model) session.model = model;
     active.leafId = normalizeLeafId(state.leafId);
-    if (typeof state.showCacheMissNotices === "boolean") {
-      active.showCacheMissNotices = state.showCacheMissNotices;
-    }
+    if (state.notices) active.notices = mirrorNotices(state.notices);
     if (
       model &&
       typeof state.cacheReadCostPerMillion === "number" &&
@@ -2134,4 +2134,12 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       this.broadcast(sessionId, { type: "state", session });
     }
   }
+}
+
+/** A bridge's notice switches: every kind it did not report follows Pi's default, off. */
+function mirrorNotices(value: Partial<Record<string, unknown>>): NoticeSettings {
+  const settings = noticesOff();
+  for (const kind of Object.keys(settings) as Array<keyof NoticeSettings>)
+    if (value[kind] === true) settings[kind] = true;
+  return settings;
 }

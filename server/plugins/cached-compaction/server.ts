@@ -339,7 +339,7 @@ const CachedCompaction = defineExtension({
         runtime.signal.throwIfAborted();
         await recordUsage(runtime, message, context);
         const summary = summaryText(message);
-        return summary === undefined ? undefined : { summary };
+        return summary === undefined ? undefined : { kind: "summary", summary };
       },
     }),
   ],

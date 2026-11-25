@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { EventRing } from "./event-ring.js";
 import type { CacheMissModelPriceSource, CacheMissTrackerState } from "./cache-miss.js";
+import { noticesOff, type NoticeSettings, type ReasoningDropSummary } from "./notices.js";
 import type { ExtensionUIState } from "./extension-ui-state.js";
 import type { ProgramRunTracker } from "./program-status.js";
 import type { SessionMessageSubscriber, SessionSurfaces } from "./session-surfaces.js";
@@ -33,7 +34,9 @@ export interface RuntimeSessionStateScaffold<
   turnCache: TurnDedupeCache;
   pendingTurnStarts: string[];
   cacheMissTracker: CacheMissTrackerState;
-  showCacheMissNotices: boolean;
+  notices: NoticeSettings;
+  /** The drop the previous answer reported, so a repeated report does not show twice. */
+  lastReasoningDrop?: ReasoningDropSummary;
   cacheMissModelPriceSource?: CacheMissModelPriceSource;
 }
 
@@ -76,6 +79,6 @@ export function createRuntimeSessionStateScaffold<
     turnCache: new TurnDedupeCache(),
     pendingTurnStarts: [],
     cacheMissTracker: {},
-    showCacheMissNotices: false,
+    notices: noticesOff(),
   };
 }

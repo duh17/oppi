@@ -67,6 +67,16 @@ describe("sanitizeToolResultDetails", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("keeps bash's reason for unsaved full output, which is text and not a path", () => {
+    const details = {
+      truncation: { truncated: true, totalBytes: 100_000, content: "preview" },
+      fullOutputError: "ENOSPC: no space left on device, write",
+    };
+    const result = sanitizeToolResultDetails(details);
+    expect(result.details).toBe(details);
+    expect(result.warnings).toEqual([]);
+  });
+
   it("preserves safe truncation records by identity", () => {
     const details = { truncation: { truncated: false, totalBytes: 6 } };
     expect(sanitizeToolResultDetails(details).details).toBe(details);

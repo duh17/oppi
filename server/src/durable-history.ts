@@ -40,9 +40,9 @@ import {
   replayCacheMissHistory,
   type CacheMissModelPriceSource,
   type CacheMissNotice,
-  type CacheMissNoticeSource,
   type CacheMissTrackerState,
 } from "./cache-miss.js";
+import type { NoticeSource } from "./notices.js";
 import { durableNestedCalls } from "./tool-nested-calls.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
 
@@ -335,12 +335,12 @@ export async function readDurableTrace(
   entryRenderers?: LiveEntryRendererSet,
   /** Where user-message and tool-result image bytes are stored; without it they stay data URIs. */
   media?: { dataDir: string; sessionId: string },
-  cacheMissNotices?: CacheMissNoticeSource,
+  notices?: NoticeSource,
 ): Promise<TraceEvent[]> {
   return buildSessionContext(await projectEntries(harness, await allEntries(harness, id)), {
     view,
     entryRenderers,
-    ...(cacheMissNotices ? { cacheMissNotices } : {}),
+    ...(notices ? { notices } : {}),
     ...(media ? { attachmentDataDir: media.dataDir, attachmentSessionId: media.sessionId } : {}),
   });
 }

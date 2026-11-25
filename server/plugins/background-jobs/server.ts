@@ -799,10 +799,9 @@ const bash = defineTool({
     // background. A rerun after a crash parks again; a value already delivered wakes it at once.
     if (api.wake === undefined && job.status === "running")
       return {
-        sleep: {
-          signals: [JobSettled.key(job.id)],
-          ...(job.foregroundOnly ? {} : { until: job.deadline }),
-        },
+        kind: "sleep",
+        signals: [JobSettled.key(job.id)],
+        ...(job.foregroundOnly ? {} : { until: job.deadline }),
       };
     const selected = await api.commit(async (tx) => {
       const current = jobById((await tx.doc(DurableJobs, api.conversationId)).jobs, job.id);

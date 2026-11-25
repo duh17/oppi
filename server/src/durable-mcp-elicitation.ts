@@ -476,7 +476,7 @@ export class McpServerElicitation {
     const state = await api
       .readSignal(UIAnswer, id, withoutAbortSignal(context))
       .catch(() => undefined);
-    if (state && "value" in state) return { response: state.value };
+    if (state?.kind === "value") return { response: state.value };
     return stopped() && !expired.signal.aborted ? { moved: true } : {};
   }
 

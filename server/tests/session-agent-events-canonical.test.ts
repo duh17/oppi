@@ -1,4 +1,5 @@
 import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { noticesOff } from "../src/notices.js";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
@@ -47,7 +48,7 @@ function makeActiveSession(
     subscribers: new Set<(msg: unknown) => void>(),
     toolFullOutputPaths: new Map<string, string>(),
     cacheMissTracker: {},
-    showCacheMissNotices: false,
+    notices: noticesOff(),
   };
 }
 

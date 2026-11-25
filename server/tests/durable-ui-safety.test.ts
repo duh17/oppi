@@ -40,7 +40,7 @@ async function project(initial: UIState) {
 }
 
 /** A tool call's api over `ui`, with `answer` as its committed answer signal. */
-function tool(ui: UIState, answer?: { value: UIResponse } | { expired: true }) {
+function tool(ui: UIState, answer?: { kind: "value"; value: UIResponse } | { kind: "expired" }) {
   const published: UIState[] = [];
   const api = {
     taskId,
@@ -129,10 +129,9 @@ describe("durable UI document safety", () => {
     // No deadline: the park waits for the answer only.
     expect(outcome).toEqual({
       park: {
-        sleep: {
-          checkpoint: { ui: "dialog" },
-          signals: [{ signal: "oppi.ui-answer", key: "dialog" }],
-        },
+        kind: "sleep",
+        checkpoint: { ui: "dialog" },
+        signals: [{ signal: "oppi.ui-answer", key: "dialog" }],
       },
     });
   });
@@ -153,7 +152,7 @@ describe("durable UI document safety", () => {
       context,
     );
     expect(first.published[0]!.requests.dialog!.request.timeoutAt).toBe(6_000);
-    expect(parked.park?.sleep?.until).toBe(6_000);
+    expect(parked.park?.kind === "sleep" && parked.park.until).toBe(6_000);
 
     // A rerun that never parked (a crash in between) keeps the stored deadline.
     const ui = empty();
@@ -169,7 +168,7 @@ describe("durable UI document safety", () => {
       { id: "dialog", method: "confirm", timeout: 5000 },
       context,
     );
-    expect(again.park?.sleep?.until).toBe(4_000);
+    expect(again.park?.kind === "sleep" && again.park.until).toBe(4_000);
     expect(rerun.published[0]!.requests.dialog!.request.timeoutAt).toBe(4_000);
   });
 
@@ -177,7 +176,7 @@ describe("durable UI document safety", () => {
     const ui = empty();
     ui.requests.dialog = entry({ id: "dialog", method: "input" });
     const response = { id: "dialog", value: "answer" };
-    const t = tool(ui, { value: response });
+    const t = tool(ui, { kind: "value", value: response });
     expect(await requestUI(t.api, { id: "dialog", method: "input" }, context)).toEqual({
       response,
     });
@@ -187,7 +186,7 @@ describe("durable UI document safety", () => {
   it("answers cancelled when the deadline came first", async () => {
     const ui = empty();
     ui.requests.dialog = entry({ id: "dialog", method: "input", timeout: 10, timeoutAt: 1 });
-    const t = tool(ui, { expired: true });
+    const t = tool(ui, { kind: "expired" });
     expect(await requestUI(t.api, { id: "dialog", method: "input" }, context)).toEqual({
       response: { id: "dialog", cancelled: true },
     });

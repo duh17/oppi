@@ -101,7 +101,7 @@ export interface SessionTraceServiceDeps {
     "getToolFullOutputPath" | "getToolPartialOutput" | "refreshSessionState"
   > & {
     getEntryRenderers?: SessionRuntimes["getEntryRenderers"];
-    getCacheMissNotices?: SessionRuntimes["getCacheMissNotices"];
+    getNotices?: SessionRuntimes["getNotices"];
     getServerDurableTrace?: SessionRuntimes["getServerDurableTrace"];
     getServerDurableTracePage?: SessionRuntimes["getServerDurableTracePage"];
     getServerDurableTraceOutline?: SessionRuntimes["getServerDurableTraceOutline"];
@@ -224,8 +224,8 @@ export class SessionTraceService {
     }
 
     const entryRenderers = this.liveEntryRenderers(params.session.id);
-    const cacheMissNotices = this.deps.sessionRuntimes?.getCacheMissNotices?.(params.session.id);
-    const cacheMissOption = cacheMissNotices ? { cacheMissNotices } : {};
+    const notices = this.deps.sessionRuntimes?.getNotices?.(params.session.id);
+    const cacheMissOption = notices ? { notices } : {};
     const result = readSessionTracePageFromFiles(jsonlPaths, {
       cursor: params.cursor,
       aroundEntryId: params.aroundEntryId,
@@ -484,14 +484,14 @@ export class SessionTraceService {
     leafId?: string | null;
     entryRenderers?: LiveEntryRendererSet;
   }): TraceReadOptions {
-    const cacheMissNotices = this.deps.sessionRuntimes?.getCacheMissNotices?.(params.sessionId);
+    const notices = this.deps.sessionRuntimes?.getNotices?.(params.sessionId);
     return {
       view: params.view ?? "context",
       attachmentDataDir: this.traceBaseDir(),
       attachmentSessionId: params.sessionId,
       ...(params.leafId !== undefined ? { leafId: params.leafId } : {}),
       ...(params.entryRenderers ? { entryRenderers: params.entryRenderers } : {}),
-      ...(cacheMissNotices ? { cacheMissNotices } : {}),
+      ...(notices ? { notices } : {}),
     };
   }
 

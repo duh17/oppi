@@ -65,7 +65,7 @@ import {
   readOlderConversationEntries,
   type ConversationStreamSubscription,
 } from "./durable-conversation-stream.js";
-import type { CacheMissNoticeSource } from "./cache-miss.js";
+import type { NoticeSource } from "./notices.js";
 import type { MessageMediaStoreScope } from "./durable-conversation-view.js";
 import { DurableModels } from "./durable-models.js";
 import { createLogger } from "./logger.js";
@@ -880,7 +880,7 @@ export class SessionHost {
       /** Where the conversation's user-message and tool-result media is stored. */
       media?: MessageMediaStoreScope;
       /** Present while the session shows cache-miss notices, which entries then carry. */
-      cacheMissNotices?: CacheMissNoticeSource;
+      notices?: NoticeSource;
       beforeEntryId: number;
       limit?: number;
     },

@@ -150,6 +150,7 @@ import { mcpServerFacts } from "./durable-mcp.js";
 import { ProjectContextDoc } from "../plugins/project-context/contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
+import { noticeSettings, type NoticeSettings } from "./notices.js";
 import type { PluginExtension } from "./oppi-v1.js";
 import { managedProjectTrustContext, resolveManagedProjectTrust } from "./project-trust.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
@@ -1237,8 +1238,8 @@ export class DurableBackend implements AgentBackend {
     return durableCacheMissHistory(await readCacheMissSeed(this.conversation, tip + 1)).history;
   }
   /** Read per event, as an SDK session reads its runtime's settings, not pinned at attach. */
-  get showCacheMissNotices(): boolean {
-    return this.piSettings.getShowCacheMissNotices();
+  get notices(): NoticeSettings {
+    return noticeSettings(this.piSettings);
   }
 
   private assertOpen(): void {

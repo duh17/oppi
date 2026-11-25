@@ -226,15 +226,14 @@ export const UIAnswer = defineSignal({
 });
 
 /**
- * The park `requestUI` returns: a tool returns it from `execute()` as is, a `beforeTool` hook
- * returns its `sleep` (`{ sleep: park.sleep }`).
+ * The park `requestUI` returns: a tool returns it from `execute()` as is; a `beforeTool` hook
+ * returns a gate sleep built from `signals` and `until`.
  */
 export type UIPark = {
-  readonly sleep: {
-    readonly checkpoint: { ui: string };
-    readonly signals: readonly SignalKey<unknown>[];
-    readonly until?: number;
-  };
+  readonly kind: "sleep";
+  readonly checkpoint: { ui: string };
+  readonly signals: readonly SignalKey<unknown>[];
+  readonly until?: number;
 };
 
 /** What `requestUI` gives its caller: the answer, or the park to wait in until one comes. */
@@ -247,7 +246,7 @@ export type UIOutcome =
  * the request's `timeoutAt`) wakes it; a restart meanwhile runs no tool code. The woken run calls
  * `requestUI` again with the same request and gets the answer; a deadline that came first answers
  * `cancelled`. Give the tool `cancel: withdrawUI`, so a stopped call takes its request down.
- * A `beforeTool` hook passes its runtime as `api` and returns `{ sleep: park.sleep }`; every wake
+ * A `beforeTool` hook passes its runtime as `api` and returns a gate sleep from the park; every wake
  * runs it again, so it reaches the answer the same way.
  */
 export async function requestUI(
@@ -265,7 +264,9 @@ export async function requestUI(
       await api.commit(async (tx) => {
         delete (await tx.doc(DurableUI, api.conversationId)).requests[request.id];
       }, context);
-    return { response: "value" in state ? state.value : { id: request.id, cancelled: true } };
+    return state.kind === "value"
+      ? { response: state.value }
+      : { response: { id: request.id, cancelled: true } };
   }
   const timeoutAt = await api.commit(async (tx) => {
     const ui = await tx.doc(DurableUI, api.conversationId);
@@ -281,11 +282,10 @@ export async function requestUI(
   }, context);
   return {
     park: {
-      sleep: {
-        checkpoint: { ui: request.id },
-        signals: [UIAnswer.key(request.id)],
-        ...(timeoutAt === undefined ? {} : { until: timeoutAt }),
-      },
+      kind: "sleep",
+      checkpoint: { ui: request.id },
+      signals: [UIAnswer.key(request.id)],
+      ...(timeoutAt === undefined ? {} : { until: timeoutAt }),
     },
   };
 }

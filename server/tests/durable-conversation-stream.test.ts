@@ -5,6 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { NoticeSource } from "../src/notices.js";
+
+/** Every notice on: the paths under test derive cache misses and their siblings from history. */
+const NOTICES_ON = (): NoticeSource => ({
+  settings: { cacheMisses: true, cacheWarming: true, compactionCosts: true, reasoningDrops: true },
+});
 import { obj } from "@earendil-works/pi-schema";
 import {
   fauxAssistantMessage,
@@ -165,14 +171,14 @@ async function attach(
   afterEntryId?: number,
   client = new Client(),
   mode?: "live",
-  cacheMissNotices?: () => Record<string, never>,
+  notices?: () => NoticeSource,
   media?: MessageMediaStoreScope,
 ): Promise<Client> {
   client.subscription = await attachConversationStream({
     harness: f.harness,
     conversationId: f.conversation.id,
     renderers: new MobileRendererRegistry(),
-    ...(cacheMissNotices ? { cacheMissNotices } : {}),
+    ...(notices ? { notices } : {}),
     ...(media ? { media } : {}),
     ...(mode ? { mode } : {}),
     ...(afterEntryId !== undefined ? { afterEntryId } : {}),
@@ -719,11 +725,11 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
         ],
       ];
 
-      const first = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const first = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       expect(notices(first)).toEqual(expected);
       first.subscription.dispose();
       // A full reload attaches without a cursor to a new room: the same single notice.
-      const reloaded = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const reloaded = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       expect(notices(reloaded)).toEqual(expected);
     });
 
@@ -732,7 +738,7 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
       await f.conversation.commit(async (tx) => {
         await tx.appendEntry(f.conversation.id, warm);
       }, context);
-      const client = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const client = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       expect(notices(client)).toEqual([]);
 
       const landed = await f.conversation.commit(
@@ -751,18 +757,18 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
         );
         return (await Promise.all(entries)).map((entry) => entry.id);
       }, context);
-      const read = (cacheMissNotices?: Record<string, never>) =>
+      const read = (notices?: NoticeSource) =>
         readOlderConversationEntries({
           harness: f.harness,
           conversationId: f.conversation.id,
           renderers: new MobileRendererRegistry(),
           beforeEntryId: ids[2]!,
           limit: 1,
-          ...(cacheMissNotices ? { cacheMissNotices } : {}),
+          ...(notices ? { notices } : {}),
         });
 
       // The page holds only the answer that paid; the one it was compared with is before it.
-      const withNotices = await read({});
+      const withNotices = await read(NOTICES_ON);
       expect(withNotices.entries.map((entry) => [entry.id, entry.cacheMiss?.message])).toEqual([
         [ids[1], "Cache miss after 7m idle: 100k tokens re-billed (~$1.00)"],
       ]);
@@ -791,7 +797,7 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
         await tx.appendEntry(f.conversation.id, rebilled);
       }, context);
 
-      const client = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const client = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       expect(client.entries.map((entry) => entry.kind)).toEqual([
         "pi.compaction",
         "pi.assistant",
@@ -806,7 +812,7 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
         await tx.appendEntry(f.conversation.id, warm);
         return (await tx.appendEntry(f.conversation.id, rebilled)).id;
       }, context);
-      const live = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const live = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       await f.conversation.commit(async (tx) => {
         await tx.appendEntry(f.conversation.id, {
           kind: "pi.compaction",
@@ -819,7 +825,7 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
       // The kept answer was compared with the one before it, which the compaction dropped.
       expect(notices(live).map(([id]) => id)).toEqual([paid]);
       live.subscription.dispose();
-      const reloaded = await attach(f, undefined, new Client(), undefined, () => ({}));
+      const reloaded = await attach(f, undefined, new Client(), undefined, NOTICES_ON);
       expect(notices(reloaded).map(([id]) => id)).toEqual([paid]);
     });
   });

@@ -6,7 +6,8 @@ import {
   resolveCacheWriteForModelBreakdown,
 } from "../src/token-usage.js";
 
-const codexSparkExpectedCost = 0.0049;
+// openai/gpt-5.3-codex in Pi 1.6.1: input 1.75, output 14, cacheRead 0.175 per 1M tokens.
+const codexExpectedCost = 0.0049;
 
 describe("normalizePiUsage", () => {
   it("returns canonical usage when explicit fields are present", () => {
@@ -146,7 +147,7 @@ describe("normalizePiUsage", () => {
         cacheWrite: 0,
         cost: { total: 0 },
       },
-      "openai-codex/gpt-5.3-codex-spark",
+      "openai-codex/gpt-5.3-codex",
     );
 
     expect(usage).toEqual({
@@ -155,7 +156,7 @@ describe("normalizePiUsage", () => {
       cacheRead: 10000,
       cacheWrite: 0,
       contextTokens: 11100,
-      cost: codexSparkExpectedCost,
+      cost: codexExpectedCost,
     });
   });
 
@@ -167,15 +168,15 @@ describe("normalizePiUsage", () => {
 });
 
 describe("estimateUsageCostFromModel", () => {
-  it("falls back from openai-codex to priced catalog entries for codex spark", () => {
-    const cost = estimateUsageCostFromModel("openai-codex/gpt-5.3-codex-spark", {
+  it("falls back from openai-codex to priced catalog entries", () => {
+    const cost = estimateUsageCostFromModel("openai-codex/gpt-5.3-codex", {
       input: 1000,
       output: 100,
       cacheRead: 10000,
       cacheWrite: 0,
     });
 
-    expect(cost).toBe(codexSparkExpectedCost);
+    expect(cost).toBe(codexExpectedCost);
   });
 
   it("returns zero for dynamic providers without static pricing", () => {

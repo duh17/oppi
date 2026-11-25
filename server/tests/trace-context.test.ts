@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { buildSessionContext, parseJsonl, findToolOutput } from "../src/trace.js";
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "../src/lifecycle-journal-extension.js";
+import { noticesOff, type NoticeSettings } from "../src/notices.js";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -683,7 +684,14 @@ describe("findToolOutput", () => {
   });
 });
 
-describe("cache-miss notices in history", () => {
+const ALL_NOTICES: NoticeSettings = {
+  cacheMisses: true,
+  cacheWarming: true,
+  compactionCosts: true,
+  reasoningDrops: true,
+};
+
+describe("notices in history", () => {
   const usage = (input: number, cacheRead: number) => ({
     input,
     output: 10,
@@ -722,7 +730,7 @@ describe("cache-miss notices in history", () => {
   ];
 
   it("places one notice after the answer that paid, before its tool result", () => {
-    const events = buildSessionContext(history, { cacheMissNotices: {} });
+    const events = buildSessionContext(history, { notices: { settings: ALL_NOTICES } });
 
     expect(notices(events)).toEqual([
       expect.objectContaining({
@@ -750,6 +758,152 @@ describe("cache-miss notices in history", () => {
       answer("5", "4", 1_000 + 7 * 60_000, 100_000, 0),
     ];
 
-    expect(notices(buildSessionContext(compacted, { cacheMissNotices: {} }))).toEqual([]);
+    expect(notices(buildSessionContext(compacted, { notices: { settings: ALL_NOTICES } }))).toEqual(
+      [],
+    );
+  });
+
+  it("shows a reasoning drop after the answer whose request lost it", () => {
+    const dropped = msg("1", null, "assistant", "answer", {
+      provider: "openai",
+      model: "gpt-6",
+      timestamp: 2_000,
+      stopReason: "stop",
+      usage: usage(10, 0),
+      diagnostics: [
+        {
+          type: "openai_input_transformations",
+          details: { transformations: [{ type: "reasoning", reason: "prefix_mismatch" }] },
+        },
+      ],
+    });
+
+    expect(notices(buildSessionContext([dropped], { notices: { settings: ALL_NOTICES } }))).toEqual(
+      [
+        expect.objectContaining({
+          id: "reasoning-drop:2000:openai/gpt-6",
+          type: "system",
+          text: "OpenAI dropped 1 reasoning item: prefix_mismatch (details in session)",
+        }),
+      ],
+    );
+    expect(notices(buildSessionContext([dropped]))).toEqual([]);
+  });
+
+  it("shows a repeated reasoning report once, and a bigger loss again", () => {
+    const dropped = (id: string, parentId: string | null, timestamp: number, count: number) =>
+      msg(id, parentId, "assistant", "answer", {
+        provider: "anthropic",
+        model: "claude-sonnet",
+        timestamp,
+        stopReason: "stop",
+        usage: usage(10, 0),
+        diagnostics: [
+          {
+            type: "anthropic_input_transformations",
+            details: {
+              transformations: Array.from({ length: count }, () => ({
+                type: "thinking_dropped",
+                reason: "recovered",
+              })),
+            },
+          },
+        ],
+      });
+    const entries = [
+      dropped("1", null, 1_000, 1),
+      dropped("2", "1", 2_000, 1),
+      dropped("3", "2", 3_000, 2),
+    ];
+
+    expect(
+      notices(buildSessionContext(entries, { notices: { settings: ALL_NOTICES } })).map(
+        (notice) => notice.text,
+      ),
+    ).toEqual([
+      "Anthropic dropped 1 thinking block: recovered (details in session)",
+      "Anthropic dropped 2 thinking blocks: recovered (details in session)",
+    ]);
+  });
+
+  it("shows what a compaction billed after its summary", () => {
+    const compacted = [
+      msg("1", null, "user", "hi"),
+      entry("compaction", "2", "1", {
+        summary: "s",
+        firstKeptEntryId: "1",
+        tokensBefore: 80_000,
+        usage: {
+          input: 30_000,
+          output: 2_000,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 32_000,
+          cost: { input: 0.3, output: 0.1, cacheRead: 0, cacheWrite: 0, total: 0.4 },
+        },
+      }),
+    ];
+
+    const events = buildSessionContext(compacted, { notices: { settings: ALL_NOTICES } });
+    expect(notices(events)).toEqual([
+      expect.objectContaining({ type: "system", text: "Compaction: 32k tokens billed (~$0.40)" }),
+    ]);
+    const ids = events.map((event) => event.id);
+    expect(events[ids.indexOf(notices(events)[0]!.id) - 1]?.type).toBe("compaction");
+  });
+
+  it("shows each warmed cache where its usage entry sits", () => {
+    const warmed = [
+      msg("1", null, "user", "hi"),
+      entry("usage", "2", "1", {
+        kind: "cache_warm",
+        provider: "anthropic",
+        model: "claude",
+        note: "extension override",
+        usage: {
+          input: 0,
+          output: 1,
+          cacheRead: 20_000,
+          cacheWrite: 0,
+          totalTokens: 20_001,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.00042 },
+        },
+      }),
+    ];
+
+    expect(notices(buildSessionContext(warmed, { notices: { settings: ALL_NOTICES } }))).toEqual([
+      expect.objectContaining({
+        id: "cache-warm:2",
+        type: "system",
+        text: "Cache warmed (extension override): $0.00042",
+      }),
+    ]);
+  });
+
+  it("follows each kind's own switch", () => {
+    const entries = [
+      msg("1", null, "user", "hi"),
+      entry("compaction", "2", "1", {
+        summary: "s",
+        firstKeptEntryId: "1",
+        tokensBefore: 80_000,
+        usage: {
+          input: 30_000,
+          output: 2_000,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 32_000,
+          cost: { input: 0.3, output: 0.1, cacheRead: 0, cacheWrite: 0, total: 0.4 },
+        },
+      }),
+    ];
+
+    expect(
+      notices(
+        buildSessionContext(entries, {
+          notices: { settings: { ...noticesOff(), cacheMisses: true } },
+        }),
+      ),
+    ).toEqual([]);
   });
 });

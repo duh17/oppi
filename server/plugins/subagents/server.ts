@@ -360,7 +360,7 @@ type FollowCheckpoint = { round: number; done?: Record<string, Followed> };
 /** A parked `wait` or foreground `spawn` until one of `signals` comes. */
 function parkOn(signals: Array<SignalKey<unknown>>, checkpoint: FollowCheckpoint): ToolPark {
   // `Followed`'s optional fields are absent, never undefined: the checkpoint is JSON.
-  return { sleep: { signals, checkpoint: checkpoint as unknown as JsonValue } };
+  return { kind: "sleep", signals, checkpoint: checkpoint as unknown as JsonValue };
 }
 
 /** The key under which a foreground spawn's task, settled, signals the call. */
@@ -596,7 +596,7 @@ function defineReporter(
           }, context);
           return;
         }
-        if ("expired" in delivery) throw new Error("A delivery without a deadline expired");
+        if (delivery.kind === "expired") throw new Error("A delivery without a deadline expired");
         const settled = delivery.value;
         const answered = settled.status === "done" && settled.type === "input";
         const sessions = host(await runtime.env(context));
@@ -1307,9 +1307,9 @@ export function createDurableSessions(
         const record = await tx.submissionByRequest(conversationId, requestId);
         return record !== undefined && record.notify === undefined;
       }, context);
-      if (!legacy) return { sleep: { signals: [SubmissionSettled.key(SPAWN_KEY)] } };
+      if (!legacy) return { kind: "sleep", signals: [SubmissionSettled.key(SPAWN_KEY)] };
     } else if (delivery !== undefined) {
-      if ("expired" in delivery) throw new Error("A delivery without a deadline expired");
+      if (delivery.kind === "expired") throw new Error("A delivery without a deadline expired");
       const settled = delivery.value;
       if (settled.status !== "done" || settled.type !== "input")
         throw new Error(`Subagent ${name} (${sessionId}) did not answer: ${settled.status}`);

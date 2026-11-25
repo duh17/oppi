@@ -8,6 +8,7 @@ vi.hoisted(() => {
 
 import { OPPI_LIFECYCLE_CUSTOM_TYPE } from "../src/lifecycle-journal-extension.js";
 import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
+import { noticesOff } from "../src/notices.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,7 +88,7 @@ describe("SessionAgentEventCoordinator", () => {
       subscribers: new Set<(msg: unknown) => void>(),
       toolFullOutputPaths: new Map<string, string>(),
       cacheMissTracker: {},
-      showCacheMissNotices: false,
+      notices: noticesOff(),
     };
   }
 
@@ -307,8 +308,14 @@ describe("SessionAgentEventCoordinator", () => {
   it("broadcasts a custom message after an oppi-lifecycle entry but not after another extension's entry", () => {
     const active = makeActiveSession({ status: "idle" });
     const entries = new Map<string, Record<string, unknown>>([
-      ["life", { type: "custom", id: "life", parentId: "turn", customType: OPPI_LIFECYCLE_CUSTOM_TYPE }],
-      ["record", { type: "custom", id: "record", parentId: "turn", customType: "subagents:record" }],
+      [
+        "life",
+        { type: "custom", id: "life", parentId: "turn", customType: OPPI_LIFECYCLE_CUSTOM_TYPE },
+      ],
+      [
+        "record",
+        { type: "custom", id: "record", parentId: "turn", customType: "subagents:record" },
+      ],
     ]);
     active.sdkBackend = {
       sessionTree: () => ({
@@ -345,7 +352,10 @@ describe("SessionAgentEventCoordinator", () => {
   it("broadcasts the new custom entry when an identical batch is still the leaf", async () => {
     const active = makeActiveSession({ status: "busy" });
     const content = "same batch";
-    const entries = new Map<string, { type: string; id: string; parentId: string | null; content: string; display: boolean }>();
+    const entries = new Map<
+      string,
+      { type: string; id: string; parentId: string | null; content: string; display: boolean }
+    >();
     entries.set("old", {
       type: "custom_message",
       id: "old",
@@ -387,7 +397,10 @@ describe("SessionAgentEventCoordinator", () => {
   it("broadcasts both equal batches when each is appended before its message_end", async () => {
     const active = makeActiveSession({ status: "busy" });
     const content = "same batch";
-    const entries = new Map<string, { type: string; id: string; parentId: string | null; content: string; display: boolean }>();
+    const entries = new Map<
+      string,
+      { type: string; id: string; parentId: string | null; content: string; display: boolean }
+    >();
     entries.set("first", {
       type: "custom_message",
       id: "first",
@@ -581,7 +594,7 @@ describe("SessionAgentEventCoordinator", () => {
   it("emits live cache misses only when Pi's setting is enabled", () => {
     const active = makeActiveSession();
     active.sdkBackend = undefined;
-    active.showCacheMissNotices = true;
+    active.notices = { ...noticesOff(), cacheMisses: true };
     active.cacheMissModelPriceSource = {
       find: () => ({ cost: { cacheRead: 1 } }),
     };
@@ -609,10 +622,112 @@ describe("SessionAgentEventCoordinator", () => {
     ).toBe(false);
   });
 
+  it("shows each of the other three notices only while its own Pi setting is on", () => {
+    const active = makeActiveSession();
+    active.sdkBackend = undefined;
+    active.notices = {
+      ...noticesOff(),
+      cacheWarming: true,
+      compactionCosts: true,
+      reasoningDrops: true,
+    };
+    const { broadcast, coordinator } = makeCoordinator(active);
+
+    coordinator.handlePiEvent(active.session.id, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "done" }],
+        provider: "anthropic",
+        model: "claude-sonnet",
+        timestamp: 2_000,
+        stopReason: "stop",
+        usage: {
+          input: 10,
+          output: 5,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 15,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        diagnostics: [
+          {
+            type: "anthropic_input_transformations",
+            details: { transformations: [{ type: "thinking_dropped", reason: "recovered" }] },
+          },
+        ],
+      },
+    } as unknown as SessionBackendEvent);
+    coordinator.handlePiEvent(active.session.id, {
+      type: "compaction_end",
+      reason: "manual",
+      aborted: false,
+      willRetry: false,
+      result: {
+        summary: "s",
+        tokensBefore: 80_000,
+        usage: {
+          input: 30_000,
+          output: 2_000,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 32_000,
+          cost: { input: 0.3, output: 0.1, cacheRead: 0, cacheWrite: 0, total: 0.4 },
+        },
+      },
+    } as unknown as SessionBackendEvent);
+    coordinator.handlePiEvent(active.session.id, {
+      type: "entry_appended",
+      entry: {
+        type: "usage",
+        kind: "cache_warm",
+        id: "usage-1",
+        timestamp: "2025-01-01T00:00:00.000Z",
+        provider: "anthropic",
+        model: "claude-sonnet",
+        note: "extension override",
+        usage: {
+          input: 0,
+          output: 1,
+          cacheRead: 20_000,
+          cacheWrite: 0,
+          totalTokens: 20_001,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.00042 },
+        },
+      },
+    } as unknown as SessionBackendEvent);
+
+    const notices = broadcast.mock.calls
+      .map(([, message]) => message)
+      .filter((message) => message.type === "notice")
+      .map((message) => message.message);
+    expect(notices).toEqual([
+      "Anthropic dropped 1 thinking block: recovered (details in session)",
+      "Compaction: 32k tokens billed (~$0.40)",
+      "Cache warmed (extension override): $0.00042",
+    ]);
+
+    const hidden = makeActiveSession();
+    hidden.sdkBackend = undefined;
+    const hiddenHarness = makeCoordinator(hidden);
+    hiddenHarness.coordinator.handlePiEvent(hidden.session.id, {
+      type: "entry_appended",
+      entry: {
+        type: "usage",
+        kind: "cache_warm",
+        id: "usage-1",
+        usage: { cost: { total: 0.00042 } },
+      },
+    } as unknown as SessionBackendEvent);
+    expect(
+      hiddenHarness.broadcast.mock.calls.some(([, message]) => message.type === "notice"),
+    ).toBe(false);
+  });
+
   it("keeps cache state when compaction fails without producing a result", () => {
     const active = makeActiveSession();
     active.sdkBackend = undefined;
-    active.showCacheMissNotices = true;
+    active.notices = { ...noticesOff(), cacheMisses: true };
     active.cacheMissModelPriceSource = {
       find: () => ({ cost: { cacheRead: 1 } }),
     };
