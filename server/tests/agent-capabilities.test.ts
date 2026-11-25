@@ -332,7 +332,6 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
   const catalog: AgentBuiltinPluginFact[] = [
     { name: "background-jobs", tools: ["bash", "background_job"] },
     { name: "oppi-sql-explorer", tools: ["sqlite_query", "sqlite_schema"] },
-    { name: "oppi-godot", tools: ["godot_export", "godot_status"] },
     { name: "secret", tools: ["secret_run", "secret_list"] },
     { name: "oppi-live-voice", tools: ["speak"] },
     { name: "oppi-notify", tools: ["notify"] },
@@ -341,7 +340,7 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
 
   it("keeps every unnamed plugin's tools out of an Agent, whatever its tools", () => {
     const compiled = compile({ name: "Worker" }, { builtinPlugins: catalog });
-    for (const tool of ["sqlite_query", "godot_export", "secret_run", "background_job"])
+    for (const tool of ["sqlite_query", "secret_run", "background_job"])
       expect(compiled.excluded, tool).toContain(tool);
     // It follows the Pi Tools setting, so Pi's own tools stay, `bash` included.
     expect(compiled.excluded).not.toContain("bash");
@@ -352,13 +351,7 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
       { name: "Reviewer", capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} } },
       { builtinPlugins: catalog },
     );
-    for (const tool of [
-      "sqlite_query",
-      "godot_export",
-      "secret_run",
-      "background_job",
-      "agents_create",
-    ]) {
+    for (const tool of ["sqlite_query", "secret_run", "background_job", "agents_create"]) {
       expect(compiled.excluded, tool).toContain(tool);
     }
   });
@@ -382,17 +375,21 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
     const compiled = compile(
       {
         name: "Reviewer",
-        capabilities: { tools: ["read", "bash"], plugins: ["background-jobs", "godot"], mcp: {} },
+        capabilities: {
+          tools: ["read", "bash"],
+          plugins: ["background-jobs", "sql-explorer"],
+          mcp: {},
+        },
       },
       {
         builtinPlugins: catalog.map((fact) =>
-          fact.name === "oppi-godot" ? { ...fact, extension: "godot" } : fact,
+          fact.name === "oppi-sql-explorer" ? { ...fact, extension: "sql-explorer" } : fact,
         ),
       },
     );
     expect(compiled.excluded).not.toContain("background_job");
-    expect(compiled.excluded).not.toContain("godot_export");
-    expect(compiled.excluded).toContain("sqlite_query");
+    expect(compiled.excluded).not.toContain("sqlite_query");
+    expect(compiled.excluded).toContain("secret_run");
   });
 
   it("keeps an unnamed plugin's tool out even when a read-only Agent names it in tools", () => {
@@ -403,7 +400,7 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
       {
         name: "Reviewer",
         capabilities: {
-          tools: ["read", "bash", "sqlite_query", "godot_export"],
+          tools: ["read", "bash", "sqlite_query", "secret_run"],
           plugins: [],
           mcp: {},
         },
@@ -411,7 +408,7 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
       { builtinPlugins: catalog },
     );
     expect(compiled.excluded).toContain("sqlite_query");
-    expect(compiled.excluded).toContain("godot_export");
+    expect(compiled.excluded).toContain("secret_run");
     expect(compiled.excluded).not.toContain("bash");
   });
 

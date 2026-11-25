@@ -271,7 +271,7 @@ export function compileAgentCapabilities(
     ...(notify ? [] : [AGENT_TOGGLE_TOOLS.notify.tool]),
     ...(subagent ? [] : [AGENT_TOGGLE_TOOLS.subagent.tool]),
     ...mcp.excludedTools,
-    // A feature plugin it never named stays out (`sqlite_query`, `godot_export`).
+    // A feature plugin it never named stays out (`sqlite_query`).
     ...unchosenBuiltinToolExclusions(keptPiTools, plugins, input.builtinPlugins),
   ];
 

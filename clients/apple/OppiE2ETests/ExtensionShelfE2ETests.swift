@@ -1,8 +1,7 @@
 import XCTest
 
 /// The `example-shelf` plugin against the real server on the scripted faux model: a durable chat
-/// in a workspace that holds a Godot game writes a picture, a PDF, and notes and starts a
-/// subagent, all in one codemode call. With the plugin on, the **Shelf** pill opens a pane of
+/// writes a picture, a PDF, and notes and starts a subagent, all in one codemode call. With the plugin on, the **Shelf** pill opens a pane of
 /// tiles (full screen on an iPhone), and the PDF's tile opens the file in that same pane, filling
 /// it, with Back to the tiles: no new pane on an iPad.
 ///
@@ -44,7 +43,6 @@ final class ExtensionShelfE2ETests: E2ETestCase {
             "-dev.chenda.Oppi.theme.mode", "manual",
             "-dev.chenda.Oppi.theme.id", "dark",
         ]
-        application.launchArguments += OppiTestLaunch.experimentArguments([.godotPane: true])
     }
 
     override func tearDownWithError() throws {
@@ -60,14 +58,14 @@ final class ExtensionShelfE2ETests: E2ETestCase {
             throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
         }
 
-        // A workspace holding Sword Lab, and the shelf turned on before the chat starts.
-        let game = try createLabWorkspaceFileFixture(
-            directoryName: "sword-lab",
-            filename: "project.godot",
-            base64: Data("config_version=5\n\n[application]\n\nconfig/name=\"Sword Lab\"\n".utf8).base64EncodedString()
+        // A workspace of its own, and the shelf turned on before the chat starts.
+        let fixture = try createLabWorkspaceFileFixture(
+            directoryName: "shelf-lab",
+            filename: "README.md",
+            base64: Data("# Shelf Lab\n".utf8).base64EncodedString()
         )
         let workspaceId = try createLabWorkspace(
-            named: "Shelf Lab", hostMount: game.hostMount
+            named: "Shelf Lab", hostMount: fixture.hostMount
         )
         try enableShelf()
         let session = try e2eLabAPIJSON(
@@ -80,11 +78,11 @@ final class ExtensionShelfE2ETests: E2ETestCase {
 
         sendMessage("faux:codemode \(Self.script)")
         // The faux model streams the script at four tokens a second, so the call takes minutes. The
-        // shelf is drawn after its tool round, while the reply still streams: three files, the
-        // subagent, and the game.
+        // shelf is drawn after its tool round, while the reply still streams: three files and the
+        // subagent.
         let pill = app.descendants(matching: .any)[Self.pill]
         XCTAssertTrue(pill.waitForExistence(timeout: 360), "The shelf pill did not appear")
-        let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'Shelf · 5'"), object: pill)
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'Shelf · 4'"), object: pill)
         XCTAssertEqual(XCTWaiter.wait(for: [counted], timeout: 30), .completed, "Pill reads \(String(describing: pill.value))")
         try saveLabScreenshot(name: "shelf-1-pill")
 
@@ -94,8 +92,8 @@ final class ExtensionShelfE2ETests: E2ETestCase {
         // The previews arrive after the tiles: the PDF's page count, the picture's size.
         let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'PDF · 1 page'"), object: report)
         XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 20), .completed, "PDF tile reads \(report.label)")
-        // The picture, the notes, the game, and the subagent, by the words their tiles read.
-        for words in ["sky", "plan", "Sword Lab", "reviewer"] {
+        // The picture, the notes, and the subagent, by the words their tiles read.
+        for words in ["sky", "plan", "reviewer"] {
             XCTAssertTrue(tile(labelContaining: words).exists, "No tile reads \(words)")
         }
         try saveLabScreenshot(name: "shelf-2-tiles")

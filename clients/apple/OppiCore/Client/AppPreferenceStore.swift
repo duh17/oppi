@@ -245,12 +245,11 @@ enum AppPreferenceStore {
     /// Features on trial, kept on this device (Settings → Experiments). Every flag
     /// defaults to off, and this is the one place their keys live,
     /// so iOS `AppPreferences.Experiments` and `SettingsCatalog` read one value. An
-    /// Experiment only hides an unfinished feature; whether the Godot pane or a plugin
-    /// page exists on a server is that server's switch (`ServerFeature`), and a feature
+    /// Experiment only hides an unfinished feature; whether a plugin page exists on a
+    /// server is that server's switch (`ServerFeature`), and a feature
     /// shows only where both allow it.
     enum Experiments {
         static let calendarEventsKey = "\(AppIdentifiers.subsystem).experiments.calendarEvents"
-        static let godotPaneKey = "\(AppIdentifiers.subsystem).experiments.godotPane"
         static let liveActivityKey = "\(AppIdentifiers.subsystem).experiments.liveActivity"
         /// The calendars Schedules leaves out, by EventKit identifier: a calendar added
         /// later shows until it is hidden.
@@ -260,9 +259,6 @@ enum AppPreferenceStore {
 
         /// Calendar Events: this device's events in the Schedules calendar.
         static var calendarEventsEnabled: Bool { flag(calendarEventsKey) }
-
-        /// Godot Pane: the launcher's Godot choice and Godot games in panes.
-        static var godotPaneEnabled: Bool { flag(godotPaneKey) }
 
         /// Live Activity: the Lock Screen card and each server's switch for it. While off,
         /// every server's card reads off and its saved choice is kept (`LiveActivitySettings`).
@@ -342,14 +338,13 @@ enum AppPreferenceStore {
         /// The kinds a person can set: Rex goes with Terminal, and a file with
         /// a folder (Files).
         enum Kind: String, CaseIterable, Sendable {
-            case terminal, files, web, games, sessions
+            case terminal, files, web, sessions
 
             var title: String {
                 switch self {
                 case .terminal: String(localized: "Terminal")
                 case .files: String(localized: "Files")
                 case .web: String(localized: "Web")
-                case .games: String(localized: "Games")
                 case .sessions: String(localized: "Sessions")
                 }
             }

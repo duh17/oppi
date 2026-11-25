@@ -196,7 +196,7 @@ describe("Storage config validation", () => {
     // on, so its `disabled` entry goes. Background jobs was on like the rest, so it is kept.
     expect(migrated?.experimental?.durableExtensions).toEqual({
       disabled: [],
-      enabled: ["cached-compaction", "ask", "background-jobs", "oppi.sessions", "oppi.godot"],
+      enabled: ["cached-compaction", "ask", "background-jobs", "oppi.sessions"],
     });
     // Once: a version-3 config that turned one of them off again keeps it off.
     const later = {
@@ -223,7 +223,7 @@ describe("Storage config validation", () => {
       Storage.validateConfig(before, dir, true).config?.experimental?.durableExtensions,
     ).toEqual({
       disabled: [],
-      enabled: ["ask", "oppi.sessions", "sql-explorer", "oppi.godot"],
+      enabled: ["ask", "oppi.sessions", "sql-explorer"],
     });
   });
 

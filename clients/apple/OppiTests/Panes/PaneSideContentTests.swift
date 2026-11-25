@@ -7,8 +7,8 @@ import Testing
 /// a new pane; a new pane on the kind's New Panes side (a terminal below, the
 /// rest to the right in landscape and below in portrait), by the fit rule;
 /// nothing (the open falls back to its opener's pane or the main pane) on a
-/// compact window or with no pane left to make. The chat, terminals, Rex and
-/// games are never replaced.
+/// compact window or with no pane left to make. The chat, terminals and Rex
+/// are never replaced.
 @Suite("Side content placement")
 struct PaneSideContentTests: PaneFixtureBuilding {
     private typealias Side = AppPreferenceStore.NewPanes.Side
@@ -18,7 +18,6 @@ struct PaneSideContentTests: PaneFixtureBuilding {
     private let launcher = PaneRoute.local(PaneLocalScreen.launcher(workspaceId: "w").token)
     private let terminal = PaneRoute.local(PaneLocalScreen.terminal(workspaceId: "w").token)
     private let rex = PaneRoute.local(PaneLocalScreen.rex.token)
-    private let game = PaneRoute.godot(project: "g")
 
     private func page() throws -> PaneRoute { .browser(try #require(URL(string: "https://example.com"))) }
 
@@ -44,7 +43,6 @@ struct PaneSideContentTests: PaneFixtureBuilding {
         case .sessions: .sessions(workspace: "w")
         case .terminal: terminal
         case .rex: rex
-        case .game: game
         case .git: .git(workspace: "w", worktree: nil)
         }
     }
@@ -87,8 +85,8 @@ struct PaneSideContentTests: PaneFixtureBuilding {
     private var chatAlone: PaneLayout { PaneLayout(single: leaf("chat")) }
 
     /// The defaults with nothing saved: a terminal or Rex opens below the
-    /// chat whichever way the window turns; a file, folder, page, session
-    /// list or game opens to its right in landscape and below in portrait.
+    /// chat whichever way the window turns; a file, folder, page or session
+    /// list opens to its right in landscape and below in portrait.
     @Test func eachKindOpensOnItsDefaultSideInBothOrientations() {
         for kind in PaneContentKind.allCases {
             let landscape: PaneEdge = kind.setting == .terminal ? .bottom : .right
@@ -109,9 +107,9 @@ struct PaneSideContentTests: PaneFixtureBuilding {
     }
 
     @Test func theSettingsKindsGroupTheContentKinds() {
-        #expect(PaneContentKind.allCases.map(\.setting) == [.files, .files, .web, .sessions, .terminal, .terminal, .games, .files])
+        #expect(PaneContentKind.allCases.map(\.setting) == [.files, .files, .web, .sessions, .terminal, .terminal, .files])
         #expect(AppPreferenceStore.NewPanes.Kind.allCases.map(AppPreferenceStore.NewPanes.sideDefault)
-            == [.below, .automatic, .automatic, .automatic, .automatic])
+            == [.below, .automatic, .automatic, .automatic])
     }
 
     /// With a terminal beside the chat, a new file pane splits the terminal's
@@ -163,10 +161,10 @@ struct PaneSideContentTests: PaneFixtureBuilding {
         #expect(place(.folder, in: cells) == .reuse(id("new")), "no Files pane, so the launcher")
     }
 
-    /// The chat, the source pane, a terminal, Rex, a game and a collapsed
+    /// The chat, the source pane, a terminal, Rex and a collapsed
     /// pane keep what they show: new content gets a pane of its own, even
     /// content of the same kind.
-    @Test func theChatTheSourceTerminalsRexAndGamesAreNeverReplaced() {
+    @Test func theChatTheSourceTerminalsAndRexAreNeverReplaced() {
         let wide = CGSize(width: 2400, height: 744)
         var cells = row([(leaf("chat"), 0.3), (leaf("t", terminal), 0.2), (leaf("rex", rex), 0.2), (leaf("doc", file), 0.3)])
         #expect(place(.file, in: cells, from: .row(id("doc")), size: wide) == .split(id("doc"), .right))
@@ -174,8 +172,6 @@ struct PaneSideContentTests: PaneFixtureBuilding {
         #expect(place(.rex, in: cells, from: .row(id("doc")), size: wide, side: .right) == .split(id("doc"), .right))
         cells.collapsed[id("doc")] = 0.3
         #expect(place(.file, in: cells, size: wide) == .split(id("t"), .right))
-        let playing = row([(leaf("chat"), 0.5), (leaf("game", game), 0.5)])
-        #expect(place(.game, in: playing, size: wide) == .split(id("game"), .right))
     }
 
     @Test func aCompactWindowOpensInTheMainPaneAsBefore() {
@@ -211,8 +207,6 @@ struct PaneSideContentTests: PaneFixtureBuilding {
         #expect(shown(.sessions(workspace: "w")) == .kind(.sessions))
         #expect(shown(terminal) == .kind(.terminal))
         #expect(shown(rex) == .kind(.rex))
-        #expect(shown(game) == .kind(.game))
-        #expect(shown(.local(PaneLocalScreen.godot.token)) == .kind(.game))
         #expect(shown(launcher) == .launcher)
         #expect(shown(.git(workspace: "w", worktree: nil)) == .kind(.git))
         #expect(shown(.commit(workspace: "w", sha: "9f86d08")) == .kind(.git))

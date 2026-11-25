@@ -19,14 +19,7 @@ import type { SchemeReader, SchemeViewer } from "./internal-urls.js";
 import type { McpService } from "./mcp-service.js";
 import type { ServerResourceService } from "./server-resource-service.js";
 import type { TraceEvent } from "./trace.js";
-import type {
-  GodotCommandRequest,
-  GodotCommandResult,
-  GodotLogPage,
-  GodotProject,
-  GodotProjectDetail,
-  Session,
-} from "./types.js";
+import type { Session } from "./types.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
@@ -191,15 +184,6 @@ export interface OppiDurableHost {
     api: DocumentReader & { readonly conversationId: ConversationId },
     context: Context,
   ): Promise<DurableSessionName | undefined>;
-  /**
-   * The games of the Session the conversation `api` is for, read like `sessionName`. Undefined
-   * for a conversation without a Session, a Session without a workspace, or while the server
-   * serves no games.
-   */
-  godot(
-    api: DocumentReader & { readonly conversationId: ConversationId },
-    context: Context,
-  ): Promise<OppiGodotHost | undefined>;
   /**
    * What the Session the conversation `api` is for has done so far, read like `sessionName`: the
    * files it changed and the subagent Sessions it started. It only reads. Undefined for a
@@ -616,49 +600,4 @@ export interface OppiInternalUrlsHost {
    * plugin's own scheme is its own prompt's to name.
    */
   describe(input: PromptInput, context: Context): Promise<string | undefined>;
-}
-
-// --- godot (`godot_*` tools) -------------------------------------------------------------------
-
-/**
- * The Godot pane's games for the `godot_*` tools, as one Session sees them: only the games
- * discovered in that Session's workspace. Any other id, a game of another workspace or one only
- * a publish created, is not found.
- */
-export interface OppiGodotHost {
-  /**
-   * The game a tool means: `ref` as an id or a name, else the only game with a player attached,
-   * else the only game in the Session's checkout, else the only one in its workspace.
-   */
-  resolve(
-    ref: string | undefined,
-  ): Promise<{ project: GodotProject } | { error: string; projects: GodotProject[] }>;
-  detail(projectId: string): Promise<GodotProjectDetail | undefined>;
-  /** Undefined for a game this Session cannot see. */
-  logs(
-    projectId: string,
-    query: { since?: number; limit?: number; level?: string },
-  ): GodotLogPage | undefined;
-  /** One command to one player; a failure, `not_found` included, is a result, never a throw. */
-  command(projectId: string, request: GodotCommandRequest): Promise<GodotCommandResult>;
-  captureBytes(
-    projectId: string,
-    captureId: string,
-  ): Promise<{ data: Uint8Array; mimeType: string } | undefined>;
-  /**
-   * The host folder `godot_export` exports from (the real path of the project folder) and the
-   * game's name, or why it cannot: a game this Session cannot see, or a sandboxed workspace
-   * (opening a project in Godot runs its tool scripts on the host).
-   */
-  exportSource(projectId: string): { dir: string; name: string } | { error: string };
-  /**
-   * Store a finished Web export folder (flat, with `index.html`). `path` serves it to the owner
-   * and paired devices (`/godot/<projectId>/web/<exportId>/`); `link` opens that one build for
-   * anyone holding it until `expiresAt` (ms), with no other access: a full URL when the server
-   * knows the address phones reach it at, else a path on it. The same bytes keep the same id.
-   */
-  adoptWebExport(
-    projectId: string,
-    folder: string,
-  ): Promise<{ exportId: string; path: string; link: string; expiresAt: number }>;
 }

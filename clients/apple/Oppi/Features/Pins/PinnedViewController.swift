@@ -2,7 +2,7 @@ import UIKit
 
 /// Pinned (route `.utility(.pinned)`): the window server's pins in two
 /// sections, each in its saved order. Sessions come first as wide cards;
-/// every other pin (games, web pages, folders, files, panels) is a tile in a
+/// every other pin (web pages, folders, files, panels) is a tile in a
 /// grid, as many across as fit. Where two tiles don't fit at their 160 pt
 /// minimum (a Slide Over or other narrow window), those pins draw as the
 /// File Browser's pin rows instead, and the tiles come back as the screen
@@ -13,11 +13,10 @@ import UIKit
 /// link does. A session this device has not loaded, or one the server says
 /// was deleted, draws as a plain pin row. A tile shows what its pin opens
 /// (`PinPreviewStore`): a PDF's first page or a picture, a folder's size
-/// and first items, a game's last frame and build, a web page's title and
-/// image; until a preview arrives, and for a pin that is gone or can't open
-/// here, its kind's glyph. Every pin opens as its link does (a folder or
-/// file beside the focused pane on a wide window); a gone one offers Remove
-/// Pin, and a game while Godot Pane is off here is dimmed and says so.
+/// and first items, a web page's title and image; until a preview arrives,
+/// and for a pin that is gone, its kind's glyph. Every pin opens as its link
+/// does (a folder or file beside the focused pane on a wide window); a gone
+/// one offers Remove Pin.
 ///
 /// `PinsSection` owns every pin's tap, menu, swipe, drag, and Edit mode.
 /// Edit shows a session card's delete and reorder controls and a tile's
@@ -273,7 +272,6 @@ final class PinnedViewController: UIViewController {
             detail: row.detail,
             keepsTitle: pin.label != nil,
             isGone: row.isGone,
-            isOff: row.isOff,
             isUnreadable: pin.status == .unreadable,
             isLocked: row.isLocked
         )
@@ -292,13 +290,13 @@ final class PinnedViewController: UIViewController {
             .empty(
                 title: String(localized: "Pins Unavailable"),
                 systemImage: "pin.slash",
-                message: String(localized: "Update Oppi on this server to pin sessions, files, folders, and games.")
+                message: String(localized: "Update Oppi on this server to pin sessions, files, and folders.")
             )
         } else if available, isEmpty {
             .empty(
                 title: String(localized: "Nothing Pinned Yet"),
                 systemImage: "pin",
-                message: String(localized: "Keep the sessions, files, folders, web pages, and games you return to here. Touch and hold one and choose Pin, or use Pin in a link\u{2019}s or a pane\u{2019}s menu.")
+                message: String(localized: "Keep the sessions, files, folders, and web pages you return to here. Touch and hold one and choose Pin, or use Pin in a link\u{2019}s or a pane\u{2019}s menu.")
             )
         } else {
             nil
@@ -313,7 +311,7 @@ final class PinnedViewController: UIViewController {
     /// A pin opens as its link does (`AppOpenRequest(link:)`): a session or
     /// thread over this screen; anything else as a pane link, beside the
     /// focused pane on a wide window (`inMainPane` false), else in the main
-    /// stack. A game the opener can't play (Godot Pane off) gets its toast.
+    /// stack.
     private func open(_ pin: Pin, serverId: String, inMainPane: Bool) {
         let link = PaneLink(server: serverId, route: pin.target)
         root.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: serverId), from: inMainPane ? .here : .link)

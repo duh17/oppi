@@ -21,26 +21,6 @@ enum OppiTestLaunch {
     /// screen, page, site, and theme), which an in-process reset can swap.
     static let screenEnvironmentPrefix = "SCREENSHOT_"
 
-    /// The experiments (Settings → Experiments; `AppPreferences.Experiments`,
-    /// keys repeated here). A launch states each one it depends on, so a value
-    /// left in the simulator's app container by another run cannot decide the
-    /// answer.
-    enum Experiment: String, Sendable {
-        case godotPane
-
-        var key: String {
-            switch self {
-            case .godotPane: "dev.chenda.Oppi.experiments.godotPane"
-            }
-        }
-    }
-
-    /// `-key YES` / `-key NO` for each experiment named.
-    static func experimentArguments(_ experiments: [Experiment: Bool]) -> [String] {
-        experiments
-            .sorted { $0.key.rawValue < $1.key.rawValue }
-            .flatMap { experiment, isOn in ["-\(experiment.key)", isOn ? "YES" : "NO"] }
-    }
     static let resetNotification = "dev.chenda.Oppi.test.reset"
 
     /// One token for the whole test process. The E2E target uses it for every

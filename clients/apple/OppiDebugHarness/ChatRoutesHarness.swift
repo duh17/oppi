@@ -1164,10 +1164,6 @@ private final class ChatRoutesURLProtocol: URLProtocol {
         if let view = ChatRoutesInternalURL.answer(request.httpMethod ?? "GET", url) {
             return respond(url, body: view, contentType: "application/json")
         }
-        if let game = ChatRoutesGodot.answer(request.httpMethod ?? "GET", url.path) {
-            if game.hangs { return }
-            return respond(url, body: game.body, contentType: game.contentType)
-        }
         switch (request.httpMethod ?? "GET", url.path) {
         case ("GET", "\(workspace)/git/status"):
             body = try? JSONEncoder().encode(ChatRoutesFixture.gitStatus)

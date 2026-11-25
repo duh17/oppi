@@ -134,7 +134,7 @@ export interface ScreenHost {
 
 /**
  * The loaded plugins' screens: the plugin host sets it after each first load. One process-wide
- * slot like the Godot one, outside `oppi/v1`.
+ * slot like the MCP one, outside `oppi/v1`.
  */
 let loaded: ScreenHost | undefined;
 

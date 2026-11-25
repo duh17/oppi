@@ -83,13 +83,6 @@ enum PaneEntries {
         coordinator.connection(for: serverId)
     }
 
-    /// A Godot leaf's (or its project list's) link to its own server; nil
-    /// until that server is connected.
-    static func godotLink(_ serverId: String, coordinator: ConnectionCoordinator) -> GodotLinkClient? {
-        guard let connection = connection(serverId, coordinator), let api = connection.apiClient else { return nil }
-        return GodotLinkClient(api: api) { [weak connection] project in connection?.makeGodotPlayerLink(project: project) }
-    }
-
     /// The pins of `serverId` and the client that changes them; nil until that
     /// server is connected, or when it keeps no pins (the launcher's Pinned group).
     static func pins(_ serverId: String, coordinator: ConnectionCoordinator) -> (store: PinStore, api: APIClient)? {
@@ -163,7 +156,7 @@ enum PaneEntries {
                 serverId: serverId, scope: .hostHome,
                 path: FileBrowserHostHomePath.directoryPath(rawPath: path ?? "~")
             ))
-        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .godot, .local, .unsupported:
+        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .local, .unsupported:
             return nil
         }
     }

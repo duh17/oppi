@@ -42,16 +42,10 @@ const CONFIG_VERSION = 3;
 const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
 /**
  * The extensions of the built-in features that shipped on before version 3: `ask`, background
- * jobs, `subagent`'s `oppi.sessions`, the SQL explorer and Godot (`OFF_BY_DEFAULT_PLUGINS` in
+ * jobs, `subagent`'s `oppi.sessions` and the SQL explorer (`OFF_BY_DEFAULT_PLUGINS` in
  * `durable-harness.ts`).
  */
-const FORMERLY_DEFAULT_EXTENSIONS = [
-  "ask",
-  "background-jobs",
-  "oppi.sessions",
-  "sql-explorer",
-  "oppi.godot",
-];
+const FORMERLY_DEFAULT_EXTENSIONS = ["ask", "background-jobs", "oppi.sessions", "sql-explorer"];
 const RETIRED_DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const RETIRED_DEFAULT_MAX_TURN_BYTES = 100 * 1024 * 1024;
 

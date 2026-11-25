@@ -769,7 +769,7 @@ function node(
 /**
  * One tile. It counts as a node, and its id shares the surface's one namespace: the host names the
  * tile's view by it. Its link is a pane link a pin could name, held to the pin rules (plain paths
- * inside their root, an http page that is not loopback, a Godot project id), with no `server=`:
+ * inside their root, an http page that is not loopback), with no `server=`:
  * a tile opens on the session's own server.
  */
 function tile(value: unknown, state: SurfaceLimitState): ExtensionUISurfaceTile {

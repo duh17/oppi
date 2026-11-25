@@ -105,7 +105,11 @@ describe("settings through a running server", () => {
 
     const events = await openAppEvents();
     try {
-      const plain = await request("PUT", "/server/features", SERVER_FEATURE_PRESETS.plainPi);
+      // An app from before the Godot pane was removed still sends its retired switch.
+      const plain = await request("PUT", "/server/features", {
+        ...SERVER_FEATURE_PRESETS.plainPi,
+        godotPane: false,
+      });
       expect(await plain.json()).toEqual(SERVER_FEATURE_PRESETS.plainPi);
       expect(await info()).toEqual(SERVER_FEATURE_PRESETS.plainPi);
       await events.next("features_changed");

@@ -3,7 +3,7 @@ import Foundation
 // Pane links (`oppi://sessions`, `file`, `files`, `git`, `panel`), decoded by
 // `PaneLinkCodec`. A link opens on the server it names, else the server it
 // came from, else the active one. A file, a folder, a workspace's sessions,
-// Git, a commit, a web page and a game are side content (`openSideContent`):
+// Git, a commit and a web page are side content (`openSideContent`):
 // beside the pane the link came from (the main pane for a link from outside
 // the app) where there is room, else in the main pane. `oppi://sessions` is
 // the All Sessions place, always in the main pane. Content the app cannot
@@ -12,9 +12,7 @@ import Foundation
 // leaf state (`PaneLeafStateViewController`), which turns into the content
 // when it can. A panel opens beside its session's chat
 // (`ScenePanes.openPanel`). A browser link needs no server, so it never
-// switches one; with no server at all it opens as a tapped web link does. A
-// Godot link opens only with the Godot Pane experiment on and a server that
-// offers it (its Godot Pane switch, and games to serve).
+// switches one; with no server at all it opens as a tapped web link does.
 extension AppOpener {
     func performPane(_ link: PaneLink, sourceServerID: String?, generation: UInt64) async -> AppOpenOutcome {
         if case .browser(let url) = link.route {
@@ -29,18 +27,8 @@ extension AppOpener {
             presentWebLink(url)
             return .finished
         }
-        if case .godot = link.route, !GodotPaneAvailability.isOn {
-            toast(PlatformCapabilities.godotPane
-                ? String(localized: "Turn on Godot Pane in Settings › Experiments to open Godot games")
-                : String(localized: "This build of Oppi can’t play Godot games"))
-            return .finished
-        }
         guard let serverId = link.server ?? sourceServerID ?? windowServerId else {
             toast(String(localized: "No server to open this link on"))
-            return .finished
-        }
-        if case .godot = link.route, !coordinator.server(serverId, offers: .godotPane) {
-            toast(String(localized: "Godot Pane is turned off on this server. Turn it on in Server Settings › Features."))
             return .finished
         }
         let entry = PaneStackEntry(serverId: serverId, route: link.route)
@@ -84,11 +72,10 @@ extension AppOpener {
                 generation: generation
             )
         }
-        // A game, a workspace's Git or a commit (`PaneGitScreens`), a
+        // A workspace's Git or a commit (`PaneGitScreens`), a
         // workspace's sessions, a folder or a file is side content; anything
         // else, or what the stores do not know yet, is the entry's leaf state.
         let kind: PaneContentKind? = switch link.route {
-        case .godot: .game
         case .git, .commit: .git
         default:
             switch PaneEntries.element(for: entry, coordinator: coordinator) {

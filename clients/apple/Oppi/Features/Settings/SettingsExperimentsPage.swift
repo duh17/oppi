@@ -2,8 +2,8 @@ import UIKit
 
 /// Settings > Experiments: features on trial, saved on this device, each off by
 /// default; where new panes open is Settings > Panes
-/// (`SettingsPanesViewController`). Calendar Events, Game Pane and Live Activity
-/// are declared in `SettingsCatalog` (`experimentCalendarEvents`, `experimentGodotPane`,
+/// (`SettingsPanesViewController`). Calendar Events and Live Activity are
+/// declared in `SettingsCatalog` (`experimentCalendarEvents`,
 /// `experimentLiveActivity`) and read and
 /// written through the app's device `SettingsStore`, so a switch saves as it flips
 /// and the feature follows without a relaunch. Live Voice still writes its own
@@ -15,9 +15,9 @@ import UIKit
 /// access, its section offers Calendars (which ones Schedules shows); refused, it
 /// offers the system Settings page where access is given back.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
-    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, godotPane, liveActivity }
+    enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity }
     enum Item: Hashable, Sendable {
-        case liveVoice, calendarEvents, godotPane, liveActivity
+        case liveVoice, calendarEvents, liveActivity
         /// Which calendars Schedules shows; with access only.
         case calendars
         /// Access was refused: opens Oppi's page in the system Settings.
@@ -72,7 +72,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         [
             AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
-            PlatformCapabilities.godotPane && AppPreferenceStore.Experiments.godotPaneEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
         ].count { $0 }
     }
@@ -88,13 +87,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
 
     override func sections() -> [ListSection<Section, Item>] {
         let calendarEvents = SettingsCatalog.experimentCalendarEvents
-        let godotPane = SettingsCatalog.experimentGodotPane
-        // Builds without the game engine, and the Mac, have no Godot pane (`PlatformCapabilities.godotPane`).
-        let godotPaneSection: [ListSection<Section, Item>] = PlatformCapabilities.godotPane ? [ListSection(
-            .godotPane,
-            footer: godotPane.copy.footer,
-            items: settingRows(godotPane, .godotPane) { .failure($0) }
-        )] : []
         return [
             ListSection(
                 .liveVoice,
@@ -106,7 +98,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
                 footer: calendarFooter,
                 items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
             ),
-        ] + godotPaneSection + liveActivitySection
+        ] + liveActivitySection
     }
 
     /// The Mac has no Live Activities (`PlatformCapabilities.liveActivities`).
@@ -140,7 +132,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         switch item {
         case .liveVoice: AnyHashable(isOn(AppPreferences.Experiments.liveVoiceKey))
         case .calendarEvents: settingInputs(SettingsCatalog.experimentCalendarEvents)
-        case .godotPane: settingInputs(SettingsCatalog.experimentGodotPane)
         case .liveActivity: settingInputs(SettingsCatalog.experimentLiveActivity)
         case .calendars: AnyHashable([
             settingInputs(SettingsCatalog.calendarEventsHiddenCalendars), AnyHashable(deviceCalendar.calendars().map(\.id)),
@@ -189,7 +180,7 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
-        case .liveVoice, .calendarEvents, .godotPane, .liveActivity:
+        case .liveVoice, .calendarEvents, .liveActivity:
             super.dequeue(item, at: indexPath)
         case .calendars: collectionView.dequeueConfiguredReusableCell(using: calendarsRow, for: indexPath, item: item)
         case .calendarAccess: collectionView.dequeueConfiguredReusableCell(using: calendarAccessRow, for: indexPath, item: item)
@@ -211,8 +202,6 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         switch item {
         case .calendarEvents:
             settingToggleRow(cell, SettingsCatalog.experimentCalendarEvents)
-        case .godotPane:
-            settingToggleRow(cell, SettingsCatalog.experimentGodotPane)
         case .liveActivity:
             settingToggleRow(cell, SettingsCatalog.experimentLiveActivity)
         case .liveVoice:

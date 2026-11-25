@@ -3,9 +3,8 @@
  *
  * The shelf shows as a pill above the composer ("Shelf · 4"). Tapping it opens a panel pane of
  * tiles, drawn as the Pinned screen draws pins: the files the chat wrote or changed (pictures,
- * PDFs, and documents first), the subagents it started, and the Godot game of its workspace. A
- * tap on a tile opens the file, the subagent's chat, or the game in the panel's pane, with Back to
- * the tiles.
+ * PDFs, and documents first) and the subagents it started. A tap on a tile opens the file or the
+ * subagent's chat in the panel's pane, with Back to the tiles.
  *
  * It has no tool and no state of its own: everything comes from what the server already knows
  * about the chat. After each round of tool calls a hook draws the shelf again.
@@ -34,7 +33,7 @@ import {
 
 /** A place on the shelf: an `oppi://` link, and the name to show instead of the place's own. */
 type Tile = { id: string; link: string; title?: string };
-type Shelf = { files: Tile[]; subagents: Tile[]; games: Tile[] };
+type Shelf = { files: Tile[]; subagents: Tile[] };
 
 /** A tiles node holds at most 12 tiles. */
 const SHOWN = 12;
@@ -88,19 +87,7 @@ async function load(
     ...(child.name ? { title: child.name } : {}),
   }));
 
-  // The game a `godot_*` tool would mean, or every game of the workspace when there are several.
-  const godot = await oppiHost().godot(conversation, context);
-  const found = godot ? await godot.resolve(undefined) : undefined;
-  const projects = !found ? [] : "project" in found ? [found.project] : found.projects;
-  const games = projects.map((project) => ({
-    id: tileId("game", project.id),
-    link: `oppi://godot?project=${query(project.id)}`,
-    title: project.name,
-  }));
-
-  return files.length + subagents.length + games.length > 0
-    ? { files, subagents, games }
-    : undefined;
+  return files.length + subagents.length > 0 ? { files, subagents } : undefined;
 }
 
 /** One group of tiles, or nothing when the group is empty. */
@@ -126,8 +113,8 @@ const shelf = surface<Shelf>({
   placement: { kind: "panel" },
   panel: { icon: "tray", size: "regular" },
   load,
-  view: ({ files, subagents, games }) => {
-    const count = files.length + subagents.length + games.length;
+  view: ({ files, subagents }) => {
+    const count = files.length + subagents.length;
     return {
       header: { title: "Shelf", subtitle: `${count} ${count === 1 ? "place" : "places"}` },
       pill: pill({ content: [text({ text: `Shelf · ${count}`, style: "headline" })] }),
@@ -140,7 +127,6 @@ const shelf = surface<Shelf>({
             children: [
               ...shelfGroup("files", "Files", files),
               ...shelfGroup("subagents", "Subagents", subagents),
-              ...shelfGroup("games", "Games", games),
             ],
           }),
         }),

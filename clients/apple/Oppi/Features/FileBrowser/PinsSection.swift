@@ -25,13 +25,9 @@ class PinsSection {
         /// Its kind's symbol, drawn where there is no file icon.
         let symbol: String
         let isDirectory: Bool
-        /// Not there (a deleted session or game too), or its workspace is
-        /// gone: dimmed, and a tap offers Remove Pin.
+        /// Not there, or its workspace is gone: dimmed, and a tap offers
+        /// Remove Pin.
         let isGone: Bool
-        /// A game while Godot Pane is off here (this build, the experiment, or
-        /// the server's switch): dimmed, it offers no Open or drag, and a tap
-        /// says why as a Godot link does.
-        let isOff: Bool
         let isLocked: Bool
         let isEditing: Bool
     }
@@ -134,18 +130,16 @@ class PinsSection {
         let locked = pin.target.workspaceId.map {
             ScopedLockService.shared.isLocked(.workspace(serverId: serverId, workspaceId: $0))
         } ?? false
-        let isOff = Self.isOff(pin, connection: connection)
         let filePath: String? = if case .file(_, let path, _) = pin.target { path } else { nil }
         return Row(
             id: pin.id,
             key: pin.target.pinKey,
             title: pin.displayName(names),
-            detail: isOff && !pin.isGone ? String(localized: "Godot Pane is off") : pin.subtitle(names),
+            detail: pin.subtitle(names),
             icon: filePath.map(FileIcon.forPath),
             symbol: pin.kind?.symbol ?? "pin",
             isDirectory: pin.kind == .folders,
             isGone: pin.isGone,
-            isOff: isOff,
             isLocked: locked,
             isEditing: isEditing
         )
@@ -200,19 +194,6 @@ class PinsSection {
         return PinNames(workspace: workspace, session: session)
     }
 
-    /// Whether `pin` is a game this device can't play from `connection`'s
-    /// server now, as `AppOpener` decides for a Godot link.
-    static func isOff(_ pin: Pin, connection: ServerConnection?) -> Bool {
-        isOff(pin.target, connection: connection)
-    }
-
-    /// Whether `route` is a game this device can't play from `connection`'s
-    /// server now.
-    static func isOff(_ route: PaneRoute, connection: ServerConnection?) -> Bool {
-        guard PinKind(route) == .games else { return false }
-        return !GodotPaneAvailability.isOn || connection?.offers(.godotPane) == false
-    }
-
     /// Rename, Unpin, and the pane items, as actions; none while editing.
     func accessibilityActions(_ row: Row) -> [UIAccessibilityCustomAction]? {
         row.isEditing ? nil : accessibilityActions(pinId: row.id)
@@ -220,11 +201,11 @@ class PinsSection {
 
     /// A pin as a list row, as the File Browser's listing draws its folders
     /// and files: the file's icon or the kind's symbol, the name over its
-    /// second line, and a chevron while it opens. One that is gone or off
-    /// here is dimmed. The list keeps its own background; `decorate` adds
+    /// second line, and a chevron while it opens. One that is gone is
+    /// dimmed. The list keeps its own background; `decorate` adds
     /// the pin's parts.
     static func configureRow(_ cell: UICollectionViewListCell, row: Row, palette: ThemePalette) {
-        let dimmed = row.isGone || row.isOff
+        let dimmed = row.isGone
         var content = UIListContentConfiguration.subtitleCell()
         if let icon = row.icon, !row.isGone {
             FileBrowserViewController.setListIcon(icon, on: &content)
@@ -338,10 +319,9 @@ class PinsSection {
         guard !isEditing, let pin = pin(pinId) else { return nil }
         let entry = pin.paneEntry(serverId: serverId)
         let prefix = identifierPrefix
-        let isOff = Self.isOff(pin, connection: hooks.connection())
         let configuration = UIContextMenuConfiguration(identifier: pinId as NSString, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            let source = isOff ? nil : hooks.paneSource()
+            let source = hooks.paneSource()
             let panes = source.map { source in
                 PaneOpenMenu.items(near: source) { [weak self, weak source] placement in
                     if placement == .here {
@@ -352,7 +332,7 @@ class PinsSection {
                     PaneOpenMenu.place(placement, from: source) { PaneOpenContent(entry: entry) }
                 }
             } ?? []
-            let open = isOff ? [] : panes.isEmpty
+            let open = panes.isEmpty
                 ? [Self.action(String(localized: "Open"), "arrow.up.forward.square", "\(prefix).pin.open") { [weak self] in
                     self?.select(pinId)
                 }]
@@ -384,7 +364,7 @@ class PinsSection {
     }
 
     func dragItems(pinId: String) -> [UIDragItem] {
-        guard !isEditing, let pin = pin(pinId), !pin.isGone, !Self.isOff(pin, connection: hooks.connection()) else { return [] }
+        guard !isEditing, let pin = pin(pinId), !pin.isGone else { return [] }
         let provider = NSItemProvider()
         provider.suggestedName = pin.displayName()
         let item = UIDragItem(itemProvider: provider)
@@ -402,8 +382,7 @@ class PinsSection {
             return true
         }
         let own = pin(pinId).map(Self.keepsOwnName) == true ? [unpin] : [rename, unpin]
-        guard let pin = pin(pinId), !Self.isOff(pin, connection: hooks.connection()),
-              let source = hooks.paneSource() else { return own }
+        guard let pin = pin(pinId), let source = hooks.paneSource() else { return own }
         let entry = pin.paneEntry(serverId: serverId)
         return own + PaneOpenMenu.accessibilityActions(near: source, includesOpenHere: false) { [weak source] placement in
             guard let source else { return }

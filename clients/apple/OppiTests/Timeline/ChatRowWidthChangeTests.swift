@@ -182,8 +182,8 @@ struct ChatRowWidthChangeTests {
     The divider between the chat and a pane holds the chat's rows at their width while it moves and \
     lays them out once where it comes to rest, so dragging stays smooth even with a long reply on screen.
 
-    Godot games run in a pane of their own, and the camera button sends a snapshot of the game's state \
-    to the chat, where an agent can read the scene tree and the last errors before it suggests a fix.
+    Web pages run in a pane of their own, and the share button sends the page's address and title \
+    to the chat, where an agent can read the page and the last errors before it suggests a fix.
     """
 
     private static let tableReply = """
@@ -191,7 +191,7 @@ struct ChatRowWidthChangeTests {
 
     | Area | What to try |
     | --- | --- |
-    | Games | Open Sword Lab, then Spark Drift: no relaunch. Try the camera button (Snapshot to Chat), and Ask Agent on an error |
+    | Web pages | Open a dev server, then another: no relaunch. Try the share button, and Ask Agent on an error |
     | Links | Tap a file, folder or web link in a chat: it opens beside the chat. Long-press for Right, Below or Here |
     | Panes | Drag a pane to the bottom edge: the highlight now shows the full bottom half |
     | Schedules (iPad) | Month view fills the card, with only the top-right arrows |

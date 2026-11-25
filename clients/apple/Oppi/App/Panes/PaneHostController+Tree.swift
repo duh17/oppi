@@ -141,7 +141,6 @@ extension PaneHostController {
             .flatMap { PaneEntries.entries(of: $0, rootServerId: "").last } ?? leaf.stack.last
         let route = entry?.route ?? .sessions(workspace: nil)
         if case .local(let token) = route, case .browser? = PaneLocalScreen(token) { return PaneMinimumSize.browser }
-        if case .local(let token) = route, case .godot? = PaneLocalScreen(token) { return PaneMinimumSize.list }
         return PaneMinimumSize.standard(for: route) ?? PaneMinimumSize.list
     }
 
@@ -665,10 +664,8 @@ extension PaneHostController {
             case .terminal?: String(localized: "Terminal")
             case .rex?: String(localized: "Rex")
             case .browser?: String(localized: "Web Page")
-            case .godot?: String(localized: "Godot")
             case .launcher?, nil: String(localized: "New Pane")
             }
-        case .godot(let project): project
         default: String(localized: "Pane")
         }
     }

@@ -14,7 +14,6 @@ import { SourceRateLimiter } from "../source-rate-limit.js";
 import { EXTENSION_NATIVE_UI_SERVER_CAPABILITIES } from "../extension-ui-contract.js";
 import { internalUrlViewSchemes } from "../internal-urls.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
-import { GODOT_CAPABILITY_VERSION } from "../godot/godot-protocol.js";
 import {
   loadedScreens,
   SCREENS_VERSION,
@@ -556,15 +555,12 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         promptContext: { version: 1 },
         // Saved pane routes: `GET|POST|PUT /pins` and the `pins_changed` app event.
         // v3: a pin's target is a pane route in the `protocol/links.json` route shape (a linkable
-        // pane other than Git and commits: sessions, files, panels, web pages, games), and a list
-        // read gives a game pin its game's `name`. v2 targets (`origin` with a `kind`) are gone.
+        // pane other than Git and commits: sessions, files, panels, web pages). v2 targets
+        // (`origin` with a `kind`) are gone.
         pins: { version: 3 },
         // `GET|POST …/sessions/{id}/internal-url[/stop]`: the app shows these schemes' URLs in
         // its viewer (a status, facts, a command, live output) and opens them from links.
         internalUrlViews: { version: 1, schemes: internalUrlViewSchemes() },
-        // Godot pane (`types/godot.ts`): `/godot` routes and `WS /godot/{id}/link` for players that
-        // declare `godot-pane:v1`.
-        godot: { version: GODOT_CAPABILITY_VERSION },
         // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`,
         // one integer for the whole vocabulary.
         screens: { v: SCREENS_VERSION },

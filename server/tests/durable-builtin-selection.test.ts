@@ -29,7 +29,6 @@ import { makeTempDir } from "./harness/temp-dir.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
 import { DurableNotify } from "../plugins/notify/server.js";
 import { DurableLiveVoice } from "../plugins/live-voice/server.js";
-import { serveGodotToSessions } from "../src/godot/godot-sessions.js";
 
 // What each kind of durable session selects, pinned by name: the built-in extensions, the tools
 // offered, and the prompt sections, in order, when the conversation is created and after it
@@ -579,42 +578,17 @@ describe("durable built-in selection", () => {
     await f.manager.stopSession(session.id);
   });
 
-  it("offers the game tools only while the session's workspace has a game", async () => {
-    // Godot ships off: the owner turned it on.
+  it("starts a session for a config that still names the removed Godot plugin and switch", async () => {
     const f = await fixture([], undefined, {
       experimental: { serverDurable: true, durableExtensions: { enabled: ["oppi.godot"] } },
-    });
+      features: { godotPane: true },
+    } as Partial<ServerConfig>);
     const { session, workspace } = workspaceSession(f, "host");
-    let gamesIn: string | undefined = workspace.id;
-    serveGodotToSessions({ hasGodotProjects: (id) => id === gamesIn, forSession: () => undefined });
-    try {
-      await f.manager.startSession(session.id, workspace);
-      const created = await selection(f, session.id);
-      expect(created.extensions).toContain("oppi.godot");
-      expect(created.tools).toEqual(expect.arrayContaining(["godot_status", "godot_capture"]));
-      expect(created.sections).toContain("godot-guidelines");
-      await f.manager.stopSession(session.id);
-
-      // The game left the workspace: the next attach drops the tools and their guideline.
-      gamesIn = "another-workspace";
-      await f.manager.startSession(session.id, workspace);
-      const reattached = await selection(f, session.id);
-      expect(reattached.extensions).not.toContain("oppi.godot");
-      expect(reattached.tools.filter((tool) => tool.startsWith("game_"))).toEqual([]);
-      expect(reattached.sections).not.toContain("godot-guidelines");
-      await f.manager.stopSession(session.id);
-
-      // The game is back but the Godot Pane switch is off: still no tools or guideline.
-      gamesIn = workspace.id;
-      f.storage.mutateConfig(() => ({ features: { godotPane: false } }));
-      await f.manager.startSession(session.id, workspace);
-      const switchedOff = await selection(f, session.id);
-      expect(switchedOff.extensions).not.toContain("oppi.godot");
-      expect(switchedOff.sections).not.toContain("godot-guidelines");
-      await f.manager.stopSession(session.id);
-    } finally {
-      serveGodotToSessions(undefined);
-    }
+    await f.manager.startSession(session.id, workspace);
+    const created = await selection(f, session.id);
+    expect(created.extensions).not.toContain("oppi.godot");
+    expect(created.tools.filter((tool) => tool.startsWith("godot_"))).toEqual([]);
+    await f.manager.stopSession(session.id);
   });
 
   it("gives a saved Agent a built-in it names even when an old switch left it disabled", async () => {

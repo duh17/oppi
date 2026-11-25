@@ -7,13 +7,12 @@ import UIKit
 
 /// What kind of place a pin opens: the Pinned screen's groups, in order.
 enum PinKind: Int, Hashable, Sendable, CaseIterable {
-    case sessions, games, web, panels, folders, files
+    case sessions, web, panels, folders, files
 
     /// Nil for a route a pin never names (`PaneRoute.isPinnable`).
     init?(_ route: PaneRoute) {
         switch route {
         case .session, .thread, .sessions: self = .sessions
-        case .godot: self = .games
         case .browser: self = .web
         case .panel, .read: self = .panels
         case .files, .hostFiles: self = .folders
@@ -25,7 +24,6 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
     var title: String {
         switch self {
         case .sessions: String(localized: "Sessions")
-        case .games: String(localized: "Games")
         case .web: String(localized: "Web Pages")
         case .panels: String(localized: "Panels")
         case .folders: String(localized: "Folders")
@@ -37,7 +35,6 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
     var symbol: String {
         switch self {
         case .sessions: "bubble.left.and.text.bubble.right"
-        case .games: "gamecontroller.fill"
         case .web: "globe"
         case .panels: "rectangle.righthalf.inset.filled"
         case .folders: "folder.fill"
@@ -108,7 +105,7 @@ extension PaneRoute {
 
     /// A pin row's identifier suffix: a Home path (`~/notebook`), a
     /// workspace place (`<workspace>:<path>`), else `<kind>:<what>`
-    /// (`session:<id>`, `game:<project>`, `git:<workspace>`, `browser:<url>`).
+    /// (`session:<id>`, `git:<workspace>`, `browser:<url>`).
     var pinKey: String {
         switch self {
         case .hostFiles(let path): path ?? "~"
@@ -125,7 +122,6 @@ extension PaneRoute {
         case .panel(let session, let id): "panel:\(session):\(id)"
         case .read(let session, let url): "read:\(session):\(url)"
         case .browser(let url): "browser:\(url.absoluteString)"
-        case .godot(let project): "game:\(project)"
         case .local(let token): "local:\(token.raw)"
         case .unsupported(let kind, _): "unsupported:\(kind)"
         }
@@ -187,10 +183,9 @@ extension Pin {
         return ownName(names)
     }
 
-    /// The target's own name (`PaneRoute.placeName`), with a game's name as
-    /// the server read it.
+    /// The target's own name (`PaneRoute.placeName`).
     func ownName(_ names: PinNames = .none) -> String {
-        target.placeName(names, gameName: name)
+        target.placeName(names)
     }
 
     /// The second line, the same in every list: why it cannot open, else
@@ -216,9 +211,8 @@ extension PaneRoute {
     static var notFound: String { String(localized: "Not found") }
 
     /// The place's own name: a file or folder's name (Home, or a workspace
-    /// root's workspace), a session's title, a game's name (`gameName`, as
-    /// the server read it), a web page's host.
-    func placeName(_ names: PinNames = .none, gameName: String? = nil) -> String {
+    /// root's workspace), a session's title, a web page's host.
+    func placeName(_ names: PinNames = .none) -> String {
         func last(_ path: String) -> String { (path as NSString).lastPathComponent }
         switch self {
         case .hostFiles(nil): return String(localized: "Home")
@@ -233,7 +227,6 @@ extension PaneRoute {
         case .panel(_, let id): return id
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
-        case .godot: return gameName ?? String(localized: "Game")
         case .git, .commit, .local, .unsupported: return ""
         }
     }

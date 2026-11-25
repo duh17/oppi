@@ -28,8 +28,6 @@ function makeServer() {
   mkdirSync(join(checkout, "reports"));
   const workspaces = new Map([["ws-1", { id: "ws-1", hostMount: checkout, runtime: "host" }]]);
   const sessions = new Set(["sess-release", "sess-review"]);
-  // The games the Godot service knows, by project id, with their names.
-  const games = new Map([["sword-lab-3fa9c2b1", "Sword Lab"]]);
   const events: number[] = [];
 
   function start() {
@@ -38,12 +36,6 @@ function makeServer() {
         getDataDir: () => dataDir,
         getWorkspace: (id: string) => workspaces.get(id),
         getSession: (id: string) => (sessions.has(id) ? { id } : undefined),
-      },
-      godot: {
-        detail: async (id: string) => {
-          const name = games.get(id);
-          return name === undefined ? undefined : { id, name };
-        },
       },
       appEvents: { emitPinsChanged: (revision: number) => events.push(revision) },
     } as unknown as RouteContext;
@@ -68,7 +60,7 @@ function makeServer() {
     writeFileSync(join(dataDir, "settings", "pins.json"), JSON.stringify(record));
   }
 
-  return { dataDir, home, checkout, workspaces, sessions, games, events, start, writeRecord };
+  return { dataDir, home, checkout, workspaces, sessions, events, start, writeRecord };
 }
 
 describe("pins routes", () => {
@@ -196,7 +188,8 @@ describe("pins routes", () => {
       { kind: "browser", url: "http://localhost:5173/" },
       { kind: "browser", url: "https://user:secret@example.com/" },
       { kind: "browser", url: `https://example.com/${"a".repeat(2048)}` },
-      { kind: "godot", project: "../sword-lab" },
+      // The removed Godot pane's game.
+      { kind: "godot", project: "sword-lab-3fa9c2b1" },
       { kind: "local", token: "outline" },
       { origin: "host", path: "~/notebook" },
     ]) {
@@ -241,7 +234,7 @@ describe("pins routes", () => {
   });
 });
 
-describe("session and game pins", () => {
+describe("session pins", () => {
   it("pins a session once and reads missing once the session is deleted, with its thread and panel", async () => {
     const server = makeServer();
     const call = server.start();
@@ -278,36 +271,11 @@ describe("session and game pins", () => {
     expect(gone.json.error).toBe("Session not found");
   });
 
-  it("pins a game with its name, follows a renamed game, and reads missing once it is gone", async () => {
-    const server = makeServer();
-    const call = server.start();
-    const target = { kind: "godot", project: "sword-lab-3fa9c2b1" };
-    const game = await call<PinAddResponse>("POST", { target });
-    expect(game.json.pins).toEqual([
-      expect.objectContaining({ id: game.json.pinId, target, status: "ok", name: "Sword Lab" }),
-    ]);
-
-    // The name is read with the status, so a renamed game shows its new name.
-    server.games.set("sword-lab-3fa9c2b1", "Sword Lab II");
-    expect((await call<PinsResponse>("GET")).json.pins[0]).toMatchObject({ name: "Sword Lab II" });
-
-    server.games.delete("sword-lab-3fa9c2b1");
-    const [gone] = (await call<PinsResponse>("GET")).json.pins;
-    expect(gone).toMatchObject({ status: "missing" });
-    expect(gone).not.toHaveProperty("name");
-
-    const unknown = await call<{ error: string }>("POST", {
-      target: { kind: "godot", project: "tide-7c01d2e4" },
-    });
-    expect(unknown.status).toBe(404);
-    expect(unknown.json.error).toBe("Game not found");
-  });
-
   it("keeps a web page and a worktree's file as they are", async () => {
     const server = makeServer();
     const call = server.start();
     for (const target of [
-      { kind: "browser", url: "https://docs.godotengine.org/en/stable/" },
+      { kind: "browser", url: "https://developer.apple.com/documentation/" },
       {
         kind: "file",
         origin: "workspace",
@@ -324,7 +292,7 @@ describe("session and game pins", () => {
   });
 });
 
-describe("Git and commit pins an earlier server saved", () => {
+describe("Git, commit, and game pins an earlier server saved", () => {
   it("leaves them out of the list and drops them on disk with the next change", async () => {
     const server = makeServer();
     server.writeRecord({
@@ -341,6 +309,12 @@ describe("Git and commit pins an earlier server saved", () => {
           id: "pin_Commit000003",
           target: { kind: "commit", workspace: "ws-1", sha: "9f86d08" },
           createdAt: 3,
+        },
+        // A game of the removed Godot pane.
+        {
+          id: "pin_SwordLab0004",
+          target: { kind: "godot", project: "sword-lab-3fa9c2b1" },
+          createdAt: 4,
         },
       ],
     });

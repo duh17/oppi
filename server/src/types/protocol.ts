@@ -657,7 +657,7 @@ export interface ExtensionUISurfaceElapsedNode extends ExtensionUISurfaceNodeBas
  * One tile of a `tiles` node: a place the host opens, drawn as the Pinned screen draws a pin. `id`
  * is unique across the surface. `link` is an `oppi://` pane link to a route a pin can name
  * (`protocol/links.json`), on the session's own server. Without `title` the tile shows the target's
- * own name; without `subtitle`, what the host reads of it (a PDF's pages, a game's build) or where
+ * own name; without `subtitle`, what the host reads of it (a PDF's pages) or where
  * it lives.
  */
 export interface ExtensionUISurfaceTile {

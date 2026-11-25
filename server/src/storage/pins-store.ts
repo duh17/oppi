@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { GODOT_PROJECT_ID } from "../godot/godot-protocol.js";
 import { HttpStatusError } from "../http-status-error.js";
 import { isRecord } from "../json-shape.js";
 import { cleanLabel, isLoopbackHost } from "../layout-validation.js";
@@ -17,8 +16,11 @@ const MAX_PIN_PATH_BYTES = 1024;
 const MAX_PIN_NAME_BYTES = 256;
 const MAX_PIN_URL_BYTES = 2048;
 const PIN_ID = /^pin_[A-Za-z0-9_-]{12}$/;
-/** Route kinds a link opens that a pin no longer names; a stored one is dropped on read. */
-const UNPINNED_KINDS = new Set(["git", "commit"]);
+/**
+ * Route kinds an earlier server pinned that this one does not: Git and commit routes (links only
+ * now), and the game of the removed Godot pane. A stored one is dropped on read.
+ */
+const UNPINNED_KINDS = new Set(["git", "commit", "godot"]);
 
 /**
  * `pins.json`. Version 2 stores pane routes; version 1 (folders, files, and sessions as
@@ -202,11 +204,6 @@ export function validatePinRoute(value: unknown): PinRoute {
         bad("web page pin names an http or https URL that is not loopback, at most 2 KiB");
       }
       return { kind: "browser", url: v.url as string };
-    case "godot":
-      if (!has("project") || typeof v.project !== "string" || !GODOT_PROJECT_ID.test(v.project)) {
-        bad("game pin names a Godot project id");
-      }
-      return { kind: "godot", project: v.project as string };
     default:
       return bad("pin names a pane route");
   }
@@ -396,7 +393,7 @@ export class PinsStore {
       ) {
         throw Error();
       }
-      // A Git or commit pin an earlier server saved is left out; the next change drops it on disk.
+      // A pin of a kind this server no longer pins is left out; the next change drops it on disk.
       const pins = value.pins
         .filter(
           (pin: unknown) =>

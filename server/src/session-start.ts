@@ -329,7 +329,6 @@ export class SessionStartCoordinator {
       getPromptHints: () => this.deps.storage.getConfig(),
       getMobileOutputGuideSettings: () => this.deps.storage.getMobileOutputGuideSettings(),
       mcpEnabled: () => featureOn(this.deps.storage.getConfig(), "mcp"),
-      godotEnabled: () => featureOn(this.deps.storage.getConfig(), "godotPane"),
       navigation: {
         lock: (fn) =>
           this.deps.runtimeManager.withWorkspaceLock(

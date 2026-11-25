@@ -36,8 +36,6 @@ import {
 import { DurableRuntime, type DurableHarness, type SessionHost } from "./durable-harness.js";
 import { mcpServerFacts } from "./durable-mcp.js";
 import { piBaseSystemPrompt, piToolNames, readPiDefaultTools } from "./pi-global-config.js";
-import { GODOT_EXTENSION, workspaceHasGodot } from "./godot/godot-sessions.js";
-import { featureOn } from "./server-features.js";
 import { durableStoreId } from "./session-runtime-capabilities.js";
 import { DURABLE_THREAD_KEY_PREFIX } from "./reserved-launch-keys.js";
 import { mintSessionId } from "./id.js";
@@ -340,10 +338,6 @@ export class DurableThreads {
     // The child's own Pi tools: its saved Agent's (plus codemode when an admitted MCP server needs
     // it), else what its parent offers.
     const piTools = sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name)));
-    // Godot only where a top-level launch would offer it: the Godot Pane switch on and a game in
-    // the workspace.
-    const godotOffered =
-      featureOn(this.deps.storage.getConfig(), "godotPane") && workspaceHasGodot(workspace.id);
     const { change, doc } = resolveDurableAgent({
       ...(saved ? { saved } : {}),
       ...choice,
@@ -360,9 +354,7 @@ export class DurableThreads {
       ...(compiled ? { compiled } : {}),
       enabled: (name) => this.deps.runtime.isExtensionEnabled(name),
       allowed: (name) => this.deps.runtime.isExtensionAllowed(name),
-      features: this.deps.runtime.featureBuiltIns.filter(
-        (plugin) => godotOffered || plugin.extension.name !== GODOT_EXTENSION,
-      ),
+      features: this.deps.runtime.featureBuiltIns,
       ask: this.deps.runtime.askExtension,
       piTools,
       codemode: this.deps.runtime.codemode,

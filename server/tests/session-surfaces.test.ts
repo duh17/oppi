@@ -559,7 +559,7 @@ describe("SessionSurfaces", () => {
     // A client without trees gets the v1 widget: one line per tile that opens its link.
     const widget = h.of("extension_ui_notification", "v1-projection")[0];
     expect(JSON.stringify(widget)).toContain(
-      '{"type":"text","id":"game:tide","spans":[{"text":"tide-3fa9c2b1","link":"oppi://godot?project=tide-3fa9c2b1"}]}',
+      '{"type":"text","id":"file:report","spans":[{"text":"report.pdf","link":"oppi://file?session=test-session-1&path=out/report.pdf"}]}',
     );
   });
 

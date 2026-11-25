@@ -84,13 +84,10 @@ function policyCell(event: EventDef): string {
     lines.push(`aggregate per 60 s: ${ops}`);
   }
   for (const slo of event.slo ?? []) {
-    const apart = slo.apart
-      ? `; except${where(slo.apart.where).replace(" when", "")}, reported as \`${slo.field}@${slo.apart.as}\``
-      : "";
     const split = slo.split
       ? `; limit ${slo.split.limit}${where(slo.split.where)}, judged as \`<device> ${slo.split.as}\``
       : "";
-    lines.push(`SLO \`${slo.field}\` ${sloRule(slo)}${where(slo.where)}${apart}${split}`);
+    lines.push(`SLO \`${slo.field}\` ${sloRule(slo)}${where(slo.where)}${split}`);
   }
   if (event.spansBackground) lines.push("kept across background");
   return lines.length > 0 ? lines.join("<br>") : "none";

@@ -147,11 +147,11 @@ struct PaneOpenChoices: Equatable {
         case .terminal?: false
         case .entry(let entry)?:
             switch entry.route {
-            case .browser, .godot: false
+            case .browser: false
             case .local(let token):
                 switch PaneLocalScreen(token) {
                 case .terminal?, .rex?, .browser?: false
-                case .launcher?, .godot?, nil: true
+                case .launcher?, nil: true
                 }
             default: true
             }

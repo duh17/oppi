@@ -78,7 +78,6 @@ describe("tiles validation", () => {
       "oppi://files?host=1",
       "oppi://panel?session=abc&id=jobs",
       "oppi://browser?url=https%3A%2F%2Fexample.com%2F",
-      "oppi://godot?project=tide-3fa9c2b1",
     ]) {
       expect(withLink(link), link).toBeUndefined();
     }
@@ -92,7 +91,7 @@ describe("tiles validation", () => {
     expect(withLink("oppi://file?path=a.txt")).toBe(
       'tile "t" link is invalid: missing (workspace)',
     );
-    expect(withLink("oppi://godot?project=tide&level=2")).toBe(
+    expect(withLink("oppi://panel?session=abc&id=jobs&level=2")).toBe(
       'tile "t" link is invalid: unknownParameter (level)',
     );
     expect(withLink("oppi://browser?url=http%3A%2F%2Flocalhost%3A5173%2F")).toBe(
@@ -112,9 +111,6 @@ describe("tiles validation", () => {
     );
     expect(withLink("oppi://file?host=1&path=/etc/passwd")).toMatch(
       /^tile "t" link: A Home file pin names a path inside ~\//,
-    );
-    expect(withLink("oppi://godot?project=../../tide")).toMatch(
-      /^tile "t" link: A game pin names a Godot project id/,
     );
   });
 

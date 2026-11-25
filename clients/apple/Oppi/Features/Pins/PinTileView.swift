@@ -15,12 +15,8 @@ struct PinTilePlace: Equatable {
     var keepsDetail = false
     /// Not there any more (`detail` says why): dimmed, its kind's glyph.
     var isGone = false
-    /// A game while Godot Pane is off here: dimmed.
-    var isOff = false
     var isUnreadable = false
     var isLocked = false
-
-    var isDimmed: Bool { isGone || isOff }
 
     /// A file's own icon; nil for every other place.
     var fileIcon: FileIcon? {
@@ -29,8 +25,8 @@ struct PinTilePlace: Equatable {
     }
 }
 
-/// The picture at the top of a pin's tile: a file's page or picture, a
-/// game's last frame, a web page's image or icon, else its kind's glyph.
+/// The picture at the top of a pin's tile: a file's page or picture, a web
+/// page's image or icon, else its kind's glyph.
 struct PinArtwork: Equatable {
     enum Fit: Equatable {
         /// A picture filling its frame.
@@ -45,30 +41,22 @@ struct PinArtwork: Equatable {
     var fit: Fit
     var tint: UIColor
     var backdrop: UIColor
-    /// A mark in the corner: the Godot logo over a game's frame.
-    var badge: UIImage?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.image === rhs.image && lhs.fit == rhs.fit && lhs.tint == rhs.tint
-            && lhs.backdrop == rhs.backdrop && lhs.badge === rhs.badge
+        lhs.image === rhs.image && lhs.fit == rhs.fit && lhs.tint == rhs.tint && lhs.backdrop == rhs.backdrop
     }
 
-    /// Godot's own blue, for its logo.
-    static let godotBlue = UIColor(red: 0.278, green: 0.549, blue: 0.749, alpha: 1)
-
     /// The artwork for a place of `kind` with what its preview has read so
-    /// far. A place that is gone or can't open here shows its kind's glyph,
-    /// dimmed.
+    /// far. A place that is gone shows its kind's glyph, dimmed.
     @MainActor
     static func make(kind: PinKind, place: PinTilePlace, preview: PinPreview?, palette: ThemePalette) -> Self {
         let ui = palette.ui
-        let dimmed = place.isDimmed
+        let dimmed = place.isGone
         let preview = dimmed ? nil : preview
         func glyph(_ image: UIImage?, _ tint: UIColor) -> Self {
             let color = dimmed ? ui.comment : tint
             return Self(image: image, fit: .glyph, tint: color, backdrop: color.withAlphaComponent(0.14))
         }
-        let godot = UIImage(named: "lang-godot")?.withRenderingMode(.alwaysTemplate)
         switch kind {
         case .files:
             if let image = preview?.image {
@@ -83,11 +71,6 @@ struct PinArtwork: Equatable {
             return glyph(icon.uiImage(pointSize: 28).withRenderingMode(.alwaysTemplate), icon.color)
         case .folders:
             return glyph(UIImage(systemName: "folder.fill"), ui.blue)
-        case .games:
-            if let image = preview?.image {
-                return Self(image: image, fit: .fill, tint: godotBlue, backdrop: ui.bgDark, badge: godot)
-            }
-            return glyph(godot ?? UIImage(systemName: kind.symbol), godotBlue)
         case .web:
             if let image = preview?.image {
                 return Self(image: image, fit: .fill, tint: ui.fg, backdrop: ui.bgDark)
@@ -108,8 +91,6 @@ struct PinArtwork: Equatable {
 /// its backdrop.
 final class PinArtworkView: UIView {
     private let imageView = UIImageView()
-    private let badgeBackground = UIView()
-    private let badgeView = UIImageView()
     /// Puts the glyph in the top corner instead of the middle (a folder's tile).
     var glyphAtCorner = false {
         didSet { setNeedsLayout() }
@@ -124,12 +105,6 @@ final class PinArtworkView: UIView {
         imageView.layer.shadowRadius = 4
         imageView.layer.shadowOffset = CGSize(width: 0, height: 1)
         addSubview(imageView)
-        badgeBackground.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        badgeBackground.layer.cornerRadius = 7
-        badgeBackground.layer.cornerCurve = .continuous
-        badgeView.contentMode = .scaleAspectFit
-        badgeBackground.addSubview(badgeView)
-        addSubview(badgeBackground)
         isAccessibilityElement = false
     }
 
@@ -145,9 +120,6 @@ final class PinArtworkView: UIView {
         imageView.contentMode = artwork.fit == .fill ? .scaleAspectFill : .scaleAspectFit
         imageView.clipsToBounds = artwork.fit == .fill
         imageView.layer.shadowOpacity = artwork.fit == .page ? 0.35 : 0
-        badgeView.image = artwork.badge
-        badgeView.tintColor = PinArtwork.godotBlue
-        badgeBackground.isHidden = artwork.badge == nil
         setNeedsLayout()
     }
 
@@ -170,9 +142,6 @@ final class PinArtworkView: UIView {
             let side = min(bounds.width, bounds.height) * 0.36
             imageView.frame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
         }
-        let badge = min(26, bounds.height * 0.22)
-        badgeBackground.frame = CGRect(x: 8, y: bounds.maxY - badge - 8, width: badge, height: badge)
-        badgeView.frame = badgeBackground.bounds.insetBy(dx: 4, dy: 4)
     }
 }
 
@@ -194,14 +163,14 @@ final class PinTileView: UIView {
         var isLocked: Bool
 
         /// A tile's name and line of detail: why it can't open, else what
-        /// its preview read (a PDF's pages and size, a folder's items, a
-        /// game's build), else where it lives. A web page shows its title
+        /// its preview read (a PDF's pages and size, a folder's items), else
+        /// where it lives. A web page shows its title
         /// over its host unless the place has a name of its own.
         @MainActor
         static func make(place: PinTilePlace, kind: PinKind, preview: PinPreview?, palette: ThemePalette) -> Self {
             var title = place.title
             var detail = place.detail
-            if !(place.isDimmed || place.isUnreadable) {
+            if !(place.isGone || place.isUnreadable) {
                 switch (kind, place.route) {
                 case (.web, .browser(let url)):
                     if !place.keepsTitle, let pageTitle = preview?.title, !pageTitle.isEmpty {
@@ -211,7 +180,7 @@ final class PinTileView: UIView {
                 case (.folders, _) where !place.keepsDetail:
                     let parts = [preview?.detail, place.detail].compactMap { $0 }
                     detail = parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
-                case (.files, _) where !place.keepsDetail, (.games, _) where !place.keepsDetail:
+                case (.files, _) where !place.keepsDetail:
                     detail = preview?.detail ?? place.detail
                 default:
                     break
@@ -222,7 +191,7 @@ final class PinTileView: UIView {
                 title: title,
                 detail: detail,
                 children: kind == .folders ? preview?.children ?? [] : [],
-                isDimmed: place.isDimmed,
+                isDimmed: place.isGone,
                 isLocked: place.isLocked
             )
         }

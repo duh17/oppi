@@ -259,7 +259,6 @@ Plain Pi is chat, sessions and files. Every larger feature is a switch the serve
 | `terminal` | Hides **Terminal** in the sidebar, in new panes, and in the chat and workspace bars |
 | `rex` | Hides **Rex** in the sidebar, Rex in new panes, and Rex links, in this server's windows. Independent of Terminal |
 | `herdr` | A terminal opened from this server's windows on a Herdr host opens a plain shell. Also needs Terminal |
-| `godotPane` | Hides Godot games in new panes, and Godot links. Hiding only: sessions keep their Godot tools. Also needs the Godot Pane Experiment on each device |
 | `browserPane` | **Web Pages in Panes**: web links open in a sheet instead of a pane |
 
 Turn them on and off in Server Settings → **Features**, which applies at once on every connected device. **Plain Pi** there turns them all off, and **Turn All On** brings them back. From the host, `oppi config set features plainPi` (or `all`) sets every switch, and `oppi config set features.terminal true` sets one; those apply at the next restart. A switch that is not set is on, so older apps and older config files see every feature. Terminal settings, saved SSH hosts, and terminals already open stay on each device.

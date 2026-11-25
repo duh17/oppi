@@ -343,21 +343,6 @@
       }
     ],
     [
-      "extension_96e10ce18d3b664eab28ab13a1cfa0b0a6467b54610a0c7071ef0a08c682bf9a",
-      {
-        "name": "oppi-godot",
-        "enabled": true,
-        "tools": [
-          "godot_capture",
-          "godot_export",
-          "godot_input",
-          "godot_logs",
-          "godot_reload",
-          "godot_status"
-        ]
-      }
-    ],
-    [
       "extension_400a0ad4cd885920135c9f295e61d631c3850adb96da3554450d11c592c8393b",
       {
         "name": "oppi-live-voice",

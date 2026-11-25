@@ -330,19 +330,6 @@ enum SettingsCatalog {
         )
     }
 
-    /// Godot Pane: Godot games from the server in a pane beside the chat. Nothing
-    /// runs until a Godot pane opens; the engine then runs for the app's launch.
-    static let experimentGodotPane = SettingDeclaration<Bool>(
-        id: "settings.experiments.godotPane",
-        key: AppPreferenceStore.Experiments.godotPaneKey,
-        storage: .device(perServer: false),
-        default: AppPreferenceStore.Experiments.enabledDefault,
-        copy: SettingCopy(
-            title: String(localized: "Godot Pane"),
-            footer: String(localized: "Adds Godot to a new pane’s choices: Godot projects in the server’s workspaces, played beside the chat. A new export reaches the pane by itself. Oppi plays one game per launch. A server can also turn it off in Server Settings › Features.")
-        )
-    )
-
     /// Live Activity: the Lock Screen card. While off, no server's card shows, Server
     /// Settings hides each server's switch, and every server is told this phone shows
     /// none; turning it on brings each server's saved choice back. Effects live in

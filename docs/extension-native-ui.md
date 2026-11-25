@@ -600,7 +600,7 @@ A client that cannot tick the node gets the count as it was when the server sent
 
 ### Tiles
 
-A `tiles` node shows places as the Pinned screen shows pins, in rows of as many as fit: a file's first page or picture, a folder's first items, a game's last frame, a session. In a panel pane, a tap opens the place in that same pane, with **Back** to the tiles. Elsewhere, such as the chat's drawer, a tap opens the place as its link opens: beside the chat on a wide window, or in the chat's stack on an iPhone. A tile loads its preview as soon as it is drawn, without a tap, and like a pin it can name any place on the session's server.
+A `tiles` node shows places as the Pinned screen shows pins, in rows of as many as fit: a file's first page or picture, a folder's first items, a session. In a panel pane, a tap opens the place in that same pane, with **Back** to the tiles. Elsewhere, such as the chat's drawer, a tap opens the place as its link opens: beside the chat on a wide window, or in the chat's stack on an iPhone. A tile loads its preview as soon as it is drawn, without a tap, and like a pin it can name any place on the session's server.
 
 ```ts
 tiles({
@@ -616,15 +616,15 @@ tiles({
 | --- | --- |
 | `items` | 1 to 12 tiles, each `{ id, link, title?, subtitle? }`. |
 | `id` | A stable identifier, unique across the surface, like a node `id`. Each tile counts as a node toward the surface's 300. |
-| `link` | An `oppi://` pane link to a place a pin can name: a session, thread, or session list, a file or folder, a panel, a web page, or a Godot game. |
-| `title` | The name to show. Without it the tile shows the place's own name: a file's name, a session's title, a game's name. |
-| `subtitle` | The line under the name. Without it the tile shows what Oppi reads of the place (a PDF's pages and size, a folder's items, a game's build), or where it lives. |
+| `link` | An `oppi://` pane link to a place a pin can name: a session, thread, or session list, a file or folder, a panel, or a web page. |
+| `title` | The name to show. Without it the tile shows the place's own name: a file's name, a session's title. |
+| `subtitle` | The line under the name. Without it the tile shows what Oppi reads of the place (a PDF's pages and size, a folder's items), or where it lives. |
 
 The server refuses a surface with a tile whose link is not a pane link, breaks the link rules in `protocol/links.json`, or names a place a pin cannot: a Git link, a path that leaves its folder, a host file outside `~/`, or another server (`server=`). A `title` and a `subtitle` take at most 200 characters. A tile has no `action`, `tone`, or other field of a node, and a pill cannot hold one.
 
-If the place is gone (the file was deleted, the session or game removed), its tile is dimmed, says **Not found**, and opens nothing.
+If the place is gone (the file was deleted, the session removed), its tile is dimmed, says **Not found**, and opens nothing.
 
-The shipped `example-shelf` plugin uses tiles for the files a chat wrote, its subagents, and its game. It has no tool: a hook draws it again after each round of tool calls, and `oppiHost().sessionActivity` reads what the session did. See its [source](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf).
+The shipped `example-shelf` plugin uses tiles for the files a chat wrote and its subagents. It has no tool: a hook draws it again after each round of tool calls, and `oppiHost().sessionActivity` reads what the session did. See its [source](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf).
 
 ## Panel panes
 

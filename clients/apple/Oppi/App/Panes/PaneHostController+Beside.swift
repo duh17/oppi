@@ -1,7 +1,7 @@
 import UIKit
 
 // The side arm of `SceneNavigation.open`: side content (a file, a folder, a
-// web page, a session list, Git, a terminal, a game) lands in the pane the
+// web page, a session list, Git, a terminal) lands in the pane the
 // table names beside the one it came from, and the layout follows. A pane
 // already showing the same kind takes it in place of what it showed; else a
 // new pane splits beside the opener.
@@ -17,10 +17,6 @@ extension PaneHostController {
         // A chat shows in one pane: a row or a link for it lands in the main
         // pane however the caller names it.
         guard !route.isChat else { return nil }
-        // A game already on screen shows there rather than opening twice.
-        if kind == .game, let shown = panes.cellLayout.leaves.first(where: { panes.stack(of: $0.id)?.top == route }) {
-            return .reuse(shown.id)
-        }
         return PanePlacement.sideContent(
             kind,
             from: origin,

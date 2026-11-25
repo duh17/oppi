@@ -4,7 +4,7 @@ import Foundation
 // panes. `SceneNavigation.open(_:from:beside:)` is the one entry, and it reads
 // this file alone: a place replaces the main leaf's route, a chat lands on its
 // list or over what shows, a page opens over its opener, and side content (a
-// file, a folder, a web page, a session list, Git, a terminal, a game) fills a
+// file, a folder, a web page, a session list, Git, a terminal) fills a
 // pane already showing its kind or a launcher, else opens a new pane beside
 // the one it came from, else falls back to the pane its opener named.
 // A side the person picks is not decided here: Open in New Pane to the Right
@@ -20,7 +20,6 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     case sessions
     case terminal
     case rex
-    case game
     /// A workspace's Git or one commit.
     case git
 
@@ -32,17 +31,16 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
         case .webPage: .web
         case .sessions: .sessions
         case .terminal, .rex: .terminal
-        case .game: .games
         }
     }
 
     /// Whether a pane already showing this kind takes another in its place.
-    /// A terminal, Rex and a game are live surfaces of their own: one is
-    /// never replaced, so another always gets an empty launcher or a new pane.
+    /// A terminal and Rex are live surfaces of their own: one is never
+    /// replaced, so another always gets an empty launcher or a new pane.
     var replacesItsKind: Bool {
         switch self {
         case .file, .folder, .webPage, .sessions, .git: true
-        case .terminal, .rex, .game: false
+        case .terminal, .rex: false
         }
     }
 
@@ -54,14 +52,12 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
         case .files, .hostFiles: self = .folder
         case .browser: self = .webPage
         case .sessions: self = .sessions
-        case .godot: self = .game
         case .git, .commit: self = .git
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .browser?: self = .webPage
             case .terminal?: self = .terminal
             case .rex?: self = .rex
-            case .godot?: self = .game
             case .launcher?, nil: return nil
             }
         case .session, .thread, .panel, .read, .unsupported: return nil

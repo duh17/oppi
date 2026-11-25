@@ -22,7 +22,6 @@ struct SidebarRowTests {
         case file
         case folder
         case terminal
-        case game
         case webPage
         case launcher
 
@@ -37,7 +36,6 @@ struct SidebarRowTests {
             case .file: .entry(PaneStackEntry(serverId: server, route: .file(.host, path: "notes/a.md", line: nil)))
             case .folder: .fileBrowser(FileBrowserNavTarget(serverId: server, workspaceId: "workspace-1", path: "notes/"))
             case .terminal: .terminal(TerminalNavTarget { UIViewController() })
-            case .game: .entry(PaneStackEntry(serverId: server, route: .godot(project: "tide-runner")))
             case .webPage: .entry(PaneStackEntry(serverId: server, route: .browser(URL(string: "https://example.test/page")!)))
             case .launcher:
                 .entry(PaneStackEntry(serverId: server, route: .local(PaneLocalScreen.launcher(workspaceId: "workspace-1").token)))

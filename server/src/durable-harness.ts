@@ -82,7 +82,6 @@ import { OPPI_CALLER_SESSION_ID_ENV } from "./session-caller-identity.js";
 import { properLockfile } from "./pi-lockfile.js";
 import { DURABLE_STORE_LOCK_STALE_MS } from "./durable-store-lock.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
-import { godotForConversation } from "./godot/godot-sessions.js";
 import { mcpForPlugins } from "./mcp-service.js";
 import { skillsForPlugins } from "./server-resource-service.js";
 import { requireDurableStoreId } from "./session-runtime-capabilities.js";
@@ -291,7 +290,7 @@ const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-
 /**
  * Built-in plugins that ship off, by plugin name: a bare session is plain Pi, so every feature that
  * adds a tool or prompt text is opted into: `ask`, background jobs (without it `bash` is Pi's),
- * `subagent`, the SQL explorer and Godot; the examples plugin authors read and copy; and
+ * `subagent` and the SQL explorer; the examples plugin authors read and copy; and
  * `cached-compaction`, which changes how a session's compactions are summarized. A session
  * without a saved Agent selects one only while the server config lists its extension in
  * `experimental.durableExtensions.enabled`; the `disabled` list is for every other plugin. A saved
@@ -304,7 +303,6 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "background-jobs",
   "subagents",
   "oppi-sql-explorer",
-  "oppi-godot",
   "oppi-cached-compaction",
   "oppi-example-board",
   "oppi-example-bookmarks",
@@ -368,7 +366,7 @@ async function sessionHostOf(
  * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
  * every runtime of the process, bound once before the first package loads.
  */
-const durableHost: Omit<OppiDurableHost, "godot" | "mcp" | "skills"> = {
+const durableHost: Omit<OppiDurableHost, "mcp" | "skills"> = {
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
@@ -2062,7 +2060,6 @@ export class DurableHarness {
     if (!durableHostBound) {
       bindOppiHost({
         ...durableHost,
-        godot: godotForConversation,
         mcp: mcpForPlugins,
         skills: skillsForPlugins,
       });

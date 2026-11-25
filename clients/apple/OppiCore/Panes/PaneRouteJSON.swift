@@ -7,7 +7,7 @@ import Foundation
 /// `.unsupported` route has no link and does not encode.
 extension PaneRoute: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, id, workspace, worktree, origin, session, path, line, sha, url, project
+        case kind, id, workspace, worktree, origin, session, path, line, sha, url
     }
 
     init(from decoder: any Decoder) throws {
@@ -38,7 +38,6 @@ extension PaneRoute: Codable {
                 throw DecodingError.dataCorruptedError(forKey: .url, in: c, debugDescription: "not a URL")
             }
             self = .browser(url)
-        case "godot": self = .godot(project: try string(.project))
         case let kind:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown route kind \(kind)")
         }
@@ -98,9 +97,6 @@ extension PaneRoute: Codable {
         case .browser(let url):
             try c.encode("browser", forKey: .kind)
             try c.encode(url.absoluteString, forKey: .url)
-        case .godot(let project):
-            try c.encode("godot", forKey: .kind)
-            try c.encode(project, forKey: .project)
         case .local, .unsupported:
             throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "a route with no link"))
         }

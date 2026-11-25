@@ -10,7 +10,6 @@ The Apple clients render and control server-owned and terminal-owned Pi sessions
 | [Media, files, and sharing](architecture-client/media-files.md) | Content access, current-file routes, file editing, Quick Session intake |
 | [Renderer change map](architecture-client/change-map.md) | Adding a document renderer; cleanup targets |
 | [Where to look in code](architecture-client/code-map.md) | File pointers by area |
-| [Godot](architecture-client/godot.md) | Engine, sandbox |
 | [Durable conversation stream](architecture-server/durable-conversation-stream.md#apple-client) | Client replica |
 
 `ServerConnection` is the facade and cross-store workflow owner; each state machine inside it has its own owner:
@@ -120,7 +119,7 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 ## Server features and Experiments
 
 - **Rule:** a server switch (`ServerFeature`, `features` in `/server/info`) says whether a feature exists on that server for every device; a device Experiment (Settings → Experiments) only hides a feature that is unfinished. A feature shows when both allow it. A graduating feature loses its Experiment and keeps its switch; a device-only feature (Calendar Events) has no switch.
-- **Reading:** `ServerConnection.offers(_:)` is the one answer, from `ServerInfo.appCapabilities`; an older server without `features` offers everything, and the Godot pane also needs `capabilities.godot`. Entry points read the switch of the server they belong to: the window's (sidebar, Terminal page), the leaf's (pane launcher, Web Pages in Panes, Godot), the chat's (bar, Quick Session), or the link's.
+- **Reading:** `ServerConnection.offers(_:)` is the one answer, from `ServerInfo.appCapabilities`; an older server without `features` offers everything. Entry points read the switch of the server they belong to: the window's (sidebar, Terminal page), the leaf's (pane launcher, Web Pages in Panes), the chat's (bar, Quick Session), or the link's.
 - Terminal, Rex and Herdr hide entry points only in that server's windows: `SSHTerminalMultiplexerAccess.offered(by:)`; Terminal settings and terminals already open stay device-level. Herdr needs Terminal (it runs in an SSH shell); Rex does not (`Capabilities.offers`).
 - **Changes:** `features_changed` re-reads `/server/info`; a save from this device updates the connection at once (`liveServerAfterWrite`). The server switches and Plain Pi live in Server Settings → Features (`ServerFeaturesViewController`).
 

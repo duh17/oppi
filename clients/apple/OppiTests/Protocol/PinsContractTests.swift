@@ -26,7 +26,7 @@ struct PinsContractTests {
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("pins-http.json"))
         let pins = fixture.list.pins
         #expect(pins.map(\.status) == [
-            .ok, .ok, .missing, .unreadable, .workspaceMissing, .unknown, .ok, .missing, .ok, .missing,
+            .ok, .ok, .missing, .unreadable, .workspaceMissing, .unknown, .ok, .missing,
             .ok, .ok, .ok, .ok, .ok,
         ])
         #expect(pins.map(\.target) == [
@@ -38,17 +38,13 @@ struct PinsContractTests {
             .hostFiles(path: "~/Volumes/Archive"),
             .session("2f6c1a9e-session"),
             .session("deleted-session"),
-            .godot(project: "sword-lab-3fa9c2b1"),
-            .godot(project: "tide-7c01d2e4"),
-            .browser(try #require(URL(string: "https://docs.godotengine.org/en/stable/"))),
+            .browser(try #require(URL(string: "https://developer.apple.com/documentation/"))),
             .panel(session: "2f6c1a9e-session", id: "subagents"),
             .thread("7d1e-root"),
             .sessions(workspace: "ws-1"),
             .file(.workspace(id: "ws-1", worktree: "wt-feature"), path: "src/app.ts", line: 12),
         ])
         #expect(pins[1].label == "Reports")
-        #expect(pins[8].name == "Sword Lab")
-        #expect(pins[9].name == nil, "a gone game has no name")
         #expect(fixture.add.pinId == "pin_Reports00002")
         #expect(fixture.conflict.code == "revision_conflict")
         #expect(fixture.conflict.current == fixture.list)

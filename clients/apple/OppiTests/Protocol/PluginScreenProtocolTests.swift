@@ -50,7 +50,7 @@ struct PluginScreenProtocolTests {
         // The switches ride along: every feature on in the fixture.
         let capabilities = try #require(info.appCapabilities)
         #expect(ServerFeature.allCases.allSatisfy { info.features?[$0.rawValue] == true })
-        #expect(ServerFeature.allCases.filter { $0 != .godotPane }.allSatisfy(capabilities.offers))
+        #expect(ServerFeature.allCases.allSatisfy(capabilities.offers))
 
         // Another vocabulary hides them all.
         guard case .object(var fields) = try Self.fixture().serverInfo else { return }

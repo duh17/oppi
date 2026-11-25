@@ -1,6 +1,5 @@
-// The file browse/read rows and the Godot pane's rows live in their own modules, one area each.
+// The file browse/read rows live in their own module.
 import { fileRouteSpecs } from "../file-route-specs.js";
-import { godotRouteSpecs } from "../godot/godot-route-specs.js";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type RouteSurface = "core" | "admin" | "internal";
@@ -1417,7 +1416,6 @@ const rawApiRouteSpecs = [
     surface: "admin",
     auth: "owner",
   },
-  ...godotRouteSpecs,
 ] as const satisfies readonly ApiRouteSpec[];
 
 export const apiRouteSpecs: readonly ApiRouteSpec[] = rawApiRouteSpecs;

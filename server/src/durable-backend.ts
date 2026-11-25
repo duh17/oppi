@@ -154,21 +154,6 @@ import type { PluginExtension } from "./oppi-v1.js";
 import { managedProjectTrustContext, resolveManagedProjectTrust } from "./project-trust.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
 import { MAIN_WORKTREE_ID } from "./worktrees.js";
-import { GODOT_EXTENSION, workspaceHasGodot } from "./godot/godot-sessions.js";
-
-/**
- * The built-ins without `oppi.godot` unless the Godot Pane switch is on and the workspace has a
- * Godot project, so a session pays for the `godot_*` tools and their guideline only where they can
- * work and the owner wants them. Asked again on every attach.
- */
-function offeredGodot(
-  extensions: readonly Extension[],
-  options: Pick<DurableBackendOptions, "godotEnabled" | "workspace">,
-): Extension[] {
-  return options.godotEnabled?.() !== false && workspaceHasGodot(options.workspace?.id)
-    ? [...extensions]
-    : extensions.filter((extension) => extension.name !== GODOT_EXTENSION);
-}
 
 const log = createLogger({ base: { component: "durable-backend" } });
 
@@ -208,8 +193,6 @@ interface DurableBackendOptions {
   getMobileOutputGuideSettings?: () => RevisionedEnabled;
   /** The server's MCP switch (`features.mcp`), read at each attach: off opens no MCP servers. */
   mcpEnabled?: () => boolean;
-  /** The server's Godot Pane switch (`features.godotPane`), read at each attach. Absent means on. */
-  godotEnabled?: () => boolean;
   /** What `navigateTree` needs from the session's owner; without it the session cannot. */
   navigation?: DurableNavigation;
 }
@@ -663,7 +646,7 @@ export class DurableBackend implements AgentBackend {
       ...(!target.compiled && session.launch?.tools ? { policy: session.launch.tools } : {}),
       runtime,
       base: [
-        ...offeredGodot(host.runtime.builtInsFor(runtime), options),
+        ...host.runtime.builtInsFor(runtime),
         ...host.runtime.packageExtensionsFor(runtime, target.hostExtensionIds),
       ],
       loaded: host.runtime.loadedPackages,
@@ -672,9 +655,7 @@ export class DurableBackend implements AgentBackend {
       agentOptsIn: true,
       enabled: (name) => host.runtime.isExtensionEnabled(name),
       allowed: (name) => host.runtime.isExtensionAllowed(name),
-      features: host.runtime.featureBuiltIns.filter((plugin) =>
-        offeredGodot([plugin.extension], options).includes(plugin.extension),
-      ),
+      features: host.runtime.featureBuiltIns,
       ask: host.runtime.askExtension,
       piTools: target.piTools,
       codemode: host.runtime.codemode,
@@ -733,11 +714,7 @@ export class DurableBackend implements AgentBackend {
       notifies,
       launched?.doc?.builtIns ?? (launched?.doc?.agent ? "allowed" : undefined),
     );
-    const builtIns = [
-      ...offeredGodot(attached, options),
-      ...(codemode ? [host.runtime.codemode] : []),
-    ];
-    const unofferedGodot = attached.filter((extension) => !builtIns.includes(extension));
+    const builtIns = [...attached, ...(codemode ? [host.runtime.codemode] : [])];
     let conversation: Conversation;
     if (id !== undefined) {
       const existing = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
@@ -794,7 +771,6 @@ export class DurableBackend implements AgentBackend {
                   ...(notifies || !host.runtime.notifyExtension
                     ? []
                     : [host.runtime.notifyExtension]),
-                  ...unofferedGodot,
                   ...(codemode ? [] : [host.runtime.codemode]),
                 ],
               },

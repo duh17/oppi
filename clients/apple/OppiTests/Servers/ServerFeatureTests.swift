@@ -61,7 +61,7 @@ struct ServerFeatureTests {
         #expect(rexOnly.map(\.place) == [.allSessions, .utility(.agents), .utility(.schedules), .utility(.extensions), .utility(.rex)])
     }
 
-    @Test("A new pane offers Terminal, Rex, Web Page and Godot only where the server does")
+    @Test("A new pane offers Terminal, Rex and Web Page only where the server does")
     func paneLauncherFollowsTheSwitches() {
         typealias Choice = PaneLauncherViewController.Choice
         #expect(Choice.offered { _ in false } == [.sessions, .files])
@@ -103,41 +103,8 @@ struct ServerFeatureTests {
         #expect(switches.allSatisfy { store.read($0).current == false })
     }
 
-    @Test("The Features list has a Godot Pane switch, and its Experiment sentence, only in a build with the game engine")
-    func featuresListFollowsTheGameEngine() throws {
-        let server = try #require(PairedServer(
-            from: ServerCredentials(
-                host: "features.test", port: 7749, token: "sk_test", name: "features",
-                scheme: .https, serverFingerprint: "features-server"
-            ),
-            sortOrder: 0
-        ))
-        let transport = FakeSettingsTransport(fields: Self.plainPi.mapValues { JSONValue.bool($0) }, revision: nil)
-        let store = SettingsStore(serverId: server.id, server: ServerAdapter { _ in transport })
-
-        func page(godotPane: Bool) -> ServerFeaturesViewController {
-            ServerFeaturesViewController(server: server, settings: store, godotPane: godotPane)
-        }
-        func rows(godotPane: Bool) -> [ServerFeaturesViewController.Item] {
-            page(godotPane: godotPane).sections().flatMap(\.items)
-        }
-        func panesFooter(godotPane: Bool) -> String? {
-            page(godotPane: godotPane).sections().first { $0.id == .panes }?.footer
-        }
-
-        // Every other switch, in the same order: only the Godot Pane row differs.
-        #expect(rows(godotPane: true).contains(.feature(.godotPane)))
-        #expect(rows(godotPane: true).filter { $0 != .feature(.godotPane) } == rows(godotPane: false))
-        // Its footer points at Settings > Experiments, which such a build has not.
-        #expect(panesFooter(godotPane: true)?.contains("Experiment") == true)
-        #expect(panesFooter(godotPane: false)?.contains("Experiment") == false)
-        #expect(panesFooter(godotPane: false)?.contains("With Web Pages in Panes off") == true)
-        // The Godot Pane row is in the same group as Web Pages in Panes, which every build has.
-        #expect(rows(godotPane: false).contains(.feature(.browserPane)))
-    }
-
-    @Test("The Features row's count covers only the switches the screen lists, so a build without the engine counts nine")
-    func summaryFollowsTheEngine() async {
+    @Test("The Features row reads All On, or how many of the switches are on")
+    func summaryCountsTheSwitches() async {
         let allOn = Dictionary(uniqueKeysWithValues: ServerFeature.allCases.map { ($0.rawValue, JSONValue.bool(true)) })
         var rexOff = allOn
         rexOff[ServerFeature.rex.rawValue] = .bool(false)
@@ -147,15 +114,8 @@ struct ServerFeatureTests {
             return store
         }
 
-        // Every switch on reads the same either way.
-        let everySwitchOn = await store(allOn)
-        #expect(ServerFeaturesViewController.summary(everySwitchOn, godotPane: true) == "All On")
-        #expect(ServerFeaturesViewController.summary(everySwitchOn, godotPane: false) == "All On")
-        // One switch off: the numbers follow the nine rows a build without the engine lists,
-        // and the switch it does not list never counts either way.
-        let oneOff = await store(rexOff)
-        #expect(ServerFeaturesViewController.summary(oneOff, godotPane: true) == "9 of 10 On")
-        #expect(ServerFeaturesViewController.summary(oneOff, godotPane: false) == "8 of 9 On")
+        #expect(ServerFeaturesViewController.summary(await store(allOn)) == "All On")
+        #expect(ServerFeaturesViewController.summary(await store(rexOff)) == "8 of 9 On")
     }
 
     @Test("Herdr is part of Terminal and goes off with it; Rex stands alone")

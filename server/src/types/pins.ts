@@ -10,8 +10,6 @@
  *   `worktree` names one), to a session's copy, or, for `origin: "host"`, written `~/…` in the
  *   server's home folder; a `files` path of `null` is the root (the home folder for `host`).
  * - `browser` URLs are http or https, at most 2 KiB, with no user-info, and not loopback.
- * - `godot` names a Godot project id (`GodotProject.id`), stable for the same project folder of
- *   the same checkout.
  * - Git and commit routes are links only; a pin never names them.
  */
 export type PinRoute =
@@ -33,8 +31,7 @@ export type PinRoute =
   | { kind: "panel"; session: string; id: string }
   /** A session's internal URL in the app's viewer (`proc://bash-3`). */
   | { kind: "read"; session: string; url: string }
-  | { kind: "browser"; url: string }
-  | { kind: "godot"; project: string };
+  | { kind: "browser"; url: string };
 
 export interface Pin {
   /** `pin_` and 12 base64url characters. */
@@ -47,7 +44,7 @@ export interface Pin {
 
 /**
  * What a list read found at the target, checked once per read where the server can tell:
- * `missing` when a session, file, folder, or game is gone (or a file became a folder);
+ * `missing` when a session, file, or folder is gone (or a file became a folder);
  * `unreadable` when the server may not read it; `workspaceMissing` when its workspace is gone;
  * `unknown` when the check took too long (a sleeping disk). A target the server does not check
  * (a web page, a worktree's file) reads `ok`.
@@ -56,8 +53,6 @@ export type PinStatus = "ok" | "missing" | "unreadable" | "workspaceMissing" | "
 
 export interface PinWithStatus extends Pin {
   status: PinStatus;
-  /** A game pin's game name as the server knows it now; absent for other pins and a gone game. */
-  name?: string;
 }
 
 /** `GET /pins` and `PUT /pins`; also the `current` of a 409 `revision_conflict`. */

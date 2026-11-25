@@ -85,8 +85,8 @@ function summarize(
 }
 /**
  * The running server's MCP management as built-in plugins reach it (`oppiHost().mcp()`): the
- * newest service, until it is disposed. One process-wide slot like the Godot one, outside
- * `oppi/v1`, so plugin code cannot replace it.
+ * newest service, until it is disposed. One process-wide slot, outside `oppi/v1`, so plugin code
+ * cannot replace it.
  */
 let servedToPlugins: McpService | undefined;
 

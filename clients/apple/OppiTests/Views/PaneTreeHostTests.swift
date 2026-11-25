@@ -327,22 +327,6 @@ struct PaneTreeHostTests {
         #expect(panes.cellLayout.focus == side, "focus stays in the pane that navigated")
     }
 
-    /// A game a link names is a `.godot` side pane: the app's own screen for it,
-    /// not a leaf state and not a second kind of route.
-    @Test func aGodotEntryOpensAsItsOwnPane() throws {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        defer { host.hide() }
-        let panes = host.scenePanes
-        let entry = PaneStackEntry(serverId: "s", route: .godot(project: "tide-runner"))
-        let game = try #require(panes.split(panes.mainLeafID, edge: .right, showing: .entry(entry)))
-        host.act { host.panes.syncSplitLeaves() }
-
-        #expect(panes.stack(of: game)?.top == .entry(entry), "the pane's route is the game")
-        let screen = try #require(host.panes.splitLeaves[game]?.controller.viewControllers.first as? GodotPaneViewController)
-        #expect(screen.gameSlot.project == "tide-runner", "the pane plays the game the entry names")
-        #expect(screen.navigationItem.title == "tide-runner")
-    }
-
     /// A closed pane leaves nothing behind: no route, and no session-list search
     /// of its own.
     @Test func aClosedPaneForgetsItsRouteAndSearch() throws {

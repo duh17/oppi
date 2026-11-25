@@ -109,7 +109,6 @@ export type ServerFeature =
   | "terminal"
   | "rex"
   | "herdr"
-  | "godotPane"
   | "browserPane";
 
 export interface ServerConfig {

@@ -31,12 +31,6 @@ type Located =
   | { kind: "workspaceMissing" }
   | { kind: "missing" };
 
-/** What a list read found at a target, and a game's name. */
-interface Checked {
-  status: PinStatus;
-  name?: string;
-}
-
 function errorCode(error: unknown): string | undefined {
   return isRecord(error) && typeof error.code === "string" ? error.code : undefined;
 }
@@ -89,8 +83,7 @@ async function probe(located: Located, folder: boolean): Promise<PinStatus> {
  * as it opens that route's link, through the same routes and locks. Adding a pin checks what the
  * server can: a session (or a thread's or panel's session) exists; a folder or file in the home
  * folder or a workspace's main checkout opens the way the File Browser would open it; a workspace
- * exists; the Godot service knows a game (whatever the Godot Pane switch says). A web page, a
- * worktree's file, and a session copy's file are kept as they are. Git and commit routes are
+ * exists. A web page, a worktree's file, and a session copy's file are kept as they are. Git and commit routes are
  * refused. Changes send `pins_changed`.
  */
 export function createPinRoutes(
@@ -123,39 +116,31 @@ export function createPinRoutes(
   }
 
   /** What is at a pin's route now, where the server can tell; `ok` where it does not check. */
-  async function check(route: PinRoute): Promise<Checked> {
+  async function check(route: PinRoute): Promise<PinStatus> {
     switch (route.kind) {
       case "sessions":
-        return { status: workspaceStatus(route.workspace) };
+        return workspaceStatus(route.workspace);
       case "session":
       case "thread":
-        return { status: sessionStatus(route.id) };
+        return sessionStatus(route.id);
       case "panel":
       case "read":
-        return { status: sessionStatus(route.session) };
+        return sessionStatus(route.session);
       case "file":
-        if (route.origin === "host")
-          return { status: await probe(locate({ home: route.path }), false) };
-        if (route.origin === "session") return { status: sessionStatus(route.session) };
+        if (route.origin === "host") return probe(locate({ home: route.path }), false);
+        if (route.origin === "session") return sessionStatus(route.session);
         // A worktree comes and goes with its work; only the main checkout is probed.
-        if (route.worktree !== null) return { status: workspaceStatus(route.workspace) };
-        return {
-          status: await probe(locate({ workspace: route.workspace, path: route.path }), false),
-        };
+        if (route.worktree !== null) return workspaceStatus(route.workspace);
+        return probe(locate({ workspace: route.workspace, path: route.path }), false);
       case "files": {
         const at =
           "origin" in route
             ? { home: route.path ?? "~" }
             : { workspace: route.workspace, path: route.path ?? "" };
-        return { status: await probe(locate(at), true) };
+        return probe(locate(at), true);
       }
       case "browser":
-        return { status: "ok" };
-      case "godot": {
-        // Right after a restart the stored game stands in until discovery has walked once.
-        const game = await ctx.godot?.detail(route.project);
-        return game ? { status: "ok", name: game.name } : { status: "missing" };
-      }
+        return "ok";
     }
   }
 
@@ -164,12 +149,12 @@ export function createPinRoutes(
     const pins = await Promise.all(
       list.pins.map(async (pin): Promise<PinWithStatus> => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<Checked>((resolve) => {
-          timer = setTimeout(() => resolve({ status: "unknown" }), timeoutMs);
+        const timeout = new Promise<PinStatus>((resolve) => {
+          timer = setTimeout(() => resolve("unknown"), timeoutMs);
         });
-        const { status, name } = await Promise.race([check(pin.target), timeout]);
+        const status = await Promise.race([check(pin.target), timeout]);
         clearTimeout(timer);
-        return name === undefined ? { ...pin, status } : { ...pin, status, name };
+        return { ...pin, status };
       }),
     );
     return { revision: list.revision, pins };
@@ -184,8 +169,6 @@ export function createPinRoutes(
       case "panel":
       case "read":
         return "Session not found";
-      case "godot":
-        return "Game not found";
       case "file":
         return route.origin === "session" ? "Session not found" : "Nothing to pin at that path";
       default:
@@ -199,7 +182,7 @@ export function createPinRoutes(
     }
     const target = validatePinRoute(body.target);
     const label = validatePinLabel(body.label);
-    const { status } = await check(target);
+    const status = await check(target);
     if (status !== "ok") throw new PinsError(404, notFound(target, status));
     const result = store.add(target, label);
     if (result.changed) ctx.appEvents?.emitPinsChanged(result.revision);

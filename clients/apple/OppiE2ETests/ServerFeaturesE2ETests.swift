@@ -35,7 +35,7 @@ final class ServerFeaturesE2ETests: E2ETestCase {
     }
 
     private static let featureNames = [
-        "agents", "schedules", "skills", "extensions", "mcp", "terminal", "rex", "herdr", "godotPane", "browserPane",
+        "agents", "schedules", "skills", "extensions", "mcp", "terminal", "rex", "herdr", "browserPane",
     ]
 
     func testPlainPiLeavesChatSessionsAndFilesAndOneSwitchComesBack() throws {
@@ -57,7 +57,7 @@ final class ServerFeaturesE2ETests: E2ETestCase {
         expectSidebar(showing: [])
         try saveLabScreenshot(name: "server-features-\(device)-plain-pi-sidebar")
         if isPad {
-            expectLauncher(offering: ["sessions", "files"], hiding: ["terminal", "web", "godot"])
+            expectLauncher(offering: ["sessions", "files"], hiding: ["terminal", "web"])
             try saveLabScreenshot(name: "server-features-\(device)-plain-pi-launcher")
         }
 
@@ -71,7 +71,7 @@ final class ServerFeaturesE2ETests: E2ETestCase {
         expectSidebar(showing: ["workspace.terminal.open"])
         try saveLabScreenshot(name: "server-features-\(device)-terminal-back-sidebar")
         if isPad {
-            expectLauncher(offering: ["sessions", "files", "terminal"], hiding: ["web", "godot"])
+            expectLauncher(offering: ["sessions", "files", "terminal"], hiding: ["web"])
         }
     }
 

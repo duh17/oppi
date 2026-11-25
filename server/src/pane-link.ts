@@ -40,16 +40,7 @@ export interface PaneLinkError {
 
 export type PaneLinkResult = { ok: true; link: PaneLink } | { ok: false; error: PaneLinkError };
 
-const STRICT_ROUTES = new Set([
-  "sessions",
-  "file",
-  "files",
-  "git",
-  "panel",
-  "read",
-  "browser",
-  "godot",
-]);
+const STRICT_ROUTES = new Set(["sessions", "file", "files", "git", "panel", "read", "browser"]);
 
 function fail(code: PaneLinkErrorCode, detail?: string): PaneLinkResult {
   return { ok: false, error: detail === undefined ? { code } : { code, detail } };
@@ -176,7 +167,6 @@ const ALLOWED: Record<string, readonly string[]> = {
   file: ["workspace", "worktree", "host", "session", "path"],
   files: ["workspace", "host", "path"],
   browser: ["url"],
-  godot: ["project"],
   panel: ["session", "id"],
   read: ["session", "url"],
 };
@@ -234,10 +224,6 @@ function decodeStrict(
       const url = required("url");
       if (!url) return fail("missing", "url");
       return isPinnableURL(url) ? ok({ kind: "browser", url }) : fail("invalidValue", "url");
-    }
-    case "godot": {
-      const project = required("project");
-      return project ? ok({ kind: "godot", project }) : fail("missing", "project");
     }
     case "read": {
       const session = required("session");

@@ -38,10 +38,8 @@ struct PinnedScreenTests {
             place("pin_OldPlan00004", "~/Desktop/old-plan", "directory", "missing"),
             session("pin_OldChat00005", "sess-deleted", "missing"),
             session("pin_Review000006", "sess-review", "ok"),
-            route("pin_SwordLab0007", #"{"kind":"godot","project":"sword-lab-3fa9c2b1"}"#, "ok", extra: #","name":"Sword Lab""#),
-            route("pin_OldGame00008", #"{"kind":"godot","project":"tide-7c01d2e4"}"#, "missing"),
             // An address that never answers: the page's own title never replaces its host here.
-            route("pin_GodotDocs010", #"{"kind":"browser","url":"https://docs.example.invalid/en/stable/"}"#, "ok"),
+            route("pin_WebDocs00010", #"{"kind":"browser","url":"https://docs.example.invalid/en/stable/"}"#, "ok"),
             place("pin_Report000011", "~/Books/report.pdf", "file", "ok"),
             route("pin_AppTs0000012", #"{"kind":"file","origin":"workspace","workspace":"ws-oppi","worktree":"\#(worktreeId)","path":"src/app.ts","line":null}"#, "ok"),
         ]
@@ -74,7 +72,6 @@ struct PinnedScreenTests {
         size: CGSize,
         regular: Bool,
         pinsAvailable: Bool = true,
-        godot: Bool = false,
         requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
     ) async throws -> ShellWindow {
         let scope = TestURLProtocol.routeScope { request in try Self.answer(request, requests: requests) }
@@ -82,10 +79,7 @@ struct PinnedScreenTests {
         let serverId = "sha256:pinned-\(UUID().uuidString)"
         let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
         let connection = try #require(root.coordinator.connection(for: serverId))
-        connection.setSplitStreamCapabilitiesForTesting(
-            pins: pinsAvailable,
-            features: godot ? nil : [ServerFeature.godotPane.rawValue: false]
-        )
+        connection.setSplitStreamCapabilitiesForTesting(pins: pinsAvailable)
         connection.sessionStore.upsert(makeTestSession(id: "sess-release", name: "Write the release notes", status: .busy))
         connection.sessionStore.upsert(makeTestSession(id: "sess-review", name: "Review the pins change", status: .ready))
         if pinsAvailable { await connection.pins.refresh(api: client) }
@@ -111,11 +105,6 @@ struct PinnedScreenTests {
                 "Last-Modified": "Mon, 16 Nov 2026 18:00:00 GMT",
             ]))
             return (request.httpMethod == "HEAD" ? Data() : Self.report, response)
-        }
-        if url.path == "/godot/sword-lab-3fa9c2b1" {
-            let body = #"{"id":"sword-lab-3fa9c2b1","name":"Sword Lab","engine":{"name":"godot","version":"4.7"},"release":{"v":1,"seq":72,"createdAt":1794893569822,"origin":"discovery","engine":{"name":"godot","version":"4.7"},"packs":[],"reload":"scene"},"players":[],"releases":[],"logNext":0}"#
-            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]))
-            return (Data(body.utf8), response)
         }
         if url.path == "/host/contents/notebook" {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]))
@@ -179,30 +168,24 @@ struct PinnedScreenTests {
 
     /// Sessions first, as cards, then every other pin as a tile, each in its
     /// saved order. A session this device has draws as its session row (its
-    /// live status included); a deleted one reads Not found. A game shows the
-    /// name the server read, and says it is off where the server offers no
-    /// Godot Pane; a web page whose title can't be read shows its host and path.
+    /// live status included); a deleted one reads Not found. A web page whose
+    /// title can't be read shows its host and path.
     @Test func theScreenShowsSessionCardsThenTiles() async throws {
         let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 900), regular: true)
         defer { shell.end() }
         shell.root.navigation.open(.place(.utility(.pinned)))
-        #expect(await shell.settles { shell.items(in: .places).count == 8 })
+        #expect(await shell.settles { shell.items(in: .places).count == 6 })
 
         let screen = try #require(shell.pinned)
         let list = try #require(shell.list(in: screen))
         #expect(list.numberOfSections == 2)
         #expect(shell.items(in: .sessions) == ["pin_Release00002", "pin_OldChat00005", "pin_Review000006"])
         #expect(shell.items(in: .places) == [
-            "pin_Notebook0001", "pin_Book00000003", "pin_OldPlan00004", "pin_SwordLab0007",
-            "pin_OldGame00008", "pin_GodotDocs010", "pin_Report000011", "pin_AppTs0000012",
+            "pin_Notebook0001", "pin_Book00000003", "pin_OldPlan00004",
+            "pin_WebDocs00010", "pin_Report000011", "pin_AppTs0000012",
         ])
         #expect(shell.cell("pin_Notebook0001") is PinTileCell)
-        // This server turns the Godot Pane off, so no game plays here.
-        let swordLab = try #require(shell.cell("pin_SwordLab0007"))
-        #expect(swordLab.accessibilityLabel == "Sword Lab, Godot Pane is off")
-        #expect(swordLab.accessibilityIdentifier == "pinned.pin.game:sword-lab-3fa9c2b1")
-        #expect(try #require(shell.cell("pin_OldGame00008")).accessibilityLabel == "Game, Not found")
-        #expect(try #require(shell.cell("pin_GodotDocs010")).accessibilityLabel == "docs.example.invalid, /en/stable/")
+        #expect(try #require(shell.cell("pin_WebDocs00010")).accessibilityLabel == "docs.example.invalid, /en/stable/")
 
         let release = try #require(shell.cell("pin_Release00002") as? UICollectionViewListCell)
         #expect(release.contentConfiguration is SessionListEntryConfiguration, "a live session is its session row")
@@ -242,10 +225,9 @@ struct PinnedScreenTests {
         let rowActions = row.accessibilityCustomActions?.map(\.name)
         #expect(shell.items(in: .places).allSatisfy { shell.cell($0) == nil || shell.cell($0) is UICollectionViewListCell })
 
-        for id in ["pin_SwordLab0007", "pin_GodotDocs010"] { try shell.tap(id) }
+        try shell.tap("pin_WebDocs00010")
         let docs = try #require(URL(string: "https://docs.example.invalid/en/stable/"))
         #expect(opened == [
-            .pane(PaneLink(server: shell.serverId, route: .godot(project: "sword-lab-3fa9c2b1")), sourceServerID: shell.serverId),
             .pane(PaneLink(server: shell.serverId, route: .browser(docs)), sourceServerID: shell.serverId),
         ], "a row opens as its tile does")
 
@@ -302,34 +284,6 @@ struct PinnedScreenTests {
         _ = await shell.scope.settle()
     }
 
-    /// A game this device played shows the frame its Godot pane kept and the
-    /// build the server has.
-    @Test func aGameTileShowsTheFrameThePaneKeptAndItsBuild() async throws {
-        let experiment = AppPreferenceStore.Experiments.godotPaneKey
-        let before = UserDefaults.standard.object(forKey: experiment)
-        UserDefaults.standard.set(true, forKey: experiment)
-        defer { UserDefaults.standard.set(before, forKey: experiment) }
-        let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false, godot: true)
-        defer { shell.end() }
-        let poster = GodotFolders.poster(for: GodotSlot(serverId: shell.serverId, project: "sword-lab-3fa9c2b1"))
-        try FileManager.default.createDirectory(at: poster.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let frame = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48)).pngData { context in
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
-        }
-        try frame.write(to: poster)
-        defer { try? FileManager.default.removeItem(at: poster) }
-
-        shell.root.navigation.open(.place(.utility(.pinned)))
-        #expect(await shell.settles {
-            shell.cell("pin_SwordLab0007")?.accessibilityLabel == "Sword Lab, Godot 4.7 \u{00B7} Build 72"
-        })
-        let shown = shell.descendants(of: try #require(shell.cell("pin_SwordLab0007")))
-            .compactMap { ($0 as? UIImageView)?.image }.first { $0.size.width > $0.size.height }
-        #expect(shown != nil, "the tile shows the kept frame")
-        _ = await shell.scope.settle()
-    }
-
     /// In Edit, a pin moves only within its section, and a tile's remove
     /// button takes it off the screen; Done saves the rest in their order.
     @Test func editMovesAPinWithinItsSectionAndRemovesATile() async throws {
@@ -337,7 +291,7 @@ struct PinnedScreenTests {
         let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 900), regular: true, requests: requests)
         defer { shell.end() }
         shell.root.navigation.open(.place(.utility(.pinned)))
-        #expect(await shell.settles { shell.items(in: .places).count == 8 })
+        #expect(await shell.settles { shell.items(in: .places).count == 6 })
         let screen = try #require(shell.pinned)
         let list = try #require(shell.list(in: screen))
         let edit = try #require(screen.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "pinned.edit" })
@@ -450,10 +404,9 @@ struct PinnedScreenTests {
         _ = await shell.scope.settle()
     }
 
-    /// Every pin opens as its link does: a game and a web page reach the
-    /// opener as their pane links (the opener puts them beside the chat or
-    /// pushes them).
-    @Test func gameAndWebPinsOpenAsTheirLinks() async throws {
+    /// Every pin opens as its link does: a web page reaches the opener as its
+    /// pane link (the opener puts it beside the chat or pushes it).
+    @Test func aWebPinOpensAsItsLink() async throws {
         let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false)
         defer { shell.end() }
         var opened: [AppOpenRequest] = []
@@ -462,14 +415,11 @@ struct PinnedScreenTests {
             return true
         }
         shell.root.navigation.open(.place(.utility(.pinned)))
-        #expect(await shell.settles { shell.cell("pin_GodotDocs010") != nil })
+        #expect(await shell.settles { shell.cell("pin_WebDocs00010") != nil })
 
-        for id in ["pin_SwordLab0007", "pin_GodotDocs010"] { try shell.tap(id) }
+        try shell.tap("pin_WebDocs00010")
         let docs = try #require(URL(string: "https://docs.example.invalid/en/stable/"))
-        #expect(opened == [
-            .pane(PaneLink(server: shell.serverId, route: .godot(project: "sword-lab-3fa9c2b1")), sourceServerID: shell.serverId),
-            .pane(PaneLink(server: shell.serverId, route: .browser(docs)), sourceServerID: shell.serverId),
-        ])
+        #expect(opened == [.pane(PaneLink(server: shell.serverId, route: .browser(docs)), sourceServerID: shell.serverId)])
         _ = await shell.scope.settle()
     }
 

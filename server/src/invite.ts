@@ -45,21 +45,6 @@ export function resolveInviteHost(config: ServerConfig, hostOverride?: string): 
   return getLocalHostname() || getLocalIp() || getTailscaleIp();
 }
 
-/**
- * The origin this server is reached at, as an invite advertises it: `publicUrl`'s, else the
- * invite host with the listener's scheme and port. Undefined when no host is known.
- */
-export function advertisedOrigin(config: ServerConfig): string | undefined {
-  if (config.publicUrl) {
-    const parsed = parsePublicUrl(config.publicUrl);
-    if (parsed.ok) return parsed.value.origin;
-  }
-  const host = resolveInviteHost(config);
-  if (!host) return undefined;
-  const scheme = !config.tls?.mode || config.tls.mode === "disabled" ? "http" : "https";
-  return new URL(`${scheme}://${host.includes(":") ? `[${host}]` : host}:${config.port}`).origin;
-}
-
 export interface GeneratedInvite {
   name: string;
   pairingToken: string;

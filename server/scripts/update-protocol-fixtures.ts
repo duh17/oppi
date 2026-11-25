@@ -23,7 +23,6 @@ import {
   SCHEDULE_CALENDAR_SNAPSHOT_FILE,
   serializeScheduleCalendarFixture,
 } from "../tests/schedule-calendar-fixtures.js";
-import { GODOT_SNAPSHOT_FILE, serializeGodotFixture } from "../tests/godot-fixtures.js";
 import { SCREENS_SNAPSHOT_FILE, serializeScreensFixture } from "../tests/screens-fixtures.js";
 import { PINS_HTTP_SNAPSHOT_FILE, serializePinsHttpFixture } from "../tests/pins-fixtures.js";
 import {
@@ -72,8 +71,6 @@ const fixtures = [
   { path: MEDIA_INFO_SNAPSHOT_FILE, content: serializeMediaInfoFixture() },
   // One schedule calendar answer, every entry shape.
   { path: SCHEDULE_CALENDAR_SNAPSHOT_FILE, content: serializeScheduleCalendarFixture() },
-  // Every Godot pane body and link message.
-  { path: GODOT_SNAPSHOT_FILE, content: serializeGodotFixture() },
   // The plugin screen vocabulary and its stream, from the MCP Servers plugin's real pages.
   { path: SCREENS_SNAPSHOT_FILE, content: serializeScreensFixture() },
   // Every /pins body.

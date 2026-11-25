@@ -570,7 +570,7 @@ final class ScenePanes {
         case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _):
             sessionWorkspaceId(id, serverId: entry.serverId)
         case .local(let token): PaneLocalScreen(token)?.workspaceId
-        case .thread, .file(.host, _, _), .hostFiles, .browser, .godot, .unsupported: nil
+        case .thread, .file(.host, _, _), .hostFiles, .browser, .unsupported: nil
         }
     }
 

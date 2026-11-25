@@ -595,7 +595,7 @@ export interface TilesNodeFields {
 }
 
 /**
- * Places as the Pinned screen's tiles: a file's page or picture, a game's last frame, a session.
+ * Places as the Pinned screen's tiles: a file's page or picture, a session.
  * Each tile's `link` is an `oppi://` pane link, and a tap opens it as that link opens.
  */
 export function tiles(fields: TilesNodeFields): ExtensionUISurfaceNode {

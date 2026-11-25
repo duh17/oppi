@@ -119,7 +119,7 @@ export function extensionUISurfaceUsesTiles(surface: ExtensionUISurface): boolea
 
 /**
  * The words a tile shows where it cannot be drawn: its title, else its target's own name (a
- * file's or folder's name, a page's host, a game's project id), as a tile without a title shows.
+ * file's or folder's name, a page's host), as a tile without a title shows.
  */
 export function tileTitle(tile: ExtensionUISurfaceTile): string {
   if (tile.title !== undefined) return tile.title;
@@ -143,8 +143,6 @@ export function tileTitle(tile: ExtensionUISurfaceTile): string {
       return route.url;
     case "browser":
       return new URL(route.url).host;
-    case "godot":
-      return route.project;
     case "git":
     case "commit":
       return tile.link;

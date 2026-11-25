@@ -734,7 +734,7 @@ function blocksWorkingSurface(): unknown {
 }
 
 /**
- * A shelf of places as tiles: a group of files, and one of a session and a game. Only a client that
+ * A shelf of places as tiles: a group of files, and one of a session. Only a client that
  * declares `v2:tiles` is sent the tiles; every other tree client gets each as a list of links.
  */
 function blocksTilesSurface(): unknown {
@@ -742,14 +742,14 @@ function blocksTilesSurface(): unknown {
     id: "blocks-tiles",
     title: "Shelf",
     placement: { kind: "panel", preferred: "aboveComposer" },
-    header: { title: "Shelf", subtitle: "4 places" },
-    fallback: { text: "Shelf: 4 places" },
+    header: { title: "Shelf", subtitle: "3 places" },
+    fallback: { text: "Shelf: 3 places" },
     sections: [
       {
         composite: "blocks",
         id: "shelf",
         state: { kind: "content" },
-        fallback: { text: "Shelf: 4 places" },
+        fallback: { text: "Shelf: 3 places" },
         body: {
           type: "stack",
           children: [
@@ -774,7 +774,6 @@ function blocksTilesSurface(): unknown {
               id: "others",
               items: [
                 { id: "session:child", link: "oppi://session/child-session-1", title: "Review" },
-                { id: "game:tide", link: "oppi://godot?project=tide-3fa9c2b1" },
               ],
             },
           ],

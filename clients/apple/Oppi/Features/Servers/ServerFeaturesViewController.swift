@@ -17,33 +17,20 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
         case plainPi, allOn
     }
 
-    /// The groups in order, with the switches in each. A build without the game
-    /// engine has no Godot pane to switch, so it has no Godot Pane switch either.
-    private static func groups(godotPane: Bool) -> [(Section, [ServerFeature])] {
-        [
-            (.screens, [.agents, .skills, .extensions]),
-            (.schedules, [.schedules]),
-            (.mcp, [.mcp]),
-            (.terminal, [.terminal, .herdr]),
-            (.rex, [.rex]),
-            (.panes, godotPane ? [.godotPane, .browserPane] : [.browserPane]),
-        ]
-    }
-
-    /// The switches the screen lists, in its order.
-    private static func shownFeatures(godotPane: Bool) -> [ServerFeature] {
-        groups(godotPane: godotPane).flatMap(\.1)
-    }
+    /// The groups in order, with the switches in each.
+    private static let groups: [(Section, [ServerFeature])] = [
+        (.screens, [.agents, .skills, .extensions]),
+        (.schedules, [.schedules]),
+        (.mcp, [.mcp]),
+        (.terminal, [.terminal, .herdr]),
+        (.rex, [.rex]),
+        (.panes, [.browserPane]),
+    ]
 
     let server: PairedServer
 
-    /// Whether this build has the game engine (`PlatformCapabilities.godotPane`), as
-    /// Settings > Experiments reads it: no engine, no Godot pane, no switch for one.
-    private let showsGodotPane: Bool
-
-    init(server: PairedServer, settings: SettingsStore, godotPane: Bool = PlatformCapabilities.godotPane) {
+    init(server: PairedServer, settings: SettingsStore) {
         self.server = server
-        self.showsGodotPane = godotPane
         super.init(
             title: String(localized: "Features"),
             listIdentifier: "server.features.list",
@@ -53,11 +40,10 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
         )
     }
 
-    /// "All On", "Plain Pi", or "3 of 9 On", for Server Settings' Features row. It counts
-    /// the switches the screen lists (`shownFeatures`), so a build without the game engine
-    /// never reads "3 of 10 On" above its nine rows. Nil until the switches have loaded.
-    static func summary(_ settings: SettingsStore, godotPane: Bool = PlatformCapabilities.godotPane) -> String? {
-        let features = shownFeatures(godotPane: godotPane)
+    /// "All On", "Plain Pi", or "3 of 9 On", for Server Settings' Features row. Nil until
+    /// the switches have loaded.
+    static func summary(_ settings: SettingsStore) -> String? {
+        let features = ServerFeature.allCases
         var on = 0
         for feature in features {
             guard let value = settings.read(SettingsCatalog.feature(feature)).current else { return nil }
@@ -75,7 +61,7 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
             .presets,
             footer: String(localized: "Plain Pi keeps chat, sessions and files, and turns every feature below off."),
             items: [.plainPi, .allOn]
-        )] + Self.groups(godotPane: showsGodotPane).map { section, features in
+        )] + Self.groups.map { section, features in
             ListSection(
                 section,
                 footer: footer(section),
@@ -99,17 +85,10 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
         case .rex:
             String(localized: "Hides Rex in the sidebar, new panes and Rex links. Rex terminals already open stay.")
         case .panes:
-            panesFooter
+            String(localized: "With Web Pages in Panes off, web links open in a sheet.")
         case .presets:
             nil
         }
-    }
-
-    /// The panes group names every switch in it, so the sentence about the Experiment
-    /// goes with the Godot Pane row a build without the game engine does not show.
-    private var panesFooter: String {
-        guard showsGodotPane else { return String(localized: "With Web Pages in Panes off, web links open in a sheet.") }
-        return String(localized: "Godot Pane hides Godot games in panes; sessions keep their Godot tools. Godot Pane also needs the Experiment on each device. With Web Pages in Panes off, web links open in a sheet.")
     }
 
     /// Herdr is part of Terminal: held off while it is off.

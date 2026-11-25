@@ -24,10 +24,9 @@ final class SettingsPanesViewController: ListScreenController<SettingsPanesViewC
         )
     }
 
-    /// One side per kind. Games only where this build plays them
-    /// (`PlatformCapabilities.godotPane`).
+    /// One side per kind.
     override func sections() -> [ListSection<Section, Item>] {
-        let kinds = AppPreferenceStore.NewPanes.Kind.allCases.filter { $0 != .games || PlatformCapabilities.godotPane }
+        let kinds = AppPreferenceStore.NewPanes.Kind.allCases
         return [ListSection(
             .newPanes,
             header: String(localized: "New Panes"),

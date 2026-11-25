@@ -1715,7 +1715,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Agent definitions are target-agnostic; workspace/worktree/cwd are launch inputs, not stored Agent fields.",
       "AgentDefinition top-level keys: name, icon, description, instructions, capabilities, context, sessionDefaults, launchConstraints. Anything else is rejected.",
       "Launch-only keys are forbidden in definitions: target, workspaceId, worktreeId, cwd, schedule, attachments, images.",
-      "capabilities states what the Agent may do: its Pi tools by name (read, bash, edit, write, codemode, a tool an extension registers off), ask/notify/subagent, plugins by name, and mcp servers with all or some of their tools. context names Skills and the two context toggles. A bare Agent is plain Pi: ask, notify, subagent and session history are off until set true, and omitted plugins or mcp mean none, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer, oppi-godot) included. Omitted tools follow the Pi Tools setting and omitted Skills follow Pi discovery.",
+      "capabilities states what the Agent may do: its Pi tools by name (read, bash, edit, write, codemode, a tool an extension registers off), ask/notify/subagent, plugins by name, and mcp servers with all or some of their tools. context names Skills and the two context toggles. A bare Agent is plain Pi: ask, notify, subagent and session history are off until set true, and omitted plugins or mcp mean none, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer) included. Omitted tools follow the Pi Tools setting and omitted Skills follow Pi discovery.",
       "Use 'oppi session create --agent <agent> --workspace <workspace> --prompt <text>' to launch a saved Agent.",
     ],
     examples: [
@@ -1879,7 +1879,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "--model and --thinking write sessionDefaults and overlay the same keys from --definition / --definition-json; --thinking wins over a --model :thinking suffix.",
       "Allowed AgentDefinition keys: name, icon, description, instructions, sessionDefaults, capabilities, context, launchConstraints.",
       "Forbidden launch-only keys: target, workspaceId, worktreeId, cwd, schedule, attachments, images.",
-      "An Agent states capabilities, never Pi wiring: --tools by name, the ask/notify/subagent switches, --plugins by name, and --mcp by server name. Omit --tools for the server's Pi Tools setting; pass none for no Pi tool. Omitted --plugins or --mcp mean none: an Agent reaches only the plugins and servers it names, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer, oppi-godot) included. The ask, notify, subagent and session-history switches are off until turned on.",
+      "An Agent states capabilities, never Pi wiring: --tools by name, the ask/notify/subagent switches, --plugins by name, and --mcp by server name. Omit --tools for the server's Pi Tools setting; pass none for no Pi tool. Omitted --plugins or --mcp mean none: an Agent reaches only the plugins and servers it names, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer) included. The ask, notify, subagent and session-history switches are off until turned on.",
       "--skills takes Skill names (a Skill's folder name), not paths: omit it for Pi discovery, pass all to clear a selection. --no-context-files stops the workspace AGENTS.md and prompt from reaching the session; --no-session-history stops history:// and agent:// reads.",
       "--allowed-workspaces writes launchConstraints.allowedWorkspaceIds (workspace IDs) and must not be empty; omit it for any workspace. --required-runtime writes launchConstraints.requiredRuntime.",
       "--required-engine durable writes launchConstraints.requiredEngine: every launch of the Agent (session create, Quick Session, schedules, subagents) runs durable; an omitted --engine becomes durable, --engine classic is refused, and launches fail while durable sessions are off on the server.",
@@ -2224,7 +2224,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Works on every server, with or without experimental.serverDurable; extensions load when the server opens its durable store.",
-      "A session without a saved Agent is plain Pi: Pi's tools, AGENTS.md and Skills, the core built-ins (oppi-file-tools, oppi-project-context), and the plugins that are on. ask, background-jobs, subagents, oppi-sql-explorer, oppi-godot, and the example-* plugins ship off; a saved Agent gets the ones it names.",
+      "A session without a saved Agent is plain Pi: Pi's tools, AGENTS.md and Skills, the core built-ins (oppi-file-tools, oppi-project-context), and the plugins that are on. ask, background-jobs, subagents, oppi-sql-explorer, and the example-* plugins ship off; a saved Agent gets the ones it names.",
       "A plugin of yours whose extension or a tool has the name of a built-in's replaces that built-in: the list shows the built-in as replaced, and sessions select yours.",
     ],
     examples: [{ command: "oppi extensions list" }, { command: "oppi extensions reload" }],
@@ -2249,7 +2249,7 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "Names a row by its ID, its name, or its plugin's extension name; a name two rows share needs the ID.",
-      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. A plugin of its own is turned on in experimental.durableExtensions.disabled in the server config, and a built-in that ships off (ask, background-jobs, subagents, oppi-sql-explorer, oppi-godot, the example-* plugins) in experimental.durableExtensions.enabled: new sessions follow at once, an open session at its next attach (open, resume, or server restart). No restart needed.",
+      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. A plugin of its own is turned on in experimental.durableExtensions.disabled in the server config, and a built-in that ships off (ask, background-jobs, subagents, oppi-sql-explorer, the example-* plugins) in experimental.durableExtensions.enabled: new sessions follow at once, an open session at its next attach (open, resume, or server restart). No restart needed.",
     ],
     examples: [
       { command: "oppi extensions enable sql-explorer" },

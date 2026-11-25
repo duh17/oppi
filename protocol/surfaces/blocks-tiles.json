@@ -9,7 +9,7 @@
   "lifecycle": "persistent",
   "header": {
     "title": "Shelf",
-    "subtitle": "4 places"
+    "subtitle": "3 places"
   },
   "actions": {
     "retry": {
@@ -31,7 +31,7 @@
     }
   },
   "fallback": {
-    "text": "Shelf: 4 places"
+    "text": "Shelf: 3 places"
   },
   "revision": 7,
   "extensionScopeId": "npm:deploy-helper",
@@ -44,7 +44,7 @@
         "kind": "content"
       },
       "fallback": {
-        "text": "Shelf: 4 places"
+        "text": "Shelf: 3 places"
       },
       "body": {
         "type": "stack",
@@ -73,10 +73,6 @@
                 "id": "session:child",
                 "link": "oppi://session/child-session-1",
                 "title": "Review"
-              },
-              {
-                "id": "game:tide",
-                "link": "oppi://godot?project=tide-3fa9c2b1"
               }
             ]
           }

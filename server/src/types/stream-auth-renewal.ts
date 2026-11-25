@@ -1,8 +1,8 @@
 // Live stream access renewal (capabilities.streamAuthRenewal).
 //
 // A control exchange on every live device stream (`/app/events/stream`, the focused session
-// streams, `/dictation/stream`, `/godot/{id}/link`), outside each stream's own message set. Sent only by clients
-// that read the capability, so older builds never see a result frame.
+// streams, `/dictation/stream`, `/screens/stream`), outside each stream's own message set. Sent only
+// by clients that read the capability, so older builds never see a result frame.
 
 /**
  * Client → server: replace this socket's access token before the server closes it with

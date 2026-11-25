@@ -196,13 +196,11 @@ struct TelemetryTests {
 
     /// A device sample always names a screen: a missing context is `unknown`, never absent.
     @Test func contextAlwaysSuppliesAScreen() {
-        let empty = TelemetryContext(
-            crashContext: nil, agentsRunning: false, voiceActive: false, godot: TelemetryTag.Godot.none
-        )
+        let empty = TelemetryContext(crashContext: nil, agentsRunning: false, voiceActive: false)
         #expect(empty.screen == "unknown")
         #expect(empty.streamState == "unknown")
 
-        let busy = TelemetryContext(crashContext: nil, agentsRunning: true, voiceActive: true, godot: .playing)
+        let busy = TelemetryContext(crashContext: nil, agentsRunning: true, voiceActive: true)
         #expect(busy.agents == .running)
         #expect(busy.voice == .on)
         #expect(empty.agents == .idle)
@@ -211,11 +209,10 @@ struct TelemetryTests {
         let event = AppDeviceResources(
             memoryAvailableMb: 100, thermalState: 0,
             screen: empty.screen, streamState: empty.streamState,
-            agents: empty.agents, voice: empty.voice, godot: empty.godot
+            agents: empty.agents, voice: empty.voice
         )
         #expect(event.tagValues["screen"] == "unknown")
-        #expect(event.tagValues["godot"] == "none")
-        #expect(Set(event.tagValues.keys) == ["screen", "stream_state", "agents", "voice", "godot"])
+        #expect(Set(event.tagValues.keys) == ["screen", "stream_state", "agents", "voice"])
     }
 
     @Test func contextCarriesTheRecordedScreenAndStream() {
@@ -229,7 +226,7 @@ struct TelemetryTests {
 
         let context = TelemetryContext(
             crashContext: MetricKitCrashContextStore.snapshot(),
-            agentsRunning: false, voiceActive: false, godot: TelemetryTag.Godot.none
+            agentsRunning: false, voiceActive: false
         )
         #expect(context.screen == "workspace")
         #expect(context.streamState == "streaming")

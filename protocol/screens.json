@@ -14,7 +14,6 @@
       "terminal": true,
       "rex": true,
       "herdr": true,
-      "godotPane": true,
       "browserPane": true
     },
     "sidebar": [

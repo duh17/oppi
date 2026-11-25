@@ -23,9 +23,6 @@ import { SessionManager } from "./sessions.js";
 import type { SessionBroadcastEvent } from "./session-broadcast.js";
 import { AppEventStreamMux } from "./app-event-stream.js";
 import { LayoutFiles } from "./layout-files.js";
-import { GodotService } from "./godot/godot-service.js";
-import { advertisedOrigin } from "./invite.js";
-import { GODOT_PLAY_PATH } from "./routes/godot.js";
 import { BoundSessionStreamMux, DictationStreamMux } from "./stream.js";
 import { SocketAccessDeadlines, type RenewStreamAccess } from "./stream-auth-renewal.js";
 import { RouteHandler } from "./routes/index.js";
@@ -539,7 +536,6 @@ export class Server {
   private sessionRuntimes!: SessionRuntimes;
   // REST route handler (dispatch + all HTTP handlers)
   private routes!: RouteHandler;
-  private godot!: GodotService;
   private readonly serverUpdate: ServerUpdateService;
   // WebSocket message command dispatcher for full-session commands
   private wsMessageHandler!: WsMessageHandler;
@@ -769,10 +765,6 @@ export class Server {
       authModule: this.authModule,
     });
     this.sessions.layoutFiles = new LayoutFiles(this.storage, this.appEventStreamMux);
-    this.godot = new GodotService(this.storage, {
-      renewAccess,
-      origin: () => advertisedOrigin(this.storage.getConfig()),
-    });
     this.screensStreamMux = new ScreensStreamMux({
       screens: () => this.sessions.pluginScreens(),
       features: () => serverFeatures(this.storage.getConfig()),
@@ -1098,7 +1090,6 @@ export class Server {
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
       mcp: this.mcp,
-      godot: this.godot,
       ensureSessionContextWindow: (session) => this.models.ensureSessionContextWindow(session),
       resolveWorkspaceForSession: (session) => this.resolveWorkspaceForSession(session),
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
@@ -1179,7 +1170,6 @@ export class Server {
     }
 
     await this.sessions.expectDurableModelRuntime();
-    this.godot.start();
     await this.initializeModelServices();
 
     // Prime model catalog so first picker open is fast.
@@ -1335,7 +1325,6 @@ export class Server {
     this.resourceSampler.stop();
     this.stopBonjourAdvertisement();
     this.skillRegistry.stopWatching();
-    this.godot.close();
 
     let shutdownError: unknown;
     try {
@@ -1979,20 +1968,6 @@ export class Server {
       return;
     }
 
-    // A Godot Web build's signed link carries its own capability in the path, so it opens in a
-    // browser that has no Oppi credentials (the app's browser pane, a browser on the tailnet).
-    // The route checks the signature and answers 404 for anything it does not open.
-    if ((method === "GET" || method === "HEAD") && GODOT_PLAY_PATH.test(path)) {
-      try {
-        await this.routes.dispatch(method, path, url, req, res);
-      } catch (err: unknown) {
-        log.error("http.request.failed", { method, path, error: safeErrorMessage(err) });
-        if (!res.headersSent) this.error(res, 404, "Not found");
-        else res.destroy();
-      }
-      return;
-    }
-
     const authResult = this.authenticate(req);
     if (!authResult.ok) {
       log[unauthorizedAuthLogLevel({ transport: "http", path, reason: authResult.reason })](
@@ -2171,13 +2146,11 @@ export class Server {
     const appEventStreamMatch = url.pathname === "/app/events/stream";
     const dictationStreamMatch = url.pathname === "/dictation/stream";
     const screensStreamMatch = url.pathname === "/screens/stream";
-    const godotLink = this.godot.linkTarget(url);
     if (
       !sessionStreamMatch &&
       !appEventStreamMatch &&
       !dictationStreamMatch &&
-      !screensStreamMatch &&
-      !godotLink
+      !screensStreamMatch
     ) {
       writeUpgradeErrorResponse(socket, "HTTP/1.1 404 Not Found", {
         Connection: "close",
@@ -2213,7 +2186,6 @@ export class Server {
         this.forgetPresenceSocket(ws, code);
       });
       this.socketAccess.track(ws, gateRequest);
-      if (godotLink) return this.godot.serveLink(ws, godotLink);
       if (screensStreamMatch) return this.screensStreamMux.handleWebSocket(ws);
       this.routeAuthenticatedUpgrade(ws, {
         sessionStreamMatch,

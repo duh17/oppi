@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Extension, PromptInput } from "@earendil-works/pi-durable";
 import { DurableAsk } from "../plugins/ask/server.js";
 import { DurableBackgroundJobs } from "../plugins/background-jobs/server.js";
-import { DurableGodot } from "../plugins/godot/server.js";
 
 /**
  * A saved Agent can load a plugin's extension without the plugin's tools (a read-only Agent, or
@@ -24,13 +23,6 @@ describe("tool guideline sections", () => {
     expect(await render(DurableAsk, "ask-guidelines", ["read", "bash"])).toBeUndefined();
     expect(await render(DurableAsk, "ask-guidelines", ["read", "ask"])).toContain(
       "at most once per turn",
-    );
-  });
-
-  it("Godot guidance appears only when the request offers the Godot tools", async () => {
-    expect(await render(DurableGodot, "godot-guidelines", ["read", "bash"])).toBeUndefined();
-    expect(await render(DurableGodot, "godot-guidelines", ["read", "godot_logs"])).toContain(
-      "godot_status",
     );
   });
 

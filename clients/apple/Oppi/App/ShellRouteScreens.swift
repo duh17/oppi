@@ -49,15 +49,10 @@ enum ShellRouteScreens {
         }
     }
 
-    /// An entry the window's own stack shows: a game, a workspace's Git or a
-    /// commit (pushed, with Back to close it), else its leaf state, which hands
-    /// its place to the content once it can open.
+    /// An entry the window's own stack shows: a workspace's Git or a commit
+    /// (pushed, with Back to close it), else its leaf state, which hands its
+    /// place to the content once it can open.
     private static func entryScreen(_ entry: PaneStackEntry, root: AppRootEnvironment) -> UIViewController {
-        // A game states its own server and project (a Godot link on a compact
-        // window, or with no room for a pane beside).
-        if case .godot(let project) = entry.route {
-            return GodotPaneViewController(serverId: entry.serverId, project: project, restored: false, root: root)
-        }
         // A pushed page's own close pops it.
         weak var pushed: UIViewController?
         if let git = PaneGitScreens.screen(for: entry, root: root, inPane: false, close: { if let pushed { Router.finish(pushed) } }) {

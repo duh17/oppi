@@ -553,7 +553,6 @@ describe("the compiler gives both engines the same plan", () => {
   const builtinPlugins = [
     { name: "background-jobs", tools: ["background_job", "bash"] },
     { name: "oppi-sql-explorer", tools: ["sqlite_query", "sqlite_schema"] },
-    { name: "oppi-godot", tools: ["godot_capture", "godot_export"] },
     { name: "oppi-live-voice", tools: ["speak"] },
     { name: "oppi-notify", tools: ["notify"] },
     { name: "ask", tools: ["ask"] },
@@ -592,8 +591,6 @@ describe("the compiler gives both engines the same plan", () => {
     "speak",
     "sqlite_query",
     "sqlite_schema",
-    "godot_capture",
-    "godot_export",
     "mcp__gmail__search",
     "mcp__gmail__read",
     "mcp__gmail__send",
@@ -674,13 +671,7 @@ describe("the compiler gives both engines the same plan", () => {
     });
     const tools = offered(compiled);
     expect(tools).toEqual(expect.arrayContaining(["read", "bash", "ls", "find", "grep"]));
-    for (const tool of [
-      "sqlite_query",
-      "sqlite_schema",
-      "godot_capture",
-      "godot_export",
-      "background_job",
-    ]) {
+    for (const tool of ["sqlite_query", "sqlite_schema", "background_job"]) {
       expect(tools).not.toContain(tool);
     }
     // The switches are not the plugin rule: they still govern their own tools.
@@ -700,8 +691,7 @@ describe("the compiler gives both engines the same plan", () => {
         piToolNames: PI_TOOL_NAMES,
       });
     const bare = offered(compile());
-    for (const tool of ["sqlite_query", "godot_export", "background_job"])
-      expect(bare).not.toContain(tool);
+    for (const tool of ["sqlite_query", "background_job"]) expect(bare).not.toContain(tool);
     // Pi's own `bash` stays: it is the Pi Tools setting's, not background jobs'.
     expect(bare).toContain("bash");
     expect(offered(compile(["oppi-sql-explorer"]))).toContain("sqlite_query");

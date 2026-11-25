@@ -9,8 +9,8 @@ import UIKit
 @Suite("Extension surface tiles", .serialized)
 @MainActor
 struct ExtensionSurfaceTilesTests {
-    /// The fixture's report is gone (a 404), its notes are there, its game is there by the name
-    /// "Tide Pool", and its subagent's record does not answer: only a 404 says a place is gone.
+    /// The fixture's report is gone (a 404), its notes are there, and its subagent's record does
+    /// not answer: only a 404 says a place is gone.
     private nonisolated static func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?
@@ -20,15 +20,11 @@ struct ExtensionSurfaceTilesTests {
             (200, ["Content-Type": "text/markdown", "Content-Length": "6", "Last-Modified": "Mon, 16 Nov 2026 18:00:00 GMT"])
         case ("/sessions/child-session-1", _):
             (500, ["Content-Type": "application/json"])
-        case ("/godot/tide-3fa9c2b1", _):
-            (200, ["Content-Type": "application/json"])
         default:
             (404, ["Content-Type": "application/json"])
         }
         let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers))
         let body = switch (status, url.path) {
-        case (200, "/godot/tide-3fa9c2b1"):
-            #"{"id":"tide-3fa9c2b1","name":"Tide Pool","engine":{"name":"godot","version":"4.7"},"release":null,"players":[],"releases":[],"logNext":0}"#
         case (200, _): request.httpMethod == "HEAD" ? "" : "# Plan"
         default: #"{"error":"Not found"}"#
         }
@@ -65,8 +61,6 @@ struct ExtensionSurfaceTilesTests {
         }
         #expect(await settles(in: window) {
             tile("file:report")?.accessibilityLabel == "report.pdf, Not found"
-                // A game tile without a title shows the game's own name, as the server reads it.
-                && tile("game:tide")?.accessibilityLabel.map { $0.hasPrefix("Tide Pool, ") } == true
         })
         let report = try #require(tile("file:report"))
         #expect(!report.isEnabled && report.accessibilityTraits.contains(.notEnabled), "a gone place opens nothing")

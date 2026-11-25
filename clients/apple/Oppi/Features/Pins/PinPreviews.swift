@@ -3,20 +3,20 @@ import PDFKit
 import UIKit
 
 /// What a place's tile shows beyond its name: a file's first page or picture,
-/// a folder's size and first items, a game's last frame and build, a web
-/// page's title and pictures, or that it is no longer there.
+/// a folder's size and first items, a web page's title and pictures, or that
+/// it is no longer there.
 struct PinPreview: Equatable, Sendable {
-    /// A file's thumbnail, a game's last frame, a web page's image.
+    /// A file's thumbnail, a web page's image.
     var image: UIImage?
     /// A web page's icon.
     var icon: UIImage?
-    /// A web page's title, or a game's name as the server reads it.
+    /// A web page's title.
     var title: String?
-    /// "PDF · 2 pages · 277.9 KB", "9 items", "Godot 4.7 · Build 72".
+    /// "PDF · 2 pages · 277.9 KB", "9 items".
     var detail: String?
     /// A folder's first items, folders first.
     var children: [FileEntry] = []
-    /// The server answered that the file, folder, game, or session is not
+    /// The server answered that the file, folder, or session is not
     /// there (a 404), as a pin's `missing` status says.
     var isMissing = false
 
@@ -37,8 +37,7 @@ struct PinPreview: Equatable, Sendable {
 /// Thumbnails are the expensive part, so they live in `cache` for the app's
 /// life under the file's version (size and modification time, read with a
 /// `HEAD`): an unchanged file is never read again, a changed one is. PDF
-/// pages and pictures render off the main actor; a game's picture is the
-/// frame this device's Godot pane kept (`GodotFolders.poster`).
+/// pages and pictures render off the main actor.
 @MainActor @Observable
 final class PinPreviewStore {
     private(set) var previews: [String: PinPreview] = [:]
@@ -60,7 +59,7 @@ final class PinPreviewStore {
     /// the first time, or the first time since `refresh()`. `checksPresence`
     /// also asks whether a file or session is still there (a pin's list read
     /// already says, an extension's tile has no one else to ask); a folder's
-    /// or game's read says so either way.
+    /// read says so either way.
     func preview(for route: PaneRoute, serverId: String, connection: ServerConnection, checksPresence: Bool) -> PinPreview? {
         let key = "\(serverId)|\(route.pinKey)"
         if !started.contains(key), let api = connection.apiClient {
@@ -99,8 +98,6 @@ final class PinPreviewStore {
             return await folder { after in
                 try await api.listWorkspaceDirectory(workspaceId: workspace, path: path.map { $0 + "/" } ?? "", after: after)
             }
-        case .godot(let project):
-            return await game(GodotSlot(serverId: serverId, project: project), api: api)
         case .browser(let url):
             return await page(url, key: key)
         case .session(let id), .thread(let id), .panel(let id, _):
@@ -214,33 +211,6 @@ final class PinPreviewStore {
             lhs.isDirectory != rhs.isDirectory ? lhs.isDirectory : lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         return PinPreview(detail: items, children: Array(ordered.prefix(4)))
-    }
-
-    // MARK: Games
-
-    /// The game's engine and build, and the frame this device last showed of it.
-    private static func game(_ slot: GodotSlot, api: APIClient) async -> PinPreview? {
-        async let poster = Task.detached(priority: .utility) { () -> UIImage? in
-            guard let image = UIImage(contentsOfFile: GodotFolders.poster(for: slot).path) else { return nil }
-            let scale = min(1, thumbnailPixels / max(image.size.width, image.size.height, 1))
-            return image.preparingThumbnail(of: CGSize(width: image.size.width * scale, height: image.size.height * scale)) ?? image
-        }.value
-        let project: GodotProject?
-        do {
-            // Nil is the server's 404: the game is gone.
-            guard let found = try await GodotLinkClient(api: api, playerLink: { _ in nil }).project(slot.project) else {
-                return .missing
-            }
-            project = found
-        } catch {
-            project = nil
-        }
-        var parts: [String] = []
-        if let version = project?.engine.version { parts.append("Godot \(version)") }
-        if let release = project?.release { parts.append(String(localized: "Build \(release.seq)")) }
-        return PinPreview(
-            image: await poster, title: project?.name, detail: parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
-        )
     }
 
     // MARK: Web pages

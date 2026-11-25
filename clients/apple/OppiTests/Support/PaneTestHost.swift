@@ -22,10 +22,9 @@ struct PaneTestHost {
         height: CGFloat = 900,
         inNavigation: Bool = false,
         parkedViewLifetime: TimeInterval = 10,
-        scenePanes: ScenePanes? = nil,
-        godot: GodotEngineHost = .shared
+        scenePanes: ScenePanes? = nil
     ) {
-        root = makeTestAppRoot(godot: godot)
+        root = makeTestAppRoot()
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard let scene else { fatalError("Missing UIWindowScene for a pane test host") }
         // The window's panes are the window's `SceneNavigation`'s, so an open

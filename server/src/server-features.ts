@@ -5,8 +5,7 @@
  * in `/server/info` and `GET /server/features`.
  *
  * Readers: the app hides an off feature's entry points (sidebar, pane launcher, chat bar, links);
- * the server stops loading MCP tools into new sessions while `mcp` is off, leaves the `godot_*`
- * tools and their guideline out of durable sessions while `godotPane` is off, and lists a plugin
+ * the server stops loading MCP tools into new sessions while `mcp` is off, and lists a plugin
  * sidebar entry only while its feature is on (`plugin-screens.ts`, `screens-stream.ts`).
  */
 import type { ServerConfig, ServerFeature } from "./types.js";
@@ -22,7 +21,6 @@ export const SERVER_FEATURES = [
   "terminal",
   "rex",
   "herdr",
-  "godotPane",
   "browserPane",
 ] as const satisfies readonly ServerFeature[];
 
@@ -46,6 +44,12 @@ export const SERVER_FEATURE_PRESETS = {
   plainPi: every(false),
 } as const satisfies Record<string, ServerFeatureSwitches>;
 
+/**
+ * Switches an earlier server had, skipped wherever switches are read, even strictly, so an older
+ * config file or app still saves: `godotPane` switched the removed Godot pane.
+ */
+const RETIRED_FEATURES: ReadonlySet<string> = new Set(["godotPane"]);
+
 export function isServerFeature(value: unknown): value is ServerFeature {
   return typeof value === "string" && (SERVER_FEATURES as readonly string[]).includes(value);
 }
@@ -65,7 +69,7 @@ export function featureOn(config: Pick<ServerConfig, "features">, feature: Serve
 /**
  * `value` as switches to save: an object of feature names to booleans. Returns the reason when it
  * is not one. `unknown: "drop"` skips names this server does not have (a config file a newer
- * server wrote); `"refuse"` reports the first.
+ * server wrote); `"refuse"` reports the first. A retired switch is skipped either way.
  */
 export function parseFeaturePatch(
   value: unknown,
@@ -74,6 +78,7 @@ export function parseFeaturePatch(
   if (!isRecord(value)) return "expected an object of feature switches";
   const patch: ServerFeaturePatch = {};
   for (const [key, on] of Object.entries(value)) {
+    if (RETIRED_FEATURES.has(key)) continue;
     if (!isServerFeature(key)) {
       if (unknown === "refuse") {
         return `unknown feature ${JSON.stringify(key)}; features are ${SERVER_FEATURES.join(", ")}`;

@@ -3,8 +3,8 @@ import Foundation
 /// Client-side floor for a paired Oppi server.
 ///
 /// The app requires `oppi-server` 0.55.0: it reads the schedule calendar,
-/// host file editing, stream auth renewal, composite extension surfaces, the Godot
-/// pane, and a stopped summary after `session_ended` without checking for them.
+/// host file editing, stream auth renewal, composite extension surfaces, and a
+/// stopped summary after `session_ended` without checking for them.
 /// Compare against `GET /server/info` `version`. Unparseable versions are treated
 /// as unknown, not old.
 enum ServerReleaseVersion {

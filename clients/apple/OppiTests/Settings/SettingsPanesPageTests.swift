@@ -18,7 +18,7 @@ struct SettingsPanesPageTests {
         let window = try Self.show(page, wide: true)
         defer { window.isHidden = true; window.rootViewController = nil }
 
-        let kinds = PlatformCapabilities.godotPane ? 5 : 4
+        let kinds = AppPreferenceStore.NewPanes.Kind.allCases.count
         var shown: [String: UIButton] = [:]
         for _ in 0..<50 where shown.count < kinds {
             page.view.layoutIfNeeded()

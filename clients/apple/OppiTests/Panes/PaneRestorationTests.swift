@@ -574,14 +574,12 @@ struct PaneRestorationTests: PaneFixtureBuilding {
 
     /// Restoring scrubs the main leaf's restored stack out of `tree` so `tree`
     /// never carries a stale copy after navigating away: `PaneOpenChoices.takesFile`
-    /// still targets the main pane, and `PanePlacement.sideContent`'s game dedup does
-    /// not match a stale `.godot` entry on `mainLeafID`.
+    /// still targets the main pane.
     @Test func restoringScrubsMainLeafStackFromTree() async throws {
-        let godot = PaneStackEntry(serverId: serverId, route: .godot(project: "tide-runner"))
         let browser = PaneStackEntry(serverId: serverId, route: .browser(try #require(URL(string: "https://example.com"))))
         let sideEntry = PaneStackEntry(serverId: serverId, route: .files(workspace: "ws-1", path: nil))
 
-        for (name, restoredEntry) in [("godot", godot), ("browser", browser)] {
+        for (name, restoredEntry) in [("browser", browser)] {
             let store = try makeStore()
             let main = PaneLeaf(
                 id: id("leaf-1"), name: nil,
@@ -614,18 +612,6 @@ struct PaneRestorationTests: PaneFixtureBuilding {
             defer { host.hide() }
             let choices = try #require(host.panes.openChoices(from: side.id))
             #expect(choices.targets.map(\.id).contains(panes.mainLeafID), "Open in Pane targets main after \(name)")
-
-            if restoredEntry == godot {
-                var opened = false
-                host.act {
-                    opened = host.openBeside(PaneOpenContent(entry: godot), kind: .game, from: .row(side.id))
-                }
-                #expect(opened)
-                #expect(panes.splitLeaves.count == 2, "game dedup must not match scrubbed mainLeafID")
-                let gameLeaf = try #require(panes.splitLeaves.first { $0.id != side.id })
-                #expect(panes.cellLayout.focus == gameLeaf.id, "focused the new game pane, not main")
-                #expect(panes.stack(of: gameLeaf.id)?.top == .entry(godot))
-            }
         }
     }
 

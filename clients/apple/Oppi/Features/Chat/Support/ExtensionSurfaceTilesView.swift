@@ -154,27 +154,18 @@ final class BlocksTilesView: UIView, BlocksColumnFillable {
     ) -> PinTilePlace {
         let names = connection.map { PinsSection.names(for: route, connection: $0) } ?? .none
         let isGone = preview?.isMissing == true
-        let isOff = PinsSection.isOff(route, connection: connection)
-        let detail: String? = if isGone {
-            PaneRoute.notFound
-        } else if isOff {
-            String(localized: "Godot Pane is off")
-        } else {
-            tile.subtitle ?? route.placeLocation(names)
-        }
+        let detail: String? = isGone ? PaneRoute.notFound : tile.subtitle ?? route.placeLocation(names)
         var isLocked = false
         if let serverID, let workspaceId = route.workspaceId {
             isLocked = ScopedLockService.shared.isLocked(.workspace(serverId: serverID, workspaceId: workspaceId))
         }
         return PinTilePlace(
             route: route,
-            // A game's own name is what its preview read from the server.
-            title: tile.title ?? route.placeName(names, gameName: preview?.title),
+            title: tile.title ?? route.placeName(names),
             detail: detail,
             keepsTitle: tile.title != nil,
             keepsDetail: tile.subtitle != nil,
             isGone: isGone,
-            isOff: isOff,
             isLocked: isLocked
         )
     }

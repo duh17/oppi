@@ -1,10 +1,10 @@
 import UIKit
 
 /// What a fresh split shows: the workspace's Sessions, Files, a Terminal,
-/// Rex, a Web Page or Godot (with the Godot Pane experiment on), as large choices. Terminal, Rex, Web Page and Godot show only
+/// Rex, or a Web Page, as large choices. Terminal, Rex and Web Page show only
 /// while the leaf's server offers them (`ServerFeature`). Picking one replaces the
 /// launcher in its leaf; Rex opens the Terminal page's Rex list, Web Page
-/// the browser with its address field up, Godot the server's Godot projects. New Session
+/// the browser with its address field up. New Session
 /// waits for two live chats per server, so a new chat never takes the place
 /// of the one already open. Files and Terminal need a workspace.
 ///
@@ -18,7 +18,7 @@ import UIKit
 /// chat, and the group stays a short list of places.
 final class PaneLauncherViewController: UIViewController {
     enum Choice: CaseIterable {
-        case sessions, files, terminal, rex, web, godot
+        case sessions, files, terminal, rex, web
 
         /// The server switch a choice needs; Sessions and Files are plain Pi.
         var feature: ServerFeature? {
@@ -27,17 +27,12 @@ final class PaneLauncherViewController: UIViewController {
             case .terminal: .terminal
             case .rex: .rex
             case .web: .browserPane
-            case .godot: .godotPane
             }
         }
 
-        /// The choices for a leaf on a server that `offers` these features: Godot also needs
-        /// its experiment on this device.
+        /// The choices for a leaf on a server that `offers` these features.
         static func offered(by offers: (ServerFeature) -> Bool) -> [Self] {
-            allCases.filter { choice in
-                guard choice.feature.map(offers) ?? true else { return false }
-                return choice != .godot || GodotPaneAvailability.isOn
-            }
+            allCases.filter { $0.feature.map(offers) ?? true }
         }
     }
 
@@ -303,8 +298,6 @@ final class PaneLauncherViewController: UIViewController {
             return workspaceId.map { PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.terminal(workspaceId: $0).token)) }
         case .rex:
             return PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.rex.token))
-        case .godot:
-            return PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.godot.token))
         }
     }
 }
@@ -317,7 +310,6 @@ private extension PaneLauncherViewController.Choice {
         case .terminal: String(localized: "Terminal")
         case .rex: String(localized: "Rex")
         case .web: String(localized: "Web Page")
-        case .godot: String(localized: "Godot")
         }
     }
 
@@ -328,7 +320,6 @@ private extension PaneLauncherViewController.Choice {
         case .terminal: String(localized: "A shell in this workspace's folder")
         case .rex: String(localized: "Sessions on your Rex hosts")
         case .web: String(localized: "A website, such as a dev server")
-        case .godot: String(localized: "A Godot game from this server")
         }
     }
 
@@ -339,7 +330,6 @@ private extension PaneLauncherViewController.Choice {
         case .terminal: "apple.terminal"
         case .rex: "rectangle.split.3x1"
         case .web: "safari"
-        case .godot: "gamecontroller"
         }
     }
 }
