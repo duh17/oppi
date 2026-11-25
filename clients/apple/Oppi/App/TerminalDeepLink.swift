@@ -74,23 +74,44 @@ struct TerminalOpen: Equatable, Sendable {
 }
 
 /// What a terminal link does, decided from the link, the server it belongs to,
-/// and the saved SSH hosts. The decision never touches the network.
+/// the saved SSH hosts, and the Rexes this device reaches over Tailscale. The
+/// decision never touches the network, and it takes the route the Rex screen
+/// takes to the same machine, so nothing a host's own settings leave out stands
+/// between a tapped link and its pane.
 enum TerminalLinkRoute: Equatable {
     case invalid(TerminalDeepLinkError)
     /// The link's server turned its Rex switch off.
     case rexOff
     /// No server to take a host from.
     case noServerHost
-    /// No saved host serves the server: Add Host, with the server's host filled in.
+    /// No route to the server's Rex at all: Add Host, with the server's host
+    /// filled in.
     case addHost(serverHost: String)
-    /// A saved host serves the server, but its Multiplexer is not Rex.
-    case hostNotRex(SSHTerminalProfile)
+    /// A saved host with Multiplexer set to Rex shows its pane list, which opens
+    /// the pane once Rex is read.
     case openPane(SSHTerminalProfile, TerminalDeepLink)
+    /// A saved host whose Multiplexer is not Rex still reaches its Rex, over
+    /// Tailscale where that Rex serves there and over the SSH bridge otherwise,
+    /// as the Rex screen does: the pane opens there, with no host setting to
+    /// change first.
+    case openHostPane(SSHTerminalProfile, TerminalDeepLink)
+    /// A Rex listed over Tailscale alone (`RexTailnetHost`): no SSH host of its
+    /// own and no sign-in, so no host setting of any kind is in its way.
+    case openTailnetPane(RexTailnetHost, TerminalDeepLink)
+
+    /// The link shows one of the server's panes, so a locked server asks first.
+    var opensPane: Bool {
+        switch self {
+        case .openPane, .openHostPane, .openTailnetPane: true
+        case .invalid, .rexOff, .noServerHost, .addHost: false
+        }
+    }
 
     static func decide(
         link: Result<TerminalDeepLink, TerminalDeepLinkError>,
         serverHost: String?,
         profiles: [SSHTerminalProfile],
+        tailnetRex: [RexTailnetHost] = [],
         serverOffersRex: Bool
     ) -> Self {
         let pane: TerminalDeepLink
@@ -105,8 +126,15 @@ enum TerminalLinkRoute: Equatable {
         if let rexHost = SSHTerminalHostMatch.bestMatch(in: profiles.filter(\.opensRexSessions), serverHost: host) {
             return .openPane(rexHost, pane)
         }
-        if let other = SSHTerminalHostMatch.bestMatch(in: profiles, serverHost: host) {
-            return .hostNotRex(other)
+        // The same machine under its tailnet name, reached with nothing to sign
+        // in to: the Rex screen lists it beside the saved hosts (`RexTailnetSection`).
+        if let rex = tailnetRex.first(where: { SSHTerminalHostMatch.matches($0.machine, host) }) {
+            return .openTailnetPane(rex, pane)
+        }
+        // Any other saved host for the server reaches its Rex too, and that is
+        // where the pane opens. Its Multiplexer is not what opens one pane.
+        if let saved = SSHTerminalHostMatch.bestMatch(in: profiles, serverHost: host) {
+            return .openHostPane(saved, pane)
         }
         return .addHost(serverHost: host)
     }

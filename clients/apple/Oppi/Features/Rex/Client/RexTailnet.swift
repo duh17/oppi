@@ -7,9 +7,14 @@ extension RexTailnetHost {
     /// Tailscale with no SSH; it is never saved in the SSH host list.
     var profile: SSHTerminalProfile {
         SSHTerminalProfile(
-            id: id, host: url.host ?? address, port: UInt16(url.port ?? 443), opensRexSessions: true, rexTailnet: url
+            id: id, host: machine, port: UInt16(url.port ?? 443), opensRexSessions: true, rexTailnet: url
         )
     }
+
+    /// The machine this Rex serves on, as a host name or a tailnet address:
+    /// what an SSH host for the same machine names, so one of the two is found
+    /// from the other (`SSHTerminalHostMatch`).
+    var machine: String { url.host ?? address }
 }
 
 /// What to say when a Rex reached over Tailscale alone does not let this

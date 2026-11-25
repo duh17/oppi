@@ -63,15 +63,45 @@ struct TerminalDeepLinkTests {
         _ link: Result<TerminalDeepLink, TerminalDeepLinkError>? = nil,
         host: String? = "mac-studio.tail1234.ts.net",
         profiles: [SSHTerminalProfile],
+        tailnetRex: [RexTailnetHost] = [],
         serverRex: Bool = true
     ) -> TerminalLinkRoute {
-        TerminalLinkRoute.decide(link: link ?? good, serverHost: host, profiles: profiles, serverOffersRex: serverRex)
+        TerminalLinkRoute.decide(
+            link: link ?? good, serverHost: host, profiles: profiles, tailnetRex: tailnetRex, serverOffersRex: serverRex
+        )
     }
+
+    private func tailnetHost(_ address: String = "mac-studio.tail1234.ts.net") -> RexTailnetHost {
+        testUnwrap(RexTailnetHost(address: address, name: "Mac Studio"))
+    }
+
+    private let pane = TerminalDeepLink(sessionID: "session:1", blockID: "block:1")
 
     @Test func opensOnTheSavedRexHostForTheServer() {
         let plain = profile("mac-studio", rex: false)
         let rex = profile("Mac-Studio.tail1234.ts.net", rex: true)
-        #expect(decide(profiles: [plain, rex]) == .openPane(rex, TerminalDeepLink(sessionID: "session:1", blockID: "block:1")))
+        #expect(decide(profiles: [plain, rex]) == .openPane(rex, pane))
+    }
+
+    /// A Rex over Tailscale needs no saved host and has no Multiplexer to set:
+    /// the link takes the route the Rex screen lists it by.
+    @Test func opensOnTheTailnetRexForTheServer() {
+        let rex = tailnetHost()
+        #expect(decide(profiles: [], tailnetRex: [rex]) == .openTailnetPane(rex, pane))
+        // A short name matches the same machine's tailnet name, as a saved host does.
+        #expect(decide(host: "mac-studio", profiles: [], tailnetRex: [tailnetHost()]) == .openTailnetPane(tailnetHost(), pane))
+        // A Rex on another machine is no route to this server's panes.
+        #expect(decide(profiles: [], tailnetRex: [tailnetHost("mac-mini.tail1234.ts.net")]) == .addHost(serverHost: "mac-studio.tail1234.ts.net"))
+        // A saved Rex host still shows its own pane list, which opens the pane too.
+        let savedRex = profile("mac-studio.tail1234.ts.net", rex: true)
+        #expect(decide(profiles: [savedRex], tailnetRex: [tailnetHost()]) == .openPane(savedRex, pane))
+    }
+
+    /// A saved host with another Multiplexer still reaches its Rex: its own set of
+    /// panes opens there, over Tailscale or the SSH bridge, as it does from the Rex screen.
+    @Test func opensOnASavedHostWhoseMultiplexerIsNotRex() {
+        let plain = profile("mac-studio", rex: false)
+        #expect(decide(profiles: [plain]) == .openHostPane(plain, pane))
     }
 
     @Test func anUnknownHostOffersAddHostWithTheServersHost() {
@@ -81,8 +111,7 @@ struct TerminalDeepLinkTests {
 
     @Test func plainErrorsNeverGuessAHost() {
         let notRex = profile("mac-studio", rex: false)
-        #expect(decide(profiles: [notRex]) == .hostNotRex(notRex))
-        #expect(decide(host: nil, profiles: [notRex]) == .noServerHost)
+        #expect(decide(host: nil, profiles: [notRex], tailnetRex: [tailnetHost()]) == .noServerHost)
         #expect(decide(.failure(.missing("block")), profiles: [notRex]) == .invalid(.missing("block")))
     }
 
@@ -90,5 +119,16 @@ struct TerminalDeepLinkTests {
     @Test func aServerWithRexOffSaysSoInsteadOfOpening() {
         let rex = profile("mac-studio", rex: true)
         #expect(decide(profiles: [rex], serverRex: false) == .rexOff)
+        #expect(decide(profiles: [], tailnetRex: [tailnetHost()], serverRex: false) == .rexOff)
+    }
+
+    /// Only a route that shows one of the server's panes asks for the server's lock.
+    @Test func onlyOpeningRoutesNeedTheServerUnlocked() {
+        #expect(decide(profiles: [profile("mac-studio", rex: true)]).opensPane)
+        #expect(decide(profiles: [profile("mac-studio", rex: false)]).opensPane)
+        #expect(decide(profiles: [], tailnetRex: [tailnetHost()]).opensPane)
+        #expect(!decide(profiles: [profile("mac-mini", rex: true)]).opensPane)
+        #expect(!decide(host: nil, profiles: []).opensPane)
+        #expect(!decide(profiles: [profile("mac-studio", rex: true)], serverRex: false).opensPane)
     }
 }

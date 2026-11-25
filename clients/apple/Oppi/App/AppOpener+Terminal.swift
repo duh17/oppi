@@ -5,7 +5,8 @@ import UIKit
 /// Open-only: the link never types or runs anything. The saved SSH host comes
 /// from the server the link belongs to (the chat it was tapped in, else the
 /// active server) through `SSHTerminalHostMatch`. Sign-in is the terminal's
-/// own, so Face ID for the key works as it does for any host.
+/// own, so Face ID for the key works as it does for any host; a Rex reached
+/// over Tailscale needs none.
 extension AppOpener {
     func performTerminal(_ open: TerminalOpen, generation: UInt64) async -> AppOpenOutcome {
         let serverId = open.sourceServerID ?? windowServerId
@@ -13,10 +14,13 @@ extension AppOpener {
             link: open.link,
             serverHost: serverId.flatMap { serverStore.server(for: $0)?.host },
             profiles: SSHTerminalProfileStore().load(),
+            // The Rexes this device reaches over Tailscale with no saved host:
+            // the ones added by Tailscale name, which the Rex screen lists too.
+            tailnetRex: RexDirectStore().tailnetHosts(),
             serverOffersRex: serverId.map { coordinator.server($0, offers: .rex) } ?? true
         )
         // The host's shell is behind this link, so a locked server asks first.
-        if let serverId, case .openPane = route {
+        if let serverId, route.opensPane {
             guard await scopedLock.authorize(.server(serverId)), isCurrent(generation) else { return .finished }
         }
         guard isCurrent(generation) else { return .finished }
@@ -42,8 +46,8 @@ extension AppOpener {
 
 @MainActor
 enum TerminalLinkPresenter {
-    /// `serverId` is the server the link belongs to, which `.openPane`
-    /// always has: its saved host matched that server's host.
+    /// `serverId` is the server the link belongs to, which every route that
+    /// opens a pane has: it matched that server's address.
     static func show(
         _ route: TerminalLinkRoute,
         from screen: UIViewController,
@@ -61,8 +65,6 @@ enum TerminalLinkPresenter {
             // The existing Add Host form, with the server's host filled in and Multiplexer set
             // to Rex, so saving it makes the same link work.
             Router.push(SSHTerminalSetupViewController(profileID: nil, host: serverHost, presetsRex: true), from: screen)
-        case .hostNotRex(let profile):
-            toast(String(localized: "Set Multiplexer to Rex for \(profile.endpointLabel) in its host settings to open this pane."))
         case .openPane(let profile, let pane):
             // This host's pane list is already on top: open the pane there, with no second list.
             if let list = screen as? SSHTerminalRexSessionsViewController, list.profileID == profile.id {
@@ -73,6 +75,29 @@ enum TerminalLinkPresenter {
                 let content = PaneOpenContent(terminal: list, serverId: serverId ?? "")
                 PaneHostController.openBeside(content, kind: .rex, from: screen)
             }
+        case .openHostPane(let profile, let pane):
+            openPane(.saved(profile), pane, from: screen, serverId: serverId)
+        case .openTailnetPane(let host, let pane):
+            openPane(.tailnet(host), pane, from: screen, serverId: serverId)
         }
+    }
+
+    /// One Rex pane in a terminal of its own beside `screen`'s pane, else over
+    /// `screen`: `SSHTerminalRexPaneViewController` opens it where that Rex
+    /// answers, without reading its session list first, so a saved host whose
+    /// Multiplexer is not Rex and a Rex reached over Tailscale alone both open
+    /// with no setting to change.
+    private static func openPane(
+        _ source: SSHTerminalRexPaneViewController.Source,
+        _ link: TerminalDeepLink,
+        from screen: UIViewController,
+        serverId: String?
+    ) {
+        // A link carries the two ids only: this names the pane until Rex's own
+        // program title arrives with the terminal.
+        let target = RexPaneTarget(sessionID: link.sessionID, blockID: link.blockID, label: String(localized: "Rex pane"))
+        let opener = TerminalNavTarget { SSHTerminalRexPaneViewController(source: source, target: target) }
+        let content = PaneOpenContent(terminal: opener, serverId: serverId ?? "")
+        PaneHostController.openBeside(content, kind: .rex, from: screen)
     }
 }
