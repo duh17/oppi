@@ -1860,7 +1860,7 @@ struct WorkspaceFileEditEntryTests {
         var edit: UIBarButtonItem?
         let shown = await waitForMainActorCondition(timeout: .seconds(5)) {
             host.view.layoutIfNeeded()
-            edit = Self.barButtonItem(titled: "Edit", in: content)
+            edit = Self.pencil(in: content)
             return edit != nil
         }
         #expect(shown, "tree-pane reader offered no Edit; items: \(Self.titles(in: content))")
@@ -1871,7 +1871,7 @@ struct WorkspaceFileEditEntryTests {
             host.view.layoutIfNeeded()
             // The Source/Preview toggle only exists while editing.
             return Self.barButtonItem(titled: "Preview", in: content) != nil
-                && Self.barButtonItem(titled: "Edit", in: content) == nil
+                && Self.pencil(in: content) == nil
         }
         #expect(editing, "Edit did not switch to the editing toolbar; items: \(Self.titles(in: content))")
     }
@@ -1902,7 +1902,7 @@ struct WorkspaceFileEditEntryTests {
         var edit: UIBarButtonItem?
         let shown = await waitForMainActorCondition(timeout: .seconds(5)) {
             host.view.layoutIfNeeded()
-            edit = Self.barButtonItem(titled: "Edit", in: content)
+            edit = Self.pencil(in: content)
             return edit != nil
         }
         #expect(shown, "tree-pane reader offered no Edit; items: \(Self.titles(in: content))")
@@ -1946,7 +1946,7 @@ struct WorkspaceFileEditEntryTests {
         var editAgain: UIBarButtonItem?
         let reader = await waitForMainActorCondition(timeout: .seconds(5)) {
             host.view.layoutIfNeeded()
-            editAgain = Self.barButtonItem(titled: "Edit", in: content)
+            editAgain = Self.pencil(in: content)
             return editAgain != nil
         }
         #expect(reader, "no Edit after Done; items: \(Self.titles(in: content))")
@@ -1989,10 +1989,10 @@ struct WorkspaceFileEditEntryTests {
 
         let shown = await waitForMainActorCondition(timeout: .seconds(5)) {
             host.view.layoutIfNeeded()
-            return reader().flatMap { Self.barButtonItem(titled: "Edit", in: $0) } != nil
+            return reader().flatMap { Self.pencil(in: $0) } != nil
         }
         #expect(shown, "the open file did not show beside the list with its Edit")
-        #expect(Self.barButtonItem(titled: "Edit", in: files) == nil, "the list's bar keeps to the folder")
+        #expect(Self.pencil(in: files) == nil, "the list's bar keeps to the folder")
 
         ScopedLockService.shared.lock(.workspace(serverId: serverId, workspaceId: workspaceId))
         let closed = await waitForMainActorCondition(timeout: .seconds(5)) {
@@ -2002,8 +2002,18 @@ struct WorkspaceFileEditEntryTests {
         #expect(closed, "the locked Files screen kept the open file's pane")
     }
 
+    /// The reader's pencil: found by the identifier both bars give it, never by
+    /// its title, because the …'s Edit sits beside it in the same bar.
+    private static func pencil(in controller: UIViewController) -> UIBarButtonItem? {
+        barButtonItem(identified: "workspace-file-editor.edit", in: controller)
+    }
+
     private static func barButtonItem(titled title: String, in controller: UIViewController) -> UIBarButtonItem? {
         barButtonItems(in: controller).first { $0.title == title }
+    }
+
+    private static func barButtonItem(identified identifier: String, in controller: UIViewController) -> UIBarButtonItem? {
+        barButtonItems(in: controller).first { $0.accessibilityIdentifier == identifier }
     }
 
     private static func barButtonItems(in controller: UIViewController) -> [UIBarButtonItem] {

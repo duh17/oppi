@@ -107,17 +107,21 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
         save("share-sheet")
     }
 
-    /// The Edit item every bar's … menu carries, and the sheet it opens: over
-    /// plain command output only what that reader can offer is listed, and a
-    /// Markdown file keeps Outline and Source.
+    /// The Edit entry every bar offers, and the sheet it opens: its own button
+    /// when the … would hold nothing else, its row in the … when the menu holds
+    /// more. Over plain command output only what that reader can offer is
+    /// listed, and a Markdown file keeps Outline and Source.
     func testEditListsOnlyWhatTheReaderOffers() {
         launch(file: "output.log")
         save("plain-output")
-        app.barOverflowButton.tap()
-        let customize = app.buttons["fileViewer.menu.customize"]
-        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the … offers Edit")
-        XCTAssertEqual(customize.label, "Edit", "the customize item is the one word every bar uses")
-        save("menu-edit")
+        // Plain command output offers four buttons, nothing is turned off, and
+        // the viewer has no document rows, so Edit is all the … would hold: the
+        // bar draws it itself rather than open a one-word menu as wide as the bar.
+        XCTAssertFalse(app.barOverflowButton.exists, "a bar with nothing else to overflow draws no …")
+        let customize = app.buttons["fileViewer.menu.customize"].firstMatch
+        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the bar draws Edit")
+        XCTAssertEqual(customize.label, "Edit", "the customize entry is the one word every bar uses")
+        save("edit-button")
         customize.tap()
         XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5), "the sheet is titled like the item")
         XCTAssertTrue(app.switches["settings.reader.bar.copy"].waitUntilExists(timeout: 5), "plain output can copy")
@@ -125,12 +129,28 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
         XCTAssertFalse(app.switches["settings.reader.bar.sourceToggle"].exists, "nor a Source or Preview")
         XCTAssertFalse(app.switches["settings.reader.bar.find"].exists, "nor Find")
         save("edit-plain-output")
+
+        // Two buttons turned off give the menu rows to hold, so the … comes
+        // back with them above Edit: it keeps Edit's slot for what the bar
+        // crowds out.
+        for action in ["share", "copy"] {
+            let toggle = app.switches["settings.reader.bar.\(action)"]
+            XCTAssertTrue(toggle.waitUntilExists(timeout: 5), "Customize lists \(action)")
+            toggle.tap()
+        }
         app.buttons["barCustomize.done"].tap()
+        let more = app.barOverflowButton
+        XCTAssertTrue(more.waitUntilExists(timeout: 5), "a bar offering rows again has its …")
+        more.tap()
+        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the … offers Edit under them")
+        for action in ["share", "copy"] {
+            XCTAssertTrue(app.buttons["fileViewer.menu.\(action)"].exists, "the … holds turned-off \(action) above Edit")
+        }
+        save("menu-turned-off-and-edit")
 
         launch(file: "notes.md")
-        app.barOverflowButton.tap()
-        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the … offers Edit")
-        customize.tap()
+        let markdownEdit = editEntry()
+        markdownEdit.tap()
         XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5))
         let list = app.collectionViews["settings.reader.bar.list"]
         XCTAssertTrue(app.switches["settings.reader.bar.outline"].waitUntilExists(timeout: 5), "a Markdown file keeps Outline")
@@ -139,6 +159,22 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
         for _ in 0..<4 where !(source.exists && source.isHittable) { list.swipeUp() }
         XCTAssertTrue(source.waitUntilExists(timeout: 5), "and Source or Preview")
         save("edit-markdown-source")
+    }
+
+    /// The reader's Edit entry, in the bar when the … would hold nothing else
+    /// (`ReaderBar.drawsCustomizeItem`), else its row in the ….
+    private func editEntry() -> XCUIElement {
+        let entry = app.buttons["fileViewer.menu.customize"].firstMatch
+        let more = app.barOverflowButton
+        // The launch above already waited for the bar, so which of the two a
+        // reader offers is settled by now.
+        if more.exists, more.isHittable {
+            more.tap()
+            XCTAssertTrue(entry.waitUntilExists(timeout: 5), "the … offers Edit")
+        } else {
+            XCTAssertTrue(entry.waitUntilExists(timeout: 5), "the bar draws Edit")
+        }
+        return entry
     }
 
     // MARK: Steps
@@ -154,7 +190,11 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
         )
         // The pencil joins once the fixture server's capabilities arrive.
         XCTAssertTrue(app.buttons["workspace-file-editor.edit"].firstMatch.waitUntilExists(timeout: 20), "the reader shows \(file)")
-        XCTAssertTrue(app.barOverflowButton.waitUntilExists(timeout: 5), "the reader has its …")
+        // A bar with nothing to overflow draws Edit in the …'s place.
+        let more = app.barOverflowButton
+        let edit = app.buttons["fileViewer.menu.customize"]
+        for _ in 0..<25 where !(more.exists || edit.exists) { hold(for: 0.2) }
+        XCTAssertTrue(more.exists || edit.exists, "the reader offers its … or Edit in its place")
         hold()
     }
 

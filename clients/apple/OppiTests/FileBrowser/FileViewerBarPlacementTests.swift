@@ -13,7 +13,9 @@ import UIKit
 @MainActor
 struct FileViewerBarPlacementTests {
     /// One bar as the test reads it: the viewer's placed actions, then
-    /// `menu:N` for the … menu's document actions (Open in Pane and Pin).
+    /// `menu:N` for the … menu's document actions. Pin, here: Open in Pane
+    /// joins them only where a pane can open the file, and this window has
+    /// no panes.
     struct Placement: Equatable, CustomStringConvertible {
         var hidesStackBar: Bool
         var viewerBar: [String]
@@ -46,7 +48,7 @@ struct FileViewerBarPlacementTests {
             Placement(
                 hidesStackBar: true,
                 viewerBar: [],
-                readerBar: ["edit", "share", "previousFile", "nextFile", "menu:2"]
+                readerBar: ["edit", "share", "previousFile", "nextFile", "menu:1"]
             )
         )
     }
@@ -63,7 +65,7 @@ struct FileViewerBarPlacementTests {
             path: "docs/b.md", chromeMode: .treePane,
             Placement(
                 hidesStackBar: false,
-                viewerBar: ["edit", "share", "previousFile", "nextFile", "menu:2"],
+                viewerBar: ["edit", "share", "previousFile", "nextFile", "menu:1"],
                 readerBar: []
             )
         )
@@ -72,7 +74,7 @@ struct FileViewerBarPlacementTests {
     @Test func imageBesideTheListHasTheMenu() async throws {
         try await expectPlacement(
             path: "docs/b.png", chromeMode: .treePane,
-            Placement(hidesStackBar: false, viewerBar: ["share", "previousFile", "nextFile", "menu:2"], readerBar: nil)
+            Placement(hidesStackBar: false, viewerBar: ["share", "previousFile", "nextFile", "menu:1"], readerBar: nil)
         )
     }
 
@@ -82,7 +84,7 @@ struct FileViewerBarPlacementTests {
             path: "~/notes/b.md", chromeMode: .pushed, source: .hostFile,
             Placement(
                 hidesStackBar: false,
-                viewerBar: ["share", "previousFile", "nextFile", "menu:2"],
+                viewerBar: ["share", "previousFile", "nextFile", "menu:1"],
                 readerBar: []
             )
         )

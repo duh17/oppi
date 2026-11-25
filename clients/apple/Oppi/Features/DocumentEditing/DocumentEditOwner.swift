@@ -382,10 +382,13 @@ final class DocumentEditOwner {
 
     private func pencilItem() -> UIBarButtonItem {
         let item = UIBarButtonItem(
-            title: DocumentEditLabels.edit,
+            title: DocumentEditLabels.editFile,
             image: UIImage(systemName: DocumentEditLabels.systemImage),
             primaryAction: UIAction { [weak self] _ in self?.beginEditing() }
         )
+        // The title and the VoiceOver name are one word: the reader's bar also
+        // offers the …'s Edit, which customizes the bar, so this one has to say
+        // what it edits.
         item.accessibilityLabel = DocumentEditLabels.editFile
         // One identifier for the pencil in either bar: the primary control the
         // reader's own tests and the tree pane's both look for.

@@ -31,7 +31,7 @@ enum ReaderBarAction: String, CaseIterable, Identifiable, BarLayoutAction {
 
     @MainActor var label: String {
         switch self {
-        case .edit: String(localized: "Edit")
+        case .edit: String(localized: "Edit File")
         case .find: String(localized: "Find")
         case .outline: String(localized: "Outline")
         case .copy: String(localized: "Copy")
@@ -154,8 +154,10 @@ typealias ReaderBarLayout = BarLayout<ReaderBarAction>
 /// The … is the system's overflow menu (`additionalOverflowItems`), never a
 /// second one of ours: it holds the turned-off buttons, the document's own
 /// actions (Edit with Session), and Edit, which customizes the bar, and UIKit
-/// adds whatever a narrow bar crowds out. While the editor is open its status,
-/// Preview, and Done own the bar instead.
+/// adds whatever a narrow bar crowds out. A bar short enough to crowd nothing
+/// out, offering nothing but Edit, draws Edit itself (`drawsCustomizeItem`):
+/// the … would open one word in a menu as wide as the bar. While the editor is
+/// open its status, Preview, and Done own the bar instead.
 @MainActor
 final class ReaderBar {
     /// Each offered action's buttons, leading to trailing. Most actions are
@@ -211,7 +213,8 @@ final class ReaderBar {
     /// the turned-off ones (`menuElement`), and none is a text button, which
     /// would split the bar into two glass groups.
     var trailingItems: [UIBarButtonItem] {
-        let items = layout.bar(available: Set(offers.keys)).flatMap { offers[$0] ?? [] }
+        var items = layout.bar(available: Set(offers.keys)).flatMap { offers[$0] ?? [] }
+        if drawsCustomizeItem { items.append(customizeItem) }
         if #available(iOS 27.0, *) {
             let first = UIBarButtonItemVisibilityPriority.standard.rawValue
             for (place, item) in items.enumerated() {
@@ -221,9 +224,65 @@ final class ReaderBar {
         return items.reversed()
     }
 
+    /// Whether the bar draws Edit itself instead of offering it in a … menu
+    /// that would hold nothing else.
+    ///
+    /// UIKit gives a menu one width whatever it holds — 250 pt on an iPhone for
+    /// a one-row menu and a five-row one alike, and `.small`, a palette, and an
+    /// inline group all measure the same — so a menu whose only row is the word
+    /// "Edit" is a wide empty pill, and nothing in `UIMenu` asks for less. The
+    /// bar takes Edit in the …'s place when nothing is turned off, the document
+    /// has no actions of its own, and the bar is short enough that UIKit crowds
+    /// no button into the …: then there is nothing to overflow, and the entry is
+    /// one tap instead of two. A fuller bar keeps its … — that is where the
+    /// buttons it crowds out go (`trailingItems`).
+    var drawsCustomizeItem: Bool {
+        !offers.isEmpty && holdsNothingButCustomize && buttonsDrawn <= Self.mostButtonsBesideEdit
+    }
+
+    /// The … menu's rows would be Edit alone: nothing turned off, and no
+    /// document actions to offer under them.
+    private var holdsNothingButCustomize: Bool {
+        layout.menu(available: Set(offers.keys)).isEmpty && documentActions.isEmpty
+    }
+
+    /// The buttons the bar draws now, counting an action that stands for
+    /// several (the side rail's Annotate, a Staged Comments count).
+    private var buttonsDrawn: Int {
+        layout.bar(available: Set(offers.keys)).reduce(0) { $0 + (offers[$1]?.count ?? 0) }
+    }
+
+    /// Four buttons beside Edit's: a reader's bar on an iPhone holds five slots,
+    /// the four buttons a Markdown file draws and the … the rest crowd into, so a
+    /// bar drawing four trades the …'s slot for Edit's without crowding anything
+    /// out. A longer bar keeps its ….
+    private static let mostButtonsBesideEdit = 4
+
+    /// Edit as a button, for the bars that draw it (`drawsCustomizeItem`), at
+    /// the trailing edge where the … was. One item for every redraw, so a bar
+    /// reassigns its items only when they change, and the identifier the … row
+    /// has, so a caller that knows the entry finds it either way.
+    ///
+    /// It keeps the entry's own word, "Edit", because the reader's pencil is the
+    /// bar's "Edit File" (`DocumentEditLabels.editFile`): one button edits the
+    /// file, the other edits what the bar offers, and neither is the other's
+    /// twin by title.
+    private lazy var customizeItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: BarCustomizeEntry.systemImage),
+            primaryAction: UIAction { [weak self] _ in self?.customize() }
+        )
+        item.title = BarCustomizeEntry.title
+        item.accessibilityIdentifier = "fileViewer.menu.customize"
+        return item
+    }()
+
     /// The … menu, built once: what it lists is read when it opens, so a
-    /// redraw never replaces a menu someone is holding.
-    private(set) lazy var overflow = makeOverflow()
+    /// redraw never replaces a menu someone is holding. Nil while the bar
+    /// draws Edit instead (`drawsCustomizeItem`).
+    var overflow: UIDeferredMenuElement? { drawsCustomizeItem ? nil : overflowMenu }
+
+    private lazy var overflowMenu = makeOverflow()
 
     /// The actions this bar can offer here, turned on or off: the content's
     /// (`ReaderBarAction.available`), the host's (Edit, the adjacent files...),
@@ -246,9 +305,12 @@ final class ReaderBar {
         }
         if !hidden.isEmpty { sections.append(UIMenu(options: .displayInline, children: hidden)) }
         if !documentActions.isEmpty { sections.append(UIMenu(options: .displayInline, children: documentActions)) }
-        sections.append(BarCustomizeEntry.item(identifier: "fileViewer.menu.customize") { [weak self] in
-            self?.customize()
-        })
+        // Edit has its own button on a bar that draws it (`drawsCustomizeItem`).
+        if !drawsCustomizeItem {
+            sections.append(BarCustomizeEntry.item(identifier: "fileViewer.menu.customize") { [weak self] in
+                self?.customize()
+            })
+        }
         return sections
     }
 

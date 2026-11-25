@@ -5,7 +5,8 @@ import Foundation
 /// Skill files, and the Agent, Schedule, and Pi readers say the same thing.
 enum DocumentEditLabels {
     static let systemImage = "pencil"
-    static let edit = String(localized: "Edit")
+    /// The pencil's word, and its VoiceOver name: the reader's bar also offers
+    /// the …'s Edit, which customizes the bar, so this one says what it edits.
     static let editFile = String(localized: "Edit File")
     /// An Oppi session revises the document.
     static let editWithSession = String(localized: "Edit with Session")

@@ -783,9 +783,19 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
     /// The … menu's document actions: the editor's, then Open in New Pane
     /// and Open in Pane ▸ for this file on a window wide enough for panes,
     /// then Pin or Unpin.
+    ///
+    /// The pane and pin entries stay deferred — they read the window and the
+    /// file's pins when the menu opens — but each is offered only while it has
+    /// a row: an entry that answers with nothing leaves the … holding Edit
+    /// alone, a full-width pill for one word. A reader also reads
+    /// `documentActions` being empty to mean its … has nothing to overflow
+    /// (`ReaderBar.drawsCustomizeItem`).
     private var documentMenu: [UIMenuElement] {
-        let pin: [UIMenuElement] = pinTarget != nil && services.pins() != nil ? [pinMenu] : []
-        return (paneFile == nil ? editOwner.menuActions : editOwner.menuActions + [paneMenu]) + pin
+        let pane: [UIMenuElement] = paneFile != nil && !paneMenuElements().isEmpty ? [paneMenu] : []
+        let pin: [UIMenuElement] = pinTarget != nil && services.pins() != nil && !pinMenuElements().isEmpty
+            ? [pinMenu]
+            : []
+        return editOwner.menuActions + pane + pin
     }
 
     /// Read when the menu opens: Pin or Unpin for the file shown then.

@@ -847,7 +847,11 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
         let busy = launchActionInFlightTitle != nil
         // The viewer's offers are not observed, so read them fresh as the menu opens.
         updateReaderBarOffers()
-        let reader: [UIMenuElement] = [UIMenu(options: .displayInline, children: readerBar.overflowElements())]
+        // The reader's … may hold nothing here: a bar that draws Edit itself
+        // (`ReaderBar.drawsCustomizeItem`) has no row to offer, and an empty
+        // inline group would draw a divider with nothing above it.
+        let readerRows = readerBar.overflowElements()
+        let reader: [UIMenuElement] = readerRows.isEmpty ? [] : [UIMenu(options: .displayInline, children: readerRows)]
         return reader + WorkspaceQuickActionMenu.elements(
             options: quickActionOptions,
             isLoading: isLoadingQuickActions,

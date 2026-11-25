@@ -21,12 +21,47 @@ struct ReaderBarTests {
         elements.flatMap { ($0 as? UIMenu).map { flattened($0.children) } ?? [$0] }
     }
 
-    @Test func theDefaultBarShowsEveryOfferedButtonInItsOrderAndTheMenuHoldsOnlyCustomize() throws {
+    @Test func aShortBarWhoseMenuWouldHoldOnlyEditDrawsEditItself() throws {
         let bar = ReaderBar(defaults: try makeSettingsDefaults())
-        bar.update(offers: [.share: [item("share")], .copy: [item("copy")], .edit: [item("edit")], .find: [item("find")]], documentActions: [])
+        bar.update(
+            offers: [.share: [item("share")], .copy: [item("copy")], .edit: [item("edit")], .find: [item("find")]],
+            documentActions: []
+        )
         // `rightBarButtonItems` order: the trailing-most first, so Edit, which
-        // leads the bar, comes last.
-        #expect(identifiers(bar.trailingItems) == ["share", "copy", "find", "edit"])
+        // leads the bar, comes last, and the bar's own Edit sits where the …
+        // would have been, at the trailing edge.
+        #expect(identifiers(bar.trailingItems) == ["fileViewer.menu.customize", "share", "copy", "find", "edit"])
+        #expect(bar.overflow == nil, "a menu holding only Edit would be a pill as wide as the bar")
+        #expect(bar.overflowElements().isEmpty, "and the entry is not offered twice")
+    }
+
+    @Test func aTurnedOffButtonGivesTheMenuRowsSoEditIsARowUnderThem() throws {
+        let defaults = try makeSettingsDefaults()
+        AppPreferences.ReaderBar.preference.save(
+            ReaderBarLayout.defaultValue.setting(.copy, shown: false),
+            in: defaults
+        )
+        let bar = ReaderBar(defaults: defaults)
+        bar.update(offers: [.share: [item("share")], .copy: [item("copy")], .edit: [item("edit")]], documentActions: [])
+        #expect(identifiers(bar.trailingItems) == ["share", "edit"])
+        #expect(bar.overflow != nil, "the … holds the turned-off Copy")
+        let menu = flattened(bar.overflowElements())
+        #expect(menu.map { ($0 as? UIAction)?.accessibilityIdentifier } == [
+            "fileViewer.menu.copy", "fileViewer.menu.customize",
+        ])
+    }
+
+    @Test func aFullBarKeepsTheMenuForTheButtonsItCrowdsOut() throws {
+        let bar = ReaderBar(defaults: try makeSettingsDefaults())
+        bar.update(
+            offers: [
+                .edit: [item("edit")], .find: [item("find")], .outline: [item("outline")],
+                .copy: [item("copy")], .share: [item("share")], .viewingOptions: [item("viewingOptions")],
+            ],
+            documentActions: []
+        )
+        #expect(bar.overflow != nil, "five buttons and more crowd out on a narrow bar, and the … is where they go")
+        #expect(!identifiers(bar.trailingItems).contains("fileViewer.menu.customize"), "the bar keeps the …'s slot")
         let menu = flattened(bar.overflowElements())
         #expect(menu.map { ($0 as? UIAction)?.accessibilityIdentifier } == ["fileViewer.menu.customize"])
     }
