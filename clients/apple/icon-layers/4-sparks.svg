@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Oppi icon sparks</title>
+  <desc>rare vivid cells</desc>
+  <g transform="translate(512 512) scale(1.18) translate(-512 -512)">
+    <g opacity="0.96">
+      <rect x="227" y="227" width="85" height="85" rx="23" fill="#F5A02C"/>
+      <rect x="324" y="227" width="85" height="85" rx="23" fill="#F05A2D"/>
+    </g>
+  </g>
+</svg>

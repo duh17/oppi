@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Oppi icon half-built block</title>
+  <desc>micro-cells stacked into the right leg's missing block</desc>
+  <g transform="translate(512 512) scale(1.18) translate(-512 -512)">
+    <g opacity="0.92">
+    <rect x="637.3" y="443.3" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="615" y="465.5" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="637.3" y="465.5" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="659.5" y="465.5" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="615" y="487.8" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="637.3" y="487.8" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="659.5" y="487.8" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    <rect x="681.8" y="487.8" width="18.3" height="18.3" rx="5" fill="#4397FF"/>
+    </g>
+  </g>
+</svg>

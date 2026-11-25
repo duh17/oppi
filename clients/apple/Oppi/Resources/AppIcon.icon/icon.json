@@ -8,10 +8,74 @@
         {
           "glass": false,
           "hidden": false,
-          "image-name": "6-detail.svg",
+          "image-name": "9-elf-detail.svg",
+          "name": "elf-detail",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name": "8-elves.svg",
+          "name": "elves",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass": false,
+          "hidden": false,
+          "image-name": "7-motion.svg",
+          "name": "motion",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "hidden": false,
+          "image-name": "5-detail.svg",
           "name": "detail",
           "position": {
             "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "glass": false,
+          "hidden": false,
+          "image-name": "frost.png",
+          "name": "frost",
+          "position": {
+            "scale": 0.5,
             "translation-in-points": [
               0,
               0
@@ -31,26 +95,12 @@
     {
       "layers": [
         {
-          "fill": {
-            "linear-gradient": [
-              "display-p3:0.17000,0.19000,0.24000,0.75000",
-              "display-p3:0.18452,0.23905,0.24593,0.56449"
-            ],
-            "orientation": {
-              "start": {
-                "x": 0.5,
-                "y": 0
-              },
-              "stop": {
-                "x": 0.5,
-                "y": 0.7
-              }
-            }
-          },
+          "blend-mode": "lighten",
+          "fill": "automatic",
           "glass": true,
           "hidden": false,
-          "image-name": "1-scatter.svg",
-          "name": "scatter",
+          "image-name": "1-growth.svg",
+          "name": "growth",
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -60,12 +110,10 @@
           }
         },
         {
-          "blend-mode": "lighten",
-          "fill": "automatic",
           "glass": true,
           "hidden": false,
-          "image-name": "2-growth.svg",
-          "name": "growth",
+          "image-name": "6-build.svg",
+          "name": "build",
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -73,23 +121,11 @@
               0
             ]
           }
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.28
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.48
-      }
-    },
-    {
-      "layers": [
+        },
         {
           "glass": true,
           "hidden": false,
-          "image-name": "3-pi-mono.svg",
+          "image-name": "2-pi-mono.svg",
           "name": "pi-mono",
           "position": {
             "scale": 1,
@@ -131,7 +167,7 @@
           },
           "glass": true,
           "hidden": false,
-          "image-name": "4-warm-detail.svg",
+          "image-name": "3-warm-detail.svg",
           "name": "warm-detail",
           "position": {
             "scale": 1,
@@ -144,7 +180,7 @@
         {
           "glass": true,
           "hidden": false,
-          "image-name": "5-sparks.svg",
+          "image-name": "4-sparks.svg",
           "name": "sparks",
           "position": {
             "scale": 1,

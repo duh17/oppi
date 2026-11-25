@@ -12,46 +12,83 @@
     "origin": 130
   },
   "layout": [
-    ". s s . . . . .",
+    ". . . . . . . .",
     ". 1 2 w p p W .",
-    "g . p . . p . .",
-    "g . p . . . . .",
-    "s . w . . P . .",
+    ". . p . . p . .",
+    ". . p . . . . .",
+    ". . w . . P . .",
     ". . p . . w . .",
     ". . p . . p p .",
-    ". s . . . . . G",
-    ". . . . . g . ."
+    ". . . . . . . ."
+  ],
+  "halfBuilt": "5,3",
+  "glyphs": {
+    "3,1": "braces",
+    "4,1": "book",
+    "5,1": "blinker",
+    "6,1": "invader",
+    "2,2": "wave",
+    "2,3": "beehive",
+    "2,4": "dpad",
+    "2,5": "page",
+    "2,6": "toad",
+    "5,2": "chevrons",
+    "5,4": "notes",
+    "5,5": "glider",
+    "5,6": "book",
+    "6,6": "invader"
+  },
+  "finishes": {
+    "1,1": "polished",
+    "2,1": "polished",
+    "3,1": "frosted",
+    "4,1": "polished",
+    "5,1": "chipped",
+    "6,1": "frosted",
+    "2,2": "frosted",
+    "2,3": "polished",
+    "2,4": "chipped",
+    "2,5": "frosted",
+    "2,6": "chipped",
+    "5,2": "polished",
+    "5,4": "polished",
+    "5,5": "chipped",
+    "5,6": "frosted",
+    "6,6": "polished"
+  },
+  "elves": [
+    {
+      "sprite": "builder",
+      "column": 6.3,
+      "row": 3,
+      "dir": -1
+    },
+    {
+      "sprite": "fairy",
+      "column": 3.7,
+      "row": 2.35,
+      "dir": 1
+    },
+    {
+      "sprite": "whale",
+      "column": 0.75,
+      "row": 5.95,
+      "dir": 1
+    }
   ],
   "layers": [
     {
-      "file": "1-scatter.svg",
-      "name": "scatter",
-      "description": "quiet outer cells",
-      "opacity": 0.18,
-      "cells": [
-        "1,0",
-        "2,0",
-        "0,4",
-        "1,7",
-        "7,7"
-      ]
-    },
-    {
-      "file": "2-growth.svg",
+      "file": "1-growth.svg",
       "name": "growth",
       "description": "mid-depth cells that extend the pi rhythm",
       "opacity": 0.42,
       "cells": [
         "6,1",
-        "0,2",
-        "0,3",
-        "5,4",
-        "7,7",
-        "5,8"
+        "5,4"
       ]
     },
     {
-      "file": "3-pi-mono.svg",
+      "file": "2-pi-mono.svg",
       "name": "pi-mono",
       "description": "main neutral pi cells",
       "opacity": 0.92,
@@ -69,7 +106,7 @@
       ]
     },
     {
-      "file": "4-warm-detail.svg",
+      "file": "3-warm-detail.svg",
       "name": "warm-detail",
       "description": "tinted secondary cells inside the mark",
       "opacity": 0.9,
@@ -81,7 +118,7 @@
       ]
     },
     {
-      "file": "5-sparks.svg",
+      "file": "4-sparks.svg",
       "name": "sparks",
       "description": "rare vivid cells",
       "opacity": 0.96,

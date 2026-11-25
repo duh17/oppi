@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Oppi icon motion</title>
+  <desc>glow behind the figures, the fairy's sparkles and the whale's bubbles</desc>
+  <defs>
+    <radialGradient id="builder-glow"><stop offset="0" stop-color="#FFC98A" stop-opacity="0.32"/><stop offset="1" stop-color="#FFC98A" stop-opacity="0"/></radialGradient>
+    <radialGradient id="fairy-glow"><stop offset="0" stop-color="#6FE3A0" stop-opacity="0.7"/><stop offset="1" stop-color="#6FE3A0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="whale-glow"><stop offset="0" stop-color="#9CC8FF" stop-opacity="0.28"/><stop offset="1" stop-color="#9CC8FF" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g transform="translate(512 512) scale(1.18) translate(-512 -512)">
+    <circle cx="783.6" cy="463.5" r="41.3" fill="url(#builder-glow)"/>
+    <circle cx="531.4" cy="403.5" r="37.8" fill="url(#fairy-glow)"/>
+    <path d="M505.4 385.3L507.1 389.7L511.5 391.4L507.1 393.1L505.4 397.4L503.8 393.1L499.4 391.4L503.8 389.7Z" fill="#9CF2BF" fill-opacity="0.9"/>
+    <path d="M486 400.4L487.1 403.2L489.9 404.3L487.1 405.5L486 408.3L484.9 405.5L482 404.3L484.9 403.2Z" fill="#9CF2BF" fill-opacity="0.7"/>
+    <path d="M469.1 390.6L470.4 394L473.7 395.3L470.4 396.5L469.1 399.9L467.8 396.5L464.5 395.3L467.8 394Z" fill="#9CF2BF" fill-opacity="0.5"/>
+    <path d="M452.2 406.7L453 408.7L455.1 409.5L453 410.3L452.2 412.4L451.4 410.3L449.4 409.5L451.4 408.7Z" fill="#9CF2BF" fill-opacity="0.3"/>
+    <path d="M437.9 399.6L438.6 401.1L440.1 401.7L438.6 402.4L437.9 403.9L437.3 402.4L435.7 401.7L437.3 401.1Z" fill="#9CF2BF" fill-opacity="0.2"/>
+    <circle cx="245.3" cy="749.7" r="41.3" fill="url(#whale-glow)"/>
+    <circle cx="215.8" cy="744.9" r="4.2" fill="none" stroke="#BFE3FF" stroke-opacity="0.5" stroke-width="1.6"/>
+    <circle cx="205.1" cy="736.7" r="3" fill="none" stroke="#BFE3FF" stroke-opacity="0.4" stroke-width="1.6"/>
+    <circle cx="196.9" cy="727.2" r="2.1" fill="none" stroke="#BFE3FF" stroke-opacity="0.2" stroke-width="1.6"/>
+  </g>
+</svg>

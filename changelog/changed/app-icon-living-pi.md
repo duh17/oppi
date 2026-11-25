@@ -1,0 +1,1 @@
+- **Client:** The app icon matches the sidebar's living π: the faded cells around it are gone, the right leg's missing block is half built, and the two elves are there mid-job as an orange builder and a green fairy, with a little whale swimming below. Blocks are polished, frosted, or chipped, and each carries a faint pixel glyph that shows when the icon is large.
