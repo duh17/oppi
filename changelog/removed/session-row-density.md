@@ -1,0 +1,1 @@
+- **Client:** **Settings → Session Rows** no longer offers Standard or Compact rows: every session list, the Agents list, and the Thread rows draw the one row layout, and the row no longer names a value. The other controls on the page, and **Restore Defaults** for them, work as before.

@@ -122,10 +122,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
                 AnyHashable(tint),
                 AnyHashable(lockWord(ScopedLockService.shared.badge(.server(id)))),
             ])
-        case .addServer, .general, .chat, .panes, .sshTerminal:
+        case .addServer, .general, .chat, .sessions, .panes, .sshTerminal:
             return AnyHashable(0)
-        case .sessions:
-            return AnyHashable(AppPreferences.SessionRows.display.density)
         case .privacy:
             return AnyHashable(privacySummary)
         case .appearance:
@@ -251,8 +249,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     private func value(of item: Item) -> String? {
         switch item {
         // General stays blank: it holds three unrelated switches, so no one
-        // value of them says anything about the page.
-        case .sessions: AppPreferences.SessionRows.display.density.label
+        // value of them says anything about the page. Session Rows stays blank
+        // for the same reason.
         case .privacy: privacySummary
         case .appearance: themeSummary
         case .text: FontPreferences.codeFont.displayName

@@ -35,7 +35,6 @@ struct SessionRowPreferencesTests {
             defer { NotificationCenter.default.removeObserver(token) }
 
             var custom = SessionRowDisplay.standard
-            custom.density = .compact
             custom.showsCost = false
             custom.showsThreadAgentSummary = false
             AppPreferences.SessionRows.setDisplay(custom)
@@ -54,13 +53,11 @@ struct SessionRowPreferencesTests {
             var stored = try #require(JSONSerialization.jsonObject(
                 with: JSONEncoder().encode(SessionRowDisplay.standard)
             ) as? [String: Any])
-            stored["density"] = "compact"
             stored["showsCost"] = false
             stored["showsThreadLaneGraph"] = false
             UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: stored), forKey: key)
 
             var expected = SessionRowDisplay.standard
-            expected.density = .compact
             expected.showsCost = false
             #expect(AppPreferences.SessionRows.display == expected)
 
@@ -74,6 +71,32 @@ struct SessionRowPreferencesTests {
         }
     }
 
+    /// Rows were once saved with a Density. The field is gone, so a stored one is
+    /// read past rather than migrated: every other saved choice still applies,
+    /// and the next save drops the key.
+    @Test func anOldStoredDensityIsIgnored() throws {
+        try withCleanDefaultsThrowing {
+            let key = AppPreferences.SessionRows.displayKey
+            var stored = try #require(JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(SessionRowDisplay.standard)
+            ) as? [String: Any])
+            stored["density"] = "compact"
+            stored["showsCost"] = false
+            UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: stored), forKey: key)
+
+            var expected = SessionRowDisplay.standard
+            expected.showsCost = false
+            #expect(AppPreferences.SessionRows.display == expected)
+
+            expected.showsTime = false
+            AppPreferences.SessionRows.setDisplay(expected)
+            let saved = try #require(UserDefaults.standard.data(forKey: key))
+            let object = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+            #expect(object["density"] == nil)
+            #expect(AppPreferences.SessionRows.display == expected)
+        }
+    }
+
     @Test func malformedOrUnrecognizedDisplayFallsBackToStandard() {
         withCleanDefaults {
             let key = AppPreferences.SessionRows.displayKey
@@ -82,16 +105,8 @@ struct SessionRowPreferencesTests {
             defaults.set(Data("not json".utf8), forKey: key)
             #expect(AppPreferences.SessionRows.display == .standard)
 
-            defaults.set("compact", forKey: key)
-            #expect(AppPreferences.SessionRows.display == .standard)
-
-            // A valid shape with an unknown density must not half-apply its other fields.
-            var stored = (try? JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(SessionRowDisplay.standard)
-            ) as? [String: Any]) ?? [:]
-            stored["density"] = "spacious"
-            stored["showsCost"] = false
-            defaults.set(try? JSONSerialization.data(withJSONObject: stored), forKey: key)
+            // Not the saved blob at all.
+            defaults.set(42, forKey: key)
             #expect(AppPreferences.SessionRows.display == .standard)
         }
     }

@@ -366,9 +366,6 @@ final class SessionThreadsE2ETests: E2ETestCase {
         let standardHeight = previewBox.frame.height
         let standardStripHeight = previewStrip.frame.height
         let titleHeight = previewFact("Refactor checkout flow").frame.height
-        // Widths of every fact Compact could squeeze; the relative time is left out because its text drifts.
-        let standardWidths = fixedWidthFacts.map { $0.element.frame.width }
-        XCTAssertTrue(standardWidths.allSatisfy { $0 > 0 }, "Default preview facts must have real width")
 
         // Each control repaints the preview immediately.
         setToggle("cost", on: false)
@@ -384,14 +381,8 @@ final class SessionThreadsE2ETests: E2ETestCase {
         setToggle("agentSummary", on: false)
         XCTAssertEqual(previewStrip.frame.height, standardStripHeight, accuracy: 0.5, "Hiding Agents must not resize the strip")
         setToggle("agentSummary", on: true)
-        setDensity("Compact")
-        XCTAssertTrue(waitForFrameHeight(previewBox, below: standardHeight), "Compact should be denser")
-        XCTAssertEqual(previewFact("Refactor checkout flow").frame.height, titleHeight, accuracy: 0.5, "Compact must not shrink the title")
-        for (name, element) in facts { XCTAssertTrue(element.exists, "Compact hid \(name)") }
-        // Compact may re-arrange rows but must not shorten a fact Standard shows in full.
-        for ((name, element), width) in zip(fixedWidthFacts, standardWidths) {
-            XCTAssertEqual(element.frame.width, width, accuracy: 1, "Compact shortened \(name)")
-        }
+        XCTAssertEqual(previewBox.frame.height, standardHeight, accuracy: 0.5, "Detail rows must keep their spacing")
+        XCTAssertEqual(previewFact("Refactor checkout flow").frame.height, titleHeight, accuracy: 0.5, "Details must not shrink the title")
         XCTAssertLessThanOrEqual(previewFact("Done").frame.maxX, previewBox.frame.maxX + 1, "Status must stay inside the row")
 
         // Every optional detail off: safety facts, the Thread control, and a child's question stay.
@@ -404,13 +395,10 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertTrue(previewStrip.label.contains("Thread with 3 child sessions"), previewStrip.label)
         XCTAssertTrue(previewStrip.label.contains("Question from Review API diff"), "Child question hidden: \(previewStrip.label)")
         XCTAssertTrue(previewStrip.label.contains("working"), previewStrip.label)
-        // With so little to show, Compact joins context and status on one line; Standard keeps two.
+        // Context and status keep their own lines, however little is shown.
         let workspace = previewFact("Workspace shop-app")
         let status = previewFact("Done")
-        XCTAssertLessThan(abs(workspace.frame.midY - status.frame.midY), 4, "Compact should join workspace and status on one line")
-        setDensity("Standard")
-        XCTAssertGreaterThan(abs(workspace.frame.midY - status.frame.midY), 8, "Standard keeps context and status on separate lines")
-        setDensity("Compact")
+        XCTAssertGreaterThan(abs(workspace.frame.midY - status.frame.midY), 8, "Context and status keep separate lines")
 
         // Preview actions are inert.
         previewFact("Refactor checkout flow").tap()
@@ -420,12 +408,10 @@ final class SessionThreadsE2ETests: E2ETestCase {
         // Restore Defaults returns every control to its default.
         restoreButton.tap()
         for (name, element) in facts { XCTAssertTrue(element.waitForExistence(timeout: 5), "Restore lacks \(name)") }
-        XCTAssertTrue(densityButton("Standard").isSelected)
         XCTAssertFalse(restoreButton.isEnabled, "Restore is a no-op on defaults")
 
         // Leaving the page keeps exactly what the preview showed and applies to the mounted inbox.
         setToggle("cost", on: false)
-        setDensity("Compact")
         try closeRowEditor()
         XCTAssertTrue(reveal(rootBody, in: inbox))
         XCTAssertFalse(rootBody.label.contains(rootCost), "Saved Cost off still shows on the row: \(rootBody.label)")
@@ -643,14 +629,6 @@ final class SessionThreadsE2ETests: E2ETestCase {
         ]
     }
 
-    /// Facts whose full text Standard always shows, for the no-truncation check.
-    private var fixedWidthFacts: [(name: String, element: XCUIElement)] {
-        previewFacts.filter { $0.name != "time" } + [
-            ("workspace", previewFact("Workspace shop-app")),
-            ("model", previewFact(label: "sonnet")),
-        ]
-    }
-
     private func previewFact(_ label: String) -> XCUIElement {
         previewBox.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
@@ -748,17 +726,6 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "Sidebar did not close")
     }
 
-    private func densityButton(_ name: String) -> XCUIElement {
-        let button = app.segmentedControls["sessionRows.density"].buttons[name]
-        revealInForm(button)
-        return button
-    }
-
-    private func setDensity(_ name: String) {
-        densityButton(name).tap()
-        XCTAssertTrue(densityButton(name).isSelected, "Density \(name) did not apply")
-    }
-
     private func setToggle(_ id: String, on: Bool) {
         let control = toggle(id)
         revealInForm(control)
@@ -771,15 +738,6 @@ final class SessionThreadsE2ETests: E2ETestCase {
             object: control
         )
         XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed, "Toggle \(id) did not change")
-    }
-
-    private func waitForFrameHeight(_ element: XCUIElement, below height: CGFloat, timeout: TimeInterval = 5) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if element.exists, element.frame.height < height - 1 { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        return false
     }
 
     /// Known start: earlier runs on this simulator may have saved a customization.

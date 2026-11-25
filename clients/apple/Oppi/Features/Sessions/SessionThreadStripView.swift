@@ -62,7 +62,6 @@ final class SessionThreadStripView: UIControl {
     private let footer = SessionThreadCountsLine()
     private var summaryLabel: SessionThreadSummaryLabel { footer.summary }
     private var chevron: UIImageView { footer.chevron }
-    private var verticalPadding: [NSLayoutConstraint] = []
     /// The counts line holds the Agents while the thread is settled; the dot line holds them while active.
     private var agentsAreSettled: Bool?
     private var isSettled = false
@@ -87,7 +86,6 @@ final class SessionThreadStripView: UIControl {
         addSubview(stack)
         let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: 6)
         let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 6)
-        verticalPadding = [top, bottom]
         NSLayoutConstraint.activate([
             top, bottom,
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -105,8 +103,7 @@ final class SessionThreadStripView: UIControl {
         let colors = style.colors
         let rollup = content.rollup
         backgroundColor = colors.bgHighlight.withAlphaComponent(0.45)
-        stack.spacing = display.isCompact ? 2 : 4
-        for constraint in verticalPadding { constraint.constant = display.isCompact ? 4 : 6 }
+        stack.spacing = 4
 
         let statusSummary = SessionThreadStripSummary(rollup: rollup, classify: content.classification)
         // The strip draws a line only while that line has something to say: the blocked child's line, the

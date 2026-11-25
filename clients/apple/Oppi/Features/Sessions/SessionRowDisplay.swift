@@ -9,22 +9,6 @@ import Observation
 /// (workspace, worktree, terminal, Oppi Control), questions, unread completion,
 /// search snippets, and Thread access are not optional.
 struct SessionRowDisplay: Equatable, Codable, Sendable {
-    enum Density: String, Codable, CaseIterable, Identifiable, Sendable {
-        case standard
-        case compact
-
-        var id: String { rawValue }
-
-        var label: String {
-            switch self {
-            case .standard: "Standard"
-            case .compact: "Compact"
-            }
-        }
-    }
-
-    var density: Density = .standard
-
     var showsModel = true
     var showsTime = true
     var showsContextUsage = true
@@ -36,8 +20,6 @@ struct SessionRowDisplay: Equatable, Codable, Sendable {
 
     /// Today's rich appearance.
     static let standard = Self()
-
-    var isCompact: Bool { density == .compact }
 }
 
 /// The saved row appearance, live. The session lists read `display` in

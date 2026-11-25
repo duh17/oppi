@@ -335,9 +335,9 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
         for page in pages {
             let row = reveal(app.buttons[page.row])
             if page.row == "settings.row.sessions" {
-                // The row is named for the page it opens and shows the density it sets.
+                // The row is named for the page it opens. No one value sums up its controls.
                 XCTAssertEqual(row.label, "Session Rows", "The Sessions row must be named for the page it opens")
-                XCTAssertEqual(row.value as? String, "Standard", "The Session Rows row must show its density")
+                XCTAssertNotEqual(row.value as? String, "Standard", "The Session Rows row has no single value to show")
             }
             row.tap()
             let bar = app.navigationBars[page.title]

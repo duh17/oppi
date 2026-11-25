@@ -134,15 +134,14 @@ struct SessionRowPreviewSubject {
 /// A page on `ListScreenController`: the preview is a pinned overlay at the
 /// safe area's top edge and the kit's list scrolls under it, its first row
 /// inset past the preview on every layout pass, so no row starts behind the
-/// preview at any text size. The page keeps the Density picker's own cell and
-/// the switches it holds across reconfigures.
+/// preview at any text size. The page keeps the switches it holds across
+/// reconfigures.
 final class SessionRowDisplayEditorViewController: ListScreenController<
     SessionRowDisplayEditorViewController.Section,
     SessionRowDisplayEditorViewController.Item
 > {
     enum Section: Hashable, Sendable {
         case icons
-        case density
         case details
         case thread
         case restore
@@ -150,7 +149,6 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     enum Item: Hashable, Sendable {
         case iconSize
-        case density
         case toggle(Toggle)
         case restore
     }
@@ -367,16 +365,14 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     // MARK: - Rows
 
-    /// The switches and Restore Defaults are the kit's theme cards; the Density
-    /// picker is the page's own cell and Icon Size the kit's menu row
-    /// (`dequeue(_:at:)`).
+    /// The switches and Restore Defaults are the kit's theme cards; Icon Size is
+    /// the kit's menu row (`dequeue(_:at:)`).
     override var rowStyle: ListRowStyle { .card }
 
     override func sections() -> [ListSection<Section, Item>] {
         _ = settingInputs(SettingsCatalog.sessionIconSize)
         return [
             ListSection(.icons, footer: SettingsCatalog.sessionIconSize.copy.footer, items: [.iconSize]),
-            ListSection(.density, footer: densityFooter, items: [.density]),
             ListSection(
                 .details,
                 header: String(localized: "Details"),
@@ -397,37 +393,24 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
     override func showsHeader(for section: Section) -> Bool {
         switch section {
         case .details, .thread: true
-        case .icons, .density, .restore: false
+        case .icons, .restore: false
         }
     }
 
     /// Each control is keyed by the choice it draws, so flipping one redraws its
-    /// own row (and the density footer the kit redraws anyway), never the switch
-    /// beside it.
+    /// own row, never the switch beside it.
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
         case .iconSize: AnyHashable(settingInputs(SettingsCatalog.sessionIconSize))
-        case .density: AnyHashable(draft.density)
         case .toggle(let toggle): AnyHashable(draft[keyPath: toggle.keyPath])
         case .restore: AnyHashable(draft != .standard)
         }
     }
 
-    private var densityFooter: String {
-        draft.density == .compact
-            ? String(localized: "Compact tightens spacing and joins details on one line only when they all fit. It never hides or shortens a detail you turned on.")
-            : String(localized: "Standard stacks details in two rows with roomier spacing.")
-    }
-
-    /// The Density picker is the page's own cell; every other row is the kit's
-    /// card row, except Icon Size, which is the kit's menu row. The kit
-    /// paints its card like any list cell it dequeues.
-    private lazy var densityCell = UICollectionView.CellRegistration<SessionRowsDensityCell, Item> { [weak self] cell, _, _ in
-        guard let self else { return }
-        cell.configure(selected: draft.density) { [weak self] density in self?.draft.density = density }
-    }
-    /// Three tested sizes rather than a slider, so every row a list draws is one
-    /// of them and each was laid out for.
+    /// Icon Size is the kit's menu row; every other row is the kit's card row,
+    /// which the kit paints like any list cell it dequeues. Three tested sizes
+    /// rather than a slider, so every row a list draws is one of them and each
+    /// was laid out for.
     private lazy var iconSizeCell = UICollectionView.CellRegistration<SettingsMenuRowCell, Item> { [weak self] cell, _, _ in
         guard let self else { return }
         settingChoiceRow(cell, SettingsCatalog.sessionIconSize, choices: SessionIconSize.allCases.map {
@@ -436,15 +419,13 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
     }
 
     override func prepareRegistrations() {
-        _ = (densityCell, iconSizeCell)
+        _ = iconSizeCell
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .iconSize:
             collectionView.dequeueConfiguredReusableCell(using: iconSizeCell, for: indexPath, item: item)
-        case .density:
-            collectionView.dequeueConfiguredReusableCell(using: densityCell, for: indexPath, item: item)
         case .toggle, .restore:
             cardCell(for: item, at: indexPath)
         }
@@ -452,7 +433,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     override func configureCard(_ cell: SidebarListCell, item: Item) {
         switch item {
-        case .iconSize, .density:
+        case .iconSize:
             break
         case .toggle(let toggle):
             configureToggleRow(cell, toggle: toggle)
@@ -500,39 +481,5 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
         }
         cell.accessories = [.customView(configuration: .init(customView: control, placement: .trailing()))]
         cell.accessibilityElements = [control]
-    }
-}
-
-/// The Density picker: a segmented control across the row.
-final class SessionRowsDensityCell: UICollectionViewListCell {
-    private let control = UISegmentedControl(items: SessionRowDisplay.Density.allCases.map(\.label))
-    private var onChange: ((SessionRowDisplay.Density) -> Void)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        control.accessibilityIdentifier = "sessionRows.density"
-        control.accessibilityLabel = String(localized: "Density")
-        control.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            onChange?(SessionRowDisplay.Density.allCases[control.selectedSegmentIndex])
-        }, for: .valueChanged)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(control)
-        let margins = contentView.layoutMarginsGuide
-        NSLayoutConstraint.activate([
-            control.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-            control.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            control.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 14),
-            control.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14),
-        ])
-        accessibilityElements = [control]
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    func configure(selected: SessionRowDisplay.Density, onChange: @escaping (SessionRowDisplay.Density) -> Void) {
-        self.onChange = onChange
-        control.selectedSegmentIndex = SessionRowDisplay.Density.allCases.firstIndex(of: selected) ?? 0
     }
 }

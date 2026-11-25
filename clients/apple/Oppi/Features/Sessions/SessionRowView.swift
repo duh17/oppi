@@ -108,7 +108,7 @@ final class SessionRowView: UIView {
     private let timeLabel = UILabel()
     private let snippetLabel = UILabel()
 
-    /// Standard: context over metrics. Compact joins them in `firstRow` when they all fit.
+    /// Context over metrics and status. The order is fixed.
     private let firstRow = UIStackView()
     private let secondRow = UIStackView()
     private let firstSpacer = SessionRowSpacer()
@@ -142,7 +142,6 @@ final class SessionRowView: UIView {
     /// row shows no attention, which arms the next burst.
     private var announcedAttention: String?
     private var lastApplied: (display: SessionRowDisplay, themeID: ThemeID, iconAssetCache: IconAssetCache?)?
-    private var joinsDetailRows = false
     private var clock: Timer?
 
     init(combinesAccessibility: Bool) {
@@ -185,12 +184,11 @@ final class SessionRowView: UIView {
         attentionDot.backgroundColor = style.tint(status)
 
         lastApplied = (display, themeID, iconAssetCache)
-        column.spacing = display.isCompact ? 1 : 3
-        let padding: CGFloat = display.isCompact ? 0 : 2
-        topPadding?.constant = padding
-        bottomPadding?.constant = padding
+        column.spacing = 3
+        topPadding?.constant = 2
+        bottomPadding?.constant = 2
         // The icon sits 1 pt below the text's top.
-        iconTop?.constant = padding + 1
+        iconTop?.constant = 3
 
         titleLabel.text = session.displayTitle
         titleLabel.textColor = colors.fg
@@ -208,12 +206,10 @@ final class SessionRowView: UIView {
         } else {
             applyDetails(presentation, status: status)
         }
-        // Settle the arrangement for the width this row is drawn at before the
-        // cell measures it. Compact joins its details only while they fit, and
-        // that answer must not carry over from a wider or shorter row: an
-        // arrangement left behind by the previous content does not match the
-        // height the cell was measured with.
-        _ = prepareLayout(width: bounds.width)
+        // Settle the arrangement before the cell measures it: a locked row hides
+        // the first detail line, and that answer must not carry over from the
+        // previous content.
+        _ = arrangeDetailRows()
         setNeedsLayout()
         if window != nil { startClock() }
     }
@@ -403,57 +399,22 @@ final class SessionRowView: UIView {
         return colors.green
     }
 
-    // MARK: Compact rows
+    // MARK: Detail rows
 
-    /// Compact tries one line first and otherwise falls back to the same two
-    /// rows as Standard, so density never hides or truncates a fact Standard
-    /// would show. Called with the row's width before sizing and layout;
-    /// returns whether the arrangement changed, and with it the row's height.
+    /// Context on the first line, metrics and status on the second. Called before
+    /// the cell is measured and again while it lays out; returns whether the
+    /// arrangement changed, and with it the row's height.
     @discardableResult
-    func prepareLayout(width: CGFloat) -> Bool {
-        // An unknown width cannot prove the facts fit on one line.
-        guard let content, display.isCompact, !content.hidesDetails, width > 0 else {
-            return arrangeDetailRows(joined: false)
-        }
-        let available = width - identity.columnWidth - SessionRowIdentity.spacing - Self.trailingInset
-        return arrangeDetailRows(joined: joinedRowWidth() <= available)
-    }
-
-    private func joinedRowWidth() -> CGFloat {
-        let fitting = UIView.layoutFittingCompressedSize
-        var widths: [CGFloat] = []
-        for view in [contextCluster, metricsCluster] where !view.isHidden {
-            widths.append(view.systemLayoutSizeFitting(fitting).width)
-        }
-        widths.append(SessionRowSpacer.minWidth)
-        if !mirrorIndicator.isHidden { widths.append(TerminalMirrorIndicatorUIView.size.width) }
-        widths.append(statusCluster.systemLayoutSizeFitting(fitting).width)
-        return widths.reduce(0, +) + CGFloat(widths.count - 1) * Self.detailSpacing
-    }
-
-    @discardableResult
-    private func arrangeDetailRows(joined: Bool) -> Bool {
-        let first: [UIView]
-        let second: [UIView]
-        if joined {
-            first = [contextCluster, metricsCluster, firstSpacer, mirrorIndicator, statusCluster]
-            second = []
-        } else {
-            first = [contextCluster, firstSpacer, mirrorIndicator]
-            second = [metricsCluster, secondSpacer, statusCluster]
-        }
-        let firstHidden = content?.hidesDetails == true && !joined
+    private func arrangeDetailRows() -> Bool {
+        let first: [UIView] = [contextCluster, firstSpacer, mirrorIndicator]
+        let second: [UIView] = [metricsCluster, secondSpacer, statusCluster]
+        let firstHidden = content?.hidesDetails == true
             || !first.contains { $0 !== firstSpacer && !$0.isHidden }
-        let secondHidden = second.isEmpty
-        let rearranged = joined != joinsDetailRows
-            || firstRow.arrangedSubviews != first
-            || firstRow.isHidden != firstHidden
-            || secondRow.isHidden != secondHidden
-        if joined != joinsDetailRows || firstRow.arrangedSubviews != first {
+        let rearranged = firstRow.arrangedSubviews != first || firstRow.isHidden != firstHidden
+        if firstRow.arrangedSubviews != first {
             for view in firstRow.arrangedSubviews + secondRow.arrangedSubviews { view.removeFromSuperview() }
             first.forEach(firstRow.addArrangedSubview)
             second.forEach(secondRow.addArrangedSubview)
-            joinsDetailRows = joined
         }
         // Arranged subviews flip through `setHiddenIfChanged`: rows configure
         // inside the list's animated updates, and a repeated animated hide
@@ -461,30 +422,16 @@ final class SessionRowView: UIView {
         // That drew both detail lines squeezed under the title, in a cell
         // measured for the title alone.
         firstRow.setHiddenIfChanged(firstHidden)
-        secondRow.setHiddenIfChanged(secondHidden)
         return rearranged
     }
 
-    override func systemLayoutSizeFitting(
-        _ targetSize: CGSize,
-        withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
-        verticalFittingPriority: UILayoutPriority
-    ) -> CGSize {
-        prepareLayout(width: targetSize.width)
-        return super.systemLayoutSizeFitting(
-            targetSize,
-            withHorizontalFittingPriority: horizontalFittingPriority,
-            verticalFittingPriority: verticalFittingPriority
-        )
-    }
-
     override func layoutSubviews() {
-        let rearranged = prepareLayout(width: bounds.width)
+        let rearranged = arrangeDetailRows()
         super.layoutSubviews()
-        // The details moved to another line, so the height the list measured
-        // for this cell is stale. The list resizes a cell whose constraints
-        // change (`selfSizingInvalidation`); the row must say so here, because
-        // the new arrangement is made during layout, after the measure pass.
+        // The details changed line, so the height the list measured for this
+        // cell is stale. The list resizes a cell whose constraints change
+        // (`selfSizingInvalidation`); the row must say so here, because the new
+        // arrangement is made during layout, after the measure pass.
         if rearranged { invalidateIntrinsicContentSize() }
     }
 
@@ -745,7 +692,7 @@ final class SessionRowView: UIView {
             worktreeIcon.widthAnchor.constraint(equalToConstant: 16),
             worktreeIcon.heightAnchor.constraint(equalToConstant: 16),
         ])
-        arrangeDetailRows(joined: false)
+        arrangeDetailRows()
         // Settings › Session Rows › Icon Size: every row on screen, here and in
         // the Agents list, follows the size where it is, and the list re-measures
         // the cell for the height it needs.

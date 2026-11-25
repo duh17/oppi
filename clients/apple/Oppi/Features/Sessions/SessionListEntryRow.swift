@@ -265,7 +265,6 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 root: root,
                 workspaceName: row.foreignWorkspaceNames[root.id],
                 lockBadge: row.lockBadge(of: root),
-                display: configuration.display,
                 colors: style.colors
             )
             link.control.accessibilityIdentifier = "thread.link.\(session.id)"
@@ -286,27 +285,6 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private func openRoot() {
         guard let root = applied.row.entry.outsideRoot else { return }
         applied.actions.open(root)
-    }
-
-    override func systemLayoutSizeFitting(
-        _ targetSize: CGSize,
-        withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
-        verticalFittingPriority: UILayoutPriority
-    ) -> CGSize {
-        // Compact density decides its rows from the width before sizing. The
-        // row is laid out inside `layoutMarginsGuide`, so size it for the same
-        // margins and the child indent. The cell's own `directionalLayoutMargins` are not those: this
-        // view's margins settle against the safe area and readable width the
-        // cell is actually laid out in, and a row sized for a narrower width
-        // than it is drawn at keeps a taller height than it needs.
-        rowView.prepareLayout(
-            width: targetSize.width - layoutMargins.left - layoutMargins.right - (leadingConstraint?.constant ?? 0)
-        )
-        return super.systemLayoutSizeFitting(
-            targetSize,
-            withHorizontalFittingPriority: horizontalFittingPriority,
-            verticalFittingPriority: verticalFittingPriority
-        )
     }
 }
 
@@ -329,7 +307,6 @@ final class SessionThreadLinkView: UIControl {
     private let detailLabel = UILabel()
     private let lockLabel = UILabel()
     private let chevron = UIImageView()
-    private var verticalPadding: [NSLayoutConstraint] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -359,7 +336,6 @@ final class SessionThreadLinkView: UIControl {
         addSubview(stack)
         let top = stack.topAnchor.constraint(equalTo: topAnchor, constant: 6)
         let bottom = bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 6)
-        verticalPadding = [top, bottom]
         NSLayoutConstraint.activate([
             top, bottom,
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -376,11 +352,9 @@ final class SessionThreadLinkView: UIControl {
         root: Session,
         workspaceName: String?,
         lockBadge: ScopedLockState,
-        display: SessionRowDisplay,
         colors: ComposerThemeColors
     ) {
         backgroundColor = colors.bgHighlight.withAlphaComponent(0.45)
-        for constraint in verticalPadding { constraint.constant = display.isCompact ? 4 : 6 }
         glyph.tintColor = colors.blue
         titleLabel.textColor = colors.blue
         detailLabel.text = (["· \(root.displayTitle)"] + [workspaceName].compactMap { $0 }).joined(separator: " · ")
