@@ -42,7 +42,7 @@ The command removes the service and stops the server first. If another server on
 ## What stays
 
 - **An npm install.** If you installed with `npm install -g oppi-server`, `oppi uninstall` removes everything above and then shows the command that removes the package: `npm uninstall -g oppi-server`.
-- **Pi and its settings.** Oppi runs sessions with [Pi](https://github.com/badlogic/pi-mono). Pi's `~/.pi/agent` (provider sign-ins, sessions, skills, extensions, and settings you changed in Oppi) belongs to Pi and stays. That includes `~/.pi/agent/auto-name.json`, the model you picked for Auto-Name.
+- **Pi and its settings.** Oppi runs sessions with [Pi](https://github.com/earendil-works/pi). Pi's `~/.pi/agent` (provider sign-ins, sessions, skills, extensions, and settings you changed in Oppi) belongs to Pi and stays. That includes `~/.pi/agent/auto-name.json`, the model you picked for Auto-Name.
 - **The sandbox image cache.** Sandbox workspaces keep VM images in `~/.cache/gondolin`. Delete the folder if you no longer use sandboxes.
 - **Your repositories.** Worktrees Oppi made live in the data folder; when it is deleted, run `git worktree prune` in a repository to forget them.
 

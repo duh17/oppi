@@ -1,6 +1,6 @@
 # Oppi - Agent Guide
 
-Oppi brings [Pi](https://github.com/badlogic/pi-mono) coding sessions to iPhone, iPad, and Mac through a server you run yourself.
+Oppi brings [Pi](https://github.com/earendil-works/pi) coding sessions to iPhone, iPad, and Mac through a server you run yourself.
 
 ## Rules
 

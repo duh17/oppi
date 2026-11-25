@@ -63,7 +63,7 @@ oppi server uninstall  # the service only; `oppi uninstall` removes Oppi
 
 ## Connect a model provider
 
-Oppi runs sessions with [Pi](https://github.com/badlogic/pi-mono), so it needs Pi credentials on the server.
+Oppi runs sessions with [Pi](https://github.com/earendil-works/pi), so it needs Pi credentials on the server.
 
 - **In the app:** open **Server Settings → Model Providers**. Sign in with a provider account or enter an API key. The server stores it in Pi's `~/.pi/agent/auth.json`.
 - **Already using Pi on this machine:** Oppi uses the same `~/.pi/agent/auth.json`, so providers you signed in to with Pi's `/login` work as they are.

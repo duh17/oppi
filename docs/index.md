@@ -1,8 +1,8 @@
 # Oppi docs
 
-Oppi is a native Apple client for a server you run yourself. It shows [Pi](https://github.com/badlogic/pi-mono) coding sessions on iPhone and iPad.
+Oppi is a native Apple client for a server you run yourself. It shows [Pi](https://github.com/earendil-works/pi) coding sessions on iPhone and iPad.
 
-The docs have two tracks: **daily use** and **extension authoring**. Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/usage.md).
+The docs have two tracks: **daily use** and **extension authoring**. Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
 
 ## Daily use
 
@@ -25,7 +25,7 @@ The docs have two tracks: **daily use** and **extension authoring**. Pi owns the
 
 ## Extension authoring
 
-Pi owns the extension API ([Pi extensions](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds.
+Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds.
 
 - [Oppi extension behavior](extensions.md): what Oppi loads, mobile rules, Oppi event channels, durable extensions
 - [Extension native UI](extension-native-ui.md): API reference for prompts, widgets, and native blocks

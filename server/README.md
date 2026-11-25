@@ -1,6 +1,6 @@
 # oppi-server
 
-Server for [Oppi](../README.md). It embeds the [Pi SDK](https://github.com/badlogic/pi-mono) for server-owned sessions and supports terminal-owned mirror sessions through the `oppi-mirror` Pi extension.
+Server for [Oppi](../README.md). It embeds the [Pi SDK](https://github.com/earendil-works/pi) for server-owned sessions and supports terminal-owned mirror sessions through the `oppi-mirror` Pi extension.
 
 ## Quickstart
 
@@ -86,7 +86,7 @@ Create a workspace in the app and start a session.
 ## Requirements
 
 - Node.js 22.19+
-- [Pi](https://github.com/badlogic/pi-mono) runtime dependency, installed automatically with the npm package
+- [Pi](https://github.com/earendil-works/pi) runtime dependency, installed automatically with the npm package
 - At least one model provider with credentials. In the app, open **Server Settings → Model Providers** to sign in or set an API key. A background service does not read environment variables from your shell, so a provider API key variable such as `ANTHROPIC_API_KEY` reaches it only through `runtimeEnv`; it applies directly to a foreground `oppi serve`. `oppi doctor` reports when none is set up.
 - macOS or Linux
 - OpenSSL on PATH for `tls.mode=self-signed` certificate generation

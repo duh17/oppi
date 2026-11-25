@@ -2,7 +2,7 @@
 
 What Oppi loads for a session, which Pi extension rules Oppi adds, and how to make an extension work well on a phone. For the extension API itself (package layout, lifecycle hooks, tools, TUI rendering), use Pi's docs:
 
-- [Pi extensions](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md) and [Pi packages](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md)
+- [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) and [Pi packages](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)
 - Pi examples: `@earendil-works/pi-coding-agent/examples/extensions/`
 
 Related: [Extension native UI](extension-native-ui.md) (prompts, widgets, native blocks) and [Attachment rendering](attachment-rendering.md) (images, audio, video).
