@@ -81,6 +81,22 @@ struct RexSessionLayout: Equatable, Sendable {
     }
 }
 
+/// How a Rex pane's program ended, as Rex reports it (`child_exited`, and
+/// `process` for a pane read after it ended). Rex closes a pane whose program
+/// exits; a pane made to stay open (`rex run --keep-open`) keeps its screen,
+/// so the screen says how the program ended and offers to close the pane.
+struct RexPaneExit: Equatable, Sendable {
+    /// The program's exit code, or -1 when it has none (a signal ended it).
+    let code: Int
+    /// Rex's own words for a failed exit ("exit status 1"); nil when it exited a success.
+    let error: String?
+
+    /// What the screen says its pane's program ended with.
+    var label: String {
+        code < 0 ? String(localized: "Finished") : String(localized: "Finished · exit \(code)")
+    }
+}
+
 /// What a Rex session terminal shows of its session: the pane switcher, the
 /// minimap, and which pane is on screen.
 struct RexSessionState: Equatable, Sendable {
@@ -98,6 +114,9 @@ struct RexSessionState: Equatable, Sendable {
         /// pill and panel say about its status, whatever the pane's own byte
         /// stream carried.
         var records: [SSHTerminalPaneRecord] = []
+        /// How the pane's program ended, when it has: the pane stayed after it
+        /// (`--keep-open`), so its screen says so and can close it.
+        var exit: RexPaneExit? = nil
 
         /// The pane's program status, rolled up from `records`.
         var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
@@ -134,6 +153,8 @@ struct RexSessionState: Equatable, Sendable {
     var reconnecting = false
 
     var shownName: String { panes.first { $0.blockID == shown }?.name ?? "Terminal" }
+    /// How the shown pane's program ended, when it has and the pane stayed.
+    var shownExit: RexPaneExit? { panes.first { $0.blockID == shown }?.exit }
 
     var showsMinimap: Bool { minimap.count > 1 }
     /// Where the shown pane is in strip order.
@@ -228,6 +249,17 @@ final class RexSessionModel {
     /// the screen falls back to that pane's card if a swipe reaches it.
     func paneFailed(_ block: String) {
         connection.dropLane(block)
+    }
+
+    /// How the pane on screen's program ended, when it has and the pane stayed
+    /// (`--keep-open`). Nil while it runs, so the screen offers to close a pane
+    /// only once it says so.
+    var shownExit: RexPaneExit? { state.shownExit }
+
+    /// Closes a pane in Rex, as the Rex screen's Close does. The screen follows
+    /// the events: the next pane, or its end for the pane that was the last.
+    func closePane(_ block: String) async throws {
+        try await connection.closePane(block)
     }
 
     /// The session's state changed, with the pane it shows: the screen that shows

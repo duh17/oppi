@@ -71,7 +71,7 @@ enum TerminalLinkPresenter {
                 list.openLinkedPane(pane)
             } else {
                 // The host's Rex list beside `screen`'s pane, else over `screen`.
-                let list = TerminalNavTarget { SSHTerminalRexSessionsViewController(profile: profile, opening: pane) }
+                let list = TerminalNavTarget { rexScreen(profile: profile, opening: pane) }
                 let content = PaneOpenContent(terminal: list, serverId: serverId ?? "")
                 PaneHostController.openBeside(content, kind: .rex, from: screen)
             }
@@ -96,8 +96,41 @@ enum TerminalLinkPresenter {
         // A link carries the two ids only: this names the pane until Rex's own
         // program title arrives with the terminal.
         let target = RexPaneTarget(sessionID: link.sessionID, blockID: link.blockID, label: String(localized: "Rex pane"))
-        let opener = TerminalNavTarget { SSHTerminalRexPaneViewController(source: source, target: target) }
+        let opener = TerminalNavTarget { rexPaneScreen(source, target) }
         let content = PaneOpenContent(terminal: opener, serverId: serverId ?? "")
         PaneHostController.openBeside(content, kind: .rex, from: screen)
     }
+
+    /// A saved Rex host's own screen for `pane`: the pane list, which opens the
+    /// pane once Rex lists it.
+    private static func rexScreen(profile: SSHTerminalProfile, opening pane: TerminalDeepLink) -> UIViewController {
+        #if DEBUG
+        if let made = linkedPaneScreenForTesting?(profile, pane) { return made }
+        #endif
+        return SSHTerminalRexSessionsViewController(profile: profile, opening: pane)
+    }
+
+    /// The screen that opens `target` where its Rex answers, for the routes that
+    /// need no pane list first (a host whose Multiplexer is not Rex, and a Rex
+    /// listed over Tailscale alone).
+    private static func rexPaneScreen(
+        _ source: SSHTerminalRexPaneViewController.Source,
+        _ target: RexPaneTarget
+    ) -> UIViewController {
+        #if DEBUG
+        if let made = linkedRexPaneScreenForTesting?(source, target) { return made }
+        #endif
+        return SSHTerminalRexPaneViewController(source: source, target: target)
+    }
+
+    #if DEBUG
+    /// The debug harness's screens for a link's pane, over a Rex the simulator
+    /// can reach: the same routes, with no host to dial
+    /// (`PaneRestorePreviewController`). A route that has no stand-in here
+    /// opens its own screen.
+    @MainActor static var linkedPaneScreenForTesting: ((SSHTerminalProfile, TerminalDeepLink) -> UIViewController)?
+    @MainActor static var linkedRexPaneScreenForTesting: (
+        (SSHTerminalRexPaneViewController.Source, RexPaneTarget) -> UIViewController
+    )?
+    #endif
 }

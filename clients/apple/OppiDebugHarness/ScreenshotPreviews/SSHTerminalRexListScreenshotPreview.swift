@@ -69,9 +69,7 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
     /// fake one, off the tailnet. A tapped session opens a fake Rex session
     /// terminal pushed over the list, as the real screen opens the host's own.
     static func makeList(hosts: [SSHTerminalProfile]) -> RexListViewController {
-        var values: [String: Any] = [:]
-        values[SSHTerminalProfileStore.catalogKey] = try? JSONEncoder().encode(SSHTerminalCatalog(profiles: hosts))
-        ScreenshotVolatileDefaults.apply(values)
+        applyCatalog(hosts)
         // The list is made with the factory that opens its sessions, so the
         // factory reaches the list through a reference set once it exists.
         weak var listRef: RexListViewController?
@@ -83,7 +81,9 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
             follower.monitor.openPane = { pane in
                 Task { @MainActor in
                     guard let list = listRef, let channel = try? SSHTerminalChannel() else { return }
-                    if let task = await SSHTerminalPreviewController.playRexSession(on: channel) { consumers.tasks.append(task) }
+                    if let task = await SSHTerminalPreviewController.playRexSession(on: channel) {
+                        consumers.tasks.append(task)
+                    }
                     // As the connect flow opens one: a route in the main pane, pushed in a side pane.
                     TerminalNavTarget {
                         SSHTerminalViewController(
@@ -102,7 +102,70 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
         return list
     }
 
+    /// The hosts above, saved in the argument domain only.
+    static func applyCatalog(_ hosts: [SSHTerminalProfile]) {
+        var values: [String: Any] = [:]
+        values[SSHTerminalProfileStore.catalogKey] = try? JSONEncoder().encode(SSHTerminalCatalog(profiles: hosts))
+        ScreenshotVolatileDefaults.apply(values)
+    }
+
+    /// One host's own screen, as an `oppi://terminal/rex` link opens it: the real
+    /// screen opens the linked pane once its Rex has been read, and the pane's
+    /// terminal is a fake Rex session, pushed the way the connect flow pushes one.
+    static func linkedPaneScreen(profile: SSHTerminalProfile, opening pane: TerminalDeepLink) -> UIViewController {
+        let consumers = Consumers()
+        let follower = SSHTerminalRexFollower(
+            profile: profile, promptsAutomatically: false, standIn: RexPreviewStreamHost()
+        )
+        let list = SSHTerminalRexSessionsViewController(profile: profile, opening: pane, follower: follower)
+        follower.monitor.openPane = { target in
+            Task { @MainActor in
+                guard let channel = try? SSHTerminalChannel() else { return }
+                if let task = await SSHTerminalPreviewController.playRexSession(on: channel) { consumers.tasks.append(task) }
+                // As the connect flow opens one: a route in the main pane, pushed in a side pane.
+                TerminalNavTarget {
+                    SSHTerminalViewController(
+                        channel: channel, reconnect: {}, editHost: {}, hostLabel: "alex@mac-studio \u{00B7} \(target.label)"
+                    )
+                }.show(from: list)
+                // `PANE_RESTORE_TERMINAL_LINK_END=<seconds>`: Rex closes the pane that
+                // long after its terminal opened, which ends the terminal.
+                if let seconds = ProcessInfo.processInfo.environment["PANE_RESTORE_TERMINAL_LINK_END"]
+                    .flatMap(Double.init) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                        channel.close(reason: "The pane ended.", ended: true)
+                    }
+                }
+            }
+        }
+        return list
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+}
+
+/// The screen a link's pane opens in for the routes that need no pane list first
+/// (a host whose Multiplexer is not Rex, a Rex listed over Tailscale alone): the
+/// same fake Rex session terminal, pushed over a blank screen of its own, as
+/// `SSHTerminalRexPaneViewController` pushes the real one.
+final class RexPaneStandInController: UIViewController {
+    private var consumers: [Task<Void, Never>] = []
+    private var opened = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !opened, let channel = try? SSHTerminalChannel() else { return }
+        opened = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let task = await SSHTerminalPreviewController.playRexSession(on: channel) {
+                consumers.append(task)
+            }
+            TerminalNavTarget {
+                SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {}, hostLabel: "alex@mac-studio")
+            }.show(from: self)
+        }
+    }
 }
 #endif

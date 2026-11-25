@@ -214,7 +214,7 @@ struct RexClientProtocolTests {
         #expect(records.count > 1, "the history arrives as it completes, not all at once")
         #expect(screen + records.reduce(Data(), +) == snapshot, "every snapshot byte, in order, and nothing else")
         #expect(pieces.contains(.message(.resize(columns: 60, rows: 20))))
-        #expect(pieces.contains(.message(.childExited(code: 3))))
+        #expect(pieces.contains(.message(.childExited(RexPaneExit(code: 3, error: nil)))))
         #expect(output == Data("$ ls\r\n".utf8) + forged + Data("tail".utf8))
     }
 
@@ -768,7 +768,8 @@ struct RexDataStreamTests {
         let body = snapshot + message(#"{"type":"resize","cols":80,"rows":24}"#) + Data("$ ls\r\n".utf8)
             + message(#"{"type":"child_exited","exit_code":2}"#)
         #expect(stream.receive(.binary(body)) == [
-            .snapshot(screen), .snapshotRecords(records.reduce(Data(), +)), .output(Data("$ ls\r\n".utf8)), .exited(code: 2),
+            .snapshot(screen), .snapshotRecords(records.reduce(Data(), +)), .output(Data("$ ls\r\n".utf8)),
+            .exited(RexPaneExit(code: 2, error: nil)),
         ])
         #expect(stream.receive(.close(code: 4000, reason: "block closed")) == [.paneClosed])
         #expect(stream.receive(.binary(Data("late".utf8))).isEmpty)
@@ -1282,16 +1283,19 @@ struct RexSessionTerminalTests {
     /// `folders` the folder a pane's shell reported (`pwd`).
     /// `holding` panes' `data.connect` waits for `release`; the first pane's
     /// screen is then not waited for.
+    /// `ended` panes' programs already exited, as a pane kept open after its
+    /// program ended answers `process`.
     /// `reopen`: how the terminal opens Rex again after a lost connection;
     /// none ends the terminal instead.
     func open(
         _ names: [String], first: String? = nil, reporting: [String: String] = [:], folders: [String: String] = [:],
+        ended: [String: RexFakeSession.Pane.Exit] = [:],
         holding: Set<String> = [], reopen: ((RexFakeSession) -> RexSessionConnection.Reopen)? = nil
     ) async throws -> Rig {
         let fake = RexFakeSession(sessionID: Self.session, panes: names.map {
             .init(
                 block: Self.block($0), label: "shell", title: "title \($0)", screen: "screen of \($0)\r\n$ ",
-                records: reporting[$0] ?? "[]", pwd: folders[$0]
+                records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0]
             )
         })
         let (transport, control) = try await fake.connect()
@@ -1802,6 +1806,59 @@ struct RexSessionTerminalTests {
         let rig = try await open(["a"])
         #expect(!rig.model.state.showsMinimap)
         #expect(rig.model.step(1) == false && rig.model.step(-1) == false)
+        await rig.stop()
+    }
+
+    /// A program that ends in a pane Rex keeps says so where the screen reads
+    /// it: the exit it ended with, and Rex's own words when it failed.
+    @Test func aProgramThatEndsInAKeptPaneReachesTheScreen() async throws {
+        let rig = try await open(["a", "b"])
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.state.shownExit == nil })
+        let host = try #require(rig.fake.dataHosts.first { $0.block == Self.block("a") })
+        host.emitChildExit(code: 7)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.model.state.shownExit == RexPaneExit(code: 7, error: nil)
+        }, "the screen reads the exit of the pane it shows")
+        #expect(rig.model.state.shownExit?.label == String(localized: "Finished · exit 7"))
+        await rig.stop()
+    }
+
+    /// A pane opened after its program ended — the case a link opens — says how
+    /// it ended, read once from Rex (`process`), with the failure Rex reports.
+    @Test func aPaneOpenedAfterItsProgramEndedSaysHow() async throws {
+        let rig = try await open(["a"], ended: ["a": .init(code: 3, error: "exit status 3")])
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.model.state.shownExit == RexPaneExit(code: 3, error: "exit status 3")
+        }, "the read answers how the pane's program ended")
+        #expect(rig.model.state.shownExit?.label == String(localized: "Finished · exit 3"))
+        await rig.stop()
+    }
+
+    /// Close Pane ends the pane in Rex, as the Rex screen's Close does, and the
+    /// screen leaves when the pane that was the last one goes.
+    @Test func closingThePaneEndsItInRexAndEndsTheScreenForTheLastOne() async throws {
+        let rig = try await open(["a"])
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.state.panes.count == 1 })
+        let before = rig.model.state.shownExit
+        try await rig.model.closePane(Self.block("a"))
+        let closed = try #require(rig.fake.requests("block.close").last)
+        #expect(closed.string("session_id") == Self.session)
+        #expect(closed.string("block_id") == Self.block("a"))
+        // The pane that was the last: the screen has nothing left to show.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.channel.ended }, "the terminal ends with its last pane")
+        #expect(before == nil, "the pane was running when it was closed")
+        await rig.stop()
+    }
+
+    /// A session that keeps another pane shows it instead, so the screen stays
+    /// with the panes the person still has.
+    @Test func closingOneOfTwoPanesShowsTheOtherAndLeavesTheScreenUp() async throws {
+        let rig = try await open(["a", "b"])
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.state.panes.count == 2 })
+        try await rig.model.closePane(Self.block("a"))
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.state.shown == Self.block("b") },
+                     "the neighbour takes the closed pane's place")
+        #expect(!rig.channel.ended)
         await rig.stop()
     }
 

@@ -242,6 +242,14 @@ final class RexFakeSession: Sendable {
         var records = "[]"
         /// The folder `pwd` answers (a path or an OSC 7 `file://` URL); none until the shell reports.
         var pwd: String?
+        /// How the program ended, for a pane that stays after it (`--keep-open`):
+        /// what `process` answers, as Rex keeps it. None while it runs.
+        var ended: Exit?
+
+        struct Exit: Sendable {
+            let code: Int
+            let error: String?
+        }
     }
 
     private struct State {
@@ -663,6 +671,26 @@ final class RexFakeSession: Sendable {
         return .result(#"{"anchor_id":"\#(anchor)","block_ids":["\#(made.block)"],"split_ids":["split:created"],"revision":\#(made.revision)}"#)
     }
 
+    /// `block.close`: the pane leaves its window, the window goes when it is
+    /// empty, and the view event follows the answer, as Rex's does.
+    private func closeBlock(_ block: String) -> RexFakeHost.Answer {
+        let revision = state.withLock { state -> Int? in
+            guard state.panes.contains(where: { $0.block == block }) else { return nil }
+            state.panes.removeAll { $0.block == block }
+            state.revision += 1
+            return state.revision
+        }
+        guard let revision else { return .refuse(code: "not_found", message: "no such block") }
+        // The view reads the panes, so it is built outside the lock that set them.
+        let view = viewJSON(revision: revision)
+        state.withLock { $0.view = view }
+        Task { [weak self] in
+            self?.blockClosed(block)
+            self?.viewChanged(revision: revision)
+        }
+        return .result(#"{"block_id":"\#(block)","revision":\#(revision)}"#)
+    }
+
     private func answer(_ request: RexFakeHost.Request) -> RexFakeHost.Answer {
         let block = request.string("block_id") ?? ""
         let refused = state.withLock { state in
@@ -694,6 +722,12 @@ final class RexFakeSession: Sendable {
         case "com.superlogical.terminal.pwd":
             guard let pwd = panes.first(where: { $0.block == block })?.pwd else { return .result("{}") }
             return .result(#"{"pwd":"\#(pwd)"}"#)
+        case "com.superlogical.terminal.process":
+            guard let ended = panes.first(where: { $0.block == block })?.ended else { return .result(#"{"last_exit":null}"#) }
+            let error = ended.error.map { #","error":"\#($0)""# } ?? ""
+            return .result(#"{"last_exit":{"exit_code":\#(ended.code)\#(error)}}"#)
+        case "block.close":
+            return closeBlock(block)
         case "session.new_split":
             return newSplit(request)
         case "com.superlogical.terminal.resize":

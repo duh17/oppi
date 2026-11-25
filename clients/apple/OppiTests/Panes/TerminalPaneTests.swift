@@ -76,6 +76,87 @@ struct TerminalPaneTests {
         await rig.stop()
     }
 
+    /// A Rex pane kept open after its program ended says how it ended and
+    /// offers the two ways on: Close Pane, and Back. The … menu offers Close
+    /// Pane at any time; a shell has nothing to close that way.
+    @Test func aKeptPaneSaysItsProgramEndedAndOffersClosePaneAndBack() async throws {
+        let rig = try await RexSessionTerminalTests().open(["a"])
+        let (host, _, stack) = try splitHost()
+        defer { host.hide() }
+        let terminal = SSHTerminalViewController(channel: rig.channel, reconnect: {}, editHost: {})
+        host.act { stack.pushViewController(terminal, animated: false) }
+        let bar = try #require(Self.find("sshTerminal.ended", in: terminal.view) as? SSHTerminalPaneEndedBar)
+        try #require(bar.isHidden, "a running program has nothing to say")
+
+        let pane = try #require(rig.fake.dataHosts.first { $0.block == RexSessionTerminalTests.block("a") })
+        pane.emitChildExit(code: 7)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { !bar.isHidden },
+                     "the screen says the program ended")
+
+        let label = try #require(Self.findText(in: bar))
+        #expect(label == String(localized: "Finished · exit 7"))
+        let close = try #require(Self.find("sshTerminal.ended.closePane", in: bar) as? UIButton)
+        let back = try #require(Self.find("sshTerminal.ended.back", in: bar) as? UIButton)
+        #expect(close.configuration?.title == String(localized: "Close Pane"))
+        #expect(back.configuration?.title == String(localized: "Back"))
+
+        // The … menu's item is there for the pane, and its touch and VoiceOver
+        // activation are the one action.
+        let item = try #require(terminal.closePaneMenuItem())
+        #expect(item.title == String(localized: "Close Pane"))
+        #expect(item.accessibilityIdentifier == "sshTerminal.menu.closePane")
+        #expect(item.attributes.contains(.destructive))
+
+        // Back leaves the pane in place; the pane is still Rex's.
+        host.act { _ = terminal.accessibilityPerformEscape() }
+        #expect(rig.fake.requests("block.close").isEmpty, "Back closes nothing in Rex")
+        await rig.stop()
+    }
+
+    /// Closing the shown pane of the harness's three-pane Rex session shows the
+    /// session's next pane, as the screen's Close Pane does; the terminal keeps
+    /// running with the panes the person still has.
+    @Test func thePreviewsRexTerminalMovesToTheNextPaneWhenItsPaneCloses() async throws {
+        let channel = try SSHTerminalChannel()
+        let consumer = try #require(await SSHTerminalPreviewController.playRexSession(on: channel))
+        defer { consumer.cancel() }
+        _ = await waitForMainActorCondition(timeout: .seconds(5)) { channel.rex != nil }
+        let shown = try #require(channel.rex?.latest.shown)
+        try await channel.rex?.closePane(shown)
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            channel.rex?.latest.panes.count == 2 && channel.rex?.latest.shown != shown
+        }, "the closed pane leaves and its neighbour is shown")
+        #expect(!channel.ended, "the session keeps its other panes")
+    }
+
+    /// A shell's terminal, and a Rex terminal with its connection down, have no
+    /// pane to close from the … menu.
+    @Test func onlyALiveRexPaneOffersClosePaneInTheMenu() throws {
+        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
+        defer { host.hide() }
+        let shell = SSHTerminalViewController(channel: try SSHTerminalChannel(), reconnect: {}, editHost: {})
+        host.act { host.screen.navigationController?.pushViewController(shell, animated: false) }
+        #expect(shell.closePaneMenuItem() == nil, "a shell closes by ending it, or with Disconnect")
+    }
+
+    /// The first view in `root`'s tree carrying `identifier`.
+    static func find(_ identifier: String, in root: UIView) -> UIView? {
+        if root.accessibilityIdentifier == identifier { return root }
+        for child in root.subviews {
+            if let found = find(identifier, in: child) { return found }
+        }
+        return nil
+    }
+
+    /// The bar's one line of text.
+    static func findText(in root: UIView) -> String? {
+        if let label = root as? UILabel { return label.text }
+        for child in root.subviews {
+            if let text = findText(in: child) { return text }
+        }
+        return nil
+    }
+
     /// Back from a folder terminal skips its connecting page. In the pane the
     /// chat's Terminal opened, it closes that pane and ends the terminal, so
     /// Terminal again dials a fresh one; pushed over the chat (a compact

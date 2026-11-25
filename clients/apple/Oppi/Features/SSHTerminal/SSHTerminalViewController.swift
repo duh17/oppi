@@ -46,6 +46,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private let topStack = UIStackView()
     private let backPill = SSHTerminalBackPill()
     private let connectionBanner = SSHTerminalConnectionBannerView()
+    /// A Rex pane whose program ended and whose pane stayed (`--keep-open`).
+    private let endedBar = SSHTerminalPaneEndedBar()
     private let inputBanner = SSHTerminalTextBannerView(identifier: "sshTerminal.inputNotice")
     private let pasteBanner = SSHTerminalTextBannerView(identifier: "sshTerminal.pasteNotice")
     private let openBanner = SSHTerminalTextBannerView(identifier: "sshTerminal.openNotice")
@@ -404,6 +406,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         let networkChanged = channel.networkChanged
         // A Rex terminal whose connection dropped stays up while it opens again.
         let rexReconnecting = channel.connected && channel.rex?.state.reconnecting == true
+        // The shown pane's program ended and the pane stayed: the screen says so.
+        let ended = channel.connected ? channel.rex?.shownExit : nil
         _ = channel.reason
         _ = channel.inputNotice
         _ = channel.title
@@ -486,6 +490,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         updateBanners(
             connecting: connecting || rexReconnecting, connected: connected, networkChanged: networkChanged, themeID: chromeID
         )
+        updateEndedBar(ended, themeID: chromeID)
         updateNotice(themeID: chromeID)
         updateCopyAndLive(themeID: chromeID)
         updateDictationTail(themeID: chromeID)
@@ -539,6 +544,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         barPill.buttons.attach.menu = attachPicker.menu()
         keyboardBarButtons.attach.menu = barPill.buttons.attach.menu
         connectionBanner.onReconnect = { [weak self] in self?.reconnect() }
+        endedBar.onClosePane = { [weak self] in self?.closeRexPane() }
+        endedBar.onBack = { [weak self] in self?.goBack() }
         noticeCard.onDismiss = { [weak self] key in
             self?.attention.dismiss(key)
             self?.setNeedsUpdateProperties()
@@ -551,12 +558,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         keyboardBarStatus.onOpen = { [weak self] in self?.showStatusDetail() }
 
         connectionBanner.isHidden = true
+        endedBar.isHidden = true
         inputBanner.isHidden = true
         pasteBanner.isHidden = true
         openBanner.isHidden = true
         noticeCard.isHidden = true
         copyNotice.isHidden = true
         topStack.addArrangedSubview(connectionBanner)
+        topStack.addArrangedSubview(endedBar)
         topStack.addArrangedSubview(inputBanner)
         topStack.addArrangedSubview(pasteBanner)
         topStack.addArrangedSubview(openBanner)
@@ -568,6 +577,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         openBanner.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             connectionBanner.widthAnchor.constraint(equalTo: topStack.widthAnchor),
+            endedBar.widthAnchor.constraint(equalTo: topStack.widthAnchor),
             inputBanner.widthAnchor.constraint(equalTo: topStack.widthAnchor),
             pasteBanner.widthAnchor.constraint(equalTo: topStack.widthAnchor),
             openBanner.widthAnchor.constraint(equalTo: topStack.widthAnchor),
@@ -908,6 +918,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 self?.editHost()
             })
         }
+        if let closePane = closePaneMenuItem() { items.append(closePane) }
         if channel.connected {
             items.append(UIAction(
                 title: "Disconnect",
@@ -929,6 +940,20 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         customize.accessibilityIdentifier = "sshTerminal.menu.customize"
         groups.append(customize)
         return groups
+    }
+
+    /// The … menu's Close Pane: the screen's own way to close the Rex pane it
+    /// shows, without going back to the Rex screen for it. Nil for a shell
+    /// (ending it, or Disconnect, closes that) and while the connection is down.
+    func closePaneMenuItem() -> UIAction? {
+        guard channel.connected, channel.rex != nil else { return nil }
+        let close = UIAction(
+            title: String(localized: "Close Pane"),
+            image: UIImage(systemName: "rectangle.badge.minus"),
+            attributes: .destructive
+        ) { [weak self] _ in self?.closeRexPane() }
+        close.accessibilityIdentifier = "sshTerminal.menu.closePane"
+        return close
     }
 
     private func menuElement(for slot: SSHTerminalBarSlot) -> UIMenuElement {
@@ -1245,7 +1270,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // One owner of "the pane on screen is the pane typing reaches": a switch
         // with no slide of its own (a pane closed in Rex, a refusal recovered, a
         // new pane) lands here. A slide owns the pixels until it ends.
-        channel.rex?.onShown = { [weak self] _ in self?.reconcileShownPane() }
+        // Every change the session publishes passes once more: the pane's name,
+        // its program's status, and how that program ended are all drawn from it.
+        channel.rex?.onShown = { [weak self] _ in
+            self?.setNeedsUpdateProperties()
+            self?.reconcileShownPane()
+        }
         reconcileShownPane()
         if let rex {
             let background = lastTerminalColors?.background.map(UIColor.init) ?? themeID.palette.ui.bg
@@ -1488,6 +1518,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 }
             )
         }
+    }
+
+    /// A pane kept open after its program ended says how it ended and offers
+    /// the two ways on: close it in Rex, or leave it as it is.
+    private func updateEndedBar(_ exit: RexPaneExit?, themeID: ThemeID) {
+        endedBar.isHidden = exit == nil
+        guard let exit else { return }
+        endedBar.apply(text: exit.label, failed: exit.error != nil || exit.code != 0, themeID: themeID)
     }
 
     private func updateNotice(themeID: ThemeID) {
@@ -2185,6 +2223,35 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     private func presentPasteFailure(_ message: String) {
         errorAlerts.show(title: "Paste Not Sent", message: message)
+    }
+
+    /// Closes the pane this terminal shows in Rex, as the Rex screen's Close
+    /// does (`RexMonitor.closePane`). What the screen shows next is Rex's: the
+    /// session's next pane takes its place, or, for the pane that was the last,
+    /// the screen leaves. A program still running is ended by this, so it asks
+    /// first, as the Rex screen asks before closing a session with panes in it.
+    private func closeRexPane(confirmed: Bool = false) {
+        guard let rex = channel.rex, channel.connected else { return }
+        let block = rex.latest.shown
+        guard confirmed || rex.latest.shownExit != nil else {
+            Confirmation(
+                title: String(localized: "Close Pane?"),
+                message: String(localized: "The program in this pane is still running. Closing the pane ends it."),
+                actionTitle: String(localized: "Close Pane"),
+                style: .alert,
+                actionIdentifier: "sshTerminal.closePane.confirm"
+            ).present(from: self, anchor: nil) { [weak self] in self?.closeRexPane(confirmed: true) }
+            return
+        }
+        Task { @MainActor [weak self] in
+            do {
+                try await rex.closePane(block)
+            } catch {
+                self?.errorAlerts.show(
+                    title: String(localized: "Could Not Close the Pane"), message: error.localizedDescription
+                )
+            }
+        }
     }
 
     private func showPasteNotice(_ text: String) {

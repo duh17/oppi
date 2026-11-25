@@ -26,11 +26,19 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
     /// Dropped when Rex answers (the pane opens, or is said to be gone) or cannot be reached.
     private var linkedPane: TerminalDeepLink?
 
-    init(profile: SSHTerminalProfile, suppliedPassword: String? = nil, opening linkedPane: TerminalDeepLink? = nil) {
+    /// `follower` reads the host's Rex: the screen's own, unless a caller
+    /// brings one (the debug harness reads a stand-in Rex).
+    init(
+        profile: SSHTerminalProfile,
+        suppliedPassword: String? = nil,
+        opening linkedPane: TerminalDeepLink? = nil,
+        follower: SSHTerminalRexFollower? = nil
+    ) {
         self.linkedPane = linkedPane
-        follower = SSHTerminalRexFollower(profile: profile, suppliedPassword: suppliedPassword, promptsAutomatically: true)
+        self.follower = follower
+            ?? SSHTerminalRexFollower(profile: profile, suppliedPassword: suppliedPassword, promptsAutomatically: true)
         super.init(nibName: nil, bundle: nil)
-        title = follower.profile.endpointLabel
+        title = self.follower.profile.endpointLabel
         navigationItem.largeTitleDisplayMode = .inline
     }
 

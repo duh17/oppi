@@ -146,6 +146,13 @@ final class RexControl: Sendable {
         return try await exchange(id: id, message: request, timeout: timeout)
     }
 
+    /// `block.close`: ends one pane's program and takes the pane out of its
+    /// session, as the Rex screen's Close Pane does. A session that loses its
+    /// last pane stays, with no panes.
+    func closeBlock(_ blockID: String, in sessionID: String) async throws {
+        _ = try await call("block.close", ["session_id": sessionID, "block_id": blockID])
+    }
+
     /// Feeds what the socket reports. Its end ends the connection, with its reason.
     func receive(_ event: RexSocketEvent) {
         switch event {
@@ -541,9 +548,11 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         /// The pane whose stream last said HELLO: the one that was on screen
         /// before the switch now under way, which recovery goes back to.
         var lastServed: String?
-        /// Panes whose program exited, with its exit status. Rex closes such a
-        /// pane by default; until it does, the pane stays where it is.
-        var exitCodes: [String: Int] = [:]
+        /// Panes whose program exited, and how. Rex closes such a pane by
+        /// default; one made to stay open keeps its screen, which says this.
+        var exit: [String: RexPaneExit] = [:]
+        /// Panes an event already gave the exit of: a read that comes later is older.
+        var exitTouched: Set<String> = []
         /// When a pane's stream was asked for, until its snapshot came.
         var snapshotAsked: [String: ContinuousClock.Instant] = [:]
         /// The connection to Rex was lost and is being opened again (`lost`):
@@ -1043,6 +1052,14 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// through Rex on every route, and Rex types their paths.
     var uploadsFiles: Bool { (control.negotiatedRevision ?? 0) >= RexControl.uploadRevision }
 
+    /// Closes the pane in Rex (`block.close`), as the Rex screen's Close does.
+    /// What the screen shows then follows Rex's events: the next pane for a
+    /// session that keeps others, its end for the pane that was the last.
+    func closePane(_ block: String) async throws {
+        userActed()
+        try await control.closeBlock(block, in: sessionID)
+    }
+
     /// Sends `files` to the pane on screen through Rex (`RexUpload`).
     func uploadFiles(_ files: [SSHTerminalUpload.File]) async throws {
         userActed()
@@ -1449,7 +1466,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                     queue.pushSnapshot(snapshot, block: block)
                 case .snapshotRecords(let records): queue.pushSnapshotRecords(records, block: block)
                 case .output(let bytes): queue.pushData(bytes, block: block)
-                case .exited(let code): core.withLock { $0.exitCodes[block] = code }
+                case .exited(let exit):
+                    core.withLock { state in
+                        state.exit[block] = exit
+                        state.exitTouched.insert(block)
+                        publish(state)
+                    }
                 case .paneClosed:
                     // The socket's end follows this frame; it is not a failure.
                     core.withLock { _ = $0.retired.insert(mine) }
@@ -1713,7 +1735,10 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         } else {
             // The last pane: its program's exit status is what the person wants to know.
             let exited = core.withLock { state in
-                state.exitCodes[block].map { "\(Self.name(of: block, in: state)) exited with status \($0)." }
+                state.exit[block].map { exit in
+                    exit.error.map { "\(Self.name(of: block, in: state)) exited: \($0)." }
+                        ?? "\(Self.name(of: block, in: state)) exited with status \(exit.code)."
+                }
             }
             end(exited ?? reason)
         }
@@ -1821,21 +1846,37 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         return (state.requested, before, Set(layout.panes.map(\.blockID)))
     }
 
-    /// Reads a pane's title and the status its program reports, once. A read
-    /// that fails (an older Rex) leaves its field out.
+    /// Reads a pane's title, the status its program reports, and how it ended,
+    /// once. A read that fails (an older Rex) leaves its field out.
     private func readDetails(of block: String) {
         Task { [weak self] in
             guard let self else { return }
             async let titleAnswer = try? control.call("com.superlogical.terminal.title", blockCall([:], block: block))
             async let statusAnswer = try? control.call("com.superlogical.terminal.program_status", blockCall([:], block: block))
+            async let processAnswer = try? control.call("com.superlogical.terminal.process", blockCall([:], block: block))
             struct Title: Decodable { let title: String? }
             struct Status: Decodable { let records: [SSHTerminalPaneRecord]? }
+            struct Process: Decodable {
+                struct Exit: Decodable {
+                    let exitCode: Int
+                    let error: String?
+                    enum CodingKeys: String, CodingKey { case exitCode = "exit_code", error }
+                }
+                /// Null while the program runs, and for a pane that started none.
+                let lastExit: Exit?
+                enum CodingKeys: String, CodingKey { case lastExit = "last_exit" }
+            }
             let title = await titleAnswer.flatMap { try? JSONDecoder().decode(Title.self, from: $0).title }
             let records = await statusAnswer.flatMap { try? JSONDecoder().decode(Status.self, from: $0).records }
+            let ended = await processAnswer
+                .flatMap { try? JSONDecoder().decode(Process.self, from: $0) }
+                .flatMap(\.lastExit)
+                .map { RexPaneExit(code: $0.exitCode, error: $0.error) }
             // An event that came first is newer.
             core.withLock { state in
                 if let title, state.titles[block] == nil { state.titles[block] = title }
                 if let records, !state.recordsTouched.contains(block) { state.records[block] = records }
+                if let ended, !state.exitTouched.contains(block) { state.exit[block] = ended }
                 publish(state)
             }
         }
@@ -1858,11 +1899,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         let panes: [RexSessionState.Pane] = state.layout?.panes.map {
             .init(
                 blockID: $0.blockID, name: name(of: $0.blockID, in: state), windowID: $0.windowID, windowName: $0.windowName,
-                program: program(of: $0.blockID, in: state), records: state.records[$0.blockID] ?? []
+                program: program(of: $0.blockID, in: state), records: state.records[$0.blockID] ?? [],
+                exit: state.exit[$0.blockID]
             )
         } ?? [.init(
             blockID: state.requested, name: name(of: state.requested, in: state), program: program(of: state.requested, in: state),
-            records: state.records[state.requested] ?? []
+            records: state.records[state.requested] ?? [], exit: state.exit[state.requested]
         )]
         return RexSessionState(
             panes: panes,

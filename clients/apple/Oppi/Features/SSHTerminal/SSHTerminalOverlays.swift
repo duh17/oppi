@@ -421,6 +421,108 @@ final class SSHTerminalTextBannerView: UIView {
     }
 }
 
+/// The pane's program ended and the pane stayed open (`rex run --keep-open`,
+/// so the output can be read): how it ended, and the two things left to do —
+/// close the pane in Rex, or go Back and leave it as it is. It floats at the
+/// grid's top edge like the connection banner and never resizes the grid.
+final class SSHTerminalPaneEndedBar: UIView {
+    var onClosePane: (() -> Void)?
+    var onBack: (() -> Void)?
+
+    private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let icon = UIImageView()
+    private let label = UILabel()
+    private let closePane = UIButton(type: .system)
+    private let back = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        accessibilityIdentifier = "sshTerminal.ended"
+
+        material.translatesAutoresizingMaskIntoConstraints = false
+        material.layer.cornerRadius = 12
+        material.clipsToBounds = true
+        addSubview(material)
+
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.image = UIImage(systemName: "stop.circle")
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1)
+
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 2
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let row = UIStackView(arrangedSubviews: [icon, label])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 6
+        row.isLayoutMarginsRelativeArrangement = true
+        row.layoutMargins = UIEdgeInsets(top: 4, left: 10, bottom: 0, right: 10)
+
+        for (button, title, identifier, action) in [
+            (closePane, String(localized: "Close Pane"), "sshTerminal.ended.closePane",
+             #selector(Self.closePaneTapped)),
+            (back, String(localized: "Back"), "sshTerminal.ended.back",
+             #selector(Self.backTapped)),
+        ] {
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = title
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+            button.configuration = configuration
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.accessibilityIdentifier = identifier
+            button.accessibilityLabel = title
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.addTarget(self, action: action, for: .touchUpInside)
+        }
+        closePane.setContentCompressionResistancePriority(.required, for: .horizontal)
+        back.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let actions = UIStackView(arrangedSubviews: [closePane, back])
+        actions.axis = .horizontal
+        actions.spacing = 4
+        actions.alignment = .center
+        actions.distribution = .fillEqually
+
+        let column = UIStackView(arrangedSubviews: [row, actions])
+        column.axis = .vertical
+        column.spacing = 0
+        column.translatesAutoresizingMaskIntoConstraints = false
+        material.contentView.addSubview(column)
+
+        NSLayoutConstraint.activate([
+            material.topAnchor.constraint(equalTo: topAnchor),
+            material.bottomAnchor.constraint(equalTo: bottomAnchor),
+            material.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            material.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            column.topAnchor.constraint(equalTo: material.contentView.topAnchor),
+            column.bottomAnchor.constraint(equalTo: material.contentView.bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: material.contentView.leadingAnchor, constant: 4),
+            column.trailingAnchor.constraint(equalTo: material.contentView.trailingAnchor, constant: -4),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func closePaneTapped() { onClosePane?() }
+    @objc private func backTapped() { onBack?() }
+
+    /// `failed` reddens the mark: a program that ended with an error is not the
+    /// same news as one that finished cleanly.
+    func apply(text: String, failed: Bool, themeID: ThemeID) {
+        label.text = text
+        label.textColor = themeID.palette.ui.fg
+        icon.tintColor = failed ? themeID.palette.ui.red : themeID.palette.ui.comment
+        for button in [closePane, back] {
+            button.configuration?.baseForegroundColor = themeID.palette.ui.blue
+        }
+    }
+}
+
 /// The running take's words that are not typed yet (`SSHTerminalDictation.provisional`).
 /// The recogniser may still change them, so they show over the grid instead
 /// of in the shell, newest words kept when they do not fit.

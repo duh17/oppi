@@ -1247,7 +1247,7 @@ final class RexMonitor {
     /// stays with no windows until it is destroyed (what the screen shows as
     /// "No panes").
     func closePane(_ blockID: String, in sessionID: String) async throws {
-        _ = try await openControl().call("block.close", ["session_id": sessionID, "block_id": blockID])
+        try await openControl().closeBlock(blockID, in: sessionID)
     }
 
     /// A pane row opens that pane on this device (`openPane`). Session rows

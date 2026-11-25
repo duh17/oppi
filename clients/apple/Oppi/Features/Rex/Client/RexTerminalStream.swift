@@ -83,7 +83,7 @@ enum RexDataHandshake {
 struct RexTerminalStream {
     enum Message: Equatable, Sendable {
         case resize(columns: Int, rows: Int)
-        case childExited(code: Int)
+        case childExited(RexPaneExit)
         /// A `theme`, or a type a newer Rex adds.
         case other(type: String)
     }
@@ -223,7 +223,9 @@ struct RexTerminalStream {
             guard let columns = object["cols"] as? Int, let rows = object["rows"] as? Int else { return .other(type: type) }
             return .resize(columns: columns, rows: rows)
         case "child_exited":
-            return .childExited(code: object["exit_code"] as? Int ?? 0)
+            return .childExited(RexPaneExit(
+                code: object["exit_code"] as? Int ?? 0, error: object["error"] as? String
+            ))
         default:
             return .other(type: type)
         }
@@ -242,7 +244,7 @@ struct RexDataStream {
         /// Its records after READY (`RexTerminalStream.Piece.snapshotRecords`).
         case snapshotRecords(Data)
         case output(Data)
-        case exited(code: Int)
+        case exited(RexPaneExit)
         /// Rex closed the pane (close code 4000). Nothing follows it.
         case paneClosed
         /// The stream is over, and why. Nothing follows it.
@@ -318,7 +320,7 @@ struct RexDataStream {
                 case .snapshot(let snapshot): .snapshot(snapshot)
                 case .snapshotRecords(let records): .snapshotRecords(records)
                 case .output(let output): .output(output)
-                case .message(.childExited(let code)): .exited(code: code)
+                case .message(.childExited(let exit)): .exited(exit)
                 // Resize and theme: who sizes the pane is followed by its owner
                 // (`block_owner_changed`), and this client keeps its own colors.
                 case .message: nil
