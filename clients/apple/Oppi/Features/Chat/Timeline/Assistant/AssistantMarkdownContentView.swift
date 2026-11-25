@@ -522,7 +522,7 @@ enum MarkdownLinkInteractionSupport {
         shareWebLink: @escaping (_ url: URL, _ sourceView: UITextView?) -> Void
     ) -> UITextItem.MenuConfiguration? {
         guard let request, case .webLink(let normalizedURL) = request else {
-            return UITextItem.MenuConfiguration(menu: withPaneItems(request, defaultMenu: defaultMenu, textView: textView))
+            return UITextItem.MenuConfiguration(menu: addingLinkItems(to: defaultMenu, for: request, textView: textView))
         }
 
         let copyAction = UIAction(
@@ -549,30 +549,60 @@ enum MarkdownLinkInteractionSupport {
 
         // The page's own open (what a tap does) stands in for Open Here.
         return UITextItem.MenuConfiguration(
-            menu: withPaneItems(request, defaultMenu: UIMenu(children: [openAction, copyAction, shareAction]), textView: textView)
+            menu: addingLinkItems(
+                to: UIMenu(children: [openAction, copyAction, shareAction]), for: request, textView: textView
+            )
         )
     }
 
-    /// A file, folder or web link's menu: Open Here (a file or folder in the
-    /// main pane), Open in New Pane to the Right or Below, and for a file or
-    /// folder Open in Pane ▸, above the system's items, on a window wide
-    /// enough for panes. A tap opens it beside the chat where there is room
-    /// (`PanePlacement.sideContent`).
-    private static func withPaneItems(_ request: AppOpenRequest?, defaultMenu: UIMenu, textView: UITextView) -> UIMenu {
-        guard let request, AppOpener.opensInPane(request) else { return defaultMenu }
-        let isWebPage = if case .webLink = request { true } else { false }
-        guard let section = PaneOpenMenu.section(
-            near: textView, includesOpenHere: !isWebPage, offersOtherPanes: !isWebPage,
-            open: { [weak textView] placement in
-                guard let textView, let opener = AppRootEnvironment.near(textView)?.opener else { return }
-                guard placement != .here else {
-                    opener.follow(request, from: .here)
-                    return
+    /// The items a link's menu adds above the system's: Open Here (a file or
+    /// folder in the main pane), Open in New Pane to the Right or Below, and
+    /// for a file or folder Open in Pane ▸, on a window wide enough for panes;
+    /// then Pin or Unpin, which every window offers (a pane needs a wide
+    /// window, a pin does not). A tap opens a link beside the chat where there
+    /// is room (`PanePlacement.sideContent`).
+    static func linkItems(for request: AppOpenRequest?, textView: UITextView) -> [UIMenuElement] {
+        guard let request else { return [] }
+        var items: [UIMenuElement] = []
+        if AppOpener.opensInPane(request) {
+            let isWebPage = if case .webLink = request { true } else { false }
+            if let section = PaneOpenMenu.section(
+                near: textView, includesOpenHere: !isWebPage, offersOtherPanes: !isWebPage,
+                open: { [weak textView] placement in
+                    guard let textView, let opener = AppRootEnvironment.near(textView)?.opener else { return }
+                    guard placement != .here else {
+                        opener.follow(request, from: .here)
+                        return
+                    }
+                    PaneOpenMenu.place(placement, from: textView) { await opener.paneContent(for: request) }
                 }
-                PaneOpenMenu.place(placement, from: textView) { await opener.paneContent(for: request) }
+            ) {
+                items.append(section)
             }
-        ) else { return defaultMenu }
-        return UIMenu(children: [section] + defaultMenu.children)
+        }
+        if offersPin(request) {
+            items.append(LinkPinMenu.element(for: request, in: textView))
+        }
+        return items
+    }
+
+    /// `menu` with `linkItems` above its own items; `menu` itself when it adds
+    /// nothing, so the system's own menu is handed back as it came.
+    private static func addingLinkItems(
+        to menu: UIMenu,
+        for request: AppOpenRequest?,
+        textView: UITextView
+    ) -> UIMenu {
+        let items = linkItems(for: request, textView: textView)
+        return items.isEmpty ? menu : UIMenu(children: items + menu.children)
+    }
+
+    /// Whether a link's menu asks for a Pin: every place the pane items open,
+    /// and a page an `oppi://browser` link names, which no pane item opens.
+    private static func offersPin(_ request: AppOpenRequest) -> Bool {
+        if AppOpener.opensInPane(request) { return true }
+        if case .pane(let link, _) = request { return link.route.isPinnable }
+        return false
     }
 }
 

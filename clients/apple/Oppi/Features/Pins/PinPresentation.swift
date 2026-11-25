@@ -54,6 +54,32 @@ extension PaneRoute {
         PinKind(self) != nil && PaneLinkCodec.encode(PaneLink(server: nil, route: self)) != nil
     }
 
+    /// The route a pin saves for this place, or nil where a pin cannot name
+    /// it. The route is the one the server stores (`protocol/pins-http.json`
+    /// normalizes a folder's slash away and writes the home folder's root as
+    /// none), and it keeps no line: a pin names a file, so a link's pin and a
+    /// row's are one pin.
+    var pinTarget: PaneRoute? {
+        let stored: PaneRoute = switch self {
+        case .files(let workspace, let path):
+            .files(workspace: workspace, path: Self.pinnedFolderPath(path))
+        case .hostFiles(let path):
+            .hostFiles(path: path == "~" ? nil : Self.pinnedFolderPath(path))
+        case .file(let origin, let path, _):
+            .file(origin, path: path, line: nil)
+        default:
+            self
+        }
+        return stored.isPinnable ? stored : nil
+    }
+
+    /// A folder's path as a pin stores it: no slashes around it, and the root
+    /// (nil) when nothing is left.
+    private static func pinnedFolderPath(_ path: String?) -> String? {
+        let trimmed = (path ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// A folder or file in the home folder or a workspace's main checkout:
     /// what the File Browser's Pinned section and the launcher list.
     var isBrowserPlace: Bool {
@@ -102,6 +128,41 @@ extension PaneRoute {
         case .godot(let project): "game:\(project)"
         case .local(let token): "local:\(token.raw)"
         case .unsupported(let kind, _): "unsupported:\(kind)"
+        }
+    }
+}
+
+extension PaneOpenContent {
+    /// The place a pin saves for this content, and the server whose list keeps
+    /// it: a link's menu pins what its `Open in New Pane` would show. A folder
+    /// link resolves to a browser target before it has an entry, so that one
+    /// answers through `PaneEntries`.
+    @MainActor
+    var pinPlace: (route: PaneRoute, serverId: String)? {
+        switch route {
+        case .entry(let entry):
+            return (entry.route, entry.serverId)
+        case .fileBrowser:
+            return PaneEntries.entry(for: route).map { ($0.route, $0.serverId) }
+        case .linkedFile(let target):
+            return target.pinRoute.map { ($0, target.serverId) }
+        default:
+            return nil
+        }
+    }
+}
+
+extension WorkspaceLinkedFileNavTarget {
+    /// The file as a pin names it, without the line a link carried; nil for a
+    /// host file outside `~/`, which a pin cannot name.
+    var pinRoute: PaneRoute? {
+        switch kind {
+        case .workspaceFile(let path, _):
+            return .file(.workspace(id: workspaceId, worktree: worktreeId), path: path, line: nil)
+        case .sessionFile(let path, _, let sessionId):
+            return .file(.session(sessionId), path: path, line: nil)
+        case .hostFile(let path, _):
+            return path.hasPrefix("~/") ? .file(.host, path: path, line: nil) : nil
         }
     }
 }

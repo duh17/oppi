@@ -4,7 +4,8 @@ import XCTest
 /// fixtures (`SCREENSHOT_SCREEN=pane-restore`): a file link's and a file
 /// row's long-press menu opens the file in a new pane or in another pane,
 /// and Undo takes either back. The iPad mini is the wide window; on the
-/// phone the same menu has no pane items.
+/// phone the same menu has no pane items, and Pin, which no pane needs, is
+/// on both (`testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus`).
 @MainActor
 final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -223,6 +224,123 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         hold()
         let paneItems = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane.open.'"))
         XCTAssertEqual(paneItems.count, 0, "No pane items on a compact window")
+    }
+
+    /// The owner's report: the page in a chat could not be pinned on the
+    /// phone, which has no pane to pin it from. A web link and a file link
+    /// both offer Pin in their own menu there, and Pinned lists both.
+    func testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("The compact window is the phone's; the iPad mini is always wide")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        // A page this device can pin (not loopback); a recording points this at
+        // a page of its own that answers.
+        let page = ProcessInfo.processInfo.environment["OPPI_TEST_PIN_PAGE"] ?? "https://pane-link.example/one"
+        launchPreview(
+            screen: "pane-restore",
+            environment: [
+                "PANE_RESTORE_PINS": "1",
+                "CHAT_ROUTES_WEB_LINK": page,
+            ],
+            colorScheme: "dark", ready: nil
+        )
+        let session = app.descendants(matching: .any)[sessionRow]
+        XCTAssertTrue(session.waitUntilExists(timeout: 10), "The fixture session is listed")
+        session.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.input"].waitUntilExists(timeout: 10), "The chat opened")
+
+        for (label, capture) in [("Open the preview", "phone-web-link-menu"), ("Route.md", "phone-file-link-menu")] {
+            pressableLink(label).press(forDuration: 1.2)
+            let pin = app.buttons["link.menu.pin"]
+            XCTAssertTrue(pin.waitUntilExists(timeout: 10), "\(label)'s menu offers Pin on the phone")
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane.open.'")).count, 0,
+                           "and no pane item, which a wide window adds")
+            hold()
+            attachScreenCapture(capture)
+            pin.tap()
+            XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
+        }
+
+        // Pinned lists what the two menus saved.
+        let back = app.buttons["chat.toolbar.back"]
+        XCTAssertTrue(back.waitUntilExists(timeout: 5), "The chat has Back")
+        back.tap()
+        let drawer = app.buttons["workspace.sidebar.open"].firstMatch
+        XCTAssertTrue(drawer.waitUntilExists(timeout: 5), "All Sessions offers the drawer")
+        drawer.tap()
+        let pinnedRow = app.buttons["workspace.pinned.open"]
+        XCTAssertTrue(pinnedRow.waitUntilExists(timeout: 5), "The drawer offers Pinned")
+        pinnedRow.tap()
+        let list = app.collectionViews["pinned.list"]
+        XCTAssertTrue(list.waitUntilExists(timeout: 10), "Pinned opened")
+        let webPin = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.browser:'")).firstMatch
+        XCTAssertTrue(webPin.waitUntilExists(timeout: 10), "Pinned lists the page the link pinned")
+        let filePin = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.' AND identifier CONTAINS 'Route.md'"))
+            .firstMatch
+        XCTAssertTrue(filePin.waitUntilExists(timeout: 10), "and the file it pinned")
+        // Long enough to read in the recording: the two pins, then the page.
+        hold(for: 4)
+        attachScreenCapture("phone-pinned-links")
+
+        // A pin opens on the phone the way its link does: the page in
+        // Safari's sheet, full screen, since a pane needs a wide window.
+        webPin.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["inAppBrowser.view"].waitUntilExists(timeout: 15),
+                      "The pinned page opened")
+        hold(for: 6)
+        attachScreenCapture("phone-pinned-page")
+    }
+
+    /// A page's menu on either device: Pin sits beside the wide window's pane
+    /// items, and on the phone, which has none, it is the one place the page
+    /// gets pinned. `OPPI_TEST_PIN_PAGE` points a capture at a page that
+    /// answers; the default names no server, and a loopback page could not be
+    /// pinned at all (`PaneWebAddress`: a link opens on another device).
+    func testAPageLinkOffersPinBesideItsPaneItems() throws {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let page = ProcessInfo.processInfo.environment["OPPI_TEST_PIN_PAGE"] ?? "https://pane-link.example/one"
+        launchPreview(
+            screen: "pane-restore",
+            environment: ["PANE_RESTORE_PINS": "1", "CHAT_ROUTES_WEB_LINK": page],
+            colorScheme: "dark", ready: nil
+        )
+        let session = app.descendants(matching: .any)[sessionRow]
+        XCTAssertTrue(session.waitUntilExists(timeout: 10), "The fixture session is listed")
+        session.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.input"].waitUntilExists(timeout: 10), "The chat opened")
+
+        pressableLink("Open the preview").press(forDuration: 1.2)
+        let pin = app.buttons["link.menu.pin"]
+        XCTAssertTrue(pin.waitUntilExists(timeout: 10), "The page's menu offers Pin")
+        if isPad {
+            XCTAssertTrue(app.buttons["pane.open.newPane.right"].exists, "beside Open in New Pane to the Right")
+            XCTAssertTrue(app.buttons["pane.open.newPane.below"].exists, "and Below")
+            XCTAssertFalse(app.buttons["pane.open.here"].exists, "which a page's own Open stands in for")
+        } else {
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane.open.'")).count, 0,
+                           "and no pane item, which a compact window cannot offer")
+        }
+        hold()
+        attachScreenCapture("page-link-menu")
+        pin.tap()
+        XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
+    }
+
+    /// A link in the chat's replies, scrolled into reach so it can be held.
+    private func pressableLink(_ label: String) -> XCUIElement {
+        let link = app.links[label]
+        let timeline = app.collectionViews["chat.timeline"]
+        for _ in 0..<4 where !(link.exists && link.isHittable) {
+            timeline.swipeUp()
+        }
+        XCTAssertTrue(link.waitUntilExists(timeout: 10) && link.isHittable, "The reply links \(label)")
+        return link
     }
 
     private func openChat(orientation: UIDeviceOrientation = .landscapeLeft, environment: [String: String] = [:]) throws {

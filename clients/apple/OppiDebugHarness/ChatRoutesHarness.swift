@@ -1,6 +1,7 @@
 #if DEBUG
 import Observation
 import UIKit
+import os
 
 // MARK: - Chat routes harness
 
@@ -1249,14 +1250,11 @@ private final class ChatRoutesURLProtocol: URLProtocol {
             contentType = "text/plain"
             body = Data(FileBrowserColumnFixture.gardenOrg.utf8)
         case ("GET", "/pins"):
-            // The fixture chat, the home folder's notebook, and the field
-            // guide PDF, as the Pinned screen lists a server's pins.
-            body = Data(#"""
-            {"revision":3,"pins":[
-            {"id":"pin_RouteChat001","target":{"kind":"session","id":"chat-routes-session"},"createdAt":1,"status":"ok"},
-            {"id":"pin_Notebook0002","target":{"kind":"files","origin":"host","path":"~/notebook"},"createdAt":2,"status":"ok"},
-            {"id":"pin_FieldGuide03","target":{"kind":"file","origin":"host","path":"~/field-guide.pdf","line":null},"createdAt":3,"status":"ok"}]}
-            """#.utf8)
+            body = ChatRoutesPins.list()
+        case ("POST", "/pins"):
+            body = ChatRoutesPins.add(request)
+        case ("PUT", "/pins"):
+            body = ChatRoutesPins.reorder(request)
         case ("GET", "/skills/route-skill"):
             body = Self.json([
                 "skill": ["name": "route-skill", "description": "Routes through the panel", "path": "/tmp/oppi-chat-routes/.pi/skills/route-skill"],
@@ -1380,6 +1378,104 @@ private final class ChatRoutesURLProtocol: URLProtocol {
 
     private static func json(_ object: Any) -> Data? {
         try? JSONSerialization.data(withJSONObject: object)
+    }
+}
+
+/// The pins the fixture server keeps (`GET /pins`): the chat, the home
+/// folder's notebook and the field guide PDF, plus what a test pins through
+/// the app (`POST /pins`) or reorders away (`PUT /pins`). The list lives off
+/// the main actor because the stub answers on its own loading thread.
+private enum ChatRoutesPins {
+    /// One saved pin: its id, its target as the route JSON the client sent
+    /// (`protocol/pins-http.json`), and the name the person gave it.
+    private struct Saved: Sendable {
+        let id: String
+        let target: String
+        var label: String?
+    }
+
+    private static let saved = OSAllocatedUnfairLock<[Saved]>(initialState: [
+        Saved(id: "pin_RouteChat001", target: #"{"kind":"session","id":"chat-routes-session"}"#, label: nil),
+        Saved(id: "pin_Notebook0002", target: #"{"kind":"files","origin":"host","path":"~/notebook"}"#, label: nil),
+        Saved(id: "pin_FieldGuide03", target: #"{"kind":"file","origin":"host","path":"~/field-guide.pdf","line":null}"#, label: nil),
+    ])
+
+    /// `GET /pins`, and the answer to a write: every pin with its target and
+    /// the status the server read at it (the fixture's targets are all there).
+    static func list() -> Data? {
+        let pins = saved.withLock { $0 }
+        let rows: [[String: Any]] = pins.enumerated().map { index, pin in
+            var row: [String: Any] = [
+                "id": pin.id,
+                "target": Self.target(pin) ?? [String: Any](),
+                "createdAt": index + 1,
+                "status": "ok",
+            ]
+            if let label = pin.label { row["label"] = label }
+            return row
+        }
+        return try? JSONSerialization.data(withJSONObject: ["revision": pins.count, "pins": rows])
+    }
+
+    /// `POST /pins`: the pin the body names, added unless an equal one is
+    /// saved, and the list with its id.
+    static func add(_ request: URLRequest) -> Data? {
+        guard let json = try? JSONSerialization.jsonObject(with: Self.body(request)),
+              let body = json as? [String: Any],
+              let target = body["target"],
+              let stored = try? JSONSerialization.data(withJSONObject: target, options: [.sortedKeys]) else { return list() }
+        let label = body["label"] as? String
+        let id = saved.withLock { pins -> String in
+            let target = String(decoding: stored, as: UTF8.self)
+            if let saved = pins.first(where: { $0.target == target }) { return saved.id }
+            let id = "pin_Pinned\(String(format: "%04d", pins.count))\(UUID().uuidString.prefix(4))"
+            pins.append(Saved(id: id, target: target, label: label))
+            return id
+        }
+        guard let added = try? JSONSerialization.jsonObject(with: list() ?? Data()),
+              var answer = added as? [String: Any] else { return list() }
+        answer["pinId"] = id
+        return try? JSONSerialization.data(withJSONObject: answer)
+    }
+
+    /// `PUT /pins`: the order the body names, with the labels it gives.
+    static func reorder(_ request: URLRequest) -> Data? {
+        guard let json = try? JSONSerialization.jsonObject(with: Self.body(request)),
+              let body = json as? [String: Any],
+              let order = body["pins"] as? [[String: Any]] else { return list() }
+        // The lock's body is @Sendable: the order goes in as plain ids and names.
+        let entries: [(id: String, label: String?)] = order.compactMap { entry in
+            guard let id = entry["id"] as? String else { return nil }
+            return (id, entry["label"] as? String)
+        }
+        saved.withLock { pins in
+            let byId = Dictionary(pins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            pins = entries.compactMap { entry in
+                guard var pin = byId[entry.id] else { return nil }
+                pin.label = entry.label
+                return pin
+            }
+        }
+        return list()
+    }
+
+    private static func target(_ pin: Saved) -> Any? {
+        try? JSONSerialization.jsonObject(with: Data(pin.target.utf8))
+    }
+
+    private static func body(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
 #endif

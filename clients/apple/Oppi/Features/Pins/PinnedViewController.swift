@@ -298,7 +298,7 @@ final class PinnedViewController: UIViewController {
             .empty(
                 title: String(localized: "Nothing Pinned Yet"),
                 systemImage: "pin",
-                message: String(localized: "Keep the sessions, files, folders, and games you return to here. Touch and hold one and choose Pin, or use Pin in a pane\u{2019}s menu.")
+                message: String(localized: "Keep the sessions, files, folders, web pages, and games you return to here. Touch and hold one and choose Pin, or use Pin in a link\u{2019}s or a pane\u{2019}s menu.")
             )
         } else {
             nil
