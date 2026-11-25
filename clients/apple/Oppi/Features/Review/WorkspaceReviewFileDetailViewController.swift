@@ -841,7 +841,7 @@ final class WorkspaceReviewFileDetailViewController: UIViewController {
     }
 
     /// The bar's … entries (turned-off reader actions, the viewer's document
-    /// actions, and Customize Bar…), then New Session and the prompt
+    /// actions, and Edit, which customizes it), then New Session and the prompt
     /// templates: one system overflow, never a second.
     private func actionMenuElements() -> [UIMenuElement] {
         let busy = launchActionInFlightTitle != nil

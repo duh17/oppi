@@ -4,17 +4,21 @@ import UIKit
 /// body owns both (`ReaderBody`); the reader only places the buttons.
 extension FullScreenCodeViewController {
     /// Find and Outline for the reader's bar, or the embedding screen's
-    /// (`barOffers`). Outline joins only while the open file has headings.
-    func makeReaderNavigationItems(palette: ThemePalette) -> [ReaderBarAction: [UIBarButtonItem]] {
+    /// (`barOffers`), where `available` (`ReaderBarAction.available`) says the
+    /// content and the installed body offer them.
+    func makeReaderNavigationItems(
+        palette: ThemePalette,
+        available: Set<ReaderBarAction>
+    ) -> [ReaderBarAction: [UIBarButtonItem]] {
         var items: [ReaderBarAction: [UIBarButtonItem]] = [:]
-        if installedBodyView?.supportsFind == true {
+        if available.contains(.find) {
             let find = railItem(symbol: "magnifyingglass", title: String(localized: "Find"), action: #selector(showFind))
             find.accessibilityIdentifier = "fileViewer.find.button"
             find.tintColor = palette.ui.fgDim
             items[.find] = [find]
         }
         outlineBarItem = nil
-        if installedBodyView?.hasOutline == true {
+        if available.contains(.outline) {
             let outline = railItem(symbol: "list.bullet.indent", title: String(localized: "Outline"), action: #selector(showOutline))
             outline.accessibilityIdentifier = "fileViewer.outline.button"
             outline.tintColor = palette.ui.fgDim

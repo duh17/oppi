@@ -1,5 +1,24 @@
 import UIKit
 
+/// The one label and symbol that open Customize on any bar, and the title of
+/// the screen it opens: the chat's top bar, the terminal's bottom bar, and the
+/// reader's bar all say the same word, so the same screen with the same rows
+/// answers for the bar that opened it. Edit Sidebar keeps its own name, which
+/// already says what it edits.
+@MainActor
+enum BarCustomizeEntry {
+    static let title = String(localized: "Edit")
+    static let systemImage = "slider.horizontal.3"
+
+    /// The buttons it opens the choice of, for the screen that owns the menu.
+    /// `identifier` stays per bar, so each bar's own tests find its item.
+    static func item(identifier: String, opens open: @escaping @MainActor () -> Void) -> UIAction {
+        let item = UIAction(title: title, image: UIImage(systemName: systemImage)) { _ in open() }
+        item.accessibilityIdentifier = identifier
+        return item
+    }
+}
+
 /// One customizable bar as the shared Customize screen sees it: what the
 /// screen is called, where the layout is kept, and how each action's row
 /// reads. Chat's top bar, the terminal's bottom bar, the reader's bar, and
@@ -36,13 +55,17 @@ struct BarSurface<Action: BarLayoutAction> {
 }
 
 extension BarSurface {
-    /// A surface whose layout is one `BarLayoutPreference`.
+    /// A surface whose layout is one `BarLayoutPreference`. `isListed` narrows
+    /// what the screen lists: a bar opened from one screen leaves out the
+    /// actions that screen cannot offer, and the saved layout keeps their
+    /// places and switches.
     init(
         title: String,
         footer: String,
         identifierPrefix: String,
         preference: BarLayoutPreference<Action>,
         defaults: UserDefaults,
+        isListed: @escaping (Action) -> Bool = { _ in true },
         row: @escaping (Action) -> Row,
         didOpen: @escaping () -> Void = {}
     ) {
@@ -55,6 +78,7 @@ extension BarSurface {
             save: { preference.save($0, in: defaults) },
             reset: { preference.reset(in: defaults) },
             row: row,
+            isListed: isListed,
             didOpen: didOpen
         )
     }

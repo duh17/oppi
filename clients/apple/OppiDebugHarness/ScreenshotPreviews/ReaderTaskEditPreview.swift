@@ -159,6 +159,16 @@ enum ReaderTaskEditFixture {
 
     static let flatSeed = "Just prose, with no headings at all.\n\nA second paragraph.\n"
 
+    /// A command's output as the reader shows it (the owner's report of the
+    /// bar's Edit listing actions plain text has none of): four lines, no
+    /// headings for an Outline, and no source to switch to.
+    static let commandOutputSeed = """
+    hd60__metal-1 rc=0 pipeline=00:19 wall=21.79s size=58551KB load1=6.26
+    hd60__metal-2 rc=0 pipeline=00:19 wall=21.77s size=58551KB load1=8.56
+    hd60__metal-3 rc=0 pipeline=00:20 wall=22.06s size=58551KB load1=11.19
+        3 4e705cd7b41f93188e1e947ace7385c2
+    """
+
     /// One small file of each kind the viewer opens beside the edit fixtures,
     /// for its one-bar check (`FileViewerSingleBarUITests`): every reader kind
     /// and every renderer.
@@ -236,6 +246,7 @@ enum ReaderTaskEditFixture {
         try? Data(handbookSeed.utf8).write(to: url(for: "handbook.org"), options: .atomic)
         try? Data(outlineSeed.utf8).write(to: url(for: "outline.org"), options: .atomic)
         try? Data(flatSeed.utf8).write(to: url(for: "flat.org"), options: .atomic)
+        try? Data(commandOutputSeed.utf8).write(to: url(for: "output.log"), options: .atomic)
         seedKinds()
     }
 

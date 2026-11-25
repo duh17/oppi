@@ -933,12 +933,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             })
         }
         groups.append(UIMenu(options: .displayInline, children: items))
-        let customize = UIAction(
-            title: String(localized: "Customize Bar…"),
-            image: UIImage(systemName: "slider.horizontal.3")
-        ) { [weak self] _ in self?.customizeBar() }
-        customize.accessibilityIdentifier = "sshTerminal.menu.customize"
-        groups.append(customize)
+        groups.append(BarCustomizeEntry.item(identifier: "sshTerminal.menu.customize") { [weak self] in
+            self?.customizeBar()
+        })
         return groups
     }
 

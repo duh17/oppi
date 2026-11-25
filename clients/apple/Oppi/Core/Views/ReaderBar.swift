@@ -65,6 +65,85 @@ enum ReaderBarAction: String, CaseIterable, Identifiable, BarLayoutAction {
     var menuIdentifier: String { "fileViewer.menu.\(rawValue)" }
 }
 
+extension ReaderBarAction {
+    /// The actions a reader showing `content` can offer, whatever the person's
+    /// layout turns on: `ReaderBar` draws these, its … menu holds their
+    /// turned-off rows, and Customize lists what the bar offers, these among
+    /// them. The one place that says which reader actions a kind of content
+    /// has, exhaustive with no `default`, so a new `FullScreenCodeContent` case
+    /// has to answer here.
+    ///
+    /// `hasOutline` and `supportsFind` come from the installed body
+    /// (`ReaderBody`): a Markdown file lists an Outline once it finds headings,
+    /// and a Markdown tool output, which has no file behind it, has neither.
+    /// Edit, Previous and Next File, and the side rail's Annotate and Staged
+    /// Comments are not here: the screen that hosts the reader offers those for
+    /// the file it shows.
+    @MainActor
+    static func available(
+        in content: FullScreenCodeContent,
+        hasOutline: Bool,
+        supportsFind: Bool
+    ) -> Set<Self> {
+        switch content {
+        case .markdown, .orgMode:
+            var actions: Set<Self> = [.copy, .share, .sourceToggle, .viewingOptions]
+            if hasOutline { actions.insert(.outline) }
+            if supportsFind { actions.insert(.find) }
+            return actions
+        case .code:
+            // A file too large to highlight opens as its plain text, with a way
+            // to highlight it anyway.
+            return content.opensPlain
+                ? [.copy, .share, .sourceToggle, .viewingOptions]
+                : [.copy, .share, .viewingOptions]
+        case .html, .latex:
+            return [.copy, .share, .sourceToggle, .viewingOptions]
+        case .diff(let document):
+            // Only a diff of an HTML file has a rendered view to switch to.
+            return FullScreenCodeContent.isHTMLFilePath(document.filePath)
+                ? [.copy, .share, .sourceToggle, .viewingOptions]
+                : [.copy, .share, .viewingOptions]
+        case .terminal:
+            return [.find, .copy, .share, .viewingOptions]
+        case .document(let family):
+            // A map ignores reader preferences, so it has no Viewing Options.
+            return family.readerFamily == nil
+                ? [.copy, .share, .sourceToggle]
+                : [.copy, .share, .sourceToggle, .viewingOptions]
+        case .mermaid:
+            // A rendered diagram ignores reader preferences too.
+            return [.copy, .share, .sourceToggle]
+        case .book:
+            // A book's Share sends its archive, which only the viewer that read
+            // it holds.
+            return [.copy, .viewingOptions]
+        case .plainText, .thinking, .graphviz, .markdownTable, .notebook:
+            return [.copy, .share, .viewingOptions]
+        case .liveSource(let trace, _):
+            return available(in: trace.snapshot.readerContent, hasOutline: hasOutline, supportsFind: supportsFind)
+        }
+    }
+
+    /// The actions a reader shows while it shows `shown` of `file`: what the
+    /// view on screen offers (the file itself, or its Source), plus the source
+    /// toggle, which belongs to the file — showing Source must never drop the
+    /// button that goes back.
+    @MainActor
+    static func available(
+        showing shown: FullScreenCodeContent,
+        of file: FullScreenCodeContent,
+        hasOutline: Bool,
+        supportsFind: Bool
+    ) -> Set<Self> {
+        var actions = available(in: shown, hasOutline: hasOutline, supportsFind: supportsFind)
+        if available(in: file, hasOutline: false, supportsFind: false).contains(.sourceToggle) {
+            actions.insert(.sourceToggle)
+        }
+        return actions
+    }
+}
+
 typealias ReaderBarLayout = BarLayout<ReaderBarAction>
 
 /// What a file reader offers in its bar now, and the person's Reader Bar
@@ -74,9 +153,9 @@ typealias ReaderBarLayout = BarLayout<ReaderBarAction>
 ///
 /// The … is the system's overflow menu (`additionalOverflowItems`), never a
 /// second one of ours: it holds the turned-off buttons, the document's own
-/// actions (Edit with Session), and Customize Bar…, and UIKit adds whatever a
-/// narrow bar crowds out. While the editor is open its status, Preview, and
-/// Done own the bar instead.
+/// actions (Edit with Session), and Edit, which customizes the bar, and UIKit
+/// adds whatever a narrow bar crowds out. While the editor is open its status,
+/// Preview, and Done own the bar instead.
 @MainActor
 final class ReaderBar {
     /// Each offered action's buttons, leading to trailing. Most actions are
@@ -84,7 +163,7 @@ final class ReaderBar {
     private(set) var offers: [ReaderBarAction: [UIBarButtonItem]] = [:]
     /// Menu items of the document's own (Edit with Session).
     private(set) var documentActions: [UIMenuElement] = []
-    /// Presents Customize Bar….
+    /// Presents the Customize screen (`Edit` in the … menu).
     weak var presenter: UIViewController?
     /// Runs when the person changes the layout (in Customize, here or in
     /// another window), so the owner lays its bar out again.
@@ -146,6 +225,12 @@ final class ReaderBar {
     /// redraw never replaces a menu someone is holding.
     private(set) lazy var overflow = makeOverflow()
 
+    /// The actions this bar can offer here, turned on or off: the content's
+    /// (`ReaderBarAction.available`), the host's (Edit, the adjacent files...),
+    /// and the rail's. Customize lists these, so a switch it shows always moves
+    /// a button that exists.
+    var listed: Set<ReaderBarAction> { Set(offers.keys) }
+
     private func makeOverflow() -> UIDeferredMenuElement {
         UIDeferredMenuElement.uncached { [weak self] completion in
             // The menu asks on the main thread.
@@ -161,18 +246,15 @@ final class ReaderBar {
         }
         if !hidden.isEmpty { sections.append(UIMenu(options: .displayInline, children: hidden)) }
         if !documentActions.isEmpty { sections.append(UIMenu(options: .displayInline, children: documentActions)) }
-        let customize = UIAction(
-            title: String(localized: "Customize Bar\u{2026}"),
-            image: UIImage(systemName: "slider.horizontal.3")
-        ) { [weak self] _ in self?.customize() }
-        customize.accessibilityIdentifier = "fileViewer.menu.customize"
-        sections.append(customize)
+        sections.append(BarCustomizeEntry.item(identifier: "fileViewer.menu.customize") { [weak self] in
+            self?.customize()
+        })
         return sections
     }
 
     private func customize() {
         guard let presenter else { return }
-        BarCustomizeViewController<ReaderBarAction, Never>(surface: .readerBar(defaults: defaults))
+        BarCustomizeViewController<ReaderBarAction, Never>(surface: .readerBar(defaults: defaults, listed: listed))
             .presentSheet(from: presenter)
     }
 
@@ -202,14 +284,17 @@ final class ReaderBar {
 
 extension BarSurface where Action == ReaderBarAction {
     /// Customize for a file reader's bar: Settings → Editor → Reader Bar, and
-    /// the reader's … menu.
-    static func readerBar(defaults: UserDefaults = .standard) -> Self {
+    /// the reader's … menu. `listed` is what the bar that opens it can offer
+    /// (`ReaderBar.listed`); Settings names none, so its page lists every
+    /// action, and the saved layout keeps the toggle of a row left out here.
+    static func readerBar(defaults: UserDefaults = .standard, listed: Set<ReaderBarAction>? = nil) -> Self {
         BarSurface(
-            title: String(localized: "Reader Bar"),
+            title: BarCustomizeEntry.title,
             footer: String(localized: "A button turned off moves into the \u{2026} menu. A button shows only where the file offers it: Outline for a file with headings, Source or Preview for a file with both, Previous File and Next File for a file opened from a list. Annotate and Staged Comments join the bar on a side toolbar; elsewhere they float over the page. While you edit, the editor's controls take the bar."),
             identifierPrefix: "settings.reader.bar",
             preference: AppPreferences.ReaderBar.preference,
             defaults: defaults,
+            isListed: { listed?.contains($0) ?? true },
             row: { Row(title: $0.label, image: UIImage(systemName: $0.systemImage, withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))) }
         )
     }

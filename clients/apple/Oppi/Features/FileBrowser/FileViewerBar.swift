@@ -14,7 +14,8 @@ final class FileViewerBar {
     /// actions the layout shows.
     private(set) var trailingItems: [UIBarButtonItem] = []
     /// The … menu for the system overflow (`additionalOverflowItems`): the
-    /// turned-off actions, the document's own, and Customize Bar…. Nil while
+    /// turned-off actions, the document's own, and Edit, which customizes the
+    /// bar. Nil while
     /// the editor owns the bar or the viewer offers nothing.
     private(set) var overflow: UIDeferredMenuElement?
     /// The text editor is open; its status, Preview, and Done own the bar.

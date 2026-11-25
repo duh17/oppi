@@ -694,9 +694,18 @@ final class FullScreenCodeViewController: UIViewController {
     /// Persistent viewer controls join the side rail when the system says the
     /// bar is vertical.
     private func installRightBarItems(on viewController: UIViewController, palette: ThemePalette) {
-        let presentation = makePresentation()
         let sideRail = SystemVerticalBar.isActive(viewController)
-        var offers = makeReaderNavigationItems(palette: palette).merging(hostOffers) { own, _ in own }
+        // What this screen can offer, from the content on screen (the file, or
+        // its Source) and the body drawing it: the one table the bar, its …
+        // menu, and Customize read.
+        let available = ReaderBarAction.available(
+            showing: content.bodyContent(showingSource: showSource, completeRaw: completeRawText),
+            of: content,
+            hasOutline: installedBodyView?.hasOutline == true,
+            supportsFind: installedBodyView?.supportsFind == true
+        )
+        var offers = makeReaderNavigationItems(palette: palette, available: available)
+            .merging(hostOffers) { own, _ in own }
 
         let copyImage = UIImage(systemName: "doc.on.doc")
         // A table copies as TSV or Markdown, so Copy asks which.
@@ -704,24 +713,26 @@ final class FullScreenCodeViewController: UIViewController {
             .map { UIBarButtonItem(image: copyImage, menu: $0) }
             ?? UIBarButtonItem(image: copyImage, style: .plain, target: self, action: #selector(copyTapped))
         // Titled, so a … menu that holds Copy names it.
-        copy.title = ReaderBarAction.copy.label
-        copy.tintColor = palette.ui.fgDim
-        copy.accessibilityIdentifier = "fullscreen-code.copy"
-        copyButton = copy
-        offers[.copy] = [copy]
+        if available.contains(.copy) {
+            copy.title = ReaderBarAction.copy.label
+            copy.tintColor = palette.ui.fgDim
+            copy.accessibilityIdentifier = "fullscreen-code.copy"
+            copyButton = copy
+            offers[.copy] = [copy]
+        }
         // The host's Share sends the file it read, which outranks the reader's text.
-        if offers[.share] == nil, let shareable = shareableContent() {
+        if available.contains(.share), offers[.share] == nil, let shareable = shareableContent() {
             offers[.share] = [FullScreenViewerNavigationChrome.makeShareButton(for: shareable, from: self, palette: palette)]
         }
 
-        if presentation.sourceToggleTitle != nil, let sourceTitle = content.sourceToggleTitle(showingSource: false) {
+        if available.contains(.sourceToggle), let sourceTitle = content.sourceToggleTitle(showingSource: false) {
             offers[.sourceToggle] = [makeSourceToggle(title: sourceTitle, palette: palette)]
         }
 
         viewingOptionsBarItem = nil
         annotateBarItem = nil
         stashBarItem = nil
-        if presentation.readerFamily != nil {
+        if available.contains(.viewingOptions) {
             let item = railItem(
                 symbol: FullScreenViewingOptionsSymbols.readerModeIconName,
                 title: String(localized: "Viewing Options"),

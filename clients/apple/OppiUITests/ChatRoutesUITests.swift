@@ -60,7 +60,9 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         for id in ["files", "outline", "terminal"] {
             XCTAssertTrue(app.buttons["chat.toolbar.menu.\(id)"].exists, "The menu must offer \(id)")
         }
-        XCTAssertTrue(app.buttons["Customize Top Bar…"].exists, "The … menu must offer Customize Top Bar…")
+        let customize = app.buttons["chat.toolbar.menu.customize"]
+        XCTAssertTrue(customize.exists, "The … menu must offer Edit")
+        XCTAssertEqual(customize.label, "Edit", "the customize item is the one word every bar uses")
         attachScreenshot("chat-top-bar-menu-glance")
         app.buttons["chat.toolbar.menu.outline"].tap()
         let outline = app.buttons["chat.outline.close"]
@@ -166,7 +168,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         )
 
         app.buttons["chat.toolbar.more"].tap()
-        let customize = app.buttons["Customize Top Bar…"]
+        let customize = app.buttons["chat.toolbar.menu.customize"]
         hold()
         XCTAssertTrue(customize.waitUntilExists(timeout: 5), "The … menu stays")
         for id in ids {
@@ -177,7 +179,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         }
         attachScreenshot("chat-top-bar-overflow-menu")
         customize.tap()
-        XCTAssertTrue(app.navigationBars["Top Bar"].waitUntilExists(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5))
         let rows = ["outline", "files", "context", "git", "terminal"].map { "settings.chat.topBar.row.\($0)" }
         for id in rows {
             XCTAssertTrue(app.cells[id].waitUntilExists(timeout: 5), "\(id) must be a row")
@@ -199,7 +201,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(app.buttons["chat.toolbar.more"].exists, "The chat's bar stays in view above the sheet")
         attachScreenshot("chat-customize-sheet")
         app.buttons["barCustomize.done"].tap()
-        XCTAssertTrue(app.navigationBars["Top Bar"].waitUntilGone(timeout: 5), "Done closes the sheet")
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilGone(timeout: 5), "Done closes the sheet")
         assertRunning()
     }
 
@@ -212,7 +214,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let summary = row.value as? String ?? ""
         XCTAssertTrue(summary.contains("Context"), "The row must summarize the layout, not the label again: \(summary)")
         row.tap()
-        XCTAssertTrue(app.navigationBars["Top Bar"].waitUntilExists(timeout: 5), "The Top Bar row must push its page")
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5), "The Top Bar row must push its page")
         XCTAssertTrue(
             app.switches["settings.chat.topBar.files"].waitUntilExists(timeout: 5),
             "The pushed page must be the Top Bar page"

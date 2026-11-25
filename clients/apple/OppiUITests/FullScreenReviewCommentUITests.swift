@@ -190,9 +190,10 @@ final class FullScreenReviewCommentUITests: XCTestCase {
         XCTAssertTrue(more.waitUntilExists(timeout: 5), "The reader has a … menu")
         tapElement(more)
         let customize = app.buttons["fileViewer.menu.customize"]
-        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "The … menu offers Customize Bar…")
+        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "The … menu offers Edit")
+        XCTAssertEqual(customize.label, "Edit", "the customize item is the one word every bar uses")
         customize.tap()
-        XCTAssertTrue(app.navigationBars["Reader Bar"].waitUntilExists(timeout: 5), "Customize opened as the Reader Bar sheet")
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5), "Edit opened its sheet, titled like the item")
     }
 
     func testFullScreenCodeSelectionPaintsVisibleHighlight() throws {

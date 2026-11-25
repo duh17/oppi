@@ -107,19 +107,53 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
         save("share-sheet")
     }
 
+    /// The Edit item every bar's … menu carries, and the sheet it opens: over
+    /// plain command output only what that reader can offer is listed, and a
+    /// Markdown file keeps Outline and Source.
+    func testEditListsOnlyWhatTheReaderOffers() {
+        launch(file: "output.log")
+        save("plain-output")
+        app.barOverflowButton.tap()
+        let customize = app.buttons["fileViewer.menu.customize"]
+        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the … offers Edit")
+        XCTAssertEqual(customize.label, "Edit", "the customize item is the one word every bar uses")
+        save("menu-edit")
+        customize.tap()
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5), "the sheet is titled like the item")
+        XCTAssertTrue(app.switches["settings.reader.bar.copy"].waitUntilExists(timeout: 5), "plain output can copy")
+        XCTAssertFalse(app.switches["settings.reader.bar.outline"].exists, "plain output has no Outline to turn on")
+        XCTAssertFalse(app.switches["settings.reader.bar.sourceToggle"].exists, "nor a Source or Preview")
+        XCTAssertFalse(app.switches["settings.reader.bar.find"].exists, "nor Find")
+        save("edit-plain-output")
+        app.buttons["barCustomize.done"].tap()
+
+        launch(file: "notes.md")
+        app.barOverflowButton.tap()
+        XCTAssertTrue(customize.waitUntilExists(timeout: 5), "the … offers Edit")
+        customize.tap()
+        XCTAssertTrue(app.navigationBars["Edit"].waitUntilExists(timeout: 5))
+        let list = app.collectionViews["settings.reader.bar.list"]
+        XCTAssertTrue(app.switches["settings.reader.bar.outline"].waitUntilExists(timeout: 5), "a Markdown file keeps Outline")
+        save("edit-markdown")
+        let source = app.switches["settings.reader.bar.sourceToggle"]
+        for _ in 0..<4 where !(source.exists && source.isHittable) { list.swipeUp() }
+        XCTAssertTrue(source.waitUntilExists(timeout: 5), "and Source or Preview")
+        save("edit-markdown-source")
+    }
+
     // MARK: Steps
 
-    private func launch() {
+    private func launch(file: String = "notes.md") {
         XCUIDevice.shared.orientation = .portrait
         launchPreview(
             screen: "reader-task-edit",
-            environment: ["OPPI_READER_TASK_FILE": "notes.md", "OPPI_READER_TASK_CHROME": "pushed"],
+            environment: ["OPPI_READER_TASK_FILE": file, "OPPI_READER_TASK_CHROME": "pushed"],
             colorScheme: "dark",
             ready: nil,
             readyTimeout: 20
         )
         // The pencil joins once the fixture server's capabilities arrive.
-        XCTAssertTrue(app.buttons["workspace-file-editor.edit"].firstMatch.waitUntilExists(timeout: 20), "the reader shows notes.md")
+        XCTAssertTrue(app.buttons["workspace-file-editor.edit"].firstMatch.waitUntilExists(timeout: 20), "the reader shows \(file)")
         XCTAssertTrue(app.barOverflowButton.waitUntilExists(timeout: 5), "the reader has its …")
         hold()
     }
@@ -157,7 +191,7 @@ final class ReaderBarUITests: XCTestCase, PreviewUITestCase {
     /// Opens the … and returns its rows.
     private func openMenu() -> [XCUIElement] {
         app.barOverflowButton.tap()
-        XCTAssertTrue(app.buttons["fileViewer.menu.customize"].waitUntilExists(timeout: 5), "the … opens with Customize Bar…")
+        XCTAssertTrue(app.buttons["fileViewer.menu.customize"].waitUntilExists(timeout: 5), "the … opens with Edit")
         return menu.buttons.allElementsBoundByIndex
     }
 

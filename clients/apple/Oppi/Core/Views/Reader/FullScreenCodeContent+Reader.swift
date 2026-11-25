@@ -331,7 +331,9 @@ extension FullScreenCodeContent {
         return anchor.resolution(fileContent: text, firstFileLine: firstLine)
     }
 
-    private static func isHTMLFilePath(_ filePath: String?) -> Bool {
+    /// A diff of an HTML file renders it; `ReaderBarAction.available` and the
+    /// source toggle read this.
+    static func isHTMLFilePath(_ filePath: String?) -> Bool {
         guard let filePath else { return false }
         let ext = (filePath as NSString).pathExtension.lowercased()
         return ext == "html" || ext == "htm"

@@ -393,11 +393,9 @@ final class ChatBarItems {
                 completion(self?.hiddenTopBarItems() ?? [])
             }
         }
-        let customize = UIAction(
-            title: String(localized: "Customize Top Bar…"),
-            image: UIImage(systemName: "slider.horizontal.3")
-        ) { [weak self] _ in self?.chat?.customizeTopBar() }
-        customize.accessibilityIdentifier = "chat.toolbar.menu.customize"
+        let customize = BarCustomizeEntry.item(identifier: "chat.toolbar.menu.customize") { [weak self] in
+            self?.chat?.customizeTopBar()
+        }
         // Split Right and Split Down on a wide window: with one pane there is
         // no grip yet, so this is where touch makes the first split. Undo and,
         // while a pane fills the window, Restore Panes.

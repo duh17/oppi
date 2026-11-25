@@ -124,7 +124,7 @@ final class FileBrowserMotionUITests: XCTestCase, PreviewUITestCase {
     /// Opens the bar's … and returns its menu.
     private func openMenu() -> XCUIElement {
         app.barOverflowButton.tap()
-        XCTAssertTrue(app.buttons["fileViewer.menu.customize"].waitUntilExists(timeout: 5), "the … opens with Customize Bar…")
+        XCTAssertTrue(app.buttons["fileViewer.menu.customize"].waitUntilExists(timeout: 5), "the … opens with Edit")
         return app.collectionViews.containing(.button, identifier: "fileViewer.menu.customize").firstMatch
     }
 

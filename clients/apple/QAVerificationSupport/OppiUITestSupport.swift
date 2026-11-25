@@ -197,9 +197,9 @@ extension XCTestCase {
 /// (`dev/testing/ios-accessibility-testability.md`, "Identifier naming").
 extension XCUIApplication {
     /// The system's … in the front screen's bar (`additionalOverflowItems`): a
-    /// file reader's menu of turned-off buttons, Edit with Session, and
-    /// Customize Bar…. UIKit sets no identifier on it, so it is found by the
-    /// label iOS gives it; with several bars on screen the last is the
+    /// file reader's menu of turned-off buttons, Edit with Session, and Edit,
+    /// which customizes the bar. UIKit sets no identifier on it, so it is found
+    /// by the label iOS gives it; with several bars on screen the last is the
     /// frontmost.
     var barOverflowButton: XCUIElement {
         let all = buttons.matching(NSPredicate(format: "label IN %@", ["More", "Actions"]))

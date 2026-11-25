@@ -18,7 +18,7 @@ import UIKit
 /// and whether the pill's icon carries the program's status; it is left out of a
 /// terminal that Run on Connect started in Herdr, which has no Rex.
 ///
-/// The terminal opens this screen as a sheet from its … menu (Customize Bar…).
+/// The terminal opens this screen as a sheet from its … menu (Edit).
 /// It leaves out the rows the terminal's bar hides (`SSHTerminalBarContext`:
 /// a Rex pane has no Herdr row), for presentation only: the saved layout keeps those
 /// actions' places and switches, and reordering moves only the rows shown.
@@ -83,7 +83,7 @@ final class SSHTerminalBarSettingsViewController: BarCustomizeViewController<
         self.store = store
         let offers = Self.offeredMultiplexers(context: context)
         super.init(surface: BarSurface(
-            title: String(localized: "Bottom Bar"),
+            title: BarCustomizeEntry.title,
             footer: Self.barFooter(offersHerdr: offers.herdr),
             identifierPrefix: "settings.sshTerminal.bar",
             layout: { store.layout },

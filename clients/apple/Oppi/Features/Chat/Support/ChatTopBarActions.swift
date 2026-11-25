@@ -135,7 +135,7 @@ extension BarSurface where Action == ChatTopBarAction {
     /// a workspace folder only leaves it out of that chat's bar.
     static func chatTopBar(defaults: UserDefaults = .standard) -> Self {
         BarSurface(
-            title: String(localized: "Top Bar"),
+            title: BarCustomizeEntry.title,
             footer: String(localized: "A button turned off moves into the … menu, which always stays last. A button that doesn't fit the bar moves there too. Terminal also needs a workspace folder on the server."),
             identifierPrefix: "settings.chat.topBar",
             preference: AppPreferences.ChatTopBar.preference,

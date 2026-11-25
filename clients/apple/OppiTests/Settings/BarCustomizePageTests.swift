@@ -84,4 +84,54 @@ struct BarCustomizePageTests {
             return !h.page.shownItems.contains(.reset) && h.page.shownItems.first == .action(.files)
         }, "the page reads the default back")
     }
+
+    /// Every bar's menu opens the one screen under the one word, so a person
+    /// who learned it in the chat finds the same item on the reader's bar.
+    @Test func everyBarOpensTheSameEditItemAndSheetTitle() {
+        #expect(BarCustomizeEntry.title == "Edit")
+        let item = BarCustomizeEntry.item(identifier: "menu.customize", opens: {})
+        #expect(item.title == "Edit")
+        #expect(item.accessibilityIdentifier == "menu.customize")
+        #expect(item.image != nil, "the item carries its icon beside the other rows'")
+        #expect(item.image?.isSymbolImage == true)
+        #expect(BarSurface<ReaderBarAction>.readerBar().title == "Edit")
+        #expect(BarSurface<ChatTopBarAction>.chatTopBar().title == "Edit")
+    }
+
+    /// The reader's sheet, opened from a bar on plain command output, lists the
+    /// actions that bar can offer: no Outline, no Source or Preview, no Find. A
+    /// switch writes its own row, and a row the sheet left out keeps the switch
+    /// and place the person gave it.
+    @Test func theReaderSheetListsOnlyWhatItsBarOffers() async throws {
+        let defaults = try makeSettingsDefaults()
+        let page = BarCustomizeViewController<ReaderBarAction, Never>(
+            surface: .readerBar(defaults: defaults, listed: [.copy, .share, .viewingOptions])
+        )
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 900)
+        window.rootViewController = UINavigationController(rootViewController: page)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        #expect(await waitForMainActorCondition {
+            page.view.layoutIfNeeded()
+            return page.shownItems.count == 3
+        }, "the sheet lists the three actions this bar offers")
+        #expect(page.shownItems == [.action(.copy), .action(.share), .action(.viewingOptions)])
+        #expect(page.title == "Edit", "the sheet is titled with the item that opened it")
+
+        let outline = AppPreferences.ReaderBar.layout(in: defaults).isShown(.outline)
+        #expect(outline, "the default Reader Bar has Outline on")
+        let copyPath = try #require(page.indexPath(for: .action(.copy)))
+        page.view.layoutIfNeeded()
+        let cell = try #require(page.collectionView.cellForItem(at: copyPath))
+        let toggle = try #require(Self.switches(in: cell).first)
+        toggle.isOn = false
+        toggle.sendActions(for: .valueChanged)
+
+        let saved = AppPreferences.ReaderBar.layout(in: defaults)
+        #expect(!saved.isShown(.copy), "the switch wrote its own row")
+        #expect(saved.isShown(.outline), "a row the sheet left out keeps its stored switch")
+        #expect(saved.order == ReaderBarAction.allCases, "and its place")
+    }
 }

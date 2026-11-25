@@ -153,7 +153,7 @@ The reader's bar holds **Edit**, **Find**, **Outline**, **Copy**, **Share**, the
 
 **Share** opens the share sheet with the file in its default format, a PDF for Markdown and Org. To choose PDF, Image, or the source file, touch and hold **Share**, or use **Share As** in the **…** menu. The source toggle stays highlighted while the source shows; in the **…** menu it has a checkmark.
 
-**Settings → Editor → Reader Bar**, also **Customize Bar…** in the reader's **…** menu, chooses which buttons the bar shows and their order. A button turned off moves into the **…** menu, which also holds **Edit with Session** where a document offers it. **Reset to Default** shows every button again. While you edit a file, the editor's own controls take the bar. The layout is kept on this device.
+**Settings → Editor → Reader Bar**, also **Edit** in the reader's **…** menu, chooses which buttons the bar shows and their order. The list holds only the buttons this file can use, whatever is turned on: no **Outline** or **Find** for text with no headings, no source toggle for plain text or command output, no **Previous File** or **Next File** without a list around the file. A button turned off moves into the **…** menu, which also holds **Edit with Session** where a document offers it. **Reset to Default** shows every button again. While you edit a file, the editor's own controls take the bar. The layout is kept on this device.
 
 ## Outline and Find
 

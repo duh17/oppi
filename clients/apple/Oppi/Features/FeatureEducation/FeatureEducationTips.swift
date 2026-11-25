@@ -119,7 +119,8 @@ enum FeatureEducationTips {
         FeatureEducationTipPresentationCoordinator.shared.markCompleted(tipID: busySendMode.id)
     }
 
-    /// The top bar's menu opened, or Customize Top Bar: the person found the tools.
+    /// The top bar's menu opened, or its Edit, which customizes the bar: the
+    /// person found the tools.
     @MainActor
     static func markTopBarMoreToolsFound() {
         invalidate(topBarMoreTools, reason: .actionPerformed)
