@@ -22,13 +22,13 @@ struct AppRootLaunchTests {
 
         app.root.navigation.app.revealPairedServerShell()
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is WorkspaceShellController } },
+            await ownerSettles(root) { root.children.contains { $0 is WorkspaceShellController } },
             "no shell under the root: \(childKinds(of: root))"
         )
         let shell = try #require(root.children.first { $0 is WorkspaceShellController })
         expectLayout(of: shell, expectsSplit: expectsSplit)
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { descendants(of: shell).contains { $0 is SessionInboxViewController } },
+            await ownerSettles(root) { descendants(of: shell).contains { $0 is SessionInboxViewController } },
             "the shell mounted no session list: \(descendantKinds(of: shell))"
         )
     }
@@ -49,11 +49,11 @@ struct AppRootLaunchTests {
         )
 
         app.root.navigation.app.showWhatsNew = true
-        // The slot presents within a few run-loop turns; the animated cover
-        // then takes as long as the machine needs, so wait for its transition
-        // to end rather than for a wall-clock budget.
+        // The slot presents from the owner's pass, one main-queue turn after it
+        // asks; the cover's own animation then takes as long as the machine
+        // needs, so wait for that transition to end rather than for a budget.
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { root.presentedViewController is WhatsNewViewController },
+            await ownerSettles(root) { root.presentedViewController is WhatsNewViewController },
             "What's New was not presented: \(String(describing: root.presentedViewController))"
         )
         let whatsNew = try #require(root.presentedViewController as? WhatsNewViewController)
@@ -68,18 +68,47 @@ struct AppRootLaunchTests {
         await transitionEnd(of: whatsNew)
         #expect(root.presentedViewController == nil, "What's New is still up: \(String(describing: root.presentedViewController))")
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is WorkspaceShellController } },
+            await ownerSettles(root) { root.children.contains { $0 is WorkspaceShellController } },
             "the root came back showing \(childKinds(of: root))"
         )
         let shell = try #require(root.children.first { $0 is WorkspaceShellController })
         expectLayout(of: shell, expectsSplit: expectsSplit)
         #expect(
-            await waitForMainActorCondition(timeout: .seconds(5)) { descendants(of: shell).contains { $0 is SessionInboxViewController } },
+            await ownerSettles(root) { descendants(of: shell).contains { $0 is SessionInboxViewController } },
             "the shell mounted no session list: \(descendantKinds(of: shell))"
         )
     }
 
     // MARK: Fixtures
+
+    /// Lets the window root settle: runs its property passes and lays the
+    /// window out — what the run loop does on its own turns — and returns once
+    /// `condition` holds after one of them. Progress decides, never wall time: a
+    /// gate machine that starves this process for seconds costs this wait
+    /// nothing, where a seconds-long budget expired before the app's next turn.
+    /// `rounds` stops a regression from spinning.
+    private func ownerSettles(
+        _ root: UIViewController,
+        rounds: Int = 8,
+        until condition: () -> Bool
+    ) async -> Bool {
+        for _ in 0..<rounds {
+            if condition() { return true }
+            root.setNeedsUpdateProperties()
+            root.updatePropertiesIfNeeded()
+            root.view.layoutIfNeeded()
+            await nextRunLoopPass()
+        }
+        return condition()
+    }
+
+    /// One run loop pass: the main queue drains, so every block the pass before
+    /// it dispatched has run.
+    private func nextRunLoopPass() async {
+        await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { turn.resume() }
+        }
+    }
 
     /// Which layout the window's size and traits ask for, so the profile in use
     /// decides: the iPad profile covers the split's detail stack, which sets its
