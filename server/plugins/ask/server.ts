@@ -9,7 +9,7 @@ import {
   section,
   withdrawUI,
 } from "oppi/v1";
-import { buildAskToolResult } from "./extensions/ask-shared.js";
+import { ASK_GUIDELINES, buildAskToolResult } from "./extensions/ask-shared.js";
 
 const AskTurn = defineDoc<{ assistant?: number; task?: number }>({
   kind: "oppi.ask-turn",
@@ -25,8 +25,8 @@ const ask = defineTool({
   name: "ask",
   description:
     "Ask the user one or more clarifying questions with predefined options. " +
-    "Call ONCE per turn — bundle all questions into a single call. " +
-    "The user can select multiple options, type a custom answer, or ignore any question. " +
+    "Call it once per turn, with every question in that call. " +
+    "The user can pick several options, type their own answer, or ignore a question. " +
     "Prefer asking over guessing when intent is ambiguous.",
   parameters: obj({
     questions: arr(
@@ -129,11 +129,7 @@ export const DurableAsk = defineExtension({
       // Only when this request offers the tool: an Agent without `ask` still loads the extension.
       ({ agent }) =>
         agent.tools.some((tool) => tool.name === ask.name)
-          ? "Call ask at most once per turn, with every question bundled into that call. Explore discoverable facts with tools first; " +
-            "ask early for preferences and tradeoffs. Provide 2-6 clear options, recommended first. " +
-            "For real choices (designs, tradeoffs), set question context and give every option a detail page, or none, " +
-            "embedding screenshots, HTML mockups, or file links with normal Markdown image and link syntax. " +
-            "Use multiSelect when several options can apply. If ignored, use your best judgment; do not re-ask."
+          ? ASK_GUIDELINES.map((line) => `- ${line}`).join("\n")
           : undefined,
     ),
   ],

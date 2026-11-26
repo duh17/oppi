@@ -757,29 +757,13 @@ function defineReporter(
   });
 }
 
+// The tool's description and parameters say what each action does; this adds only how answers
+// arrive, which neither says.
 const GUIDANCE =
-  "subagent manages child sessions you address by name. spawn starts one for a self-contained " +
-  "task; by default it runs in the background and its answer arrives later as a follow-up " +
-  "message, so do not poll. wait: true makes spawn return the answer instead, once the child " +
-  "has no background work of its own pending other than jobs still running. agent picks a " +
-  "saved Agent; model and thinking override it. send messages a child (steer by default, " +
-  "followUp: true after its current answer); its answer also arrives later as a follow-up " +
-  "message, as does any later answer of a child that finishes background work of its own. " +
-  "An answer a child gives while background work of its own that ends by itself still runs " +
-  "(its subagents, jobs with a timeout or started in the foreground) is held: only its answer " +
-  "after that work arrives, noting how many it held. " +
-  "wait blocks until children answered your messages and are idle with no background work of " +
-  "their own pending, and returns their latest answers instead; an answer wait returns does " +
-  "not also arrive as a follow-up. A child idle with only background jobs of its own still " +
-  "running (a dev server, a watcher) does not hold wait or spawn: its answer comes back with a " +
-  "note naming those jobs, and it answers again when one ends. stop aborts " +
-  "a child's current work (it stays usable), list shows them. A child can spawn its own " +
-  "children only when you pass allowNestedDelegation. worktree gives a child a checkout of its " +
-  "own, branched from your HEAD or an existing worktree id, so editing workers never touch your " +
-  "files; their answers and list rows add the worktree's branch, commits ahead of its base, and " +
-  "whether it is dirty; one the spawn made stays until it lands, and spawn never removes it, " +
-  "landing or Oppi's daily cleanup does. tools, excludeTools, and readOnly only narrow a " +
-  "child's tools.";
+  "A child's answers arrive as follow-up messages: do not poll for them. An answer that wait " +
+  "returns does not arrive again. While a child's own background work that ends by itself " +
+  "still runs (its subagents, or jobs started with a timeout or in the foreground), its answer " +
+  "is held until that work ends, and then notes how many it held.";
 
 type ReplyDetails = Record<string, JsonValue>;
 

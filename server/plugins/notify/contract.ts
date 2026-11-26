@@ -17,22 +17,19 @@ export const NOTIFY_TITLE_MAX = 80;
 export const NOTIFY_BODY_MAX = 200;
 
 export const NOTIFY_DESCRIPTION =
-  "Send a push notification to the user's phone when there is a result they must read: " +
-  "a report, a review, or a decision outside a question, or when the user asked to be " +
-  "notified about something. Most turns do not need one. " +
-  "Questions, approvals, and failed runs already notify the user on their own.";
+  "Send a push notification to the user's phone. Questions, approvals and failed runs " +
+  "already notify the user on their own.";
 
+/** When to call it: the description says what it does, these say when. */
 export const NOTIFY_GUIDELINES = [
   "Call notify only when the work the user asked for is finished and there is something for " +
-    "them to read: a result, a report, or a decision they must make outside a question. " +
-    "Never for progress, for each step, or " +
-    "for a turn that ends while you keep working (waiting on a background job or a subagent).",
-  "Call it at most once per finished piece of work, as your last step before ending the turn.",
-  "If the user asked to be notified about something, such as 'notify me when the tests " +
-    "finish', call notify when it happens, even in the middle of longer work.",
+    "them to read: a result, a report, or a decision outside a question. Also call it when " +
+    "something the user asked to be notified about happens, even in the middle of longer work.",
+  "Never notify for progress, for each step, or for a turn that ends while a background job " +
+    "or subagent still works.",
+  "Notify at most once per finished piece of work, as your last step, and never before ask.",
   "Title: the outcome in a few words, such as 'Push relay fix landed'. Body: one or two " +
-    "sentences that say what to read and where.",
-  "Do not call notify before ask; ask already alerts the user.",
+    "sentences on what to read and where.",
 ];
 
 /** The `title` and `body` arguments, as each entry's schema declares them. */

@@ -229,7 +229,9 @@ const SubagentParams: Schema<{
     auto_stop: booleanArg(
       "Stop the child when it settles with nothing pending. Default true; false keeps it loaded until the idle timeout.",
     ),
-    allow_nested: booleanArg("Let this child spawn sessions. Detached Donkey Master only."),
+    allow_nested: booleanArg(
+      "Let this child spawn sessions. Only for a detached child that leads its own children.",
+    ),
     idempotency_key: stringArg("Stable key for one logical launch."),
     supervise: booleanArg(
       "Wake this session when the child settles, needs attention, stalls, or the wait fails. Waiting does not send acknowledgment turns. Default true.",
@@ -648,13 +650,12 @@ export default function subagentsExtension(pi: ExtensionAPI): void {
       "Launch an Oppi subagent and, by default, supervise it. Supervision returns immediately. Settlement, attention, stall, and wait failure arrive as a follow-up and start a parent turn. Waiting does not send acknowledgment turns. Do not poll with session wait, session get, session inspect, or session list. Inspect a settled child only when the follow-up reply is not enough. Pass supervise false for a detached hand-off; that path does not wake this session.",
     promptSnippet:
       "Launch and supervise an Oppi subagent. Results wake this session; waiting does not.",
+    // Supervision, follow-ups and detached hand-offs are in the description; these add the rest.
     promptGuidelines: [
-      "Use subagent launch instead of bash oppi session create and oppi session wait for Oppi children.",
-      "supervise defaults to true. The result arrives as a follow-up and starts a parent turn. Do not poll. Inspect a settled child only when the follow-up reply is not enough. Do not expect periodic check-in turns.",
-      "Pass supervise false for a detached hand-off. That path does not wake this session and must not be waited on.",
-      "Pass model, thinking, and agent explicitly. allow_nested only for a detached Donkey Master.",
-      "A child stops once it settles with nothing pending. To message a stopped child, run oppi session resume <id> first, then oppi session send. auto_stop false keeps it loaded until the idle timeout.",
-      "release stops supervision only. It does not stop the child session.",
+      "Start Oppi children with subagent launch, not with oppi session create and oppi session wait through bash.",
+      "Pass model, thinking and agent explicitly. Pass allow_nested only to a detached child that leads children of its own.",
+      "A child stops once it settles with nothing pending. To message a stopped child, run oppi session resume <id>, then oppi session send. auto_stop false keeps it loaded until the idle timeout.",
+      "release stops supervision only; the child keeps running.",
     ],
     executionMode: "parallel",
     parameters: SubagentParams as ClassicParams<typeof SubagentParams>,

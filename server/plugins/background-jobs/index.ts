@@ -466,13 +466,12 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "bash",
     label: "bash",
-    description: `Execute a bash command. ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.stayForeground} A backgrounded command shows a job pill. Finished output is delivered in one batch, not one reply per job. Do not poll for it.`,
+    description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground} A backgrounded command shows a job pill. Finished output is delivered in one batch, not one reply per job. Do not poll for it.`,
     promptSnippet:
       "Execute bash commands. Commands still running after 15s become background jobs.",
+    // When to background is in the description; these add what it does not say.
     promptGuidelines: [
-      BACKGROUND_POLICY.afterWait,
-      BACKGROUND_POLICY.immediate,
-      "A running background job shows a pill. Finished results arrive together at the next safe boundary, or once if this session is idle. Do not reply only to acknowledge them. Never poll with sleep, ps, pgrep, top, pidwait, or log tailing.",
+      "Finished job results arrive together at the next safe boundary, or once while this session is idle. Do not reply only to acknowledge them, and never poll with sleep, ps, pgrep, top, pidwait or log tailing.",
       "Do not use bash or background_job for commands that read or print secrets.",
     ],
     executionMode: "parallel",
@@ -506,10 +505,6 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
       "Start or cancel a background shell job. Use start for builds, tests, servers, watchers, installs, and any command you would otherwise background or poll. Returns immediately. Output is delivered in one batch when it is safe to read, not once per job. Do not poll with sleep, ps, pgrep, top, pidwait, or log tailing. Do other work, or end your reply and wait to be woken. cancel stops a job; it is not a status check.",
     promptSnippet:
       "Run a long shell command in the background and receive its output in a batched follow-up",
-    promptGuidelines: [
-      "background_job start backgrounds immediately. Ordinary bash already backgrounds itself after 15 seconds, or immediately when the command ends in &.",
-      "Use background_job cancel only to stop a job. Do not call it to check whether a job finished.",
-    ],
     executionMode: "parallel",
     parameters: BackgroundJobParams as ClassicParams<typeof BackgroundJobParams>,
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {

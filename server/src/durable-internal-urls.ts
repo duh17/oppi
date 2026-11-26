@@ -74,12 +74,10 @@ export const internalUrls: OppiInternalUrlsHost = {
       // `ssh://` reads over the server's ssh, which a sandbox does not reach.
       ...(env instanceof GondolinExecutionEnv || !advertisesSsh()
         ? []
-        : [
-            "ssh://<host>/<path> (a file or directory over the server's own ssh; /~ is the remote HOME)",
-          ]),
+        : ["ssh://<host>/<path> (a file or folder over the server's ssh; /~ is the remote home)"]),
     ];
     if (schemes.length === 0) return undefined;
-    return `\`read\` also reads internal URLs, read only: ${schemes.join(", ")}; the bare scheme lists what is readable. Ids may be unique prefixes.`;
+    return `\`read\` also opens these read-only URLs: ${schemes.join(", ")}. A bare scheme lists what it can open; an id can be a unique prefix.`;
   },
   async read(args, api, context) {
     // Built-ins last: a plugin registration can never shadow one (`register` refuses them too).

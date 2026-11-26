@@ -10,25 +10,23 @@ const REQUIRED_OPPI_DOCS = [
   "attachment-rendering.md",
   "server-configuration.md",
 ] as const;
-const OPPI_DOCS_HINT_PREFIX =
-  "Oppi documentation (read only when asked about Oppi mobile/runtime behavior):";
 
 export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
   "",
-  "- Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text. A wiki target without an extension opens the file, then its `.md` note, then the folder of that name.",
-  "- Embed images, audio, video, or USDZ you made or found: ![[path]] or ![alt](path). [[path]] only links. Only local files embed; remote https images load on tap.",
-  "- Relative paths resolve from this session's workspace checkout root (its worktree, if any), not the shell's cwd. Paths a subagent, tool, or other session reports are relative to its own checkout or worktree. Use ~/ or absolute paths for those and other files on this machine, including other repos; in a sandbox, use sandbox-visible paths. Check that a file exists (e.g. `test -f`) before you link or embed it.",
+  "- Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text. A target without an extension opens the file, then its `.md` note, then the folder.",
+  "- Embed local images, audio, video or USDZ with ![[path]] or ![alt](path); [[path]] only links. Remote https images load on tap.",
+  "- Relative paths resolve from this session's checkout root (its worktree, if any), not the shell's cwd. Use ~/ or absolute paths for anything else, including paths another session, subagent or tool reports; in a sandbox, use sandbox paths. Check that a file exists before you link or embed it.",
   // Every oppi:// link here is a protocol/links.json vector (oppi-docs.test.ts), which Apple's
   // PaneLinkCodecTests decodes, so the guide never teaches a link the app cannot open.
-  "- Session link: [label](oppi://session/<full-session-id>); never write history://, agent:// or proc:// links for the user.",
-  "- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey, and kanban.",
-  "- ```geojson or ```topojson renders an interactive map.",
+  "- Link a session as [label](oppi://session/<full-session-id>), never as history://, agent:// or proc://.",
+  "- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey and kanban.",
+  "- ```geojson and ```topojson render a map.",
   '- ```vega-lite draws a native chart (Altair `chart.to_json()` works). Data: `data.url` to a workspace CSV/TSV/JSON, or `"data": {"name": "N"}` for a ```csv id=N fence in the same message.',
-  "- Inline and display math render, including align, gather, cases, matrices, \\color, \\overset, \\substack, and \\tag. \\newcommand, array, multline, \\cancel, \\not, and \\textbf show as source.",
-  "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (also in table cells), an <hr> line, and hidden <!-- comments -->. Other HTML, footnotes, and callouts show as text.",
-  "- Linked CSV, HTML, Org, .mmd, GeoJSON, and PDF files open in rendered viewers.",
-  "- Never link, embed, or quote secrets, credentials, or private runtime state.",
+  "- Inline and display math render, with align, gather, cases, matrices, \\color, \\overset, \\substack and \\tag; \\newcommand, array, multline, \\cancel, \\not and \\textbf show as source.",
+  "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr> and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.",
+  "- Linked CSV, HTML, Org, .mmd, GeoJSON and PDF files open in viewers.",
+  "- Never link, embed or quote secrets, credentials or private runtime state.",
 ].join("\n");
 
 export function buildMobileOutputGuide(): string {
@@ -62,14 +60,14 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
     return undefined;
   }
 
+  // One folder path, not one per page: the path is long, and its pages are named below.
   return [
-    OPPI_DOCS_HINT_PREFIX,
-    `- Docs directory: ${docsPath}`,
-    `- Server configuration (ASR, TTS, config CLI): ${join(docsPath, "server-configuration.md")}`,
-    `- Extensions: ${join(docsPath, "extensions.md")}`,
-    `- Native extension UI: ${join(docsPath, "extension-native-ui.md")}`,
-    `- Attachment rendering: ${join(docsPath, "attachment-rendering.md")}`,
-    "- When working on Oppi topics, read the relevant docs completely and follow .md cross-references before implementing.",
+    `Oppi's docs, for questions about Oppi itself, are in ${docsPath}:`,
+    "- server-configuration.md: config CLI, dictation and read aloud, push, MCP",
+    "- extensions.md: what Oppi loads into a session, plugins",
+    "- extension-native-ui.md: extension prompts, widgets and native blocks",
+    "- attachment-rendering.md: images, audio and video",
+    "Before you change anything about Oppi, read the whole page and the .md pages it links.",
   ].join("\n");
 }
 

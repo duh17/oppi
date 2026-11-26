@@ -8,6 +8,7 @@ import type { Schema } from "@earendil-works/pi-schema";
 
 import type { ClassicParams } from "../../classic-params.js";
 import {
+  ASK_GUIDELINES,
   buildAskToolResult,
   buildFallbackAnswers,
   singleLine,
@@ -278,32 +279,11 @@ export function createAskFactory(): ExtensionFactory {
       label: "Ask",
       description:
         "Ask the user one or more clarifying questions with predefined options. " +
-        "Call ONCE per turn — bundle all questions into a single call. " +
-        "The user sees a rich card UI where they can tap options, select multiple, " +
-        "type a custom answer, or ignore any question. " +
-        "Use this whenever the user's intent is ambiguous, there are multiple valid " +
-        "approaches, or you are about to make an assumption that could be wrong. " +
-        "Prefer asking over guessing.",
-      promptSnippet:
-        "Ask the user clarifying questions — prefer asking over guessing when intent is ambiguous",
-      promptGuidelines: [
-        "Call ask at most once per turn, with every question bundled into that call.",
-        "Two kinds of unknowns — treat them differently:" +
-          "\n  - Discoverable facts (file locations, existing patterns, API shapes): explore first via read/bash/grep. Never ask what you can look up." +
-          "\n  - Preferences and tradeoffs (approaches, scope, naming, conventions): ask early. These can't be discovered from the codebase.",
-        "Use ask proactively when you face genuine ambiguity. The user has a rich card UI " +
-          "that makes answering quick — asking is cheap, guessing wrong is expensive. " +
-          "Prefer asking over guessing when the decision materially changes the implementation.",
-        "Provide 2-6 clear options per question. Put your recommended option first. " +
-          "Include a description when the label alone is ambiguous.",
-        "For real choices (designs, tradeoffs), set question context and give every option a detail page, or none, " +
-          "embedding screenshots, HTML mockups, or file links with normal Markdown image and link syntax.",
-        "Set multiSelect: true when more than one option can apply (e.g. 'which of these should I include?').",
-        "The user can always type a custom answer or ignore any question — your options don't need to cover every possibility.",
-        "If the user ignores a question, proceed using your best judgment — don't re-ask the same question.",
-        "Good triggers for ask: file organization choices, naming conventions, test strategy, error handling approach, " +
-          "scope of a refactor, which features to include, API design tradeoffs, dependency choices.",
-      ],
+        "Call it once per turn, with every question in that call. " +
+        "The user can pick several options, type their own answer, or ignore a question. " +
+        "Prefer asking over guessing when intent is ambiguous.",
+      promptSnippet: "Ask the user clarifying questions when intent is ambiguous",
+      promptGuidelines: [...ASK_GUIDELINES],
       parameters: AskParams as ClassicParams<typeof AskParams>,
       executionMode: "sequential",
 

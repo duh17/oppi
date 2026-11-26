@@ -1,0 +1,1 @@
+- **Server:** The text Oppi adds to a session's prompt is shorter: the Mobile Output Guide, the Oppi Docs and CLI hints, and the guidance of `ask`, `notify`, background jobs, and `subagent` no longer repeat what the tools' own descriptions say. A guide or hint you edited under **Server Settings → Prompt Texts** is kept as you wrote it.

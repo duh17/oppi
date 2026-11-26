@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,21 +37,15 @@ describe("Oppi documentation prompt hint", () => {
     }
   });
 
-  it("points at packaged Oppi extension compatibility docs", () => {
+  it("names the packaged docs folder and only pages that exist in it", () => {
     const docsPath = getOppiDocsPath();
+    const hint = buildOppiSystemPromptAppend();
 
     expect(docsPath).toBeDefined();
-    expect(buildOppiSystemPromptAppend()).toBe(
-      [
-        "Oppi documentation (read only when asked about Oppi mobile/runtime behavior):",
-        `- Docs directory: ${docsPath}`,
-        `- Server configuration (ASR, TTS, config CLI): ${join(docsPath!, "server-configuration.md")}`,
-        `- Extensions: ${join(docsPath!, "extensions.md")}`,
-        `- Native extension UI: ${join(docsPath!, "extension-native-ui.md")}`,
-        `- Attachment rendering: ${join(docsPath!, "attachment-rendering.md")}`,
-        "- When working on Oppi topics, read the relevant docs completely and follow .md cross-references before implementing.",
-      ].join("\n"),
-    );
+    expect(hint).toContain(docsPath);
+    const pages = hint?.match(/[\w-]+\.md\b/g) ?? [];
+    expect(pages.length).toBeGreaterThan(0);
+    for (const page of pages) expect(existsSync(join(docsPath!, page)), page).toBe(true);
   });
 
   it("keeps the optional capability guide behind saved-Agent replacement authority", async () => {
@@ -83,9 +77,7 @@ describe("Oppi documentation prompt hint", () => {
       ).runtime.services.resourceLoader;
       expect(resourceLoader.getSystemPrompt()).toBe("Saved-Agent replacement authority.");
       expect(resourceLoader.getAppendSystemPrompt()).toEqual([
-        expect.stringContaining(
-          "Oppi documentation (read only when asked about Oppi mobile/runtime behavior):",
-        ),
+        buildOppiSystemPromptAppend(),
         "Workspace-specific note.",
       ]);
       expect(resourceLoader.getAppendSystemPrompt()).not.toContain(buildMobileOutputGuide());
@@ -158,9 +150,9 @@ describe("Mobile Output Guide links", () => {
     "full-session-id": "11111111-1111-4111-8111-111111111111",
   };
   const vectors = (
-    JSON.parse(
-      readFileSync(new URL("../../protocol/links.json", import.meta.url), "utf8"),
-    ) as { vectors: { input: string; route?: unknown }[] }
+    JSON.parse(readFileSync(new URL("../../protocol/links.json", import.meta.url), "utf8")) as {
+      vectors: { input: string; route?: unknown }[];
+    }
   ).vectors;
 
   it("shows only links the app's link codec decodes", () => {
@@ -173,7 +165,10 @@ describe("Mobile Output Guide links", () => {
         return sample;
       });
       const vector = vectors.find((candidate) => candidate.input === example);
-      expect(vector?.route, `${example} is not a decoding vector in protocol/links.json`).toBeDefined();
+      expect(
+        vector?.route,
+        `${example} is not a decoding vector in protocol/links.json`,
+      ).toBeDefined();
     }
   });
 });

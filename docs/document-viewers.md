@@ -57,16 +57,17 @@ When it is on, the Mobile Output Guide ([Oppi extension behavior](extensions.md#
 ````text
 You are running in Oppi: your Markdown renders in a native iPhone/iPad app.
 
-- Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text. A wiki target without an extension opens the file, then its `.md` note, then the folder of that name.
-- Embed images, audio, video, or USDZ you made or found: ![[path]] or ![alt](path). [[path]] only links. Only local files embed; remote https images load on tap.
-- Relative paths resolve from this session's workspace checkout root (its worktree, if any), not the shell's cwd. Paths a subagent, tool, or other session reports are relative to its own checkout or worktree. Use ~/ or absolute paths for those and other files on this machine, including other repos; in a sandbox, use sandbox-visible paths. Check that a file exists (e.g. `test -f`) before you link or embed it.
-- Session link: [label](oppi://session/<full-session-id>); never write history://, agent:// or proc:// links for the user.
-- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey, and kanban.
-- ```geojson or ```topojson renders an interactive map.
-- Inline and display math render, including align, gather, cases, matrices, \color, \overset, \substack, and \tag. \newcommand, array, multline, \cancel, \not, and \textbf show as source.
-- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (also in table cells), an <hr> line, and hidden <!-- comments -->. Other HTML, footnotes, and callouts show as text.
-- Linked CSV, HTML, Org, .mmd, GeoJSON, and PDF files open in rendered viewers.
-- Never link, embed, or quote secrets, credentials, or private runtime state.
+- Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text. A target without an extension opens the file, then its `.md` note, then the folder.
+- Embed local images, audio, video or USDZ with ![[path]] or ![alt](path); [[path]] only links. Remote https images load on tap.
+- Relative paths resolve from this session's checkout root (its worktree, if any), not the shell's cwd. Use ~/ or absolute paths for anything else, including paths another session, subagent or tool reports; in a sandbox, use sandbox paths. Check that a file exists before you link or embed it.
+- Link a session as [label](oppi://session/<full-session-id>), never as history://, agent:// or proc://.
+- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey and kanban.
+- ```geojson and ```topojson render a map.
+- ```vega-lite draws a native chart (Altair `chart.to_json()` works). Data: `data.url` to a workspace CSV/TSV/JSON, or `"data": {"name": "N"}` for a ```csv id=N fence in the same message.
+- Inline and display math render, with align, gather, cases, matrices, \color, \overset, \substack and \tag; \newcommand, array, multline, \cancel, \not and \textbf show as source.
+- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr> and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.
+- Linked CSV, HTML, Org, .mmd, GeoJSON and PDF files open in viewers.
+- Never link, embed or quote secrets, credentials or private runtime state.
 ````
 
 ## Viewing Options

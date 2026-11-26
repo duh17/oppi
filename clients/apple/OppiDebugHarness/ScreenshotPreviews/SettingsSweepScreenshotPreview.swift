@@ -47,9 +47,9 @@ final class SettingsSweepPreviewController: PreviewRootController {
     private static let defaultGuide = """
         You are running in Oppi: your Markdown renders in a native iPhone/iPad app.
 
-        - Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text.
-        - Embed images, audio, video, or USDZ you made or found: ![[path]] or ![alt](path). [[path]] only links. Only local files embed; remote https images load on tap.
-        - ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey, and kanban.
+        - Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text.
+        - Embed local images, audio, video or USDZ with ![[path]] or ![alt](path); [[path]] only links. Remote https images load on tap.
+        - ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey and kanban.
         """
 
     /// Prompt Texts: the guide as the owner changed it, the two hints as Oppi ships them.
@@ -60,11 +60,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
         ),
         OppiPromptText(
             name: "docs-hint", path: "prompts/docs-hint.md", source: .default,
-            content: "Oppi documentation (read only when asked about Oppi mobile/runtime behavior):\n- Docs directory: /opt/homebrew/lib/node_modules/oppi-server/dist/docs/oppi\n- Extensions: /opt/homebrew/lib/node_modules/oppi-server/dist/docs/oppi/extensions.md"
+            content: "Oppi's docs, for questions about Oppi itself, are in /opt/homebrew/lib/node_modules/oppi-server/dist/docs/oppi:\n- extensions.md: what Oppi loads into a session, plugins"
         ),
         OppiPromptText(
             name: "cli-hint", path: "prompts/cli-hint.md", source: .default,
-            content: "Oppi CLI: use `oppi session` to list, create, inspect, steer, wait for, and stop sessions. Session targets accept a unique Session.id prefix, like official Pi `--session` (`oppi session inspect 11111111`)."
+            content: "Oppi CLI: `oppi session` lists, creates, inspects, messages, waits for and stops sessions. A session id can be a unique prefix (`oppi session inspect 11111111`)."
         ),
     ]
 

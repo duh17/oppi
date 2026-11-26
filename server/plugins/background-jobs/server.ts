@@ -754,7 +754,7 @@ function backgrounded(job: Job): ToolExecutionResult {
 }
 const bash = defineTool({
   name: "bash",
-  description: `Execute a bash command. ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.stayForeground} ${POLL_RULE}`,
+  description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground} ${POLL_RULE}`,
   parameters: obj(
     {
       command: str({ description: "Bash command to execute" }),
@@ -1000,22 +1000,15 @@ export const DurableBackgroundJobs = defineExtension({
   surfaces: [panel],
   sections: [
     // Rendered for the tools this request offers: a read-only Agent can keep `bash` without
-    // `background_job`, and neither needs guidance for a tool it lacks.
+    // `background_job`, and neither needs guidance for a tool it lacks. When to background, and
+    // not to poll, is in both tools' descriptions; this adds only what neither says.
     section("background-jobs", ({ agent }) => {
       const offered = (name: string): boolean => agent.tools.some((tool) => tool.name === name);
       const hasJobTool = offered(backgroundJob.name);
       if (!offered(bash.name) && !hasJobTool) return undefined;
       return (
-        `${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.stayForeground} ` +
-        (hasJobTool
-          ? "background_job start backgrounds immediately. cancel only stops a job. "
-          : "") +
-        "Finished output is delivered as a follow-up. " +
-        POLL_RULE +
-        ` Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.` +
-        (offered("read")
-          ? " `read proc://<id>` shows a job's output; `proc://` lists the jobs."
-          : "")
+        `Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.` +
+        (offered("read") ? " `read proc://<id>` shows a job's output; `proc://` lists jobs." : "")
       );
     }),
   ],
