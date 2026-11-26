@@ -353,7 +353,7 @@ Stop when the change is verified or the owner declines it.
 - Pi extension: host files. Edit the selected file and files in its own directory that it imports by relative path; never files outside that directory. Sessions load extensions when they start, so the owner reloads a session to apply.
 - iOS theme: one JSON file in ${themes}. Read themes.md first. Never edit a bundled or Pi TUI theme; write a same-name JSON file to that directory. The owner imports it from Settings → Appearance → Custom Themes.
 - Pi global configuration: ~/.pi/agent/SYSTEM.md replaces Pi's default system prompt, APPEND_SYSTEM.md appends to it, settings.json holds defaults.
-- Dictation dictionary and server settings: oppi dictionary, oppi config get|set, through bash. Read server-configuration.md first. Say when a setting needs a server restart; never restart the server unasked.
+- Dictation dictionary and server settings: oppi dictionary, oppi config get|set, through bash. Read server-admin.md first. Say when a setting needs a server restart; never restart the server unasked.
 </surfaces>
 
 <rules>
@@ -363,7 +363,7 @@ Stop when the change is verified or the owner declines it.
 - Change only what the owner asked for.
 </rules>
 
-Oppi documentation: ${docs}. Read the matching file before changing a surface you have not inspected: themes.md, extensions.md and extension-native-ui.md, server-configuration.md, usage.md.`;
+Oppi documentation: ${docs}. Read the matching file before changing a surface you have not inspected: themes.md, extensions/index.md, extensions/native-ui.md and extensions/plugins.md, server-admin.md, settings.md, agents.md.`;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,0 +1,136 @@
+# Viewers and the editor
+
+Oppi opens files and tool output in native viewers: Markdown, code, diffs, terminal output, HTML, Org, tables, math, diagrams, maps, charts, PDFs, images, audio, video, 3D models, and EPUB books. Text files can be edited in place. Inline images, audio, and video in a reply are covered in [Attachments](extensions/attachments.md).
+
+## File links
+
+A reply links to files with wiki links or Markdown links. Tap one to open the file; Back returns to the chat.
+
+| Link | Opens |
+|---|---|
+| `[[path/to/file]]`, `[[path\|label]]` | A workspace file. Without an extension: the file of that name, then its `.md` note, then a folder. |
+| `[[Sources/App.swift#L12-L18]]` | The file with those lines highlighted |
+| `[label](notes.md#setup)` | A Markdown or Org file at that heading |
+| `[[~/notes/todo.md]]`, `[[/tmp/debug.log]]`, `file://` | A file on the server's host |
+| `![[image.png]]`, `![alt](clip.mp4)` | An inline [embed](extensions/attachments.md#markdown-embeds) |
+
+- Relative paths resolve from the workspace root, or from the Markdown file that holds the link when it starts with `./` or `../`.
+- When several files match, Oppi shows a chooser. A worktree that lacks the file tries the main checkout.
+- A file type without a viewer, such as a `.zip` or `.docx`, opens as a card with **Share**, **Save to Files**, and **Quick Look**.
+
+To teach an agent these links, turn on the [Mobile Output Guide](agents.md#what-an-agent-sees).
+
+### Who can read what
+
+Reading a file is an owner action: pairing is the gate, not a path allowlist.
+
+- On a **host workspace**, links and file reads open any path the server process can read, including `.env` files and keys.
+- A **sandbox workspace** stays inside its mount.
+- File search and `@` suggestions leave out Git-ignored files, but links and folder browsing still open them. Search is not an access control.
+
+### Size limits
+
+| Content | Limit |
+|---|---|
+| Images, PDFs, USDZ | 50 MB |
+| Text the viewer reads whole | 100 MB |
+| Markdown, Org, HTML, CSV, and maps over 1 MB; code over 5 MB | Opens as plain text, with **Format Anyway** or **Highlight Anyway** |
+| Audio and video | Streamed, no cap |
+| **Share**, **Save to Files**, **Quick Look** | Download the file, no cap |
+
+## Reading
+
+**Viewing Options** in a viewer's bar sets **Text Size** (85% to 135%), **Spacing** for Markdown, and **Wrap Text** for code and terminal output. Each kind of content keeps its own options, on this device. **Reset View** restores the defaults.
+
+The bar also holds **Edit**, **Find**, **Outline**, **Copy**, **Share**, the source toggle (Reader / Source, Preview / Source, Rendered / Source), and **Previous File** and **Next File**. **Settings → Editor → Reader Bar** chooses the buttons and their order. Touch and hold **Share** to choose PDF, image, or the source file.
+
+- **Outline** lists a Markdown or Org file's headings.
+- **Find** (⌘F) searches the file's text and code blocks, not its tables, diagrams, or math.
+
+### Tables
+
+- Columns follow the delimiter row's colons (`:---`, `:---:`, `---:`). A column of only numbers is right-aligned.
+- A table wider than the screen wraps its longer columns when that stays readable, and otherwise scrolls sideways.
+- In chat, a table over 20 rows shows its first 20 and a **Show N more rows** bar.
+- Touch and hold a table for **View Full Screen**, **Copy as Markdown**, and **Copy as TSV**.
+
+### Math
+
+Markdown draws TeX math: inline `$…$` and `\(…\)`, and blocks between `$$` or `\[ … \]` lines.
+
+- A `$` opens math only when a non-space follows it, so `$5 and $10` stays text. `\$` is always a dollar sign.
+- Supported environments: `aligned`, `align`, `split`, `gather`, `cases`, `equation`, and the matrices.
+- TeX that Oppi cannot draw shows as written.
+
+### HTML in Markdown
+
+Markdown draws these tags with the app's own styles: `<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<ins>`, `<s>`, `<del>`, `<strike>`, `<code>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<a href>`, `<br>`, and `<hr>`. Comments are hidden. Nothing runs or loads. Any other tag, a tag without its closing tag, and every attribute except `href` show as text or are ignored.
+
+### Org files
+
+The reader shows an Org file as a formatted document: headings with bullets, TODO states, priorities, tags, and Scheduled, Deadline, and Closed dates. An open deadline turns red once it has passed.
+
+- Tap a heading to fold or unfold what is under it. Folding never changes the file.
+- `[[file:…]]` links open relative to the document. `[[*Heading]]`, `[[#custom-id]]`, and `[[id:…]]` scroll to a heading of the same file.
+
+### Tasks
+
+When a Markdown or Org file can be saved, its tasks work in place: tap a checkbox to check it, tap an Org heading's state to choose another (a done state adds a `CLOSED:` stamp), and tap a Scheduled or Deadline date to change it. Each tap saves at once.
+
+### Books
+
+An `.epub` file up to 100 MB opens as a book. Tap the middle of a page for **Table of Contents** and **Aa** (text size, theme, typeface, **Pages** or **Scrolling**). Oppi keeps your place on this device. Fixed-layout and DRM-protected books do not open.
+
+## Diagrams, maps, and charts
+
+- **Mermaid:** fenced `mermaid` blocks and `.mmd` files render flowchart, sequence, class, state, ER, gantt, pie, mindmap, timeline, xyChart, journey, quadrantChart, gitGraph, sankey, and kanban diagrams.
+- **Maps:** `.geojson` and `.topojson` files and fenced `geojson` and `topojson` blocks open as a map, with **Source** for the JSON. Features draw in their [simplestyle](https://github.com/mapbox/simplestyle-spec) properties (`stroke`, `fill`, `marker-color`, `marker-symbol`, `title`).
+- **Vega-Lite:** a fenced `vega-lite` block draws a native chart. `data.url` reads a CSV, TSV, or JSON file relative to the document, and `"data": {"name": "N"}` reads a ` ```csv id=N ` fence in the same message. A chart Oppi cannot draw shows **Can't draw natively** with the reason, and data over the device's budget shows **Too large to draw here**. **Send to agent** stages the reason as a comment for your next message.
+  - Touch and hold a chart, then drag, to read values: the readout shows the spec's `tooltip` fields, or x and y. Tap a bar or point to select it. Tap a chart with nothing to select to open it full screen, where one finger scrubs (or brushes an `interval` selection) and two fingers pan and zoom.
+  - Charts in one message or document that define a selection param of the same name share it, so scrubbing one moves the others. `href` links in a spec are not interactive.
+- **HTML:** an HTML file previews in a restricted web view with no app privileges.
+
+**Comment on what you see.** In a full-screen Mermaid diagram or HTML preview, the pencil starts Visual Markup. **Pick Object** (flowchart, pie, and sequence diagrams) or **Pick Element** (HTML) selects a node, slice, message, or element, and **Comment** stages a comment that names it for the agent. **Browse** leaves pick mode.
+
+## Edit files
+
+A text file opens in the reader, and **Edit** lets you type. Markdown, Org, code, JSON, and plain text up to 1 MiB are editable. Binaries and files that are symlinks stay read-only. A file opened from a chat edits in that session's worktree, and the editor shows which checkout it writes to.
+
+The editor has syntax color, line numbers, Find and Replace (⌘F), and a key bar with Tab, arrows, Undo, Redo, and symbols. **Settings → Editor** sets indentation, wrapping, bracket closing, the key bar (**Customize Keys**), and **Keybindings** (Vim).
+
+| Keys | Action |
+|---|---|
+| ⌘S | Save |
+| ⌘L | Go to line |
+| ⌘/ | Toggle comment |
+| ⌘] and ⌘[ | Indent and outdent |
+| ⌥⌘[ and ⌥⌘] | Move lines |
+| ⌘D, ⇧⌘K | Duplicate line, delete line |
+| ⌘B, ⌘I | Bold and italic in Markdown |
+
+**Saving.** With **Auto-Save** off (the default), a file is written when you tap **Done** and confirm, or press ⌘S. With it on, the app saves one second after you stop typing. Either way, an on-device draft holds your edits until the server confirms the save. Bytes save as typed: line endings, Unicode form, and the trailing newline are not changed.
+
+**Conflicts.** If the file changed on the server since you opened it, saving stops and your edits stay. **Review Changes** compares the two, **Use Disk Version** discards your edits, and **Replace Disk Version** writes your draft.
+
+### What you can edit
+
+A file edits the same way however you reached it: a link, a tool row, or the file browser. The server finds the real file and its owner:
+
+1. Pi's own `SYSTEM.md`.
+2. A Skill you own. Skills from a package are read-only.
+3. The workspace checkout or worktree that contains the file.
+4. Any other file in the server account's home folder ([Home files](#home-files)).
+
+A file outside all four is read-only. A link followed from a sandbox session edits only files in that sandbox. An Agent's or a schedule's prompt opens in the same editor from its page.
+
+### Home files
+
+A text file in the server account's home folder, outside every workspace, is editable too. These limits stop a tapped link from opening a secret, or a file that runs code the next time something starts. Never editable:
+
+- **Credentials:** folders such as `.ssh`, `.aws`, `.gnupg`, and `.kube`, and names such as `.env*`, `.netrc`, `.npmrc`, `auth.json`, `*.pem`, and `*.key` in any folder.
+- **Oppi and Pi:** the server's data directory and `~/.pi`.
+- **Files that run code:** shell startup files, programs on the `PATH` and their toolchains (`.local/bin`, `.cargo`, `node_modules`, `.venv`), tool settings that run commands (`.claude`, `.codex`, `.vscode`, `.config/git`), any `.git` folder, and any file with an execute bit.
+- **`~/Library`,** except iCloud Drive.
+- Files with a second hard link, and files that are symlinks.
+
+The list cannot name every file some program runs. To make every home file read-only, run `oppi config set fileEditing.hostFiles false` and restart. The server logs every save with its path and device, never file contents.

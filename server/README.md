@@ -202,7 +202,7 @@ Managed host sessions cannot use `oppi session` to target themselves. They may c
 
 ### Saved Agents and schedules
 
-Saved Agents store reusable user definitions. An optional `icon` string accepts one Unicode emoji or an SF Symbol name; `icon: null` clears it. Saved-Agent launches snapshot the current Agent version and icon into session launch metadata, so later Agent edits do not change existing session rows or chat identity. Unsupported SF Symbols and malformed persisted values render the generic Agent icon without affecting execution. Oppi Control sessions (`POST /control-sessions`, one per Edit with Oppi request) have no saved Agent identity. They run on the durable engine on every server and load no global `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`, Skills, or Pi extensions. Their tools are Oppi's `oppi.control` tools (each write waits for the owner's confirm card), `codemode`, `ask`, `read`, `bash`, `edit`, and `write`; they run with host-user permissions, and `bash` commands, the installed `oppi` CLI included, get no card ([Oppi Control sessions](../docs/extensions.md#oppi-control-sessions)).
+Saved Agents store reusable user definitions. An optional `icon` string accepts one Unicode emoji or an SF Symbol name; `icon: null` clears it. Saved-Agent launches snapshot the current Agent version and icon into session launch metadata, so later Agent edits do not change existing session rows or chat identity. Unsupported SF Symbols and malformed persisted values render the generic Agent icon without affecting execution. Oppi Control sessions (`POST /control-sessions`, one per Edit with Oppi request) have no saved Agent identity. They run on the durable engine on every server and load no global `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`, Skills, or Pi extensions. Their tools are Oppi's `oppi.control` tools (each write waits for the owner's confirm card), `codemode`, `ask`, `read`, `bash`, `edit`, and `write`; they run with host-user permissions, and `bash` commands, the installed `oppi` CLI included, get no card ([Oppi Control sessions](../docs/settings.md#edit-with-oppi)).
 
 Schedules store a trigger and an action. `oppi schedule create` accepts `--at`, `--every`, or `--cron`; actions can start a new session in a workspace or send input to an existing session. The background schedule runner materializes due runs, dispatches active schedules, and records run history. Pause or archive a schedule to stop future automatic runs.
 
@@ -216,7 +216,7 @@ Schedules store a trigger and an action. `oppi schedule create` accepts `--at`, 
 
 Oppi uses Pi's extension system and adds mobile rendering for standard extension UI requests. Pi extensions own approval behavior, not server config.
 
-See [Oppi extension behavior](../docs/extensions.md) for extension loading, per-workspace Pi resource toggles, and mobile rendering. Use [Oppi Mirror mode](../docs/oppi-mirror.md) for terminal-owned sessions.
+See [Extensions in Oppi](../docs/extensions/index.md) for extension loading and mobile rendering. Use [Oppi Mirror mode](../docs/oppi-mirror.md) for terminal-owned sessions.
 
 ## Server stats API
 

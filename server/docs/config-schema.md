@@ -11,7 +11,7 @@ Oppi creates the file on the first `oppi serve`. You can also create it with `op
 
 ## All settings
 
-Settings appear in config-file order. Auth state is documented separately: it lives in the same file but CLI commands manage it, rather than hand edits. Pairing and opt-in keys (`auth`, `serverMetrics`, `providerQuotas`) are described in [server configuration](../../docs/server-configuration.md#common-operator-keys), and `push` in [Push notifications](../../docs/server-configuration.md#push-notifications).
+Settings appear in config-file order. Auth state is documented separately: it lives in the same file but CLI commands manage it, rather than hand edits. Pairing and opt-in keys (`auth`, `serverMetrics`, `providerQuotas`) are described in [server configuration](../../docs/server-admin.md#config), and `push` in [Push notifications](../../docs/server-admin.md#push).
 
 ### Server
 
@@ -118,7 +118,7 @@ Modes:
 | `self-signed` | Auto-generates cert material under `~/.config/oppi/tls/self-signed/`. Client must trust the CA.                                                                                                                                                                                                                                                                                           |
 | `manual`      | Uses `certPath` and `keyPath` you provide. Both are required.                                                                                                                                                                                                                                                                                                                             |
 | `auto`        | Auto-selects based on environment (Tailscale if available, else self-signed).                                                                                                                                                                                                                                                                                                             |
-| `cloudflare`  | **Rejected.** Not a supported TLS mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`. See [Reverse proxy](../../docs/reverse-proxy.md). |
+| `cloudflare`  | **Rejected.** Not a supported TLS mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`. See [Reverse proxy](../../docs/server-admin.md#reverse-proxy). |
 
 For Tailscale fallback, “locally valid” means the leaf parses, the current time
 falls within its complete validity interval, it has an exact Tailnet DNS SAN,
@@ -149,7 +149,7 @@ Configures routing for server-side dictation to an external STT backend.
 
 ### Read aloud
 
-Text-to-speech for the speaker under an assistant reply, and the voice of a local Live Voice call. Setting `tts.provider` to `xai`, or a non-empty `tts.endpoint`, turns it on. Read-aloud changes need a server restart; Live Voice picks up `tts` on its next call. See [Read aloud](../../docs/server-configuration.md#read-aloud).
+Text-to-speech for the speaker under an assistant reply, and the voice of a local Live Voice call. Setting `tts.provider` to `xai`, or a non-empty `tts.endpoint`, turns it on. Read-aloud changes need a server restart; Live Voice picks up `tts` on its next call. See [Read aloud](../../docs/server-admin.md#voice).
 
 | Setting        | Type   | Default | Description |
 | -------------- | ------ | ------- | ----------- |
@@ -171,13 +171,13 @@ Controls client-side preprocessing for image attachments before upload.
 
 | Setting                 | Type    | Default | Description |
 | ----------------------- | ------- | ------- | ----------- |
-| `fileEditing.hostFiles` | boolean | `true`  | When `true`, paired devices edit text files in the server account's home that no workspace, Skill, or Pi owns (`/files/current?origin=host`), outside the refusal list in [Home files](../../docs/document-viewers.md#home-files). When `false`, those files are read-only and their reads answer `X-Oppi-Edit-Refusal: disabled`; workspace, Skill, and Pi files still edit. Read at startup. |
+| `fileEditing.hostFiles` | boolean | `true`  | When `true`, paired devices edit text files in the server account's home that no workspace, Skill, or Pi owns (`/files/current?origin=host`), outside the refusal list in [Home files](../../docs/viewers.md#home-files). When `false`, those files are read-only and their reads answer `X-Oppi-Edit-Refusal: disabled`; workspace, Skill, and Pi files still edit. Read at startup. |
 
 ### Extensions
 
 Oppi has no extension settings. A leftover top-level `extensions` object, which held the retired `extensions.voice.defaultVoiceId`, is ignored and removed from the file the next time the server loads it.
 
-There is no Oppi flag for MCP, codemode, or tool search. Managed host sessions always load Pi's `mcp`, `codemode`, and `tool-search` built-ins, and `-builtin:<name>` in Pi's `extensions` setting turns one off. Sandbox workspaces and terminal-owned mirror sessions never load them. See [server configuration](../../docs/server-configuration.md#mcp-servers-codemode-and-tool-search).
+There is no Oppi flag for MCP, codemode, or tool search. Managed host sessions always load Pi's `mcp`, `codemode`, and `tool-search` built-ins, and `-builtin:<name>` in Pi's `extensions` setting turns one off. Sandbox workspaces and terminal-owned mirror sessions never load them. See [server configuration](../../docs/mcp.md).
 
 ## Extension UI compatibility
 

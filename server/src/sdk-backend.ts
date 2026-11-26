@@ -883,7 +883,7 @@ export function forkPiSessionFrom(
  * survivesRestart?, lost? }`, the extension's current totals; zero withdraws them. Work that
  * does not survive a restart makes a restart prompt the session. `lost` counts notices about
  * work an earlier process already lost, queued for the session's next turn; a restart resume
- * prompts a session that reports any. See docs/extensions.md.
+ * prompts a session that reports any. See docs/extensions/index.md.
  */
 export const PENDING_WAKE_CHANNEL = "oppi:pending-wake:v1";
 

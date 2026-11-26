@@ -54,7 +54,7 @@ export const CLEAR_FAILED = "clear-failed";
 /** How many failures make Clear failed worth a control: one is dismissed on its own row. */
 const CLEAR_FROM = 2;
 
-/** The server's limits for a surface (docs/extension-native-ui.md, Limits): over one it is dropped. */
+/** The server's limits for a surface (docs/extensions/native-ui.md, Limits): over one it is dropped. */
 const SURFACE_NODES = 300;
 const SURFACE_BYTES = 64 * 1024;
 /** A node's words are at most this many characters, so one answer can span several nodes. */
@@ -68,7 +68,7 @@ const RESERVE_BYTES = 2_048;
 /** One node of a blocks tree, as the builders return it. */
 type SurfaceNode = ReturnType<typeof row>;
 
-/** The most children any layout node holds (docs/extension-native-ui.md, Limits). */
+/** The most children any layout node holds (docs/extensions/native-ui.md, Limits). */
 const NODE_CHILDREN = 12;
 /** The body keeps one of its slots for the overflow row. */
 const BODY_CHILDREN = NODE_CHILDREN - 1;

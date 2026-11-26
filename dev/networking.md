@@ -1,6 +1,6 @@
 # Networking and connection routing
 
-User-facing pairing and setup: [Onboarding](../docs/onboarding.md), [Reverse proxy](../docs/reverse-proxy.md).
+User-facing pairing and setup: [Onboarding](../docs/onboarding.md), [Reverse proxy](../docs/server-admin.md#reverse-proxy).
 
 Remote transport is authenticated HTTPS/WSS over LAN, Tailscale, or a public HTTPS reverse proxy (`publicUrl`, optional `proxy.trustedPeers`, system CA on the phone). iOS tries verified LAN HTTPS first on Wi-Fi or Ethernet, then in-app Tailscale, then the system resolver (including a system Tailscale VPN); there is no route picker. The Share extension has no Bonjour browser or embedded node.
 

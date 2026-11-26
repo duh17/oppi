@@ -1,0 +1,123 @@
+# Sessions
+
+A session is one conversation with an agent, in a workspace: a folder on your server. To pair a server first, see [Get started](onboarding.md).
+
+![Session and search](demo/session-combined.png)
+
+## The session list
+
+**All Sessions** lists every session on the active server:
+
+- **Your Turn**: sessions waiting on you for an answer, an approval, a sign-in, or a result you have not opened. Blocked sessions come first.
+- **Working**: busy sessions, and sessions that a background job or a subagent will wake.
+- Stopped sessions follow, grouped by day.
+
+| Status | Color |
+|---|---|
+| **Working** | Blue |
+| **Needs approval**, **Question**, **Sign-in** | Orange |
+| **Error** | Red |
+| **Done** | Green until you open the session on this device; then it reads **Idle** |
+| **Stopped** | Grey |
+
+Swipe a row, or touch and hold it, to pin, stop, resume, lock, or delete the session. A workspace's own list has the same rows. It adds the worktree picker and the host's Pi sessions, which you can import.
+
+**Settings → Session Rows** chooses the details a row shows (model, time, context usage, cost, files touched, compactions), the icon size, and with **Agent Summary** whether the thread strip shows.
+
+### Threads
+
+A session that started subagents is one row with a strip under it. The strip names the child that needs you, shows one dot for each active child (blue working, orange needs you, red error), and counts the idle and stopped ones with the thread's cost.
+
+- Tap the row to open its chat.
+- Tap the strip to list the thread's sessions under the row. Stopped ones fold behind an **N Stopped** row.
+
+## Start a session
+
+**Quick Session** opens a composer without creating a session yet. Open it from the message bar at the bottom of a session list, with ⌘N, from Control Center or the Action Button, or with the Shortcuts **New Session** action. Choose:
+
+- the workspace and worktree;
+- an [Agent](agents.md), or none for plain Pi;
+- the model and thinking level. Type `@` in any composer to mention a file or a model;
+- **Incognito** (the eye-slash pill): the session lives in server memory only, with no transcript, search entry, or resume after a restart. Leaving its chat deletes it. Not offered with an Agent selected;
+- **Classic** or **Durable**, on a server with [durable sessions](#durable-sessions) on.
+
+## Prompt, steer, follow up, stop
+
+When the session is idle, **Send** starts a turn. While the agent works, choose how the next message is sent:
+
+| Mode | Composer says | What it does |
+|---|---|---|
+| **Steering** | Steer agent… | Guides the current turn. |
+| **Follow-up** | Queue follow-up… | Waits until this turn ends. |
+
+With an empty composer during a turn, the main button is **Stop**. When the agent asks a question, an Ask card shows above the composer and the composer answers it. Tap the card's title to fold it so you can read the chat behind it; your selections stay.
+
+Tap a tool row to see its command, output, diff, or file; double-tap it for full screen.
+
+Tap a chat's title for the session's menu: **Copy Session ID**, **Rename** (a session has no name until you give it one, or turn on [`auto-name`](settings.md#extensions)), **Share Session** (a sheet previews what is redacted before you share), and **Edit Agent**, or **Pi Settings** for a session without an Agent.
+
+## Siri, Shortcuts, and the share sheet
+
+- **Siri:** "Start a session in Oppi", optionally followed by "in" and a workspace name. Siri shows the prompt, workspace, and server for you to confirm before anything is sent.
+- **Shortcuts:** the **New Session** action opens Quick Session with an optional mode (Message, Dictation, or Live Voice), Agent, workspace, text, and image. The **Ask Pi** action sends a prompt that starts a session without opening the app.
+- **Share sheet:** share text, URLs, images, or files to Oppi, choose a workspace, and start the session there.
+
+Siri, Shortcuts, and the share sheet send nothing to a model provider you have not allowed in the app ([Privacy](privacy.md#ai-sharing-consent)).
+
+## Attach files and photos
+
+The composer's **+** offers **Photo Library**, **Camera**, **Choose File**, and **Canvas** (a drawing). Attachments upload when you send; cancel before sending and nothing is uploaded. Images go to the model as image input, and videos and other files are saved in the workspace for the agent to read. A failed upload shows a badge you tap to retry. There is no size limit unless the [server sets one](server-admin.md#attachment-uploads).
+
+## Review what changed
+
+A chat's top bar and its **…** menu open four panels, as a sheet on iPhone and a column beside the chat on iPad:
+
+- **Git** (workspaces that are Git repositories): the branch, the changed files, and the commit graph. Tap a file for its diff or a commit for its detail. A session in its own worktree opens on **This worktree**. A session in the main checkout opens on **This session**, the files its edit and write calls touched (shell changes are not included), with **All changes** for the whole checkout.
+- **Files**: the session's checkout, with search by name or path. A changed file carries a colored dot and line counts. Touch and hold a file for **Share…**, **Open**, **Copy Path**, and **Pin**.
+- **Outline**: the chat's messages, and **Tree** for the branches of a durable session.
+- **Context**: the context window's usage and the AGENTS files, Skills, tools, and extensions the session loaded. Its reload button reloads the session as `/reload` does. It asks first, because the next message then sends the whole conversation without the prompt cache.
+
+**Settings → Chat → Top Bar** chooses which of these, and **Terminal**, are buttons on the bar.
+
+**Comments.** Select text in a message, a file, or a diff and choose **Comment**. Staged comments go with your next message, each with the text you selected and where it points.
+
+File links in a reply open in [viewers](viewers.md), where text files can also be edited.
+
+## Pins
+
+Pin anything you open often: sessions, folders, files, web pages, and extension panels. **Pin** is in a session row's swipe and hold menus, a chat's **…** menu (**Pin Session**), a file or folder's hold menu, and an iPad pane's menu.
+
+**Pinned** in the sidebar shows them: sessions as cards with live status, everything else as tiles with a preview. Touch and hold a pin for **Unpin** and **Rename…**. Pins are kept on the server, so every paired device shows the same ones.
+
+## Voice
+
+- **Dictation.** The composer's microphone dictates into the message. **Settings → Voice & Dictation → Dictation Engine** is **On-device** (Apple's speech recognition; audio stays on the device) or **Server** (audio streams to your server's [speech-to-text backend](server-admin.md#voice)).
+- **Read aloud.** When the server has a [text-to-speech backend](server-admin.md#voice), a finished reply has a speaker button. Tap it again to stop.
+- **Live Voice** (an experiment; **Settings → Experiments → Live Voice**) starts a session as a voice call, from Control Center, the Action Button, or Siri ("Talk to Oppi"). It needs a [voice backend](server-admin.md#voice) on the server. The call continues with the screen locked or in another app. One call runs at a time, and dictation and read aloud are off while it runs.
+
+## Durable sessions
+
+A durable session runs on the server's durable engine instead of classic Pi. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. Limits: a durable session runs only extensions that ship a [plugin](extensions/plugins.md), has no export, and cannot be Incognito.
+
+- **Turn it on:** **Server Settings → Durable Sessions** (off by default), for every device paired with the server. From the host: `oppi config set experimental.serverDurable true`, then restart. Turning it off stops new durable sessions; existing ones keep working.
+- **Per session:** Quick Session shows a **Classic** pill; tap it for **∞ Durable**. **Start Sessions as Durable**, under the server switch, makes durable this device's default.
+- **Per Agent:** an Agent can [require the durable engine](agents.md#launch-constraints).
+- **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine durable`.
+
+A durable session shows **∞** after its title. **Outline → Tree** shows its branches: pick an earlier message of an idle session and choose **Switch branch** to continue from there. The branch you left stays in the tree. To branch into a separate session, fork from a message.
+
+### Subagents
+
+With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agent's **Delegate** switch on, a durable session can start child sessions with its `subagent` tool. Each child is a session in the parent's [thread](#threads). The **Subagents** pill above the composer shows while a child works or needs you; open it for **Needs You**, **Working**, and **Recent**. Touch and hold a row for **Open**, **Copy Branch**, **Copy Session ID**, and **Stop**.
+
+A child can work in a Git worktree of its own, so it never edits its parent's checkout.
+
+### What the agent can read
+
+A durable session's `read` tool also reads these URLs, read only: `agent://<id>` (the latest answer of a session it started), `history://<id>` (the transcript of a session in the same workspace), `proc://<id>` (one of its background jobs), `mcp://<resource-uri>` (a resource of one of its MCP servers), and `ssh://[user@]host/<path>` (a file or folder, read with the server account's own `ssh`; never in a sandbox). Sessions in other workspaces are never readable.
+
+The session's prompt mentions `agent://` and `history://` only when its Agent has **Read past sessions** on, `mcp://` only when it has MCP servers, and `ssh://` only while **Oppi Docs Hint** is on. In the app, a `proc://` link opens that job's status and output beside the chat.
+
+## After a server restart
+
+Sessions that were running when the server stopped resume when it starts again. A session that was mid-turn gets a short message asking the agent to continue; your own message or **Stop** takes priority. Incognito and Mirror sessions are not resumed. To restart without interrupting turns, see [Restart](server-admin.md#restart).

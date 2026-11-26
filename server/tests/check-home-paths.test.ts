@@ -53,7 +53,7 @@ describe("isExemptPath", () => {
       "clients/apple/OppiTests/Models/PendingFileReferenceTests.swift",
       "clients/apple/scripts/sim-pool-ops.test.ts",
       "server/bench/server-hotpath.bench.ts",
-      "docs/document-viewers.md",
+      "docs/viewers.md",
       "dev/architecture-client.md",
       "server/docs/config-schema.md",
       ".internal/reports/audit.md",

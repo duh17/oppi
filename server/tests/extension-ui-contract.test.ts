@@ -43,7 +43,7 @@ const piExtensionTypesUrl = new URL(
   "../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts",
   import.meta.url,
 );
-const nativeUIContractUrl = new URL("../../docs/extension-native-ui.md", import.meta.url);
+const nativeUIContractUrl = new URL("../../docs/extensions/native-ui.md", import.meta.url);
 
 function currentPiExtensionUIContextMembers(): string[] {
   const sourceFile = ts.createSourceFile(

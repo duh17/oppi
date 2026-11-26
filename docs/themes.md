@@ -1,21 +1,21 @@
 # Custom themes
 
-An Oppi theme is one JSON file of color tokens. The iOS chat, settings, and code surfaces read those tokens. Built-in themes (Dark, OLED, Light, Night) ship in the app. Custom themes live on your server; you import and apply them in **Settings → Appearance**.
+An Oppi theme is one JSON file of color tokens. The app ships Dark, OLED, Light, and Night. Custom themes live on your server; you import and apply them in **Settings → Appearance**.
 
 ## Create or change a theme
 
-- **With Oppi:** in **Settings → Appearance → Custom Themes**, describe a theme in the composer. Oppi starts an Oppi Control session that reads this page and writes the JSON file to the themes folder. To change a theme, swipe it (or touch and hold) and choose **Edit with Session**. For a bundled or Pi TUI theme, the session writes an override with the same filename. See [Edit with Oppi](usage.md#edit-with-oppi).
-- **By hand:** write the file in the themes folder (below), pull to refresh **Custom Themes**, tap the theme to import it, then pick it in the theme picker.
+- **With Oppi:** in **Settings → Appearance → Custom Themes**, describe a theme in the composer. An Oppi Control session writes the JSON file ([Edit with Oppi](settings.md#edit-with-oppi)). To change a theme, swipe it and choose **Edit with Session**.
+- **By hand:** write the file in the themes folder, pull to refresh **Custom Themes**, tap the theme to import it, then pick it in the theme picker.
 
 ## Where files live
 
 | Location | What Oppi does |
 | --- | --- |
 | `$OPPI_DATA_DIR/themes/` if set, otherwise `~/.config/oppi/themes/` | Lists and serves Oppi JSON as-is |
-| `~/.pi/agent/themes/` | Converts Pi TUI themes automatically |
+| `~/.pi/agent/themes/` | Converts Pi TUI themes automatically. TUI-only tokens are dropped. |
 | `server/themes/` in the Oppi repo | Bundled examples shipped with the server |
 
-The filename uses letters, numbers, underscore, and hyphen, and ends in `.json`. Adding or editing a file needs no server restart. The server only reads theme files; you create, change, and delete themes by changing files.
+The filename uses letters, numbers, underscore, and hyphen, and ends in `.json`. A new or changed file needs no server restart.
 
 ## Minimal example
 
@@ -90,18 +90,14 @@ Two optional tokens change how chat rows look. Omit either, or set `""`, for the
 
 ## Contrast
 
-Built-in themes set their contrast automatically, like Pi's system theme ([Earendil](https://earendil.com/posts/system-theme/)). Custom themes are used exactly as written, so check these rules yourself:
+A custom theme is used exactly as written, so check these rules yourself:
 
 - Text on a fill must reach **4.5:1**. That covers user text on `userMessageBg`, assistant text on `bg` and on `assistantMessageBg` when you set it, and inline code (`mdCode`) on `bg` and `bgHighlight`.
 - Keep `userMessageBg` visibly apart from `bg`, and from `assistantMessageBg` when you set it, so your prompts stand out.
 - Keep `userMessageAccent` at least **3:1** against `bg`.
-- Assistant rows recede. Leave `assistantMessageBg` unset unless you want a wash, and keep it close to `bg`.
-
-iOS **Increase Contrast** uses a stronger built-in user fill plus a 1.5 pt border in `userMessageAccent` (or `userMessageText` without an accent). **Differentiate Without Color** adds a "You" caption on user rows. Custom themes get the border and caption, but not the stronger built-in fill.
+- Leave `assistantMessageBg` unset unless you want a wash behind replies, and keep it close to `bg`.
 
 ## Tokens
-
-Your prompts are a card filled with `userMessageBg`. Assistant replies always span the full width. In the **Chat** style they are plain text on `bg`, so your prompts are the only filled surface.
 
 | Group | Key | Paints |
 | --- | --- | --- |
@@ -141,7 +137,3 @@ Your prompts are a card filled with `userMessageBg`. Assistant replies always sp
 | | `thinkingXhigh` | Extra-high and max |
 
 All keys except `assistantMessageBg` and `userMessageAccent` are required.
-
-## Pi TUI conversion
-
-Pi TUI themes in `~/.pi/agent/themes/` use 51 tokens plus variables. Oppi maps the shared Markdown, syntax, diff, tool, and thinking tokens, and derives `bg`, `fg`, and accent colors from the Pi variables. It copies `assistantMessageBg` and `userMessageAccent` when the TUI file has them. TUI-only tokens (`border`, `selectedBg`, `customMessage*`, `bashMode`, and similar) are dropped.

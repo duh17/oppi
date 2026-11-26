@@ -1,0 +1,269 @@
+# Running the server
+
+For the person who operates an Oppi server: configuration, restarts and updates, voice backends, push, the auth module, a reverse proxy, and uninstalling. To install, see [Get started](onboarding.md).
+
+- Config file: `~/.config/oppi/config.json`
+- Data directory: `~/.config/oppi/` (change it with `OPPI_DATA_DIR` or `--data-dir`)
+
+## Config
+
+```bash
+oppi config show
+oppi config get asr.sttEndpoint
+oppi config set asr.sttEndpoint http://127.0.0.1:7936
+oppi config validate
+```
+
+Paths use dot notation. `oppi config set` with no arguments lists the supported keys and their values. Most keys take effect after `oppi server restart`; switches in the app's Server Settings apply at once.
+
+| Key | Sets |
+|---|---|
+| `host`, `port` | The listen address. With `host` unset, the server listens on loopback and this machine's Tailscale addresses, not the local network. `0.0.0.0` serves the local network too. |
+| `tls.mode` | `disabled`, `self-signed`, `tailscale`, or `manual` |
+| `publicUrl`, `proxy.trustedPeers` | The phone-facing origin behind a [reverse proxy](#reverse-proxy) |
+| `runtimeEnv.<NAME>` | An environment variable for sessions and the server, such as a provider API key. Stored in plain text. |
+| `asr.*`, `tts.*` | [Voice](#voice) backends |
+| `push.mode`, `push.relays` | [Push](#push) |
+| `features`, `features.<name>` | Which [features](settings.md#features) the server offers |
+| `experimental.serverDurable` | Offer [durable sessions](sessions.md#durable-sessions) |
+| `serverMetrics.enabled` | Sample CPU, memory, disk, and GPU for the app's **Server Metrics** page |
+| `uploadStore.maxFileBytes`, `uploadStore.maxTurnBytes` | [Attachment](#attachment-uploads) caps |
+| `images.autoResize` | Phones resize images over 2000 px before upload (default `true`) |
+| `fileEditing.hostFiles` | Let paired devices edit [home files](viewers.md#home-files) (default `true`) |
+| `auth.tailscalePairing` | Tailscale pairing (default `true`) |
+| `auth.module` | An [auth module](#auth-module) |
+| `providerQuotas.openaiUseCodexPlan` | [Provider quotas](provider-quotas.md#openai) |
+
+The full list is in [config-schema.md](../server/docs/config-schema.md). Do not put pairing secrets or provider credentials in the file: use `oppi pair` and the app's **Model Providers** screen.
+
+## Restart
+
+`oppi server restart` interrupts running sessions. They resume when the server is back ([After a server restart](sessions.md#after-a-server-restart)).
+
+To wait for running turns to finish first:
+
+```bash
+oppi server restart --drain                 # waits at most 10 minutes
+oppi server restart --drain --max-wait 30m
+oppi server restart --status                # show a pending restart
+oppi server restart --cancel
+```
+
+While a restart is pending:
+
+- Busy sessions finish their current turn.
+- New prompts and follow-ups are held and delivered after the restart, in order. Steering a running turn still goes through.
+- Incognito sessions refuse new messages, because they do not come back.
+
+At the deadline the server restarts anyway.
+
+## Update
+
+- **Installer install:** run the [installer command](onboarding.md#install) again.
+- **Global npm install:** `oppi update`, or **Update** in **Server Settings → About This Server**. The server installs the new version, restarts, and the app reconnects.
+- **Source checkout:** `git pull && npm install && npm run build`. A checkout linked as the global `oppi` can **Rebuild & Restart** from About This Server.
+
+About This Server reads **Update Available** when a newer `oppi-server` is on npm, **Rebuild Available** for a linked source checkout with changes the running build lacks, and **Server Outdated** when the app needs a newer server than is installed.
+
+## Voice
+
+Three features use a voice backend. The app offers each only while its backend is ready. **Server Settings → About This Server → Voice** shows the state of each: **Ready**, **Checking**, **Not reachable**, **Needs sign-in**, or **Not set up**.
+
+| Feature | Config | Backends |
+|---|---|---|
+| Server dictation | `asr.provider`, `asr.sttEndpoint`, `asr.sttModel` | A Yuwp-compatible streaming endpoint, or `asr.provider: xai` with your xAI credential |
+| Read aloud | `tts.provider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language` | `yuwp`, `http` (OpenAI-compatible `POST /v1/audio/speech` returning WAV), or `xai` |
+| Live Voice | `asr.liveVoiceBackend` | `yuwp` (uses `asr.sttEndpoint` and `tts`), `grok-voice`, or `openrouter` |
+
+```bash
+# Dictation: a local Yuwp server, or xAI
+oppi config set asr.sttEndpoint http://127.0.0.1:7936
+oppi config set asr.provider xai
+
+# Read aloud: a local Yuwp server, or a Grok voice
+oppi config set tts '{"provider":"yuwp","endpoint":"http://127.0.0.1:7938","voice":"elena"}'
+oppi config set tts '{"provider":"xai","voice":"eve"}'
+
+oppi server restart
+```
+
+- Dictation and read aloud need a restart. Live Voice reads its config at each call.
+- An HTTP backend counts as reachable when its origin answers any HTTP response, so a wrong path still reads **Ready** and a wrong port reads **Not reachable**. A cloud backend reads **Ready** once it has a credential.
+- When the server offers no dictation backend, the mic records on-device even with the engine set to **Server**.
+- A voice extension reads its own endpoint from `runtimeEnv`, for example `oppi config set runtimeEnv.TTS_BASE_URL http://127.0.0.1:7937`.
+
+Details: [Dictation / ASR](../server/docs/asr.md) and [Voice replies / TTS](../server/docs/tts.md).
+
+### Dictation Dictionary
+
+Short lists of names and terms that help dictation, for all workspaces or one. Edit them in **Server Settings → Dictation Dictionary**, in Workspace Settings, or from the host:
+
+```bash
+oppi dictionary list
+oppi dictionary add --phrase 'Project name'
+oppi dictionary add --workspace <id> --phrase 'Workspace term'
+```
+
+The lists are hints, not guaranteed corrections. For server dictation, the phone asks before it sends phrases to the server and its speech provider. Live Voice on the `yuwp` backend always sends the call's phrases with its audio.
+
+## Push
+
+Push needs no server setup. The server offers it through Oppi's relay and sends nothing until a device [turns it on](notifications.md).
+
+| Key | Value |
+|---|---|
+| `push.mode` | `relay` (default) or `off`. `off` hides the phone's push switch for this server. |
+| `push.relays` | `[primary]` or `[primary, standby]` HTTPS origins. Default `["https://push.oppi.chaosdonkey.dev"]`. |
+
+Only Oppi's relay reaches App Store and TestFlight builds, because a relay needs the Apple push key of the team that signs the app. Set `push.relays` only if you build and sign Oppi yourself, and then run the relay from [`relay/`](../relay/README.md). The design and threat model are in [protocol/push/spec.md](../protocol/push/spec.md).
+
+## Attachment uploads
+
+Attachments have no fixed size limit. The server refuses an upload only when it would leave less than 2 GB or 5% of the upload volume free. To set a cap, in bytes:
+
+```bash
+oppi config set uploadStore.maxFileBytes 10737418240   # 10 GB per file
+oppi config set uploadStore.maxTurnBytes 21474836480   # 20 GB per message
+```
+
+Uploads are copied into the workspace's `.pi/attachments/` when the message is sent.
+
+## Auth module
+
+`auth.module` is the absolute path of an ES module that adds your own policy to network access. It exports one or both of these functions; each can be async:
+
+```js
+// Admit or refuse every network request, before the device token is checked.
+export function gate(req) {
+  // req: { transport: "http" | "ws", method, path, headers, clientIp? }
+  return req.headers["cf-access-jwt-assertion"] ? { allow: true } : { allow: false, status: 403, reason: "Forbidden" };
+}
+
+// Approve a pairing that has no invite: POST /pair with { devicePublicKey, deviceName, credential }.
+export async function approvePairing(req) {
+  // req: { method: "custom", deviceName, devicePublicKey, keyThumbprint, credential, clientIp?, headers }
+  return req.credential === process.env.MY_PAIRING_SECRET
+    ? { allow: true, source: "my-sso" }
+    : { allow: false, reason: "bad credential" };
+}
+```
+
+- The module loads once at startup. If it cannot load, the server keeps running but refuses every network request; it never falls back to running without the module. The local `oppi` CLI keeps working, so you can fix the path.
+- A gate that throws refuses the request.
+- An approved custom pairing still alerts the other devices and waits for [approval](onboarding.md#more-devices) on one of them.
+- Device keys, access tokens, revocation, and the local CLI's socket are not pluggable.
+
+## Reverse proxy
+
+Run Oppi on a private listener and put your own HTTPS domain in front of it. `host`, `port`, and `tls` describe the listener; `publicUrl` is what the phone uses.
+
+```bash
+oppi config set host 127.0.0.1
+oppi config set port 7750
+oppi config set tls.mode disabled
+oppi config set publicUrl https://oppi.example.com
+oppi config set proxy.trustedPeers '["127.0.0.1/32","::1/128"]'
+oppi config validate
+oppi server restart
+oppi pair
+```
+
+Rules:
+
+- `publicUrl` is HTTPS only, with no path.
+- `proxy.trustedPeers` lists the proxy's address as Oppi sees it (usually loopback or a private IP), not the phone's.
+- The proxy must overwrite `X-Forwarded-For` and `X-Forwarded-Proto: https`, not append to them.
+- Do not publish the backend port, and do not disable the proxy's certificate check of the backend.
+- `tls.mode=cloudflare` is not supported. Terminate TLS at the proxy.
+- Tailscale pairing is unavailable while `publicUrl` is set.
+- A browser login or JavaScript challenge in front of Oppi, such as Cloudflare Access, is not supported.
+
+**Caddy:**
+
+```caddyfile
+oppi.example.com {
+  reverse_proxy 127.0.0.1:7750
+}
+```
+
+**nginx:**
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name oppi.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name oppi.example.com;
+    ssl_certificate     /etc/letsencrypt/live/oppi.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/oppi.example.com/privkey.pem;
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass http://127.0.0.1:7750;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+**Cloudflare Tunnel:**
+
+```yaml
+ingress:
+  - hostname: oppi.example.com
+    service: http://127.0.0.1:7750
+  - service: http_status:404
+```
+
+**An HTTPS backend.** To keep TLS between the proxy and Oppi, set `tls.mode` to `self-signed` or `manual`, keep `proxy.trustedPeers`, and make the proxy verify Oppi's certificate. Here `trustedPeers` only lets Oppi read the proxy's `X-Forwarded-For`; it does not skip certificate verification. With a Cloudflare Tunnel, `trustedPeers` is the address the `cloudflared` connector connects from, often loopback.
+
+| Proxy | Settings |
+|---|---|
+| Caddy | `reverse_proxy https://127.0.0.1:7750` with `header_up Host {hostport}` and `transport http { tls_trust_pool file /path/to/oppi/tls/self-signed/ca.crt; tls_server_name localhost }` |
+| nginx | `proxy_pass https://127.0.0.1:7750; proxy_ssl_verify on; proxy_ssl_trusted_certificate /path/to/oppi/tls/self-signed/ca.crt; proxy_ssl_server_name on; proxy_ssl_name localhost;` nginx does not verify the backend unless `proxy_ssl_verify` is `on`. |
+| Cloudflare Tunnel | `service: https://localhost:7750` with `originRequest: { caPool: /path/to/oppi/tls/self-signed/ca.crt, originServerName: localhost }` |
+
+## Uninstall
+
+On the machine that runs the server, as the user that installed it:
+
+```bash
+oppi uninstall                 # asks whether to delete the data folder
+oppi uninstall --delete-data
+oppi uninstall --keep-data
+```
+
+Without a terminal and without a flag, it keeps the data folder. If `oppi` is not found, run `~/.oppi/bin/oppi uninstall`.
+
+It removes:
+
+- the background service, or the `oppi serve` process the installer started;
+- Linux lingering, if Oppi turned it on;
+- the `PATH` line the installer added to your shell profile, and the `~/.local/bin/oppi` link;
+- `~/.oppi`: the Node.js it downloaded, the server releases, and logs;
+- the `auto-name` entry in Pi's settings, if you turned it on;
+- the data folder (`~/.config/oppi`), if you say yes: config, TLS certificates, paired devices, sessions, worktrees, and logs.
+
+It leaves:
+
+- **An npm install.** It prints the command to finish: `npm uninstall -g oppi-server`.
+- **Pi.** `~/.pi/agent` (provider sign-ins, sessions, skills, extensions, settings) belongs to Pi.
+- **The sandbox image cache** in `~/.cache/gondolin`.
+- **Your repositories.** After the data folder is deleted, run `git worktree prune` in a repository to forget Oppi's worktrees.
+
+`oppi server uninstall` removes only the background service. To remove one device from a server that keeps running, revoke it with `oppi devices revoke <id>`.

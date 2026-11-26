@@ -2868,7 +2868,7 @@ struct SSHTerminalTests {
         #expect(runs.count == 1) // the oversized file never reached the host
         #expect(runs[0].input == Data([1, 2, 3]))
         // One shell word for a fish login shell. What the script does is proven
-        // by running it (see docs/ssh-terminal.md), not by pinning its text.
+        // by running it (see docs/terminal.md), not by pinning its text.
         let command = runs[0].command
         #expect(command.hasPrefix("sh -c 'umask 077; "))
         #expect(command.hasSuffix("'"))

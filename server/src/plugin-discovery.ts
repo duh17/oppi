@@ -112,7 +112,7 @@ export async function discoverPiPackage(dir: string): Promise<Discovery> {
         {
           path: real,
           error:
-            "package.json: `oppi.durable` is no longer read; add a `server.ts` facet (docs/extensions.md#plugins)",
+            "package.json: `oppi.durable` is no longer read; add a `server.ts` facet (docs/extensions/plugins.md)",
         },
       ],
     };

@@ -37,15 +37,18 @@ describe("Oppi documentation prompt hint", () => {
     }
   });
 
-  it("names the packaged docs folder and only pages that exist in it", () => {
+  it("names the packaged docs folder and only pages and folders that exist in it", () => {
     const docsPath = getOppiDocsPath();
     const hint = buildOppiSystemPromptAppend();
 
     expect(docsPath).toBeDefined();
     expect(hint).toContain(docsPath);
-    const pages = hint?.match(/[\w-]+\.md\b/g) ?? [];
+    const pages = hint?.match(/[\w/-]+\.md\b/g) ?? [];
     expect(pages.length).toBeGreaterThan(0);
     for (const page of pages) expect(existsSync(join(docsPath!, page)), page).toBe(true);
+    const folders = (hint?.match(/^- [\w-]+\/(?=:)/gm) ?? []).map((line) => line.slice(2));
+    expect(folders.length).toBeGreaterThan(0);
+    for (const folder of folders) expect(existsSync(join(docsPath!, folder)), folder).toBe(true);
   });
 
   it("keeps the optional capability guide behind saved-Agent replacement authority", async () => {

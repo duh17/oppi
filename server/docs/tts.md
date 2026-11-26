@@ -40,7 +40,7 @@ Other fields in `details` are not part of this contract; clients ignore them.
 
 After storage, `audio` holds `kind`, `id`, `mimeType`, `fileName`, `sizeBytes`, and `storageKey`, plus `sha256` and `durationSeconds` when known. Clients fetch the bytes by session ID and attachment ID, not from `path` or `storageKey`.
 
-The simplest way to get an `id` is `ctx.attachments.addFile()`. It is an Oppi addition to the tool context, not a portable Pi API, so the example casts `ctx` to reach it; see [Attachment rendering](../../docs/attachment-rendering.md#store-a-file). `addFile` is synchronous.
+The simplest way to get an `id` is `ctx.attachments.addFile()`. It is an Oppi addition to the tool context, not a portable Pi API, so the example casts `ctx` to reach it; see [Attachment rendering](../../docs/extensions/attachments.md#store-a-file). `addFile` is synchronous.
 
 ```ts
 onUpdate?.({
@@ -120,4 +120,4 @@ In **Settings → Voice & Dictation → Voice Replies**:
 - **Manual** — keep audio replies tap-to-play.
 - **Agent decides** (the default) — follow each reply's playback behavior.
 
-A tool can change the current session's mode by returning `details: { kind: "voice_reply_mode", mode }` in a successful result, where `mode` is `manual`, `autoplay`, or `default`; `default` or a missing `mode` clears the session override. The tool must be named `voice_reply_mode`, or declare `outputPresentation.settingEffect: "voiceReplyMode"` in its mobile renderer; see [Extensions](../../docs/extensions.md). The override is stored on the device. For example, a user can say “keep this chat manual” or “for this session, let the agent decide.” Oppi ships no such tool; an extension provides it.
+A tool can change the current session's mode by returning `details: { kind: "voice_reply_mode", mode }` in a successful result, where `mode` is `manual`, `autoplay`, or `default`; `default` or a missing `mode` clears the session override. The tool must be named `voice_reply_mode`, or declare `outputPresentation.settingEffect: "voiceReplyMode"` in its mobile renderer; see [Extensions](../../docs/extensions/index.md). The override is stored on the device. For example, a user can say “keep this chat manual” or “for this session, let the agent decide.” Oppi ships no such tool; an extension provides it.

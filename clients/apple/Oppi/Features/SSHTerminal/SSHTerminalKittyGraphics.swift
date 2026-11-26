@@ -38,7 +38,7 @@ enum SSHTerminalKittyLayer: Int, CaseIterable {
 /// One Kitty graphics placement resolved into this viewport. Only real
 /// placements appear here: libghostty reports no geometry for Unicode
 /// placeholder (virtual) placements, so those are skipped (see
-/// docs/ssh-terminal.md). The layer comes from the iterator's own z filter.
+/// docs/terminal.md). The layer comes from the iterator's own z filter.
 struct SSHTerminalKittyPlacement: Equatable {
     let imageID: UInt32
     let layer: SSHTerminalKittyLayer

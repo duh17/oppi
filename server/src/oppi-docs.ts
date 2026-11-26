@@ -4,12 +4,7 @@ import { fileURLToPath } from "node:url";
 import { OPPI_CLI_SYSTEM_PROMPT_HINT } from "./oppi-cli-prompt.js";
 import type { ServerConfig } from "./types.js";
 
-const REQUIRED_OPPI_DOCS = [
-  "extensions.md",
-  "extension-native-ui.md",
-  "attachment-rendering.md",
-  "server-configuration.md",
-] as const;
+const REQUIRED_OPPI_DOCS = ["index.md", "extensions/index.md"] as const;
 
 export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
@@ -60,13 +55,11 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
     return undefined;
   }
 
-  // One folder path, not one per page: the path is long, and its pages are named below.
+  // Paid on every request, so it names the folder once and the index, which lists the pages.
   return [
     `Oppi's docs, for questions about Oppi itself, are in ${docsPath}:`,
-    "- server-configuration.md: config CLI, dictation and read aloud, push, MCP",
-    "- extensions.md: what Oppi loads into a session, plugins",
-    "- extension-native-ui.md: extension prompts, widgets and native blocks",
-    "- attachment-rendering.md: images, audio and video",
+    "- index.md: lists every page",
+    "- extensions/: extension authoring",
     "Before you change anything about Oppi, read the whole page and the .md pages it links.",
   ].join("\n");
 }

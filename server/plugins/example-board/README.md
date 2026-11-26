@@ -17,10 +17,10 @@ Plugins run only in durable sessions, so turn on **Server Settings → Durable S
 oppi extensions enable example-board
 ```
 
-Or turn it on in **Server Settings → Extensions**. New sessions get the tool at once; an open session gets it the next time it attaches. `oppi extensions disable example-board` turns it off again.
+Or turn it on from its page under **Extensions** in the sidebar. New sessions get the tool at once; an open session gets it the next time it attaches. `oppi extensions disable example-board` turns it off again.
 
 Start a durable session and ask it to "add 'Write the release notes' to the board". The pill appears; tap it, then tap **Done**.
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tool, the surface `id`, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Composable surfaces](../../../docs/extension-native-ui.md#composable-surfaces-version-2) and [Plugins](../../../docs/extensions.md#plugins).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tool, the surface `id`, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Panels](../../../docs/extensions/native-ui.md#panels-version-2) and [Plugins](../../../docs/extensions/plugins.md).

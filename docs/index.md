@@ -1,31 +1,41 @@
-# Oppi docs
+# Oppi
 
-Oppi is a native Apple client for a server you run yourself. It shows [Pi](https://github.com/earendil-works/pi) coding sessions on iPhone and iPad.
+Oppi runs [Pi](https://github.com/earendil-works/pi) coding sessions on a computer you own and shows them on your iPhone and iPad. Your code, keys, and models stay on that computer.
 
-The docs have two tracks: **daily use** and **extension authoring**. Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
+Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI are in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
 
-## Daily use
+## Start here
 
-- [Onboarding and pairing](onboarding.md): install the server, pair devices, approve new devices
-- [Uninstall Oppi](uninstall.md): remove the server and everything it added
-- [Using Oppi](usage.md): screens, prompt vs steer vs follow-up, Quick Session, files, voice, keyboard and pointer, Agents and schedules, **Edit with Oppi**, server settings
-- [Custom themes](themes.md): JSON themes on the server, tokens, contrast
-- [Server configuration](server-configuration.md): config CLI, voice, push, MCP, project trust, auth module
-- [Reverse proxy](reverse-proxy.md): put Oppi behind Caddy, nginx, or Cloudflare Tunnel
-- [Sandbox workspaces](sandbox.md): run agent tools in a VM
-- [Oppi Mirror](oppi-mirror.md): show a live terminal Pi session in Oppi
-- [Terminal](ssh-terminal.md): shell on a saved host
-- [Document viewers](document-viewers.md): viewers, wiki links, Org files, EPUB books, file editing
-- [Provider quotas](provider-quotas.md): remaining quota and pace
-- [Deep links](deeplinks.md): `oppi://` links
-- [Pane layouts](layouts.md): layout files and `oppi-layout` blocks that arrange panes, for agents and people
-- [Support](support.md) and [Privacy](privacy.md)
-- [Screenshots](https://github.com/duh17/oppi/tree/main/docs/demo)
+1. [Get started](onboarding.md): install the server, connect a model provider, pair your phone.
+2. [Sessions](sessions.md): start one, steer it while it works, stop it, review what it changed.
+3. [Notifications](notifications.md): hear when a session needs you.
 
-## Extension authoring
+## Find a setting
 
-Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds.
+[Settings](settings.md) lists every settings screen and what is on it.
 
-- [Oppi extension behavior](extensions.md): what Oppi loads, mobile rules, Oppi event channels, durable extensions
-- [Extension native UI](extension-native-ui.md): API reference for prompts, widgets, and native blocks
-- [Attachment rendering](attachment-rendering.md): images, audio, video, and inline Markdown embeds
+## Go further
+
+- [Agents and schedules](agents.md): saved roles with their own tools, model, and instructions, and runs on a timer
+- [MCP servers](mcp.md): connect outside tools
+- [Sandbox workspaces](sandbox.md): run a session's tools in a VM
+- [Panes and keyboard](panes.md): files, Git, web pages, and terminals beside a chat on iPad
+- [Viewers and the editor](viewers.md): files, tables, math, diagrams, maps, books, and editing
+- [Terminal](terminal.md): a shell on a saved host, with Herdr and Rex
+- [Oppi Mirror](oppi-mirror.md): show a terminal Pi session in Oppi
+- [Running the server](server-admin.md): config, voice backends, reverse proxy, updates, uninstall
+
+## Build an extension
+
+Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds:
+
+- [Extensions in Oppi](extensions/index.md): what loads, tool output, and making an extension work on a phone
+- [Native UI](extensions/native-ui.md): prompts, widgets, and panels
+- [Attachments](extensions/attachments.md): images, audio, video, and Markdown embeds
+- [Plugins](extensions/plugins.md): extensions for durable sessions
+
+## Reference
+
+[Deep links](deeplinks.md) · [Pane layouts](layouts.md) · [Custom themes](themes.md) · [Provider quotas](provider-quotas.md) · [Screenshots](https://github.com/duh17/oppi/tree/main/docs/demo)
+
+[Support](support.md) · [Privacy](privacy.md)

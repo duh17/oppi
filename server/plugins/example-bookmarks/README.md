@@ -16,10 +16,10 @@ Plugins run only in durable sessions, so turn on **Server Settings → Durable S
 oppi extensions enable example-bookmarks
 ```
 
-Or turn it on in **Server Settings → Extensions**. New sessions get the tools at once; an open session gets them the next time it attaches. `oppi extensions disable example-bookmarks` turns it off again.
+Or turn it on from its page under **Extensions** in the sidebar. New sessions get the tools at once; an open session gets them the next time it attaches. `oppi extensions disable example-bookmarks` turns it off again.
 
 Start a durable session (in Quick Session, tap the **Classic** pill to make it **∞ Durable**; or `oppi session create --engine durable`) and ask it to "bookmark https://example.com as Example, then list my bookmarks".
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Plugins](../../../docs/extensions.md#plugins).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Plugins](../../../docs/extensions/plugins.md).

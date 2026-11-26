@@ -15,7 +15,7 @@ Plugins run only in durable sessions, so turn on **Server Settings → Durable S
 oppi extensions enable example-shelf
 ```
 
-Or turn it on in **Server Settings → Extensions**. New sessions get the shelf at once; an open session gets it the next time it attaches. `oppi extensions disable example-shelf` turns it off again.
+Or turn it on from its page under **Extensions** in the sidebar. New sessions get the shelf at once; an open session gets it the next time it attaches. `oppi extensions disable example-shelf` turns it off again.
 
 Start a durable session and ask it to write a file. After its tool call the pill appears; tap it, then tap a tile.
 
@@ -25,4 +25,4 @@ The server records the files a session's `edit` and `write` calls name, and noth
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and the surface `id`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Tiles](../../../docs/extension-native-ui.md#tiles) and [Plugins](../../../docs/extensions.md#plugins).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and the surface `id`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Tiles](../../../docs/extensions/native-ui.md#tiles) and [Plugins](../../../docs/extensions/plugins.md).

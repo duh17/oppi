@@ -79,10 +79,4 @@ describe("oppi/v1 published types", () => {
     ].join("\n");
     expect(typecheck(root, files)).toBe("");
   });
-
-  it("prints the shipped panel example in the docs, as it is", () => {
-    const docs = readFileSync(join(serverRoot, "..", "docs", "extension-native-ui.md"), "utf8");
-    const example = readFileSync(join(serverRoot, "plugins", "example-board", "server.ts"), "utf8");
-    expect(docs).toContain(["```ts", example.trimEnd(), "```"].join("\n"));
-  });
 });

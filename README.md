@@ -44,7 +44,7 @@ Oppi renders extension prompts, confirmations, editor requests, status, and widg
 
 The Workspaces tab opens **All Sessions** for the active server. It keeps **Your Turn** and **Working** at the top, groups recent stopped sessions by day, and shows each workspace name. Use the sidebar or drawer to manage saved Agents and schedules, collapse the workspace list, open App Settings, or browse a workspace's sessions, files, and settings.
 
-**Edit with Oppi** (and the create composers for Agents, schedules, themes, and workspaces) opens a new **Oppi Control** session for each request. It runs on the server's durable engine, with or without `experimental.serverDurable`. It uses Oppi's own setup prompt, with no global `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`, or Skills. Its tools are one tool per Oppi action and `oppi` for any other CLI command, each write behind a confirm card, plus `codemode`, `ask`, `read`, `bash`, `edit`, and `write`. It runs as the server host user; commands it runs through `bash` get no card. See [Oppi Control sessions](docs/extensions.md#oppi-control-sessions). You can also use the native forms in the same sheets.
+**Edit with Oppi** (and the create composers for Agents, schedules, themes, and workspaces) opens a new **Oppi Control** session for each request. It runs on the server's durable engine, with or without `experimental.serverDurable`. It uses Oppi's own setup prompt, with no global `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`, or Skills. Its tools are one tool per Oppi action and `oppi` for any other CLI command, each write behind a confirm card, plus `codemode`, `ask`, `read`, `bash`, `edit`, and `write`. It runs as the server host user; commands it runs through `bash` get no card. See [Edit with Oppi](docs/settings.md#edit-with-oppi). You can also use the native forms in the same sheets.
 
 **Quick Session** starts a session without opening a workspace first. Launch it from Oppi, Control Center, the Action Button, Spotlight, Siri, or Shortcuts. The **Live Voice** control starts a new session straight into a Live Voice call, and the Shortcuts **New Session** action picks the mode (Message, Dictation, Live Voice), Agent, workspace, text, and image.
 
@@ -58,7 +58,7 @@ On a Mac or Linux machine, install the server, start it as a background service,
 curl -fsSL https://raw.githubusercontent.com/duh17/oppi/main/install.sh | sh
 ```
 
-Run it again to upgrade. [Onboarding](docs/onboarding.md) lists what it changes and how to do the same from the iPhone over SSH. Sessions need at least one model provider: add one in the app under **Server Settings → Model Providers**, or see [Connect a model provider](docs/onboarding.md#connect-a-model-provider). The background service does not read your shell's environment, so a provider API key variable such as `ANTHROPIC_API_KEY` reaches it only through `runtimeEnv`; it applies directly to a foreground `oppi serve`. `oppi doctor` warns when no provider has credentials. Sandbox workspaces also need QEMU. Self-signed TLS on Linux also requires `openssl` on PATH.
+Run it again to upgrade. [Get started](docs/onboarding.md) lists what it changes and how to do the same from the iPhone over SSH. Sessions need at least one model provider: add one in the app under **Server Settings → Model Providers**, or see [Connect a model provider](docs/onboarding.md#connect-a-model-provider). The background service does not read your shell's environment, so a provider API key variable such as `ANTHROPIC_API_KEY` reaches it only through `runtimeEnv`; it applies directly to a foreground `oppi serve`. `oppi doctor` warns when no provider has credentials. Sandbox workspaces also need QEMU. Self-signed TLS on Linux also requires `openssl` on PATH.
 
 To manage Node.js 22.19+ yourself, install with npm instead:
 
@@ -84,7 +84,7 @@ npm install -g oppi-server@latest
 npm uninstall -g oppi-server
 ```
 
-On iPhone, **Server Settings** can update a globally installed `oppi-server` with one tap and reconnect after the process restarts. Other install kinds show the host command to copy; for an installer install that is the installer command. See [Using Oppi](docs/usage.md#server-settings).
+On iPhone, **Server Settings** can update a globally installed `oppi-server` with one tap and reconnect after the process restarts. Other install kinds show the host command to copy; for an installer install that is the installer command. See [Update](docs/server-admin.md#update).
 
 With the default HTTP/TLS transport, the phone must reach the server over LAN, Tailscale, or a public hostname. For remote HTTP pairing, include the host in the invite:
 
@@ -116,7 +116,7 @@ cd oppi/server
 bash setup.sh
 ```
 
-The root `install.sh` is the managed installer from [Onboarding](docs/onboarding.md#install); it installs the published package, not the checkout.
+The root `install.sh` is the managed installer from [Get started](docs/onboarding.md#install); it installs the published package, not the checkout.
 
 For regular use, use the installer from [Quick start](#quick-start), or npm.
 
@@ -130,7 +130,7 @@ oppi server restart    # restart
 oppi server uninstall  # remove the service
 ```
 
-To remove Oppi and everything it added to the machine, run `oppi uninstall` ([Uninstall Oppi](docs/uninstall.md)).
+To remove Oppi and everything it added to the machine, run `oppi uninstall` ([Uninstall](docs/server-admin.md#uninstall)).
 
 ## Commands
 
@@ -153,7 +153,7 @@ oppi token rotate            # rotate owner bearer token
 oppi update                  # update the npm-installed server and CLI
 ```
 
-You can manage saved Agents and schedules from the Oppi sidebar or server CLI/API. Saved Agents store reusable definitions and can use an emoji, an SF Symbol, a Genmoji, or an image imported from Photos or Files as an icon. Any photo works; an animated WebP can be up to 1 MB, and GIF is not supported. A symbol icon can also carry an SF Symbols animation (bounce, pulse, breathe, wiggle, or rotate). Every icon kind draws on the same rounded tile in the theme's colour. An icon plays on the Agent's page, on its row in the Agents list, and in the icon picker, and a session row plays it for a moment when its session needs you; everywhere else it holds still, and Reduce Motion or Low Power Mode keeps it still. The icon appears in Agent management and sessions started from that Agent. Clearing it restores the generic Agent icon. See [Animated icons](docs/usage.md#animated-icons) for limits, framing, and the commands that make one.
+You can manage saved Agents and schedules from the Oppi sidebar or server CLI/API. Saved Agents store reusable definitions and can use an emoji, an SF Symbol, a Genmoji, or an image imported from Photos or Files as an icon. Any photo works; an animated WebP can be up to 1 MB, and GIF is not supported. A symbol icon can also carry an SF Symbols animation (bounce, pulse, breathe, wiggle, or rotate). Every icon kind draws on the same rounded tile in the theme's colour. An icon plays on the Agent's page, on its row in the Agents list, and in the icon picker, and a session row plays it for a moment when its session needs you; everywhere else it holds still, and Reduce Motion or Low Power Mode keeps it still. The icon appears in Agent management and sessions started from that Agent. Clearing it restores the generic Agent icon. See [Icons](docs/agents.md#icons) for limits and framing.
 
 Schedules support `at`, `every`, and `cron` triggers. Each schedule can target a workspace, saved Agent, or existing session. Oppi keeps run history for manual and approved automatic runs.
 
@@ -167,31 +167,32 @@ There is no Mac app at the moment. The experimental AppKit Mac app is retired; t
 
 ## Docs
 
-Start at [docs/index.md](docs/index.md). Public docs are two tracks: daily use and extension authoring. Pi slash commands, skills, compaction, and the TUI stay in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
+Start at [docs/index.md](docs/index.md). Pi slash commands, skills, compaction, and the TUI stay in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
 
 ### Daily use
 
-- [Onboarding and pairing](docs/onboarding.md)
-- [Uninstall Oppi](docs/uninstall.md)
-- [Using Oppi](docs/usage.md) — screens, prompt vs steer vs follow-up, Quick Session, files, voice, Edit with Oppi
-- [Custom themes](docs/themes.md)
-- [Server configuration](docs/server-configuration.md)
-- [Reverse proxy](docs/reverse-proxy.md)
+- [Get started](docs/onboarding.md): install, connect a provider, pair
+- [Sessions](docs/sessions.md): prompt, steer, follow up, stop, review changes
+- [Settings](docs/settings.md): every settings screen
+- [Agents and schedules](docs/agents.md)
+- [Notifications](docs/notifications.md)
+- [MCP servers](docs/mcp.md)
 - [Sandbox workspaces](docs/sandbox.md)
+- [Panes and keyboard](docs/panes.md)
+- [Viewers and the editor](docs/viewers.md)
+- [Terminal](docs/terminal.md)
 - [Oppi Mirror](docs/oppi-mirror.md)
-- [Terminal](docs/ssh-terminal.md)
-- [Document viewers](docs/document-viewers.md)
-- [Provider quotas](docs/provider-quotas.md)
-- [Deep links](docs/deeplinks.md)
-- [Support](docs/support.md)
-- [Privacy](docs/privacy.md)
+- [Running the server](docs/server-admin.md): config, voice, reverse proxy, updates, uninstall
+- Reference: [deep links](docs/deeplinks.md), [pane layouts](docs/layouts.md), [custom themes](docs/themes.md), [provider quotas](docs/provider-quotas.md)
+- [Support](docs/support.md) and [Privacy](docs/privacy.md)
 - [Screenshots](docs/demo/)
 
 ### Extension authoring
 
-- [Extension behavior](docs/extensions.md) — what Oppi loads, mobile rules, Oppi event channels, durable extensions; Pi owns the tool API
-- [Extension native UI](docs/extension-native-ui.md)
-- [Attachment rendering](docs/attachment-rendering.md)
+- [Extensions in Oppi](docs/extensions/index.md): what loads, tool output, event channels; Pi owns the tool API
+- [Native UI](docs/extensions/native-ui.md)
+- [Attachments](docs/extensions/attachments.md)
+- [Plugins](docs/extensions/plugins.md)
 - [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
 
 ## Contributor docs
