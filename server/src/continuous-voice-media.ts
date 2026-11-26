@@ -778,7 +778,7 @@ export class VoiceCallMediaCoordinator {
           { callId: session.callId, controllerLeaseEpoch: session.controllerLeaseEpoch },
           session.frontend,
         );
-        session.frontend.send({ type: "voice_call_state", ...state });
+        if (state) session.frontend.send({ type: "voice_call_state", ...state });
         return;
       }
       case "delegation_requested": {

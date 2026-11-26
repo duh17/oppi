@@ -433,8 +433,8 @@ export class WsMessageHandler {
         return;
       }
 
-      const existing = voiceCalls.snapshot(msg.callId);
-      if (existing.controlSessionId !== session.id) {
+      const existing = voiceCalls.snapshotIfKnown(msg.callId);
+      if (existing && existing.controlSessionId !== session.id) {
         throw new Error("Voice call belongs to a different session");
       }
 
@@ -472,20 +472,33 @@ export class WsMessageHandler {
         return;
       }
 
-      const state =
-        msg.type === "voice_call_keepalive"
-          ? voiceCalls.keepAlive(msg, frontend)
-          : voiceCalls.endCall(msg, frontend);
-      if (msg.type === "voice_call_end") {
-        await this.deps.voiceMedia?.detach(frontend.connectionId);
+      if (msg.type === "voice_call_keepalive") {
+        const state = voiceCalls.keepAlive(msg, frontend);
+        send({ type: "voice_call_state", ...state });
+        if (requestId) {
+          send(
+            runtimeCommandSuccess(msg.type, requestId, {
+              callId: state.callId,
+              controllerLeaseEpoch: state.controllerLeaseEpoch,
+              eventSeq: state.eventSeq,
+            }),
+          );
+        }
+        return;
       }
-      send({ type: "voice_call_state", ...state });
+
+      // The phone's hang-up. A call this server already ended (its start failed) or no
+      // longer keeps is over either way, so the hang-up succeeds and the phone's call
+      // surface always clears.
+      const ended = voiceCalls.endCall(msg, frontend);
+      await this.deps.voiceMedia?.detach(frontend.connectionId);
+      if (ended) send({ type: "voice_call_state", ...ended });
       if (requestId) {
         send(
           runtimeCommandSuccess(msg.type, requestId, {
-            callId: state.callId,
-            controllerLeaseEpoch: state.controllerLeaseEpoch,
-            eventSeq: state.eventSeq,
+            callId: msg.callId,
+            controllerLeaseEpoch: msg.controllerLeaseEpoch,
+            ...(ended ? { eventSeq: ended.eventSeq } : {}),
           }),
         );
       }

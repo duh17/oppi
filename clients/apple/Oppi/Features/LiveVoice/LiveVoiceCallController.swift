@@ -280,11 +280,13 @@ final class LiveVoiceCallController {
     /// Ends the call for good. Only End, the server, or a dead link end a call: leaving its
     /// chat does not. End also dismisses a failure the call surface is showing.
     func end() async {
+        // End is the person's word on the call: the surface clears now and nothing here waits
+        // for the server. A start it never confirmed is still ended when its snapshot lands
+        // (`endsOrphanedCall`), and a call it already ended or no longer has is over either
+        // way. So a failed call can always be hung up, even when its reason was on screen.
         failureAfterEnd = nil
-        if !isLive, lastError != nil {
-            lastError = nil
-            statusText = Self.listening
-        }
+        lastError = nil
+        if !isLive { statusText = Self.listening }
         await finishCall()
     }
 
@@ -310,12 +312,15 @@ final class LiveVoiceCallController {
             return
         }
 
-        // Start was sent but the server has not confirmed a callId yet. Keep
-        // the stream open so the late snapshot can be ended instead of orphaned.
+        // Start was sent but the server has not confirmed a callId yet. The composer is free
+        // at once, whatever the start does; this controller keeps waiting only to end the call
+        // the start may still create (`endsOrphanedCall`, retired by the call center).
         if startSent || pendingRequestId != nil {
             endsOrphanedCall = true
             isLive = false
+            isStarting = false
             connectedAt = nil
+            lastError = nil
             statusText = "Listening"
             invalidateStartWaiter()
             return

@@ -99,6 +99,18 @@ function dispatch(harness: HandlerHarness, msg: ClientMessage): Promise<void> {
   });
 }
 
+/** A voice command from a paired phone, the way the bound call stream sends it. */
+function voiceCommand(harness: HandlerHarness, msg: ClientMessage): Promise<void> {
+  return harness.handler.handleClientMessage(
+    harness.session,
+    msg,
+    (outbound) => {
+      harness.sent.push(outbound);
+    },
+    { connId: "connection-1", authenticatedDeviceId: "paired-device-1" },
+  );
+}
+
 describe("WsMessageHandler", () => {
   it("rejects legacy raw image prompt transport", async () => {
     const harness = makeHarness();
@@ -709,6 +721,78 @@ describe("WsMessageHandler", () => {
         success: false,
         error: "stop failed",
       },
+    ]);
+  });
+
+  it("answers a hang-up for a call the server already ended with success, not an error", async () => {
+    const harness = makeHarness();
+    const voiceCalls = new VoiceCallController({ nextCallId: () => "call-ended" });
+    harness.handler = new WsMessageHandler({
+      sessions: harness.sessions as unknown as WsMessageHandlerDeps["sessions"],
+      ensureSessionContextWindow: harness.ensureSessionContextWindow,
+      voiceCalls,
+      voiceMedia: {
+        attach: vi.fn(async () => {}),
+        detach: vi.fn(async () => {}),
+      } as unknown as WsMessageHandlerDeps["voiceMedia"],
+    });
+
+    await voiceCommand(harness, {
+      type: "voice_call_start",
+      clientCallId: "client-call-1",
+      requestId: "req-start",
+    });
+    const started = harness.sent.find((message) => message.type === "voice_call_state");
+    if (started?.type !== "voice_call_state") throw new Error("no call state");
+    const end = {
+      type: "voice_call_end" as const,
+      callId: started.callId,
+      controllerLeaseEpoch: started.controllerLeaseEpoch,
+    };
+    await voiceCommand(harness, { ...end, requestId: "req-end" });
+    harness.sent.length = 0;
+
+    // The phone hangs up again: its start had already failed into an ended call, or a server
+    // restart forgot it. Either way the call is over and the phone's hang-up is not an error.
+    await voiceCommand(harness, { ...end, requestId: "req-end-again" });
+
+    expect(harness.sent).toEqual([
+      expect.objectContaining({
+        type: "voice_call_state",
+        callId: "call-ended",
+        lifecycle: "ended",
+      }),
+      expect.objectContaining({
+        type: "command_result",
+        command: "voice_call_end",
+        requestId: "req-end-again",
+        success: true,
+      }),
+    ]);
+  });
+
+  it("answers a hang-up for a call the server never had with success, not an error", async () => {
+    const harness = makeHarness();
+    harness.handler = new WsMessageHandler({
+      sessions: harness.sessions as unknown as WsMessageHandlerDeps["sessions"],
+      ensureSessionContextWindow: harness.ensureSessionContextWindow,
+      voiceCalls: new VoiceCallController({ nextCallId: () => "call-1" }),
+    });
+
+    await voiceCommand(harness, {
+      type: "voice_call_end",
+      callId: "call-forgotten",
+      controllerLeaseEpoch: 1,
+      requestId: "req-end",
+    });
+
+    expect(harness.sent).toEqual([
+      expect.objectContaining({
+        type: "command_result",
+        command: "voice_call_end",
+        requestId: "req-end",
+        success: true,
+      }),
     ]);
   });
 });

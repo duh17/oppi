@@ -99,6 +99,30 @@ struct LiveVoiceCallLifetimeTests {
                 "The pending end never went out: \(first.sent.map(\.typeLabel))")
     }
 
+    @Test("End during a start the server has not answered clears the composer at once")
+    func endBeforeConfirmClearsTheComposer() async throws {
+        let fixture = try await Fixture(serverId: serverId, workspaceId: workspaceId)
+        defer { fixture.remove() }
+        let chat = fixture.mountChat()
+        defer { chat.unmount() }
+
+        let (call, start) = try await fixture.startUnconfirmedCall()
+        #expect(await waitForMainActorCondition { fixture.endButton(in: chat.chat) != nil },
+                "Connecting is the call surface")
+
+        await call.end()
+
+        #expect(await waitForMainActorCondition { fixture.endButton(in: chat.chat) == nil },
+                "The composer keeps a call the person hung up on")
+        #expect(!call.holdsComposer)
+        #expect(fixture.root.liveVoiceCalls.currentCall == nil)
+
+        // The start's late snapshot still ends the server's call, which stays the app's.
+        fixture.channel.emit(.voiceCallState(Fixture.snapshot(sessionId: fixture.sessionId)))
+        #expect(await waitForMainActorCondition { fixture.channel.sent.map(\.typeLabel).contains("voice_call_end") })
+        await start.value
+    }
+
     @Test("The call strip steps aside while the call's chat is on screen and returns when it leaves or another chat shows")
     func callStripFollowsTheCallsChat() async throws {
         let fixture = try await Fixture(serverId: serverId, workspaceId: workspaceId)
@@ -116,6 +140,28 @@ struct LiveVoiceCallLifetimeTests {
         defer { other.unmount() }
         try await Task.sleep(for: .milliseconds(100))
         #expect(LiveVoiceCallStripContent.current(root: fixture.root) != nil, "Another session's chat shows the strip")
+    }
+
+    @Test("A call the server could not start stays endable: its End button clears the call surface")
+    func failedCallEndsFromTheComposer() async throws {
+        let fixture = try await Fixture(serverId: serverId, workspaceId: workspaceId)
+        defer { fixture.remove() }
+        // The person's chat is open, and the call fails under it: Connecting, then the reason.
+        let chat = fixture.mountChat()
+        defer { chat.unmount() }
+        let call = try await fixture.startFailedCall()
+
+        let end = try #require(await fixture.waitForEndButton(in: chat.chat))
+        #expect(call.lastError == Fixture.speechUnavailableText, "The composer says why the call could not start")
+        #expect(chat.chat.composerDraftController.text.isEmpty)
+
+        end.sendActions(for: .touchUpInside)
+
+        #expect(await waitForMainActorCondition { fixture.endButton(in: chat.chat) == nil },
+                "The failed call is still in the composer")
+        #expect(await waitForMainActorCondition { !call.holdsComposer })
+        #expect(call.lastError == nil)
+        #expect(fixture.root.liveVoiceCalls.currentCall == nil)
     }
 
     @Test("A chat that opens mid-call keeps the pre-call draft aside, and the draft returns once when the call ends")
@@ -222,6 +268,43 @@ private struct Fixture {
         await start.value
         try #require(call.isLive)
         return call
+    }
+
+    /// Places and starts a call that the server fails to start (no speech backend), the way
+    /// `ws.voice_media.attach_failed` answers a start.
+    static let speechUnavailableText = "Speech recognition could not start (HTTP 404). Try again."
+
+    func startFailedCall() async throws -> LiveVoiceCallController {
+        let serverId = try #require(connection.currentServerId)
+        let call = try #require(root.liveVoiceCalls.placeCall(serverId: serverId, sessionId: sessionId))
+        let start = Task { await call.start(sessionId: sessionId, routeScope: .workspace(workspaceId)) }
+        #expect(await waitForMainActorCondition { !channel.opened.isEmpty })
+        channel.emit(.streamConnected(userName: "owner", serverDictationAvailable: false))
+        #expect(await waitForMainActorCondition { channel.sent.map(\.typeLabel) == ["voice_call_start"] })
+        var startRequestId: String?
+        if case .voiceCallStart(_, let requestId) = channel.sent.first { startRequestId = requestId }
+        channel.emit(.commandResult(
+            command: "voice_call_start",
+            requestId: try #require(startRequestId),
+            success: false,
+            data: nil,
+            error: Self.speechUnavailableText
+        ))
+        await start.value
+        try #require(call.lastError == Self.speechUnavailableText)
+        try #require(call.holdsComposer)
+        return call
+    }
+
+    /// Places and starts a call, stopping where the server has not confirmed it yet.
+    func startUnconfirmedCall() async throws -> (LiveVoiceCallController, Task<Void, Never>) {
+        let serverId = try #require(connection.currentServerId)
+        let call = try #require(root.liveVoiceCalls.placeCall(serverId: serverId, sessionId: sessionId))
+        let start = Task { await call.start(sessionId: sessionId, routeScope: .workspace(workspaceId)) }
+        #expect(await waitForMainActorCondition { !channel.opened.isEmpty })
+        channel.emit(.streamConnected(userName: "owner", serverDictationAvailable: false))
+        #expect(await waitForMainActorCondition { channel.sent.map(\.typeLabel) == ["voice_call_start"] })
+        return (call, start)
     }
 
     /// Places and starts a call, then presses End before the server confirms it. Keeps no

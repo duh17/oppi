@@ -319,11 +319,22 @@ export class VoiceCallController {
     );
   }
 
+  /**
+   * End the call. Hanging up is the caller's last word on it, so a call this server already
+   * ended (a start that failed, ended for it) or no longer keeps (forgotten after a restart)
+   * is over either way: the answer is its ended snapshot, or none. Never an error, which the
+   * phone would show on a call surface it then cannot leave. A live call on another device,
+   * or under another controller, still throws.
+   */
   endCall(
     input: { callId: string; controllerLeaseEpoch: number },
     frontend: Pick<VoiceCallFrontendConnection, "connectionId" | "authenticatedDeviceId">,
-  ): VoiceCallStateSnapshot {
-    const call = this.requireActiveCall(input.callId);
+  ): VoiceCallStateSnapshot | undefined {
+    assertIdentifier(input.callId, "callId");
+    const call = this.calls.get(input.callId);
+    if (!call) return undefined;
+    this.assertOwnerDevice(call, frontend.authenticatedDeviceId);
+    if (call.lifecycle !== "active") return this.snapshot(call.callId);
     this.assertController(call, input.controllerLeaseEpoch, frontend);
     this.end(call);
     this.persist();
@@ -425,6 +436,12 @@ export class VoiceCallController {
       // Installed phones decode this non-optionally and never see a challenge.
       pendingApprovals: [],
     };
+  }
+
+  /** The call's snapshot, or undefined when this server keeps no call under `callId`. */
+  snapshotIfKnown(callId: string): VoiceCallStateSnapshot | undefined {
+    const call = this.calls.get(callId);
+    return call ? this.snapshot(call.callId) : undefined;
   }
 
   activeCallIdForControlSession(controlSessionId: string): string | undefined {

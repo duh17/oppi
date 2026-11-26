@@ -657,6 +657,8 @@ struct LiveVoiceCallControllerTests {
         let harness = try await connectingHarness()
         let endTask = Task { await harness.controller.end() }
         await waitUntil { !harness.controller.isLive }
+        // The person hung up: the composer is free at once, without waiting for the server.
+        #expect(!harness.controller.holdsComposer)
         harness.channel.emit(.voiceCallState(Self.snapshot(callId: "call-orphan", eventSeq: 1, leaseEpoch: 1)))
         await waitUntil { sentTypes(harness.channel.sent).contains("voice_call_end") }
         await endTask.value
@@ -665,6 +667,7 @@ struct LiveVoiceCallControllerTests {
         #expect(sentTypes(harness.channel.sent).contains("voice_call_end"))
         #expect(leasePayload(harness.channel.sent.last { $0.typeLabel == "voice_call_end" })?.0 == "call-orphan")
         #expect(!harness.controller.isLive)
+        #expect(!harness.controller.holdsComposer)
     }
 
     @Test("End pressed while connecting, then a socket drop: the start is re-sent and its call ended")
@@ -776,6 +779,30 @@ struct LiveVoiceCallControllerTests {
         await harness.startTask.value
         #expect(harness.controller.isLive)
         #expect(harness.controller.callState?.callId == "call-1")
+    }
+
+    @Test("A start the server could not start (no speech backend) shows why, and End clears it")
+    func failedStartIsEndable() async throws {
+        let harness = try await connectingHarness()
+        harness.channel.emit(.commandResult(
+            command: "voice_call_start",
+            requestId: requestId(of: harness.channel.sent.first),
+            success: false,
+            data: nil,
+            error: "Speech recognition could not start (HTTP 404). Try again."
+        ))
+        await harness.startTask.value
+
+        #expect(!harness.controller.isLive)
+        #expect(harness.controller.lastError == "Speech recognition could not start (HTTP 404). Try again.")
+        #expect(harness.controller.composerStatus == "Speech recognition could not start (HTTP 404). Try again.")
+        #expect(harness.controller.holdsComposer)
+
+        await harness.controller.end()
+
+        #expect(harness.controller.lastError == nil)
+        #expect(!harness.controller.holdsComposer)
+        #expect(harness.channel.closed)
     }
 
     @Test("A rejected re-sent start fails the call with the server's reason instead of hanging")
