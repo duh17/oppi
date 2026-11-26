@@ -855,8 +855,9 @@ final class ExtensionNativeTableBlockView: UIView, ExtensionNativeBlockRendering
 
 // MARK: - Chart
 
-/// Charts reuse the Core Graphics Mermaid XY and pie renderers by building their
-/// diagram models directly. No Mermaid source, SwiftUI, or Swift Charts.
+/// Charts build Mermaid's XY and pie models directly and draw them through
+/// their Vega-Lite translation (`VegaLiteMermaidChart`), as a still image. No
+/// Mermaid source, SwiftUI, or Swift Charts.
 final class ExtensionNativeChartBlockView: UIView, ExtensionNativeBlockRendering {
     private let imageView: UIImageView = {
         let view = UIImageView()
@@ -936,37 +937,33 @@ final class ExtensionNativeChartBlockView: UIView, ExtensionNativeBlockRendering
             theme: theme,
             displayMode: .inline
         )
-        let layout: MermaidFlowchartRenderer.FlowchartLayout
+        let diagram: MermaidDiagram
         if kind == "pie" {
             let slices = labels.enumerated().compactMap { index, label -> PieSlice? in
-                guard let value = series.first?.values[safe: index] else { return nil }
+                guard let value = series.first?.values[safe: index], value > 0 else { return nil }
                 return PieSlice(label: label, value: value)
             }
-            layout = MermaidPieRenderer.layout(
-                PieDiagram(title: title, slices: slices, showData: true),
-                configuration: configuration
-            )
+            diagram = .pie(PieDiagram(title: title, slices: slices, showData: true))
         } else {
             let seriesKind: XYChartSeriesKind = kind == "line" ? .line : .bar
-            layout = MermaidXYChartRenderer.layout(
-                XYChartDiagram(
-                    title: title,
-                    xAxis: .categorical(title: nil, categories: labels),
-                    yAxis: XYChartYAxis(title: nil, min: nil, max: nil),
-                    series: series.map {
-                        XYChartSeries(kind: seriesKind, name: $0.name, values: $0.values)
-                    },
-                    orientation: .vertical
-                ),
-                configuration: configuration
-            )
+            diagram = .xyChart(XYChartDiagram(
+                title: title,
+                xAxis: .categorical(title: nil, categories: labels),
+                yAxis: XYChartYAxis(title: nil, min: nil, max: nil),
+                series: series.map { XYChartSeries(kind: seriesKind, name: $0.name, values: $0.values) },
+                orientation: .vertical
+            ))
         }
-        let size = layout.customSize ?? .zero
-        guard let draw = layout.customDraw, size.width > 0, size.height > 0 else { return nil }
+        guard let spec = try? VegaLiteMermaidChart.spec(diagram),
+              let chart = try? VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline()) else { return nil }
+        let renderer = VegaLiteRenderer()
+        let layout = renderer.layout(chart, configuration: configuration)
+        let size = layout.size
+        guard size.width > 0, size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            draw(ctx.cgContext, .zero)
+            renderer.draw(layout, in: ctx.cgContext, at: .zero)
         }
     }
 }

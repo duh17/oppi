@@ -489,7 +489,7 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
     }
 
     /// Prefer a point that is on screen and inside the ink. Legend rows can sit
-    /// under the pick controls; the sector or node path is the object the user sees.
+    /// under the pick controls; the node path is the object the user sees.
     private static func accessibilityPoint(
         for targetID: String,
         in map: SemanticAnnotationMap,
@@ -611,12 +611,6 @@ private final class SemanticPickHighlightView: UIView {
             case .ellipse(let rect):
                 ctx.fillEllipse(in: rect)
                 ctx.strokeEllipse(in: rect)
-            case .sector(let center, let radius, let startAngle, let endAngle):
-                ctx.beginPath()
-                ctx.move(to: center)
-                ctx.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
-                ctx.closePath()
-                ctx.drawPath(using: .fillStroke)
             case .polyline(let points, _):
                 guard let first = points.first else { continue }
                 ctx.beginPath()

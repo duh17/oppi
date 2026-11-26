@@ -1,8 +1,9 @@
 import UIKit
 
-/// A ` ```vega-lite ` block in Markdown: a still chart in chat and the
-/// reader that scrubs on touch and hold, selects on tap, and opens full
-/// screen on a tap with nothing to select.
+/// A ` ```vega-lite ` block in Markdown, or a ` ```mermaid ` chart kind drawn
+/// through its translation: a still chart in chat and the reader that scrubs
+/// on touch and hold, selects on tap, and opens full screen on a tap with
+/// nothing to select.
 ///
 /// While the fence streams it is a code block. Once closed, the block holds
 /// the height of its spec laid out with no rows (`VegaLiteChartLoader.frameSize`),
@@ -55,6 +56,9 @@ final class NativeVegaLiteBlockView: UIView {
     private var filterTask: Task<Void, Never>?
     /// The chart as loaded, before any `filter {param}` selection.
     private var loadedDocument: VegaLiteChartDocument?
+    /// Series the legend hides. They stay hidden at a new width and across a
+    /// `filter {param}` refilter; new content starts with every series.
+    private var hiddenSeries: Set<VegaLiteValue> = []
     private var rasterWidth: CGFloat?
     private var naturalSize: CGSize?
     /// The width its owner lays the block out at, before the block has bounds
@@ -104,6 +108,10 @@ final class NativeVegaLiteBlockView: UIView {
         interactionView.onOpenFullScreen = { [weak self] in _ = self?.openFullScreen() }
         interactionView.onFilterSelectionsChange = { [weak self] selections in self?.refilter(selections) }
         interactionView.onSummaryChange = { [weak self] in self?.updateAccessibilityValue() }
+        interactionView.onHiddenSeriesChange = { [weak self] hidden in
+            self?.hiddenSeries = hidden
+            self?.renderForCurrentWidth()
+        }
     }
 
     override func didMoveToWindow() {
@@ -125,11 +133,11 @@ final class NativeVegaLiteBlockView: UIView {
     }
 
     /// The fence is still open: show the spec as it streams.
-    func applyAsCode(code: String, palette: ThemePalette, isOpen: Bool) {
+    func applyAsCode(code: String, language: String, palette: ThemePalette, isOpen: Bool) {
         reset()
         self.code = code
         codeBlockView.isHidden = false
-        codeBlockView.apply(language: "vega-lite", code: code, palette: palette, isOpen: isOpen)
+        codeBlockView.apply(language: language, code: code, palette: palette, isOpen: isOpen)
     }
 
     /// The fence is closed: draw the chart, or its card. `availableWidth` is the
@@ -205,6 +213,7 @@ final class NativeVegaLiteBlockView: UIView {
         resizeSettle.cancel()
         document = nil
         loadedDocument = nil
+        hiddenSeries = []
         interactionView.isHidden = true
         rasterWidth = nil
         naturalSize = nil
@@ -261,6 +270,7 @@ final class NativeVegaLiteBlockView: UIView {
             let canSendToAgent = reviewCommentSelectionRouter != nil && reviewCommentSourceContext != nil
             let card = VegaLiteFallbackCardView(
                 fallback: fallback,
+                language: source?.syntax == .mermaid ? "mermaid" : "json",
                 palette: palette,
                 sendToAgent: canSendToAgent ? { [weak self] in self?.sendToAgent(fallback) } : nil
             )
@@ -295,7 +305,8 @@ final class NativeVegaLiteBlockView: UIView {
     }
 
     private func renderForCurrentWidth() {
-        guard let document, let palette else { return }
+        guard let loaded = document, let palette else { return }
+        let document = loaded.hiding(hiddenSeries)
         let width = layoutWidth
         guard width > 0 else {
             showStatus(String(localized: "Loading chart…"))
@@ -308,7 +319,7 @@ final class NativeVegaLiteBlockView: UIView {
         rasterTask?.cancel()
         rasterTask = Task { [weak self] in
             let raster = await Task.detached(priority: .userInitiated) { Self.raster(document, config: config) }.value
-            guard !Task.isCancelled, let self, self.document?.identity == document.identity else { return }
+            guard !Task.isCancelled, let self, self.document?.hiding(self.hiddenSeries).identity == document.identity else { return }
             self.rasterTask = nil
             self.show(raster, of: document, palette: palette)
         }
@@ -323,7 +334,8 @@ final class NativeVegaLiteBlockView: UIView {
         self.document = document
         loadedDocument = document
         rasterWidth = width
-        show(Self.raster(document, config: Self.configuration(palette, width: width)), of: document, palette: palette)
+        let drawn = document.hiding(hiddenSeries)
+        show(Self.raster(drawn, config: Self.configuration(palette, width: width)), of: drawn, palette: palette)
         return true
     }
 
@@ -467,7 +479,7 @@ final class NativeVegaLiteBlockView: UIView {
 /// failure back to the agent that wrote the block.
 @MainActor
 final class VegaLiteFallbackCardView: UIView {
-    init(fallback: VegaLiteFallback, palette: ThemePalette, sendToAgent: (() -> Void)? = nil) {
+    init(fallback: VegaLiteFallback, language: String = "json", palette: ThemePalette, sendToAgent: (() -> Void)? = nil) {
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgHighlight
         layer.cornerRadius = 8
@@ -534,7 +546,7 @@ final class VegaLiteFallbackCardView: UIView {
             return
         }
         let codeView = NativeCodeBlockView()
-        codeView.apply(language: "json", code: fallback.source, palette: palette, isOpen: false)
+        codeView.apply(language: language, code: fallback.source, palette: palette, isOpen: false)
         stack.addArrangedSubview(codeView)
     }
 

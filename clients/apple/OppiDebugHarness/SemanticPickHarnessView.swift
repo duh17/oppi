@@ -175,14 +175,12 @@ final class SemanticPickHarnessViewController: UIViewController {
 
 enum SemanticPickHarnessDiagram: CaseIterable {
     case flowchart
-    case pie
     case sequence
     case ambiguity
 
     var title: String {
         switch self {
         case .flowchart: return "Flowchart"
-        case .pie: return "Pie"
         case .sequence: return "Sequence"
         case .ambiguity: return "Ambiguity"
         }
@@ -191,7 +189,6 @@ enum SemanticPickHarnessDiagram: CaseIterable {
     var identifier: String {
         switch self {
         case .flowchart: return "semantic-pick.diagram.flowchart"
-        case .pie: return "semantic-pick.diagram.pie"
         case .sequence: return "semantic-pick.diagram.sequence"
         case .ambiguity: return "semantic-pick.diagram.ambiguity"
         }
@@ -200,7 +197,6 @@ enum SemanticPickHarnessDiagram: CaseIterable {
     var fileName: String {
         switch self {
         case .flowchart: return "flow.mmd"
-        case .pie: return "pie.mmd"
         case .sequence: return "sequence.mmd"
         case .ambiguity: return "ambiguity.mmd"
         }
@@ -212,13 +208,6 @@ enum SemanticPickHarnessDiagram: CaseIterable {
             return """
             flowchart TD
             A[Start] --> B[End]
-            """
-        case .pie:
-            return """
-            pie showData
-            title Pets
-            "Cats" : 40
-            "Dogs" : 60
             """
         case .sequence:
             return """

@@ -204,6 +204,8 @@ final class MarkdownMathPreviewController: PreviewRootController {
                 resourceAccess: VegaLiteChartsPreviewFixture.resourceAccess,
                 reviewComments: true
             )
+        case "mermaid-charts":
+            MarkdownMessageContentController(message: mermaidCharts, scrollIdentifier: "markdownMath.scroll")
         case "parity":
             MarkdownMessageContentController(
                 message: parityAnswer,
@@ -224,6 +226,52 @@ final class MarkdownMathPreviewController: PreviewRootController {
             MarkdownMessageContentController(message: message, scrollIdentifier: "markdownMath.scroll")
         }
     }
+
+    /// `SCREENSHOT_MATH_PAGE=mermaid-charts`: Mermaid's chart kinds in a reply,
+    /// drawn as Vega-Lite charts that scrub, tap and toggle like any other.
+    private static let mermaidCharts = #"""
+    ## Sprint review
+
+    Bugs fell while coverage climbed.
+
+    ```mermaid
+    xychart-beta
+        title "Bugs and coverage by sprint"
+        x-axis [S1, S2, S3, S4, S5, S6]
+        y-axis "count" 0 --> 40
+        bar "Bugs" [34, 29, 22, 18, 12, 9]
+        bar "Fixed" [20, 25, 24, 21, 15, 11]
+        line "Coverage" [12, 16, 21, 27, 31, 36]
+    ```
+
+    Where the time went:
+
+    ```mermaid
+    pie title Time by activity
+        "Features" : 42
+        "Bugs" : 23
+        "Review" : 15
+        "Meetings" : 12
+        "Support" : 8
+    ```
+
+    ```mermaid
+    quadrantChart
+        title Reach and engagement
+        x-axis Low Reach --> High Reach
+        y-axis Low Engagement --> High Engagement
+        quadrant-1 Expand
+        quadrant-2 Promote
+        quadrant-3 Re-evaluate
+        quadrant-4 Improve
+        Campaign A: [0.3, 0.6]
+        Campaign B: [0.45, 0.23]
+        Campaign C: [0.57, 0.69]
+        Campaign D: [0.78, 0.34]
+    ```
+
+    That is the whole review.
+    """#
 
     private static let streamedAnswer: String = (0 ..< 12).map { step in
         #"""

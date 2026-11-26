@@ -109,8 +109,8 @@ describe("check-view", () => {
   test("marks, channels, and transforms outside the table fall back", () => {
     const results = check(
       [
-        { ...bars, mark: "arc" },
-        { ...bars, encoding: { ...bars.encoding, theta: { field: "hr" } } },
+        { ...bars, mark: "tick" },
+        { ...bars, encoding: { ...bars.encoding, radius: { field: "hr" } } },
         {
           ...bars,
           transform: [{ joinaggregate: [{ op: "sum", field: "hr", as: "t" }] }],
@@ -126,9 +126,9 @@ describe("check-view", () => {
       "outside",
     ]);
     // The app's reason, after the location the app does not need.
-    expect(results[0]?.outside).toEqual(["spec.mark: uses the `arc` mark"]);
+    expect(results[0]?.outside).toEqual(["spec.mark: uses the `tick` mark"]);
     expect(results[1]?.outside).toEqual([
-      "spec.encoding.theta: uses the `theta` channel",
+      "spec.encoding.radius: uses the `radius` channel",
     ]);
     expect(results[2]?.outside).toEqual([
       "spec.transform[0]: uses the `joinaggregate` transform",
@@ -192,9 +192,9 @@ describe("check-view", () => {
   });
 
   test("the selections the app draws pass; other events, encodings, and types do not", () => {
-    const withParam = (select: unknown) => ({
+    const withParam = (select: unknown, bind?: unknown) => ({
       ...bars,
-      params: [{ name: "pick", select }],
+      params: [{ name: "pick", select, ...(bind === undefined ? {} : { bind }) }],
       encoding: {
         ...bars.encoding,
         opacity: {
@@ -218,6 +218,8 @@ describe("check-view", () => {
         withParam({ type: "point", encodings: ["theta"] }),
         withParam({ type: "multi" }),
         withParam({ type: "point", fields: ["lap"], clear: "dblclick" }),
+        withParam({ type: "point", fields: ["lap"] }, "legend"),
+        withParam({ type: "point", fields: ["lap"] }, { input: "select" }),
       ],
       { "laps.csv": laps },
     );
@@ -230,7 +232,10 @@ describe("check-view", () => {
       "outside",
       "invalid",
       "ok",
+      "ok",
+      "outside",
     ]);
+    expect(results[9]?.outside[0]).toContain("binds a param to a control");
     expect(results[3]?.outside[0]).toContain("brushes an interval off x");
     expect(results[4]?.outside[0]).toContain("dblclick");
     expect(results[5]?.outside[0]).toContain("selects on the `theta` encoding");

@@ -155,8 +155,8 @@ struct VegaLiteBudgetTests {
             #expect(nested.start(.string(names[0])) == 0, "the first group starts the band")
             #expect(abs((nested.start(.string(names[groups - 1])) ?? 0) + nested.bandwidth - parent.bandwidth) < 0.001)
             let rects = bars(layout(chart))
-            // The bars come first, then one legend swatch per group.
-            #expect(rects.count == groups * 2, "\(groups) groups")
+            // The bars come first, then one legend chip and its swatch per group.
+            #expect(rects.count == groups * 3, "\(groups) groups")
             let slots = rects.prefix(groups).map { $0.rect }
             #expect(Set(slots.map { Int(($0.width * 100).rounded()) }).count == 1)
             for (left, right) in zip(slots, slots.dropFirst()) {
@@ -177,8 +177,8 @@ struct VegaLiteBudgetTests {
         """#)
         let result = layout(chart)
         let rects = bars(result)
-        // Seven bars, then the legend's four swatches.
-        #expect(rects.count == 7 + 4)
+        // Seven bars, then the legend's four chips and their swatches.
+        #expect(rects.count == 7 + 4 * 2)
         let drawn = rects.prefix(7).map { $0.rect }
         let slot = drawn[0].width
         #expect(Set(drawn.map { Int(($0.width * 100).rounded()) }).count == 1)

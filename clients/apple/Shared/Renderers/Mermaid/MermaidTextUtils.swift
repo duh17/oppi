@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import os
 
 /// Shared text utilities for Mermaid diagram renderers.
 ///
@@ -17,8 +18,10 @@ enum MermaidTextUtils {
     /// message text. This normalizes them to newlines so renderers can
     /// handle multi-line text uniformly.
     static func normalizeBrTags(_ text: String) -> String {
+        // Most labels have no tag: skip the regular expression for them.
+        guard text.utf8.contains(UInt8(ascii: "<")) else { return text }
         // Match <br>, <br/>, <br />, case-insensitive
-        text.replacingOccurrences(
+        return text.replacingOccurrences(
             of: #"<br\s*/?>"#,
             with: "\n",
             options: [.regularExpression, .caseInsensitive]
@@ -497,32 +500,26 @@ enum MermaidTextUtils {
     /// Wrap with CoreText-suggested breaks, keep at most `maxLines`, and
     /// ellipsize what is dropped.
     ///
-    /// - `preservesHardBreaks`: split on `\n` first, keeping blank lines, so
-    ///   a `<br>` (normalized to `\n` before layout) stays a hard break.
-    /// - `breaksOnWords`: back the truncated line off to its last space
-    ///   instead of dropping characters, and clamp every kept line: CoreText
-    ///   breaks a single unbreakable token into a line wider than `maxWidth`.
+    /// Splits on `\n` first, keeping blank lines, so a `<br>` (normalized to
+    /// `\n` before layout) stays a hard break. The truncated line backs off to
+    /// its last space instead of dropping characters, and every kept line is
+    /// clamped: CoreText breaks a single unbreakable token into a line wider
+    /// than `maxWidth`.
     static func wrapTruncated(
         _ text: String,
         font: CTFont,
         maxWidth: CGFloat,
-        maxLines: Int,
-        preservesHardBreaks: Bool,
-        breaksOnWords: Bool
+        maxLines: Int
     ) -> String {
         var lines: [String] = []
-        if preservesHardBreaks {
-            for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
-                guard !paragraph.isEmpty else {
-                    lines.append("")
-                    continue
-                }
-                lines.append(contentsOf: suggestLineBreaks(String(paragraph), font: font, maxWidth: maxWidth))
+        for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard !paragraph.isEmpty else {
+                lines.append("")
+                continue
             }
-        } else {
-            lines = suggestLineBreaks(text, font: font, maxWidth: maxWidth)
+            lines.append(contentsOf: suggestLineBreaks(String(paragraph), font: font, maxWidth: maxWidth))
         }
-        return truncate(lines, font: font, maxWidth: maxWidth, maxLines: maxLines, breaksOnWords: breaksOnWords)
+        return truncate(lines, font: font, maxWidth: maxWidth, maxLines: maxLines, breaksOnWords: true)
     }
 
     /// `wrapText` then keep at most `maxLines`, ellipsizing the dropped tail.
@@ -636,8 +633,23 @@ enum MermaidTextUtils {
         fontSize: CGFloat,
         isMarkdown: Bool
     ) -> NSString {
-        let fontName = (CTFontCopyPostScriptName(font) as String?) ?? ""
-        return "\(fontName)|\(fontSize)|\(isMarkdown ? "1" : "0")|\(text)" as NSString
+        // Hundredths of a point as an integer: formatting a CGFloat into the
+        // key cost more than the cache lookup it keys.
+        "\(postScriptName(font))|\(Int((fontSize * 100).rounded()))|\(isMarkdown ? "1" : "0")|\(text)" as NSString
+    }
+
+    /// Each font's PostScript name, read once. An entry keeps its font alive,
+    /// so no other font can take its address while the entry stands.
+    private static let fontNames = OSAllocatedUnfairLock<[ObjectIdentifier: (font: CTFont, name: String)]>(uncheckedState: [:])
+
+    private static func postScriptName(_ font: CTFont) -> String {
+        fontNames.withLockUnchecked { names in
+            if let known = names[ObjectIdentifier(font)] { return known.name }
+            let name = (CTFontCopyPostScriptName(font) as String?) ?? ""
+            if names.count >= 64 { names.removeAll() }
+            names[ObjectIdentifier(font)] = (font, name)
+            return name
+        }
     }
 
     fileprivate static func lineMetrics(
@@ -727,13 +739,6 @@ enum MermaidTextUtils {
     /// cache is keyed by that font's own point size.
     static func lineWidth(_ text: String, font: CTFont) -> CGFloat {
         lineWidth(text, font: font, fontSize: CTFontGetSize(font))
-    }
-
-    /// Ink size of one line of text, without the padding `measureText` applies.
-    static func lineSize(_ text: String, font: CTFont) -> CGSize {
-        let fontSize = CTFontGetSize(font)
-        let metrics = lineMetrics(text, font: font, fontSize: fontSize, isMarkdown: false)
-        return CGSize(width: metrics.boundsWidth, height: max(metrics.boundsHeight, fontSize))
     }
 
     /// Measure a single line of text.

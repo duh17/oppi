@@ -21,6 +21,7 @@ enum VegaLiteBudget {
         case .point, .circle: 10_000
         case .bar, .rect, .rule: 5_000
         case .text: 500
+        case .arc: 500
         }
     }
 

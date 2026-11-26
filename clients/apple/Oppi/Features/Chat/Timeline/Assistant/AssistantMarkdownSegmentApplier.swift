@@ -737,12 +737,12 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mapView)
             geoJSONViews[index] = mapView
 
-        case .vegaLiteChart(let code, let sourceDirectory):
+        case .vegaLiteChart(let code, let sourceDirectory, let syntax):
             let chartView = NativeVegaLiteBlockView()
             chartView.configureReviewCommentSelection(
                 router: config.reviewCommentSelectionRouter,
                 sourceContext: assistantCodeBlockSourceContext(
-                    language: "vega-lite",
+                    language: syntax.language,
                     config: config,
                     lineRange: sourceLineRange(at: index)
                 )
@@ -751,6 +751,7 @@ final class AssistantMarkdownSegmentApplier {
                 chartView,
                 code: code,
                 sourceDirectory: sourceDirectory,
+                syntax: syntax,
                 isOpen: isOpenStreamingCodeFence(
                     at: index,
                     segmentCount: segmentCount,
@@ -1104,12 +1105,13 @@ final class AssistantMarkdownSegmentApplier {
                     )
                 }
 
-            case .vegaLiteChart(let code, let sourceDirectory):
+            case .vegaLiteChart(let code, let sourceDirectory, let syntax):
                 if let chartView = vegaLiteViews[index] {
                     applyVegaLite(
                         chartView,
                         code: code,
                         sourceDirectory: sourceDirectory,
+                        syntax: syntax,
                         isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
                         config: config,
                         palette: palette
@@ -1499,12 +1501,13 @@ final class AssistantMarkdownSegmentApplier {
         _ chartView: NativeVegaLiteBlockView,
         code: String,
         sourceDirectory: String?,
+        syntax: VegaLiteChartSyntax,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
     ) {
         guard !isOpen else {
-            chartView.applyAsCode(code: code, palette: palette, isOpen: true)
+            chartView.applyAsCode(code: code, language: syntax.language, palette: palette, isOpen: true)
             return
         }
         chartView.applyAsChart(
@@ -1512,7 +1515,9 @@ final class AssistantMarkdownSegmentApplier {
             source: VegaLiteChartLoader.Source(
                 resourceAccess: config.resourceAccess,
                 sourceDirectory: sourceDirectory,
-                namedData: namedData(in: config.content)
+                // A Mermaid chart's data is inline.
+                namedData: syntax == .vegaLite ? namedData(in: config.content) : VegaLiteNamedData(),
+                syntax: syntax
             ),
             palette: palette,
             availableWidth: preparationWidth,

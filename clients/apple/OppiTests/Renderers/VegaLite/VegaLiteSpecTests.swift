@@ -19,7 +19,7 @@ struct VegaLiteSpecTests {
             let topLevelKeys, ignoredTopLevelKeys, marks, markProperties, channels, fieldKeys, types: [String]
             let aggregates, timeUnits, scaleTypes, scaleKeys, axisKeys, legendKeys, transforms: [String]
             let windowOps, interpolations, expressionFunctions, expressionConstants: [String]
-            let selectionTypes, selectionEncodings, selectionEvents: [String]
+            let selectionTypes, selectionEncodings, selectionEvents, selectionBindings: [String]
             struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows: Int }
             let limits: Limits
             let namedDataFenceLanguages: [String]
@@ -47,6 +47,7 @@ struct VegaLiteSpecTests {
         #expect(Set(table.selectionTypes) == VegaLiteSubset.selectionTypes)
         #expect(Set(table.selectionEncodings) == VegaLiteSubset.selectionEncodings)
         #expect(Set(table.selectionEvents) == VegaLiteSubset.selectionEvents)
+        #expect(Set(table.selectionBindings) == VegaLiteSubset.selectionBindings)
         #expect(table.limits.specBytes == VegaLiteSpec.maxSourceBytes)
         #expect(table.limits.inlineRows == VegaLiteBudget.inlineRows)
         #expect(table.limits.csvBytes == VegaLiteBudget.csvBytes)
@@ -72,8 +73,8 @@ struct VegaLiteSpecTests {
 
     @Test func blocksOutsideTheSubsetNameWhy() {
         #expect(outsideReason(#"{"hconcat": [], "mark": "bar"}"#) == "uses `hconcat`; write one chart per block")
-        #expect(outsideReason(#"{"mark": "arc"}"#) == "uses the `arc` mark")
-        #expect(outsideReason(#"{"mark": "bar", "encoding": {"theta": {"field": "m"}}}"#) == "uses the `theta` channel")
+        #expect(outsideReason(#"{"mark": "tick"}"#) == "uses the `tick` mark")
+        #expect(outsideReason(#"{"mark": "arc", "encoding": {"radius": {"field": "m"}}}"#) == "uses the `radius` channel")
         #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"field": "a", "type": "nominal"}, "xOffset": {"field": "a", "type": "quantitative"}}}"#)
             == "offsets `a` continuously; group by a nominal field")
         #expect(outsideReason(#"{"mark": "bar", "encoding": {"x": {"field": "a", "bin": true}}}"#) == "bins a field")

@@ -15,12 +15,14 @@ struct MermaidSourceIndex: Sendable {
     }
 
     let source: String
-    let revision: String
     let lines: [Line]
+
+    /// The source's hash, for semantic targets. Computed on use: a plain
+    /// parse never reads it.
+    var revision: String { SemanticSourceRevision.hash(of: source) }
 
     init(source: String) {
         self.source = source
-        self.revision = SemanticSourceRevision.hash(of: source)
         self.lines = Self.indexLines(source)
     }
 
@@ -130,7 +132,6 @@ struct MermaidSourceIndex: Sendable {
 
 enum MermaidSemanticID {
     static func node(_ id: String) -> String { "node:\(id)" }
-    static func slice(_ ordinal: Int) -> String { "slice:\(ordinal)" }
     static func participant(_ id: String) -> String { "participant:\(id)" }
     static func message(_ ordinal: Int) -> String { "message:\(ordinal)" }
 
@@ -181,17 +182,25 @@ final class SemanticSourceCollector: @unchecked Sendable {
     private var targets: [String: SemanticTarget] = [:]
     private var order: [String] = []
     private var edgeAllocator = MermaidSemanticID.EdgeAllocator()
-    private var sliceOrdinal = 0
     private var messageOrdinal = 0
 
     init(index: MermaidSourceIndex) {
         self.index = index
     }
 
+    /// Targets carry the source's revision; it is stamped on them here, when
+    /// the ledger is read, so a parse that never reads it never hashes.
     var ledger: SemanticSourceLedger {
-        SemanticSourceLedger(
-            revision: index.revision,
-            targets: order.compactMap { targets[$0] }
+        let revision = index.revision
+        return SemanticSourceLedger(
+            revision: revision,
+            targets: order.compactMap { id in
+                targets[id].map { target in
+                    var target = target
+                    target.sourceRevision = revision
+                    return target
+                }
+            }
         )
     }
 
@@ -241,19 +250,6 @@ final class SemanticSourceCollector: @unchecked Sendable {
             let reference = index.span(line: line, byteRange: range, role: .reference)
             appendSpan(reference, to: allocated.id)
         }
-    }
-
-    func addPieSlice(label: String, line: MermaidSourceIndex.Line, byteRange: Range<Int>) {
-        sliceOrdinal += 1
-        let span = index.span(line: line, byteRange: byteRange, role: .declaration)
-        upsert(
-            id: MermaidSemanticID.slice(sliceOrdinal),
-            kind: "pie.slice",
-            label: label,
-            displayKey: "slice \(sliceOrdinal)",
-            span: span,
-            origin: .source
-        )
     }
 
     func addSequenceParticipant(
@@ -328,7 +324,7 @@ final class SemanticSourceCollector: @unchecked Sendable {
             displayKey: displayKey,
             spans: [span],
             sourceOrigin: origin,
-            sourceRevision: index.revision
+            sourceRevision: ""
         )
     }
 

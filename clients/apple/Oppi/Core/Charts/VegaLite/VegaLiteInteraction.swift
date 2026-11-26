@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// What a laid-out chart answers about touches, in layout coordinates:
 /// which mark is under or nearest a finger, the selection a tap or scrub
@@ -17,26 +18,68 @@ struct VegaLiteInteraction: Sendable {
         let param: Spec.Param
     }
 
+    /// One chip of the series legend: the series it names and where it is drawn.
+    struct LegendChip: Equatable, Sendable {
+        let value: VegaLiteValue
+        let label: String
+        let color: CGColor
+        let rect: CGRect
+    }
+
+    /// What the readout card shows: the category it is at, then one line per
+    /// series (with its colour) or the readout fields, and the marks to dot.
+    struct Readout: Equatable, Sendable {
+        struct Line: Equatable, Sendable {
+            var color: CGColor?
+            var text: String
+        }
+        var header: String?
+        var lines: [Line]
+        var points: [CGPoint]
+
+        /// The card as one line of text, for VoiceOver and UI tests.
+        var summary: String {
+            ([header].compactMap { $0 } + lines.map(\.text)).joined(separator: ", ")
+        }
+    }
+
+    /// The most series one card lists; the rest are counted.
+    static let maxReadoutSeries = 8
+
     private let model: VegaLiteLayoutBuilder
     let size: CGSize
     let plot: CGRect
-    /// Hit targets of the layers with params and of the readout layer.
-    let indexes: [Int: VegaLiteHitIndex]
+    /// Where each hit-tested layer drew its marks, indexed on first touch.
+    private let hits: HitIndexes
     let sites: [Site]
     let readoutLayer: Int?
     /// Params the selection layers' conditions read.
     let selectionParams: Set<String>
     /// Params a `filter {param}` reads: a change prepares the chart again.
     let filterParams: Set<String>
+    /// The series legend's chips, in drawing order, and the field they name.
+    let legendChips: [LegendChip]
+    let legendField: String?
+    /// Layers whose values a series readout lists. Their rows by category,
+    /// and where each row's mark was drawn, are worked out on first touch.
+    private let seriesLayers: [Int]
+    private let seriesRows = SeriesRows()
 
-    init(model: VegaLiteLayoutBuilder, size: CGSize, plot: CGRect, indexes: [Int: VegaLiteHitIndex]) {
+    init(
+        model: VegaLiteLayoutBuilder, size: CGSize, plot: CGRect,
+        hits: [Int: [VegaLiteHitIndex.Target]], axes: [Int: VegaLiteHitIndex.Axis],
+        legendChips: [LegendChip] = [], legendField: String? = nil
+    ) {
         self.model = model
         self.size = size
         self.plot = plot
-        self.indexes = indexes
+        self.hits = HitIndexes(targets: hits, axes: axes)
+        self.legendChips = legendChips
+        self.legendField = legendField
         let chart = model.chart
         sites = chart.layers.enumerated().flatMap { index, layer in layer.params.map { Site(layer: index, param: $0) } }
         readoutLayer = Self.readoutLayer(chart)
+        seriesLayers = chart.layers.indices.filter { model.isSeriesLayer($0) && hits[$0] != nil }
         var read = Set<String>()
         for layer in chart.layers {
             for def in layer.encoding.values {
@@ -47,11 +90,16 @@ struct VegaLiteInteraction: Sendable {
         filterParams = chart.filterParams
     }
 
-    /// Layers whose marks are hit-tested: every layer with a param, and the
-    /// readout layer.
+    /// Layers whose marks are hit-tested: every layer with a param, the
+    /// readout layer, and every layer of values a series readout lists.
     static func hitLayers(_ chart: VegaLiteChart) -> Set<Int> {
         var layers = Set(chart.layers.indices.filter { !chart.layers[$0].params.isEmpty })
         if let readout = readoutLayer(chart) { layers.insert(readout) }
+        for (index, layer) in chart.layers.enumerated()
+        where [.line, .area, .bar, .point, .circle].contains(layer.mark.type)
+            && layer.encoding[.x]?.field.field != nil && layer.encoding[.y]?.field.field != nil {
+            layers.insert(index)
+        }
         return layers
     }
 
@@ -64,6 +112,9 @@ struct VegaLiteInteraction: Sendable {
         if let index = layers.firstIndex(where: { has($0, .x) && has($0, .y) }) { return index }
         return layers.firstIndex { has($0, .x) || has($0, .y) }
     }
+
+    /// Hit targets of the layers with params and of the readout layer.
+    var indexes: [Int: VegaLiteHitIndex] { hits.indexes }
 
     var scrubSites: [Site] { sites.filter { $0.param.trigger == .scrub } }
     var tapSites: [Site] { sites.filter { $0.param.trigger == .tap } }
@@ -79,6 +130,124 @@ struct VegaLiteInteraction: Sendable {
 
     func readoutLines(layer: Int, row: Int) -> [String] {
         model.readoutLines(layer: layer, row: row)
+    }
+
+    /// The readout card for `row` of `layer`. On a chart of several series
+    /// it lists every shown series at that row's category (x, or y for
+    /// horizontal bars), each in its colour, under the category; otherwise
+    /// it is the row's `tooltip` fields, else its x and y.
+    func readout(layer: Int, row: Int, at point: CGPoint) -> Readout {
+        guard seriesLayers.contains(layer), model.hasSeries || seriesLayers.count > 1,
+              let category = model.categoryValue(layer: layer, row: row) else {
+            return Readout(header: nil, lines: readoutLines(layer: layer, row: row).map { .init(text: $0) }, points: [point])
+        }
+        var lines: [Readout.Line] = []
+        var points: [CGPoint] = []
+        var more = 0
+        let axis = model.categoryChannel(layer)
+        let maps = seriesRows.maps { seriesMaps() }
+        for index in seriesLayers {
+            var rows = maps.rows[index]?[category] ?? []
+            if rows.isEmpty, !model.stepsThroughCategories(layer: index), let nearest = indexes[index]?.nearest(to: point),
+               abs(Self.along(nearest.point, axis) - Self.along(point, axis)) <= 12 {
+                // Layers sampled at other x values: the mark nearest along x.
+                rows = [nearest.row]
+            }
+            for r in rows {
+                guard let line = model.seriesLine(layer: index, row: r) else { continue }
+                guard lines.count < Self.maxReadoutSeries else {
+                    more += 1
+                    continue
+                }
+                lines.append(.init(color: line.color, text: line.text))
+                if let mark = maps.points[index]?[r], [.line, .area, .point, .circle].contains(markType(layer: index)) {
+                    points.append(mark)
+                }
+            }
+        }
+        if more > 0 { lines.append(.init(text: "+\(more) more")) }
+        return Readout(header: model.categoryText(layer: layer, row: row), lines: lines, points: points)
+    }
+
+    /// The series layers' rows by category, and where each row's mark was drawn.
+    private func seriesMaps() -> SeriesRows.Maps {
+        var maps = SeriesRows.Maps()
+        let indexes = indexes
+        for index in seriesLayers {
+            guard let targets = indexes[index]?.targets else { continue }
+            var rows: [VegaLiteValue: [Int]] = [:]
+            var drawnAt: [Int: CGPoint] = [:]
+            for target in targets {
+                drawnAt[target.row] = target.point
+                if let category = model.categoryValue(layer: index, row: target.row) { rows[category, default: []].append(target.row) }
+            }
+            maps.rows[index] = rows
+            maps.points[index] = drawnAt
+        }
+        return maps
+    }
+
+    private static func along(_ point: CGPoint, _ channel: Spec.Channel) -> CGFloat {
+        channel == .y ? point.y : point.x
+    }
+
+    // MARK: Legend
+
+    /// The chip under a finger at `point`: inside it, or within a finger's
+    /// reach of one (`tolerance`, in layout points).
+    func legendChip(at point: CGPoint, tolerance: CGFloat) -> LegendChip? {
+        if let inside = legendChips.first(where: { $0.rect.contains(point) }) { return inside }
+        return legendChips
+            .filter { $0.rect.insetBy(dx: -tolerance / 2, dy: -tolerance).contains(point) }
+            .min { distance($0.rect, point) < distance($1.rect, point) }
+    }
+
+    private func distance(_ rect: CGRect, _ point: CGPoint) -> CGFloat {
+        hypot(max(rect.minX - point.x, 0, point.x - rect.maxX), max(rect.minY - point.y, 0, point.y - rect.maxY))
+    }
+
+    /// The series the legend hides now.
+    var hiddenSeries: Set<VegaLiteValue> { model.chart.hiddenSeries }
+
+    /// A point param the spec binds to its legend (`bind: "legend"`): chips
+    /// set it instead of hiding series.
+    var legendSite: Site? {
+        guard let legendField else { return nil }
+        return sites.first { $0.param.bindsLegend && $0.param.kind == .point && ($0.param.fields.isEmpty || $0.param.fields == [legendField]) }
+    }
+
+    /// The selection a chip sets for a legend-bound param.
+    func legendSelection(_ chip: LegendChip) -> VegaLiteSelection? {
+        legendField.map { .point([$0: chip.value]) }
+    }
+
+    /// The hidden series after a tap on `chip`: it hides, or shows again.
+    /// The last series showing stays: a chart of nothing reads as broken.
+    func toggling(_ chip: LegendChip) -> Set<VegaLiteValue> {
+        var hidden = hiddenSeries
+        if hidden.contains(chip.value) {
+            hidden.remove(chip.value)
+        } else if legendChips.contains(where: { $0.value != chip.value && !hidden.contains($0.value) }) {
+            hidden.insert(chip.value)
+        }
+        return hidden
+    }
+
+    /// The hidden series after a long press on `chip`: only it shows, or,
+    /// when it already shows alone, every series shows again.
+    func soloing(_ chip: LegendChip) -> Set<VegaLiteValue> {
+        let others = Set(legendChips.map(\.value)).subtracting([chip.value])
+        return hiddenSeries == others ? [] : others
+    }
+
+    // MARK: Slices
+
+    /// The slice of an arc layer under `point`, for a tap that reads it.
+    func slice(at point: CGPoint) -> (layer: Int, target: VegaLiteHitIndex.Target)? {
+        for (index, hit) in indexes where markType(layer: index) == .arc {
+            if let target = hit.targets.first(where: { $0.sector?.contains(point) == true }) { return (index, target) }
+        }
+        return nil
     }
 
     /// The point selection a tap or scrub on `row` sets: the row's values
@@ -127,5 +296,53 @@ struct VegaLiteInteraction: Sendable {
         guard layer.table.rows.indices.contains(row),
               let field = layer.encoding[.x]?.field.field ?? layer.encoding[.y]?.field.field else { return nil }
         return layer.table.value(layer.table.rows[row], field)
+    }
+}
+
+/// The hit targets of a laid-out chart, sorted into indexes the first time a
+/// finger needs them: a chart that is only looked at, exported or scrolled
+/// past never pays for the sort.
+private final class HitIndexes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var targets: [Int: [VegaLiteHitIndex.Target]]
+    private let axes: [Int: VegaLiteHitIndex.Axis]
+    private var built: [Int: VegaLiteHitIndex]?
+
+    init(targets: [Int: [VegaLiteHitIndex.Target]], axes: [Int: VegaLiteHitIndex.Axis]) {
+        self.targets = targets
+        self.axes = axes
+    }
+
+    var indexes: [Int: VegaLiteHitIndex] {
+        lock.withLock {
+            if let built { return built }
+            var indexes: [Int: VegaLiteHitIndex] = [:]
+            for (layer, layerTargets) in targets {
+                indexes[layer] = VegaLiteHitIndex(layerTargets, axis: axes[layer] ?? .x)
+            }
+            built = indexes
+            targets = [:]
+            return indexes
+        }
+    }
+}
+
+/// A series readout's lookups, made the first time a finger asks.
+private final class SeriesRows: @unchecked Sendable {
+    struct Maps {
+        var rows: [Int: [VegaLiteValue: [Int]]] = [:]
+        var points: [Int: [Int: CGPoint]] = [:]
+    }
+
+    private let lock = NSLock()
+    private var built: Maps?
+
+    func maps(_ make: () -> Maps) -> Maps {
+        lock.withLock {
+            if let built { return built }
+            let maps = make()
+            built = maps
+            return maps
+        }
     }
 }

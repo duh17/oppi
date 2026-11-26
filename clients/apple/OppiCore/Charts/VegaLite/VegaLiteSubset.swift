@@ -10,7 +10,7 @@ enum VegaLiteSubset {
     static let ignoredTopLevelKeys: Set<String> = ["config", "background", "padding", "autosize", "usermeta"]
     static let marks: Set<String> = Set(VegaLiteSpec.MarkType.allCases.map(\.rawValue))
     /// Mark properties the renderer reads; others are drawn without.
-    static let markProperties: Set<String> = ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height"]
+    static let markProperties: Set<String> = ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height", "outerRadius", "radius"]
     static let channels: Set<String> = Set(VegaLiteSpec.Channel.allCases.map(\.rawValue))
     static let fieldKeys: Set<String> = ["field", "type", "aggregate", "timeUnit", "title", "axis", "legend", "scale", "sort", "stack", "format", "formatType", "condition", "value", "datum"]
     static let types: Set<String> = ["quantitative", "temporal", "ordinal", "nominal"]
@@ -30,6 +30,8 @@ enum VegaLiteSubset {
     static let selectionEncodings: Set<String> = ["x", "y", "color", "fill", "stroke", "shape", "xOffset", "yOffset"]
     /// `on` for a point selection: a tap, or a scrub (the pointer aliases).
     static let selectionEvents: Set<String> = ["click", "pointermove", "mousemove", "pointerover", "mouseover"]
+    /// `bind` on a point selection: `legend` makes the chart's legend chips set it.
+    static let selectionBindings: Set<String> = ["legend"]
     static let expressionFunctions: Set<String> = [
         "abs", "ceil", "floor", "round", "sqrt", "pow", "log", "exp", "min", "max", "clamp",
         "isValid", "toNumber", "toString", "format", "timeFormat", "utcFormat",

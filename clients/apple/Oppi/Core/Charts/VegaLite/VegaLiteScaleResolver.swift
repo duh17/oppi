@@ -65,40 +65,55 @@ struct VegaLiteScales {
         theme: RenderTheme
     ) {
         independent = chart.independentScales
-        var contributions: [Key: [(layer: Int, def: Spec.FieldDef, values: [VegaLiteValue])]] = [:]
+        // What every layer's defs give each scale, gathered with plain loops:
+        // a Debug build pays for every generic closure over these.
+        struct Contribution {
+            var layers: [Int] = []
+            var defs: [Spec.FieldDef] = []
+            var values: [VegaLiteValue] = []
+        }
+        var contributions: [Key: Contribution] = [:]
         let channels: [Spec.Channel] = [.x, .x2, .y, .y2, .xOffset, .yOffset, .color, .fill, .stroke, .opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth]
         for (index, layer) in chart.layers.enumerated() {
             for channel in channels {
                 guard let channelDef = layer.encoding[channel] else { continue }
-                var defs = [channelDef.field] + channelDef.conditions.map(\.def)
-                defs = defs.filter { $0.field != nil || $0.datum != nil }
-                for def in defs {
-                    var values: [VegaLiteValue]
+                let key = key(channel, layer: index)
+                var contribution = contributions.removeValue(forKey: key) ?? Contribution()
+                for def in [channelDef.field] + channelDef.conditions.map(\.def) where def.field != nil || def.datum != nil {
+                    let start = contribution.values.count
                     if let stack = stacks[index], stack.measure == channel.scaleChannel, def.field == channelDef.field.field {
-                        values = stack.extentValues
+                        contribution.values += stack.extentValues
                     } else if let field = def.field {
-                        values = layer.table.rows.map { layer.table.value($0, field) }
+                        if let column = layer.table.column(field) {
+                            contribution.values.reserveCapacity(start + layer.table.count)
+                            for row in layer.table.rows { contribution.values.append(column < row.count ? row[column] : .null) }
+                        } else {
+                            contribution.values += [VegaLiteValue](repeating: .null, count: layer.table.count)
+                        }
                     } else {
-                        values = [def.datum ?? .null]
+                        contribution.values.append(def.datum ?? .null)
                     }
                     if def.type == .temporal {
-                        values = values.map(Self.dateValue)
+                        for i in start ..< contribution.values.count { contribution.values[i] = Self.dateValue(contribution.values[i]) }
                     }
-                    contributions[key(channel, layer: index), default: []].append((index, def, values))
+                    if !contribution.layers.contains(index) { contribution.layers.append(index) }
+                    contribution.defs.append(def)
                 }
+                contributions[key] = contribution
             }
         }
-        for (key, items) in contributions where key.channel != .xOffset && key.channel != .yOffset {
-            let layerIndexes = Array(Set(items.map(\.layer))).sorted()
-            let defs = items.map(\.def)
+        for (key, items) in contributions where key.channel != .xOffset && key.channel != .yOffset && !items.defs.isEmpty {
+            let layerIndexes = items.layers.sorted()
+            let defs = items.defs
             // The first def that says something about the scale wins, as in Vega-Lite's merge.
             let primary = defs.first { $0.field != nil } ?? defs[0]
             let scaleSpec = defs.compactMap(\.scale).first { $0 != Spec.Scale() } ?? primary.scale
             let type = primary.type ?? (primary.datum.map { if case .number = $0 { Spec.DataType.quantitative } else { .nominal } } ?? .nominal)
             let unit = defs.compactMap(\.timeUnit).first
             let isUTC = unit?.utc == true || scaleSpec?.type == "utc"
-            let marks = layerIndexes.map { chart.layers[$0].mark.type }
-            let values = items.flatMap(\.values)
+            var marks: [Spec.MarkType] = []
+            for index in layerIndexes { marks.append(chart.layers[index].mark.type) }
+            let values = items.values
             let isTime = type == .temporal || unit != nil
             let scale = Self.build(
                 channel: key.channel,
@@ -123,15 +138,15 @@ struct VegaLiteScales {
         // groups tile the band side by side. A continuous parent drops the offset
         // ("xOffset dropped because x is continuous"), which the layout then draws
         // as one bar in the band.
-        for (key, items) in contributions where key.channel == .xOffset || key.channel == .yOffset {
-            let layerIndexes = Array(Set(items.map(\.layer))).sorted()
+        for (key, items) in contributions where (key.channel == .xOffset || key.channel == .yOffset) && !items.defs.isEmpty {
+            let layerIndexes = items.layers.sorted()
             let parentChannel: Spec.Channel = key.channel == .xOffset ? .x : .y
             guard let parent = resolved[self.key(parentChannel, layer: layerIndexes[0])],
                   case .band(let band) = parent.scale, !band.isPoint else { continue }
-            let defs = items.map(\.def)
+            let defs = items.defs
             let primary = defs.first { $0.field != nil } ?? defs[0]
             let spec = defs.compactMap(\.scale).first { $0 != Spec.Scale() } ?? primary.scale
-            let domain = Self.discreteDomain(items.flatMap(\.values), explicit: spec?.domain, sort: primary.sort)
+            let domain = Self.discreteDomain(items.values, explicit: spec?.domain, sort: primary.sort)
             let inner = spec?.paddingInner ?? spec?.padding ?? 0
             let nested = VegaLiteBandScale(
                 domain: domain, range: (0, band.bandwidth),
@@ -142,6 +157,35 @@ struct VegaLiteScales {
                 isTime: false, isUTC: spec?.type == "utc", timeUnit: nil, layers: layerIndexes
             )
         }
+    }
+
+    /// These scales on another plot. Only position ranges depend on the plot,
+    /// so a layout measures its tick labels on a provisional plot and moves the
+    /// scales onto the final one instead of resolving every domain twice.
+    func moved(from old: CGRect, to new: CGRect) -> Self {
+        let sx = old.width > 0 ? Double(new.width / old.width) : 1
+        let sy = old.height > 0 ? Double(new.height / old.height) : 1
+        func x(_ v: Double) -> Double { Double(new.minX) + (v - Double(old.minX)) * sx }
+        func y(_ v: Double) -> Double { Double(new.minY) + (v - Double(old.minY)) * sy }
+        var moved = self
+        for (key, entry) in resolved {
+            var scale = entry.scale
+            switch (key.channel, scale) {
+            case (.x, .continuous(var s)): s.range = (x(s.range.0), x(s.range.1)); scale = .continuous(s)
+            case (.y, .continuous(var s)): s.range = (y(s.range.0), y(s.range.1)); scale = .continuous(s)
+            case (.x, .band(var b)): b.range = (x(b.range.0), x(b.range.1)); scale = .band(b)
+            case (.y, .band(var b)): b.range = (y(b.range.0), y(b.range.1)); scale = .band(b)
+            // An offset band spans its parent's bandwidth, which grows with the plot.
+            case (.xOffset, .band(var b)): b.range = (b.range.0 * sx, b.range.1 * sx); scale = .band(b)
+            case (.yOffset, .band(var b)): b.range = (b.range.0 * sy, b.range.1 * sy); scale = .band(b)
+            default: continue
+            }
+            moved.resolved[key] = Resolved(
+                scale: scale, type: entry.type, defs: entry.defs, isTime: entry.isTime, isUTC: entry.isUTC,
+                timeUnit: entry.timeUnit, layers: entry.layers
+            )
+        }
+        return moved
     }
 
     static func dateValue(_ value: VegaLiteValue) -> VegaLiteValue {
@@ -419,22 +463,31 @@ struct VegaLiteStack {
     let measure: VegaLiteSpec.Channel
     let starts: [Double?]
     let ends: [Double?]
+    /// The highest end: a ring's whole turn.
+    let top: Double
 
     var extentValues: [VegaLiteValue] {
         (starts + ends).compactMap { $0 }.map { .number($0) }
     }
 
-    /// Nil when the layer does not stack.
-    init?(layer: VegaLiteChart.Layer) {
+    /// Nil when the layer does not stack. Rows `skipping` names take no place
+    /// in a stack (a hidden series), so the rest close up.
+    init?(layer: VegaLiteChart.Layer, skipping: (Int) -> Bool = { _ in false }) {
         let encoding = layer.encoding
-        guard layer.mark.type == .bar || layer.mark.type == .area else { return nil }
         let isQuant: (VegaLiteSpec.Channel) -> Bool = { channel in
             guard let def = encoding[channel]?.field, def.field != nil else { return false }
             return def.type == .quantitative && def.scale?.type != "log"
         }
+        // An arc's theta stacks into one ring (a text mark's when it asks to,
+        // so labels sit at their slices).
+        let stacksTheta = layer.mark.type == .arc || encoding[.theta]?.field.stack == "zero"
+        guard layer.mark.type == .bar || layer.mark.type == .area || stacksTheta && isQuant(.theta) else { return nil }
         let measure: VegaLiteSpec.Channel
         let dimension: VegaLiteSpec.Channel
-        if isQuant(.y), !isQuant(.x) || encoding[.x]?.field.type == .temporal, encoding[.y2] == nil {
+        if stacksTheta, isQuant(.theta) {
+            measure = .theta
+            dimension = .detail
+        } else if isQuant(.y), !isQuant(.x) || encoding[.x]?.field.type == .temporal, encoding[.y2] == nil {
             measure = .y
             dimension = .x
         } else if isQuant(.x), !isQuant(.y), encoding[.x2] == nil {
@@ -445,7 +498,7 @@ struct VegaLiteStack {
         }
         guard let measureDef = encoding[measure]?.field, measureDef.stack != "none", let measureField = measureDef.field else { return nil }
         let stackBy: [String] = [.color, .fill, .stroke, .opacity, .size].compactMap { encoding[$0]?.field.field }
-        guard !stackBy.isEmpty || measureDef.stack == "zero" else { return nil }
+        guard !stackBy.isEmpty || measureDef.stack == "zero" || measure == .theta else { return nil }
         let table = layer.table
         let dimensionField = encoding[dimension]?.field.field
         // Rows stack within one slot: an offset on the dimension axis (a grouped
@@ -469,7 +522,7 @@ struct VegaLiteStack {
         var negative: [[VegaLiteValue]: Double] = [:]
         var starts = [Double?](repeating: nil, count: table.count)
         var ends = [Double?](repeating: nil, count: table.count)
-        for i in indices {
+        for i in indices where !skipping(i) {
             let row = table.rows[i]
             guard let value = table.value(row, measureField).finiteNumber else { continue }
             let key = groupKey(row)
@@ -488,5 +541,6 @@ struct VegaLiteStack {
         self.measure = measure
         self.starts = starts
         self.ends = ends
+        top = ends.reduce(0) { max($0, $1 ?? 0) }
     }
 }

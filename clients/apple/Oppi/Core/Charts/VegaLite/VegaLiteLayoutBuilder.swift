@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreText
 import Foundation
+import os
 
 /// Lays one chart out for one width: header, top legends, value-axis titles,
 /// the plot with its axes and marks, then bottom labels, legends, and the
@@ -12,7 +13,13 @@ import Foundation
 /// (`VegaLiteLayout.selectionItems`), so an interactive chart draws its
 /// still layers once and only the selection layers again when a selection
 /// changes (`VegaLiteInteraction`).
-struct VegaLiteLayoutBuilder {
+///
+/// A class, not a struct: a Debug build copies a struct `self` into every
+/// closure a non-mutating method makes, and those copies of the whole
+/// builder were a quarter of a layout. Once `build()` returns, the builder
+/// is the interaction's model and is not changed again: a selection redraw
+/// draws on a copy (`init(copying:)`), so it is safe to share.
+final class VegaLiteLayoutBuilder: @unchecked Sendable {
     typealias Spec = VegaLiteSpec
     typealias Axis = ChartAxisLayout
     typealias Item = VegaLiteLayout.Item
@@ -28,7 +35,7 @@ struct VegaLiteLayoutBuilder {
     private var stacks: [Int: VegaLiteStack] = [:]
     private var back: [Item] = []
     private var marks: [Item] = []
-    private var front: [Item] = []
+    var front: [Item] = []
     private var markCount = 0
     private var reducedFrom = 0
     private var reducedTo = 0
@@ -46,17 +53,60 @@ struct VegaLiteLayoutBuilder {
     private var finalPlot: CGRect = .zero
     private var finalAxes: [AxisPlan] = []
     private var selectionStart: Int?
+    /// How each layer reads each channel (`ChannelPlan`), and its own colours.
+    private var plans: [[ChannelPlan?]]
+    private let markColors: [MarkColors]
+    /// The legend of categories whose chips hide series, and its field.
+    private(set) var seriesKey: VegaLiteScales.Key?
+    private var seriesField: String?
+    var legendChips: [VegaLiteInteraction.LegendChip] = []
+    static let chipPadding: CGFloat = 7
 
     init(chart: VegaLiteChart, configuration: RenderConfiguration) {
         self.chart = chart
         theme = configuration.theme
         width = max(configuration.maxWidth, 160)
         fontSize = configuration.fontSize
+        plans = Self.channelPlans(chart)
+        markColors = Self.markColors(chart, theme: configuration.theme)
     }
 
-    static func font(size: CGFloat, bold: Bool = false) -> CTFont {
-        CTFontCreateWithName((bold ? "Helvetica-Bold" : "Helvetica") as CFString, size, nil)
+    /// A builder that draws the selection layers again on `other`'s plot:
+    /// its state after `build()`, with nothing drawn and no hits recorded.
+    private init(copying other: VegaLiteLayoutBuilder) {
+        chart = other.chart
+        theme = other.theme
+        width = other.width
+        fontSize = other.fontSize
+        stacks = other.stacks
+        finalScales = other.finalScales
+        finalPlot = other.finalPlot
+        finalAxes = other.finalAxes
+        selectionStart = other.selectionStart
+        seriesKey = other.seriesKey
+        seriesField = other.seriesField
+        plans = other.plans
+        markColors = other.markColors
     }
+
+    /// Fonts by size and weight, made once: a chart asks for one per label.
+    static func font(size: CGFloat, bold: Bool = false) -> CTFont {
+        let key = FontKey(size: size, bold: bold)
+        // CTFont is immutable and thread-safe, though not marked Sendable.
+        return fonts.withLockUnchecked { cache in
+            if let font = cache[key] { return font }
+            let font = CTFontCreateWithName((bold ? "Helvetica-Bold" : "Helvetica") as CFString, size, nil)
+            cache[key] = font
+            return font
+        }
+    }
+
+    private struct FontKey: Hashable {
+        let size: CGFloat
+        let bold: Bool
+    }
+
+    private static let fonts = OSAllocatedUnfairLock<[FontKey: CTFont]>(uncheckedState: [:])
 
     private var labelFont: CTFont { Self.font(size: labelSize) }
 
@@ -76,7 +126,7 @@ struct VegaLiteLayoutBuilder {
 
     // MARK: Build
 
-    mutating func build() -> VegaLiteLayout {
+    func build() -> VegaLiteLayout {
         for (index, layer) in chart.layers.enumerated() {
             if let stack = VegaLiteStack(layer: layer) { stacks[index] = stack }
         }
@@ -105,9 +155,24 @@ struct VegaLiteLayoutBuilder {
         let provisional = CGRect(x: Axis.outerMargin, y: 0, width: contentWidth, height: plotHeight)
         let provisionalScales = VegaLiteScales(chart: chart, stacks: stacks, plot: provisional, theme: theme)
         var axes = axisPlans(provisionalScales)
-        for i in axes.indices { fillTicks(&axes[i], scales: provisionalScales, plot: provisional) }
+        // Before the plot is placed only the side columns' label widths, and
+        // turned x labels' heights, are read: label just those axes twice.
+        for i in axes.indices where axes[i].key.channel == .y || abs(axes[i].axis.labelAngle ?? 0) > 0.01 {
+            fillTicks(&axes[i], scales: provisionalScales, plot: provisional)
+        }
 
         let legends = legendPlans(provisionalScales)
+        seriesKey = Self.seriesKey(legends)
+        seriesField = seriesKey.flatMap { provisionalScales.resolved[$0]?.defs.first { $0.field != nil }?.field }
+        // Scales span every series; stacked bars and areas close up over the
+        // shown ones. A pie keeps its hidden slices' gap, so each share stays
+        // a share of the whole its label names.
+        if !chart.hiddenSeries.isEmpty {
+            for (index, layer) in chart.layers.enumerated() where stacks[index] != nil && layer.mark.type != .arc {
+                let rows = layer.table.rows
+                stacks[index] = VegaLiteStack(layer: layer) { self.isHiddenSeries(index, rows[$0]) }
+            }
+        }
         let font = labelFont
         func columnWidth(_ orient: String) -> CGFloat {
             axes.filter { $0.orient == orient && $0.axis.labels }.flatMap(\.labels)
@@ -150,8 +215,10 @@ struct VegaLiteLayoutBuilder {
         y += 4 // room for marks drawn at the plot's top edge
         let plot = CGRect(x: plotLeft, y: y, width: max(plotRight - plotLeft, 40), height: plotHeight)
 
-        let scales = VegaLiteScales(chart: chart, stacks: stacks, plot: plot, theme: theme)
-        for i in axes.indices { fillTicks(&axes[i], scales: scales, plot: plot) }
+        let scales = provisionalScales.moved(from: provisional, to: plot)
+        planScales(scales)
+        // The provisional plot has the final height, so y keeps its ticks.
+        for i in axes.indices where axes[i].key.channel != .y { fillTicks(&axes[i], scales: scales, plot: plot) }
 
         drawGrid(axes, scales: scales, plot: plot)
         selectionStart = chart.layers.firstIndex(where: Self.readsSelections)
@@ -192,9 +259,10 @@ struct VegaLiteLayoutBuilder {
             y += labelLine
         }
         let size = CGSize(width: width, height: ceil(y + Axis.outerMargin))
+        let items = header + back + marks + front
         return VegaLiteLayout(
             size: size,
-            items: header + back + marks + front,
+            items: items,
             selectionItems: selectionMarks,
             reduction: reduction,
             markCount: markCount,
@@ -209,18 +277,42 @@ struct VegaLiteLayoutBuilder {
         }
     }
 
+    /// The interaction over this layout. From here the builder is its model:
+    /// it lets go of the drawn items and hit targets, which the layout and
+    /// the interaction now hold.
     private func interaction(size: CGSize) -> VegaLiteInteraction {
-        var model = self
-        model.back = []
-        model.marks = []
-        model.front = []
-        model.hits = [:]
-        model.hitLayers = []
-        var indexes: [Int: VegaLiteHitIndex] = [:]
-        for (index, targets) in hits {
-            indexes[index] = VegaLiteHitIndex(targets, axis: isHorizontal(index) ? .y : .x)
+        var axes: [Int: VegaLiteHitIndex.Axis] = [:]
+        for index in hits.keys { axes[index] = isHorizontal(index) ? .y : .x }
+        let drawnHits = hits
+        back = []
+        marks = []
+        front = []
+        hits = [:]
+        hitLayers = []
+        return VegaLiteInteraction(
+            model: self, size: size, plot: finalPlot, hits: drawnHits, axes: axes,
+            legendChips: legendChips, legendField: seriesField
+        )
+    }
+
+    // MARK: Series
+
+    /// The row's series: its value on the series legend's channel, or, in a
+    /// layer that does not colour by it, the legend field's value (a pie's
+    /// labels, a line's points), so a hidden series leaves nothing behind.
+    func seriesValue(_ index: Int, _ row: [VegaLiteValue]) -> VegaLiteValue? {
+        guard let seriesKey else { return nil }
+        for channel in [Spec.Channel.color, .fill, .stroke] where chart.layers[index].encoding[channel] != nil {
+            let group = chart.independentScales.contains(channel) ? index : 0
+            if VegaLiteScales.Key(channel: channel, group: group) == seriesKey { return read(channel, index, row)?.value }
         }
-        return VegaLiteInteraction(model: model, size: size, plot: finalPlot, indexes: indexes)
+        guard let seriesField, chart.layers[index].table.column(seriesField) != nil else { return nil }
+        return chart.layers[index].table.value(row, seriesField)
+    }
+
+    private func isHiddenSeries(_ index: Int, _ row: [VegaLiteValue]) -> Bool {
+        guard !chart.hiddenSeries.isEmpty, let value = seriesValue(index, row) else { return false }
+        return chart.hiddenSeries.contains(value)
     }
 
     /// A layer whose categories run down y (horizontal bars) scrubs along y.
@@ -238,8 +330,7 @@ struct VegaLiteLayoutBuilder {
     /// laid out. Scales do not depend on a selection, so nothing else moves.
     func selectionItems(_ selections: VegaLiteSelections) -> [Item] {
         guard let start = selectionStart, let scales = finalScales else { return [] }
-        var builder = self
-        builder.matchers = [:]
+        let builder = VegaLiteLayoutBuilder(copying: self)
         if !selections.isEmpty {
             for (index, layer) in chart.layers.enumerated() where Self.readsSelections(layer) {
                 builder.matchers[index] = VegaLiteSelectionMatcher(table: layer.table, selections: selections, nearest: chart.nearestParams)
@@ -295,6 +386,64 @@ struct VegaLiteLayoutBuilder {
         }
     }
 
+    /// Whether a layer draws values a series readout lists: a line, area, bar
+    /// or point with fields on x and y.
+    func isSeriesLayer(_ index: Int) -> Bool {
+        let layer = chart.layers[index]
+        guard [.line, .area, .bar, .point, .circle].contains(layer.mark.type) else { return false }
+        return layer.encoding[.x]?.field.field != nil && layer.encoding[.y]?.field.field != nil
+    }
+
+    /// The channel a layer's categories run along (x, or y for horizontal bars).
+    func categoryChannel(_ index: Int) -> Spec.Channel { isHorizontal(index) ? .y : .x }
+
+    /// The row's value along its category axis.
+    func categoryValue(layer index: Int, row r: Int) -> VegaLiteValue? {
+        let layer = chart.layers[index]
+        guard layer.table.rows.indices.contains(r), let field = layer.encoding[categoryChannel(index)]?.field.field else { return nil }
+        return layer.table.value(layer.table.rows[r], field)
+    }
+
+    /// The category a series readout is at, as its axis labels it.
+    func categoryText(layer index: Int, row r: Int) -> String? {
+        guard let value = categoryValue(layer: index, row: r),
+              let def = chart.layers[index].encoding[categoryChannel(index)]?.field else { return nil }
+        return axisText(value, channel: categoryChannel(index), layer: index, def: def) ?? textValue(value, def: def)
+    }
+
+    /// One series' line in a readout: its colour, its name (the legend's
+    /// label, else the measure's title), and its value, formatted as the
+    /// layer's `tooltip` formats that field, else as its axis.
+    func seriesLine(layer index: Int, row r: Int) -> (color: CGColor, text: String)? {
+        let layer = chart.layers[index]
+        guard layer.table.rows.indices.contains(r), let scales = finalScales else { return nil }
+        let row = layer.table.rows[r]
+        let measure: Spec.Channel = categoryChannel(index) == .x ? .y : .x
+        guard let def = layer.encoding[measure]?.field, let field = def.field else { return nil }
+        let value = layer.table.value(row, field)
+        let text: String
+        if let tooltipDef = layer.tooltip.first(where: { $0.field == field }), tooltipDef.format != nil {
+            text = textValue(value, def: tooltipDef)
+        } else {
+            text = axisText(value, channel: measure, layer: index, def: def) ?? textValue(value, def: def)
+        }
+        let name: String? = if let series = seriesValue(index, row) {
+            legendChips.first { $0.value == series }?.label ?? series.string
+        } else {
+            switch def.title {
+            case .hidden: nil
+            case .text(let title): title
+            case .automatic: Self.defaultTitle(def)
+            }
+        }
+        let (fill, stroke) = colors(index, row, scales: scales)
+        return (layer.mark.type == .line ? stroke : fill, name.map { "\($0): \(text)" } ?? text)
+    }
+
+    /// Whether the chart has series a readout card lists side by side: a
+    /// series legend, or more than one layer of values.
+    var hasSeries: Bool { seriesKey != nil }
+
     /// `value` as its axis labels it. Without a format, a number gets one
     /// decimal more than the ticks, less its trailing zeros (144, 18.4).
     private func axisText(_ value: VegaLiteValue, channel: Spec.Channel, layer: Int, def: Spec.FieldDef) -> String? {
@@ -330,9 +479,9 @@ struct VegaLiteLayoutBuilder {
 
     // MARK: Hit targets
 
-    private mutating func recordHit(_ index: Int, row: Int, point: CGPoint, rect: CGRect? = nil) {
+    private func recordHit(_ index: Int, row: Int, point: CGPoint, rect: CGRect? = nil, sector: VegaLiteHitIndex.Sector? = nil) {
         guard hitLayers.contains(index), point.x.isFinite, point.y.isFinite else { return }
-        hits[index, default: []].append(VegaLiteHitIndex.Target(row: row, point: point, rect: rect))
+        hits[index, default: []].append(VegaLiteHitIndex.Target(row: row, point: point, rect: rect, sector: sector))
     }
 
     private func resolvedPlotHeight() -> CGFloat {
@@ -509,7 +658,7 @@ struct VegaLiteLayoutBuilder {
         0
     }
 
-    private mutating func drawGrid(_ axes: [AxisPlan], scales: VegaLiteScales, plot: CGRect) {
+    private func drawGrid(_ axes: [AxisPlan], scales: VegaLiteScales, plot: CGRect) {
         for plan in axes {
             guard let resolved = scales.resolved[plan.key], case .continuous = resolved.scale else { continue }
             let showsGrid = plan.axis.grid ?? (plan.key.channel == .x || plan.isFirstY)
@@ -527,7 +676,7 @@ struct VegaLiteLayoutBuilder {
         }
     }
 
-    private mutating func drawAxis(_ plan: AxisPlan, scales: VegaLiteScales, plot: CGRect, labelLine: CGFloat) {
+    private func drawAxis(_ plan: AxisPlan, scales: VegaLiteScales, plot: CGRect, labelLine: CGFloat) {
         guard let resolved = scales.resolved[plan.key] else { return }
         let lineColor = Axis.axisLineColor(theme)
         if plan.axis.domain {
@@ -594,196 +743,162 @@ struct VegaLiteLayoutBuilder {
     }
 }
 
-// MARK: - Legends
-
-extension VegaLiteLayoutBuilder {
-    struct LegendPlan {
-        enum Kind {
-            case swatches([(String, CGColor)], lines: Bool)
-            case gradient(colors: [CGColor], labels: [(CGFloat, String)])
-            case steps(colors: [CGColor], labels: [String])
-        }
-        var title: String?
-        var orient: String
-        var kind: Kind
-    }
-
-    func legendPlans(_ scales: VegaLiteScales) -> [LegendPlan] {
-        var plans: [LegendPlan] = []
-        var seen = Set<String>()
-        for key in scales.resolved.keys.sorted(by: { ($0.channel.rawValue, $0.group) < ($1.channel.rawValue, $1.group) }) {
-            guard VegaLiteScales.colorChannels.contains(key.channel), let resolved = scales.resolved[key] else { continue }
-            guard let primary = resolved.defs.first(where: { $0.field != nil }) ?? resolved.defs.first,
-                  let legend = primary.legend else { continue }
-            let title: String? = switch legend.title {
-            case .hidden: nil
-            case .text(let text): text
-            case .automatic:
-                if case .hidden = primary.title { nil } else if case .text(let text) = primary.title { text } else { primary.datum == nil ? Self.defaultTitle(primary) : nil }
-            }
-            let isLine = resolved.layers.allSatisfy { chart.layers[$0].mark.type == .line || chart.layers[$0].mark.type == .rule }
-            func legendLabel(_ value: VegaLiteValue) -> String {
-                label(value, resolved: resolved, format: legend.format, formatType: nil, labelExpr: legend.labelExpr, step: nil)
-            }
-            let kind: LegendPlan.Kind
-            switch resolved.scale {
-            case .ordinalColor(let domain, let colors):
-                let shown = legend.values ?? domain
-                let entries = shown.compactMap { value -> (String, CGColor)? in
-                    guard let color = resolved.scale.color(value) else { return nil }
-                    _ = colors
-                    return (legendLabel(value), color)
-                }
-                guard !entries.isEmpty else { continue }
-                kind = .swatches(entries, lines: isLine)
-            case .sequentialColor(let scale, let stops, _):
-                let ticks = VegaLiteContinuousScale.linearTicks(scale.lowerDomain, scale.upperDomain, count: 3)
-                let step = scale.tickStep(count: 3)
-                let labels = ticks.map { tick -> (CGFloat, String) in
-                    let t = CGFloat(scale.normalized(tick))
-                    let text = legend.format.map { VegaLiteNumberFormat.format(tick, $0) } ?? VegaLiteNumberFormat.format(tick, VegaLiteNumberFormat.tickSpecifier(step: step))
-                    return (t, text)
-                }
-                let colors = (0...8).map { VegaLiteScheme.interpolate(stops, Double($0) / 8).cgColor }
-                kind = .gradient(colors: colors, labels: labels)
-            case .thresholdColor(let thresholds, let colors):
-                kind = .steps(colors: colors, labels: thresholds.map { legendLabel(.number($0)) })
-            default:
-                continue
-            }
-            let id = "\(title ?? "")|\(key.channel.rawValue)"
-            guard !seen.contains(id) else { continue }
-            seen.insert(id)
-            plans.append(LegendPlan(title: title, orient: legend.orient ?? "bottom", kind: kind))
-        }
-        return plans
-    }
-
-    /// Draws `legend` from `y` and returns where it ends.
-    mutating func place(_ legend: LegendPlan, at top: CGFloat) -> CGFloat {
-        var y = top
-        let font = Self.font(size: smallSize)
-        if let title = legend.title {
-            front.append(.text(VegaLiteLayout.Text(string: title, origin: CGPoint(x: Axis.outerMargin, y: y), width: contentWidth, fontSize: smallSize, bold: true, color: theme.foregroundDim), clip: nil))
-            y += smallSize * 1.4 + 2
-        }
-        switch legend.kind {
-        case .swatches(let entries, let lines):
-            let rows = Axis.wrapLegend(items: entries.enumerated().map { ($0.offset, $0.element.0) }, font: font, fontSize: smallSize, maxWidth: contentWidth)
-            for row in rows {
-                var x = Axis.outerMargin
-                for item in row.items {
-                    let color = entries[item.seriesIndex].1
-                    let swatch = CGRect(x: x, y: y + 1, width: Axis.swatchSize, height: Axis.swatchSize)
-                    if lines {
-                        front.append(.segment(CGPoint(x: swatch.minX, y: swatch.midY), CGPoint(x: swatch.maxX, y: swatch.midY), stroke: color, width: 2.5, dash: [], clip: nil))
-                    } else {
-                        front.append(.rect(swatch, fill: color, stroke: nil, lineWidth: 0, corners: .init(topLeft: 2, topRight: 2, bottomRight: 2, bottomLeft: 2), clip: nil))
-                    }
-                    front.append(.text(VegaLiteLayout.Text(string: item.text, origin: CGPoint(x: swatch.maxX + Axis.swatchTextGap, y: y), fontSize: smallSize, color: theme.foreground), clip: nil))
-                    x += item.width + Axis.legendItemGap
-                }
-                y += row.height
-            }
-            return y
-        case .gradient(let colors, let labels):
-            let bar = CGRect(x: Axis.outerMargin, y: y, width: min(contentWidth, 200), height: 10)
-            front.append(.gradient(bar, colors: colors))
-            y = bar.maxY + 3
-            let labelFont = Self.font(size: labelSize)
-            for (t, text) in labels {
-                let w = MermaidTextUtils.lineWidth(text, font: labelFont)
-                let x = min(max(bar.minX + t * bar.width - w / 2, bar.minX), bar.maxX - w)
-                front.append(.text(VegaLiteLayout.Text(string: text, origin: CGPoint(x: x, y: y), width: w + 1, fontSize: labelSize, color: theme.foregroundDim), clip: nil))
-            }
-            return y + labelSize * 1.4
-        case .steps(let colors, let labels):
-            // A stepped legend: one block per zone, boundary labels between blocks.
-            let count = CGFloat(max(colors.count, 1))
-            let blockWidth = min(56, contentWidth / count)
-            for (i, color) in colors.enumerated() {
-                let rect = CGRect(x: Axis.outerMargin + CGFloat(i) * blockWidth, y: y, width: blockWidth - 1, height: 12)
-                front.append(.rect(rect, fill: color, stroke: nil, lineWidth: 0, corners: .init(), clip: nil))
-            }
-            y += 15
-            let labelFont = Self.font(size: labelSize)
-            for (i, text) in labels.enumerated() {
-                let boundary = Axis.outerMargin + CGFloat(i + 1) * blockWidth
-                let w = MermaidTextUtils.lineWidth(text, font: labelFont)
-                front.append(.text(VegaLiteLayout.Text(string: text, origin: CGPoint(x: boundary - w / 2, y: y), width: w + 1, align: .center, fontSize: labelSize, color: theme.foregroundDim), clip: nil))
-            }
-            return y + labelSize * 1.4
-        }
-    }
-}
-
 // MARK: - Marks
 
 extension VegaLiteLayoutBuilder {
     /// A channel's def and value for one row, after its conditions. A param
     /// test reads the selections the layer was drawn for (none in `build()`).
     private func effective(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue]) -> (def: Spec.FieldDef, value: VegaLiteValue)? {
-        let layer = chart.layers[index]
-        guard let channelDef = layer.encoding[channel] else { return nil }
+        // Reads the one channel; copying the whole layer per call dominated a chart's layout.
+        guard let channelDef = chart.layers[index].encoding[channel] else { return nil }
         var def = channelDef.field
         for condition in channelDef.conditions {
             let holds: Bool = switch condition.test {
             case .param(let name, let empty): matchers[index]?.test(name, empty: empty, row: row) ?? empty
-            case .expression(let expression): expression.evaluate(layer.table.lookup(row)).truthy
+            case .expression(let expression): expression.evaluate(chart.layers[index].table.lookup(row)).truthy
             }
             if holds {
                 def = condition.def
                 break
             }
         }
-        if let field = def.field { return (def, layer.table.value(row, field)) }
+        if let field = def.field { return (def, chart.layers[index].table.value(row, field)) }
         if let datum = def.datum { return (def, datum) }
         if let value = def.value { return (def, value) }
         return nil
     }
 
+    /// How one layer reads one channel, worked out once per layout: a row
+    /// then reads its column, or the constant, with no encoding lookup and no
+    /// copy of the field definition. Channels with conditions go through
+    /// `effective`, which tests them row by row.
+    struct ChannelPlan {
+        var column: Int?
+        var hasField = false
+        var constant: VegaLiteValue?
+        var isLiteral = false
+        var isTemporal = false
+        var hasConditions = false
+        /// The final scale this channel draws with, once the plot is placed.
+        var scale: VegaLiteScales.Scale?
+    }
+
+    /// One plan per layer and channel, by `Channel.ordinal`.
+    static func channelPlans(_ chart: VegaLiteChart) -> [[ChannelPlan?]] {
+        chart.layers.map { layer in
+            var plans = [ChannelPlan?](repeating: nil, count: Spec.Channel.allCases.count)
+            for (channel, channelDef) in layer.encoding {
+                let def = channelDef.field
+                var plan = ChannelPlan(hasConditions: !channelDef.conditions.isEmpty)
+                plan.isTemporal = def.type == .temporal
+                if let field = def.field {
+                    plan.hasField = true
+                    plan.column = layer.table.column(field)
+                } else if let datum = def.datum {
+                    plan.constant = datum
+                } else if let value = def.value {
+                    plan.constant = value
+                    plan.isLiteral = true
+                }
+                plans[Int(channel.ordinal)] = plan
+            }
+            return plans
+        }
+    }
+
+    /// Gives every plan its final scale, so a mark reads it by index.
+    func planScales(_ scales: VegaLiteScales) {
+        for index in plans.indices {
+            for channel in Spec.Channel.allCases where plans[index][Int(channel.ordinal)] != nil {
+                plans[index][Int(channel.ordinal)]?.scale = scales.scale(channel, layer: index)?.scale
+            }
+        }
+    }
+
+    /// A channel's value for one row: whether it is a literal (`value`, not
+    /// a field or datum), whether it is a date, and the scale it draws with.
+    /// A struct, not a tuple: a Debug build looks a tuple's type up per call.
+    struct Read {
+        var value: VegaLiteValue
+        var isLiteral: Bool
+        var isTemporal: Bool
+        var scale: VegaLiteScales.Scale?
+    }
+
+    private func read(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue]) -> Read? {
+        guard let plan = plans[index][Int(channel.ordinal)] else { return nil }
+        if plan.hasConditions {
+            guard let (def, value) = effective(channel, index, row) else { return nil }
+            return Read(value: value, isLiteral: def.field == nil && def.datum == nil, isTemporal: def.type == .temporal, scale: plan.scale)
+        }
+        if plan.hasField {
+            let value = plan.column.map { $0 < row.count ? row[$0] : .null } ?? .null
+            return Read(value: value, isLiteral: false, isTemporal: plan.isTemporal, scale: plan.scale)
+        }
+        guard let constant = plan.constant else { return nil }
+        return Read(value: constant, isLiteral: plan.isLiteral, isTemporal: plan.isTemporal, scale: plan.scale)
+    }
+
     private func position(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales, plot: CGRect) -> CGFloat? {
-        guard let (def, value) = effective(channel, index, row) else { return nil }
-        if def.field == nil, def.datum == nil {
+        guard let read = read(channel, index, row) else { return nil }
+        if read.isLiteral {
             // A pixel value inside the plot.
             let isX = channel == .x || channel == .x2
-            if case .string(let text) = value { return text == "width" ? plot.maxX : (text == "height" ? plot.maxY : nil) }
-            guard let n = value.finiteNumber else { return nil }
+            if case .string(let text) = read.value { return text == "width" ? plot.maxX : (text == "height" ? plot.maxY : nil) }
+            guard let n = read.value.finiteNumber else { return nil }
             return (isX ? plot.minX : plot.minY) + CGFloat(n)
         }
-        let source = def.type == .temporal ? VegaLiteScales.dateValue(value) : value
-        return scales.scale(channel, layer: index)?.scale.position(source)
+        let source = read.isTemporal ? VegaLiteScales.dateValue(read.value) : read.value
+        return (read.scale ?? scales.scale(channel, layer: index)?.scale)?.position(source)
     }
 
     private func band(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> (start: CGFloat, width: CGFloat)? {
-        guard case .band(let band)? = scales.scale(channel, layer: index)?.scale, !band.isPoint,
-              let (_, value) = effective(channel, index, row),
-              let start = band.start(value) else { return nil }
+        guard let read = read(channel, index, row),
+              case .band(let band)? = read.scale ?? scales.scale(channel, layer: index)?.scale, !band.isPoint,
+              let start = band.start(read.value) else { return nil }
         return (CGFloat(start), CGFloat(band.bandwidth))
     }
 
     private func colors(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> (fill: CGColor, stroke: CGColor) {
-        let layer = chart.layers[index]
-        let mark = layer.mark
         func resolve(_ channel: Spec.Channel) -> CGColor? {
-            guard let (def, value) = effective(channel, index, row) else { return nil }
-            if def.field == nil, def.datum == nil { return VegaLiteColor(css: value.string)?.cgColor }
-            return scales.scale(channel, layer: index)?.scale.color(value)
+            guard let read = read(channel, index, row) else { return nil }
+            if read.isLiteral { return VegaLiteColor(css: read.value.string)?.cgColor }
+            return (read.scale ?? scales.scale(channel, layer: index)?.scale)?.color(read.value)
         }
-        let defaultColor: CGColor = switch mark.type {
-        case .rule, .text: theme.foreground
-        default: theme.accentBlue
-        }
-        let base = resolve(.color) ?? mark.color.flatMap { VegaLiteColor(css: $0)?.cgColor } ?? defaultColor
-        let fill = resolve(.fill) ?? mark.fill.flatMap { VegaLiteColor(css: $0)?.cgColor } ?? base
-        let stroke = resolve(.stroke) ?? mark.stroke.flatMap { VegaLiteColor(css: $0)?.cgColor } ?? base
+        let own = markColors[index]
+        let base = resolve(.color) ?? own.color
+        let fill = resolve(.fill) ?? own.fill ?? base
+        let stroke = resolve(.stroke) ?? own.stroke ?? base
         return (fill, stroke)
     }
 
+    /// A layer's own colours, parsed once: `mark.color` (else the theme's
+    /// default for the mark), `fill` and `stroke`.
+    struct MarkColors {
+        var color: CGColor
+        var fill: CGColor?
+        var stroke: CGColor?
+    }
+
+    static func markColors(_ chart: VegaLiteChart, theme: RenderTheme) -> [MarkColors] {
+        chart.layers.map { layer in
+            let mark = layer.mark
+            let defaultColor: CGColor = switch mark.type {
+            case .rule, .text: theme.foreground
+            default: theme.accentBlue
+            }
+            return MarkColors(
+                color: mark.color.flatMap { VegaLiteColor(css: $0)?.cgColor } ?? defaultColor,
+                fill: mark.fill.flatMap { VegaLiteColor(css: $0)?.cgColor },
+                stroke: mark.stroke.flatMap { VegaLiteColor(css: $0)?.cgColor }
+            )
+        }
+    }
+
     private func number(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> Double? {
-        guard let (def, value) = effective(channel, index, row) else { return nil }
-        if def.field == nil, def.datum == nil { return value.finiteNumber }
-        return scales.scale(channel, layer: index)?.scale.number(value)
+        guard let read = read(channel, index, row) else { return nil }
+        if read.isLiteral { return read.value.finiteNumber }
+        return (read.scale ?? scales.scale(channel, layer: index)?.scale)?.number(read.value)
     }
 
     /// Where one grouped bar sits inside its parent band.
@@ -804,12 +919,12 @@ extension VegaLiteLayoutBuilder {
         _ row: [VegaLiteValue],
         scales: VegaLiteScales
     ) -> Slot? {
-        guard let (def, value) = effective(channel, index, row) else { return nil }
-        if def.field == nil, def.datum == nil {
-            return value.finiteNumber.map { .band(start: parent.start + CGFloat($0), width: parent.width) }
+        guard let read = read(channel, index, row) else { return nil }
+        if read.isLiteral {
+            return read.value.finiteNumber.map { .band(start: parent.start + CGFloat($0), width: parent.width) }
         }
-        guard let offset = scales.scale(channel, layer: index), case .band(let band) = offset.scale else { return nil }
-        guard let start = band.start(value) else { return .empty }
+        guard case .band(let band)? = read.scale ?? scales.scale(channel, layer: index)?.scale else { return nil }
+        guard let start = band.start(read.value) else { return .empty }
         return .band(start: parent.start + CGFloat(start), width: CGFloat(band.bandwidth))
     }
 
@@ -829,6 +944,7 @@ extension VegaLiteLayoutBuilder {
     /// scrub rule over thousands of rows costs one opacity test per row.
     private func skipsHidden(_ index: Int, _ r: Int, _ row: [VegaLiteValue], shown: [Bool]?, scales: VegaLiteScales) -> Bool {
         if let shown, !shown[r] { return true }
+        if isHiddenSeries(index, row) { return true }
         return !hitLayers.contains(index) && opacity(index, row, scales: scales) <= 0.001
     }
 
@@ -836,7 +952,7 @@ extension VegaLiteLayoutBuilder {
         color.copy(alpha: color.alpha * opacity) ?? color
     }
 
-    private mutating func drawLayer(_ index: Int, scales: VegaLiteScales, plot: CGRect) {
+    private func drawLayer(_ index: Int, scales: VegaLiteScales, plot: CGRect) {
         let layer = chart.layers[index]
         let clip: CGRect? = layer.mark.clip ? plot : nil
         switch layer.mark.type {
@@ -845,6 +961,51 @@ extension VegaLiteLayoutBuilder {
         case .rule: drawRules(index, scales: scales, plot: plot, clip: clip)
         case .point, .circle: drawPoints(index, scales: scales, plot: plot, clip: clip)
         case .text: drawTexts(index, scales: scales, plot: plot, clip: clip)
+        case .arc: drawArcs(index, plot: plot, scales: scales, clip: clip)
+        }
+    }
+
+    /// A row's slice of the ring: its stacked theta as angles clockwise from
+    /// twelve o'clock, as Vega-Lite's theta scale maps [0, total] onto a turn.
+    /// Unstacked, each row sweeps from zero to its share of the largest.
+    private func angles(_ index: Int, row r: Int) -> (start: CGFloat, end: CGFloat)? {
+        let layer = chart.layers[index]
+        if let stack = stacks[index], stack.measure == .theta {
+            let total = stack.top
+            guard total > 0, let a = stack.starts[r], let e = stack.ends[r] else { return nil }
+            return (CGFloat(a / total) * 2 * .pi, CGFloat(e / total) * 2 * .pi)
+        }
+        guard let field = layer.encoding[.theta]?.field.field else { return nil }
+        let values = layer.table.rows.compactMap { layer.table.value($0, field).finiteNumber }
+        guard let largest = values.max(), largest > 0,
+              let value = layer.table.value(layer.table.rows[r], field).finiteNumber else { return nil }
+        return (0, CGFloat(value / largest) * 2 * .pi)
+    }
+
+    private func ringRadius(_ index: Int, plot: CGRect) -> CGFloat {
+        chart.layers[index].mark.outerRadius.map { CGFloat($0) } ?? min(plot.width, plot.height) / 2
+    }
+
+    /// The point `radius` from the plot's centre at `angle` (clockwise from twelve o'clock).
+    private static func polar(_ plot: CGRect, radius: CGFloat, angle: CGFloat) -> CGPoint {
+        CGPoint(x: plot.midX + radius * sin(angle), y: plot.midY - radius * cos(angle))
+    }
+
+    private func drawArcs(_ index: Int, plot: CGRect, scales: VegaLiteScales, clip: CGRect?) {
+        let layer = chart.layers[index]
+        let radius = ringRadius(index, plot: plot)
+        let center = CGPoint(x: plot.midX, y: plot.midY)
+        let shown = shownRows[index]
+        for (r, row) in layer.table.rows.enumerated() {
+            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+            guard let (start, end) = angles(index, row: r), end - start > 0.0001 else { continue }
+            let sector = VegaLiteHitIndex.Sector(center: center, radius: radius, start: start, end: end)
+            recordHit(index, row: r, point: Self.polar(plot, radius: radius * 0.6, angle: (start + end) / 2), sector: sector)
+            let alpha = opacity(index, row, scales: scales)
+            guard alpha > 0.001 else { continue }
+            let (fill, _) = colors(index, row, scales: scales)
+            marks.append(.sector(sector, fill: faded(fill, alpha), clip: clip))
+            markCount += 1
         }
     }
 
@@ -858,7 +1019,7 @@ extension VegaLiteLayoutBuilder {
         return CGFloat(scale.map(zero))
     }
 
-    private mutating func drawBars(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+    private func drawBars(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
         let stack = stacks[index]
@@ -962,7 +1123,7 @@ extension VegaLiteLayoutBuilder {
         }
     }
 
-    private mutating func drawLines(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+    private func drawLines(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
         let table = layer.table
@@ -983,7 +1144,8 @@ extension VegaLiteLayoutBuilder {
         let orderField = layer.encoding[.order]?.field.field
         let curve: VegaLiteLayout.Curve = mark.interpolate == "monotone" ? .monotone : .linear
         for key in seriesOrder {
-            guard let members = series[key], let firstRow = members.first.map({ table.rows[$0] }) else { continue }
+            guard let members = series[key], let firstRow = members.first.map({ table.rows[$0] }),
+                  !isHiddenSeries(index, firstRow) else { continue }
             var points: [LinePoint] = []
             for r in members {
                 let row = table.rows[r]
@@ -1112,7 +1274,7 @@ extension VegaLiteLayoutBuilder {
         return out
     }
 
-    private mutating func drawRules(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+    private func drawRules(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
         let enc = layer.encoding
@@ -1146,7 +1308,7 @@ extension VegaLiteLayoutBuilder {
         }
     }
 
-    private mutating func drawPoints(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+    private func drawPoints(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
         let filled = mark.filled ?? (mark.type == .circle)
@@ -1173,16 +1335,23 @@ extension VegaLiteLayoutBuilder {
         }
     }
 
-    private mutating func drawTexts(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+    private func drawTexts(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
-        let resolvedText = layer.encoding[.text].flatMap { _ in scales.scale(.x, layer: index) }
-        _ = resolvedText
+        // What every row shares, read once.
+        let hasX = layer.encoding[.x] != nil, hasY = layer.encoding[.y] != nil, onRing = layer.encoding[.theta] != nil
+        let bold = mark.fontWeight == "bold" || (Int(mark.fontWeight ?? "") ?? 0) >= 600
         let shown = shownRows[index]
         for (r, row) in layer.table.rows.enumerated() {
             if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
-            let x = position(.x, index, row, scales: scales, plot: plot) ?? (layer.encoding[.x] == nil ? plot.midX : nil)
-            let y = position(.y, index, row, scales: scales, plot: plot) ?? (layer.encoding[.y] == nil ? plot.midY : nil)
+            var x = position(.x, index, row, scales: scales, plot: plot) ?? (hasX ? nil : plot.midX)
+            var y = position(.y, index, row, scales: scales, plot: plot) ?? (hasY ? nil : plot.midY)
+            // A label on a ring sits at its slice's middle, `radius` out.
+            if onRing {
+                guard let (start, end) = angles(index, row: r) else { continue }
+                let point = Self.polar(plot, radius: CGFloat(mark.radius ?? 0), angle: (start + end) / 2)
+                (x, y) = (point.x, point.y)
+            }
             guard let x, let y else { continue }
             recordHit(index, row: r, point: CGPoint(x: x, y: y))
             let alpha = opacity(index, row, scales: scales)
@@ -1197,7 +1366,7 @@ extension VegaLiteLayoutBuilder {
             }
             if string.isEmpty { continue }
             let size = CGFloat(number(.size, index, row, scales: scales) ?? mark.fontSize ?? 11)
-            let font = Self.font(size: size, bold: mark.fontWeight == "bold" || (Int(mark.fontWeight ?? "") ?? 0) >= 600)
+            let font = Self.font(size: size, bold: bold)
             string = ChartAxisLayout.truncateToWidth(string, maxWidth: max(contentWidth, 40), font: font)
             let w = MermaidTextUtils.lineWidth(string, font: font)
             let line = size * 1.2

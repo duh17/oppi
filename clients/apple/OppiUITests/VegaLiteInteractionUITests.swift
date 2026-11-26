@@ -92,6 +92,39 @@ final class VegaLiteInteractionUITests: XCTestCase {
         XCTAssertTrue(waitForValue(fullScreen, containing: " km"), "A drag scrubs full screen: \(value(fullScreen))")
     }
 
+    /// On a chart with a colour legend, a tap on a chip hides its series and a
+    /// long press shows only it; a scrub's readout lists every shown series.
+    /// The grouped chart's first chip (Nov: the months sort by name) sits at
+    /// the legend's left, its row at the chart's foot.
+    func testALegendChipHidesAndSolosASeriesAndTheScrubReadsEveryShownSeries() {
+        let months = chart("September to November")
+        XCTAssertTrue(months.waitUntilExists(timeout: 10), "The grouped chart drew")
+        scrollUntilHittable(months)
+        // The chips sit at the chart's foot: bring all of it on screen.
+        let scroll = app.scrollViews["markdownMath.scroll"]
+        for _ in 0 ..< 6 where months.frame.maxY > app.windows.firstMatch.frame.maxY - 80 {
+            let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6))
+            from.press(forDuration: 0.01, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: 300, thenHoldForDuration: 0.3)
+        }
+        let novChip = months.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 34, dy: -35))
+
+        novChip.tap()
+        XCTAssertTrue(waitForValue(months, containing: "Hidden: Nov"), "A tap hides Nov: \(value(months))")
+        novChip.tap()
+        XCTAssertTrue(waitForNoValue(months), "Another tap shows it again: \(value(months))")
+
+        novChip.press(forDuration: 0.8)
+        XCTAssertTrue(waitForValue(months, containing: "Hidden: Oct, Sep"), "A long press shows only Nov: \(value(months))")
+        novChip.press(forDuration: 0.8)
+        XCTAssertTrue(waitForNoValue(months), "Again shows every month: \(value(months))")
+
+        // Categories sort by name too: Dining is the left band.
+        let dining = months.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+        dining.press(forDuration: 0.8, thenDragTo: months.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.45)), withVelocity: 60, thenHoldForDuration: 0.4)
+        XCTAssertTrue(waitForValue(months, containing: "Dining"), "The readout names the category: \(value(months))")
+        XCTAssertTrue(value(months).contains("Sep: 220") && value(months).contains("Nov: 395"), "and every month: \(value(months))")
+    }
+
     /// A plain swipe that starts on a chart scrolls the chat and scrubs nothing.
     func testASwipeOnAChartScrollsTheChat() {
         let pace = chart("Pace")
@@ -101,5 +134,49 @@ final class VegaLiteInteractionUITests: XCTestCase {
             .press(forDuration: 0.01, thenDragTo: pace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.6)), withVelocity: 1500, thenHoldForDuration: 0)
         XCTAssertLessThan(pace.frame.minY, top - 40, "The chat scrolled")
         XCTAssertEqual(value(pace), "", "Nothing was scrubbed")
+    }
+}
+
+/// A chart's legend in a real chat message (`chat-routes` with
+/// `CHAT_ROUTES_CHART=1`): a long press on a chip solos its series and opens
+/// no menu of the message's.
+@MainActor
+final class VegaLiteChatLegendUITests: XCTestCase {
+    func testALongPressOnAChipInAChatMessageSolosItsSeriesAndOpensNoMenu() throws {
+#if !targetEnvironment(simulator)
+        throw XCTSkip("UI harness tests are simulator-only")
+#endif
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = OppiTestLaunch.makeApp()
+        app.launchArguments.append("--screenshot-preview")
+        app.launchEnvironment["SCREENSHOT_SCREEN"] = "chat-routes"
+        app.launchEnvironment["SCREENSHOT_COLOR_SCHEME"] = "dark"
+        app.launchEnvironment["CHAT_ROUTES_CHART"] = "1"
+        app.launch()
+        let chart = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'vegaLite.chart.open' AND label == %@", "Chart: Sprint review"
+        )).firstMatch
+        XCTAssertTrue(chart.waitUntilExists(timeout: 15), "The chart drew in the chat")
+        XCTAssertLessThan(chart.frame.maxY, app.windows.firstMatch.frame.maxY - 60, "The chart's legend is on screen")
+        func hidden(_ text: String) -> Bool {
+            let predicate = NSPredicate(format: "value CONTAINS %@", text)
+            return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: chart)], timeout: 3) == .completed
+        }
+
+        // Bugs, the first chip, at the legend's left; its row at the chart's foot.
+        let bugs = chart.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 45, dy: -35))
+        bugs.press(forDuration: 1.2)
+        XCTAssertTrue(hidden("Hidden: Coverage"), "A long press shows only Bugs: \(chart.value as? String ?? "")")
+        XCTAssertFalse(app.menuItems.firstMatch.exists, "No menu opened over the chat")
+        XCTAssertFalse(app.buttons["Copy"].exists, "No message menu opened")
+
+        bugs.press(forDuration: 1.2)
+        let shown = NSPredicate { object, _ in ((object as? XCUIElement)?.value as? String ?? "").isEmpty }
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shown, object: chart)], timeout: 3), .completed,
+            "Again shows every series"
+        )
+        XCTAssertFalse(app.menuItems.firstMatch.exists, "Still no menu")
     }
 }

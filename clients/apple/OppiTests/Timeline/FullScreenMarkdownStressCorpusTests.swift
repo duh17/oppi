@@ -513,9 +513,12 @@ struct FullScreenMarkdownStressCorpusTests {
         #expect(initialRunwaySettled)
         body.debugLayoutVisibleMarkdownCellsForTesting()
 
+        // Mermaid's chart kinds draw as charts; they are gallery diagrams too.
         let mermaidItems = body.debugRenderedSegmentsForTesting.indices.filter { item in
-            if case .mermaidDiagram = body.debugRenderedSegmentsForTesting[item] { return true }
-            return false
+            switch body.debugRenderedSegmentsForTesting[item] {
+            case .mermaidDiagram, .vegaLiteChart(_, _, .mermaid): return true
+            default: return false
+            }
         }
         #expect(mermaidItems.count >= 50, "gallery no longer exercises the full Mermaid corpus")
 

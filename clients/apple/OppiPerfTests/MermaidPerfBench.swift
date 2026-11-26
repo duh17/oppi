@@ -17,6 +17,10 @@ struct MermaidPerfBench {
 
     private let parser = MermaidParser()
     private let renderer = MermaidRenderer()
+    /// Mermaid's chart kinds draw as Vega-Lite: "parse" is the Mermaid parse,
+    /// the translation and the chart's preparation; "render" its layout.
+    private let chartParser = MermaidChartParser()
+    private let chartRenderer = VegaLiteRenderer()
     private let config = RenderConfiguration.default()
 
     // MARK: - Fixtures
@@ -567,7 +571,7 @@ struct MermaidPerfBench {
     @Test("Parse — typical pie")
     func parseTypicalPie() {
         RendererTestSupport.benchParse(
-            parser: parser, input: Self.typicalPie, prefix: "mermaid",
+            parser: chartParser, input: Self.typicalPie, prefix: "mermaid",
             label: "pie_typical", budgetUs: 500
         )
     }
@@ -575,7 +579,7 @@ struct MermaidPerfBench {
     @Test("Pipeline — larger pie")
     func pipelineLargerPie() {
         RendererTestSupport.benchParseAndRender(
-            parser: parser, renderer: renderer, input: Self.largerPie,
+            parser: chartParser, renderer: chartRenderer, input: Self.largerPie,
             config: config, prefix: "mermaid", label: "pie_larger", totalBudgetUs: 5000
         )
     }
@@ -647,7 +651,7 @@ struct MermaidPerfBench {
     @Test("Parse — typical xychart")
     func parseTypicalXY() {
         RendererTestSupport.benchParse(
-            parser: parser, input: Self.typicalXY, prefix: "mermaid",
+            parser: chartParser, input: Self.typicalXY, prefix: "mermaid",
             label: "xychart_typical", budgetUs: 500
         )
     }
@@ -655,7 +659,7 @@ struct MermaidPerfBench {
     @Test("Pipeline — larger xychart")
     func pipelineLargerXY() {
         RendererTestSupport.benchParseAndRender(
-            parser: parser, renderer: renderer, input: Self.largerXY,
+            parser: chartParser, renderer: chartRenderer, input: Self.largerXY,
             config: config, prefix: "mermaid", label: "xychart_larger", totalBudgetUs: 5000
         )
     }
@@ -679,7 +683,7 @@ struct MermaidPerfBench {
     @Test("Parse — typical quadrantChart")
     func parseTypicalQuadrant() {
         RendererTestSupport.benchParse(
-            parser: parser, input: Self.typicalQuadrant, prefix: "mermaid",
+            parser: chartParser, input: Self.typicalQuadrant, prefix: "mermaid",
             label: "quadrant_typical", budgetUs: 500
         )
     }
@@ -687,7 +691,7 @@ struct MermaidPerfBench {
     @Test("Pipeline — larger quadrantChart")
     func pipelineLargerQuadrant() {
         RendererTestSupport.benchParseAndRender(
-            parser: parser, renderer: renderer, input: Self.largerQuadrant,
+            parser: chartParser, renderer: chartRenderer, input: Self.largerQuadrant,
             config: config, prefix: "mermaid", label: "quadrant_larger", totalBudgetUs: 5000
         )
     }
@@ -783,5 +787,16 @@ struct MermaidPerfBench {
             DocumentRenderPipeline.debugParseCountForTesting == parses,
             "1 pt width retry must reuse the cached Mermaid AST"
         )
+    }
+}
+
+/// A Mermaid chart kind as the chart it draws as.
+private struct MermaidChartParser: DocumentParser {
+    func parse(_ source: String) -> VegaLiteChart {
+        guard case .chart(let document) = VegaLiteChartLoader.mermaidChart(source) else {
+            Issue.record("\(source) did not draw as a chart")
+            return VegaLiteChart(layers: [], independentScales: [])
+        }
+        return document.chart
     }
 }

@@ -14,6 +14,28 @@ struct VegaLiteHitIndex: Sendable {
         let point: CGPoint
         /// The bar or rect a tap can land in; nil for points, lines and rules.
         let rect: CGRect?
+        /// The slice a tap can land in, for an arc.
+        var sector: Sector?
+
+        func contains(_ point: CGPoint) -> Bool {
+            rect?.contains(point) == true || sector?.contains(point) == true
+        }
+    }
+
+    /// One slice of a ring: angles clockwise from twelve o'clock, in radians.
+    struct Sector: Equatable, Sendable {
+        let center: CGPoint
+        let radius: CGFloat
+        let start: CGFloat
+        let end: CGFloat
+
+        func contains(_ point: CGPoint) -> Bool {
+            let dx = point.x - center.x, dy = point.y - center.y
+            guard dx * dx + dy * dy <= radius * radius else { return false }
+            var angle = atan2(dx, -dy)
+            if angle < 0 { angle += 2 * .pi }
+            return angle >= start && angle < end
+        }
     }
 
     enum Axis: Sendable { case x, y }
@@ -65,7 +87,7 @@ struct VegaLiteHitIndex: Sendable {
     /// the nearest point within `tolerance`. With `nearest` (the param asked
     /// for it), the nearest mark anywhere.
     func hit(at point: CGPoint, tolerance: CGFloat, nearest: Bool) -> Target? {
-        if let inside = targets.last(where: { $0.rect?.contains(point) == true }) { return inside }
+        if let inside = targets.last(where: { $0.contains(point) }) { return inside }
         if nearest { return self.nearest(to: point) }
         let along = Self.along(point, axis)
         var best: Target?

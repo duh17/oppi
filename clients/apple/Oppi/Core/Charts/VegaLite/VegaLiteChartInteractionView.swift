@@ -1,8 +1,9 @@
 import UIKit
 
 /// The live layer over a chart's still drawing: the selection layers drawn
-/// for the document's selections, the scrub cursor and its readout, an
-/// interval's brush band, and the gestures that set them.
+/// for the document's selections, the scrub cursor and its readout card, an
+/// interval's brush band, the legend chips, and the gestures that set them.
+/// The chat timeline, the note reader and full screen all use this one view.
 ///
 /// Gestures (view grammar §4):
 /// - In chat (`.inline`) the chart is a still card the timeline scrolls
@@ -15,10 +16,16 @@ import UIKit
 ///   only, so a drag in chat never fights the scroll.
 /// - Full screen (`.fullScreen`) a one-finger drag on the plot scrubs, or
 ///   brushes when the chart defines an interval; two fingers pan and pinch.
+/// - Everywhere, a tap on a legend chip hides or shows its series, and a
+///   long press shows only it (again: every series). A spec that binds a
+///   point param to its legend (`bind: "legend"`) gets that selection from
+///   the chips instead. A tap on a pie's slice reads it.
 ///
-/// The readout names the readout layer's `tooltip` fields, else its x and
-/// y as the axes label them. A scrub ticks once per category (a bar) or
-/// every `hapticSpacing` points along a continuous axis.
+/// The readout card lists every shown series at the scrubbed category, or
+/// the readout layer's `tooltip` fields, else its x and y as the axes label
+/// them (`VegaLiteInteraction.readout`). A scrub ticks as it crosses a mark:
+/// once per category, and at most every `hapticSpacing` points along a
+/// continuous axis.
 @MainActor
 final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     enum Mode { case inline, fullScreen }
@@ -30,6 +37,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     var onFilterSelectionsChange: ((VegaLiteSelections) -> Void)?
     /// The readout or selection changed (accessibility value).
     var onSummaryChange: (() -> Void)?
+    /// The legend hid or showed series: lay the chart out again without them.
+    var onHiddenSeriesChange: ((Set<VegaLiteValue>) -> Void)?
 
     private(set) var layout: VegaLiteLayout?
     /// Where the layout draws, in this view's coordinates.
@@ -41,22 +50,28 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     private let brushLayer = CAShapeLayer()
     private let cursorLayer = CAShapeLayer()
     private let dotLayer = CAShapeLayer()
-    private let readoutView = ReadoutBubble()
+    /// Dims the chips a legend-bound selection leaves out.
+    private let legendDimLayer = CAShapeLayer()
+    private let readoutView = ReadoutCard()
     /// The scrub's selection ticks, while a scrub runs and haptics are on.
     private var haptics: UISelectionFeedbackGenerator?
     /// Touch and hold in chat, a one-finger pan full screen.
     let scrubGesture: UIGestureRecognizer
     let tapGesture = UITapGestureRecognizer()
+    /// A long press on a legend chip: show only its series.
+    let legendPress = UILongPressGestureRecognizer()
 
     /// The readout's row, while one shows.
     private var readout: (layer: Int, row: Int, point: CGPoint)?
     /// What this chart's last scrub set, to notice another block taking over.
     private var scrubbed: VegaLiteSelections = [:]
     private var brushStart: CGFloat?
+    /// The mark the scrub last ticked on, and where along the axis.
     private var tickKey: AnyHashable?
+    private var tickPosition: CGFloat?
 
-    static let hapticSpacing: CGFloat = 20
-    /// How far a tap may miss a point, in screen points.
+    static let hapticSpacing: CGFloat = 8
+    /// How far a tap may miss a point or chip, in screen points.
     private static let tapTolerance: CGFloat = 22
 
     init(mode: Mode) {
@@ -77,7 +92,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         isOpaque = false
         canvas.isUserInteractionEnabled = false
         addSubview(canvas)
-        for shape in [brushLayer, cursorLayer, dotLayer] { layer.addSublayer(shape) }
+        for shape in [brushLayer, legendDimLayer, cursorLayer, dotLayer] { layer.addSublayer(shape) }
         cursorLayer.lineWidth = 1
         cursorLayer.fillColor = nil
         readoutView.isHidden = true
@@ -87,6 +102,9 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         addGestureRecognizer(tapGesture)
         scrubGesture.addTarget(self, action: #selector(handleScrub(_:)))
         addGestureRecognizer(scrubGesture)
+        legendPress.minimumPressDuration = 0.4
+        legendPress.addTarget(self, action: #selector(handleLegendPress(_:)))
+        addGestureRecognizer(legendPress)
     }
 
     @available(*, unavailable)
@@ -95,7 +113,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     // MARK: Configuration
 
     /// Shows `layout` drawn in `contentRect`. A new layout of the same chart
-    /// (a new width, or rows filtered again) keeps the selections.
+    /// (a new width, rows filtered again, series hidden) keeps the selections.
     func configure(layout: VegaLiteLayout, contentRect: CGRect, palette: ThemePalette) {
         let sameSize = self.layout?.size == layout.size
         self.layout = layout
@@ -105,6 +123,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         applyColors(palette)
         setNeedsLayout()
         redrawSelections()
+        onSummaryChange?()
     }
 
     func setContentRect(_ rect: CGRect) {
@@ -134,6 +153,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         brushLayer.fillColor = palette.ui.fg.withAlphaComponent(0.12).cgColor
         brushLayer.strokeColor = palette.ui.comment.cgColor
         brushLayer.lineWidth = 0.5
+        legendDimLayer.fillColor = palette.ui.bgHighlight.withAlphaComponent(0.6).cgColor
         readoutView.apply(palette)
     }
 
@@ -152,15 +172,20 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         CGPoint(x: contentRect.minX + point.x * scale, y: contentRect.minY + point.y * scale)
     }
 
+    private func toView(_ rect: CGRect) -> CGRect {
+        CGRect(origin: toView(rect.origin), size: CGSize(width: rect.width * scale, height: rect.height * scale))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         canvas.frame = contentRect
         canvas.scale = scale
-        for shape in [brushLayer, cursorLayer, dotLayer] {
+        for shape in [brushLayer, legendDimLayer, cursorLayer, dotLayer] {
             shape.frame = bounds
             shape.contentsScale = traitCollection.displayScale
         }
         updateBrush()
+        updateLegendDim()
         updateCursor()
     }
 
@@ -174,6 +199,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         }
         if !names.isDisjoint(with: interaction.selectionParams) { redrawSelections() }
         if !names.isDisjoint(with: interaction.brushSites.map(\.param.name)) { updateBrush() }
+        if let site = interaction.legendSite, names.contains(site.param.name) { updateLegendDim() }
         if !names.isDisjoint(with: interaction.filterParams) { onFilterSelectionsChange?(selections) }
         onSummaryChange?()
     }
@@ -185,6 +211,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         }
         canvas.layout = layout
         canvas.items = layout.interaction.selectionItems(selections)
+        updateLegendDim()
     }
 
     private func set(_ changes: [String: VegaLiteSelection?]) {
@@ -201,6 +228,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         case .began:
             haptics = AppHaptics.prepareSelectionTicks()
             tickKey = nil
+            tickPosition = nil
             if !brushes.isEmpty {
                 hideReadout()
                 brushStart = point.x
@@ -221,7 +249,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     }
 
     /// Moves the cursor to the mark nearest `point` (layout coordinates):
-    /// sets this chart's scrub params from it and shows its readout.
+    /// sets this chart's scrub params from it and shows its readout. On a
+    /// pie, the slice under the finger.
     func scrub(at point: CGPoint) {
         guard let interaction = layout?.interaction else { return }
         var changes: [String: VegaLiteSelection?] = [:]
@@ -230,17 +259,34 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             changes[site.param.name] = interaction.selection(site, row: target.row)
         }
         scrubbed = changes.compactMapValues { $0 }
-        if let layer = interaction.readoutLayer, let target = interaction.indexes[layer]?.nearest(to: point) {
-            let key: AnyHashable = interaction.stepsThroughCategories(layer: layer)
-                ? AnyHashable(interaction.category(layer: layer, row: target.row))
-                : AnyHashable(Int((toView(target.point).x / Self.hapticSpacing).rounded(.down)))
-            if tickKey != nil, key != tickKey { haptics?.selectionChanged() }
-            tickKey = key
+        if let layer = interaction.readoutLayer, let target = readoutTarget(interaction, layer: layer, at: point) {
+            tick(interaction, layer: layer, target: target)
             readout = (layer, target.row, target.point)
         }
         set(changes)
         updateCursor()
         onSummaryChange?()
+    }
+
+    private func readoutTarget(_ interaction: VegaLiteInteraction, layer: Int, at point: CGPoint) -> VegaLiteHitIndex.Target? {
+        if interaction.markType(layer: layer) == .arc { return interaction.slice(at: point)?.target }
+        return interaction.indexes[layer]?.nearest(to: point)
+    }
+
+    /// A haptic tick when the scrub reaches another mark: a new category, or
+    /// a new point at least `hapticSpacing` points along from the last tick.
+    private func tick(_ interaction: VegaLiteInteraction, layer: Int, target: VegaLiteHitIndex.Target) {
+        // A slice is its own category.
+        let isSlice = interaction.markType(layer: layer) == .arc
+        let byCategory = isSlice || interaction.stepsThroughCategories(layer: layer)
+        let key: AnyHashable = byCategory && !isSlice
+            ? AnyHashable(interaction.category(layer: layer, row: target.row)) : AnyHashable(target.row)
+        let position = toView(target.point).x
+        defer { tickKey = key }
+        guard let last = tickKey, key != last else { return }
+        if !byCategory, let previous = tickPosition, abs(position - previous) < Self.hapticSpacing { return }
+        haptics?.selectionChanged()
+        tickPosition = position
     }
 
     private func hideReadout() {
@@ -258,9 +304,11 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         let anchor = toView(readout.point)
         let top = toView(CGPoint(x: 0, y: interaction.plot.minY)).y
         let bottom = toView(CGPoint(x: 0, y: interaction.plot.maxY)).y
+        let card = interaction.readout(layer: readout.layer, row: readout.row, at: readout.point)
         // The chart's own scrub layer (a rule on a condition) is the cursor
-        // when it has one; a chart without draws a plain rule.
-        if interaction.scrubSites.isEmpty {
+        // when it has one; a chart without draws a plain rule. A slice has none.
+        let markType = interaction.markType(layer: readout.layer)
+        if interaction.scrubSites.isEmpty, markType != .arc {
             let path = UIBezierPath()
             path.move(to: CGPoint(x: anchor.x, y: top))
             path.addLine(to: CGPoint(x: anchor.x, y: bottom))
@@ -268,18 +316,21 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         } else {
             cursorLayer.path = nil
         }
-        switch interaction.markType(layer: readout.layer) {
-        case .line, .area, .point, .circle:
-            dotLayer.path = UIBezierPath(ovalIn: CGRect(x: anchor.x - 4, y: anchor.y - 4, width: 8, height: 8)).cgPath
-        default:
-            dotLayer.path = nil
+        let dots = UIBezierPath()
+        let dotted: [CGPoint] = card.header == nil
+            ? ([.line, .area, .point, .circle].contains(markType) ? [readout.point] : [])
+            : card.points
+        for point in dotted.map(toView) {
+            dots.append(UIBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)))
         }
-        readoutView.text = interaction.readoutLines(layer: readout.layer, row: readout.row).joined(separator: "\n")
-        readoutView.isHidden = readoutView.text.isEmpty
-        let size = readoutView.sizeThatFits(CGSize(width: min(bounds.width - 8, 240), height: .greatestFiniteMagnitude))
+        dotLayer.path = dots.isEmpty ? nil : dots.cgPath
+        readoutView.show(card)
+        readoutView.isHidden = card.lines.isEmpty && card.header == nil
+        let size = readoutView.sizeThatFits(CGSize(width: min(bounds.width - 8, 260), height: .greatestFiniteMagnitude))
         let x = min(max(anchor.x - size.width / 2, bounds.minX + 4), bounds.maxX - size.width - 4)
         // Above the plot, clear of the finger; over the title when it must.
-        let y = max(bounds.minY + 4, top - size.height - 6)
+        // A slice's card sits beside the pie's top instead of over the slice.
+        let y = max(bounds.minY + 4, (markType == .arc ? top : top - size.height - 6))
         readoutView.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
@@ -297,17 +348,46 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         brushLayer.path = path.isEmpty ? nil : path.cgPath
     }
 
+    /// A legend-bound selection dims the chips it leaves out, as Vega-Lite
+    /// fades its legend entries.
+    private func updateLegendDim() {
+        guard let interaction = layout?.interaction, let site = interaction.legendSite,
+              let selected = selections[site.param.name] else {
+            legendDimLayer.path = nil
+            return
+        }
+        let path = UIBezierPath()
+        for chip in interaction.legendChips where interaction.legendSelection(chip) != selected {
+            let rect = toView(chip.rect)
+            path.append(UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2))
+        }
+        legendDimLayer.path = path.isEmpty ? nil : path.cgPath
+    }
+
     // MARK: Tap
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         tap(at: toLayout(gesture.location(in: self)))
     }
 
-    /// A tap at `point` (layout coordinates): clears a scrub or brush, else
-    /// selects or clears the tapped mark, else opens full screen in chat.
+    /// A tap at `point` (layout coordinates): toggles a legend chip, else
+    /// clears a scrub or brush, else selects or clears the tapped mark, else
+    /// reads a pie's slice, else opens full screen in chat.
     func tap(at point: CGPoint) {
         guard let interaction = layout?.interaction else {
             if mode == .inline { onOpenFullScreen?() }
+            return
+        }
+        if let chip = interaction.legendChip(at: point, tolerance: Self.tapTolerance / scale) {
+            tapLegend(chip, interaction)
+            return
+        }
+        // A tap on another slice moves the pie's readout there.
+        if let readout, let slice = interaction.slice(at: point),
+           slice.layer != readout.layer || slice.target.row != readout.row {
+            self.readout = (slice.layer, slice.target.row, slice.target.point)
+            updateCursor()
+            onSummaryChange?()
             return
         }
         var changes: [String: VegaLiteSelection?] = [:]
@@ -332,6 +412,12 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
                 changes[site.param.name] = .some(nil)
             }
         }
+        if changes.isEmpty, let slice = interaction.slice(at: point) {
+            readout = (slice.layer, slice.target.row, slice.target.point)
+            updateCursor()
+            onSummaryChange?()
+            return
+        }
         if changes.isEmpty {
             if mode == .inline { onOpenFullScreen?() }
             return
@@ -340,37 +426,76 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         onSummaryChange?()
     }
 
+    /// A chip's tap: sets a legend-bound selection (the selected chip again
+    /// clears it), else hides or shows its series.
+    private func tapLegend(_ chip: VegaLiteInteraction.LegendChip, _ interaction: VegaLiteInteraction) {
+        AppHaptics.selectionChanged()
+        if let site = interaction.legendSite, let selection = interaction.legendSelection(chip) {
+            set([site.param.name: selections[site.param.name] == selection ? nil : selection])
+            onSummaryChange?()
+            return
+        }
+        changeHidden(interaction.toggling(chip), interaction)
+    }
+
+    @objc private func handleLegendPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let interaction = layout?.interaction,
+              let chip = interaction.legendChip(at: toLayout(gesture.location(in: self)), tolerance: Self.tapTolerance / scale) else { return }
+        if interaction.legendSite != nil {
+            tapLegend(chip, interaction)
+            return
+        }
+        AppHaptics.impact(style: .medium)
+        changeHidden(interaction.soloing(chip), interaction)
+    }
+
+    private func changeHidden(_ hidden: Set<VegaLiteValue>, _ interaction: VegaLiteInteraction) {
+        guard hidden != interaction.hiddenSeries else { return }
+        hideReadout()
+        onHiddenSeriesChange?(hidden)
+    }
+
     // MARK: Gesture arbitration
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let interaction = layout?.interaction else {
+            return gestureRecognizer === tapGesture || super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let point = toLayout(gestureRecognizer.location(in: self))
+        let onChip = interaction.legendChip(at: point, tolerance: Self.tapTolerance / scale) != nil
+        if gestureRecognizer === legendPress { return onChip }
         guard gestureRecognizer === scrubGesture else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
         // A scrub starts on the plot; a press elsewhere keeps the message's own menu.
-        guard let interaction = layout?.interaction, interaction.readoutLayer != nil || !interaction.scrubSites.isEmpty
+        guard !onChip, interaction.readoutLayer != nil || !interaction.scrubSites.isEmpty
             || (mode == .fullScreen && !interaction.brushSites.isEmpty) else { return false }
-        let point = toLayout(gestureRecognizer.location(in: self))
         return interaction.plot.insetBy(dx: -12, dy: -12).contains(point)
     }
 
     // MARK: Accessibility
 
-    /// What the readout says, or which selections are set, for VoiceOver
-    /// and UI tests; nil when nothing is selected.
+    /// What the readout card says, or which selections are set, and which
+    /// series the legend hides, for VoiceOver and UI tests; nil when there
+    /// is nothing to say.
     var summary: String? {
-        if let interaction = layout?.interaction, let readout {
-            return interaction.readoutLines(layer: readout.layer, row: readout.row).joined(separator: ", ")
-        }
         guard let interaction = layout?.interaction else { return nil }
-        let names = Set(interaction.sites.map(\.param.name)).union(interaction.selectionParams).sorted()
-        let parts = names.compactMap { name -> String? in
-            switch selections[name] {
-            case .point(let fields)?:
-                return fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.string)" }.joined(separator: ", ") + " selected"
-            case .interval(let field, let low, let high)?:
-                return "\(field) \(VegaLiteValue.formatNumber(low)) to \(VegaLiteValue.formatNumber(high)) selected"
-            case nil:
-                return nil
+        var parts: [String] = []
+        if let readout {
+            parts.append(interaction.readout(layer: readout.layer, row: readout.row, at: readout.point).summary)
+        } else {
+            let names = Set(interaction.sites.map(\.param.name)).union(interaction.selectionParams).sorted()
+            parts += names.compactMap { name -> String? in
+                switch selections[name] {
+                case .point(let fields)?:
+                    return fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.string)" }.joined(separator: ", ") + " selected"
+                case .interval(let field, let low, let high)?:
+                    return "\(field) \(VegaLiteValue.formatNumber(low)) to \(VegaLiteValue.formatNumber(high)) selected"
+                case nil:
+                    return nil
+                }
             }
         }
+        let hidden = interaction.legendChips.filter { interaction.hiddenSeries.contains($0.value) }.map(\.label)
+        if !hidden.isEmpty { parts.append("Hidden: " + hidden.joined(separator: ", ")) }
         return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
@@ -420,22 +545,19 @@ private final class SelectionCanvas: UIView {
     }
 }
 
-/// The readout: a small rounded label above the plot.
-private final class ReadoutBubble: UIView {
+/// The readout card: the category in bold, then one line per series with a
+/// dot in its colour, or the readout fields.
+private final class ReadoutCard: UIView {
     private let label = UILabel()
-    private static let inset = UIEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
-
-    var text: String {
-        get { label.text ?? "" }
-        set { label.text = newValue }
-    }
+    private static let inset = UIEdgeInsets(top: 6, left: 9, bottom: 6, right: 9)
+    private var textColor: UIColor = .label
+    private var headerColor: UIColor = .label
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        layer.cornerRadius = 7
+        layer.cornerRadius = 8
         layer.borderWidth = 0.5
-        label.font = AppFont.systemSmall
         label.numberOfLines = 0
         addSubview(label)
     }
@@ -446,7 +568,26 @@ private final class ReadoutBubble: UIView {
     func apply(_ palette: ThemePalette) {
         backgroundColor = palette.ui.bgDark.withAlphaComponent(0.94)
         layer.borderColor = palette.ui.comment.withAlphaComponent(0.5).cgColor
-        label.textColor = palette.ui.fg
+        textColor = palette.ui.fg
+        headerColor = palette.ui.comment
+    }
+
+    func show(_ readout: VegaLiteInteraction.Readout) {
+        let text = NSMutableAttributedString()
+        let font = AppFont.systemSmall
+        if let header = readout.header {
+            text.append(NSAttributedString(string: header, attributes: [
+                .font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold), .foregroundColor: headerColor,
+            ]))
+        }
+        for line in readout.lines {
+            if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
+            if let color = line.color {
+                text.append(NSAttributedString(string: "● ", attributes: [.font: font, .foregroundColor: UIColor(cgColor: color)]))
+            }
+            text.append(NSAttributedString(string: line.text, attributes: [.font: font, .foregroundColor: textColor]))
+        }
+        label.attributedText = text
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {

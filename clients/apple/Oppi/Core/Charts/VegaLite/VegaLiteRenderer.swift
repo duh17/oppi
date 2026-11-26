@@ -29,8 +29,7 @@ struct VegaLiteRenderer: GraphicalDocumentRenderer, Sendable {
     static func stillIdentity(_ identity: String) -> String { identity + "|still" }
 
     nonisolated func layout(_ chart: VegaLiteChart, configuration: RenderConfiguration) -> VegaLiteLayout {
-        var builder = VegaLiteLayoutBuilder(chart: chart, configuration: configuration)
-        return builder.build()
+        VegaLiteLayoutBuilder(chart: chart, configuration: configuration).build()
     }
 
     nonisolated func draw(_ layout: VegaLiteLayout, in ctx: CGContext, at origin: CGPoint) {
@@ -71,6 +70,7 @@ struct VegaLiteLayout: Sendable {
         case segment(CGPoint, CGPoint, stroke: CGColor, width: CGFloat, dash: [CGFloat], clip: CGRect?)
         case text(Text, clip: CGRect?)
         case gradient(CGRect, colors: [CGColor])
+        case sector(VegaLiteHitIndex.Sector, fill: CGColor, clip: CGRect?)
     }
 
     struct Corners: Sendable {
@@ -192,6 +192,18 @@ struct VegaLiteLayout: Sendable {
                 alignment: alignment,
                 in: ctx
             )
+        case .sector(let sector, let fill, let clip):
+            if let clip { ctx.clip(to: clip) }
+            // Angles run clockwise from twelve o'clock; in this y-down space an
+            // increasing Core Graphics angle sweeps clockwise.
+            ctx.move(to: sector.center)
+            ctx.addArc(
+                center: sector.center, radius: sector.radius,
+                startAngle: sector.start - .pi / 2, endAngle: sector.end - .pi / 2, clockwise: false
+            )
+            ctx.closePath()
+            ctx.setFillColor(fill)
+            ctx.fillPath()
         case .gradient(let rect, let colors):
             guard colors.count >= 2,
                   let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: nil)

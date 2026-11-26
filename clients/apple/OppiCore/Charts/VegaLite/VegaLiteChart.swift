@@ -18,6 +18,11 @@ struct VegaLiteChart: Equatable, Sendable {
     /// Params this block defines with `nearest`: a value set from another
     /// block snaps to the nearest value in this block's rows.
     var nearestParams: Set<String> = []
+    /// Series the viewer's legend hides: values of the series legend's field.
+    /// Their marks are not drawn, but every scale still spans them, so the
+    /// axes and colours hold still while series come and go (as Vega-Lite's
+    /// interactive legend, which fades them by opacity, keeps its axes).
+    var hiddenSeries: Set<VegaLiteValue> = []
 
     struct Layer: Equatable, Sendable {
         var mark: Spec.Mark
@@ -78,7 +83,15 @@ struct VegaLiteChart: Equatable, Sendable {
         selections: VegaLiteSelections = [:],
         missingFilesAreEmpty: Bool = false
     ) throws(VegaLiteFailure) -> VegaLiteChart {
-        let parse = implicitParse(spec)
+        // How the spec types its fields, worked out once a source needs it:
+        // rows already typed (`.table`) never do.
+        var implicitTypes: [String: String]?
+        func parseTypes() -> [String: String] {
+            if let implicitTypes { return implicitTypes }
+            let types = implicitParse(spec)
+            implicitTypes = types
+            return types
+        }
         var loaded: [String: VegaLiteTable] = [:]
         var namedTables: [String: VegaLiteTable] = [:]
         var layers: [Layer] = []
@@ -87,8 +100,10 @@ struct VegaLiteChart: Equatable, Sendable {
 
         func source(_ data: Spec.DataSource) throws(VegaLiteFailure) -> VegaLiteTable {
             switch data {
+            case .table(let table):
+                return table
             case .values(let values):
-                return VegaLiteTable.fromInline(values, parse: parse)
+                return VegaLiteTable.fromInline(values, parse: parseTypes())
             case .named(let name):
                 if let table = namedTables[name] { return table }
                 guard !named.duplicates.contains(name) else {
@@ -102,14 +117,14 @@ struct VegaLiteChart: Equatable, Sendable {
                     bytes: Data(fence.text.utf8),
                     path: "\(name).\(fence.language)",
                     format: Spec.DataFormat(),
-                    parse: parse,
+                    parse: parseTypes(),
                     deadline: deadline
                 )
                 namedTables[name] = table
                 return table
             case .url(let url, let format):
                 if let table = loaded[url] { return table }
-                var fileParse = parse
+                var fileParse = parseTypes()
                 for (field, type) in format.parse { fileParse[field] = type }
                 if var table = tables[url] {
                     table.applyParse(fileParse, deadline: deadline)

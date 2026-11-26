@@ -9,8 +9,24 @@ import Foundation
 /// Thread-safe — `nonisolated` and `Sendable`.
 struct MermaidParser: DocumentParser, Sendable {
 
+    /// The diagram alone: no semantic ledger, so no source hash.
     nonisolated func parse(_ source: String) -> MermaidDiagram {
-        parseAnnotated(source).diagram
+        let index = MermaidSourceIndex(source: source)
+        return parse(index: index, collector: SemanticSourceCollector(index: index))
+    }
+
+    /// Whether `source` is a chart kind (`pie`, `xychart`, `quadrantChart`),
+    /// read from its header alone so it is cheap while a fence streams.
+    /// Charts draw as Vega-Lite; Mermaid keeps the diagrams.
+    nonisolated static func isChart(_ source: String) -> Bool {
+        let parser = Self()
+        let lines = source.components(separatedBy: "\n")
+        guard let first = parser.firstDiagramLineIndex(in: lines),
+              let header = parser.parseHeader(lines[first].trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        switch header.type {
+        case .pie, .xyChart, .quadrantChart: return true
+        default: return false
+        }
     }
 
     func parseAnnotated(_ source: String) -> MermaidAnnotatedParse {
@@ -61,8 +77,8 @@ struct MermaidParser: DocumentParser, Sendable {
             return .state(diagram)
         case .pie:
             // Pie title/showData live on the `pie` header line, so keep it.
-            let body = Array(index.lines[firstIndex...])
-            let diagram = MermaidPieParser.parse(lines: body, collector: collector)
+            let body = Array(stripped[firstIndex...])
+            let diagram = MermaidPieParser.parse(lines: body)
             return .pie(diagram)
         case .timeline:
             let body = Array(stripped[firstIndex...])

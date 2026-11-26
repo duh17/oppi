@@ -14,8 +14,8 @@
       "reason": "Client block owners, store and focused-session invariants (catch-up, busy sends, focus claims), extension UI, tool inspection; holds the focused-session rules of the deleted flows doc. 1115 words; headroom max(15%, 100 words)."
     },
     "dev/vega-lite-views.md": {
-      "words": 640,
-      "reason": "Chart block contract and authoring rules agents break (subset check, named-data fence rules, one layer per selection, baseline for a reversed axis, thresholds as data), the checker command, and the Apple suites that cover it. 396 words, plus 153 for the selection params agents write (tap, scrub, brush), linking by name, and the readout (2026-11-26); headroom max(15%, 100 words)."
+      "words": 780,
+      "reason": "Chart block contract and authoring rules agents break (subset check, named-data fence rules, one layer per selection, baseline for a reversed axis, thresholds as data), the checker command, and the Apple suites that cover it. 396 words, plus 153 for the selection params agents write (tap, scrub, brush), linking by name, and the readout (2026-11-26), plus 51 for Mermaid's charts routing through the engine and the viewer's touch owners (legend chips, series readout, bind legend; 2026-11-26); headroom max(15%, 100 words)."
     },
     "dev/architecture-client/change-map.md": {
       "words": 520,

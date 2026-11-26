@@ -59,6 +59,7 @@ export interface Subset {
   selectionTypes: string[];
   selectionEncodings: string[];
   selectionEvents: string[];
+  selectionBindings: string[];
   expressionFunctions: string[];
   expressionConstants: string[];
   limits: {
@@ -522,7 +523,11 @@ function checkBlock(
       const at = `${where}.params '${String(item.name)}'`;
       if (item.select === undefined)
         outside(`${at}: uses a variable param; only selections are drawn`);
-      if (item.bind !== undefined) outside(`${at}: binds a param to a control`);
+      if (
+        item.bind !== undefined &&
+        !subset.selectionBindings.includes(String(item.bind))
+      )
+        outside(`${at}: binds a param to a control`);
       if (item.select === undefined) continue;
       // The app's own reasons (VegaLiteSpec's param parser).
       const select = isObject(item.select)

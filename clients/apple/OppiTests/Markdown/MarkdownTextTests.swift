@@ -109,7 +109,7 @@ struct FlatSegmentBuildTests {
         let code = #"{"data": {"url": "laps.csv"}, "mark": "bar"}"#
         let blocks: [MarkdownBlock] = [.codeBlock(language: "vega-lite", code: code)]
         let segments = FlatSegment.build(from: blocks, themeID: .dark, sourceDirectory: "runs/nov")
-        guard case .vegaLiteChart(let chart, let directory) = segments.first else {
+        guard case .vegaLiteChart(let chart, let directory, .vegaLite) = segments.first else {
             Issue.record("Expected .vegaLiteChart, got \(segments)")
             return
         }
@@ -5331,52 +5331,6 @@ struct NativeMermaidBlockViewTests {
             }
         }
         return colors.count
-    }
-
-    /// A viewport change scales the canonical pie without repacking its legend.
-    @Test func piePreservesGeometryWhenBoundsWidenAfterNarrowApply() throws {
-        let pieSource = """
-            pie title Pets adopted by volunteers
-                "Dogs" : 386
-                "Cats" : 85
-                "Rats" : 15
-            """
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 600))
-        let view = NativeMermaidBlockView()
-        container.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        ])
-        container.layoutIfNeeded()
-        #expect(abs(view.bounds.width - 100) < 0.5)
-
-        let palette = ThemeRuntimeState.currentPalette()
-        view.applyAsDiagramSync(code: pieSource, palette: palette)
-        container.layoutIfNeeded()
-
-        let narrowImage = try #require(view.debugRenderedImageForTesting)
-        let narrowFrame = view.debugDiagramImageFrameForTesting
-        #expect(narrowImage.size.width > 200, "Even a narrow bubble uses canonical geometry")
-        #expect(narrowFrame.width <= view.bounds.width + 0.5, "A narrow bubble fits the whole diagram")
-        #expect(abs(narrowFrame.width / max(narrowFrame.height, 1) - narrowImage.size.width / max(narrowImage.size.height, 1)) < 0.02,
-                "Fitting must keep the diagram's aspect instead of cropping it")
-
-        container.frame.size.width = 360
-        container.setNeedsLayout()
-        container.layoutIfNeeded()
-
-        let image = try #require(view.debugRenderedImageForTesting)
-        let wideFrame = view.debugDiagramImageFrameForTesting
-        #expect(image === narrowImage, "Resizing must preserve the canonical bitmap")
-        #expect(wideFrame.width + 0.5 >= narrowFrame.width,
-                "Widening must scale the fitted diagram up, not repack its legend")
-        #expect(wideFrame.width <= view.bounds.width + 0.5)
-        #expect(
-            image.size.height / max(image.size.width, 1) < 1.4,
-            "Wide pie should keep a side-legend ratio, not a stacked column (\(image.size))"
-        )
     }
 
     /// A tall chart used to clip with a "Partial preview" footer. Inline now

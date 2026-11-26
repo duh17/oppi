@@ -421,12 +421,7 @@ enum FileShareService {
     // MARK: - CGContext Renderers (Mermaid, LaTeX)
 
     private static func renderMermaidToImage(_ source: String) -> UIImage {
-        let layout = DocumentRenderPipeline.layoutGraphical(
-            parser: MermaidParser(),
-            renderer: MermaidRenderer(),
-            text: source,
-            config: exportConfig
-        )
+        let layout = mermaidExportLayout(source)
         return DocumentRenderPipeline.renderGraphicalToImage(
             size: layout.size,
             draw: layout.draw,
@@ -900,13 +895,21 @@ enum FileShareService {
         )
     }
 
-    private static func renderMermaidToPDF(_ source: String) -> Data {
-        let layout = DocumentRenderPipeline.layoutGraphical(
+    /// A Mermaid chart kind exports as the chart it draws as.
+    private static func mermaidExportLayout(_ source: String) -> DocumentRenderPipeline.GraphicalLayout {
+        if MermaidParser.isChart(source), case .chart(let document) = VegaLiteChartLoader.mermaidChart(source) {
+            return vegaLiteExportLayout(document)
+        }
+        return DocumentRenderPipeline.layoutGraphical(
             parser: MermaidParser(),
             renderer: MermaidRenderer(),
             text: source,
             config: exportConfig
         )
+    }
+
+    private static func renderMermaidToPDF(_ source: String) -> Data {
+        let layout = mermaidExportLayout(source)
         return DocumentRenderPipeline.renderGraphicalToPDF(
             size: layout.size,
             draw: layout.draw,

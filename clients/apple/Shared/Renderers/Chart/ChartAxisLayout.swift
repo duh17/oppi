@@ -2,9 +2,8 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// Phone-tuned axis, label, and legend layout shared by the chart renderers
-/// (Mermaid `xychart` and Vega-Lite). Moved out of `MermaidXYChartRenderer`
-/// so both draw by the same rules:
+/// Phone-tuned axis, label, and legend layout of the Vega-Lite renderer,
+/// which draws every chart (Mermaid's chart kinds translate to it):
 ///
 /// - Labels skip rather than overlap. First/last shrink (ellipsis) to stay
 ///   inside the bitmap; last is dropped if they still collide.
@@ -187,11 +186,13 @@ enum ChartAxisLayout {
         let height: CGFloat
     }
 
+    /// `itemPadding` is room each item takes beyond its swatch and text (a chip's padding).
     nonisolated static func wrapLegend(
         items: [(Int, String)],
         font: CTFont,
         fontSize: CGFloat,
-        maxWidth: CGFloat
+        maxWidth: CGFloat,
+        itemPadding: CGFloat = 0
     ) -> [LegendRow] {
         var rows: [LegendRow] = []
         var current: [LegendItem] = []
@@ -205,11 +206,11 @@ enum ChartAxisLayout {
             let textSize = MermaidTextUtils.measureText(text, font: font, fontSize: fontSize)
             let width = swatchSize + swatchTextGap + textSize.width
             let item = LegendItem(seriesIndex: index, text: text, width: width)
-            let extra = current.isEmpty ? width : width + legendItemGap
+            let extra = (current.isEmpty ? width : width + legendItemGap) + itemPadding
             if !current.isEmpty, rowWidth + extra > maxWidth {
                 rows.append(LegendRow(items: current, height: rowHeight + legendRowSpacing))
                 current = [item]
-                rowWidth = width
+                rowWidth = width + itemPadding
                 rowHeight = max(swatchSize, textSize.height)
             } else {
                 current.append(item)

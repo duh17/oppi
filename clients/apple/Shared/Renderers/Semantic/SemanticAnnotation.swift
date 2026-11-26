@@ -196,7 +196,6 @@ struct SemanticPath: Equatable, Sendable {
 enum SemanticGeometry: Equatable, Sendable {
     case rectangle(CGRect)
     case ellipse(CGRect)
-    case sector(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat)
     case polyline(points: [CGPoint], strokeWidth: CGFloat)
     case polygon(points: [CGPoint])
     case path(SemanticPath)
@@ -244,9 +243,6 @@ enum SemanticHitSampling {
         switch geometry {
         case .rectangle(let rect), .ellipse(let rect):
             return CGPoint(x: rect.midX, y: rect.midY)
-        case .sector(let center, let radius, let startAngle, let endAngle):
-            let mid = startAngle + (endAngle - startAngle) / 2
-            return CGPoint(x: center.x + cos(mid) * radius * 0.5, y: center.y + sin(mid) * radius * 0.5)
         case .polyline(let points, _):
             guard points.count >= 2 else { return points.first }
             return CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
@@ -267,7 +263,7 @@ enum SemanticHitSampling {
     private static func preference(_ geometry: SemanticGeometry) -> Int {
         switch geometry {
         case .rectangle, .ellipse: return 3
-        case .sector, .polygon, .path, .strokedPath: return 2
+        case .polygon, .path, .strokedPath: return 2
         case .polyline: return 1
         }
     }
@@ -356,15 +352,6 @@ extension SemanticGeometry {
             return rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         case .ellipse(let rect):
             return Self.ellipseContains(point, rect: rect, tolerance: tolerance)
-        case .sector(let center, let radius, let startAngle, let endAngle):
-            return Self.sectorContains(
-                point,
-                center: center,
-                radius: radius,
-                startAngle: startAngle,
-                endAngle: endAngle,
-                tolerance: tolerance
-            )
         case .polyline(let points, let strokeWidth):
             return Self.polylineDistance(point, points: points) <= strokeWidth / 2 + tolerance
         case .polygon(let points):
@@ -384,45 +371,6 @@ extension SemanticGeometry {
         let dx = point.x - rect.midX
         let dy = point.y - rect.midY
         return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1
-    }
-
-    private static func sectorContains(
-        _ point: CGPoint,
-        center: CGPoint,
-        radius: CGFloat,
-        startAngle: CGFloat,
-        endAngle: CGFloat,
-        tolerance: CGFloat
-    ) -> Bool {
-        let dx = point.x - center.x
-        let dy = point.y - center.y
-        let distance = hypot(dx, dy)
-        let sweep = normalizedSweep(from: startAngle, to: endAngle)
-        guard sweep > 0 else { return false }
-        let angle = atan2(dy, dx)
-        let onArc = distance <= radius + tolerance && angleDelta(angle, from: startAngle) <= sweep + 0.000_1
-        if distance <= radius, angleDelta(angle, from: startAngle) <= sweep + 0.000_1 {
-            return true
-        }
-        if tolerance <= 0 { return false }
-        if onArc, distance >= radius - tolerance { return true }
-        let startPoint = CGPoint(x: center.x + cos(startAngle) * radius, y: center.y + sin(startAngle) * radius)
-        let endPoint = CGPoint(x: center.x + cos(endAngle) * radius, y: center.y + sin(endAngle) * radius)
-        return segmentDistance(point, center, startPoint) <= tolerance
-            || segmentDistance(point, center, endPoint) <= tolerance
-    }
-
-    private static func normalizedSweep(from start: CGFloat, to end: CGFloat) -> CGFloat {
-        var sweep = end - start
-        if sweep < 0 { sweep += 2 * .pi }
-        return sweep
-    }
-
-    private static func angleDelta(_ angle: CGFloat, from start: CGFloat) -> CGFloat {
-        var delta = angle - start
-        while delta < 0 { delta += 2 * .pi }
-        while delta >= 2 * .pi { delta -= 2 * .pi }
-        return delta
     }
 
     private static func polygonContains(_ point: CGPoint, points: [CGPoint]) -> Bool {

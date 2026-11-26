@@ -6,6 +6,8 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 `protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, named-data fence languages, and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it before a block is sent. Change all three together.
 
+Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
+
 `VegaLiteSpec.parse` *is* the subset check: `.outside` carries the card's one-line reason for anything the renderer will not draw, `.invalid` for a spec no renderer could draw. A card's **Send to agent** stages the failing spec and that reason as a review comment for the next message.
 
 ## Data
@@ -19,7 +21,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 - A param is a tap (`{"type": "point", "fields": ["lap"]}`), a scrub (`{"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}`), or a full-screen brush (`{"type": "interval", "encodings": ["x"]}`); read it with `condition {param, empty}` or `filter {param}`.
 - A param name is one selection across a message or document (`VegaLiteSelectionStore`): charts that each define `scrub` on `km` move together, snapping to their nearest `km` under `nearest`.
-- The scrub readout shows `tooltip` fields, else x and y as their axes label them.
+- Touch needs no params (`VegaLiteChartInteractionView`, shared by chat, reader and full screen): the readout lists every shown series (`VegaLiteInteraction.readout`), and legend chips hide or solo series (`VegaLiteChart.hiddenSeries`) without rescaling the axes. `"bind": "legend"` hands the chips to the spec's param.
 
 ## Rules a chart must keep
 
@@ -50,4 +52,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

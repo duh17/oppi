@@ -56,15 +56,13 @@ struct MermaidThemeContractTests {
     }
 
     @Test func everyNativeDiagramLeavesItsCanvasCornersTransparent() throws {
-        let parser = MermaidParser()
-        let renderer = MermaidRenderer()
         let config = RenderConfiguration.default(maxWidth: 360)
 
         for kind in NativeDiagramKind.allCases {
             let source = try #require(Self.fixtures[kind])
-            let layout = renderer.layout(parser.parse(source), configuration: config)
-            #expect(!layout.isPlaceholder, "\(kind.rawValue) must use a native renderer")
-            let bitmap = try #require(rasterize(layout, renderer: renderer))
+            let drawn = try #require(Self.drawn(source, config: config))
+            #expect(!drawn.isPlaceholder, "\(kind.rawValue) must use a native renderer")
+            let bitmap = try #require(rasterize(drawn))
 
             for corner in bitmap.cornerPixels {
                 #expect(
@@ -76,9 +74,6 @@ struct MermaidThemeContractTests {
     }
 
     @Test func everyNativeDiagramInkStaysInsideTheThemePalette() throws {
-        let parser = MermaidParser()
-        let renderer = MermaidRenderer()
-
         for themeID in ThemeID.builtins {
             let palette = themeID.palette
             let config = RenderConfiguration(
@@ -91,8 +86,8 @@ struct MermaidThemeContractTests {
 
             for kind in NativeDiagramKind.allCases {
                 let source = try #require(Self.fixtures[kind])
-                let layout = renderer.layout(parser.parse(source), configuration: config)
-                let bitmap = try #require(rasterize(layout, renderer: renderer, background: surface))
+                let drawn = try #require(Self.drawn(source, config: config))
+                let bitmap = try #require(rasterize(drawn, background: surface))
                 let foreign = bitmap.foreignInkRatio(
                     surface: surface,
                     theme: palette.renderTheme
@@ -107,9 +102,6 @@ struct MermaidThemeContractTests {
     }
 
     @Test func everyBuiltinThemeKeepsVisibleInkOnItsOwnedSurface() throws {
-        let parser = MermaidParser()
-        let renderer = MermaidRenderer()
-
         for themeID in ThemeID.builtins {
             let palette = themeID.palette
             let config = RenderConfiguration(
@@ -122,8 +114,8 @@ struct MermaidThemeContractTests {
 
             for kind in NativeDiagramKind.allCases {
                 let source = try #require(Self.fixtures[kind])
-                let layout = renderer.layout(parser.parse(source), configuration: config)
-                let bitmap = try #require(rasterize(layout, renderer: renderer, background: surface))
+                let drawn = try #require(Self.drawn(source, config: config))
+                let bitmap = try #require(rasterize(drawn, background: surface))
                 let surfacePixel = bitmap.cornerPixels[0]
 
                 #expect(
@@ -240,12 +232,30 @@ struct MermaidThemeContractTests {
         }
     }
 
-    private func rasterize(
-        _ layout: MermaidFlowchartRenderer.FlowchartLayout,
-        renderer: MermaidRenderer,
-        background: CGColor? = nil
-    ) -> PaintedBitmap? {
-        let size = renderer.boundingBox(layout)
+    /// A diagram as the app draws it: Mermaid's chart kinds through their
+    /// Vega-Lite translation, every other kind through `MermaidRenderer`.
+    private struct Drawn {
+        let size: CGSize
+        let isPlaceholder: Bool
+        let draw: (CGContext) -> Void
+    }
+
+    private static func drawn(_ source: String, config: RenderConfiguration) -> Drawn? {
+        if MermaidParser.isChart(source) {
+            guard case .chart(let document) = VegaLiteChartLoader.mermaidChart(source) else { return nil }
+            let renderer = VegaLiteRenderer()
+            let layout = renderer.layout(document.chart, configuration: config)
+            return Drawn(size: layout.size, isPlaceholder: false) { renderer.draw(layout, in: $0, at: .zero) }
+        }
+        let renderer = MermaidRenderer()
+        let layout = renderer.layout(MermaidParser().parse(source), configuration: config)
+        return Drawn(size: renderer.boundingBox(layout), isPlaceholder: layout.isPlaceholder) {
+            renderer.draw(layout, in: $0, at: .zero)
+        }
+    }
+
+    private func rasterize(_ drawn: Drawn, background: CGColor? = nil) -> PaintedBitmap? {
+        let size = drawn.size
         let width = max(Int(ceil(size.width)), 1)
         let height = max(Int(ceil(size.height)), 1)
         let bytesPerRow = width * 4
@@ -268,7 +278,7 @@ struct MermaidThemeContractTests {
                 context.setFillColor(background)
                 context.fill(CGRect(x: 0, y: 0, width: width, height: height))
             }
-            renderer.draw(layout, in: context, at: .zero)
+            drawn.draw(context)
             return true
         }
         return drew ? PaintedBitmap(pixels: pixels, width: width, height: height) : nil

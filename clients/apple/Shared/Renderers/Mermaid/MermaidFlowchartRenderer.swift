@@ -144,20 +144,19 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             return MermaidMindmapRenderer.layout(diagram, configuration: configuration)
         case .state(let diagram):
             return layoutFlowchart(flowchart(from: diagram), configuration: configuration)
-        case .pie(let diagram):
-            return MermaidPieRenderer.layout(diagram, configuration: configuration)
+        case .pie, .xyChart, .quadrantChart:
+            // Charts draw as Vega-Lite (`VegaLiteMermaidChart`); every app path
+            // routes them there, so only a chart with nothing to draw lands here.
+            let reason = document.chartIssue ?? "the chart draws natively"
+            return placeholderLayout(text: reason.prefix(1).uppercased() + reason.dropFirst(), configuration: configuration)
         case .timeline(let diagram):
             return MermaidTimelineRenderer.layout(diagram, configuration: configuration)
         case .classDiagram(let diagram):
             return MermaidClassRenderer.layout(diagram, configuration: configuration)
         case .erDiagram(let diagram):
             return MermaidERRenderer.layout(diagram, configuration: configuration)
-        case .xyChart(let diagram):
-            return MermaidXYChartRenderer.layout(diagram, configuration: configuration)
         case .gitGraph(let diagram):
             return MermaidGitGraphRenderer.layout(diagram, configuration: configuration)
-        case .quadrantChart(let diagram):
-            return MermaidQuadrantRenderer.layout(diagram, configuration: configuration)
         case .sankey(let diagram):
             return MermaidSankeyRenderer.layout(diagram, configuration: configuration)
         case .kanban(let diagram):

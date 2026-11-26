@@ -83,15 +83,16 @@ An `.epub` file up to 100 MB opens as a book. Tap the middle of a page for **Tab
 
 ## Diagrams, maps, and charts
 
-- **Mermaid:** fenced `mermaid` blocks and `.mmd` files render flowchart, sequence, class, state, ER, gantt, pie, mindmap, timeline, xyChart, journey, quadrantChart, gitGraph, sankey, and kanban diagrams.
+- **Mermaid:** fenced `mermaid` blocks and `.mmd` files render flowchart, sequence, class, state, ER, gantt, pie, mindmap, timeline, xyChart, journey, quadrantChart, gitGraph, sankey, and kanban diagrams. Pie, xyChart, and quadrantChart draw as charts, so they read like the Vega-Lite charts below.
 - **Maps:** `.geojson` and `.topojson` files and fenced `geojson` and `topojson` blocks open as a map, with **Source** for the JSON. Features draw in their [simplestyle](https://github.com/mapbox/simplestyle-spec) properties (`stroke`, `fill`, `marker-color`, `marker-symbol`, `title`).
 - **Vega-Lite:** a fenced `vega-lite` block draws a native chart. `data.url` reads a CSV, TSV, or JSON file relative to the document, and `"data": {"name": "N"}` reads a ` ```csv id=N ` fence in the same message. A chart Oppi cannot draw shows **Can't draw natively** with the reason, and data over the device's budget shows **Too large to draw here**. **Send to agent** stages the reason as a comment for your next message.
-  - Touch and hold a chart, then drag, to read values: the readout shows the spec's `tooltip` fields, or x and y. Tap a bar or point to select it. Tap a chart with nothing to select to open it full screen, where one finger scrubs (or brushes an `interval` selection) and two fingers pan and zoom.
+  - Touch and hold a chart, then drag, to read values. On a chart of several series the readout shows the x value and every series shown there, each in its colour; otherwise it shows the spec's `tooltip` fields, or x and y. A tick marks each value you cross. Tap a pie's slice for its value and share. Tap a bar or point to select it. Tap a chart with nothing to select to open it full screen, where one finger scrubs (or brushes an `interval` selection) and two fingers pan and zoom.
+  - A colour legend's chips toggle series: tap one to hide or show its series, and touch and hold one to show only it (again to show all). A hidden series keeps its chip, dimmed, and the axes keep their range. A spec that binds a point selection to its legend (`"bind": "legend"`) selects the series instead; `"legend": null` draws no legend.
   - Charts in one message or document that define a selection param of the same name share it, so scrubbing one moves the others. `href` links in a spec are not interactive.
   - Each time a chart is shown it checks whether its data files changed and draws new rows if they did. A deleted file shows the missing-file card; one that cannot be reached keeps the chart already drawn.
 - **HTML:** an HTML file previews in a restricted web view with no app privileges.
 
-**Comment on what you see.** In a full-screen Mermaid diagram or HTML preview, the pencil starts Visual Markup. **Pick Object** (flowchart, pie, and sequence diagrams) or **Pick Element** (HTML) selects a node, slice, message, or element, and **Comment** stages a comment that names it for the agent. **Browse** leaves pick mode.
+**Comment on what you see.** In a full-screen Mermaid diagram or HTML preview, the pencil starts Visual Markup. **Pick Object** (flowchart and sequence diagrams) or **Pick Element** (HTML) selects a node, message, or element, and **Comment** stages a comment that names it for the agent. **Browse** leaves pick mode.
 
 ## Edit files
 

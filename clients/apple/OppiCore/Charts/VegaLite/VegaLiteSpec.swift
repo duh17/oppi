@@ -103,6 +103,9 @@ struct VegaLiteSpec: Equatable, Sendable {
         var fields: [String]
         var encodings: [Channel]
         var nearest: Bool
+        /// `bind: "legend"`: tapping a legend chip sets this selection to
+        /// that series, instead of the viewer hiding it.
+        var bindsLegend = false
     }
 
     enum DataSource: Equatable, Sendable {
@@ -110,6 +113,8 @@ struct VegaLiteSpec: Equatable, Sendable {
         case values([OrderedJSON])
         /// A ` ```csv id=NAME ` fence in the same document, resolved when the chart prepares.
         case named(String)
+        /// Rows already typed, built in memory (a Mermaid chart's): never read from JSON.
+        case table(VegaLiteTable)
     }
 
     struct DataFormat: Hashable, Sendable {
@@ -120,10 +125,16 @@ struct VegaLiteSpec: Equatable, Sendable {
     }
 
     enum Channel: String, CaseIterable, Sendable {
-        case x, y, x2, y2, xOffset, yOffset, color, fill, stroke, opacity, fillOpacity, strokeOpacity
+        case x, y, x2, y2, theta, xOffset, yOffset, color, fill, stroke, opacity, fillOpacity, strokeOpacity
         case strokeWidth, strokeDash, size, shape, text, tooltip, detail, order, href
 
         var isPosition: Bool { self == .x || self == .y || self == .x2 || self == .y2 }
+        // A raw-value enum compares and hashes its string; these key every
+        // encoding lookup in a layout's hot loop, so they use the case instead.
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.ordinal == rhs.ordinal }
+        func hash(into hasher: inout Hasher) { hasher.combine(ordinal) }
+        /// The case's position in `allCases`, to index per-channel arrays.
+        var ordinal: UInt8 { unsafeBitCast(self, to: UInt8.self) }
         /// The scale a secondary channel shares (x2 → x).
         var scaleChannel: Channel {
             switch self {
@@ -137,10 +148,20 @@ struct VegaLiteSpec: Equatable, Sendable {
     enum DataType: String, Equatable, Sendable {
         case quantitative, temporal, ordinal, nominal
         var isDiscrete: Bool { self == .ordinal || self == .nominal }
+        // A raw-value enum compares and hashes its string; these key every
+        // encoding lookup in a layout's hot loop, so they use the case instead.
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.ordinal == rhs.ordinal }
+        func hash(into hasher: inout Hasher) { hasher.combine(ordinal) }
+        private var ordinal: UInt8 { unsafeBitCast(self, to: UInt8.self) }
     }
 
     enum MarkType: String, CaseIterable, Sendable {
-        case bar, line, area, point, circle, rule, rect, text
+        case bar, line, area, point, circle, rule, rect, text, arc
+        // A raw-value enum compares and hashes its string; these key every
+        // encoding lookup in a layout's hot loop, so they use the case instead.
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.ordinal == rhs.ordinal }
+        func hash(into hasher: inout Hasher) { hasher.combine(ordinal) }
+        private var ordinal: UInt8 { unsafeBitCast(self, to: UInt8.self) }
     }
 
     struct Mark: Equatable, Sendable {
@@ -175,6 +196,10 @@ struct VegaLiteSpec: Equatable, Sendable {
         /// Bar thickness (`width` on vertical bars, `height` on horizontal).
         var width: Double?
         var height: Double?
+        /// An arc's radius in points; nil fills the plot.
+        var outerRadius: Double?
+        /// Where a text mark positioned by `theta` sits from the centre.
+        var radius: Double?
     }
 
     enum Title: Equatable, Sendable {
@@ -338,7 +363,7 @@ private struct SpecParser {
     let params: Set<String>
 
     /// Vega-Lite marks that are valid but drawn by a later slice.
-    static let laterMarks: Set<String> = ["arc", "tick", "square", "trail", "geoshape", "image", "boxplot", "errorbar", "errorband"]
+    static let laterMarks: Set<String> = ["tick", "square", "trail", "geoshape", "image", "boxplot", "errorbar", "errorband"]
 
     static func lines(_ json: OrderedJSON) -> String? {
         switch json {
@@ -377,7 +402,7 @@ private struct SpecParser {
         if case .object(let channels)? = json["encoding"] {
             for channel in channels {
                 guard let name = Spec.Channel(rawValue: channel.key) else {
-                    if ["theta", "theta2", "radius", "radius2"].contains(channel.key) {
+                    if ["theta2", "radius", "radius2"].contains(channel.key) {
                         throw .outside("uses the `\(channel.key)` channel")
                     }
                     if ["row", "column", "facet"].contains(channel.key) {
@@ -436,8 +461,9 @@ private struct SpecParser {
     /// `pointermove` scrub on x with `nearest`, and an interval on x.
     func param(_ json: OrderedJSON) throws(Issue) -> Spec.Param {
         guard let select = json["select"] else { throw .outside("uses a variable param; only selections are drawn") }
-        if json["bind"] != nil { throw .outside("binds a param to a control") }
         guard let name = json["name"]?.stringValue else { throw .invalid("a param needs a `name`") }
+        let bindsLegend = json["bind"]?.stringValue.map { VegaLiteSubset.selectionBindings.contains($0) } ?? false
+        if json["bind"] != nil, !bindsLegend { throw .outside("binds a param to a control") }
         let typeName = select.stringValue ?? select["type"]?.stringValue ?? ""
         guard VegaLiteSubset.selectionTypes.contains(typeName) else { throw .invalid("selection type `\(typeName)`") }
         let kind: Spec.Param.Kind = typeName == "interval" ? .interval : .point
@@ -459,9 +485,10 @@ private struct SpecParser {
             }
             if event != "click" { trigger = .scrub }
         }
+        if bindsLegend, kind != .point { throw .invalid("only a point selection binds to the legend") }
         return Spec.Param(
             name: name, kind: kind, trigger: trigger, fields: fields, encodings: encodings,
-            nearest: select["nearest"]?.boolValue ?? false
+            nearest: select["nearest"]?.boolValue ?? false, bindsLegend: bindsLegend
         )
     }
 
@@ -650,6 +677,8 @@ private struct SpecParser {
             case "tooltip": mark.tooltip = v.boolValue ?? (v.objectFields != nil)
             case "width": mark.width = v.doubleValue
             case "height": mark.height = v.doubleValue
+            case "outerRadius": mark.outerRadius = v.doubleValue
+            case "radius": mark.radius = v.doubleValue
             default:
                 // Style keys the native renderer does not draw are warnings in
                 // the validator; the chart draws without them.

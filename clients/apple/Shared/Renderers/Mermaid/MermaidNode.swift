@@ -22,6 +22,27 @@ enum MermaidDiagram: Equatable, Sendable {
     case unsupported(type: String)
 }
 
+extension MermaidDiagram {
+    /// Why a chart kind (pie, xychart, quadrantChart) has nothing to draw;
+    /// nil for a chart that draws and for every other diagram. Charts draw
+    /// as Vega-Lite (`VegaLiteMermaidChart`), which shows this as its reason.
+    var chartIssue: String? {
+        switch self {
+        case .pie(let pie):
+            return pie.slices.isEmpty ? "the pie chart has no slices" : nil
+        case .xyChart(let chart):
+            if case .unsupported(let token) = chart.orientation {
+                return "the orientation `\(token)` is neither horizontal nor vertical"
+            }
+            return chart.series.contains { $0.values.contains(where: \.isFinite) } ? nil : "the chart has no data"
+        case .quadrantChart(let chart):
+            return chart.isEmpty ? "the quadrant chart is empty" : nil
+        default:
+            return nil
+        }
+    }
+}
+
 // MARK: - XY chart types
 
 /// AST for a Mermaid `xychart` / `xychart-beta` diagram.

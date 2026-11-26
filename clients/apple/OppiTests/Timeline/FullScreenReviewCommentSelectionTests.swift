@@ -2773,8 +2773,7 @@ struct FullScreenReviewCommentSelectionTests {
         let regions = [
             SemanticRegion(
                 targetID: "slice:1",
-                geometry: .sector(center: CGPoint(x: 950, y: 390), radius: 100,
-                                  startAngle: 0, endAngle: .pi),
+                geometry: .ellipse(CGRect(x: 850, y: 290, width: 200, height: 200)),
                 precedence: 10
             ),
             SemanticRegion(targetID: "slice:1", geometry: .rectangle(legend), precedence: 1),

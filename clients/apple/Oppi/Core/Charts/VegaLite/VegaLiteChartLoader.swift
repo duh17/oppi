@@ -22,6 +22,16 @@ struct VegaLiteChartDocument: Sendable {
         let baseIdentity: String
     }
 
+    /// This chart with `hidden` series left out by its legend. Scales still
+    /// span them (`VegaLiteChart.hiddenSeries`), so only marks come and go.
+    func hiding(_ hidden: Set<VegaLiteValue>) -> Self {
+        guard hidden != chart.hiddenSeries else { return self }
+        var chart = chart
+        chart.hiddenSeries = hidden
+        let suffix = hidden.isEmpty ? "" : "|hide:" + hidden.map(\.string).sorted().joined(separator: ",")
+        return Self(source: source, chart: chart, identity: identity + suffix, inputs: inputs)
+    }
+
     /// The selections among `selections` that decide this chart's rows.
     func filterSelections(_ selections: VegaLiteSelections) -> VegaLiteSelections {
         selections.filter { chart.filterParams.contains($0.key) }
@@ -56,6 +66,23 @@ enum VegaLiteBlockOutcome: Sendable {
     case fallback(VegaLiteFallback)
 }
 
+/// How a chart block's code reads.
+enum VegaLiteChartSyntax: Sendable, Equatable {
+    /// A ` ```vega-lite ` spec.
+    case vegaLite
+    /// A ` ```mermaid ` chart kind (`pie`, `xychart`, `quadrantChart`), drawn
+    /// through its translation (`VegaLiteMermaidChart`).
+    case mermaid
+
+    /// The fence language, for code shown while it streams and on its card.
+    var language: String {
+        switch self {
+        case .vegaLite: "vega-lite"
+        case .mermaid: "mermaid"
+        }
+    }
+}
+
 /// Reads a ` ```vega-lite ` block's data and prepares its chart, off the main
 /// thread and under the client budgets (view grammar §7.7).
 ///
@@ -82,11 +109,18 @@ enum VegaLiteChartLoader {
         let sourceDirectory: String?
         /// The message's named inline data: what a block reads with `"data": {"name": ...}`.
         let namedData: VegaLiteNamedData
+        let syntax: VegaLiteChartSyntax
 
-        init(resourceAccess: MarkdownResourceAccess, sourceDirectory: String?, namedData: VegaLiteNamedData = VegaLiteNamedData()) {
+        init(
+            resourceAccess: MarkdownResourceAccess,
+            sourceDirectory: String?,
+            namedData: VegaLiteNamedData = VegaLiteNamedData(),
+            syntax: VegaLiteChartSyntax = .vegaLite
+        ) {
             self.resourceAccess = resourceAccess
             self.sourceDirectory = sourceDirectory
             self.namedData = namedData
+            self.syntax = syntax
         }
 
         /// The named data is part of the scope: two messages can draw the same spec from
@@ -95,7 +129,7 @@ enum VegaLiteChartLoader {
             let identity = resourceAccess.identity
             let scope = [identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID, sourceDirectory]
             let named = namedData.isEmpty ? "-" : VegaLiteChartLoader.digest(namedData)
-            return (scope.map { $0 ?? "-" } + [named]).joined(separator: "|")
+            return (scope.map { $0 ?? "-" } + [named, syntax.language]).joined(separator: "|")
         }
     }
 
@@ -127,8 +161,10 @@ enum VegaLiteChartLoader {
 
     /// The outcome last prepared for this block from this source, if one is
     /// cached. It may predate an edit of its files: show it, then `revalidated`.
+    /// A Mermaid chart reads no file, so it is always ready.
     static func cached(code: String, source: Source) -> VegaLiteBlockOutcome? {
-        cache.store.object(forKey: key(code: code, source: source))?.outcome
+        if source.syntax == .mermaid { return mermaidOutcome(code: code, source: source) }
+        return cache.store.object(forKey: key(code: code, source: source))?.outcome
     }
 
     /// The size the chart's still layout takes at `config` before its files
@@ -152,8 +188,42 @@ enum VegaLiteChartLoader {
 
     /// The block's outcome: the cached one, else read and prepared.
     static func load(code: String, source: Source) async -> VegaLiteBlockOutcome {
+        if source.syntax == .mermaid { return mermaidOutcome(code: code, source: source) }
         if let hit = cache.store.object(forKey: key(code: code, source: source)) { return hit.outcome }
         return await prepareAndStore(code: code, source: source)
+    }
+
+    private static func mermaidOutcome(code: String, source: Source) -> VegaLiteBlockOutcome {
+        let key = key(code: code, source: source)
+        if let hit = cache.store.object(forKey: key) { return hit.outcome }
+        let outcome = mermaidChart(code)
+        cache.store.setObject(Entry(outcome, files: [:]), forKey: key, cost: cost(outcome))
+        return outcome
+    }
+
+    /// A ` ```mermaid ` chart kind as a chart: parsed, translated to a spec
+    /// with its data inline (`VegaLiteMermaidChart`), and prepared. Its card
+    /// says why a chart with nothing to draw does not. Main-thread cheap: no
+    /// file is read.
+    nonisolated static func mermaidChart(_ code: String) -> VegaLiteBlockOutcome {
+        let diagram = MermaidParser().parse(code)
+        let spec: VegaLiteSpec
+        do throws(VegaLiteSpec.Issue) {
+            guard let translated = try VegaLiteMermaidChart.spec(diagram) else {
+                return .fallback(VegaLiteFallback(title: nil, failure: .invalid("the diagram is not a chart"), source: code))
+            }
+            spec = translated
+        } catch {
+            return .fallback(VegaLiteFallback(title: nil, failure: .invalid(error.message), source: code))
+        }
+        do throws(VegaLiteFailure) {
+            let chart = try VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline())
+            // The source is the chart: it reads no file, so it names the chart itself.
+            let identity = "mermaid-chart:" + code
+            return .chart(VegaLiteChartDocument(source: code, chart: chart, identity: identity, inputs: nil))
+        } catch {
+            return .fallback(VegaLiteFallback(title: spec.title, failure: error, source: code))
+        }
     }
 
     /// A new outcome for a cached block whose data files changed since it was

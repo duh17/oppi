@@ -36,6 +36,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     /// Full screen shows one chart, starting with nothing selected.
     private let chartSelections = VegaLiteSelectionStore()
     private var chartFilterTask: Task<Void, Never>?
+    /// Series the chart's legend hides here.
+    private var chartHiddenSeries: Set<VegaLiteValue> = []
     private let palette: ThemePalette
     /// Layout width the current diagram was built for; nil before the first.
     private var mermaidLayoutWidth: CGFloat?
@@ -66,6 +68,13 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgDark
 
+        var content = content
+        // A Mermaid chart kind is a chart: it opens with a chart's touch
+        // interaction. One with nothing to draw keeps Mermaid's placeholder.
+        if case .mermaid(let text) = content, MermaidParser.isChart(text),
+           case .chart(let document) = VegaLiteChartLoader.mermaidChart(text) {
+            content = .vegaLite(document)
+        }
         switch content {
         case .mermaid, .vegaLite:
             // ZoomableGraphicalView has its own scroll + zoom — embed directly.
@@ -204,7 +213,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         switch source.diagram {
         case .mermaid(let mermaidText):
             text = mermaidText
-        case .vegaLite(let document):
+        case .vegaLite(let loaded):
+            let document = loaded.hiding(chartHiddenSeries)
             // A chart lays out off the main thread; charts take no Visual Markup.
             // The canvas draws the still layers; the interaction draws the rest.
             chartLayoutTask?.cancel()
@@ -247,6 +257,12 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         }
         interaction.onFilterSelectionsChange = { [weak self] selections in
             self?.refilterChart(document, selections)
+        }
+        interaction.onHiddenSeriesChange = { [weak self] hidden in
+            guard let self else { return }
+            self.chartHiddenSeries = hidden
+            self.mermaidLayoutWidth = nil
+            self.layoutMermaidForCurrentWidth(settled: true)
         }
         interaction.attach(to: chartSelections)
         zoomable.installCanvasOverlay(interaction, drag: interaction.scrubGesture, tap: interaction.tapGesture)

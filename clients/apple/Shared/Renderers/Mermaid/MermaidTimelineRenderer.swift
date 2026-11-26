@@ -564,11 +564,7 @@ enum MermaidTimelineRenderer {
         maxWidth: CGFloat,
         maxLines: Int
     ) -> (text: String, size: CGSize) {
-        let wrapped = MermaidTextUtils.wrapTruncated(
-            text, font: font,
-            maxWidth: maxWidth, maxLines: maxLines,
-            preservesHardBreaks: true, breaksOnWords: true
-        )
+        let wrapped = MermaidTextUtils.wrapTruncated(text, font: font, maxWidth: maxWidth, maxLines: maxLines)
         return (wrapped, MermaidTextUtils.measureText(wrapped, font: font, fontSize: fontSize))
     }
 

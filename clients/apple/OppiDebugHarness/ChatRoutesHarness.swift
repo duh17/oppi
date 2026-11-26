@@ -54,6 +54,7 @@ import os
 /// `CHAT_ROUTES_WIDE_IMAGE=1` ends the timeline on a reply that embeds a 1600 x 900 picture the
 /// stub serves late, so a wide image arrives while the chat follows the stream. The
 /// `chatRoutes.narrowWindow` control makes the window compact, as Split View does.
+/// `CHAT_ROUTES_CHART=1` adds a reply drawing a Mermaid xychart with a legend.
 /// `chatRoutes.createdSessions` counts the new sessions the stub received.
 /// Leading controls open the timeline's commit and file viewers through the
 /// production presenter (a test tap on a timeline pill did not reach the pill
@@ -916,6 +917,26 @@ enum ChatRoutesFixture {
                 type: .assistant,
                 text: "Here is the wide panorama.\n\n" + embed
                     + "\n\nThe picture is 1600 by 900, so it takes the column's full width."
+            ))
+        }
+        // `CHAT_ROUTES_CHART=1`: the last reply draws a Mermaid xychart with a
+        // legend, so a long press on a chip in a chat message can be checked
+        // against the message's own gestures (`VegaLiteInteractionUITests`).
+        if environment["CHAT_ROUTES_CHART"] == "1" {
+            events.append(traceEvent(
+                id: "chat-routes-chart", type: .assistant,
+                text: """
+                Bugs fell while coverage climbed.
+
+                ```mermaid
+                xychart-beta
+                    title "Sprint review"
+                    x-axis [S1, S2, S3, S4]
+                    y-axis "count" 0 --> 40
+                    bar "Bugs" [34, 29, 22, 18]
+                    line "Coverage" [12, 16, 21, 27]
+                ```
+                """
             ))
         }
         // `CHAT_ROUTES_WEB_LINK=<url>`: a reply linking a page (a UI test's own

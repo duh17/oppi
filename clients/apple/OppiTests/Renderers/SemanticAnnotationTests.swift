@@ -76,32 +76,32 @@ struct SemanticAnnotationTests {
     }
 
     @Test func repeatedRegionsResolveToOneTarget() {
-        let shared = target("slice:1", label: "Cats")
+        let shared = target("entity:1", label: "Cats")
         let map = SemanticAnnotationMap(
             sourceRevision: "rev",
             targets: [shared],
             regions: [
                 SemanticRegion(
-                    targetID: "slice:1",
-                    geometry: .sector(center: CGPoint(x: 0, y: 0), radius: 10, startAngle: 0, endAngle: .pi),
+                    targetID: "entity:1",
+                    geometry: .polygon(points: [CGPoint(x: -10, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 0, y: 10)]),
                     precedence: 3
                 ),
                 SemanticRegion(
-                    targetID: "slice:1",
+                    targetID: "entity:1",
                     geometry: .rectangle(CGRect(x: 30, y: 0, width: 20, height: 10)),
                     precedence: 2
                 ),
             ]
         )
 
-        let sector = map.hitTest(point: CGPoint(x: 4, y: 4), tolerance: 0)
-        let legend = map.hitTest(point: CGPoint(x: 35, y: 4), tolerance: 0)
-        let outsideWedge = map.hitTest(point: CGPoint(x: 4, y: -4), tolerance: 0)
+        let shape = map.hitTest(point: CGPoint(x: 4, y: 4), tolerance: 0)
+        let label = map.hitTest(point: CGPoint(x: 35, y: 4), tolerance: 0)
+        let outside = map.hitTest(point: CGPoint(x: 4, y: -4), tolerance: 0)
 
-        #expect(sector.targets.map(\.id) == ["slice:1"])
-        #expect(legend.targets.map(\.id) == ["slice:1"])
-        #expect(!sector.isAmbiguous)
-        #expect(outsideWedge.targets.isEmpty)
+        #expect(shape.targets.map(\.id) == ["entity:1"])
+        #expect(label.targets.map(\.id) == ["entity:1"])
+        #expect(!shape.isAmbiguous)
+        #expect(outside.targets.isEmpty)
     }
 
     @Test func zoomConvertsScreenToleranceIntoLayoutSpace() {
@@ -185,30 +185,6 @@ struct MermaidSemanticSelectionTests {
         let firstDuplicate = try #require(duplicate.first)
         let duplicateHit = map.hitTest(point: samplePoint(for: firstDuplicate.id, in: map), tolerance: 2)
         #expect(duplicateHit.targets.map(\.id).contains(firstDuplicate.id))
-    }
-
-    @Test func pieSliceAndLegendShareTargetWhileDuplicateLabelsStayDistinct() throws {
-        let source = """
-        pie showData
-        title Pets
-        "Cats" : 10
-        "Cats" : 30
-        "Dogs" : 20
-        """
-        let map = try #require(renderedMap(source))
-        let slices = map.targets.filter { $0.kind == "pie.slice" }
-        #expect(slices.count == 3)
-        #expect(Set(slices.map(\.id)) == ["slice:1", "slice:2", "slice:3"])
-        let cats = slices.filter { $0.label == "Cats" }
-        #expect(cats.count == 2)
-        #expect(cats[0].id != cats[1].id)
-
-        let first = map.hitTest(point: samplePoint(for: "slice:1", in: map, prefer: .sector), tolerance: 0)
-        let legend = map.hitTest(point: samplePoint(for: "slice:1", in: map, prefer: .rectangle), tolerance: 0)
-        #expect(first.targets.map(\.id) == ["slice:1"])
-        #expect(legend.targets.map(\.id) == ["slice:1"])
-        let second = map.hitTest(point: samplePoint(for: "slice:2", in: map, prefer: .sector), tolerance: 0)
-        #expect(second.targets.map(\.id) == ["slice:2"])
     }
 
     @Test func sequenceSelectsParticipantsMessagesAndSelfMessageStroke() throws {
@@ -902,7 +878,6 @@ struct MermaidSemanticSelectionTests {
 
     private enum PreferredGeometry {
         case any
-        case sector
         case rectangle
     }
 
@@ -916,9 +891,6 @@ struct MermaidSemanticSelectionTests {
         switch region.geometry {
         case .rectangle(let rect), .ellipse(let rect):
             return CGPoint(x: rect.midX, y: rect.midY)
-        case .sector(let center, let radius, let startAngle, let endAngle):
-            let mid = startAngle + (endAngle - startAngle) / 2
-            return CGPoint(x: center.x + cos(mid) * radius * 0.5, y: center.y + sin(mid) * radius * 0.5)
         case .polyline(let points, _):
             guard points.count >= 2 else { return points[0] }
             return CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
@@ -934,7 +906,6 @@ struct MermaidSemanticSelectionTests {
     private func matches(_ region: SemanticRegion, _ prefer: PreferredGeometry) -> Bool {
         switch (prefer, region.geometry) {
         case (.any, _): return true
-        case (.sector, .sector): return true
         case (.rectangle, .rectangle): return true
         default: return false
         }
@@ -954,8 +925,6 @@ struct MermaidSemanticSelectionTests {
         switch region.geometry {
         case .rectangle(let rect), .ellipse(let rect):
             return rect
-        case .sector(let center, let radius, _, _):
-            return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         case .polyline(let points, _):
             let xs = points.map(\.x)
             let ys = points.map(\.y)

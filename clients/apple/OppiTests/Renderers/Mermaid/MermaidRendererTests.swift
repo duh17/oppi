@@ -1150,26 +1150,7 @@ struct MermaidRendererTests {
         #expect(layout.placeholderText?.contains("requirementDiagram") == true)
     }
 
-    // MARK: - Pie / timeline / class / ER dispatch
-
-    @Test func pieDiagramRendersThroughSharedDispatcher() {
-        let source = """
-            pie title Pets adopted by volunteers
-                "Dogs" : 386
-                "Cats" : 85
-                "Rats" : 15
-            """
-        let diagram = parser.parse(source)
-        guard case .pie = diagram else {
-            Issue.record("Expected pie diagram, got \(diagram)")
-            return
-        }
-        let layout = renderer.layout(diagram, configuration: config)
-        #expect(!layout.isPlaceholder)
-        let size = renderer.boundingBox(layout)
-        #expect(size.width > 0)
-        #expect(size.height > 0)
-    }
+    // MARK: - Timeline / class / ER dispatch
 
     @Test func timelineDiagramRendersThroughSharedDispatcher() {
         let source = """

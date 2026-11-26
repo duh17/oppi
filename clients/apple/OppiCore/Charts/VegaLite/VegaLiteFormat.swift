@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// d3-format number specifiers (`$,.0f`, `.1%`, `~s`, `d`), the formats
 /// Vega-Lite's `format`, axis `format`, and the expression `format()` take.
@@ -49,8 +50,21 @@ enum VegaLiteNumberFormat {
     }
 
     static func format(_ value: Double, _ specifierText: String) -> String {
-        guard let spec = Specifier(specifierText) else { return VegaLiteValue.formatNumber(value) }
+        guard let spec = specifier(specifierText) else { return VegaLiteValue.formatNumber(value) }
         return format(value, spec)
+    }
+
+    /// A chart formats every tick and label with a few specifiers: parse each once.
+    private static let specifiers = OSAllocatedUnfairLock<[String: Specifier?]>(initialState: [:])
+
+    private static func specifier(_ text: String) -> Specifier? {
+        specifiers.withLock { cache in
+            if let parsed = cache[text] { return parsed }
+            let parsed = Specifier(text)
+            if cache.count > 256 { cache.removeAll() }
+            cache[text] = parsed
+            return parsed
+        }
     }
 
     static func format(_ value: Double, _ specifier: Specifier) -> String {
@@ -132,8 +146,14 @@ enum VegaLiteNumberFormat {
         return result
     }
 
+    /// `%.Nf`, through C's formatter: the same digits as `String(format:)`
+    /// without building a format string and a CFString for every tick label.
     private static func fixed(_ value: Double, _ precision: Int) -> String {
-        String(format: "%.\(max(0, min(precision, 20)))f", value)
+        let digits = Int32(max(0, min(precision, 20)))
+        var buffer = [CChar](repeating: 0, count: 64)
+        let count = withVaList([digits, value]) { vsnprintf(&buffer, buffer.count, "%.*f", $0) }
+        guard count >= 0, Int(count) < buffer.count else { return String(format: "%.\(digits)f", value) }
+        return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
     private static func exponential(_ value: Double, _ precision: Int) -> String {
