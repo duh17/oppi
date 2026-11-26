@@ -149,7 +149,10 @@ export default defineFacet((host, self) => {
             await mcp().logout(scope, server);
             break;
           case "login":
-            await mcp().login(scope, server, "phone_browser");
+          case "login.again":
+            await mcp().login(scope, server, "phone_browser", {
+              again: args.action === "login.again",
+            });
             await reprobe(context);
             return { ok: true, nav: { kind: "present", page: "signin" } };
           case "signin.continue":

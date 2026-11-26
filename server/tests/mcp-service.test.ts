@@ -88,7 +88,8 @@ async function api<T>(base: string, path: string, method = "GET", body?: unknown
   expect(response.status, JSON.stringify(data)).toBeLessThan(400);
   return data as T;
 }
-async function oauthServer(): Promise<string> {
+/** `revoked`: the server rejects the token it issued, as after the grant was withdrawn. */
+async function oauthServer(control: { revoked?: boolean } = {}): Promise<string> {
   let base = "";
   base = await listen(
     createServer(async (req, res) => {
@@ -143,7 +144,7 @@ async function oauthServer(): Promise<string> {
         });
       }
       if (path === "/mcp") {
-        if (req.headers.authorization !== "Bearer fixture-token") {
+        if (control.revoked || req.headers.authorization !== "Bearer fixture-token") {
           res.writeHead(401, {
             "WWW-Authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"`,
           });
@@ -1074,6 +1075,82 @@ describe("MCP routes through real bundled Pi", () => {
       .toBe("expired");
     expect(service.auth.get(flow.flowId).status).toBe("cancelled");
   }, 60_000);
+  it("probes with a real authenticated call: a rejected token whose refresh is refused needs sign-in and is dropped", async () => {
+    const { service, agentDir } = fixture();
+    const control: { revoked?: boolean } = {};
+    const remote = await oauthServer(control);
+    await service.add("global", { name: "remote", url: remote + "/mcp" });
+    const flow = await service.login("global", "remote", "phone_browser");
+    await expect
+      .poll(() => service.auth.get(flow.flowId).status, { timeout: 10_000 })
+      .toBe("awaiting_external");
+    const approval = await fetch(service.auth.get(flow.flowId).auth!.url, { redirect: "manual" });
+    await service.auth.submit(flow.flowId, approval.headers.get("location")!);
+    await expect
+      .poll(() => service.auth.get(flow.flowId).status, { timeout: 10_000 })
+      .toBe("completed");
+    await expect.poll(() => service.auth.hasActive(), { timeout: 5000 }).toBe(false);
+    expect((await service.list("global")).scope.servers[0].state).toBe("connected");
+
+    // The token is still stored and unexpired; only the server's answer can tell it is dead.
+    control.revoked = true;
+    expect((await service.list("global")).scope.servers[0]).toMatchObject({
+      state: "needs-auth",
+      tools: [],
+    });
+    // The refresh was refused with invalid_grant (HTTP 400), so the dead tokens are gone.
+    const stored = JSON.parse(readFileSync(join(agentDir, "mcp-auth.json"), "utf8"));
+    expect(Object.values(stored).every((state) => !(state as { tokens?: unknown }).tokens)).toBe(
+      true,
+    );
+  }, 30_000);
+  it("signs in again on a connected server with a new sign-in page instead of reusing the stored grant", async () => {
+    const { service } = fixture();
+    const remote = await oauthServer();
+    await service.add("global", { name: "remote", url: remote + "/mcp" });
+    const signIn = async (again: boolean): Promise<void> => {
+      const flow = await service.login("global", "remote", "phone_browser", { again });
+      await expect
+        .poll(() => service.auth.get(flow.flowId).status, { timeout: 10_000 })
+        .toBe("awaiting_external");
+      const approval = await fetch(service.auth.get(flow.flowId).auth!.url, {
+        redirect: "manual",
+      });
+      await service.auth.submit(flow.flowId, approval.headers.get("location")!);
+      await expect
+        .poll(() => service.auth.get(flow.flowId).status, { timeout: 10_000 })
+        .toBe("completed");
+      await expect.poll(() => service.auth.hasActive(), { timeout: 5000 }).toBe(false);
+    };
+    await signIn(false);
+    expect((await service.list("global")).scope.servers[0].state).toBe("connected");
+    await signIn(true);
+    expect((await service.list("global")).scope.servers[0].state).toBe("connected");
+  }, 30_000);
+  it("fails a sign-in that offers no sign-in page by its deadline and stops Pi's child", async () => {
+    const dir = makeTempDir("oppi-mcp-stall-");
+    const agentDir = join(dir, "agent");
+    mkdirSync(agentDir);
+    const service = new McpService({ agentDir, listWorkspaces: () => [], signInPrepareMs: 2000 });
+    services.push(service);
+    // Answers nothing, as a server that hangs on the connection Pi's login opens first.
+    const silent = await listen(
+      createServer(() => {
+        /* never answers */
+      }),
+    );
+    await service.add("global", { name: "silent", url: silent + "/mcp" });
+    const flow = await service.login("global", "silent", "phone_browser");
+    expect(flow.status).toBe("pending");
+    await expect
+      .poll(() => service.auth.get(flow.flowId).status, { timeout: 10_000 })
+      .toBe("failed");
+    expect(service.auth.get(flow.flowId).error).toContain(
+      "silent did not offer a sign-in page within 2 seconds",
+    );
+    // The stuck child is stopped, so changes and a new sign-in are possible again.
+    await expect.poll(() => service.auth.hasActive(), { timeout: 5000 }).toBe(false);
+  }, 30_000);
   it("child connection failure settles a failed flow without exposing subprocess output", async () => {
     const { service } = fixture();
     await service.add("global", { name: "dead", url: "http://127.0.0.1:1/mcp" });

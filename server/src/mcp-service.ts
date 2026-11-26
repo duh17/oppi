@@ -121,6 +121,8 @@ export class McpService {
       agentDir: string;
       listWorkspaces: () => Workspace[];
       loginTtlMs?: number;
+      /** How long a sign-in may prepare before it fails for want of a sign-in page. */
+      signInPrepareMs?: number;
       /** Deadline for one Pi CLI call. The default leaves room below the iOS 30-second
        * resource deadline for termination and transport. */
       cliTimeoutMs?: number;
@@ -136,7 +138,12 @@ export class McpService {
       void child.done.then(settled, settled);
     });
     // A finished sign-in changed the server's status, like any other change.
-    this.auth = new McpAuthManager(this.cli, options.loginTtlMs, () => this.lastProbe.clear());
+    this.auth = new McpAuthManager(
+      this.cli,
+      options.loginTtlMs,
+      () => this.lastProbe.clear(),
+      options.signInPrepareMs,
+    );
     serveToPlugins(this);
   }
   private get cliTimeoutMs(): number {
@@ -606,18 +613,28 @@ export class McpService {
       if (result.code !== 0) throw new McpError(422, "Pi could not remove the MCP server");
     });
   }
+  /**
+   * Starts the host's sign-in. `again` first removes the stored credentials: Pi's login
+   * otherwise connects with them and, when the server still accepts them, finishes as
+   * "already signed in" without a sign-in page, so a fresh grant could never be made.
+   */
   login(
     scopeId: string,
     name: string,
     mode: ProviderAuthLaunchMode,
+    options: { again?: boolean } = {},
   ): Promise<ReturnType<McpAuthManager["start"]>> {
-    return this.exclusive(() => {
+    return this.exclusive(async () => {
       if (!["phone_browser", "server_browser", "none"].includes(mode))
         throw new McpError(400, "Invalid launchMode");
       const scope = this.scope(scopeId);
       this.entry(scope, name);
       // Trust is a decision for this cwd, not the outcome of connecting sibling servers.
       this.requireCliTrust(scope);
+      if (options.again) {
+        this.lastProbe.clear();
+        await this.signOut(scope, name);
+      }
       return this.auth.start(scopeId, name, scope.cwd, mode);
     });
   }
@@ -626,15 +643,18 @@ export class McpService {
       const scope = this.scope(scopeId);
       this.entry(scope, name);
       this.requireCliTrust(scope);
-      const result = await this.cli.run(["logout", "--", name], scope.cwd, {
-        timeoutMs: this.cliTimeoutMs,
-      });
-      if (result.code !== 0)
-        throw new McpError(
-          422,
-          "Pi could not sign out. Check project trust and OAuth configuration.",
-        );
+      await this.signOut(scope, name);
     });
+  }
+  private async signOut(scope: Scope, name: string): Promise<void> {
+    const result = await this.cli.run(["logout", "--", name], scope.cwd, {
+      timeoutMs: this.cliTimeoutMs,
+    });
+    if (result.code !== 0)
+      throw new McpError(
+        422,
+        "Pi could not sign out. Check project trust and OAuth configuration.",
+      );
   }
   dispose(): Promise<void> {
     if (this.disposal) return this.disposal;

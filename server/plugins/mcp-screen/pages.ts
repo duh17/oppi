@@ -325,13 +325,29 @@ export function serverPage(probe: McpProbe, name: string): ScreenPage | { gone: 
               },
             ]
           : [
-              {
-                kind: "button",
-                id: "login",
-                title: entry.state === "needs-auth" ? "Sign In" : "Sign In Again",
-                action: "login",
-                disabled: locked,
-              },
+              entry.state === "needs-auth"
+                ? {
+                    kind: "button",
+                    id: "login",
+                    title: "Sign In",
+                    action: "login",
+                    disabled: locked,
+                  }
+                : {
+                    // Any other state may hold stored credentials, which Pi's login would
+                    // reuse without showing a sign-in page; this one replaces them.
+                    kind: "button",
+                    id: "login",
+                    title: "Sign In Again",
+                    action: "login.again",
+                    disabled: locked,
+                    confirm: {
+                      title: `Sign in to ${name} again?`,
+                      message:
+                        "This removes the stored OAuth credentials on the host, then opens a new sign-in. If you cancel it, the server stays signed out.",
+                      button: "Sign In Again",
+                    },
+                  },
               {
                 kind: "button",
                 id: "logout",

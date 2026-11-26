@@ -94,6 +94,10 @@ export class McpAuthManager {
     private readonly ttlMs = 300_000,
     /** Pi's login child exited, whatever the outcome: it may have changed credentials. */
     private readonly onChildSettled: () => void,
+    /** Pi prints the sign-in page within a second or two. A child that has neither printed it
+     * nor exited by then is stuck, typically connecting with stored tokens to a server that
+     * never answers; the flow fails with that reason instead of preparing until it expires. */
+    private readonly prepareMs = 30_000,
   ) {
     this.store = new ProviderAuthFlowStore({ ttlMs });
   }
@@ -154,8 +158,21 @@ export class McpAuthManager {
     );
     attempt.process = process;
     record.abortController.signal.addEventListener("abort", () => process.stop(), { once: true });
+    // Terminal marks are ignored once the flow has a URL, finished, or was cancelled.
+    const prepare = setTimeout(() => {
+      if (this.store.getSnapshot(id)?.status !== "pending") return;
+      this.store.markFailed(
+        id,
+        `${name} did not offer a sign-in page within ${Math.round(this.prepareMs / 1000)} seconds. Pi may be stuck connecting to it. Try again; if it repeats, check the server's connection error.`,
+      );
+    }, this.prepareMs);
+    prepare.unref();
+    record.abortController.signal.addEventListener("abort", () => clearTimeout(prepare), {
+      once: true,
+    });
     void process.done
       .then(({ code }) => {
+        clearTimeout(prepare);
         attempt.childSettled = true;
         this.onChildSettled();
         if (code === 0) this.store.markCompleted(id);
@@ -166,6 +183,7 @@ export class McpAuthManager {
           );
       })
       .catch(() => {
+        clearTimeout(prepare);
         attempt.childSettled = true;
         this.onChildSettled();
         this.store.markFailed(id, "Pi MCP sign-in could not finish. Try again.");
