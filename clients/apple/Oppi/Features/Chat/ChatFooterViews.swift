@@ -695,9 +695,8 @@ enum ChatTitleMetrics {
 }
 
 /// The session title in the bar: the session's icon on its circle, the name,
-/// its cost, the pi-tui mirror and Durable marks, and in the Conversation
-/// layout the model and thinking level under it. `ChatTitleControl` owns
-/// the tap, the menu, and accessibility.
+/// its cost, and the pi-tui mirror and Durable marks, all on one line centred on
+/// the bar's buttons. `ChatTitleControl` owns the tap, the menu, and accessibility.
 final class ChatTitleView: UIView {
     weak var chat: ChatViewController?
     /// The Pi mark or the session's Agent icon on its 40 pt circle. It draws
@@ -707,7 +706,6 @@ final class ChatTitleView: UIView {
     private let costLabel = UILabel()
     private let mirror = TerminalMirrorIndicatorUIView()
     private let durableLabel = ExtensionChromeFont.label(.caption2, .semibold)
-    private let subtitleLabel = ExtensionChromeFont.label(.caption2)
     private var maxWidth: NSLayoutConstraint?
     private var appliedAvatar: AvatarKey?
     /// A moment asked for before the circle had anything to draw: the chat can
@@ -741,8 +739,6 @@ final class ChatTitleView: UIView {
         costLabel.adjustsFontForContentSizeCategory = true
         durableLabel.text = "Durable"
         durableLabel.accessibilityIdentifier = "chat.title.durable"
-        subtitleLabel.lineBreakMode = .byTruncatingMiddle
-        subtitleLabel.accessibilityIdentifier = "chat.title.subtitle"
         for label in [costLabel, durableLabel] {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             label.setContentHuggingPriority(.required, for: .horizontal)
@@ -751,21 +747,17 @@ final class ChatTitleView: UIView {
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = ChatTitleMetrics.iconGap
-        let column = UIStackView(arrangedSubviews: [row, subtitleLabel])
-        column.axis = .vertical
-        column.alignment = .center
-        column.spacing = 1
-        column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         let maxWidth = widthAnchor.constraint(lessThanOrEqualToConstant: 320)
         self.maxWidth = maxWidth
+        // One line, so the box the bar centres is the line itself: its middle is
+        // the buttons' centre, not the middle of a stack with a subtitle under it.
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: topAnchor),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
-            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
             maxWidth,
         ])
     }
@@ -795,10 +787,6 @@ final class ChatTitleView: UIView {
         let hidesDurable = session?.showsDurableMark != true
         if durableLabel.isHidden != hidesDurable { durableLabel.isHidden = hidesDurable }
         durableLabel.textColor = palette.ui.comment
-        let subtitle = chat.conversationTitleSubtitle
-        subtitleLabel.text = subtitle
-        subtitleLabel.isHidden = subtitle == nil
-        subtitleLabel.textColor = palette.ui.comment
 
         let assetCache = chat.connection.iconAssetCache
         let key = AvatarKey(

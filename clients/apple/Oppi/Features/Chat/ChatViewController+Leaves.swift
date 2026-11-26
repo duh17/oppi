@@ -314,11 +314,6 @@ extension ChatViewController {
         let next = max(132, min(upperBound, timelineWidth - reservedChromeWidth))
         if model.titleMaxWidth != next { model.titleMaxWidth = next }
     }
-
-    var conversationTitleSubtitle: String? {
-        guard timelineChromeStyle == .conversation, let model = session?.model else { return nil }
-        return "\(shortModelName(model)) \u{00B7} \(chatState.thinkingLevel.compactTitle)"
-    }
 }
 
 // MARK: - Composer source

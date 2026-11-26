@@ -33,6 +33,8 @@ import os
 /// the notice chip above the composer, the text only in the drawer a tap opens.
 /// `SCREENSHOT_COLOR_SCHEME=light` shows the chat in the light theme.
 /// `CHAT_ROUTES_SESSION_TITLE=<title>` names the chat (a long-title check).
+/// `CHAT_ROUTES_COST=0.17` gives the session that cost, and `CHAT_ROUTES_DURABLE=1`
+/// puts it on the durable engine, so the title's own marks show beside the name.
 /// `CHAT_ROUTES_AGENT=1` launches the fixture session with a saved Agent, so the
 /// title's and the empty hero's icon is that Agent's, and the stub answers `/agents`
 /// with its name and description; `CHAT_ROUTES_EMPTY=1` leaves the timeline empty, so
@@ -701,7 +703,7 @@ enum ChatRoutesFixture {
             model: "anthropic/claude-routes",
             messageCount: 1,
             tokens: TokenUsage(input: 0, output: 0, cacheRead: nil, cacheWrite: nil),
-            cost: 0,
+            cost: ProcessInfo.processInfo.environment["CHAT_ROUTES_COST"].flatMap(Double.init) ?? 0,
             changeStats: SessionChangeStats(
                 mutatingToolCalls: 1,
                 filesChanged: 2 + manyChangePaths.count,
@@ -715,6 +717,9 @@ enum ChatRoutesFixture {
             thinkingLevel: "medium",
             warnings: id == sessionId ? warnings : nil
         )
+        if environment["CHAT_ROUTES_DURABLE"] == "1" {
+            session.engine = .durable
+        }
         // `CHAT_ROUTES_AGENT=1`: a session launched with a saved Agent, so the
         // chat's title and empty hero draw its icon and play its moment.
         if environment["CHAT_ROUTES_AGENT"] == "1" {
