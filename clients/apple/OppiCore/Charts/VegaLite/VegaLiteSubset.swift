@@ -24,6 +24,12 @@ enum VegaLiteSubset {
     static let transforms: Set<String> = ["filter", "calculate", "aggregate", "window", "fold", "timeUnit"]
     static let windowOps: Set<String> = ["row_number", "rank", "count", "sum", "mean", "average", "min", "max", "first_value", "last_value", "lag", "lead"]
     static let interpolations: Set<String> = ["linear", "monotone", "step", "step-before", "step-after"]
+    /// Selection params: a `point` on `fields` or these encodings, or an
+    /// `interval` on `encodings: ["x"]` only.
+    static let selectionTypes: Set<String> = ["point", "interval"]
+    static let selectionEncodings: Set<String> = ["x", "y", "color", "fill", "stroke", "shape", "xOffset", "yOffset"]
+    /// `on` for a point selection: a tap, or a scrub (the pointer aliases).
+    static let selectionEvents: Set<String> = ["click", "pointermove", "mousemove", "pointerover", "mouseover"]
     static let expressionFunctions: Set<String> = [
         "abs", "ceil", "floor", "round", "sqrt", "pow", "log", "exp", "min", "max", "clamp",
         "isValid", "toNumber", "toString", "format", "timeFormat", "utcFormat",

@@ -12,11 +12,23 @@ struct VegaLiteChart: Equatable, Sendable {
     var plotHeight: Double?
     var layers: [Layer]
     var independentScales: Set<Spec.Channel>
+    /// Params a `filter {param}` transform reads: their selections decide
+    /// which rows exist, so a change to one prepares the chart again.
+    var filterParams: Set<String> = []
+    /// Params this block defines with `nearest`: a value set from another
+    /// block snaps to the nearest value in this block's rows.
+    var nearestParams: Set<String> = []
 
     struct Layer: Equatable, Sendable {
         var mark: Spec.Mark
         var encoding: [Spec.Channel: Spec.ChannelDef]
         var table: VegaLiteTable
+        /// Selection params this layer takes taps or scrubs for, with point
+        /// `fields` resolved from `encodings` (after time-unit and aggregate
+        /// renames, so they name this table's columns).
+        var params: [Spec.Param] = []
+        /// The `tooltip` channel's fields, in order, for the readout.
+        var tooltip: [Spec.FieldDef] = []
     }
 
     /// A data file the block reads, with the format it is read as.
@@ -45,17 +57,21 @@ struct VegaLiteChart: Equatable, Sendable {
     /// Builds the chart from the spec, the bytes of each file it reads (keyed by `data.url` as
     /// written), and the document's named inline data (keyed by the name a fence carries). Runs off
     /// the main thread under `deadline`; throws the card's reason when a budget is exceeded or a
-    /// named data block is missing.
+    /// named data block is missing. `selections` are the document's, for `filter {param}`; the
+    /// official renderer's first draw is `[:]` (nothing selected).
     static func prepare(
         _ spec: Spec,
         files: [String: Data],
         named: VegaLiteNamedData = VegaLiteNamedData(),
-        deadline: VegaLiteDeadline
+        deadline: VegaLiteDeadline,
+        selections: VegaLiteSelections = [:]
     ) throws(VegaLiteFailure) -> VegaLiteChart {
         let parse = implicitParse(spec)
         var loaded: [String: VegaLiteTable] = [:]
         var namedTables: [String: VegaLiteTable] = [:]
         var layers: [Layer] = []
+        var filterParams = Set<String>()
+        var nearestParams = Set<String>()
 
         func source(_ data: Spec.DataSource) throws(VegaLiteFailure) -> VegaLiteTable {
             switch data {
@@ -92,11 +108,23 @@ struct VegaLiteChart: Equatable, Sendable {
             }
         }
 
+        func collect(_ view: Spec.View) {
+            for transform in view.transforms {
+                if case .filter(.selection(let name, _)) = transform { filterParams.insert(name) }
+            }
+            for param in view.params where param.nearest { nearestParams.insert(param.name) }
+            view.layers.forEach(collect)
+        }
+        collect(spec.root)
+
+        // A param on a layer parent goes to its first leaf: Vega-Lite would
+        // copy it into every layer, which fails there (`Duplicate signal name`).
         func visit(
             _ view: Spec.View,
             table inherited: VegaLiteTable?,
             encoding parentEncoding: [Spec.Channel: Spec.ChannelDef],
-            grouping parentGrouping: [Spec.Channel: [Spec.FieldDef]]
+            grouping parentGrouping: [Spec.Channel: [Spec.FieldDef]],
+            params inheritedParams: [Spec.Param]
         ) throws(VegaLiteFailure) {
             var table: VegaLiteTable
             if let data = view.data {
@@ -108,27 +136,48 @@ struct VegaLiteChart: Equatable, Sendable {
                 table = VegaLiteTable(fields: [], rows: [[]])
             }
             for transform in view.transforms {
-                try table.apply(transform, deadline: deadline)
+                try table.apply(transform, deadline: deadline, selections: selections, nearest: nearestParams)
             }
             let encoding = Self.merged(parentEncoding, view.encoding)
             var grouping = parentGrouping
             for (channel, defs) in view.groupingFields { grouping[channel] = defs }
+            var params = inheritedParams + view.params
             if let mark = view.mark {
-                layers.append(try leaf(mark: mark, encoding: encoding, grouping: grouping, table: table, deadline: deadline))
+                var layer = try leaf(mark: mark, encoding: encoding, grouping: grouping, table: table, deadline: deadline)
+                let encoding = layer.encoding
+                layer.params = params.map { Self.projected($0, encoding: encoding) }
+                layers.append(layer)
+                params = []
             }
             for layer in view.layers {
-                try visit(layer, table: table, encoding: encoding, grouping: grouping)
+                try visit(layer, table: table, encoding: encoding, grouping: grouping, params: params)
+                params = []
             }
         }
 
-        try visit(spec.root, table: nil, encoding: [:], grouping: [:])
+        try visit(spec.root, table: nil, encoding: [:], grouping: [:], params: [])
         return VegaLiteChart(
             title: spec.title,
             subtitle: spec.subtitle,
             plotHeight: spec.height,
             layers: layers,
-            independentScales: spec.root.independentScales
+            independentScales: spec.root.independentScales,
+            filterParams: filterParams,
+            nearestParams: nearestParams
         )
+    }
+
+    /// A point param's fields: its own `fields`, else the fields its
+    /// `encodings` name. With neither, Vega-Lite selects the tapped datum;
+    /// its encoded fields stand in for it.
+    private static func projected(_ param: Spec.Param, encoding: [Spec.Channel: Spec.ChannelDef]) -> Spec.Param {
+        guard param.fields.isEmpty else { return param }
+        var param = param
+        let channels: [Spec.Channel] = param.encodings.isEmpty ? [.x, .y, .color, .xOffset, .yOffset] : param.encodings
+        for channel in channels {
+            if let field = encoding[channel]?.field.field, !param.fields.contains(field) { param.fields.append(field) }
+        }
+        return param
     }
 
     /// Vega-Lite parses a field by how the spec uses it: quantitative fields
@@ -295,6 +344,6 @@ struct VegaLiteChart: Equatable, Sendable {
         if let cap = VegaLiteBudget.markCap(mark.type), table.count > cap {
             throw .tooLarge("\(table.count.formatted()) \(mark.type.rawValue) marks in one layer (cap \(cap.formatted()))")
         }
-        return Layer(mark: mark, encoding: encoding, table: table)
+        return Layer(mark: mark, encoding: encoding, table: table, tooltip: grouping[.tooltip] ?? [])
     }
 }

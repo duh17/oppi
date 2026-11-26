@@ -33,6 +33,8 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     private static let deferredInitialRenderDelayMs = 750
 
     let collectionView: UICollectionView
+    /// The document's chart selections: its Vega-Lite blocks share params by name.
+    let vegaLiteSelections = VegaLiteSelectionStore()
     private let lineAnchorHighlightView = FullScreenLineAnchorHighlightOverlayView()
     /// Holds configured segment views after their cells are recycled so the
     /// document stays inspectable (and find-in-page complete) after a tail scroll.
@@ -2230,6 +2232,8 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         replaceCollectionLayoutIfNeededAfterInteraction()
     }
 }
+
+extension NativeFullScreenMarkdownBody: VegaLiteSelectionScope {}
 
 extension NativeFullScreenMarkdownBody: ReaderBody {
     var viewportIntent: FullScreenMarkdownViewportIntent? {

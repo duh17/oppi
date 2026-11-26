@@ -37,6 +37,19 @@ struct VegaLiteContinuousScale: Equatable, Sendable {
         range.0 + normalized(value) * (range.1 - range.0)
     }
 
+    /// The domain value `map` places at `position` (an interval brush's ends).
+    func invert(_ position: Double) -> Double {
+        guard range.1 != range.0 else { return domain.0 }
+        let t = (position - range.0) / (range.1 - range.0)
+        let a = transform(domain.0), b = transform(domain.1)
+        let v = a + t * (b - a)
+        switch kind {
+        case .linear, .time, .utc: return v
+        case .sqrt: return v < 0 ? -(v * v) : v * v
+        case .log: return v >= 0 ? pow(10, v) : -pow(10, -v)
+        }
+    }
+
     var lowerDomain: Double { min(domain.0, domain.1) }
     var upperDomain: Double { max(domain.0, domain.1) }
 

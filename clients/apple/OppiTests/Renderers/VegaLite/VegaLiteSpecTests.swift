@@ -19,6 +19,7 @@ struct VegaLiteSpecTests {
             let topLevelKeys, ignoredTopLevelKeys, marks, markProperties, channels, fieldKeys, types: [String]
             let aggregates, timeUnits, scaleTypes, scaleKeys, axisKeys, legendKeys, transforms: [String]
             let windowOps, interpolations, expressionFunctions, expressionConstants: [String]
+            let selectionTypes, selectionEncodings, selectionEvents: [String]
             struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows: Int }
             let limits: Limits
             let namedDataFenceLanguages: [String]
@@ -43,6 +44,9 @@ struct VegaLiteSpecTests {
         #expect(Set(table.interpolations) == VegaLiteSubset.interpolations)
         #expect(Set(table.expressionFunctions) == VegaLiteSubset.expressionFunctions)
         #expect(Set(table.expressionConstants) == VegaLiteSubset.expressionConstants)
+        #expect(Set(table.selectionTypes) == VegaLiteSubset.selectionTypes)
+        #expect(Set(table.selectionEncodings) == VegaLiteSubset.selectionEncodings)
+        #expect(Set(table.selectionEvents) == VegaLiteSubset.selectionEvents)
         #expect(table.limits.specBytes == VegaLiteSpec.maxSourceBytes)
         #expect(table.limits.inlineRows == VegaLiteBudget.inlineRows)
         #expect(table.limits.csvBytes == VegaLiteBudget.csvBytes)
@@ -81,7 +85,7 @@ struct VegaLiteSpecTests {
         #expect(outsideReason("{not json") == "invalid: the spec is not valid JSON")
     }
 
-    @Test func parsesTitlesLayersAndSelectionsAsAStaticChart() throws {
+    @Test func parsesTitlesLayersAndSelections() throws {
         let spec = try VegaLiteSpec.parse("""
         {"title": {"text": "Mile splits", "subtitle": "Zones from Strava"}, "height": 170,
          "data": {"values": [{"lap": 1, "pace": 4.9}]},
@@ -101,7 +105,9 @@ struct VegaLiteSpecTests {
         #expect(chart.layers.count == 2)
         // Layers inherit the parent's x.
         #expect(chart.layers.allSatisfy { $0.encoding[.x]?.field.field == "lap" })
-        // An empty selection with `empty: false` takes the default value.
-        #expect(chart.layers[0].encoding[.opacity]?.conditions.first?.test == .param(empty: false))
+        #expect(chart.layers[0].encoding[.opacity]?.conditions.first?.test == .param("lap", empty: false))
+        // The param belongs to the layer that defines it.
+        #expect(chart.layers[0].params.map(\.name) == ["lap"])
+        #expect(chart.layers[1].params.isEmpty)
     }
 }

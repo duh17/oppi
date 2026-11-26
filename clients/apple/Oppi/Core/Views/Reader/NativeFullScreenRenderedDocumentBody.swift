@@ -31,6 +31,12 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     private(set) var mermaidPicker: ZoomableGraphicalView?
     private var diagramSource: (diagram: Diagram, theme: RenderTheme)?
     private var chartLayoutTask: Task<Void, Never>?
+    /// A chart's cursor, selections and gestures, over its still canvas.
+    private var chartInteraction: VegaLiteChartInteractionView?
+    /// Full screen shows one chart, starting with nothing selected.
+    private let chartSelections = VegaLiteSelectionStore()
+    private var chartFilterTask: Task<Void, Never>?
+    private let palette: ThemePalette
     /// Layout width the current diagram was built for; nil before the first.
     private var mermaidLayoutWidth: CGFloat?
     /// Lays the diagram out again once a width change settles.
@@ -56,6 +62,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         self.themeID = themeID ?? ThemeRuntimeState.currentThemeID()
         self.reviewCommentSelectionRouter = reviewCommentSelectionRouter
         self.reviewCommentSourceContext = reviewCommentSourceContext
+        self.palette = palette
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgDark
 
@@ -79,6 +86,9 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
                 zoomable.topAnchor.constraint(equalTo: topAnchor),
                 zoomable.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
+            if case .vegaLite(let document) = content {
+                installChartInteraction(document, in: zoomable)
+            }
 
         case .latex(let text):
             // LaTeX uses the outer scroll view.
@@ -196,16 +206,22 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
             text = mermaidText
         case .vegaLite(let document):
             // A chart lays out off the main thread; charts take no Visual Markup.
+            // The canvas draws the still layers; the interaction draws the rest.
             chartLayoutTask?.cancel()
             chartLayoutTask = Task { [weak self, weak zoomable] in
-                let layout = await Task.detached(priority: .userInitiated) {
+                let layout = await Task.detached(priority: .userInitiated) { () -> ChartLayoutBox? in
                     let layout = DocumentRenderPipeline.layoutGraphical(
-                        renderer: VegaLiteRenderer(), document: document.chart, identity: document.identity, config: config
+                        renderer: VegaLiteRenderer(part: .still), document: document.chart,
+                        identity: VegaLiteRenderer.stillIdentity(document.identity), config: config
                     )
-                    return ChartLayoutBox(size: layout.size, draw: layout.draw)
+                    guard let chart = layout.result as? VegaLiteLayout else { return nil }
+                    return ChartLayoutBox(size: layout.size, draw: layout.draw, chart: chart)
                 }.value
-                guard !Task.isCancelled, let self, self.mermaidLayoutWidth == config.maxWidth else { return }
+                guard !Task.isCancelled, let self, let layout, self.mermaidLayoutWidth == config.maxWidth else { return }
                 zoomable?.update(size: layout.size, draw: layout.draw)
+                self.chartInteraction?.configure(
+                    layout: layout.chart, contentRect: CGRect(origin: .zero, size: layout.size), palette: self.palette
+                )
             }
             return
         }
@@ -218,6 +234,36 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         }
         // Pick availability is known only now; let the host refresh its controls.
         zoomable.onPickStateChange?(zoomable.isPickingObjects, zoomable.hasSelection)
+    }
+
+    private func installChartInteraction(_ document: VegaLiteChartDocument, in zoomable: ZoomableGraphicalView) {
+        let interaction = VegaLiteChartInteractionView(mode: .fullScreen)
+        interaction.isAccessibilityElement = true
+        interaction.accessibilityIdentifier = "vegaLite.fullScreen.chart"
+        interaction.accessibilityLabel = document.chart.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
+        interaction.accessibilityTraits = [.image, .adjustable]
+        interaction.onSummaryChange = { [weak interaction] in
+            interaction?.accessibilityValue = interaction?.summary
+        }
+        interaction.onFilterSelectionsChange = { [weak self] selections in
+            self?.refilterChart(document, selections)
+        }
+        interaction.attach(to: chartSelections)
+        zoomable.installCanvasOverlay(interaction, drag: interaction.scrubGesture, tap: interaction.tapGesture)
+        chartInteraction = interaction
+    }
+
+    /// Prepares the chart again for a `filter {param}` selection and lays it
+    /// out at the current width; the latest selection wins.
+    private func refilterChart(_ loaded: VegaLiteChartDocument, _ selections: VegaLiteSelections) {
+        chartFilterTask?.cancel()
+        chartFilterTask = Task { [weak self] in
+            let filtered = await Task.detached(priority: .userInitiated) { loaded.refiltered(selections) }.value
+            guard !Task.isCancelled, let self, let filtered, let theme = self.diagramSource?.theme else { return }
+            self.diagramSource = (.vegaLite(filtered), theme)
+            self.mermaidLayoutWidth = nil
+            self.layoutMermaidForCurrentWidth(settled: true)
+        }
     }
 
     private func presentSemanticComment(for target: SemanticTarget) {
@@ -313,6 +359,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
 private struct ChartLayoutBox: @unchecked Sendable {
     let size: CGSize
     let draw: (CGContext, CGPoint) -> Void
+    let chart: VegaLiteLayout
 }
 
 extension NativeFullScreenRenderedDocumentBody: ReaderBody {

@@ -191,6 +191,55 @@ describe("check-view", () => {
     expect(readsForeign?.errors[0]).toContain("[standalone]");
   });
 
+  test("the selections the app draws pass; other events, encodings, and types do not", () => {
+    const withParam = (select: unknown) => ({
+      ...bars,
+      params: [{ name: "pick", select }],
+      encoding: {
+        ...bars.encoding,
+        opacity: {
+          condition: { param: "pick", empty: false, value: 1 },
+          value: 0.3,
+        },
+      },
+    });
+    const results = check(
+      [
+        withParam({ type: "point", fields: ["lap"] }),
+        withParam({
+          type: "point",
+          encodings: ["x"],
+          on: "pointermove",
+          nearest: true,
+        }),
+        withParam({ type: "interval", encodings: ["x"] }),
+        withParam({ type: "interval", encodings: ["y"] }),
+        withParam({ type: "point", on: "dblclick" }),
+        withParam({ type: "point", encodings: ["theta"] }),
+        withParam({ type: "multi" }),
+        withParam({ type: "point", fields: ["lap"], clear: "dblclick" }),
+      ],
+      { "laps.csv": laps },
+    );
+    expect(results.map((result) => result.verdict)).toEqual([
+      "ok",
+      "ok",
+      "ok",
+      "outside",
+      "outside",
+      "outside",
+      "invalid",
+      "ok",
+    ]);
+    expect(results[3]?.outside[0]).toContain("brushes an interval off x");
+    expect(results[4]?.outside[0]).toContain("dblclick");
+    expect(results[5]?.outside[0]).toContain("selects on the `theta` encoding");
+    expect(results[6]?.errors[0]).toContain("selection type `multi`");
+    expect(results[7]?.warnings).toEqual([
+      "spec.params 'pick': select.clear ignored",
+    ]);
+  });
+
   test("labelExpr may use the subset's functions", () => {
     const paced = {
       ...bars,

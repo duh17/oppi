@@ -242,19 +242,22 @@ enum DocumentRenderPipeline {
         let baseline: CGFloat?
         let isRenderable: Bool
         let semanticMap: SemanticAnnotationMap?
+        let result: (any Sendable)?
 
         init(
             size: CGSize,
             draw: @escaping (CGContext, CGPoint) -> Void,
             baseline: CGFloat? = nil,
             isRenderable: Bool = true,
-            semanticMap: SemanticAnnotationMap? = nil
+            semanticMap: SemanticAnnotationMap? = nil,
+            result: (any Sendable)? = nil
         ) {
             self.size = size
             self.draw = draw
             self.baseline = baseline
             self.isRenderable = isRenderable
             self.semanticMap = semanticMap
+            self.result = result
         }
     }
 
@@ -450,15 +453,20 @@ enum DocumentRenderPipeline {
         let size: CGSize
         let draw: (CGContext, CGPoint) -> Void
         let semanticMap: SemanticAnnotationMap?
+        /// The renderer's own layout result, for a caller that hit-tests it
+        /// (a Vega-Lite chart's interaction); nil from the LaTeX paths.
+        let result: (any Sendable)?
 
         init(
             size: CGSize,
             draw: @escaping (CGContext, CGPoint) -> Void,
-            semanticMap: SemanticAnnotationMap? = nil
+            semanticMap: SemanticAnnotationMap? = nil,
+            result: (any Sendable)? = nil
         ) {
             self.size = size
             self.draw = draw
             self.semanticMap = semanticMap
+            self.result = result
         }
     }
 
@@ -521,7 +529,7 @@ enum DocumentRenderPipeline {
     ) -> GraphicalLayout {
         let layoutKey = layoutCacheKey(kind: kind, text: text, config: config)
         if let hit = layoutCache.cache.object(forKey: layoutKey) {
-            return GraphicalLayout(size: hit.size, draw: hit.draw, semanticMap: hit.semanticMap)
+            return GraphicalLayout(size: hit.size, draw: hit.draw, semanticMap: hit.semanticMap, result: hit.result)
         }
 
         let document = makeDocument()
@@ -539,11 +547,11 @@ enum DocumentRenderPipeline {
             renderer.draw(layoutResult, in: ctx, at: origin)
         }
         layoutCache.cache.setObject(
-            CachedGraphicalLayout(size: size, draw: draw, semanticMap: semanticMap),
+            CachedGraphicalLayout(size: size, draw: draw, semanticMap: semanticMap, result: layoutResult),
             forKey: layoutKey,
             cost: cachedLayoutCost(size: size, text: text)
         )
-        return GraphicalLayout(size: size, draw: draw, semanticMap: semanticMap)
+        return GraphicalLayout(size: size, draw: draw, semanticMap: semanticMap, result: layoutResult)
     }
 
     static func renderInlineGraphicalImage<P: DocumentParser, R: GraphicalDocumentRenderer>(

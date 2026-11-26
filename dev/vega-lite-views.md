@@ -1,6 +1,6 @@
 # Vega-Lite chart blocks
 
-A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` over `OppiCore/Charts/VegaLite`), still in chat and the reader, full screen on tap. Contributor and agent guidance for writing one:
+A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` over `OppiCore/Charts/VegaLite`) in chat, the reader, and full screen; `VegaLiteChartInteractionView` draws its selections over the still raster. Contributor and agent guidance for writing one:
 
 ## The contract
 
@@ -13,6 +13,12 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 - `data.url` reads a CSV, TSV, or JSON file: the document's folder, else the workspace root (`VegaLiteChartLoader.fetch`).
 - A ` ```csv id=NAME ` or ` ```tsv id=NAME ` fence in the same message is the data a block reads with `"data": {"name": "NAME"}`. `VegaLiteChartLoader.namedData(in:)` scans for it: resolution is order-independent, the fence must sit at the top level (never in a list), a fence still streaming is not data, and a name two fences share is unreadable. Values type as a CSV file's do, from how the spec encodes them.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
+
+## Selections
+
+- A param is a tap (`{"type": "point", "fields": ["lap"]}`), a scrub (`{"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}`), or a full-screen brush (`{"type": "interval", "encodings": ["x"]}`); read it with `condition {param, empty}` or `filter {param}`.
+- A param name is one selection across a message or document (`VegaLiteSelectionStore`): charts that each define `scrub` on `km` move together, snapping to their nearest `km` under `nearest`.
+- The scrub readout shows `tooltip` fields, else x and y as their axes label them.
 
 ## Rules a chart must keep
 
@@ -42,4 +48,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`; UI `VegaLiteInteractionUITests`.

@@ -227,6 +227,8 @@ final class AssistantMarkdownContentView: UIView {
     }()
 
     private var currentConfig: Configuration?
+    /// The message's chart selections: its Vega-Lite blocks share params by name.
+    let vegaLiteSelections = VegaLiteSelectionStore()
     /// Host-owned link routing. Extension surfaces route classified taps through
     /// their session-aware handler; nil sends every classified tap to the app
     /// opener. Unclassified links keep UIKit's default action either way, and
@@ -329,6 +331,7 @@ final class AssistantMarkdownContentView: UIView {
         segmentSource.reset()
         segmentApplier.clear()
         currentConfig = nil
+        vegaLiteSelections.reset()
         stackView.invalidateIntrinsicContentSize()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
@@ -336,6 +339,11 @@ final class AssistantMarkdownContentView: UIView {
 
     func apply(configuration config: Configuration) {
         guard config != currentConfig else { return }
+        // Another message in a reused view starts with nothing selected; a
+        // streaming message keeps its selections as it grows.
+        if let previous = currentConfig?.content, !config.content.hasPrefix(previous) {
+            vegaLiteSelections.reset()
+        }
         currentConfig = config
         stackView.spacing = config.readerPreferences?.spacing.markdownStackSpacing ?? 8
 
@@ -607,6 +615,8 @@ enum MarkdownLinkInteractionSupport {
 }
 
 // MARK: - UITextViewDelegate (deep link routing)
+
+extension AssistantMarkdownContentView: VegaLiteSelectionScope {}
 
 extension AssistantMarkdownContentView: UITextViewDelegate {
     /// Classify a URL for tap/long-press behavior. Exposed for testing.

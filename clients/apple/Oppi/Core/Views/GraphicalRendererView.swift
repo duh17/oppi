@@ -157,6 +157,20 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
         setNeedsLayout()
     }
 
+    /// Puts a live layer (a chart's cursor and selections) on the canvas, so
+    /// it zooms and pans with the drawing. One finger on it goes to `drag`
+    /// before the scroll view pans (two fingers still pan and pinch), and
+    /// `tap` waits for the double-tap zoom.
+    func installCanvasOverlay(_ overlay: UIView, drag: UIGestureRecognizer, tap: UITapGestureRecognizer) {
+        overlay.frame = contentView.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(overlay)
+        scrollView.panGestureRecognizer.require(toFail: drag)
+        for case let doubleTap as UITapGestureRecognizer in scrollView.gestureRecognizers ?? [] where doubleTap.numberOfTapsRequired == 2 {
+            tap.require(toFail: doubleTap)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         applyFitScaleIfNeeded()

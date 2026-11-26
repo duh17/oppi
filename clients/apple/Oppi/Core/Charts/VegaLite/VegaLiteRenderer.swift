@@ -13,9 +13,20 @@ import Foundation
 /// benchmarks (view grammar §7.3–7.4): a line or area series longer than the
 /// pixel budget is reduced min-max per pixel column before it is stroked,
 /// and every point is filled on its own instead of as one path.
+///
+/// `.still` draws everything but the selection layers: an interactive chart
+/// shows that as its raster or canvas and draws the selection layers above
+/// it (`VegaLiteChartInteractionView`). Its layouts are cached under their
+/// own identity (`stillIdentity`), apart from the whole chart's.
 struct VegaLiteRenderer: GraphicalDocumentRenderer, Sendable {
     typealias Document = VegaLiteChart
     typealias LayoutResult = VegaLiteLayout
+
+    enum Part: Sendable { case whole, still }
+
+    var part: Part = .whole
+
+    static func stillIdentity(_ identity: String) -> String { identity + "|still" }
 
     nonisolated func layout(_ chart: VegaLiteChart, configuration: RenderConfiguration) -> VegaLiteLayout {
         var builder = VegaLiteLayoutBuilder(chart: chart, configuration: configuration)
@@ -23,7 +34,10 @@ struct VegaLiteRenderer: GraphicalDocumentRenderer, Sendable {
     }
 
     nonisolated func draw(_ layout: VegaLiteLayout, in ctx: CGContext, at origin: CGPoint) {
-        layout.draw(in: ctx, at: origin)
+        switch part {
+        case .whole: layout.draw(in: ctx, at: origin)
+        case .still: layout.draw(layout.items, in: ctx, at: origin)
+        }
     }
 
     nonisolated func boundingBox(_ layout: VegaLiteLayout) -> CGSize {
@@ -65,15 +79,25 @@ struct VegaLiteLayout: Sendable {
     }
 
     let size: CGSize
+    /// Everything but the selection layers, in drawing order.
     let items: [Item]
+    /// The selection layers with nothing selected, drawn over `items`.
+    let selectionItems: [Item]
     /// Rows drawn after reduction versus rows given, when a series was reduced.
     let reduction: (from: Int, to: Int)?
     /// Number of marks drawn, for tests and accessibility.
     let markCount: Int
+    /// Hit targets, the readout, and the selection layers drawn again.
+    let interaction: VegaLiteInteraction
 
     // MARK: Drawing
 
+    /// The whole chart with nothing selected.
     func draw(in ctx: CGContext, at origin: CGPoint) {
+        draw(items + selectionItems, in: ctx, at: origin)
+    }
+
+    func draw(_ items: [Item], in ctx: CGContext, at origin: CGPoint) {
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         ctx.clip(to: CGRect(origin: .zero, size: size))

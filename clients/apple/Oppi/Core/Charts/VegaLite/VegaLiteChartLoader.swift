@@ -8,6 +8,39 @@ struct VegaLiteChartDocument: Sendable {
     let source: String
     let chart: VegaLiteChart
     let identity: String
+    /// What a chart with a `filter {param}` prepares again from when one of
+    /// those selections changes; nil for every other chart, so only those
+    /// keep their file bytes.
+    let inputs: Inputs?
+
+    struct Inputs: Sendable {
+        let spec: VegaLiteSpec
+        let files: [String: Data]
+        let named: VegaLiteNamedData
+        /// The identity of the chart prepared with nothing selected.
+        let baseIdentity: String
+    }
+
+    /// The selections among `selections` that decide this chart's rows.
+    func filterSelections(_ selections: VegaLiteSelections) -> VegaLiteSelections {
+        selections.filter { chart.filterParams.contains($0.key) }
+    }
+
+    /// This chart prepared again for `selections`, off the main thread; nil
+    /// when it has no `filter {param}` or the preparation fails.
+    func refiltered(_ selections: VegaLiteSelections) -> Self? {
+        guard let inputs else { return nil }
+        let used = filterSelections(selections)
+        do throws(VegaLiteFailure) {
+            let chart = try VegaLiteChart.prepare(
+                inputs.spec, files: inputs.files, named: inputs.named, deadline: VegaLiteDeadline(), selections: used
+            )
+            let suffix = used.sorted { $0.key < $1.key }.map { "|\($0.key):\($0.value.signature)" }.joined()
+            return Self(source: source, chart: chart, identity: inputs.baseIdentity + suffix, inputs: inputs)
+        } catch {
+            return nil
+        }
+    }
 }
 
 /// What a block shows when it does not draw: its title, why, and its spec.
@@ -131,11 +164,10 @@ enum VegaLiteChartLoader {
             let deadline = VegaLiteDeadline(isCancelled: { Task.isCancelled })
             do throws(VegaLiteFailure) {
                 let chart = try VegaLiteChart.prepare(spec, files: files, named: named, deadline: deadline)
-                return .success(VegaLiteChartDocument(
-                    source: code,
-                    chart: chart,
-                    identity: identity(code: code, files: files, named: named)
-                ))
+                let identity = identity(code: code, files: files, named: named)
+                let inputs = chart.filterParams.isEmpty
+                    ? nil : VegaLiteChartDocument.Inputs(spec: spec, files: files, named: named, baseIdentity: identity)
+                return .success(VegaLiteChartDocument(source: code, chart: chart, identity: identity, inputs: inputs))
             } catch {
                 return .failure(error)
             }

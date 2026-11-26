@@ -56,6 +56,9 @@ export interface Subset {
   transforms: string[];
   windowOps: string[];
   interpolations: string[];
+  selectionTypes: string[];
+  selectionEncodings: string[];
+  selectionEvents: string[];
   expressionFunctions: string[];
   expressionConstants: string[];
   limits: {
@@ -516,24 +519,44 @@ function checkBlock(
     }
     for (const item of params) {
       defined.add(String(item.name));
+      const at = `${where}.params '${String(item.name)}'`;
       if (item.select === undefined)
-        outside(
-          `${where}.params '${String(item.name)}': uses a variable param; only selections are drawn`,
-        );
-      if (item.bind !== undefined)
-        outside(
-          `${where}.params '${String(item.name)}': binds a param to a control`,
-        );
+        outside(`${at}: uses a variable param; only selections are drawn`);
+      if (item.bind !== undefined) outside(`${at}: binds a param to a control`);
+      if (item.select === undefined) continue;
+      // The app's own reasons (VegaLiteSpec's param parser).
       const select = isObject(item.select)
         ? item.select
         : { type: item.select };
-      if (
-        select.type === "interval" &&
-        JSON.stringify(select.encodings) !== '["x"]'
-      )
+      if (!subset.selectionTypes.includes(String(select.type))) {
+        error(`${at}: selection type \`${String(select.type)}\``);
+        continue;
+      }
+      for (const encoding of list(select.encodings)) {
+        if (!subset.selectionEncodings.includes(String(encoding)))
+          outside(`${at}: selects on the \`${String(encoding)}\` encoding`);
+      }
+      if (select.type === "interval") {
+        if (
+          JSON.stringify(select.encodings) !== '["x"]' ||
+          select.fields !== undefined
+        )
+          outside(
+            `${at}: brushes an interval off x; only \`encodings: ["x"]\` is drawn`,
+          );
+      } else if (
+        select.on !== undefined &&
+        !subset.selectionEvents.includes(String(select.on))
+      ) {
         outside(
-          `${where}.params '${String(item.name)}': interval only on encodings ["x"]`,
+          `${at}: selects on an event Oppi does not draw (${JSON.stringify(select.on)}; use click, or pointermove to scrub)`,
         );
+      }
+      for (const key of unknownKeys(
+        select,
+        set(["type", "fields", "encodings", "on", "nearest"]),
+      ))
+        warn(`${at}: select.${key} ignored`);
     }
     if (value.mark !== undefined) {
       const mark =

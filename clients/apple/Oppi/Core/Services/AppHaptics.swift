@@ -50,6 +50,17 @@ enum AppHaptics {
         }
     }
 
+    /// Warm the selection ticks of a scrub (a chart cursor crossing bars)
+    /// when it starts; tick with `selectionChanged()`. Nil while haptics are
+    /// off in Settings.
+    @MainActor
+    static func prepareSelectionTicks() -> UISelectionFeedbackGenerator? {
+        guard AppPreferences.Interaction.isHapticFeedbackEnabled else { return nil }
+        let feedback = UISelectionFeedbackGenerator()
+        feedback.prepare()
+        return feedback
+    }
+
     /// Feedback for an infrequent successful operation.
     static func success() {
         guard AppPreferences.Interaction.isHapticFeedbackEnabled else { return }

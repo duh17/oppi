@@ -2,12 +2,23 @@ import Foundation
 
 /// The transforms a native block runs on the rows it received (`filter`,
 /// `calculate`, `aggregate`, `window`, `fold`, `timeUnit`),
-/// with Vega's semantics. Each checks the deadline as it goes.
+/// with Vega's semantics. Each checks the deadline as it goes. A `filter
+/// {param}` keeps the rows in the document's selection (`empty` keeps all
+/// or none while nothing is selected).
 extension VegaLiteTable {
-    mutating func apply(_ transform: VegaLiteSpec.Transform, deadline: VegaLiteDeadline) throws(VegaLiteFailure) {
+    mutating func apply(
+        _ transform: VegaLiteSpec.Transform,
+        deadline: VegaLiteDeadline,
+        selections: VegaLiteSelections,
+        nearest: Set<String>
+    ) throws(VegaLiteFailure) {
         switch transform {
         case .filter(let filter):
-            try self.filter(filter, deadline: deadline)
+            var matcher: VegaLiteSelectionMatcher?
+            if case .selection = filter {
+                matcher = VegaLiteSelectionMatcher(table: self, selections: selections, nearest: nearest)
+            }
+            try self.filter(filter, matcher: matcher, deadline: deadline)
         case .calculate(let expression, let name):
             let column = ensureField(name)
             for i in rows.indices {
@@ -43,23 +54,31 @@ extension VegaLiteTable {
 
     // MARK: filter
 
-    private mutating func filter(_ filter: VegaLiteSpec.Filter, deadline: VegaLiteDeadline) throws(VegaLiteFailure) {
+    private mutating func filter(
+        _ filter: VegaLiteSpec.Filter,
+        matcher: VegaLiteSelectionMatcher?,
+        deadline: VegaLiteDeadline
+    ) throws(VegaLiteFailure) {
         var kept: [[VegaLiteValue]] = []
         kept.reserveCapacity(rows.count)
         for (i, row) in rows.enumerated() {
             if i & 4095 == 0 { try deadline.check() }
-            if Self.passes(filter, row: row, table: self) { kept.append(row) }
+            if Self.passes(filter, row: row, table: self, matcher: matcher) { kept.append(row) }
         }
         rows = kept
     }
 
-    static func passes(_ filter: VegaLiteSpec.Filter, row: [VegaLiteValue], table: VegaLiteTable) -> Bool {
+    private static func passes(
+        _ filter: VegaLiteSpec.Filter,
+        row: [VegaLiteValue],
+        table: VegaLiteTable,
+        matcher: VegaLiteSelectionMatcher?
+    ) -> Bool {
         switch filter {
         case .expression(let expression):
             return expression.evaluate(table.lookup(row)).truthy
-        case .selection(let empty):
-            // Nothing is selected in a static chart.
-            return empty
+        case .selection(let name, let empty):
+            return matcher?.test(name, empty: empty, row: row) ?? empty
         case .predicate(let field, let unit, let test):
             var value = table.value(row, field)
             if let unit { value = truncated(value, unit: unit) }

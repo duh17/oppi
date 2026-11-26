@@ -5,10 +5,11 @@ import Foundation
 /// `.outside` with a one-line reason for the fallback card, and anything
 /// broken throws `.invalid`.
 ///
-/// Slice 1 draws a static chart. Selection params parse and read as an empty
-/// selection, so `condition {param}` takes its `empty` branch and
-/// `filter {param}` keeps every row, exactly as the official renderer draws
-/// before the first tap. Tooltips and `href` parse and are not drawn.
+/// Selection params (`point` on fields or an encoding, `interval` on x) and
+/// their uses (`condition {param}`, `filter {param}`) parse here and are
+/// evaluated against the document's selections (`VegaLiteSelections`); with
+/// nothing selected they draw exactly as the official renderer draws before
+/// the first tap. `href` parses and is not drawn.
 struct VegaLiteSpec: Equatable, Sendable {
     var title: String?
     var subtitle: String?
@@ -85,6 +86,23 @@ struct VegaLiteSpec: Equatable, Sendable {
         var groupingFields: [Channel: [FieldDef]] = [:]
         var layers: [View] = []
         var independentScales: Set<Channel> = []
+        var params: [Param] = []
+    }
+
+    /// A selection param. A point selection projects onto `fields`, or onto
+    /// the fields of its `encodings` once the chart is prepared; an interval
+    /// selects a range of x.
+    struct Param: Equatable, Sendable {
+        enum Kind: Equatable, Sendable { case point, interval }
+        /// What sets a point selection: a tap (`click`, the default) or a
+        /// scrub (`pointermove` and its aliases). An interval is a drag.
+        enum Trigger: Equatable, Sendable { case tap, scrub, drag }
+        var name: String
+        var kind: Kind
+        var trigger: Trigger
+        var fields: [String]
+        var encodings: [Channel]
+        var nearest: Bool
     }
 
     enum DataSource: Equatable, Sendable {
@@ -152,6 +170,8 @@ struct VegaLiteSpec: Equatable, Sendable {
         var fontWeight: String?
         var text: String?
         var angle: Double?
+        /// `tooltip: true`: the readout names every encoded field.
+        var tooltip = false
         /// Bar thickness (`width` on vertical bars, `height` on horizontal).
         var width: Double?
         var height: Double?
@@ -194,8 +214,8 @@ struct VegaLiteSpec: Equatable, Sendable {
 
     struct Condition: Equatable, Sendable {
         enum Test: Equatable, Sendable {
-            /// A selection param; static charts read it as empty.
-            case param(empty: Bool)
+            /// A selection param; `empty` is the result while nothing is selected.
+            case param(String, empty: Bool)
             case expression(VegaLiteExpression)
         }
         var test: Test
@@ -274,7 +294,7 @@ struct VegaLiteSpec: Equatable, Sendable {
     enum Filter: Equatable, Sendable {
         case expression(VegaLiteExpression)
         case predicate(field: String, timeUnit: VegaLiteTimeUnit?, test: Predicate)
-        case selection(empty: Bool)
+        case selection(String, empty: Bool)
     }
 
     enum Predicate: Equatable, Sendable {
@@ -351,10 +371,7 @@ private struct SpecParser {
             throw .invalid("transform must be a list")
         }
         if case .array(let params)? = json["params"] {
-            for param in params {
-                guard param["select"] != nil else { throw .outside("uses a variable param; only selections are drawn") }
-                if param["bind"] != nil { throw .outside("binds a param to a control") }
-            }
+            view.params = try params.map(param)
         }
         if let markJSON = json["mark"] { view.mark = try mark(markJSON) }
         if case .object(let channels)? = json["encoding"] {
@@ -413,6 +430,39 @@ private struct SpecParser {
             throw .invalid("a chart needs a `mark` or a `layer`")
         }
         return view
+    }
+
+    /// The selections agents write: a tap on `fields` or an encoding, a
+    /// `pointermove` scrub on x with `nearest`, and an interval on x.
+    func param(_ json: OrderedJSON) throws(Issue) -> Spec.Param {
+        guard let select = json["select"] else { throw .outside("uses a variable param; only selections are drawn") }
+        if json["bind"] != nil { throw .outside("binds a param to a control") }
+        guard let name = json["name"]?.stringValue else { throw .invalid("a param needs a `name`") }
+        let typeName = select.stringValue ?? select["type"]?.stringValue ?? ""
+        guard VegaLiteSubset.selectionTypes.contains(typeName) else { throw .invalid("selection type `\(typeName)`") }
+        let kind: Spec.Param.Kind = typeName == "interval" ? .interval : .point
+        var encodings: [Spec.Channel] = []
+        for raw in Self.strings(select["encodings"]) {
+            let channel = Spec.Channel(rawValue: raw)
+            guard let channel, VegaLiteSubset.selectionEncodings.contains(raw) else {
+                throw .outside("selects on the `\(raw)` encoding")
+            }
+            encodings.append(channel)
+        }
+        let fields = Self.strings(select["fields"])
+        var trigger: Spec.Param.Trigger = kind == .interval ? .drag : .tap
+        if kind == .interval {
+            guard encodings == [.x], fields.isEmpty else { throw .outside("brushes an interval off x; only `encodings: [\"x\"]` is drawn") }
+        } else if let on = select["on"] {
+            guard let event = on.stringValue, VegaLiteSubset.selectionEvents.contains(event) else {
+                throw .outside("selects on an event Oppi does not draw")
+            }
+            if event != "click" { trigger = .scrub }
+        }
+        return Spec.Param(
+            name: name, kind: kind, trigger: trigger, fields: fields, encodings: encodings,
+            nearest: select["nearest"]?.boolValue ?? false
+        )
     }
 
     func dataSource(_ json: OrderedJSON) throws(Issue) -> Spec.DataSource {
@@ -522,8 +572,8 @@ private struct SpecParser {
     func filter(_ json: OrderedJSON) throws(Issue) -> Spec.Filter {
         if case .string(let text) = json { return .expression(try expression(text)) }
         guard case .object = json else { throw .invalid("filter must be an expression or a predicate") }
-        if json["param"] != nil {
-            return .selection(empty: json["empty"]?.boolValue ?? true)
+        if let name = json["param"]?.stringValue {
+            return .selection(name, empty: json["empty"]?.boolValue ?? true)
         }
         if json["and"] != nil || json["or"] != nil || json["not"] != nil {
             throw .outside("combines filter predicates with and/or/not")
@@ -597,6 +647,7 @@ private struct SpecParser {
             case "fontWeight": mark.fontWeight = v.stringValue ?? v.doubleValue.map { String(Int($0)) }
             case "text": mark.text = v.stringValue
             case "angle": mark.angle = v.doubleValue
+            case "tooltip": mark.tooltip = v.boolValue ?? (v.objectFields != nil)
             case "width": mark.width = v.doubleValue
             case "height": mark.height = v.doubleValue
             default:
@@ -610,12 +661,12 @@ private struct SpecParser {
 
     func condition(_ json: OrderedJSON) throws(Issue) -> Spec.Condition {
         let test: Spec.Condition.Test
-        if json["param"] != nil {
-            test = .param(empty: json["empty"]?.boolValue ?? true)
+        if let name = json["param"]?.stringValue {
+            test = .param(name, empty: json["empty"]?.boolValue ?? true)
         } else if let text = json["test"]?.stringValue {
             test = .expression(try expression(text))
-        } else if json["test"]?["param"] != nil {
-            test = .param(empty: json["test"]?["empty"]?.boolValue ?? true)
+        } else if let name = json["test"]?["param"]?.stringValue {
+            test = .param(name, empty: json["test"]?["empty"]?.boolValue ?? true)
         } else {
             throw .outside("uses a condition Oppi does not draw")
         }

@@ -85,7 +85,7 @@ struct VegaLiteEngineTests {
     private func transformed(_ spec: String, _ rows: [[String: VegaLiteValue]]) throws -> VegaLiteTable {
         let parsed = try VegaLiteSpec.parse(spec)
         var result = table(rows)
-        for transform in parsed.root.transforms { try result.apply(transform, deadline: VegaLiteDeadline()) }
+        for transform in parsed.root.transforms { try result.apply(transform, deadline: VegaLiteDeadline(), selections: [:], nearest: []) }
         return result
     }
 

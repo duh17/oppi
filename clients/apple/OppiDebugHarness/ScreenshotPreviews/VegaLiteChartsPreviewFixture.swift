@@ -2,18 +2,46 @@
 import Foundation
 
 /// The `markdown-math` preview's `charts` page (`SCREENSHOT_MATH_PAGE=charts`):
-/// one assistant message with Vega-Lite blocks reading workspace files: a pace
-/// line over zone bands, laps coloured by heart-rate zone (threshold), monthly
-/// spending against budget, weekly volume from a `csv id=` fence in the reply
-/// itself, a block naming data the message does not carry (its card offers
-/// "Send to agent"), and a 1,000,000-row CSV that must show "Too large to draw
-/// here" without a hang. The data is generated, deterministic, and shaped like
-/// a real long run.
+/// one assistant message with Vega-Lite blocks reading workspace files: pace
+/// and heart-rate charts linked by a shared `scrub` param (touch and hold the
+/// pace chart and the heart-rate cursor follows), a pace line over zone
+/// bands, laps coloured by heart-rate zone (threshold) with a `lap` tap,
+/// monthly spending against budget, weekly volume from a `csv id=` fence in
+/// the reply itself, a block naming data the message does not carry (its card
+/// offers "Send to agent"), and a 1,000,000-row CSV that must show "Too large
+/// to draw here" without a hang. The data is generated, deterministic, and
+/// shaped like a real long run.
 enum VegaLiteChartsPreviewFixture {
     static let message = #"""
     ## Long run · 29.9 km
 
     Eight easy miles, a 7-mile block near threshold, then easy home.
+
+    ```vega-lite
+    {"title": "Pace", "height": 110, "data": {"url": "run.csv"},
+     "encoding": {"x": {"field": "km", "type": "quantitative", "title": null, "axis": {"labelExpr": "datum.value + ' km'"}}},
+     "layer": [
+      {"mark": {"type": "line", "strokeWidth": 1.6},
+       "encoding": {"y": {"field": "pace", "type": "quantitative", "title": "Pace", "scale": {"reverse": true, "zero": false},
+                          "axis": {"labelExpr": "floor(datum.value) + ':' + (round((datum.value % 1) * 60) < 10 ? '0' : '') + round((datum.value % 1) * 60)"}}}},
+      {"params": [{"name": "scrub", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
+       "mark": {"type": "rule", "color": "#e0af68", "strokeWidth": 1.5},
+       "encoding": {"opacity": {"condition": {"param": "scrub", "empty": false, "value": 1}, "value": 0}}}
+     ]}
+    ```
+
+    ```vega-lite
+    {"title": "Heart rate", "height": 110, "data": {"url": "run.csv"},
+     "encoding": {"x": {"field": "km", "type": "quantitative", "title": null, "axis": {"labelExpr": "datum.value + ' km'"}}},
+     "layer": [
+      {"mark": {"type": "line", "strokeWidth": 1.6, "color": "#f7768e"},
+       "encoding": {"y": {"field": "hr", "type": "quantitative", "title": "HR", "scale": {"zero": false}},
+                    "tooltip": [{"field": "km", "title": "km", "format": ".1f"}, {"field": "hr", "title": "HR", "format": ".0f"}]}},
+      {"params": [{"name": "scrub", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
+       "mark": {"type": "rule", "color": "#e0af68", "strokeWidth": 1.5},
+       "encoding": {"opacity": {"condition": {"param": "scrub", "empty": false, "value": 1}, "value": 0}}}
+     ]}
+    ```
 
     ```vega-lite
     {"title": {"text": "Pace against your run zones", "subtitle": "Bands from your Strava run zones"},
@@ -42,8 +70,10 @@ enum VegaLiteChartsPreviewFixture {
      "data": {"url": "laps.csv"},
      "transform": [{"calculate": "datum.hr < 140 ? 'Z1' : datum.hr < 150 ? 'Z2' : datum.hr < 160 ? 'Z3' : datum.hr < 171 ? 'Z4' : 'Z5'", "as": "zone"}],
      "layer": [
-      {"mark": {"type": "bar", "cornerRadiusEnd": 3},
+      {"params": [{"name": "lap", "select": {"type": "point", "fields": ["lap"]}}],
+       "mark": {"type": "bar", "cornerRadiusEnd": 3},
        "encoding": {
+         "opacity": {"condition": {"param": "lap", "value": 1}, "value": 0.3},
          "x": {"field": "lap", "type": "ordinal", "title": "Mile", "sort": null, "axis": {"labelAngle": 0}},
          "y": {"field": "pace", "type": "quantitative", "title": null, "scale": {"domain": [5.2, 3.7]},
                "axis": {"labelExpr": "floor(datum.value) + ':' + (round((datum.value % 1) * 60) < 10 ? '0' : '') + round((datum.value % 1) * 60)"}},
