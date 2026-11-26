@@ -166,6 +166,10 @@ export interface AgentBackend {
   getStateSnapshot(): PiStateSnapshot;
   getSessionStats():
     (SessionStats & Record<string, unknown>) | Promise<SessionStats & Record<string, unknown>>;
+  /** The text of one row of the stats' `promptSections`, by key. */
+  promptSection(
+    key: string,
+  ): { key: string; text: string } | Promise<{ key: string; text: string }>;
   messages(): PiMessage[] | Promise<PiMessage[]>;
   forkMessages():
     Array<{ entryId: string; text: string }> | Promise<Array<{ entryId: string; text: string }>>;

@@ -110,8 +110,27 @@ enum SessionStatsParser {
             skillsListingChars: skillsListingChars,
             skillsListingTokens: skillsListingTokens,
             tools: parseContextTools(object["tools"]),
-            compactionReserveTokens: parseInt(object["compactionReserveTokens"])
+            compactionReserveTokens: parseInt(object["compactionReserveTokens"]),
+            promptSections: parsePromptSections(object["promptSections"])
         )
+    }
+
+    /// A row with a source kind this build does not know is left out, as an unknown tool is.
+    private static func parsePromptSections(_ value: JSONValue?) -> [ContextPromptSectionSnapshot] {
+        value?.arrayValue?.compactMap { item in
+            guard let section = item.objectValue,
+                  let key = section["key"]?.stringValue,
+                  let source = section["source"]?.objectValue,
+                  let kind = source["kind"]?.stringValue.flatMap(ContextPromptSectionSnapshot.SourceKind.init(rawValue:)) else {
+                return nil
+            }
+            return ContextPromptSectionSnapshot(
+                key: key,
+                chars: parseInt(section["chars"]),
+                sourceKind: kind,
+                sourceName: source["name"]?.stringValue ?? ""
+            )
+        } ?? []
     }
 
     private static func parseContextTools(_ value: JSONValue?) -> [ContextToolSnapshot] {

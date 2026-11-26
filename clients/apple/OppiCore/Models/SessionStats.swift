@@ -61,6 +61,23 @@ struct ContextToolSnapshot: Equatable, Sendable {
     let sourcePath: String?
 }
 
+/// One section of the session's system prompt, in prompt order. Its text is read on
+/// demand (`get_prompt_section`); the stats carry only its size and where it comes from.
+struct ContextPromptSectionSnapshot: Equatable, Sendable {
+    /// Where the section comes from. The server decides; clients never infer it from keys.
+    enum SourceKind: String, Sendable {
+        case pi, oppi, plugin, mcp, skills, agents, agent, workspace, extensions, provider
+    }
+
+    let key: String
+    /// Characters of its text. For `extensions`, what extensions' edits added (negative when
+    /// they cut). Nil for a `provider` overlay, which Oppi cannot measure.
+    let chars: Int?
+    let sourceKind: SourceKind
+    /// The plugin's extension, the Agent, Oppi's text, the provider; empty when the kind says it all.
+    let sourceName: String
+}
+
 struct SessionContextCompositionSnapshot: Equatable, Sendable {
     let piSystemPromptChars: Int
     let piSystemPromptTokens: Int
@@ -73,6 +90,8 @@ struct SessionContextCompositionSnapshot: Equatable, Sendable {
     var tools: [ContextToolSnapshot] = []
     /// Free space auto-compaction keeps. Nil when auto-compaction is off or unreported.
     var compactionReserveTokens: Int? = nil
+    /// Empty from a server that predates the Prompt list.
+    var promptSections: [ContextPromptSectionSnapshot] = []
 }
 
 struct SessionResourceSnapshot: Equatable, Sendable, Identifiable {

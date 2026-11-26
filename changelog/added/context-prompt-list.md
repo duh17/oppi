@@ -1,0 +1,2 @@
+- **Client:** The Context panel lists the session's system prompt section by section, in prompt order, with where each comes from (Pi, Oppi, a plugin, MCP, Skills, AGENTS files, the Agent, the workspace) and its size. A row opens its text in the reader, and its link opens the screen that controls it. A provider overlay that rewrites the prompt where Oppi cannot see it shows as not recorded.
+- **Server:** `get_session_stats` reports `contextComposition.promptSections` (key, size, source), and the new `get_prompt_section` command returns one section's text.

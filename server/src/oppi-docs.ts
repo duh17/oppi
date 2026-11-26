@@ -79,6 +79,8 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
  *   prompt.
  * - A sandbox session that offers host-side tools (an opted-in host extension's) is told first
  *   which of its tools run on the host.
+ *
+ * Each append is named, so the Context panel can say which part of the prompt is which.
  */
 export function oppiAppendSystemPrompt(options: {
   target: "host" | "sandbox" | "control" | "terminal";
@@ -95,26 +97,33 @@ export function oppiAppendSystemPrompt(options: {
    * Oppi's own text without it.
    */
   promptText?: (name: "output-guide" | "docs-hint" | "cli-hint") => string;
-}): string[] {
+}): OppiAppend[] {
   const { target, promptHints, workspacePrompt } = options;
-  const prompts: string[] = [];
+  const prompts: OppiAppend[] = [];
   if (target === "sandbox" && options.hostTools?.length)
-    prompts.push(sandboxHostToolsNote(options.hostTools));
+    prompts.push({ part: "host-tools", text: sandboxHostToolsNote(options.hostTools) });
   const docs =
     target === "host" && promptHints?.oppiDocsPrompt?.enabled === true
       ? (options.promptText?.("docs-hint") ?? buildOppiSystemPromptAppend())
       : undefined;
-  if (docs) prompts.push(docs);
+  if (docs) prompts.push({ part: "docs-hint", text: docs });
   if (target === "host" && promptHints?.oppiCliPrompt?.enabled === true) {
     const cli = options.promptText?.("cli-hint") ?? OPPI_CLI_SYSTEM_PROMPT_HINT;
-    if (cli) prompts.push(cli);
+    if (cli) prompts.push({ part: "cli-hint", text: cli });
   }
-  if (workspacePrompt && target !== "control") prompts.push(workspacePrompt);
+  if (workspacePrompt && target !== "control")
+    prompts.push({ part: "workspace", text: workspacePrompt });
   if (options.mobileOutputGuide && target !== "terminal" && !options.replace) {
     const guide = options.promptText?.("output-guide") ?? buildMobileOutputGuide();
-    if (guide) prompts.push(guide);
+    if (guide) prompts.push({ part: "output-guide", text: guide });
   }
   return prompts;
+}
+
+/** One of Oppi's appends: which it is, and its text. */
+export interface OppiAppend {
+  part: "host-tools" | "docs-hint" | "cli-hint" | "workspace" | "output-guide";
+  text: string;
 }
 
 function sandboxHostToolsNote(tools: readonly string[]): string {

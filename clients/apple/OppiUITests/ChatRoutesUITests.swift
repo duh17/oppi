@@ -464,6 +464,29 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         }
         attachScreenshot("context")
 
+        // The prompt, section by section in prompt order; a row opens its text in the reader.
+        let prompt = app.cells["chat.context.section.prompt"]
+        scrollTo(prompt)
+        prompt.tap()
+        XCTAssertTrue(
+            app.cells["chat.context.prompt.internal-urls"].waitUntilExists(timeout: 5),
+            "Opening Prompt did not list its sections"
+        )
+        scrollTo(app.cells["chat.context.prompt.oppi_append/workspace"])
+        XCTAssertTrue(app.buttons["chat.context.prompt.oppi_append/workspace.control"].exists)
+        attachScreenshot("context-prompt")
+        let overlay = app.cells["chat.context.prompt.provider-overlay"]
+        scrollTo(overlay)
+        XCTAssertTrue(
+            overlay.staticTexts["Not recorded: anthropic overlay"].exists,
+            "The provider overlay must say it is not recorded"
+        )
+        attachScreenshot("context-prompt-overlay")
+        let instructions = app.cells["chat.context.prompt.instructions"]
+        scrollTo(instructions)
+        instructions.tap()
+        popPushedReader(returningTo: context, "The prompt section")
+
         // Sections open collapsed; an MCP server lists its on-demand tools when opened.
         let servers = app.cells["chat.context.section.mcpServers"]
         scrollTo(servers)

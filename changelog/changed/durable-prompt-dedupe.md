@@ -1,0 +1,1 @@
+- **Server:** Durable sessions stop repeating prompt text: the MCP server list leaves out the servers the codemode section already describes, and the codemode section no longer repeats the declaration of a tool the request already declares when a script gets its text back (it names those tools in one line).

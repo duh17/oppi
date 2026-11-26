@@ -25,6 +25,7 @@ export type RuntimeClientCommand = Extract<
       | "get_session_tree"
       | "navigate_tree"
       | "get_session_stats"
+      | "get_prompt_section"
       | "get_commands"
       | "share_session"
       | "set_model"

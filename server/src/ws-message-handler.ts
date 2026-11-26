@@ -277,6 +277,7 @@ export class WsMessageHandler {
       case "get_session_tree":
       case "navigate_tree":
       case "get_session_stats":
+      case "get_prompt_section":
       case "get_commands":
       case "share_session":
       case "set_model":

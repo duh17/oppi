@@ -28,6 +28,7 @@ import {
   type AgentSession,
   type AgentSessionEvent,
   type AgentSessionRuntime,
+  type BuildSystemPromptOptions,
   type CreateAgentSessionRuntimeFactory,
   type ExtensionToolContext,
   type InlineExtension,
@@ -46,7 +47,8 @@ import {
   hasTrustRequiringProjectResources,
   resolveModelScopeWithDiagnostics,
 } from "@earendil-works/pi-coding-agent";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import { getSystemMessageText, type ImageContent, type Message } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
 import {
   resolveEnabledScopedModels,
   resolveInitialScopedSessionPins,
@@ -115,7 +117,16 @@ import {
   resolveAgentSkillPaths,
 } from "./agent-plugin-selection.js";
 import { piDefaultTools } from "./durable-agent.js";
-import { piToolNames, SANDBOX_SYSTEM_PROMPT } from "./pi-global-config.js";
+import { piSystemPromptSections, piToolNames, SANDBOX_SYSTEM_PROMPT } from "./pi-global-config.js";
+import {
+  classicAppendParts,
+  classicPromptSections,
+  promptSectionSnapshots,
+  promptSectionText,
+  providerOverlay,
+  type ClassicPromptSources,
+  type PromptSection,
+} from "./prompt-sections.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import { keepAutoDiscoveryOffHost, resolveSandboxExtensions } from "./sandbox-host-extensions.js";
 import { canonicalServerResourcePath } from "./server-resource-id.js";
@@ -229,6 +240,15 @@ function collectContextTools(session: AgentSession): ContextToolSnapshot[] {
       },
     ];
   });
+}
+
+/**
+ * The options Pi builds the session's prompt from before any `before_agent_start` edit. Pi keeps
+ * them only on the session's private state; the classic Prompt list test pins the field.
+ */
+function baseSystemPromptOptions(session: AgentSession): BuildSystemPromptOptions {
+  return (session as unknown as { _baseSystemPromptOptions: BuildSystemPromptOptions })
+    ._baseSystemPromptOptions;
 }
 
 /**
@@ -1023,6 +1043,10 @@ export class SdkBackend implements AgentBackend {
       reportsLostWork: () => false,
     },
     promptContextJournal?: { current?: PromptContextJournal },
+    private readonly promptSources: ClassicPromptSources = {
+      preamble: { kind: "pi", name: "" },
+      appends: [],
+    },
   ) {
     this.pendingWake = pendingWake;
     this.promptContextJournal = promptContextJournal;
@@ -1124,6 +1148,17 @@ export class SdkBackend implements AgentBackend {
     // The running runtime's journal of placed prompt context: a reload builds a new runtime and
     // replaces it, so a placement never reaches the session file of a runtime Pi no longer runs.
     const promptContextJournal: { current?: PromptContextJournal } = {};
+    // Where the prompt's `preamble` and `addendum` come from, for the Context panel; the
+    // loader's append callback refreshes the appends on every load and reload.
+    const promptSources: ClassicPromptSources = {
+      preamble:
+        agentDefinition?.instructions?.mode === "replace"
+          ? { kind: "agent", name: agentDefinition.name }
+          : sandboxMode
+            ? { kind: "oppi", name: "Sandbox prompt" }
+            : { kind: "pi", name: "" },
+      appends: [],
+    };
     // One bus for every loader this backend builds, so a reload or session replacement
     // keeps reporting pending wakes to the same listener.
     const extensionEvents = createEventBus();
@@ -1324,17 +1359,21 @@ export class SdkBackend implements AgentBackend {
             : {}),
         });
         // A saved-Agent replacement remains authoritative: Oppi's appends, when there are
-        // any, stand in for Pi's discovered APPEND_SYSTEM.md.
-        if (replace) return oppi.length > 0 ? oppi : [...base];
-        // Preserve Pi's discovered APPEND_SYSTEM.md, then add Oppi's appends. A global
-        // SYSTEM.md replacement remains the base system prompt and does not suppress them.
-        return [
-          ...base,
-          ...oppi,
-          ...(agentDefinition?.instructions?.mode === "append"
-            ? [agentDefinition.instructions.text]
-            : []),
-        ];
+        // any, stand in for Pi's discovered APPEND_SYSTEM.md. Otherwise Pi's discovered
+        // APPEND_SYSTEM.md comes first, then Oppi's appends. A global SYSTEM.md replacement
+        // remains the base system prompt and does not suppress them.
+        promptSources.appends = replace
+          ? classicAppendParts(oppi.length > 0 ? { base: [], oppi } : { base, oppi: [] })
+          : classicAppendParts({
+              base,
+              oppi,
+              ...(agentDefinition?.instructions?.mode === "append"
+                ? {
+                    agent: { name: agentDefinition.name, text: agentDefinition.instructions.text },
+                  }
+                : {}),
+            });
+        return promptSources.appends.map((part) => part.text);
       };
       // The Agent's Skills are names, filtered out of whatever this session discovers, so there
       // are no selected host paths left to checkpoint; the plugin paths still are.
@@ -1751,6 +1790,7 @@ export class SdkBackend implements AgentBackend {
       uiBridge,
       pendingWake,
       promptContextJournal,
+      promptSources,
     );
 
     backendRef.current = backend;
@@ -1842,9 +1882,34 @@ export class SdkBackend implements AgentBackend {
       ...session.getSessionStats(),
       cacheWaste: computeCacheWaste(entries, this.cacheMissModelPriceSource),
       modelBreakdown: collectModelUsage(entries),
-      contextComposition: collectSessionContextComposition(session),
+      contextComposition: {
+        ...collectSessionContextComposition(session),
+        promptSections: promptSectionSnapshots(this.promptSections()),
+      },
       loadedResources: collectLoadedSessionResources(session),
     };
+  }
+
+  /** One row of the Context panel's Prompt list with its text. */
+  promptSection(key: string): { key: string; text: string } {
+    return promptSectionText(this.promptSections(), key);
+  }
+
+  /** Pi's sections as it builds them now, and the prompt the transcript last recorded. */
+  private promptSections(): PromptSection[] {
+    const session = this.piSession;
+    const sections = piSystemPromptSections(baseSystemPromptOptions(session));
+    const recorded = getCurrentSystemMessage(session.messages as Message[]);
+    return [
+      ...classicPromptSections({
+        sections,
+        text: getSystemMessageText({ role: "system", content: "", sections, timestamp: 0 }),
+        recorded: recorded ? getSystemMessageText(recorded) : undefined,
+        preamble: this.promptSources.preamble,
+        appends: this.promptSources.appends,
+      }),
+      ...providerOverlay(session.modelRuntime, session.model?.provider),
+    ];
   }
 
   exportToHtml(outputPath: string): Promise<string> {

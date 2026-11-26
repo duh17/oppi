@@ -447,10 +447,37 @@ describe("server durable MCP (host)", () => {
     expect(prompts[0]).toContain("## mcp__echo\\nEcho text back.");
     expect(prompts[0]).not.toContain("A second line the prompt leaves out.");
     expect(prompts[0]).toContain('## mcp__down\\nTools of the MCP server \\"down\\".');
+    // The codemode section describes both servers, so the MCP server list does not again.
+    expect(prompts[0]).not.toContain("<mcp_servers>");
+    // Nor does it repeat a declared tool whose script result is its text; it names it instead.
+    // `bash` returns an object, which only its declaration there says.
+    expect(prompts[0]).toContain("### `bash`");
+    expect(prompts[0]).not.toContain("### `write`");
+    expect(prompts[0]).toMatch(
+      /declared to you directly; each resolves to its text output: [^"]*`write`/,
+    );
     const result = (await toolResults(f.manager, f.session.id)).at(-1);
     expect(result).toContain(
       '{\\"echo\\":[\\"mcp__echo__echo\\"],\\"found\\":[\\"mcp__echo__echo\\"],\\"down\\":[]}',
     );
+  }, 30_000);
+
+  it("lists a server reached through tool_search in the MCP server list while codemode is not offered", async () => {
+    writeMcpJson(agentDir, {
+      lazy: echoServer(join(agentDir, "lazy.marker"), { exposure: "deferred" }),
+    });
+    const prompts: string[] = [];
+    const f = await fixture([
+      (context) => {
+        prompts.push(JSON.stringify(context));
+        return fauxAssistantMessage("LISTED");
+      },
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    await prompt(f.manager, f.session.id, "Which MCP servers are there?");
+    expect(prompts[0]).toContain("<mcp_servers>");
+    expect(prompts[0]).toContain("- mcp__lazy (tool_search)");
+    expect(prompts[0]).not.toContain("<codemode>");
   }, 30_000);
 
   it("follows Pi's tool policy: an allow list naming codemode lets scripts reach MCP tools, never direct or excluded ones", async () => {

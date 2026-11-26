@@ -87,6 +87,10 @@ export class SessionCommandCoordinator {
   private static readonly SERVER_LOGIC_HANDLERS = new Map<string, BackendCommandHandler>([
     ["get_state", (backend) => backend.getStateSnapshot()],
     ["get_session_stats", (backend) => backend.getSessionStats()],
+    [
+      "get_prompt_section",
+      (backend, cmd) => backend.promptSection(readRequiredString(cmd.key, "key")),
+    ],
 
     [
       "set_model",

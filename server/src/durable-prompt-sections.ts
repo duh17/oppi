@@ -1,5 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, type Conversation } from "@earendil-works/pi-durable";
+import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
+import { AgentDoc, type Conversation, type Extension } from "@earendil-works/pi-durable";
+import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import {
   PROJECT_CONTEXT_SECTIONS,
   ProjectContextDoc,
@@ -10,12 +12,15 @@ import {
   renderSkills,
   type DurableProjectResources,
 } from "./durable-project-resources.js";
+import type { OppiAppend } from "./oppi-docs.js";
 
 /**
  * The project resources a durable session presents, with Oppi's appends to its prompt: what
  * `oppiAppendSystemPrompt` returns, in its order.
  */
-export type PresentedResources = DurableProjectResources & { readonly appends: readonly string[] };
+export type PresentedResources = DurableProjectResources & {
+  readonly appends: readonly OppiAppend[];
+};
 
 /**
  * Store the rendered sections; a changed section reaches the model on its next request. The
@@ -27,7 +32,10 @@ export async function syncProjectContext(
 ): Promise<void> {
   const tools = (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((tool) => tool.name);
   const next: Record<ProjectContextField, string | undefined> = {
-    oppiAppend: resources.appends.length > 0 ? resources.appends.join("\n\n") : undefined,
+    oppiAppend:
+      resources.appends.length > 0
+        ? resources.appends.map((append) => append.text).join("\n\n")
+        : undefined,
     projectContext: renderProjectContext(resources.contextFiles),
     skills: renderSkills(resources.skills, tools),
   };
@@ -64,4 +72,56 @@ export async function dropInstructionsWorkspacePrompt(
     if (typeof agent.instructions === "string")
       agent.instructions = agent.instructions.replace(embedded, "$1");
   }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * pi-durable's `codemode` extension as durable sessions select it: its section renders only in a
+ * request that offers codemode, and lists only the tools the request does not already declare.
+ */
+export function durableCodemode(extension: Extension): Extension {
+  return offeredSectionsOnly(withoutDirectTextTools(extension), CODEMODE_TOOL_NAME);
+}
+
+/**
+ * The `codemode` section without the tools the request already declares to the model whose
+ * script result is their text: the section would repeat their declaration word for word. A
+ * declared tool with a structured result stays, since only the section says what a script gets
+ * back. One line still names the left-out tools, so a script knows it can call them.
+ */
+function withoutDirectTextTools(extension: Extension): Extension {
+  return {
+    ...extension,
+    sections: extension.sections?.map((section) => ({
+      ...section,
+      render: async (input, context) => {
+        const offered = new Set(input.agent.tools.map((tool) => tool.name));
+        const repeated = input.agent.callable.filter(
+          (tool) => offered.has(tool.name) && tool.structuredOutputSchema === undefined,
+        );
+        if (repeated.length === 0) return section.render(input, context);
+        const callable = input.agent.callable.filter((tool) => !repeated.includes(tool));
+        const text = await section.render(
+          { ...input, agent: { ...input.agent, callable } },
+          context,
+        );
+        const names = repeated.map((tool) => `\`${toCodemodeIdentifier(tool.name)}\``).join(", ");
+        const note = `Also callable, declared to you directly; each resolves to its text output: ${names}.`;
+        return text === undefined ? note : `${text}\n\n${note}`;
+      },
+    })),
+  };
+}
+
+/** `extension` whose prompt sections render only in a request that offers the tool `tool`. */
+function offeredSectionsOnly(extension: Extension, tool: string): Extension {
+  return {
+    ...extension,
+    sections: extension.sections?.map((section) => ({
+      ...section,
+      render: (input, context) =>
+        input.agent.tools.some((offered) => offered.name === tool)
+          ? section.render(input, context)
+          : undefined,
+    })),
+  };
 }

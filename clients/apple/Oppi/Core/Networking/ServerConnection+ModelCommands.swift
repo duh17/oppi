@@ -306,6 +306,17 @@ extension ServerConnection {
         return Self.parseSessionStats(from: data)
     }
 
+    /// The text of one row of the stats' `promptSections`.
+    func getPromptSection(key: String) async throws -> String {
+        let data = try await sendCommandAwaitingResult(command: "get_prompt_section") { requestId in
+            .getPromptSection(key: key, requestId: requestId)
+        }
+        guard let text = data?.objectValue?["text"]?.stringValue else {
+            throw CommandRequestError.rejected(command: "get_prompt_section", reason: "no text")
+        }
+        return text
+    }
+
     // MARK: - Internal Helpers
 
     func slashCommandCacheKey(for session: Session) -> String {

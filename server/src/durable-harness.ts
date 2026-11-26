@@ -28,8 +28,9 @@ import {
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools, FitImages } from "./coding-tools.js";
-import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { durableCodemode } from "./durable-prompt-sections.js";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { rm } from "node:fs/promises";
@@ -1665,9 +1666,8 @@ export class DurableHarness {
    * selects it; whether it offers the tool is the Pi Tools setting's and MCP's, and its prompt
    * section, which declares the tools scripts can call, renders only in a request that offers it.
    */
-  readonly codemode: Extension = offeredSectionsOnly(
+  readonly codemode: Extension = durableCodemode(
     createCodemodeExtension({ sandbox: this.codemodeSandbox, models: false }),
-    CODEMODE_TOOL_NAME,
   );
 
   /**
@@ -2215,20 +2215,6 @@ export class DurableHarness {
     );
     if (failed) throw failed.reason;
   }
-}
-
-/** `extension` whose prompt sections render only in a request that offers the tool `tool`. */
-function offeredSectionsOnly(extension: Extension, tool: string): Extension {
-  return {
-    ...extension,
-    sections: extension.sections?.map((section) => ({
-      ...section,
-      render: (input, context) =>
-        input.agent.tools.some((offered) => offered.name === tool)
-          ? section.render(input, context)
-          : undefined,
-    })),
-  };
 }
 
 /**

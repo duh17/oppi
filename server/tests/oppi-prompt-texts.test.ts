@@ -121,7 +121,7 @@ describe("Oppi's prompt texts", () => {
       replace: false,
       promptText: (name) => readOppiPromptText(dir, name).content,
     });
-    expect(appends).toEqual([mine.toString("utf8")]);
+    expect(appends).toEqual([{ part: "output-guide", text: mine.toString("utf8") }]);
 
     const reset = await promptTexts(dir, "DELETE", "/server/prompt-texts/output-guide");
     expect(reset.body).toMatchObject({

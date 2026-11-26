@@ -243,6 +243,8 @@ export type ClientMessage =
     | { type: "get_state"; requestId?: string }
     | { type: "get_messages"; requestId?: string }
     | { type: "get_session_stats"; requestId?: string }
+    // One row of the stats' `promptSections` with its text.
+    | { type: "get_prompt_section"; key: string; requestId?: string }
     // ── Message queue ──
     | { type: "get_queue"; requestId?: string }
     | { type: "remove_queued_message"; itemId: string; requestId?: string }

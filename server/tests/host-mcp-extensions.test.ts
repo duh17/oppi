@@ -197,7 +197,9 @@ export default function (pi) {
     onUIBridgeReady?: SdkBackendConfig["onUIBridgeReady"];
     hasUI?: SdkBackendConfig["hasUI"];
     mcpEnabled?: SdkBackendConfig["mcpEnabled"];
+    systemPrompt?: string;
   }): Promise<SdkBackend> {
+    const { systemPrompt, ...config } = options;
     const backend = await SdkBackend.create({
       session: makeSession(),
       workspace: {
@@ -205,10 +207,11 @@ export default function (pi) {
         name: "Host MCP",
         runtime: "host",
         hostMount: cwd,
+        ...(systemPrompt ? { systemPrompt } : {}),
       } as Workspace,
       onEvent: vi.fn(),
       onEnd: vi.fn(),
-      ...options,
+      ...config,
     });
     backends.push(backend);
     return backend;
@@ -1229,6 +1232,55 @@ export default function (pi) {
       contextComposition: { compactionReserveTokens?: number };
     };
     expect(withoutCompaction.contextComposition.compactionReserveTokens).toBeUndefined();
+  });
+
+  it("lists Pi's prompt sections with their sources, and an extension's edit by the size it added", async () => {
+    writeFileSync(
+      join(agentDir, "extensions", "reminder.ts"),
+      `export default function(pi) {
+        pi.on("before_agent_start", (event) => {
+          event.systemPromptOptions.sections.reminder = "Added by a hook.";
+        });
+      }`,
+    );
+    type Rows = Array<{ key: string; chars?: number; source: { kind: string; name: string } }>;
+    const rows = async (backend: SdkBackend) =>
+      ((await backend.getSessionStats()) as { contextComposition: { promptSections: Rows } })
+        .contextComposition.promptSections;
+
+    // What Pi builds, the addendum split into its appends: the workspace's and the Agent's.
+    const agent = await create({
+      systemPrompt: "Answer in haiku.",
+      agentDefinition: { name: "Reviewer", instructions: { mode: "append", text: "Be terse." } },
+    });
+    const before = await rows(agent);
+    expect(before.map((row) => row.key)).toEqual(
+      expect.arrayContaining(["preamble", "tools", "rules", "docs", "cwd"]),
+    );
+    expect(before.find((row) => row.key === "preamble")?.source).toEqual({ kind: "pi", name: "" });
+    expect(before.filter((row) => row.key.startsWith("addendum/"))).toEqual([
+      { key: "addendum/workspace", chars: 16, source: { kind: "workspace", name: "" } },
+      { key: "addendum/agent", chars: 9, source: { kind: "agent", name: "Reviewer" } },
+    ]);
+    expect(agent.promptSection("addendum/agent")).toEqual({
+      key: "addendum/agent",
+      text: "Be terse.",
+    });
+
+    // A session without an Agent loads the hook. Before its first request nothing is recorded,
+    // so nothing is the hook's; after it, the hook's section is in the prompt the model got,
+    // not in Pi's build.
+    const backend = await create({});
+    expect((await rows(backend)).some((row) => row.source.kind === "extensions")).toBe(false);
+    await backend.prompt("call the echo tool");
+    await waitFor(() => !sessionOf(backend).isStreaming, "turn completion");
+    const edit = "\n\n<reminder>\nAdded by a hook.\n</reminder>";
+    expect((await rows(backend)).at(-1)).toEqual({
+      key: "before_agent_start",
+      chars: edit.length,
+      source: { kind: "extensions", name: "" },
+    });
+    expect(backend.promptSection("before_agent_start").text.endsWith(edit)).toBe(true);
   });
 
   it("counts declarations code mode hides from requests as on demand", async () => {

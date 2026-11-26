@@ -42,7 +42,10 @@ import {
   hook,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import {
+  getCurrentSystemMessage,
+  getCurrentSystemPrompt,
+} from "@earendil-works/pi-ai/utils/transcript";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { SdkBackend } from "../src/sdk-backend.js";
@@ -3629,6 +3632,65 @@ describe("server durable managed runtime", () => {
     expect(prompts[1]).toContain("Use spaces.");
     expect(prompts[1]).not.toContain("Use tabs.");
     projection.unsubscribe();
+  });
+
+  it("lists the prompt the model got section by section, with each one's source and text", async () => {
+    let sent: Record<string, string | null> = {};
+    const f = await fixture([
+      (transcript) => {
+        sent = getCurrentSystemMessage(transcript.messages)?.sections ?? {};
+        return fauxAssistantMessage("SECTIONS");
+      },
+    ]);
+    writeFileSync(join(f.dir, "AGENTS.md"), "Use tabs.");
+    await f.manager.startSession(f.session.id, {
+      ...f.workspace,
+      systemPrompt: "Answer in haiku.",
+    });
+    const projection = observe(f.manager, f.session.id);
+    const end = projection.next((message) => message.type === "agent_end");
+    await f.manager.sendPrompt(f.session.id, "Hello");
+    await end;
+    projection.unsubscribe();
+
+    const stats = (await f.manager.runCommand(f.session.id, { type: "get_session_stats" })) as {
+      contextComposition: {
+        promptSections: Array<{ key: string; chars?: number; source: object }>;
+      };
+    };
+    const rows = stats.contextComposition.promptSections;
+    // Every section the model got, in its order; Oppi's appends one row each.
+    expect([...new Set(rows.map((row) => row.key.split("/")[0]))]).toEqual(Object.keys(sent));
+    const byKey = new Map(rows.map((row) => [row.key, row]));
+    expect(byKey.get("project_context")).toEqual({
+      key: "project_context",
+      chars: sent.project_context!.length,
+      source: { kind: "agents", name: "" },
+    });
+    expect(byKey.get("oppi_append/workspace")).toEqual({
+      key: "oppi_append/workspace",
+      chars: "Answer in haiku.".length,
+      source: { kind: "workspace", name: "" },
+    });
+    // No Agent: the instructions are Pi's base prompt.
+    expect(byKey.get("instructions")?.source).toEqual({ kind: "pi", name: "" });
+    expect(byKey.get("ask-guidelines")?.source).toEqual({ kind: "plugin", name: DurableAsk.name });
+    // The text is read on demand and is exactly what the model got.
+    expect(
+      await f.manager.runCommand(f.session.id, {
+        type: "get_prompt_section",
+        key: "project_context",
+      }),
+    ).toEqual({ key: "project_context", text: sent.project_context });
+    expect(
+      await f.manager.runCommand(f.session.id, {
+        type: "get_prompt_section",
+        key: "oppi_append/workspace",
+      }),
+    ).toEqual({ key: "oppi_append/workspace", text: "Answer in haiku." });
+    await expect(
+      f.manager.runCommand(f.session.id, { type: "get_prompt_section", key: "missing" }),
+    ).rejects.toThrow(/no section "missing"/);
   });
 
   it("stores pane context in the user message the model reads and shows only the typed text", async () => {

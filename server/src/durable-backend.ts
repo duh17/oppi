@@ -29,8 +29,19 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
 import { CodingTools, FitImages, modelImages } from "./coding-tools.js";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import {
+  getCurrentSystemMessage,
+  getCurrentSystemPrompt,
+} from "@earendil-works/pi-ai/utils/transcript";
+import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { computeCacheWaste } from "./cache-miss.js";
+import {
+  durablePromptSections,
+  promptSectionSnapshots,
+  promptSectionText,
+  providerOverlay,
+  type PromptSection,
+} from "./prompt-sections.js";
 import {
   userInputData,
   userInputEntry,
@@ -344,7 +355,7 @@ export class DurableBackend implements AgentBackend {
     private readonly harness: Harness,
     private readonly host: SessionHost,
     private readonly conversation: Conversation,
-    models: ModelRuntime,
+    private readonly modelRuntime: ModelRuntime,
     private readonly session: Session,
     /** The conversation's state and the classic events it tells; its view backs the getters. */
     private readonly events: DurableClassicEvents,
@@ -360,7 +371,7 @@ export class DurableBackend implements AgentBackend {
     private readonly piSettings: SettingsManager,
     private readonly navigation: DurableNavigation | undefined,
   ) {
-    this.registry = new ModelRegistry(models);
+    this.registry = new ModelRegistry(modelRuntime);
   }
 
   static async create(options: DurableBackendOptions): Promise<DurableBackend> {
@@ -1536,9 +1547,8 @@ export class DurableBackend implements AgentBackend {
       cost += value.cost.total;
     }
     // The effective prompt is the replay of the active context's `pi.system` entries.
-    const systemPromptChars = getCurrentSystemPrompt(
-      entries.flatMap((entry) => entry.model ?? []),
-    ).length;
+    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
+    const systemPromptChars = system ? getSystemMessageText(system).length : 0;
     const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
     const agentsFiles = this.resources.contextFiles.map((file) => ({
       path: file.path,
@@ -1564,6 +1574,7 @@ export class DurableBackend implements AgentBackend {
         skillsListingTokens: estimateTokensFromChars(skillsListingChars),
         tools: this.contextTools(agent),
         ...(compaction.enabled ? { compactionReserveTokens: compaction.reserveTokens } : {}),
+        promptSections: promptSectionSnapshots(await this.promptSections(entries, agent)),
       },
       loadedResources: {
         skills: this.resources.skills.map((skill) => ({
@@ -1590,6 +1601,32 @@ export class DurableBackend implements AgentBackend {
       tokens,
       cost,
     };
+  }
+  /** One row of the Context panel's Prompt list with its text. */
+  async promptSection(key: string): Promise<{ key: string; text: string }> {
+    const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
+    return promptSectionText(await this.promptSections(await this.contextEntries(), agent), key);
+  }
+  /** The sections the model has now: the replay of the active context's `pi.system` entries. */
+  private async promptSections(
+    entries: readonly EntryRecord[],
+    agent: Awaited<ReturnType<Conversation["agent"]>>,
+  ): Promise<PromptSection[]> {
+    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
+    const launched = await this.harness.snapshot(
+      OppiAgentDoc,
+      this.conversation.id,
+      BACKGROUND_CONTEXT,
+    );
+    return [
+      ...durablePromptSections({
+        sections: system?.sections ?? {},
+        extensions: agent.extensions,
+        appends: this.resources.appends,
+        ...(launched?.agent ? { agentName: launched.agent.name } : {}),
+      }),
+      ...providerOverlay(this.modelRuntime, agent.model?.provider),
+    ];
   }
   /** Every entry of this conversation, oldest first, including entries before the active head. */
   private async historyEntries(): Promise<EntryRecord[]> {

@@ -272,12 +272,112 @@ struct ContextInspectorTests {
         #expect(composition.tools[2].sourcePath == "/x/w.ts")
     }
 
+    @Test func statsParserReadsPromptSectionsInOrderAndSkipsUnknownSources() throws {
+        let json = """
+        {"tokens": {"input": 1},
+         "contextComposition": {
+           "piSystemPromptTokens": 10,
+           "promptSections": [
+             {"key": "oppi_append/workspace", "chars": 16, "source": {"kind": "workspace", "name": ""}},
+             {"key": "notebook", "chars": 10753, "source": {"kind": "plugin", "name": "notebook"}},
+             {"key": "later", "chars": 3, "source": {"kind": "future", "name": "x"}},
+             {"key": "before_agent_start", "chars": -40, "source": {"kind": "extensions", "name": ""}},
+             {"key": "provider-overlay", "source": {"kind": "provider", "name": "anthropic"}}
+           ]}}
+        """
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        let sections = try #require(SessionStatsParser.parse(value)?.contextComposition).promptSections
+
+        #expect(sections.map(\.key) == ["oppi_append/workspace", "notebook", "before_agent_start", "provider-overlay"])
+        #expect(sections[1] == ContextPromptSectionSnapshot(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"))
+        #expect(sections[2].chars == -40)
+        #expect(sections[3].chars == nil, "an overlay has no size")
+    }
+
     @Test func statsParserLeavesToolsEmptyForOlderRuntimes() throws {
         let json = #"{"tokens": {"input": 1}, "contextComposition": {"piSystemPromptTokens": 10}}"#
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
         let composition = try #require(SessionStatsParser.parse(value)?.contextComposition)
         #expect(composition.tools.isEmpty)
         #expect(composition.compactionReserveTokens == nil)
+        #expect(composition.promptSections.isEmpty)
+    }
+
+    // MARK: - Prompt rows
+
+    private func section(
+        _ kind: ContextPromptSectionSnapshot.SourceKind,
+        name: String = "",
+        chars: Int? = 10
+    ) -> ContextPromptSectionSnapshot {
+        ContextPromptSectionSnapshot(key: "k", chars: chars, sourceKind: kind, sourceName: name)
+    }
+
+    /// Without an Agent, each section links to its own screen; with one, what the
+    /// Agent chose links to the Agent, while the workspace's instructions and Oppi's
+    /// texts stay theirs. An extension's edit and an overlay have no screen.
+    @Test func promptRowsLinkToTheScreenThatControlsThem() {
+        typealias Control = ContextInspectorViewController.PromptControl
+        let plain = { (section: ContextPromptSectionSnapshot) in
+            ContextInspectorViewController.promptControl(for: section, agentId: nil, hasWorkspace: true)
+        }
+        #expect(plain(section(.pi)) == Control.pi)
+        #expect(plain(section(.plugin, name: "notebook")) == Control.extensions("notebook"))
+        #expect(plain(section(.skills)) == Control.skills)
+        #expect(plain(section(.mcp)) == Control.mcpServers)
+        #expect(plain(section(.workspace)) == Control.workspaceInstructions)
+        #expect(plain(section(.oppi, name: "Mobile Output Guide")) == Control.promptTexts)
+        #expect(plain(section(.agents)) == nil)
+        #expect(plain(section(.extensions)) == nil)
+        #expect(plain(section(.provider, chars: nil)) == nil)
+
+        let withAgent = { (section: ContextPromptSectionSnapshot) in
+            ContextInspectorViewController.promptControl(for: section, agentId: "worker", hasWorkspace: true)
+        }
+        for kind in [ContextPromptSectionSnapshot.SourceKind.pi, .plugin, .skills, .mcp, .agents, .agent] {
+            #expect(withAgent(section(kind, name: "x")) == Control.agent("worker"), "\(kind) follows the Agent")
+        }
+        #expect(withAgent(section(.workspace)) == Control.workspaceInstructions)
+        #expect(withAgent(section(.oppi)) == Control.promptTexts)
+
+        // Without the session's workspace, its pages cannot open.
+        let noWorkspace = { (section: ContextPromptSectionSnapshot) in
+            ContextInspectorViewController.promptControl(for: section, agentId: nil, hasWorkspace: false)
+        }
+        #expect(noWorkspace(section(.workspace)) == nil)
+        #expect(noWorkspace(section(.skills)) == nil)
+    }
+
+    @Test func promptRowsNameTheirSourceAndSize() {
+        typealias Panel = ContextInspectorViewController
+        func row(_ key: String, _ kind: ContextPromptSectionSnapshot.SourceKind, _ name: String = "") -> ContextPromptSectionSnapshot {
+            ContextPromptSectionSnapshot(key: key, chars: 1, sourceKind: kind, sourceName: name)
+        }
+        // A readable name, then a tag that adds only what the name does not say.
+        let cases: [(ContextPromptSectionSnapshot, String, String?)] = [
+            (row("internal-urls", .plugin, "oppi.file-tools"), "internal-urls", "oppi.file-tools"),
+            (row("background-jobs", .plugin, "background-jobs"), "background-jobs", nil),
+            (row("oppi_append/output-guide", .oppi, "Mobile Output Guide"), "Mobile Output Guide", "oppi_append/output-guide"),
+            (row("oppi_append/workspace", .workspace), "Workspace instructions", "oppi_append/workspace"),
+            (row("project_context", .agents), "AGENTS files", "project_context"),
+            (row("skills", .skills), "Skills list", nil),
+            (row("instructions", .agent, "Worker"), "instructions", "Worker"),
+            (row("instructions", .pi), "instructions", nil),
+            (row("before_agent_start", .extensions), "Edited by extensions", "before_agent_start"),
+        ]
+        for (section, title, detail) in cases {
+            #expect(Panel.promptTitle(section) == title, "\(section.key)")
+            #expect(Panel.promptDetail(section) == detail, "\(section.key)")
+        }
+        #expect(Panel.promptCharsText(10_753, signed: false) == 10_753.formatted(.number.grouping(.automatic)))
+        #expect(Panel.promptCharsText(120, signed: true) == "+120")
+        #expect(Panel.promptCharsText(-40, signed: true) == "-40")
+        #expect(Panel.promptOverlayText(section(.provider, name: "anthropic", chars: nil)) == "Not recorded: anthropic overlay")
+        // The overlay is not counted: its size is unknown.
+        let total = 1_234.formatted(.number.grouping(.automatic))
+        #expect(Panel.promptSummary([section(.pi, chars: 1_000), section(.oppi, chars: 234), section(.provider, chars: nil)])
+            == "2 · \(total) chars")
+        #expect(Panel.promptSummary([]) == nil)
     }
 
     // MARK: - Display
@@ -319,6 +419,9 @@ struct ContextInspectorReloadTests {
         var steps: [String] = []
         /// What the panel's reload reports for the reload it is running.
         var outcome: ReloadOutcome = .reloaded
+        var stats: SessionStatsSnapshot?
+        /// The prompt sections the panel read, in order.
+        var promptKeys: [String] = []
     }
 
     /// Holds a reload open until the test lets it finish.
@@ -373,7 +476,11 @@ struct ContextInspectorReloadTests {
             loadSessionStats: {
                 recorder.statsLoads += 1
                 recorder.steps.append("stats")
-                return nil
+                return recorder.stats
+            },
+            loadPromptSection: { key in
+                recorder.promptKeys.append(key)
+                return "Text of \(key)"
             },
             reloadSession: {
                 recorder.reloads += 1
@@ -597,6 +704,69 @@ struct ContextInspectorReloadTests {
             return mounted.windowCardUsage == "\(SessionFormatting.tokenCount(50_000)) of \(SessionFormatting.tokenCount(200_000)) tokens"
         }, "a new usage on the session row reaches the card without a pull")
         #expect(recorder.statsLoads == 1, "following the row reads no stats")
+    }
+
+    // MARK: - Prompt list
+
+    /// The Prompt section lists the sections in prompt order; a row reads its text only
+    /// when opened, and a provider overlay is a line that cannot be opened.
+    @Test func thePromptListShowsEachSectionAndReadsItsTextOnTap() async throws {
+        let row = LiveRow()
+        let recorder = Recorder()
+        let sections = [
+            ContextPromptSectionSnapshot(key: "oppi_append/workspace", chars: 16, sourceKind: .workspace, sourceName: ""),
+            ContextPromptSectionSnapshot(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
+            ContextPromptSectionSnapshot(key: "instructions", chars: 2_287, sourceKind: .pi, sourceName: ""),
+            ContextPromptSectionSnapshot(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
+        ]
+        recorder.stats = SessionStatsSnapshot(
+            tokens: SessionTokenStats(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0),
+            cost: 0,
+            cacheWaste: nil,
+            modelBreakdown: [],
+            contextComposition: SessionContextCompositionSnapshot(
+                piSystemPromptChars: 11_216, piSystemPromptTokens: 2_804, agentsChars: 0, agentsTokens: 0,
+                agentsFiles: [], skillsListingChars: 0, skillsListingTokens: 0, promptSections: sections
+            ),
+            loadedResources: nil
+        )
+        let mounted = mount(row: row, recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
+        let list = try #require(mounted.list)
+
+        func visible(_ identifier: String) -> (IndexPath, UICollectionViewListCell)? {
+            mounted.window.layoutIfNeeded()
+            return list.indexPathsForVisibleItems.sorted().lazy
+                .compactMap { path in (list.cellForItem(at: path) as? UICollectionViewListCell).map { (path, $0) } }
+                .first { $0.1.accessibilityIdentifier == identifier }
+        }
+        let header = try #require(await {
+            _ = await waitForMainActorCondition(timeout: .seconds(3)) { visible("chat.context.section.prompt") != nil }
+            return visible("chat.context.section.prompt")
+        }())
+        mounted.panel.collectionView(list, didSelectItemAt: header.0)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            visible("chat.context.prompt.provider-overlay") != nil
+        }, "opening Prompt lists every section")
+        let order = list.indexPathsForVisibleItems.sorted()
+            .compactMap { list.cellForItem(at: $0)?.accessibilityIdentifier }
+            .filter { $0.hasPrefix("chat.context.prompt.") }
+        #expect(order == sections.map { "chat.context.prompt.\($0.key)" })
+
+        let overlay = try #require(visible("chat.context.prompt.provider-overlay"))
+        #expect((overlay.1.contentConfiguration as? UIListContentConfiguration)?.text == "Not recorded: anthropic overlay")
+        #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay.0))
+
+        let agents = try #require(visible("chat.context.prompt.project_context"))
+        let content = agents.1.contentConfiguration as? UIListContentConfiguration
+        #expect(content?.text == "AGENTS files")
+        #expect(content?.secondaryAttributedText?.string == "AGENTS  project_context")
+        #expect(recorder.promptKeys.isEmpty, "the stats carry no text; nothing is read before a tap")
+        #expect(mounted.panel.collectionView(list, shouldSelectItemAt: agents.0))
+        mounted.panel.collectionView(list, didSelectItemAt: agents.0)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["project_context"] })
     }
 
     // MARK: - The reload's own result

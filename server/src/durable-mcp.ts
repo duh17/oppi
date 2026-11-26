@@ -325,7 +325,8 @@ interface LiveMcp {
   connectionOf(server: string): McpServerConnection | undefined;
   elicitationOf(server: string): McpServerElicitation | undefined;
   resourceConnections(): McpServerConnection[];
-  renderServersSection(): string | undefined;
+  /** `listed`: namespaces the request's `codemode` section already describes. */
+  renderServersSection(listed: ReadonlySet<string>): string | undefined;
   searchTools(
     args: ToolSearchArgs,
     api: Parameters<ToolRegistration["execute"]>[1],
@@ -383,8 +384,20 @@ function liveCalls(live: LiveCell, server: string): OpenCall {
   return (api, context) => live.mcp?.elicitationOf(server)?.open(api, context);
 }
 
+/**
+ * The `mcp_servers` section. A request that offers codemode lists every selected server's
+ * namespace and description in the `codemode` section, so those servers are left out here.
+ */
 function liveServersSection(live: LiveCell): ReturnType<typeof section> {
-  return section("mcp_servers", () => live.mcp?.renderServersSection());
+  return section("mcp_servers", (input) => {
+    const codemode = input.agent.tools.some((tool) => tool.name === CODEMODE_TOOL_NAME);
+    const listed = new Set(
+      codemode
+        ? input.agent.extensions.flatMap((extension) => extension.namespace?.name ?? [])
+        : [],
+    );
+    return live.mcp?.renderServersSection(listed);
+  });
 }
 
 function liveToolSearch(live: LiveCell, internals: PiMcpInternals): ToolRegistration {
@@ -487,7 +500,7 @@ export class DurableMcp {
       elicitationOf: (server) =>
         this.servers.find((candidate) => candidate.entry.name === server)?.elicitation,
       resourceConnections: () => this.resourceConnections(),
-      renderServersSection: () => this.renderServersSection(),
+      renderServersSection: (listed) => this.renderServersSection(listed),
       searchTools: (args, api, context) => this.searchTools(args, api, context),
     };
     const cached = entries.some(reachedOnlyByCodemode)
@@ -942,12 +955,16 @@ export class DurableMcp {
     };
   }
 
-  private renderServersSection(): string | undefined {
+  private renderServersSection(listed: ReadonlySet<string>): string | undefined {
     return this.internals.renderServersSection(
-      this.servers.map((server) => ({
-        entry: server.entry,
-        ...(server.snapshot ? { connection: { instructions: server.snapshot.instructions } } : {}),
-      })),
+      this.servers
+        .filter((server) => !listed.has(this.internals.mcpNamespace(server.entry.name)))
+        .map((server) => ({
+          entry: server.entry,
+          ...(server.snapshot
+            ? { connection: { instructions: server.snapshot.instructions } }
+            : {}),
+        })),
     );
   }
 

@@ -154,6 +154,9 @@ function validateKnownCommand(type: string, command: Record<string, unknown>): v
     case "voice_call_start":
       readRequiredString(command.clientCallId, "clientCallId");
       return;
+    case "get_prompt_section":
+      readRequiredString(command.key, "key");
+      return;
     case "voice_call_attach":
       readRequiredString(command.callId, "callId");
       return;

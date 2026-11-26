@@ -482,6 +482,18 @@ enum ChatRoutesFixture {
                 }
                 return
             }
+            if case .getPromptSection(let key, let requestId?) = message {
+                Task { @MainActor in
+                    _ = connection?.commands.resolveCommandResult(
+                        command: "get_prompt_section",
+                        requestId: requestId,
+                        success: true,
+                        data: ["key": .string(key), "text": .string("<\(key)>\nThe text of \(key), as the model got it.\n</\(key)>")],
+                        error: nil
+                    )
+                }
+                return
+            }
             guard case .getSessionStats(let requestId?) = message else {
                 throw WebSocketError.notConnected
             }
@@ -756,12 +768,39 @@ enum ChatRoutesFixture {
                 ["name": "mcp__docs__search", "tokens": 400, "inContext": false, "source": ["kind": "mcp", "name": "docs"]],
                 ["name": "mcp__docs__fetch", "tokens": 250, "inContext": false, "source": ["kind": "mcp", "name": "docs"]],
             ],
+            "promptSections": promptSections,
         ],
         "loadedResources": [
             "skills": [["name": .string(skillName), "description": "Routes through the panel", "path": "/tmp/oppi-chat-routes/.pi/skills/route-skill"]],
             "extensions": [["name": "weather", "path": .string(extensionPath)]],
         ],
     ]
+
+    /// A durable host session's prompt as the server replays it, sized from a real
+    /// session: built-in and owner plugins, Oppi's appends split into their texts,
+    /// AGENTS files, Skills, codemode, and the Anthropic overlay Oppi cannot measure.
+    static let promptSections: JSONValue = [
+        promptSection("internal-urls", 258, "plugin", "oppi.file-tools"),
+        promptSection("ask-guidelines", 542, "plugin", "ask"),
+        promptSection("background-jobs", 741, "plugin", "background-jobs"),
+        promptSection("sessions", 1_851, "plugin", "oppi.sessions"),
+        promptSection("oppi_append/docs-hint", 816, "oppi", "Oppi Docs Hint"),
+        promptSection("oppi_append/cli-hint", 636, "oppi", "Oppi CLI Hint"),
+        promptSection("oppi_append/workspace", 412, "workspace", ""),
+        promptSection("oppi_append/output-guide", 1_892, "oppi", "Mobile Output Guide"),
+        promptSection("project_context", 8_913, "agents", ""),
+        promptSection("skills", 11_986, "skills", ""),
+        promptSection("notify-guidelines", 775, "plugin", "oppi.notify"),
+        promptSection("codemode", 5_430, "pi", "codemode"),
+        promptSection("webtools-guidelines", 1_959, "plugin", "webtools"),
+        promptSection("notebook", 10_753, "plugin", "notebook"),
+        promptSection("instructions", 2_464, "pi", ""),
+        ["key": "provider-overlay", "source": ["kind": "provider", "name": "anthropic"]],
+    ]
+
+    private static func promptSection(_ key: String, _ chars: Int, _ kind: String, _ name: String) -> JSONValue {
+        ["key": .string(key), "chars": .number(Double(chars)), "source": ["kind": .string(kind), "name": .string(name)]]
+    }
 
     static let extensionPath = "/tmp/oppi-chat-routes/.pi/extensions/weather.ts"
 

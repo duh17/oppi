@@ -25,6 +25,7 @@ export type PiTuiMirrorRemoteCommand = (typeof PI_TUI_MIRROR_REMOTE_COMMANDS)[nu
 
 export const PI_TUI_MIRROR_UNSUPPORTED_REMOTE_COMMAND_REASONS = {
   share_session: "sharing needs a server-owned AgentSession export path",
+  get_prompt_section: "the prompt is built in the terminal's Pi process",
 } as const;
 
 const REMOTE_COMMAND_SET = new Set<string>(PI_TUI_MIRROR_REMOTE_COMMANDS);

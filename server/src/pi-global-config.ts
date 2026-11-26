@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import type { BuildSystemPromptOptions } from "@earendil-works/pi-coding-agent";
+
 import { properLockfile } from "./pi-lockfile.js";
 import { importPiDist } from "./pi-private.js";
 import { PI_DISCOVERY_TOOL_NAMES } from "./pi-tool-names.js";
@@ -199,6 +201,15 @@ export function piBaseSystemPrompt(options: {
       ));
   const append = read(found("APPEND_SYSTEM.md"));
   return append === undefined ? { system } : { system, append };
+}
+
+/** Pi's ordered system prompt sections for `options`, as Pi builds them for a classic session. */
+export function piSystemPromptSections(options: BuildSystemPromptOptions): Record<string, string> {
+  return (
+    piSystemPrompt.buildSystemPromptSections as (
+      options: BuildSystemPromptOptions,
+    ) => Record<string, string>
+  )(options);
 }
 
 /**

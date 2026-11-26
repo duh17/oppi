@@ -1,8 +1,9 @@
 import UIKit
 
 /// Chat's Context panel: where the context window goes, top to bottom as a request
-/// fills it, then collapsible sections for each source (AGENTS files, Skills, tools,
-/// MCP servers, extensions) and the session's usage and cost.
+/// fills it, then collapsible sections for the system prompt section by section, each
+/// source (AGENTS files, Skills, tools, MCP servers, extensions), and the session's
+/// usage and cost.
 ///
 /// The session row drives the window totals live; the breakdown comes from
 /// `get_session_stats`, loaded when the panel opens and after each reload. The bar's
@@ -15,6 +16,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     private let readWorkspace: () -> Workspace?
     private let connection: ServerConnection
     private let loadSessionStats: @MainActor () async throws -> SessionStatsSnapshot?
+    /// One prompt section's text, read only when its row is opened.
+    private let loadPromptSection: @MainActor (String) async throws -> String
     private let reloadSession: @MainActor () async -> ReloadOutcome
     private let reviewCommentSelectionScope: ReviewCommentSelectionScope?
     private let onClose: () -> Void
@@ -36,12 +39,15 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     /// toast is presented from the app root behind this sheet. Cleared by the next
     /// reload.
     private var reloadOutcome: ReloadOutcome?
+    /// Why the last prompt section the person opened could not be read.
+    private var promptReadError: String?
 
     /// Open groups, kept for the app run so the panel reopens the way it was left.
     @MainActor private static var expanded: Set<Item> = []
 
     enum Section: String, Hashable, CaseIterable {
         case context
+        case prompt
         case agentsFiles
         case skills
         case tools
@@ -63,6 +69,9 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case status(Section)
         /// The one line the last reload left, above the window card.
         case reloadStatus
+        /// One prompt section, by key; a provider overlay is a row too.
+        case promptSection(String)
+        case promptReadStatus
         case agentsFile(String)
         case skill(String)
         case toolGroup(String)
@@ -78,6 +87,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         connection: ServerConnection,
         reviewCommentSelectionScope: ReviewCommentSelectionScope?,
         loadSessionStats: @escaping @MainActor () async throws -> SessionStatsSnapshot?,
+        loadPromptSection: @escaping @MainActor (String) async throws -> String,
         reloadSession: @escaping @MainActor () async -> ReloadOutcome,
         onClose: @escaping () -> Void
     ) {
@@ -86,6 +96,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         self.connection = connection
         self.reviewCommentSelectionScope = reviewCommentSelectionScope
         self.loadSessionStats = loadSessionStats
+        self.loadPromptSection = loadPromptSection
         self.reloadSession = reloadSession
         self.onClose = onClose
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.layout())
@@ -284,6 +295,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         var freeSpace: Int
         var onDemandCount: Int
         var onDemandTokens: Int
+        var promptSections: [ContextPromptSectionSnapshot]
+        /// The saved Agent the session launched with; its page holds the switches for
+        /// what the Agent chose.
+        var agentId: String?
         var agentsFiles: [ContextFileTokenSnapshot]
         var skills: [SessionResourceSnapshot]
         var toolGroups: [ContextToolGroup]
@@ -300,7 +315,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         static let empty = Self(
             usage: ContextUsageSnapshot(tokens: nil, window: nil),
             segments: [], freeSpace: 0, onDemandCount: 0, onDemandTokens: 0,
-            agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
+            promptSections: [], agentId: nil, agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
             tools: [], usageStats: nil, isHostSession: false, skillCwd: nil
         )
 
@@ -342,6 +357,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             freeSpace: max(usage.windowTokens - usage.usedTokens - reserve, 0),
             onDemandCount: onDemand.count,
             onDemandTokens: onDemand.reduce(0) { $0 + $1.tokens },
+            promptSections: composition?.promptSections ?? [],
+            agentId: session?.launch?.agentId.flatMap { $0.isEmpty ? nil : $0 },
             agentsFiles: composition?.agentsFiles ?? [],
             skills: (stats?.loadedResources?.skills ?? []).sorted { $0.name < $1.name },
             toolGroups: groups.filter { $0.kind != .mcp },
@@ -446,6 +463,9 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context:
             return []
+        case .prompt:
+            flat = (promptReadError == nil ? [] : [.promptReadStatus])
+                + model.promptSections.map { .promptSection($0.key) }
         case .agentsFiles:
             flat = model.agentsFiles.map { .agentsFile($0.path) }
         case .skills:
@@ -589,6 +609,12 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             guard let text = reloadStatusText else { return }
             statusRow(cell, text: text, isWarning: reloadStatusIsFailure)
             cell.accessibilityIdentifier = "chat.context.reloadStatus"
+        case .promptReadStatus:
+            guard let promptReadError else { return }
+            statusRow(cell, text: promptReadError, isWarning: true)
+        case .promptSection(let key):
+            guard let section = model.promptSections.first(where: { $0.key == key }) else { return }
+            promptSectionRow(cell, section: section)
         case .agentsFile(let path):
             guard let file = model.agentsFiles.first(where: { $0.path == path }) else { return }
             var content = UIListContentConfiguration.cell()
@@ -758,6 +784,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     private func headerTitle(_ section: Section) -> String {
         switch section {
         case .context: "Context window"
+        case .prompt: "Prompt"
         case .agentsFiles: "AGENTS files"
         case .skills: "Skills"
         case .tools: "Tools"
@@ -771,6 +798,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context:
             return nil
+        case .prompt:
+            return Self.promptSummary(model.promptSections)
         case .agentsFiles:
             guard !model.agentsFiles.isEmpty else { return nil }
             return "\(model.agentsFiles.count) · \(SessionFormatting.tokenCount(model.agentsFiles.reduce(0) { $0 + $1.tokens }))"
@@ -800,6 +829,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
         return switch section {
         case .context: "No breakdown for this session yet."
+        case .prompt: "This session's runtime does not report its prompt sections."
         case .agentsFiles: "No AGENTS files loaded."
         case .skills: "No skills loaded."
         case .tools: "This session's runtime does not report its tools."
@@ -877,6 +907,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
         case .header, .toolGroup, .extensionResource: true
+        case .promptSection(let key):
+            model.promptSections.first { $0.key == key }.map { $0.sourceKind != .provider } ?? false
         case .skill: model.isHostSession
         case .agentsFile(let path): opensOnHost(path)
         default: false
@@ -900,6 +932,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch item {
         case .header, .toolGroup:
             toggle(item, at: indexPath)
+        case .promptSection(let key):
+            openPromptSection(key)
         case .skill(let name):
             openSkill(name)
         case .agentsFile(let path):
@@ -966,6 +1000,304 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             editWithOppi: { [weak self] in self?.editExtension(resource) }
         )
         Router.push(page, from: self)
+    }
+
+    // MARK: - Prompt
+
+    /// One prompt section: its key, where it comes from, its size, and a link to the
+    /// screen that controls it. A provider overlay has no size Oppi can know.
+    private func promptSectionRow(_ cell: UICollectionViewListCell, section: ContextPromptSectionSnapshot) {
+        cell.accessibilityIdentifier = "chat.context.prompt.\(section.key)"
+        guard let chars = section.chars, section.sourceKind != .provider else {
+            statusRow(cell, text: Self.promptOverlayText(section), isWarning: false)
+            return
+        }
+        // A readable name over a tag: the source's colour (the window card's colour for the
+        // same part), its kind, and what names it in the prompt.
+        let tint = promptColor(section.sourceKind)
+        var content = UIListContentConfiguration.subtitleCell()
+        content.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
+        content.imageProperties.tintColor = tint
+        content.imageProperties.reservedLayoutSize = CGSize(width: 14, height: 14)
+        content.text = Self.promptTitle(section)
+        content.textProperties.color = palette.ui.fg
+        content.textProperties.numberOfLines = 1
+        content.secondaryAttributedText = promptTag(section, tint: tint)
+        content.secondaryTextProperties.numberOfLines = 1
+        content.textToSecondaryTextVerticalPadding = 3
+        cell.contentConfiguration = content
+        var accessories: [UICellAccessory] = [.label(
+            text: Self.promptCharsText(chars, signed: section.sourceKind == .extensions),
+            // One width for every size, so the sizes and switch icons line up in columns.
+            options: .init(
+                reservedLayoutWidth: .custom(UIFont.preferredFont(forTextStyle: .footnote).pointSize * 3.6),
+                tintColor: palette.ui.comment,
+                font: .monospacedDigitSystemFont(
+                    ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
+                    weight: .regular
+                )
+            )
+        )]
+        if let control = Self.promptControl(for: section, agentId: model.agentId, hasWorkspace: lastWorkspace != nil) {
+            accessories.append(.customView(configuration: .init(
+                customView: promptControlButton(control, key: section.key),
+                placement: .trailing(),
+                reservedLayoutWidth: .actual
+            )))
+        }
+        accessories.append(.disclosureIndicator())
+        cell.accessories = accessories
+    }
+
+    /// The tag under a row's name: its kind in the source's colour, then what else names it.
+    private func promptTag(_ section: ContextPromptSectionSnapshot, tint: UIColor) -> NSAttributedString {
+        let footnote = UIFont.preferredFont(forTextStyle: .footnote)
+        let tag = NSMutableAttributedString(
+            string: Self.promptKindLabel(section.sourceKind),
+            attributes: [
+                .font: UIFont.systemFont(ofSize: footnote.pointSize, weight: .semibold),
+                .foregroundColor: tint,
+            ]
+        )
+        if let detail = Self.promptDetail(section) {
+            tag.append(NSAttributedString(
+                string: "  \(detail)",
+                attributes: [
+                    .font: UIFont.monospacedSystemFont(ofSize: footnote.pointSize - 1, weight: .regular),
+                    .foregroundColor: palette.ui.comment,
+                ]
+            ))
+        }
+        return tag
+    }
+
+    /// The same colour the window card gives the part of the prompt a source fills.
+    private func promptColor(_ kind: ContextPromptSectionSnapshot.SourceKind) -> UIColor {
+        let palette = palette
+        return switch kind {
+        case .pi: palette.ui.purple
+        case .oppi: palette.ui.blue
+        case .plugin: palette.ui.orange
+        case .mcp: palette.ui.green
+        case .skills: palette.ui.yellow
+        case .agents, .workspace: palette.ui.cyan
+        case .agent: palette.ui.red
+        case .extensions, .provider: palette.ui.comment
+        }
+    }
+
+    /// A small switch icon: the screen that turns the section on or off.
+    private func promptControlButton(_ control: PromptControl, key: String) -> UIButton {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(
+            systemName: "switch.2",
+            withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        )
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            self?.openPromptControl(control)
+        })
+        button.tintColor = palette.ui.blue
+        button.accessibilityIdentifier = "chat.context.prompt.\(key).control"
+        button.accessibilityLabel = String(localized: "Open \(control.title)")
+        return button
+    }
+
+    /// The screen that turns a prompt section on or off, or changes it.
+    enum PromptControl: Equatable {
+        /// The saved Agent's page, whose switches chose what it gets.
+        case agent(String)
+        /// Pi's page: its system prompt and tools.
+        case pi
+        /// The plugin's row on the Extensions page, by extension name.
+        case extensions(String)
+        case skills
+        case mcpServers
+        case workspaceInstructions
+        case promptTexts
+
+        var title: String {
+            switch self {
+            case .agent: String(localized: "Agent")
+            case .pi: String(localized: "Pi")
+            case .extensions: String(localized: "Extensions")
+            case .skills: String(localized: "Skills")
+            case .mcpServers: String(localized: "MCP Servers")
+            case .workspaceInstructions: String(localized: "Instructions")
+            case .promptTexts: String(localized: "Prompt Texts")
+            }
+        }
+    }
+
+    /// Where a section is controlled. A session with a saved Agent got what the Agent
+    /// chose, so its page holds those switches; the workspace's instructions and Oppi's
+    /// own texts are the same for every session. An extension's edit and a provider's
+    /// overlay have no screen.
+    nonisolated static func promptControl(
+        for section: ContextPromptSectionSnapshot,
+        agentId: String?,
+        hasWorkspace: Bool
+    ) -> PromptControl? {
+        switch section.sourceKind {
+        case .workspace: return hasWorkspace ? .workspaceInstructions : nil
+        case .oppi: return .promptTexts
+        case .extensions, .provider: return nil
+        default: break
+        }
+        if let agentId { return .agent(agentId) }
+        switch section.sourceKind {
+        case .pi: return .pi
+        case .plugin: return section.sourceName.isEmpty ? nil : .extensions(section.sourceName)
+        case .skills: return hasWorkspace ? .skills : nil
+        case .mcp: return hasWorkspace ? .mcpServers : nil
+        default: return nil
+        }
+    }
+
+    /// A row's name: what the section is, in words where its kind says it; otherwise the
+    /// part's own name (Oppi's texts), or the last part of its key.
+    nonisolated static func promptTitle(_ section: ContextPromptSectionSnapshot) -> String {
+        let key = section.key.split(separator: "/").last.map(String.init) ?? section.key
+        return switch section.sourceKind {
+        case .workspace: String(localized: "Workspace instructions")
+        case .agents: String(localized: "AGENTS files")
+        case .skills: String(localized: "Skills list")
+        case .mcp: String(localized: "MCP servers")
+        case .extensions: String(localized: "Edited by extensions")
+        case .oppi: section.sourceName.isEmpty ? key : section.sourceName
+        case .pi, .plugin, .agent, .provider: key
+        }
+    }
+
+    nonisolated static func promptKindLabel(_ kind: ContextPromptSectionSnapshot.SourceKind) -> String {
+        switch kind {
+        case .pi: String(localized: "Pi")
+        case .oppi: String(localized: "Oppi")
+        case .plugin: String(localized: "Plugin")
+        case .mcp: String(localized: "MCP")
+        case .skills: String(localized: "Skills")
+        case .agents: String(localized: "AGENTS")
+        case .agent: String(localized: "Agent")
+        case .workspace: String(localized: "Workspace")
+        case .extensions: String(localized: "Extensions")
+        case .provider: String(localized: "Provider")
+        }
+    }
+
+    /// What else names the section, after its kind: the plugin or Agent that adds it, else
+    /// its key in the prompt. Nil when that only repeats the row's name or kind.
+    nonisolated static func promptDetail(_ section: ContextPromptSectionSnapshot) -> String? {
+        let title = promptTitle(section)
+        let named: String? = switch section.sourceKind {
+        case .plugin, .agent, .pi: section.sourceName.isEmpty ? nil : section.sourceName
+        default: nil
+        }
+        let detail = named ?? section.key
+        let repeats = [title, promptKindLabel(section.sourceKind)].contains {
+            $0.caseInsensitiveCompare(detail) == .orderedSame
+        }
+        return repeats ? nil : detail
+    }
+
+    nonisolated static func promptOverlayText(_ section: ContextPromptSectionSnapshot) -> String {
+        String(localized: "Not recorded: \(section.sourceName) overlay")
+    }
+
+    /// A section's size; an extensions' edit shows what it added or cut.
+    nonisolated static func promptCharsText(_ chars: Int, signed: Bool) -> String {
+        let number = chars.formatted(.number.grouping(.automatic))
+        guard signed else { return number }
+        return chars >= 0 ? "+\(number)" : "\(number)"
+    }
+
+    /// The section count and the prompt's measured size.
+    nonisolated static func promptSummary(_ sections: [ContextPromptSectionSnapshot]) -> String? {
+        let measured = sections.filter { $0.chars != nil }
+        guard !measured.isEmpty else { return nil }
+        let total = measured.reduce(0) { $0 + ($1.chars ?? 0) }
+        return String(localized: "\(measured.count) · \(total.formatted(.number.grouping(.automatic))) chars")
+    }
+
+    /// Reads the section's text, then pushes it in the reader inside the panel.
+    private func openPromptSection(_ key: String) {
+        let load = loadPromptSection
+        Task { [weak self] in
+            do {
+                let text = try await load(key)
+                guard let self, let root = AppRootEnvironment.near(self) else { return }
+                if promptReadError != nil {
+                    promptReadError = nil
+                    rebuild()
+                }
+                Router.push(
+                    ServerExtensionReaderViewController(
+                        title: key,
+                        content: .markdown(content: text, filePath: key, rawText: text),
+                        root: root
+                    ),
+                    from: self
+                )
+            } catch {
+                guard let self else { return }
+                promptReadError = String(localized: "Couldn't read \(key): \(error.localizedDescription)")
+                rebuild()
+            }
+        }
+    }
+
+    private func openPromptControl(_ control: PromptControl) {
+        guard let root = AppRootEnvironment.near(self) else { return }
+        switch control {
+        case .agent(let agentId):
+            Router.push(AgentDetailViewController(root: root, agentId: agentId) { _ in }, from: self)
+        case .pi:
+            Router.push(PiAgentDetailViewController(root: root), from: self)
+        case .extensions(let name):
+            // The plugin's own row when the catalog has it; the Extensions page otherwise.
+            let serverId = connection.currentServerId
+            if let serverId,
+               let row = connection.serverResourceStore.extensions(forServer: serverId)
+                .first(where: { $0.plugin?.extensionName == name }) {
+                Router.push(ServerExtensionDetailViewController(
+                    target: ServerResourceDetailNavTarget(serverId: serverId, kind: .extension, resourceId: row.id),
+                    root: root,
+                    connection: connection
+                ), from: self)
+            } else {
+                Router.push(ServerExtensionsViewController(root: root), from: self)
+            }
+        case .skills:
+            guard let model = workspaceSettings() else { return }
+            Router.push(WorkspaceSkillsViewController(model: model, connection: connection, root: root), from: self)
+        case .mcpServers:
+            // As Workspace Settings opens it: a host workspace's servers are the MCP
+            // plugin's page; a sandbox picks from the global servers.
+            guard let model = workspaceSettings() else { return }
+            if model.isSandbox {
+                Router.push(WorkspaceSandboxMcpViewController(model: model, root: root), from: self)
+            } else if let entry = connection.pluginEntry(for: .mcp, scope: "workspace") {
+                Router.push(PluginScreenViewController(
+                    entry: entry.id,
+                    scope: "workspace:\(model.workspace.id)",
+                    page: "list",
+                    title: entry.title,
+                    root: root
+                ), from: self)
+            }
+        case .workspaceInstructions:
+            guard let model = workspaceSettings() else { return }
+            Router.push(WorkspaceInstructionsViewController(model: model, root: root), from: self)
+        case .promptTexts:
+            Router.push(OppiPromptTextsViewController(root: root, connection: connection), from: self)
+        }
+    }
+
+    /// The session's workspace as Workspace Settings' pages read it.
+    private func workspaceSettings() -> WorkspaceSettingsModel? {
+        guard let workspace = lastWorkspace else { return nil }
+        let model = WorkspaceSettingsModel(seed: workspace)
+        model.attach(connection: connection, workspace: workspace)
+        return model
     }
 
     // MARK: - Edit with Oppi

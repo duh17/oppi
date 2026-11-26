@@ -19,6 +19,8 @@ enum ClientMessage: Sendable {
     case getState(requestId: String? = nil)
     case getMessages(requestId: String? = nil)
     case getSessionStats(requestId: String? = nil)
+    /// One row of the stats' `promptSections` with its text.
+    case getPromptSection(key: String, requestId: String? = nil)
 
     // ── Message queue ──
     case getQueue(requestId: String? = nil)
@@ -279,6 +281,11 @@ extension ClientMessage: Encodable {
             try c.encode("get_session_stats", forKey: .type)
             try c.encodeIfPresent(reqId, forKey: .requestId)
 
+        case .getPromptSection(let key, let reqId):
+            try c.encode("get_prompt_section", forKey: .type)
+            try c.encode(key, forKey: .key)
+            try c.encodeIfPresent(reqId, forKey: .requestId)
+
         // ── Message queue ──
         case .getQueue(let reqId):
             try c.encode("get_queue", forKey: .type)
@@ -441,6 +448,7 @@ extension ClientMessage: Encodable {
         case clientCallId, callId, lastEventSeq, controllerLeaseEpoch
         case surfaceId, compositeId, actionId, rowId, nodeId, revision, values
         case capabilities
+        case key
     }
 }
 
@@ -459,6 +467,7 @@ extension ClientMessage {
         case .getState: return "get_state"
         case .getMessages: return "get_messages"
         case .getSessionStats: return "get_session_stats"
+        case .getPromptSection: return "get_prompt_section"
         case .getQueue: return "get_queue"
         case .removeQueuedMessage: return "remove_queued_message"
         case .takeQueue: return "take_queue"

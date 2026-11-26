@@ -563,6 +563,7 @@ extension ChatViewController {
             connection: connection,
             reviewCommentSelectionScope: .activeSession(reviewCommentSelectionRouter),
             loadSessionStats: { try await connection.getSessionStats() },
+            loadPromptSection: { key in try await connection.getPromptSection(key: key) },
             reloadSession: {
                 // This panel covers the chat, so the success toast presented from the
                 // app root would never show: the panel prints the outcome itself.

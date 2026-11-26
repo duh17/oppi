@@ -39,6 +39,7 @@ function makeCoordinator(
           session: agentSession,
           services: { modelRuntime: {} },
         },
+        promptSources: { preamble: { kind: "pi", name: "" }, appends: [] },
       }),
       Object.getOwnPropertyDescriptors(options.sdkBackend ?? {}),
     ) as SdkBackend,
@@ -260,6 +261,9 @@ describe("SessionCommandCoordinator", () => {
       },
       agent: { state: { tools: [] } },
       _hiddenDeclarations: new Set(),
+      _baseSystemPromptOptions: { cwd: "/" },
+      messages: [],
+      modelRuntime: { getRegisteredProviderConfig: () => undefined },
       getAllTools: () => [],
       autoCompactionEnabled: false,
     } as unknown as AgentSession;
