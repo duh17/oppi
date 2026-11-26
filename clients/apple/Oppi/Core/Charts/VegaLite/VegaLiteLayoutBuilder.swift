@@ -48,8 +48,8 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     /// Row tests for the layers whose conditions read a selection; none
     /// while nothing is selected.
     private var matchers: [Int: VegaLiteSelectionMatcher] = [:]
-    /// Per selection layer drawn again, which rows can show at all (`rowsShown`).
-    private var shownRows: [Int: [Bool]] = [:]
+    /// Per selection layer drawn again, the only rows that can show (`rowsShown`).
+    private var shownRows: [Int: [Int]] = [:]
     /// Layers the interaction hit-tests, and where their marks were drawn.
     private var hitLayers: Set<Int> = []
     private var hits: [Int: [VegaLiteHitIndex.Target]] = [:]
@@ -430,7 +430,9 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         let builder = VegaLiteLayoutBuilder(copying: self)
         if !selections.isEmpty {
             for (index, layer) in chart.layers.enumerated() where Self.readsSelections(layer) {
-                builder.matchers[index] = VegaLiteSelectionMatcher(table: layer.table, selections: selections, nearest: chart.nearestParams)
+                builder.matchers[index] = VegaLiteSelectionMatcher(
+                    table: layer.table, selections: selections, nearest: chart.nearestParams, index: layer.rowIndex
+                )
             }
         }
         for index in start ..< chart.layers.count {
@@ -442,19 +444,32 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
 
     /// A layer drawn row by row whose opacity is zero unless a selection
     /// condition holds (a scrub cursor, a highlight dot) shows only the rows
-    /// a condition selects; one scan of them replaces a whole redraw, so a
-    /// scrub frame stays cheap over thousands of rows. Nil: any row may show.
-    private func rowsShown(_ index: Int) -> [Bool]? {
+    /// a condition selects. They come from the layer's index
+    /// (`VegaLiteSelectionMatcher.rows`), and only they are drawn again, so a
+    /// follower's scrub frame costs a search, whatever its row count.
+    /// Nil: any row may show.
+    private func rowsShown(_ index: Int) -> [Int]? {
         let layer = chart.layers[index]
         guard layer.mark.type != .line, layer.mark.type != .area,
               let opacity = layer.encoding[.opacity], opacity.field.field == nil, opacity.field.datum == nil,
               opacity.field.value?.finiteNumber == 0, !opacity.conditions.isEmpty else { return nil }
-        var tests: [([VegaLiteValue]) -> Bool] = []
+        var shown = Set<Int>()
         for condition in opacity.conditions {
             guard case .param(let name, let empty) = condition.test else { return nil }
-            tests.append(matchers[index]?.rowTest(name, empty: empty) ?? { _ in empty })
+            guard let matcher = matchers[index] else {
+                if empty { return nil }
+                continue
+            }
+            guard let rows = matcher.rows(name, empty: empty) else { return nil }
+            shown.formUnion(rows)
         }
-        return layer.table.rows.map { row in tests.contains { $0(row) } }
+        return shown.sorted()
+    }
+
+    /// The rows a draw of layer `index` walks: only those `rowsShown` allows
+    /// on a selection redraw, else every row.
+    private func drawnRows(_ index: Int) -> DrawnRows {
+        DrawnRows(table: chart.layers[index].table, only: shownRows[index])
     }
 
     // MARK: Hit targets
@@ -938,8 +953,7 @@ extension VegaLiteLayoutBuilder {
     /// While the selection layers draw again (no hit targets to record), a
     /// row whose opacity resolves to zero is skipped before its geometry: a
     /// scrub rule over thousands of rows costs one opacity test per row.
-    private func skipsHidden(_ index: Int, _ r: Int, _ row: [VegaLiteValue], shown: [Bool]?, scales: VegaLiteScales) -> Bool {
-        if let shown, !shown[r] { return true }
+    private func skipsHidden(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> Bool {
         if isHiddenSeries(index, row) { return true }
         return !hitLayers.contains(index) && opacity(index, row, scales: scales) <= 0.001
     }
@@ -989,12 +1003,10 @@ extension VegaLiteLayoutBuilder {
     }
 
     private func drawArcs(_ index: Int, plot: CGRect, scales: VegaLiteScales, clip: CGRect?) {
-        let layer = chart.layers[index]
         let radius = ringRadius(index, plot: plot)
         let center = CGPoint(x: plot.midX, y: plot.midY)
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             guard let (start, end) = angles(index, row: r), end - start > 0.0001 else { continue }
             let sector = VegaLiteHitIndex.Sector(center: center, radius: radius, start: start, end: end)
             recordHit(index, row: r, point: Self.polar(plot, radius: radius * 0.6, angle: (start + end) / 2), sector: sector)
@@ -1031,9 +1043,8 @@ extension VegaLiteLayoutBuilder {
             let length = horizontal ? plot.height : plot.width
             return min(max(length / CGFloat(max(layer.table.count, 1)) * 0.7, 1), 24)
         }()
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             var xRange: (CGFloat, CGFloat)?
             var yRange: (CGFloat, CGFloat)?
             // Along x.
@@ -1281,9 +1292,8 @@ extension VegaLiteLayoutBuilder {
         let layer = chart.layers[index]
         let mark = layer.mark
         let enc = layer.encoding
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             let x = position(.x, index, row, scales: scales, plot: plot)
             let y = position(.y, index, row, scales: scales, plot: plot)
             let x2 = position(.x2, index, row, scales: scales, plot: plot)
@@ -1316,9 +1326,8 @@ extension VegaLiteLayoutBuilder {
         let mark = layer.mark
         let filled = mark.filled ?? (mark.type == .circle || mark.type == .square)
         let defaultShape = mark.type == .square ? "square" : "circle"
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             let x = position(.x, index, row, scales: scales, plot: plot) ?? (layer.encoding[.x] == nil ? plot.midX : nil)
             let y = position(.y, index, row, scales: scales, plot: plot) ?? (layer.encoding[.y] == nil ? plot.midY : nil)
             guard let x, let y else { continue }
@@ -1353,9 +1362,8 @@ extension VegaLiteLayoutBuilder {
         let vertical = mark.orient.map { $0 != "horizontal" }
             ?? (measures(.x) || !measures(.y) && layer.encoding[.y]?.field.type != .temporal)
         let thickness = CGFloat(mark.thickness ?? 1)
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             let across: Spec.Channel = vertical ? .y : .x
             let length: CGFloat
             if let size = number(.size, index, row, scales: scales) ?? mark.size {
@@ -1386,9 +1394,8 @@ extension VegaLiteLayoutBuilder {
         // What every row shares, read once.
         let hasX = layer.encoding[.x] != nil, hasY = layer.encoding[.y] != nil, onRing = layer.encoding[.theta] != nil
         let bold = mark.fontWeight == "bold" || (Int(mark.fontWeight ?? "") ?? 0) >= 600
-        let shown = shownRows[index]
-        for (r, row) in layer.table.rows.enumerated() {
-            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+        for (r, row) in drawnRows(index) {
+            if skipsHidden(index, row, scales: scales) { continue }
             var x = position(.x, index, row, scales: scales, plot: plot) ?? (hasX ? nil : plot.midX)
             var y = position(.y, index, row, scales: scales, plot: plot) ?? (hasY ? nil : plot.midY)
             // A label on a ring sits at its slice's middle, `radius` out.
@@ -1452,5 +1459,30 @@ extension VegaLiteLayoutBuilder {
             return VegaLiteNumberFormat.format(value.number, format)
         }
         return value == .null ? "" : value.string
+    }
+}
+
+/// The rows one draw walks, with their indexes: every row of the table, or
+/// only `only` (ascending), so a selection redraw skips the rest unread.
+private struct DrawnRows: Sequence {
+    let table: VegaLiteTable
+    let only: [Int]?
+
+    struct Iterator: IteratorProtocol {
+        let rows: [[VegaLiteValue]]
+        let only: [Int]?
+        var position = 0
+
+        mutating func next() -> (Int, [VegaLiteValue])? {
+            let count = only?.count ?? rows.count
+            guard position < count else { return nil }
+            let row = only?[position] ?? position
+            position += 1
+            return (row, rows[row])
+        }
+    }
+
+    func makeIterator() -> Iterator {
+        Iterator(rows: table.rows, only: only)
     }
 }

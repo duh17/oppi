@@ -23,6 +23,17 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// the full-screen viewer. Inline in a tool row, a tap opens that viewer.
     var allowsCellDetail = false
 
+    /// Body rows (from 0) drawn highlighted: the rows a linked selection holds.
+    private(set) var highlightedRows: Set<Int> = []
+
+    /// The owner's action for a body row (a ` ```csv select= ` table): a tap
+    /// on any of the row's cells and an accessibility activation of one both
+    /// call it with the row. Its cells are then buttons with stable ids,
+    /// `dataTable.row.<row>.<column>`.
+    var onActivateRow: ((Int) -> Void)? {
+        didSet { collectionView.reloadData() }
+    }
+
     /// Whether the grid bounces vertically even when its rows fit. The full-screen
     /// viewer turns it on: its body runs under the floating bar, and UIKit adds the
     /// bar's top inset only on an axis that can scroll, so a short table without it
@@ -64,6 +75,38 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
                 didCopy(copyText(format))
             }
         })
+    }
+
+    /// Highlights `rows`, redrawing only the cells on screen: a highlight
+    /// changes a cell's colour, never the grid's size.
+    func setHighlightedRows(_ rows: Set<Int>) {
+        guard rows != highlightedRows else { return }
+        highlightedRows = rows
+        for case let cell as DelimitedTableCell in collectionView.visibleCells where cell.row > 0 {
+            mark(cell, highlighted: rows.contains(cell.row - 1))
+        }
+    }
+
+    /// A body cell's highlight, and for a linked row its button state.
+    private func mark(_ cell: DelimitedTableCell, highlighted: Bool) {
+        cell.setHighlighted(highlighted, palette: palette)
+        guard onActivateRow != nil else { return }
+        cell.accessibilityTraits = highlighted ? [.button, .selected] : .button
+        cell.accessibilityValue = highlighted ? String(localized: "Selected") : nil
+    }
+
+    /// Scrolls the grid, not its host, so body `row` shows below the pinned
+    /// header; nothing moves when it already shows.
+    func reveal(row: Int) {
+        let rowTop = layout.headerHeight + CGFloat(row) * layout.rowHeight
+        let offset = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let visible = collectionView.bounds.height - collectionView.adjustedContentInset.top - layout.headerHeight
+        guard visible > layout.rowHeight else { return }
+        let shownTop = offset + layout.headerHeight
+        guard rowTop < shownTop || rowTop + layout.rowHeight > shownTop + visible else { return }
+        let maxOffset = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+        let target = min(max(0, rowTop - layout.headerHeight - (visible - layout.rowHeight) / 2), maxOffset)
+        collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target - collectionView.adjustedContentInset.top), animated: false)
     }
 
     func displays(_ other: DelimitedTableViewerPlan) -> Bool {
@@ -260,14 +303,30 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             font: cellFont(isHeader: item.isHeader)
         )
         let title = columnTitle(of: item, at: indexPath)
+        cell.accessibilityIdentifier = nil
+        cell.accessibilityValue = nil
+        cell.onActivate = nil
         if item.isHeader {
             cell.accessibilityLabel = title
             cell.accessibilityTraits = .header
         } else {
             cell.accessibilityLabel = "\(title), row \(item.row), \(item.text)"
             cell.accessibilityTraits = allowsCellDetail ? .button : .staticText
+            mark(cell, highlighted: highlightedRows.contains(item.row - 1))
+            if onActivateRow != nil {
+                let row = item.row - 1
+                cell.accessibilityIdentifier = "dataTable.row.\(row).\(column)"
+                cell.onActivate = { [weak self] in self?.activate(row: row) ?? false }
+            }
         }
         return cell
+    }
+
+    /// A body row's owner action, for a tap and an accessibility activation alike.
+    private func activate(row: Int) -> Bool {
+        guard let onActivateRow, plan.table.rows.indices.contains(row) else { return false }
+        onActivateRow(row)
+        return true
     }
 
     /// The column's header, or "Column N" for a column without one.
@@ -277,14 +336,20 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        let item = cellContent(at: indexPath.item)
+        if onActivateRow != nil { return !item.isHeader }
         guard allowsCellDetail else { return false }
-        return !cellContent(at: indexPath.item).text.isEmpty
+        return !item.text.isEmpty
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
-        guard allowsCellDetail else { return }
+        collectionView.deselectItem(at: indexPath, animated: false)
         let item = cellContent(at: indexPath.item)
+        if onActivateRow != nil {
+            _ = activate(row: item.row - 1)
+            return
+        }
+        guard allowsCellDetail else { return }
         guard let presenter = nearestViewController else { return }
         presenter.present(TableCellDetailViewController.makeNavigationController(
             title: columnTitle(of: item, at: indexPath),
@@ -298,6 +363,10 @@ private final class DelimitedTableCell: UICollectionViewCell {
     static let reuseID = "delimited-table-cell"
     private let label = UILabel()
     private let divider = UIView()
+    /// The grid row this cell shows; 0 is the header.
+    private(set) var row = 0
+    /// A linked row's owner action, for accessibility activation.
+    var onActivate: (() -> Bool)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -327,20 +396,32 @@ private final class DelimitedTableCell: UICollectionViewCell {
     /// Drawn as the Markdown table's grid: a filled header in the header ink
     /// with a hairline under it, full-contrast cells, and every other row banded.
     func apply(text: String, row: Int, alignment: MarkdownTableColumnAlignment, palette: ThemePalette, font: UIFont) {
+        self.row = row
         let isHeader = row == 0
         label.text = text
         label.font = font
         label.textAlignment = alignment == .trailing ? .right : .natural
         label.textColor = isHeader ? palette.ui.cyan : palette.ui.fg
-        contentView.backgroundColor = if isHeader {
+        setHighlighted(false, palette: palette)
+        divider.isHidden = !isHeader
+        divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
+    }
+
+    /// A highlighted body row draws in the accent tint over its band.
+    func setHighlighted(_ highlighted: Bool, palette: ThemePalette) {
+        contentView.backgroundColor = if row == 0 {
             palette.ui.bgHighlight
+        } else if highlighted {
+            palette.ui.blue.withAlphaComponent(0.32)
         } else if row % 2 == 0 {
             palette.ui.bgHighlight.withAlphaComponent(0.45)
         } else {
             palette.ui.bgDark
         }
-        divider.isHidden = !isHeader
-        divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        onActivate?() ?? super.accessibilityActivate()
     }
 }
 

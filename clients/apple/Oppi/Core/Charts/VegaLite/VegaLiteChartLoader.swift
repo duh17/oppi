@@ -471,6 +471,44 @@ enum VegaLiteChartLoader {
     /// fences share is ambiguous, so neither is read.
     nonisolated static func namedData(in document: String) -> VegaLiteNamedData {
         var data = VegaLiteNamedData()
+        for fence in closedFences(in: document) {
+            guard VegaLiteSubset.namedDataFenceLanguages.contains(fence.info.language), let name = fence.info["id"] else { continue }
+            data.add(VegaLiteNamedSource(language: fence.info.language, text: fence.body), name: name)
+        }
+        return data
+    }
+
+    /// The selection params a document's ` ```vega-lite ` blocks define, by
+    /// name: what a ` ```csv select= ` or ` ```geojson select= ` block joins.
+    /// Each spec is laid out with no rows (as `frameSize` does), so a param on
+    /// encodings names the fields it projects. A block the native renderer does
+    /// not draw defines nothing: the Vega engine's selections are not live.
+    /// The last document's answer is kept, since every linked block of one
+    /// document asks for it.
+    static func linkedParams(in document: String) -> [String: VegaLiteLinkedParam] {
+        if let linkedParamsCache, linkedParamsCache.document == document { return linkedParamsCache.params }
+        let fences = closedFences(in: document)
+        var params: [String: VegaLiteLinkedParam] = [:]
+        if fences.contains(where: { $0.info.language == "vega-lite" }) {
+            let named = namedData(in: document)
+            for fence in fences where fence.info.language == "vega-lite" {
+                guard let spec = try? VegaLiteSpec.parse(fence.body),
+                      let chart = try? VegaLiteChart.prepare(
+                          spec, files: [:], named: named, deadline: VegaLiteDeadline(), missingFilesAreEmpty: true
+                      ) else { continue }
+                VegaLiteLinkedParam.collect(chart, into: &params)
+            }
+        }
+        linkedParamsCache = (document, params)
+        return params
+    }
+
+    private static var linkedParamsCache: (document: String, params: [String: VegaLiteLinkedParam])?
+
+    /// The top-level fences of a Markdown document whose closing fence has
+    /// arrived, with their bodies. A fence still streaming is not read yet.
+    nonisolated private static func closedFences(in document: String) -> [(info: MarkdownFenceInfo, body: String)] {
+        var fences: [(info: MarkdownFenceInfo, body: String)] = []
         let lines = document.components(separatedBy: "\n")
         var index = 0
         while index < lines.count {
@@ -480,22 +518,17 @@ enum VegaLiteChartLoader {
             let bodyStart = index
             while index < lines.count, !opener.closes(lines[index]) { index += 1 }
             guard index < lines.count else { break }
-            let body = lines[bodyStart ..< index].joined(separator: "\n")
+            fences.append((opener.info, lines[bodyStart ..< index].joined(separator: "\n")))
             index += 1
-            guard let name = opener.dataName else { continue }
-            data.add(VegaLiteNamedSource(language: opener.language ?? "csv", text: body), name: name)
         }
-        return data
+        return fences
     }
 
     /// An opening code fence of a Markdown document, as the app's parser reads one.
     private struct FenceOpener {
         let character: Character
         let count: Int
-        /// The info string's first token, lowercased.
-        let language: String?
-        /// The `id=NAME` a data fence carries.
-        let dataName: String?
+        let info: MarkdownFenceInfo
 
         init?(line: String) {
             var rest = Substring(line)
@@ -510,11 +543,7 @@ enum VegaLiteChartLoader {
             guard character == "~" || !info.contains("`") else { return nil }
             self.character = character
             self.count = count
-            let tokens = info.split(whereSeparator: \.isWhitespace)
-            language = tokens.first.map { $0.lowercased() }
-            let id = tokens.dropFirst().first { $0.hasPrefix("id=") }.map { String($0.dropFirst(3)) }
-            let isDataFence = language.map { VegaLiteSubset.namedDataFenceLanguages.contains($0) } ?? false
-            dataName = isDataFence && id?.isEmpty == false ? id : nil
+            self.info = MarkdownFenceInfo(info)
         }
 
         /// Whether `line` closes this fence: the same character, at least as many, and nothing else.
@@ -606,9 +635,7 @@ enum VegaLiteChartLoader {
         guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(request.url, sourceDirectory: source.sourceDirectory) else {
             return .failure(FetchFailure(failure: .outside("reads `\(request.url)`; data must be a file in the workspace")))
         }
-        let identity = source.resourceAccess.identity
-        let file = ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
-            + ["\(reference.kind)", reference.path]).joined(separator: "|")
+        let file = fileKey(reference, source: source)
         func cachedFile(_ version: FileVersion) -> DataFile? { cachedTable(version, request) }
         if let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
             // A newer version than the one held, or this version just confirmed.
@@ -632,6 +659,41 @@ enum VegaLiteChartLoader {
             break
         }
         return result
+    }
+
+    /// Names one file on one host for `answers`.
+    private static func fileKey(_ reference: (kind: ResourceReferenceKind, path: String), source: Source) -> String {
+        let identity = source.resourceAccess.identity
+        return ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
+            + ["\(reference.kind)", reference.path]).joined(separator: "|")
+    }
+
+    // MARK: Table files
+
+    /// What a ` ```csv src=FILE ` (or `tsv`) table reads: the file as the
+    /// fence's language, the same read a chart of that file makes.
+    private static func tableRequest(_ url: String, language: String) -> VegaLiteChart.DataRequest {
+        VegaLiteChart.DataRequest(url: url, type: language, format: VegaLiteSpec.DataFormat(type: language))
+    }
+
+    /// A ` ```csv src=FILE ` table's rows, every cell as text: through the
+    /// same shared read and parse as the charts beside it (`readFile`), so a
+    /// table and a chart of one file read it once per version, and a file
+    /// already read is asked for holding that version (`304`). The failure is
+    /// the reason a chart's card would give.
+    static func loadTable(_ url: String, language: String, source: Source) async -> Result<VegaLiteTable, VegaLiteFailure> {
+        switch await readFile(tableRequest(url, language: language), source: source, holding: nil) {
+        case .success(let file): .success(file.table)
+        case .failure(let failure): .failure(failure.failure)
+        }
+    }
+
+    /// The table's rows at the version last read, if they are cached: what a
+    /// static reader shows at once, before it asks for the file again.
+    static func cachedTable(_ url: String, language: String, source: Source) -> VegaLiteTable? {
+        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory),
+              let answer = answers[fileKey(reference, source: source)] else { return nil }
+        return cachedTable(answer.version, tableRequest(url, language: language))?.table
     }
 
     private static func cachedTable(_ version: FileVersion, _ request: VegaLiteChart.DataRequest) -> DataFile? {

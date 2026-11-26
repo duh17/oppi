@@ -97,7 +97,7 @@ struct FlatSegmentBuildTests {
         let blocks: [MarkdownBlock] = [.codeBlock(language: "geojson", code: code)]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
         #expect(segments.count == 1)
-        if case .geoJSONMap(let mapped, let kind) = segments[0] {
+        if case .geoJSONMap(let mapped, let kind, _) = segments[0] {
             #expect(mapped == code)
             #expect(kind == .geojson)
         } else {
@@ -124,7 +124,7 @@ struct FlatSegmentBuildTests {
         let blocks: [MarkdownBlock] = [.codeBlock(language: "topojson", code: code)]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
         #expect(segments.count == 1)
-        if case .geoJSONMap(let mapped, let kind) = segments[0] {
+        if case .geoJSONMap(let mapped, let kind, _) = segments[0] {
             #expect(mapped == code)
             #expect(kind == .topojson)
         } else {

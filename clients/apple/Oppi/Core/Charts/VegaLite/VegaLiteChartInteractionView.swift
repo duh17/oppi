@@ -488,16 +488,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             parts.append(interaction.readout(layer: readout.layer, row: readout.row, at: readout.point).summary)
         } else {
             let names = Set(interaction.sites.map(\.param.name)).union(interaction.selectionParams).sorted()
-            parts += names.compactMap { name -> String? in
-                switch selections[name] {
-                case .point(let fields)?:
-                    return fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.string)" }.joined(separator: ", ") + " selected"
-                case .interval(let field, let low, let high)?:
-                    return "\(field) \(VegaLiteValue.formatNumber(low)) to \(VegaLiteValue.formatNumber(high)) selected"
-                case nil:
-                    return nil
-                }
-            }
+            parts += names.compactMap { selections[$0]?.summary }
         }
         let hidden = interaction.legendChips.filter { interaction.hiddenSeries.contains($0.value) }.map(\.label)
         if !hidden.isEmpty { parts.append("Hidden: " + hidden.joined(separator: ", ")) }

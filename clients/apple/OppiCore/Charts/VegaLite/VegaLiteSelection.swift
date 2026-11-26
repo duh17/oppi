@@ -9,6 +9,17 @@ enum VegaLiteSelection: Equatable, Sendable {
     /// `{km: [5, 8]}`: the field lies in the closed range.
     case interval(field: String, low: Double, high: Double)
 
+    /// What is selected, in words: "lap 9 selected", "km 5 to 8 selected".
+    /// A block's accessibility value, and what UI tests read.
+    var summary: String {
+        switch self {
+        case .point(let fields):
+            fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.string)" }.joined(separator: ", ") + " selected"
+        case .interval(let field, let low, let high):
+            "\(field) \(VegaLiteValue.formatNumber(low)) to \(VegaLiteValue.formatNumber(high)) selected"
+        }
+    }
+
     /// A stable text form, for cache keys.
     var signature: String {
         switch self {
@@ -32,24 +43,52 @@ typealias VegaLiteSelections = [String: VegaLiteSelection]
 /// a numeric value snaps to the table's nearest value of that field, so the
 /// HR chart marks its row nearest 18.43. Other values match exactly
 /// (Vega-Lite's loose equality, so a CSV's `"9"` matches `9`).
+///
+/// Snapping and `rows` go through the table's index (`VegaLiteLinkedRows`),
+/// which a chart layer keeps (`rowIndex`): a follower chart finds its rows
+/// with a search per scrub frame, not a walk over the table.
 struct VegaLiteSelectionMatcher: Sendable {
     private let table: VegaLiteTable
+    private let index: VegaLiteLinkedRows
     private let selections: VegaLiteSelections
     /// Point values after snapping, by param name then field.
-    private var targets: [String: [(column: Int?, value: VegaLiteValue)]] = [:]
+    private var targets: [String: [(field: String, column: Int?, value: VegaLiteValue)]] = [:]
 
-    init(table: VegaLiteTable, selections: VegaLiteSelections, nearest: Set<String>) {
+    /// `index` is `table`'s, kept with it; without one, a matcher indexes
+    /// the table itself (a `filter {param}` that runs once per preparation).
+    init(table: VegaLiteTable, selections: VegaLiteSelections, nearest: Set<String>, index: VegaLiteLinkedRows? = nil) {
         self.table = table
+        let index = index ?? VegaLiteLinkedRows(table: table)
+        self.index = index
         self.selections = selections
         for (name, selection) in selections {
             guard case .point(let fields) = selection else { continue }
             targets[name] = fields.map { field, value in
                 let column = table.column(field)
-                guard nearest.contains(name), let column, let wanted = value.finiteNumber else {
-                    return (column, value)
+                guard nearest.contains(name), column != nil, let wanted = value.finiteNumber else {
+                    return (field, column, value)
                 }
-                return (column, Self.nearestValue(to: wanted, column: column, in: table) ?? value)
+                return (field, column, index.nearestValue(field, to: wanted) ?? value)
             }
+        }
+    }
+
+    /// The rows in the selection `name`, ascending, from the index; nil for
+    /// every row (nothing selected and `empty` true).
+    func rows(_ name: String, empty: Bool) -> [Int]? {
+        guard let selection = selections[name] else { return empty ? nil : [] }
+        switch selection {
+        case .point:
+            guard let targets = targets[name], !targets.isEmpty,
+                  targets.allSatisfy({ $0.column != nil }) else { return [] }
+            var result = index.rows(targets[0].field, equalTo: targets[0].value)
+            for target in targets.dropFirst() {
+                let keep = Set(index.rows(target.field, equalTo: target.value))
+                result = result.filter { keep.contains($0) }
+            }
+            return result
+        case .interval(let field, let low, let high):
+            return index.rows(field, from: low, through: high)
         }
     }
 
@@ -59,16 +98,9 @@ struct VegaLiteSelectionMatcher: Sendable {
         return Self.contains(selection, targets: targets[name], table: table, row: row)
     }
 
-    /// `test` for one param with its lookups done once, for a scan of every row.
-    func rowTest(_ name: String, empty: Bool) -> ([VegaLiteValue]) -> Bool {
-        guard let selection = selections[name] else { return { _ in empty } }
-        let fields = targets[name]
-        return { [table] row in Self.contains(selection, targets: fields, table: table, row: row) }
-    }
-
     private static func contains(
         _ selection: VegaLiteSelection,
-        targets: [(column: Int?, value: VegaLiteValue)]?,
+        targets: [(field: String, column: Int?, value: VegaLiteValue)]?,
         table: VegaLiteTable,
         row: [VegaLiteValue]
     ) -> Bool {
@@ -81,31 +113,8 @@ struct VegaLiteSelectionMatcher: Sendable {
             }
         case .interval(let field, let low, let high):
             guard let column = table.column(field), column < row.count,
-                  let value = rangeNumber(row[column]) else { return false }
+                  let value = VegaLiteLinkedRows.number(row[column]) else { return false }
             return value >= low && value <= high
         }
-    }
-
-    /// The column's value nearest `wanted`; one pass, ties to the first.
-    private static func nearestValue(to wanted: Double, column: Int, in table: VegaLiteTable) -> VegaLiteValue? {
-        var best: VegaLiteValue?
-        var bestDistance = Double.infinity
-        for row in table.rows where column < row.count {
-            guard let number = row[column].finiteNumber else { continue }
-            let distance = abs(number - wanted)
-            if distance < bestDistance {
-                bestDistance = distance
-                best = row[column]
-            }
-        }
-        return best
-    }
-
-    /// A row value as a number for a range test: numbers as they are, dates
-    /// (text) as epoch milliseconds, the way a temporal scale reads them.
-    private static func rangeNumber(_ value: VegaLiteValue) -> Double? {
-        if let number = value.finiteNumber { return number }
-        if case .string(let text) = value { return VegaLiteDateParser.parse(text) }
-        return nil
     }
 }

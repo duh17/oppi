@@ -17,6 +17,17 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     /// state every other document block uses, never a decoder message.
     private let statusView = UIContentUnavailableView(loadState: .loading(nil))
     private let contents: GeoJSONMapModel.Contents
+    /// The rows a linked selection marks, drawn over the features: a line of
+    /// the matched stretches of each route, and a dot per matched point or
+    /// lone vertex (a scrub's one vertex).
+    private var highlightLine: MKMultiPolyline?
+    private var highlightRuns: [Range<Int>] = []
+    private var highlightDots: [GeoJSONHighlightAnnotation] = []
+    /// Each linked row's map position, made on the first tap.
+    private var linkedMapPoints: [MKMapPoint]?
+
+    /// The most dots a highlight draws; a larger selection is a stretch of line.
+    static let maxHighlightDots = 400
 
     init(plan: GeoJSONViewerPlan, allowsInteraction: Bool = true) {
         self.plan = plan
@@ -44,11 +55,64 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         _ = preferences
     }
 
+    // MARK: Linked selection
+
+    /// Draws `marks` of `features` (`GeoJSONLinkedFeatures.marks`). The line is
+    /// replaced only when its stretches change, and dots move in place, so a
+    /// scrub moves one annotation a frame.
+    func highlight(_ marks: GeoJSONLinkedFeatures.Marks, in features: GeoJSONLinkedFeatures) {
+        if marks.runs != highlightRuns {
+            if let highlightLine { mapView.removeOverlay(highlightLine) }
+            highlightRuns = marks.runs
+            highlightLine = marks.runs.isEmpty ? nil : MKMultiPolyline(marks.runs.map { run in
+                let coordinates = Array(features.coordinates[run])
+                return MKPolyline(coordinates: coordinates, count: coordinates.count)
+            })
+            if let highlightLine { mapView.addOverlay(highlightLine, level: .aboveLabels) }
+        }
+        let dots = marks.points.prefix(Self.maxHighlightDots).map { features.coordinates[$0] }
+        if dots.count != highlightDots.count {
+            mapView.removeAnnotations(highlightDots)
+            highlightDots = dots.map { GeoJSONHighlightAnnotation(coordinate: $0) }
+            mapView.addAnnotations(highlightDots)
+        } else {
+            for (dot, coordinate) in zip(highlightDots, dots) { dot.coordinate = coordinate }
+        }
+    }
+
+    /// The linked row nearest `point` (this view's coordinates) within
+    /// `tolerance` points, for a tap.
+    func linkedRow(near point: CGPoint, in features: GeoJSONLinkedFeatures, tolerance: CGFloat) -> Int? {
+        guard !features.coordinates.isEmpty, mapView.bounds.width > 0 else { return nil }
+        let points = linkedMapPoints ?? features.coordinates.map(MKMapPoint.init)
+        linkedMapPoints = points
+        let target = MKMapPoint(mapView.convert(convert(point, to: mapView), toCoordinateFrom: mapView))
+        let reach = Double(tolerance) * mapView.visibleMapRect.width / Double(mapView.bounds.width)
+        var best: (row: Int, distance: Double)?
+        for (row, candidate) in points.enumerated() {
+            let dx = candidate.x - target.x, dy = candidate.y - target.y
+            let distance = dx * dx + dy * dy
+            if distance <= reach * reach, distance < (best?.distance ?? .infinity) { best = (row, distance) }
+        }
+        return best?.row
+    }
+
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
         if annotation is MKUserLocation {
             return nil
         }
         let palette = ThemeRuntimeState.currentUIKitPalette()
+        if annotation is GeoJSONHighlightAnnotation {
+            let view = mapView.dequeueReusableAnnotationView(withIdentifier: "geojson.highlight")
+                ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "geojson.highlight")
+            view.annotation = annotation
+            view.image = Self.highlightDot(fill: palette.yellow, ring: palette.bgDark)
+            view.displayPriority = .required
+            view.zPriority = .max
+            view.canShowCallout = false
+            view.isAccessibilityElement = false
+            return view
+        }
         if annotation is MKClusterAnnotation {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: "geojson.cluster") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "geojson.cluster")
@@ -88,7 +152,14 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     }
 
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-        Self.renderer(
+        if let line = overlay as? MKMultiPolyline, line === highlightLine {
+            let renderer = MKMultiPolylineRenderer(multiPolyline: line)
+            renderer.strokeColor = ThemeRuntimeState.currentUIKitPalette().yellow
+            renderer.lineWidth = 6
+            renderer.lineCap = .round
+            return renderer
+        }
+        return Self.renderer(
             for: overlay,
             style: styles[ObjectIdentifier(overlay)] ?? .none,
             palette: ThemeRuntimeState.currentUIKitPalette()
@@ -223,6 +294,28 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         }
         guard !rect.isNull, !rect.isEmpty else { return }
         mapView.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 36, left: 28, bottom: 36, right: 28), animated: false)
+    }
+}
+
+extension GeoJSONMapView {
+    /// The dot a linked selection draws on a point or vertex.
+    static func highlightDot(fill: UIColor, ring: UIColor) -> UIImage {
+        let size = CGSize(width: 16, height: 16)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            ring.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+            fill.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size).insetBy(dx: 3, dy: 3)).fill()
+        }
+    }
+}
+
+/// A dot a linked selection draws: its own class, so it never clusters with
+/// the document's markers and is never mistaken for one.
+final class GeoJSONHighlightAnnotation: MKPointAnnotation {
+    init(coordinate: CLLocationCoordinate2D) {
+        super.init()
+        self.coordinate = coordinate
     }
 }
 

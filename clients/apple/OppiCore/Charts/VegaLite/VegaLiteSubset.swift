@@ -53,6 +53,10 @@ enum VegaLiteSubset {
     static let expressionConstants: Set<String> = ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"]
     /// Fences whose `id=NAME` makes their text the message's data, read by `"data": {"name": "NAME"}`.
     static let namedDataFenceLanguages: Set<String> = ["csv", "tsv"]
+    /// Fences whose `src=FILE` reads their table from a file beside the document.
+    static let sourceFenceLanguages: Set<String> = ["csv", "tsv"]
+    /// Fences whose `select=PARAM` joins a selection a vega-lite block defines.
+    static let linkedFenceLanguages: Set<String> = ["csv", "tsv", "geojson", "topojson"]
 }
 
 /// The reasons the app and `scripts/vega-lite/check-view.ts` both print, so the reason an agent
@@ -69,6 +73,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
     case fileTooLarge
     case fileTooManyRows
     case engineTooManyRows
+    case selectionUndefined
 
     var template: String {
         switch self {
@@ -82,6 +87,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
         case .fileTooLarge: "{file} is {size} (cap {cap} for {type})"
         case .fileTooManyRows: "{file} has {rows} rows (cap {cap})"
         case .engineTooManyRows: "has {rows} rows for the chart engine (cap {cap})"
+        case .selectionUndefined: "no `{name}` selection in this document; define it in a vega-lite block"
         }
     }
 

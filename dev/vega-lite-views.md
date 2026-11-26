@@ -30,11 +30,14 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - A ` ```csv id=NAME ` or ` ```tsv id=NAME ` fence in the same message is the data a block reads with `"data": {"name": "NAME"}`. `VegaLiteChartLoader.namedData(in:)` scans for it: resolution is order-independent, the fence must sit at the top level (never in a list), a fence still streaming is not data, and a name two fences share is unreadable. Values type as a CSV file's do, from how the spec encodes them.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
+- Fence attributes (`id=`, `src=`, `select=`) are read only by `MarkdownFenceInfo`. A ` ```csv src=FILE ` table reads through `VegaLiteChartLoader.loadTable`, the same versioned read as `data.url`.
 
 ## Selections
 
 - A param is a tap (`{"type": "point", "fields": ["lap"]}`), a scrub (`{"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}`), or a full-screen brush (`{"type": "interval", "encodings": ["x"]}`); read it with `condition {param, empty}` or `filter {param}`.
 - A param name is one selection across a message or document (`VegaLiteSelectionStore`): charts that each define `scrub` on `km` move together, snapping to their nearest `km` under `nearest`.
+- ` ```csv `, `tsv` and `geojson` fences join with `select=PARAM` or `select=a,b` (`VegaLiteLinks`; `NativeDataTableBlockView`, `NativeGeoJSONBlockView`), observing the same store. `VegaLiteChartLoader.linkedParams` reads the definitions from the natively drawn charts; `VegaLiteLinkedRows` matches a defining block's quantitative field by nearest value, others exactly, on indexes built on first use, never a scan per frame. It is also each chart layer's `rowIndex`: a follower chart snaps and finds its cursor rows through it (`VegaLiteSelectionMatcher.rows`) and redraws only those.
+- Same param name + same field = linked; run check-view to see the link groups. Its link check (`scripts/vega-lite/links.ts`) flags one name defined with another field or type, and a block whose rows lack the field.
 - Touch needs no params (`VegaLiteChartInteractionView`, shared by chat, reader and full screen): the readout lists every shown series (`VegaLiteInteraction.readout`), and legend chips hide or solo series (`VegaLiteChart.hiddenSeries`) without rescaling the axes. `"bind": "legend"` hands the chips to the spec's param.
 
 ## Rules a chart must keep
@@ -66,4 +69,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

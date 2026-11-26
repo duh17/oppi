@@ -366,7 +366,13 @@ enum FlatSegment: Sendable {
     /// the diagram or show as a code block based on streaming state.
     case mermaidDiagram(code: String)
     /// A GeoJSON/TopoJSON fence. Closed fences render a map; open fences stay code.
-    case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind)
+    /// `select` names the selection its points and vertices join (`select=`).
+    case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind, select: String? = nil)
+    /// A ` ```csv ` or ` ```tsv ` fence of the view grammar: one with `src=`
+    /// (its rows come from that file, relative to `sourceDirectory`, else the
+    /// workspace root) or `select=` (its rows join a selection). Closed, it
+    /// draws as a table grid; a plain data fence stays code.
+    case dataTable(code: String, fence: MarkdownFenceInfo, sourceDirectory: String?)
     /// A chart fence: Vega-Lite, or a Mermaid chart kind (pie, xychart,
     /// quadrantChart) that draws through its Vega-Lite translation. Closed
     /// fences draw the chart; its `data.url`s resolve against
@@ -528,12 +534,17 @@ enum FlatSegment: Sendable {
 
         func appendCodeSegment(language: String?, code: String, lineRange: ClosedRange<Int>?) {
             if let lang = language {
-                switch lang.lowercased() {
+                let fence = MarkdownFenceInfo(lang)
+                switch fence.language {
                 case "geojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .geojson), lineRange: lineRange)
+                    appendSegment(.geoJSONMap(code: code, kind: .geojson, select: fence["select"]), lineRange: lineRange)
                     return
                 case "topojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .topojson), lineRange: lineRange)
+                    appendSegment(.geoJSONMap(code: code, kind: .topojson, select: fence["select"]), lineRange: lineRange)
+                    return
+                case let table where VegaLiteSubset.sourceFenceLanguages.contains(table)
+                    && (fence["src"] != nil || fence["select"] != nil):
+                    appendSegment(.dataTable(code: code, fence: fence, sourceDirectory: sourceDirectory), lineRange: lineRange)
                     return
                 case "vega-lite":
                     appendSegment(.vegaLiteChart(code: code, sourceDirectory: sourceDirectory), lineRange: lineRange)

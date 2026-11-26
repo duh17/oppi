@@ -282,6 +282,8 @@ final class AssistantMarkdownSegmentApplier {
     private var geoJSONViews: [Int: NativeGeoJSONBlockView] = [:]
     /// References to Vega-Lite chart views for in-place updates.
     private var vegaLiteViews: [Int: NativeVegaLiteBlockView] = [:]
+    /// References to ` ```csv src=/select= ` table views for in-place updates.
+    private var dataTableViews: [Int: NativeDataTableBlockView] = [:]
     /// The message's named inline data, kept for the Markdown text it was read from.
     private var namedDataCache: (content: String, data: VegaLiteNamedData)?
     /// References to LaTeX block views for in-place updates.
@@ -437,6 +439,7 @@ final class AssistantMarkdownSegmentApplier {
         mermaidViews.removeAll()
         geoJSONViews.removeAll()
         vegaLiteViews.removeAll()
+        dataTableViews.removeAll()
         latexViews.removeAll()
         renderedSegmentSignatures = []
         renderedBuildContext = nil
@@ -711,7 +714,7 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mermaidView)
             mermaidViews[index] = mermaidView
 
-        case .geoJSONMap(let code, let kind):
+        case .geoJSONMap(let code, let kind, let select):
             let mapView = NativeGeoJSONBlockView()
             let isOpen = isOpenStreamingCodeFence(
                 at: index,
@@ -731,11 +734,32 @@ final class AssistantMarkdownSegmentApplier {
                 mapView,
                 code: code,
                 kind: kind,
+                select: select,
                 isOpen: isOpen,
+                config: config,
                 palette: palette
             )
             stackView.addArrangedSubview(mapView)
             geoJSONViews[index] = mapView
+
+        case .dataTable(let code, let fence, let sourceDirectory):
+            let tableView = NativeDataTableBlockView()
+            applyDataTable(
+                tableView,
+                code: code,
+                fence: fence,
+                sourceDirectory: sourceDirectory,
+                isOpen: isOpenStreamingCodeFence(
+                    at: index,
+                    segmentCount: segmentCount,
+                    isStreaming: config.isStreaming,
+                    hasUnclosedCodeFence: hasUnclosedCodeFence
+                ),
+                config: config,
+                palette: palette
+            )
+            stackView.addArrangedSubview(tableView)
+            dataTableViews[index] = tableView
 
         case .vegaLiteChart(let code, let sourceDirectory, let syntax):
             let chartView = NativeVegaLiteBlockView()
@@ -879,6 +903,7 @@ final class AssistantMarkdownSegmentApplier {
             mermaidViews.removeValue(forKey: index)
             geoJSONViews.removeValue(forKey: index)
             vegaLiteViews.removeValue(forKey: index)
+            dataTableViews.removeValue(forKey: index)
             latexViews.removeValue(forKey: index)
         }
 
@@ -1083,7 +1108,7 @@ final class AssistantMarkdownSegmentApplier {
                     preferredDisplayWidth: preparationWidth
                 )
 
-            case .geoJSONMap(let code, let kind):
+            case .geoJSONMap(let code, let kind, let select):
                 if let mapView = geoJSONViews[index] {
                     let isOpen = config.isStreaming
                         && index == segments.count - 1
@@ -1100,7 +1125,22 @@ final class AssistantMarkdownSegmentApplier {
                         mapView,
                         code: code,
                         kind: kind,
+                        select: select,
                         isOpen: isOpen,
+                        config: config,
+                        palette: palette
+                    )
+                }
+
+            case .dataTable(let code, let fence, let sourceDirectory):
+                if let tableView = dataTableViews[index] {
+                    applyDataTable(
+                        tableView,
+                        code: code,
+                        fence: fence,
+                        sourceDirectory: sourceDirectory,
+                        isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                        config: config,
                         palette: palette
                     )
                 }
@@ -1482,7 +1522,9 @@ final class AssistantMarkdownSegmentApplier {
         _ mapView: NativeGeoJSONBlockView,
         code: String,
         kind: GeoJSONViewerPlan.Kind,
+        select: String?,
         isOpen: Bool,
+        config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
     ) {
         if isOpen {
@@ -1494,7 +1536,35 @@ final class AssistantMarkdownSegmentApplier {
             )
             return
         }
-        mapView.applyAsMap(code: code, kind: kind, palette: palette)
+        mapView.applyAsMap(
+            code: code,
+            kind: kind,
+            select: select,
+            params: select == nil ? [:] : VegaLiteChartLoader.linkedParams(in: config.content),
+            palette: palette
+        )
+    }
+
+    private func applyDataTable(
+        _ tableView: NativeDataTableBlockView,
+        code: String,
+        fence: MarkdownFenceInfo,
+        sourceDirectory: String?,
+        isOpen: Bool,
+        config: AssistantMarkdownContentView.Configuration,
+        palette: ThemePalette
+    ) {
+        guard !isOpen else {
+            tableView.applyAsCode(code: code, language: fence.language, palette: palette, isOpen: true)
+            return
+        }
+        tableView.applyAsTable(
+            code: code,
+            fence: fence,
+            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: sourceDirectory),
+            params: fence["select"] == nil ? [:] : VegaLiteChartLoader.linkedParams(in: config.content),
+            palette: palette
+        )
     }
 
     private func applyVegaLite(
@@ -1691,12 +1761,13 @@ private enum SegmentSignature: Equatable {
     case mermaidDiagram
     case geoJSONMap
     case vegaLiteChart
+    case dataTable
     case latexBlock
 
     /// Streaming tail whose rendered content can change when a later block appears.
     var isMutableStreamingTail: Bool {
         switch self {
-        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .latexBlock:
+        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .dataTable, .latexBlock:
             true
         case .table, .thematicBreak, .image, .video, .audio, .usdz:
             false
@@ -1727,6 +1798,8 @@ private enum SegmentSignature: Equatable {
             self = .geoJSONMap
         case .vegaLiteChart:
             self = .vegaLiteChart
+        case .dataTable:
+            self = .dataTable
         case .latexBlock:
             self = .latexBlock
         }

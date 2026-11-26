@@ -30,15 +30,24 @@
  * Named inline data: a ```csv id=NAME (or tsv) fence in the same file is the data a block reads
  * with `"data": {"name": "NAME"}`, wherever the two sit. A fence still open at the end of the
  * text, an indented fence, and a name two fences share are not data.
+ *
+ * Linked blocks: a ```csv or ```tsv fence with `src=FILE` reads its table from that file (checked
+ * like a `data.url`), and a csv, tsv or geojson fence with `select=PARAM` (or `select=a,b`) joins
+ * selections, which a ```vega-lite block of the same document must define. Each is reported as a
+ * block of its own.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
+import { analyzeLinks, type LinkGroup } from "./links.ts";
+
 export type Verdict = "ok" | "vega" | "card" | "invalid";
 
 export interface BlockResult {
   line: number;
+  /** A linked block's fence language (`csv`, `geojson`); absent for a vega-lite block. */
+  fence?: string;
   verdict: Verdict;
   errors: string[];
   /** Why the native renderer does not draw it: the Vega engine does. */
@@ -90,6 +99,10 @@ export interface Subset {
   };
   /** Fences whose `id=NAME` makes their text the file's named data. */
   namedDataFenceLanguages: string[];
+  /** Fences whose `src=FILE` reads their table from a file. */
+  sourceFenceLanguages: string[];
+  /** Fences whose `select=PARAM` joins a selection a vega-lite block defines. */
+  linkedFenceLanguages: string[];
   /** Reason templates the app's cards print; `{name}`, `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
   reasons: Record<string, string>;
 }
@@ -246,15 +259,27 @@ function fencedBlocks(text: string): Block[] {
   return blocks;
 }
 
+/**
+ * A fence's `key=value` attributes after its language, as the app's `MarkdownFenceInfo` reads
+ * them: a bare word, an empty key or an empty value is not one, and the first of two keys wins.
+ */
+export function fenceAttributes(info: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  for (const token of info.split(/\s+/).slice(1)) {
+    const equals = token.indexOf("=");
+    if (equals <= 0 || equals === token.length - 1) continue;
+    const key = token.slice(0, equals);
+    if (!attributes.has(key)) attributes.set(key, token.slice(equals + 1));
+  }
+  return attributes;
+}
+
 /** The named inline data of a document: `id=NAME` on a csv or tsv fence. */
 export function namedData(blocks: Block[], subset: Subset): NamedData {
   const data: NamedData = { sources: new Map(), duplicates: new Set() };
   for (const block of blocks) {
     if (!subset.namedDataFenceLanguages.includes(block.lang)) continue;
-    const token = block.info
-      .split(/\s+/)
-      .find((item) => item.startsWith("id=") && item.length > 3);
-    const name = token?.slice(3);
+    const name = fenceAttributes(block.info).get("id");
     if (!name) continue;
     if (data.sources.has(name)) data.duplicates.add(name);
     else data.sources.set(name, { language: block.lang, text: block.body });
@@ -297,6 +322,97 @@ function fileKind(url: string, format: Json): "csv" | "json" {
   if (type === "json") return "json";
   if (type) return "csv";
   return url.toLowerCase().endsWith(".json") ? "json" : "csv";
+}
+
+/**
+ * What the app says about a data file a block reads (`data.url` or `src=`): a card for data off the
+ * device or over a cap, an error for a file that is not there, else its row count.
+ */
+function checkFile(
+  url: string,
+  kind: "csv" | "json",
+  subset: Subset,
+  files: FileProbe,
+  resolvePath: (path: string) => string,
+): { card?: string; error?: string; rows?: number } {
+  if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:"))
+    return { card: reason(subset, "notLocalFile", { url }) };
+  const path = resolvePath(url);
+  const size = files.size(path);
+  const file = url.split("/").pop() ?? url;
+  if (size === undefined)
+    return { error: reason(subset, "fileUnreadable", { file }) };
+  const cap =
+    kind === "json" ? subset.limits.jsonBytes : subset.limits.csvBytes;
+  if (size > cap) {
+    return {
+      card: reason(subset, "fileTooLarge", {
+        file,
+        size: describeBytes(size),
+        cap: describeBytes(cap),
+        type: kind.toUpperCase(),
+      }),
+    };
+  }
+  try {
+    const rows = countRows(files.read(path), kind);
+    if (rows > subset.limits.parsedRows) {
+      return {
+        rows,
+        card: reason(subset, "fileTooManyRows", {
+          file,
+          rows: reasonRows(rows),
+          cap: reasonRows(subset.limits.parsedRows),
+        }),
+      };
+    }
+    return { rows };
+  } catch (readError: unknown) {
+    return {
+      error: `${reason(subset, "fileUnreadable", { file })}: ${(readError as Error).message}`,
+    };
+  }
+}
+
+/** A csv, tsv or geojson fence that reads `src=` or joins `select=`; undefined for any other. */
+function checkLinkedBlock(
+  block: Block,
+  subset: Subset,
+  docParams: ReadonlySet<string>,
+  files: FileProbe,
+  resolvePath: (path: string) => string,
+): BlockResult | undefined {
+  const attributes = fenceAttributes(block.info);
+  const src = subset.sourceFenceLanguages.includes(block.lang)
+    ? attributes.get("src")
+    : undefined;
+  const select = subset.linkedFenceLanguages.includes(block.lang)
+    ? attributes.get("select")
+    : undefined;
+  if (src === undefined && select === undefined) return undefined;
+  const result: BlockResult = {
+    line: block.line,
+    fence: block.lang,
+    verdict: "ok",
+    errors: [],
+    outside: [],
+    card: [],
+    warnings: [],
+  };
+  // One param, or a comma-separated list (`select=scrub,lap`).
+  for (const name of new Set((select ?? "").split(",").filter(Boolean)))
+    if (!docParams.has(name))
+      result.errors.push(
+        `select=${select}: ${reason(subset, "selectionUndefined", { name })}`,
+      );
+  if (src !== undefined) {
+    if (block.body.trim())
+      result.warnings.push(`src=${src}: the fence's own rows are ignored`);
+    const file = checkFile(src, "csv", subset, files, resolvePath);
+    if (file.error) result.errors.push(`src=${src}: ${file.error}`);
+    if (file.card) result.card.push(`src=${src}: ${file.card}`);
+  }
+  return finish(result);
 }
 
 function countRows(text: string, kind: "csv" | "json"): number {
@@ -396,40 +512,16 @@ function checkBlock(
     if (!isObject(value) || checkedData.has(value)) return;
     checkedData.add(value);
     if (typeof value.url === "string") {
-      const url = value.url;
-      if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:")) {
-        card(`${where}: ${reason(subset, "notLocalFile", { url })}`);
-        return;
-      }
-      const path = resolvePath(url);
-      const size = files.size(path);
-      const file = url.split("/").pop() ?? url;
-      if (size === undefined) {
-        error(`${where}: ${reason(subset, "fileUnreadable", { file })}`);
-        return;
-      }
-      const kind = fileKind(url, value.format);
-      const cap =
-        kind === "json" ? subset.limits.jsonBytes : subset.limits.csvBytes;
-      if (size > cap) {
-        card(
-          `${where}: ${reason(subset, "fileTooLarge", { file, size: describeBytes(size), cap: describeBytes(cap), type: kind.toUpperCase() })}`,
-        );
-        return;
-      }
-      try {
-        const count = countRows(files.read(path), kind);
-        rows += count;
-        if (count > subset.limits.parsedRows) {
-          card(
-            `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(count), cap: reasonRows(subset.limits.parsedRows) })}`,
-          );
-        }
-      } catch (readError: unknown) {
-        error(
-          `${where}: ${reason(subset, "fileUnreadable", { file })}: ${(readError as Error).message}`,
-        );
-      }
+      const file = checkFile(
+        value.url,
+        fileKind(value.url, value.format),
+        subset,
+        files,
+        resolvePath,
+      );
+      rows += file.rows ?? 0;
+      if (file.error) error(`${where}: ${file.error}`);
+      if (file.card) card(`${where}: ${file.card}`);
     } else if (Array.isArray(value.values)) {
       rows += value.values.length;
       if (value.values.length > subset.limits.inlineRows) {
@@ -861,13 +953,23 @@ function finish(result: BlockResult): BlockResult {
   return result;
 }
 
-/** Checks every ```vega-lite block of `text`. */
+/** Checks every ```vega-lite block of `text`, and every csv, tsv or geojson block with `src=` or `select=`. */
 export function checkView(
   text: string,
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
 ): BlockResult[] {
+  return checkViewWithLinks(text, subset, files, resolvePath).blocks;
+}
+
+/** `checkView`, with the document's link groups (`links.ts`), whose issues it adds to its blocks. */
+export function checkViewWithLinks(
+  text: string,
+  subset: Subset,
+  files: FileProbe,
+  resolvePath: (path: string) => string,
+): { blocks: BlockResult[]; links: LinkGroup[] } {
   const all = fencedBlocks(text);
   const blocks = all.filter((block) =>
     ["vega-lite", "vegalite", "vl"].includes(block.lang),
@@ -892,9 +994,37 @@ export function checkView(
       // Reported per block.
     }
   }
-  return blocks.map((block) =>
-    checkBlock(block, subset, docParams, files, resolvePath, named),
+  const linked = all.flatMap(
+    (block) =>
+      checkLinkedBlock(block, subset, docParams, files, resolvePath) ?? [],
   );
+  const results = [
+    ...blocks.map((block) =>
+      checkBlock(block, subset, docParams, files, resolvePath, named),
+    ),
+    ...linked,
+  ].sort((a, b) => a.line - b.line);
+  const { groups, issues } = analyzeLinks(
+    all.map((block) => ({ ...block, attributes: fenceAttributes(block.info) })),
+    (name) =>
+      named.duplicates.has(name) ? undefined : named.sources.get(name)?.text,
+    (url) => {
+      if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:"))
+        return undefined;
+      const path = resolvePath(url);
+      return files.size(path) === undefined ? undefined : files.read(path);
+    },
+    subset.linkedFenceLanguages,
+  );
+  for (const issue of issues) {
+    const result = results.find((item) => item.line === issue.line);
+    if (!result) continue;
+    (issue.severity === "error" ? result.errors : result.warnings).push(
+      `[link] ${issue.message}`,
+    );
+    finish(result);
+  }
+  return { blocks: results, links: groups };
 }
 
 export const diskProbe: FileProbe = {
@@ -926,24 +1056,31 @@ function main(args: string[]): number {
   const base = resolve(
     root ?? (target === "-" ? process.cwd() : dirname(resolve(target))),
   );
-  const results = checkView(text, loadSubset(), diskProbe, (path) =>
-    isAbsolute(path)
-      ? path
-      : path.startsWith("~/")
-        ? join(process.env.HOME ?? "", path.slice(2))
-        : resolve(base, path),
+  const { blocks: results, links } = checkViewWithLinks(
+    text,
+    loadSubset(),
+    diskProbe,
+    (path) =>
+      isAbsolute(path)
+        ? path
+        : path.startsWith("~/")
+          ? join(process.env.HOME ?? "", path.slice(2))
+          : resolve(base, path),
   );
   if (json) {
-    console.log(JSON.stringify({ file: target, blocks: results }, null, 1));
+    console.log(
+      JSON.stringify({ file: target, blocks: results, links }, null, 1),
+    );
   } else {
     const count = (verdict: Verdict): number =>
       results.filter((result) => result.verdict === verdict).length;
+    const linked = results.filter((result) => result.fence).length;
     console.log(
-      `${target}: ${results.length} vega-lite blocks · ${count("ok")} ok · ${count("vega")} draw via Vega · ${count("card")} card · ${count("invalid")} invalid`,
+      `${target}: ${results.length - linked} vega-lite blocks${linked > 0 ? ` and ${linked} linked` : ""} · ${count("ok")} ok · ${count("vega")} draw via Vega · ${count("card")} card · ${count("invalid")} invalid`,
     );
     for (const result of results) {
       console.log(
-        `  L${result.line}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
+        `  L${result.line}${result.fence ? ` (${result.fence})` : ""}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
       );
       for (const message of result.errors) console.log(`    ✗ ${message}`);
       for (const message of result.card) console.log(`    ⊘ ${message}`);
@@ -951,6 +1088,12 @@ function main(args: string[]): number {
       for (const message of result.outside) console.log(`    → ${message}`);
       for (const message of result.warnings) console.log(`    · ${message}`);
     }
+    // Blocks link when they use one param name over the same field.
+    if (links.length > 0) console.log("  links:");
+    for (const group of links)
+      console.log(
+        `    ${group.param} (${group.fields.join(", ") || "no field"}): ${group.members.join(", ")}`,
+      );
   }
   return results.every(
     (result) => result.verdict === "ok" || result.verdict === "vega",

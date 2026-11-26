@@ -23,3 +23,32 @@ enum MarkdownFence {
         return fence.rest.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }
     }
 }
+
+/// A fence's info string read as the view grammar writes it: the language,
+/// then space-separated `key=value` attributes (` ```csv src=laps.csv select=lap `).
+/// GitHub and other viewers read only the language, so a document with
+/// attributes still reads as text there. Every fence that takes attributes
+/// (`csv`/`tsv` `id=`, `src=` and `select=`, `geojson` `select=`) reads them here.
+struct MarkdownFenceInfo: Equatable, Hashable, Sendable {
+    /// The first token, lowercased; empty when the info string is.
+    let language: String
+    /// `key=value` tokens after the language. A token without `=` or with an
+    /// empty value is not an attribute; the first of two equal keys wins.
+    let attributes: [String: String]
+
+    init(_ info: String) {
+        let tokens = info.split(whereSeparator: \.isWhitespace)
+        language = tokens.first.map { $0.lowercased() } ?? ""
+        var attributes: [String: String] = [:]
+        for token in tokens.dropFirst() {
+            guard let equals = token.firstIndex(of: "="), equals != token.startIndex else { continue }
+            let value = token[token.index(after: equals)...]
+            guard !value.isEmpty else { continue }
+            let key = String(token[..<equals])
+            if attributes[key] == nil { attributes[key] = String(value) }
+        }
+        self.attributes = attributes
+    }
+
+    subscript(key: String) -> String? { attributes[key] }
+}

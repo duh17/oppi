@@ -48,7 +48,9 @@ struct VegaLiteChart: Equatable, Sendable {
     struct Layer: Equatable, Sendable {
         var mark: Spec.Mark
         var encoding: [Spec.Channel: Spec.ChannelDef]
-        var table: VegaLiteTable
+        var table: VegaLiteTable {
+            didSet { rowIndex = VegaLiteLinkedRows(table: table) }
+        }
         /// The panel this layer draws in (`panels`); 0 in a single view.
         var panel = 0
         /// Selection params this layer takes taps or scrubs for, with point
@@ -57,6 +59,27 @@ struct VegaLiteChart: Equatable, Sendable {
         var params: [Spec.Param] = []
         /// The `tooltip` channel's fields, in order, for the readout.
         var tooltip: [Spec.FieldDef] = []
+        /// The table's rows indexed by field, made on first use and kept with
+        /// the chart: how this layer finds the rows another block's selection
+        /// holds, every scrub frame, without walking its rows.
+        private(set) var rowIndex: VegaLiteLinkedRows
+
+        init(
+            mark: Spec.Mark,
+            encoding: [Spec.Channel: Spec.ChannelDef],
+            table: VegaLiteTable,
+            panel: Int = 0,
+            params: [Spec.Param] = [],
+            tooltip: [Spec.FieldDef] = []
+        ) {
+            self.mark = mark
+            self.encoding = encoding
+            self.table = table
+            self.panel = panel
+            self.params = params
+            self.tooltip = tooltip
+            rowIndex = VegaLiteLinkedRows(table: table)
+        }
     }
 
     /// A data file the block reads, with the format it is read as.

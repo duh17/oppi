@@ -215,6 +215,7 @@ struct IncrementalParseCorrectnessTests {
             case .mermaidDiagram: return .codeBlock(language: "mermaid")
             case .geoJSONMap: return .codeBlock(language: "geojson")
             case .vegaLiteChart: return .codeBlock(language: "vega-lite")
+            case .dataTable(_, let fence, _): return .codeBlock(language: fence.language)
             case .latexBlock: return .codeBlock(language: "latex")
             }
         }

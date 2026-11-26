@@ -480,10 +480,20 @@ final class NativeVegaLiteBlockView: UIView {
 
 /// The card a block shows instead of a chart: its title, one line on why,
 /// its spec, and — when the chat can stage a comment — a way to hand the
-/// failure back to the agent that wrote the block.
+/// failure back to the agent that wrote the block. A ` ```csv src= ` table
+/// whose file cannot be shown says the same of its table.
 @MainActor
 final class VegaLiteFallbackCardView: UIView {
-    init(fallback: VegaLiteFallback, language: String = "json", palette: ThemePalette, sendToAgent: (() -> Void)? = nil) {
+    /// What the block would have shown.
+    enum Subject { case chart, table }
+
+    init(
+        fallback: VegaLiteFallback,
+        subject: Subject = .chart,
+        language: String = "json",
+        palette: ThemePalette,
+        sendToAgent: (() -> Void)? = nil
+    ) {
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgHighlight
         layer.cornerRadius = 8
@@ -502,7 +512,7 @@ final class VegaLiteFallbackCardView: UIView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
 
-        let (heading, symbol) = Self.heading(fallback.failure)
+        let (heading, symbol) = Self.heading(fallback.failure, subject)
         let headingRow = UIStackView()
         headingRow.spacing = 6
         headingRow.alignment = .firstBaseline
@@ -522,7 +532,7 @@ final class VegaLiteFallbackCardView: UIView {
         reason.font = AppFont.systemSmall
         reason.textColor = palette.ui.comment
         reason.numberOfLines = 0
-        reason.text = Self.reasonLine(fallback.failure)
+        reason.text = Self.reasonLine(fallback.failure, subject)
         reason.accessibilityIdentifier = "vegaLite.card.reason"
         stack.addArrangedSubview(reason)
 
@@ -550,6 +560,7 @@ final class VegaLiteFallbackCardView: UIView {
         case .tooLarge, .busy: return
         case .invalid, .outside, .unavailable: break
         }
+        guard !fallback.source.isEmpty else { return }
         let codeView = NativeCodeBlockView()
         codeView.apply(language: language, code: fallback.source, palette: palette, isOpen: false)
         stack.addArrangedSubview(codeView)
@@ -558,23 +569,27 @@ final class VegaLiteFallbackCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    private static func heading(_ failure: VegaLiteFailure) -> (String, String) {
-        switch failure {
-        case .outside: (String(localized: "Can't draw here"), "chart.bar.xaxis")
-        case .tooLarge: (String(localized: "Too large to draw here"), "exclamationmark.triangle")
-        case .invalid: (String(localized: "Can't draw this chart"), "exclamationmark.triangle")
-        case .unavailable: (String(localized: "Can't read the chart's data"), "exclamationmark.triangle")
-        case .busy: (String(localized: "Not drawn yet"), "hourglass")
+    private static func heading(_ failure: VegaLiteFailure, _ subject: Subject) -> (String, String) {
+        switch (failure, subject) {
+        case (.outside, _): (String(localized: "Can't draw here"), "chart.bar.xaxis")
+        case (.tooLarge, _): (String(localized: "Too large to draw here"), "exclamationmark.triangle")
+        case (.invalid, .chart): (String(localized: "Can't draw this chart"), "exclamationmark.triangle")
+        case (.invalid, .table): (String(localized: "Can't read this table"), "exclamationmark.triangle")
+        case (.unavailable, .chart): (String(localized: "Can't read the chart's data"), "exclamationmark.triangle")
+        case (.unavailable, .table): (String(localized: "Can't read the table's file"), "exclamationmark.triangle")
+        case (.busy, _): (String(localized: "Not drawn yet"), "hourglass")
         }
     }
 
-    private static func reasonLine(_ failure: VegaLiteFailure) -> String {
+    private static func reasonLine(_ failure: VegaLiteFailure, _ subject: Subject) -> String {
         // Reasons name spec keys in backticks for agents; a label shows them plain.
         let reason = failure.reason.replacingOccurrences(of: "`", with: "")
-        switch failure {
-        case .outside: return String(localized: "This chart \(reason).")
-        case .tooLarge: return String(localized: "The chart's data is over this device's budget: \(reason).")
-        case .invalid, .unavailable, .busy: return reason.prefix(1).uppercased() + reason.dropFirst() + "."
+        switch (failure, subject) {
+        case (.outside, .chart): return String(localized: "This chart \(reason).")
+        case (.outside, .table): return String(localized: "This table \(reason).")
+        case (.tooLarge, .chart): return String(localized: "The chart's data is over this device's budget: \(reason).")
+        case (.tooLarge, .table): return String(localized: "The table's file is over this device's budget: \(reason).")
+        case (.invalid, _), (.unavailable, _), (.busy, _): return reason.prefix(1).uppercased() + reason.dropFirst() + "."
         }
     }
 }
