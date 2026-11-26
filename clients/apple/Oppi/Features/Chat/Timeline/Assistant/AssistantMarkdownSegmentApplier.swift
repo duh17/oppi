@@ -1533,6 +1533,10 @@ final class AssistantMarkdownSegmentApplier {
             )
             return
         }
+        // An export captures a still of the map it prepared: a live map has no
+        // tiles to draw off screen and captures as an empty box.
+        if config.renderingMode == .export,
+           mapView.applyAsStill(code: code, kind: kind, width: preparationWidth ?? 0) { return }
         mapView.applyAsMap(
             code: code,
             kind: kind,

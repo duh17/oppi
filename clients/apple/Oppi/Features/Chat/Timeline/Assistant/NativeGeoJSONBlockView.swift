@@ -34,10 +34,13 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private var currentCode: String?
     private var currentKind: GeoJSONViewerPlan.Kind = .geojson
     private var isShowingMap = false
+    /// The still an export shows instead of the live map (`applyAsStill`).
+    private var stillView: UIImageView?
     private var reviewCommentSelectionRouter: ReviewCommentSelectionRouter?
     private var reviewCommentSourceContext: ReviewCommentSourceContext?
 
-    private static let inlineHeight: CGFloat = 220
+    /// The height a closed map block stands at, inline and in an export.
+    static let inlineHeight: CGFloat = 220
     /// A block with no map has no map to look at: it says so at the height of a
     /// sentence instead of holding the map's box open.
     private static let unavailableHeight: CGFloat = 140
@@ -209,6 +212,46 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         addGestureRecognizer(tap)
+    }
+
+    /// The block as an image or PDF export captures it: the still of its map
+    /// that export prepared (`GeoJSONMapSnapshot`), in place of the live map,
+    /// which has no tiles to draw off screen. False when no still was prepared
+    /// at `width`, so the caller applies the map itself.
+    @discardableResult
+    func applyAsStill(code: String, kind: GeoJSONViewerPlan.Kind, width: CGFloat) -> Bool {
+        let plan = GeoJSONViewerPlan.resolved(
+            path: kind == .topojson ? "inline.topojson" : "inline.geojson",
+            text: code
+        )
+        let size = CGSize(width: width, height: Self.inlineHeight)
+        guard width > 0, let image = GeoJSONMapSnapshot.cached(plan: plan, size: size) else { return false }
+        currentCode = code
+        currentKind = kind
+        codeBlockView.isHidden = true
+        mapView?.isHidden = true
+        isShowingMap = false
+        let still = stillView ?? UIImageView()
+        still.image = image
+        still.contentMode = .scaleAspectFill
+        still.clipsToBounds = true
+        still.isAccessibilityElement = false
+        still.accessibilityIdentifier = "geojson.still"
+        if still.superview == nil {
+            still.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(still)
+            NSLayoutConstraint.activate([
+                still.topAnchor.constraint(equalTo: topAnchor),
+                still.leadingAnchor.constraint(equalTo: leadingAnchor),
+                still.trailingAnchor.constraint(equalTo: trailingAnchor),
+                still.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
+        stillView = still
+        unavailableHeightConstraint?.isActive = false
+        mapHeightConstraint?.isActive = true
+        invalidateIntrinsicContentSize()
+        return true
     }
 
     private func showMap(_ view: GeoJSONMapView) {

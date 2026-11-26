@@ -278,10 +278,21 @@ extension FullScreenCodeContent {
         case .mermaid(let text, let filePath): return .mermaid(text, fileName: filePath)
         case .vegaLite(let document): return .vegaLite(document)
         case .latex(let text, let filePath): return .latex(text, fileName: filePath)
-        case .markdown(let text, let filePath, _, let rawText, _):
+        case .markdown(let text, let filePath, let resourceAccess, let rawText, _):
             if showingSource, let raw = completeRaw ?? rawText { return .plainText(raw, fileName: filePath) }
-            return .markdown(text, fileName: filePath)
-        case .orgMode(let text, let filePath, _): return .orgMode(text, fileName: filePath, documentPath: filePath)
+            return .markdown(
+                text,
+                fileName: filePath,
+                sourceFilePath: filePath,
+                resourceAccess: resourceAccess
+            )
+        case .orgMode(let text, let filePath, let resourceAccess):
+            return .orgMode(
+                text,
+                fileName: filePath,
+                documentPath: filePath,
+                resourceAccess: resourceAccess
+            )
         case .html(let text, let filePath): return .html(text, fileName: filePath)
         case .graphviz(let text, let filePath): return .code(text, language: "dot", fileName: filePath)
         case .document(let family): return family.shareableContent(fileName: family.filePath)

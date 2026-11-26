@@ -141,6 +141,10 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         }
         if let cached = VegaLiteChartLoader.cachedTable(url, language: language, source: source) {
             show(.success(cached))
+        } else if let failure = VegaLiteChartLoader.preparedTableFailure(url: url, language: language, source: source) {
+            // An export prepared this table and could not read it: its draw
+            // cannot wait, so the block shows the card now.
+            show(.failure(failure))
         } else {
             showStatus(String(localized: "Loading table…"))
         }

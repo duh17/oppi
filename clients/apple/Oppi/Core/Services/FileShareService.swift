@@ -24,15 +24,16 @@ enum FileShareService {
     // MARK: - Export Configuration
     //
     // All rendering knobs live here. Change these to adjust share output quality.
+    // The Markdown page reads them from its own file (`FileShareService+MarkdownExport`).
 
     /// Image export scale factor. @3x guarantees crisp output on all displays
     /// and produces consistent results regardless of sim vs device.
     /// Cost: 3x point dimensions → e.g. 800pt wide = 2400px. ~200–400KB PNG typical.
-    private static let imageScale: CGFloat = 3.0
+    static let imageScale: CGFloat = 3.0
 
     /// Layout width for text-based exports (markdown, code, HTML).
     /// This is the point-width of the "page" — content is laid out to fit.
-    private static let textLayoutWidth: CGFloat = 800
+    static let textLayoutWidth: CGFloat = 800
 
     /// Minimum image width for graphical exports (mermaid, latex).
     /// Prevents narrow diagrams from looking tiny when shared.
@@ -45,13 +46,13 @@ enum FileShareService {
     private static let codePDFFontSize: CGFloat = 14
 
     /// Padding around content in image/PDF exports.
-    private static let exportPadding: CGFloat = 40
+    static let exportPadding: CGFloat = 40
 
     /// Padding around code content in PDF exports.
     private static let codePDFPadding: CGFloat = 24
 
     /// Maximum image height before clamping (prevents OOM on huge files).
-    private static let maxImageHeight: CGFloat = 8000
+    static let maxImageHeight: CGFloat = 8000
 
     /// Maximum HTML snapshot height.
     private static let maxHTMLHeight: CGFloat = 16000
@@ -64,9 +65,24 @@ enum FileShareService {
         /// A chart with its data read: image and PDF draw it, Source is its spec.
         case vegaLite(VegaLiteChartDocument)
         case latex(String, fileName: String? = nil)
-        case markdown(String, fileName: String? = nil)
-        /// `documentPath` resolves the file links of an image or PDF export; `fileName` stays the bare name.
-        case orgMode(String, fileName: String? = nil, documentPath: String? = nil)
+        /// `sourceFilePath` and `resourceAccess` are the reader's: they resolve
+        /// the relative links, `src=` tables and chart `data.url` files of an
+        /// image or PDF export exactly where the document's own reader reads
+        /// them, and reuse the charts it already prepared.
+        case markdown(
+            String,
+            fileName: String? = nil,
+            sourceFilePath: String? = nil,
+            resourceAccess: MarkdownResourceAccess = .empty
+        )
+        /// `documentPath` resolves the file links of an image or PDF export and
+        /// the document's relative references, `resourceAccess` reads them.
+        case orgMode(
+            String,
+            fileName: String? = nil,
+            documentPath: String? = nil,
+            resourceAccess: MarkdownResourceAccess = .empty
+        )
         case code(String, language: String?, fileName: String? = nil)
         case html(String, fileName: String? = nil)
         case json(String, fileName: String? = nil)
@@ -82,8 +98,8 @@ enum FileShareService {
             switch self {
             case .mermaid(_, let fileName),
                  .latex(_, let fileName),
-                 .markdown(_, let fileName),
-                 .orgMode(_, let fileName, _),
+                 .markdown(_, let fileName, _, _),
+                 .orgMode(_, let fileName, _, _),
                  .html(_, let fileName),
                  .json(_, let fileName),
                  .plainText(_, let fileName):
@@ -104,18 +120,25 @@ enum FileShareService {
         /// Detects the file type from the path and maps to the appropriate
         /// content case. Used by hosting views (file browser, touched-file
         /// viewer, review detail) to create share content for the toolbar.
-        static func fromText(_ text: String, filePath: String?) -> Self {
+        /// `resourceAccess` is the access the same document's reader has, so its
+        /// charts and tables read their files in an export.
+        static func fromText(
+            _ text: String,
+            filePath: String?,
+            resourceAccess: MarkdownResourceAccess = .empty
+        ) -> Self {
             let fileKind = FileKind.detect(from: filePath, content: text)
             let fileName = FileShareService.fileName(fromPath: filePath)
             if let document = DocumentFamily(fileKind: fileKind, text: text, filePath: filePath) {
                 return document.shareableContent(fileName: fileName)
             }
             switch fileKind {
-            case .markdown: return .markdown(text, fileName: fileName)
+            case .markdown: return .markdown(text, fileName: fileName, sourceFilePath: filePath, resourceAccess: resourceAccess)
             case .html: return .html(text, fileName: fileName)
             case .json: return .json(text, fileName: fileName)
             case .latex: return .latex(text, fileName: fileName)
-            case .orgMode: return .orgMode(text, fileName: fileName, documentPath: filePath)
+            case .orgMode:
+                return .orgMode(text, fileName: fileName, documentPath: filePath, resourceAccess: resourceAccess)
             case .mermaid: return .mermaid(text, fileName: fileName)
             case .graphviz: return .code(text, language: "dot", fileName: fileName)
             default:
@@ -396,10 +419,12 @@ enum FileShareService {
             )
         case .latex(let source, _):
             image = renderLatexToImage(source)
-        case .markdown(let source, _):
-            image = renderMarkdownToImage(source)
-        case .orgMode(let source, _, let path):
-            image = renderOrgModeToImage(source, documentPath: path)
+        case .markdown(let source, _, let sourceFilePath, let resourceAccess):
+            image = await markdownExportImage(
+                document: source, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess
+            )
+        case .orgMode(let source, _, let path, let resourceAccess):
+            image = await orgExportImage(org: source, documentPath: path, resourceAccess: resourceAccess)
         case .code(let source, let language, _):
             image = renderCodeToImage(source, language: language)
         case .html(let source, _):
@@ -445,43 +470,7 @@ enum FileShareService {
         )
     }
 
-    // MARK: - Text View Snapshots (Markdown, Org, Code)
-
-    /// Shared image/PDF markdown export view. Intentionally has no workspace
-    /// or session context: relative `![[video]]` embeds must still become the
-    /// deterministic static card.
-    static var markdownExportContentWidth: CGFloat {
-        textLayoutWidth - exportPadding * 2
-    }
-
-    static func makeMarkdownExportView(_ source: String) -> AssistantMarkdownContentView {
-        let view = AssistantMarkdownContentView()
-        view.backgroundColor = currentBackgroundColor
-        // Commit video geometry at the snapshot content width so the static
-        // card keeps 16:9 instead of a 320pt fallback stretched page-wide.
-        view.bounds = CGRect(x: 0, y: 0, width: markdownExportContentWidth, height: 1)
-        view.apply(configuration: .make(
-            content: source,
-            isStreaming: false,
-            themeID: ThemeRuntimeState.currentThemeID(),
-            textSelectionEnabled: false,
-            renderingMode: .export
-        ))
-        return view
-    }
-
-    private static func renderMarkdownToImage(_ source: String) -> UIImage {
-        snapshotView(
-            makeMarkdownExportView(source),
-            width: textLayoutWidth,
-            padding: exportPadding,
-            backgroundColor: currentBackgroundColor
-        )
-    }
-
-    private static func renderOrgModeToImage(_ source: String, documentPath: String?) -> UIImage {
-        renderMarkdownToImage(DocumentRenderPipeline.orgToMarkdown(source, documentPath: documentPath))
-    }
+    // MARK: - HTML Image Rendering
 
     /// Render HTML image export through the PDF pipeline.
     ///
@@ -621,48 +610,6 @@ enum FileShareService {
                 x: codePDFPadding, y: codePDFPadding,
                 width: drawWidth, height: textRect.height
             ), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-        }
-    }
-
-    /// Snapshot a UIView at the given width with padding.
-    ///
-    /// Used for markdown/org snapshots via AssistantMarkdownContentView
-    /// which layout correctly offscreen. Code/JSON use attributed string
-    /// drawing instead (see renderCodeToImage).
-    private static func snapshotView(
-        _ view: UIView,
-        width: CGFloat,
-        padding: CGFloat,
-        backgroundColor: UIColor
-    ) -> UIImage {
-        let contentWidth = width - padding * 2
-
-        view.translatesAutoresizingMaskIntoConstraints = false
-        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: contentWidth, height: 10000))
-        hostView.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
-            view.topAnchor.constraint(equalTo: hostView.topAnchor),
-        ])
-        hostView.layoutIfNeeded()
-
-        let contentHeight = view.bounds.height
-        guard contentHeight > 0 else { return placeholderImage() }
-
-        let clampedHeight = min(contentHeight, maxImageHeight)
-
-        let imageSize = CGSize(
-            width: width,
-            height: clampedHeight + padding * 2
-        )
-
-        let renderer = UIGraphicsImageRenderer(size: imageSize, format: exportImageFormat)
-        return renderer.image { ctx in
-            backgroundColor.setFill()
-            ctx.fill(CGRect(origin: .zero, size: imageSize))
-            ctx.cgContext.translateBy(x: padding, y: padding)
-            view.layer.render(in: ctx.cgContext)
         }
     }
 
@@ -861,10 +808,16 @@ enum FileShareService {
             pdfData = await renderHTMLToPDF(source)
         case .pdfData(let data, let name):
             return .pdf(data, filename: fileName(fromPath: name) ?? name)
-        case .markdown(let source, _):
-            pdfData = await renderMarkdownToPDF(source)
-        case .orgMode(let source, _, let path):
-            pdfData = await renderMarkdownToPDF(DocumentRenderPipeline.orgToMarkdown(source, documentPath: path))
+        case .markdown(let source, _, let sourceFilePath, let resourceAccess):
+            pdfData = await markdownExportPDF(
+                document: source, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess
+            )
+        case .orgMode(let source, _, let path, let resourceAccess):
+            pdfData = await markdownExportPDF(
+                document: DocumentRenderPipeline.orgToMarkdown(source, documentPath: path),
+                sourceFilePath: path,
+                resourceAccess: resourceAccess
+            )
         case .code(let source, let language, _):
             pdfData = renderCodeToPDF(source, language: language)
         case .json(let source, _):
@@ -992,18 +945,6 @@ enum FileShareService {
                 .foregroundColor: palette.ui.fg,
             ]
         )
-    }
-
-    /// Render markdown to PDF by snapshotting AssistantMarkdownContentView.
-    ///
-    /// AssistantMarkdownContentView layouts correctly offscreen (unlike code views
-    /// which need NSTextLayoutManager + window). Creates the view, snapshots to image,
-    /// then embeds in PDF for proper page sizing.
-    private static func renderMarkdownToPDF(_ source: String) async -> Data {
-        let image = renderMarkdownToImage(source)
-        // If markdown image is valid, embed it. Otherwise return empty.
-        guard image.size.width > 10, image.size.height > 10 else { return Data() }
-        return embedImageInPDF(image)
     }
 
     /// Render HTML to PDF using an offscreen WKWebView.
@@ -1140,7 +1081,7 @@ enum FileShareService {
     }
 
     /// Embed a UIImage in a single-page PDF.
-    private static func embedImageInPDF(_ image: UIImage) -> Data {
+    static func embedImageInPDF(_ image: UIImage) -> Data {
         let imageSize = image.size
         let pdfRenderer = UIGraphicsPDFRenderer(
             bounds: CGRect(origin: .zero, size: imageSize)
@@ -1162,9 +1103,9 @@ enum FileShareService {
             return .file(writeTempFile(content: document.source, filename: filename))
         case .latex(let text, _):
             return .file(writeTempFile(content: text, filename: filename))
-        case .markdown(let text, _):
+        case .markdown(let text, _, _, _):
             return .file(writeTempFile(content: text, filename: filename))
-        case .orgMode(let text, _, _):
+        case .orgMode(let text, _, _, _):
             return .file(writeTempFile(content: text, filename: filename))
         case .code(let text, _, _):
             return .file(writeTempFile(content: text, filename: filename))
@@ -1382,7 +1323,7 @@ enum FileShareService {
     }
 
     /// Image renderer format at fixed export scale.
-    private static var exportImageFormat: UIGraphicsImageRendererFormat {
+    static var exportImageFormat: UIGraphicsImageRendererFormat {
         let format = UIGraphicsImageRendererFormat()
         format.scale = imageScale
         return format
@@ -1394,11 +1335,11 @@ enum FileShareService {
     }
 
     /// Current theme's background color for image/PDF export.
-    private static var currentBackgroundColor: UIColor {
+    static var currentBackgroundColor: UIColor {
         ThemeRuntimeState.currentPalette().bgDark
     }
 
-    private static func placeholderImage() -> UIImage {
+    static func placeholderImage() -> UIImage {
         DocumentRenderPipeline.placeholderImage()
     }
 }

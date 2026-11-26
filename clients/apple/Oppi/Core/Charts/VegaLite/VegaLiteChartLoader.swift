@@ -210,7 +210,8 @@ enum VegaLiteChartLoader {
     /// A Mermaid chart reads no file, so it is always ready.
     static func cached(code: String, source: Source) -> VegaLiteBlockOutcome? {
         if source.syntax == .mermaid { return mermaidOutcome(code: code, source: source) }
-        return cache.store.object(forKey: key(code: code, source: source))?.outcome
+        if let hit = cache.store.object(forKey: key(code: code, source: source)) { return hit.outcome }
+        return preparedBlock(code: code, source: source)
     }
 
     /// The size the chart's still layout takes at `config` before its files
@@ -314,6 +315,75 @@ enum VegaLiteChartLoader {
     /// Blocks a note's prefetch prepares at once: enough to keep the cores
     /// busy, few enough that the blocks on screen are not kept waiting.
     private static let prefetchWidth = 3
+
+    // MARK: - Export preparation
+
+    /// One block's outcome, or one table's rows, kept for the export that asked
+    /// for it. The cache holds neither when a read named no version (bytes that
+    /// could change unseen) or could not be read at all, and an export cannot
+    /// wait for a load: it draws the document in the same turn as its
+    /// preparation, so a block it cannot read must show its card, never
+    /// "Loading chart…".
+    private enum Prepared {
+        case block(VegaLiteBlockOutcome)
+        case table(Result<VegaLiteTable, VegaLiteFailure>)
+    }
+
+    /// How long a prepared outcome stands. An export draws its document once,
+    /// right after preparing it; a live block that asks in that window gets the
+    /// outcome the reader would have reached on its own.
+    static let preparedLifetime: Duration = .seconds(20)
+
+    private static var prepared: [NSString: (value: Prepared, at: ContinuousClock.Instant)] = [:]
+
+    private static func remember(_ value: Prepared, for key: NSString) {
+        let now = ContinuousClock.now
+        prepared = prepared.filter { now - $0.value.at < preparedLifetime }
+        prepared[key] = (value, now)
+    }
+
+    private static func preparedValue(_ key: NSString) -> Prepared? {
+        guard let entry = prepared[key], ContinuousClock.now - entry.at < preparedLifetime else { return nil }
+        return entry.value
+    }
+
+    private static func preparedBlock(code: String, source: Source) -> VegaLiteBlockOutcome? {
+        guard case .block(let outcome) = preparedValue(key(code: code, source: source)) else { return nil }
+        return outcome
+    }
+
+    private static func tableKey(_ url: String, language: String, source: Source) -> NSString? {
+        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory) else {
+            return nil
+        }
+        return "prepared-table\u{1}\(fileKey(reference, source: source))|\(language)" as NSString
+    }
+
+    /// The block as an image or PDF export draws it, which is in the same turn
+    /// as the read: the outcome this document's reader already cached, else one
+    /// read and prepared now. Whatever comes back is kept for
+    /// `preparedLifetime`, because the export's draw cannot load anything.
+    static func prepareForExport(code: String, source: Source) async -> VegaLiteBlockOutcome {
+        let outcome = await load(code: code, source: source)
+        remember(.block(outcome), for: key(code: code, source: source))
+        return outcome
+    }
+
+    /// A ` ```csv src=FILE ` table's rows as an image or PDF export draws it:
+    /// `prepareForExport`'s table twin, kept the same way.
+    static func prepareTableForExport(url: String, language: String, source: Source) async -> Result<VegaLiteTable, VegaLiteFailure> {
+        let result = await loadTable(url, language: language, source: source)
+        if let key = tableKey(url, language: language, source: source) { remember(.table(result), for: key) }
+        return result
+    }
+
+    /// Why a prepared table has no rows, for the block to show that card
+    /// instead of "Loading table…".
+    static func preparedTableFailure(url: String, language: String, source: Source) -> VegaLiteFailure? {
+        guard let key = tableKey(url, language: language, source: source),
+              case .table(.failure(let failure)) = preparedValue(key) else { return nil }
+        return failure
+    }
 
     private static func mermaidOutcome(code: String, source: Source) -> VegaLiteBlockOutcome {
         let key = key(code: code, source: source)
@@ -789,11 +859,17 @@ enum VegaLiteChartLoader {
     }
 
     /// The table's rows at the version last read, if they are cached: what a
-    /// static reader shows at once, before it asks for the file again.
+    /// static reader shows at once, before it asks for the file again. An
+    /// export's prepared rows answer when no version is cached yet.
     static func cachedTable(_ url: String, language: String, source: Source) -> VegaLiteTable? {
-        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory),
-              let answer = answers[fileKey(reference, source: source)] else { return nil }
-        return cachedTable(answer.version, tableRequest(url, language: language))?.table
+        if let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory),
+           let answer = answers[fileKey(reference, source: source)],
+           let table = cachedTable(answer.version, tableRequest(url, language: language))?.table {
+            return table
+        }
+        guard let key = tableKey(url, language: language, source: source),
+              case .table(.success(let table)) = preparedValue(key) else { return nil }
+        return table
     }
 
     private static func cachedTable(_ version: FileVersion, _ request: VegaLiteChart.DataRequest) -> DataFile? {
