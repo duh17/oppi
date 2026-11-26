@@ -74,11 +74,42 @@ const EMAIL_REDACTION_PATTERNS: ReadonlyArray<ShareRedactionPattern> = [
   },
 ];
 
+// A separator written between digit groups of a phone number.
+const PHONE_SEPARATOR = String.raw`[\s.\-]`;
+
+// NANP area and exchange codes start at 2, so the local 7-digit form cannot
+// swallow a range such as "100-2000".
+const NANP_GROUP = String.raw`[2-9]\d{2}`;
+
+// A phone number in a written format, and nothing else. Every alternative needs
+// an explicit +country code or written separators: a bare digit run is an epoch
+// stamp, an id or a hash ("1795672563513"), not a phone. Matching group by group
+// on the written separators keeps a number out of a longer digit run, a decimal
+// ("275.7272727272727"), a UUID and an ISO timestamp. The +country form needs 7
+// digits, so an added decimal in a diff ("+2.5", "+1.5.0") stays put.
+const PHONE_REDACTION_REGEX = new RegExp(
+  [
+    String.raw`(?<![\w.+\-])`, // never start mid-run, mid-decimal, or after a dash
+    String.raw`(?:`,
+    String.raw`\+(?=(?:\D{0,2}\d){7})\d{1,3}(?:${PHONE_SEPARATOR}\(?\d{1,6}\)?){1,6}`, // +1 206 555 0100
+    String.raw`|\+\d{8,15}`, // +12065550100
+    String.raw`|\(\d{2,4}\)${PHONE_SEPARATOR}?\d{3,4}${PHONE_SEPARATOR}\d{4}`, // (206) 555-0100
+    String.raw`|1${PHONE_SEPARATOR}\d{3}${PHONE_SEPARATOR}\d{3}${PHONE_SEPARATOR}\d{4}`, // 1-800-555-0199
+    String.raw`|${NANP_GROUP}${PHONE_SEPARATOR}${NANP_GROUP}${PHONE_SEPARATOR}\d{4}`, // 206-555-0100
+    String.raw`|0\d{2,4}${PHONE_SEPARATOR}\d{3,4}${PHONE_SEPARATOR}\d{4}`, // 020 7946 0958
+    String.raw`|0\d{4}[ \-]\d{6}`, // 07911 123456
+    String.raw`|${NANP_GROUP}[ \-]\d{4}`, // 555-0100
+    String.raw`)`,
+    String.raw`(?!\w|\.\d)`, // no match ending mid-run or in front of a decimal tail
+  ].join(""),
+  "g",
+);
+
 const PHONE_REDACTION_PATTERNS: ReadonlyArray<ShareRedactionPattern> = [
   {
     kind: "phone_number",
     category: "phones",
-    regex: /\b(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3}[\s.-]?\d{4}\b/g,
+    regex: PHONE_REDACTION_REGEX,
     replacementLabel: "[REDACTED_PHONE]",
     replaceWith: "[REDACTED_PHONE]",
     sampleKind: "generic",

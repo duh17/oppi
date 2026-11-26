@@ -901,3 +901,99 @@ describe("shareSession helper parsing", () => {
     expect(second.html).toBe(first.html);
   });
 });
+
+describe("share phone redaction", () => {
+  // Phones only: an IPv4 or path pattern firing would hide what this tests.
+  const phonePolicy = __shareSessionTestUtils.normalizeRedactionPolicy({
+    emails: false,
+    phones: true,
+    userPaths: false,
+    ipAddresses: false,
+    jwtAndBearer: false,
+    namesHeuristic: false,
+  });
+
+  const phoneFormats = [
+    "(206) 555-0100",
+    "206-555-0100",
+    "206.555.0100",
+    "206 555 0100",
+    "1-800-555-0199",
+    "555-0100",
+    "+1 206 555 0100",
+    "+1 (415) 555-0199",
+    "+1-206-555-0100",
+    "+12065550100",
+    "+44 20 7946 0958",
+    "020 7946 0958",
+    "07911 123456",
+    "+33 1 42 68 53 00",
+    "(02) 9374 4000",
+    "+49 30 123456",
+  ];
+
+  it.each(phoneFormats)("redacts the phone number in %s", (phone) => {
+    const result = __shareSessionTestUtils.defaultRedactHtmlForShare(
+      `Call ${phone} today.`,
+      phonePolicy,
+    );
+
+    expect(result.html).toBe("Call [REDACTED_PHONE] today.");
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ kind: "phone_number", count: 1 }),
+    );
+  });
+
+  // Numbers sharing digit shapes with phones: epoch stamps, decimals, ids,
+  // versions, ports, times and coordinates.
+  const otherNumbers: Array<[string, string]> = [
+    ["epoch milliseconds", "1795672563513"],
+    ["epoch seconds", "1795672563"],
+    ["epoch stamps in JSON", '{"createdAt":1795672563513,"session":"31415926"}'],
+    ["high-precision decimal", "275.7272727272727"],
+    ["decimal in JSON", '{"mean":275.7272727272727}'],
+    ["negative coordinate", "47.6062,-122.3321"],
+    ["version string", "1.6.1"],
+    ["added decimal in a diff", "+2.5"],
+    ["added version line in a diff", "+1.5.0"],
+    ["UUID", "00000000-0000-4000-8000-000000000000"],
+    ["UUID in JSON", '{"id":"00000000-0000-4000-8000-000000000000"}'],
+    ["ISO timestamp", "2026-11-26T04:45:12.123Z"],
+    ["ISO date", "2026-11-26"],
+    ["time of day", "04:45:12"],
+    ["port", "127.0.0.1:8444"],
+    ["dash-grouped id in JSON", '{"id":"1234-5678-9012"}'],
+    ["hex id", "deadbeef1234"],
+  ];
+
+  it.each(otherNumbers)("keeps %s intact", (_label, input) => {
+    const result = __shareSessionTestUtils.defaultRedactHtmlForShare(input, phonePolicy);
+
+    expect(result.html).toBe(input);
+    expect(result.findings.some((finding) => finding.kind === "phone_number")).toBe(false);
+  });
+
+  it("leaves export timestamps, decimals and ids intact while redacting the phone", () => {
+    const result = __shareSessionTestUtils.defaultRedactHtmlForShare(
+      buildExportHtmlWithSessionData({
+        updatedAt: 1795672563513,
+        mean: 275.7272727272727,
+        uuid: "00000000-0000-4000-8000-000000000000",
+        startedAt: "2026-11-26T04:45:12.123Z",
+        version: "1.6.1",
+        contact: { phone: "+1 (206) 555-0100" },
+      }),
+      phonePolicy,
+    );
+    const redacted = decodeExportSessionData(result.html);
+
+    expect(redacted).toMatchObject({
+      updatedAt: 1795672563513,
+      mean: 275.7272727272727,
+      uuid: "00000000-0000-4000-8000-000000000000",
+      startedAt: "2026-11-26T04:45:12.123Z",
+      version: "1.6.1",
+    });
+    expect(redacted.contact).toEqual({ phone: "[REDACTED_PHONE]" });
+  });
+});
