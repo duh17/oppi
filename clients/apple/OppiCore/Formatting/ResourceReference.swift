@@ -353,7 +353,7 @@ enum ResourceReferenceMatch: Hashable, Sendable {
                 return false
             }
             return file.workspaceID == workspaceID
-                && file.path == fileCandidatePath
+                && WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath).contains(file.path)
                 && (reference.sourceServerID == nil || file.serverID == reference.sourceServerID)
         case .hostFile(let file):
             guard reference.kind == .hostFile,
@@ -483,28 +483,43 @@ enum ResourceReferenceCandidateCollector {
 }
 
 enum ResourceFileCandidatePolicy {
-    /// Nil means the parent-directory listing was truncated before it could
-    /// prove that the candidate is absent.
-    static func directoryResult(
-        fileName: String,
-        entries: [FileEntry],
-        truncated: Bool
-    ) -> Bool? {
-        if entries.contains(where: { $0.name == fileName && $0.isFile }) {
-            return true
+    /// The candidate paths one directory page holds as files, in candidate
+    /// order. Absence of the first candidate on one page proves nothing while
+    /// more pages follow; the caller pages to the end for that.
+    static func presentPaths(_ paths: [String], entries: [FileEntry]) -> [String] {
+        paths.filter { path in
+            let name = (path as NSString).lastPathComponent
+            return entries.contains { $0.name == name && $0.isFile }
         }
-        return truncated ? nil : false
     }
 }
 
 /// Deterministic outcome of one exact parent-directory listing for a wiki-link
-/// file candidate. `.absent` means the server answered and the file is not in
+/// file candidate. `.absent` means the server answered and no candidate is in
 /// that checkout; `.truncated` and `.unavailable` cannot prove either way.
 enum ExactFileListingOutcome: Equatable, Sendable {
-    case present
+    case present(String)
     case absent
     case truncated
     case unavailable
+}
+
+/// What a wiki link's path may name, in tap order.
+///
+/// An extensionless target can be a file as written (`Makefile`), an
+/// Obsidian-style note (`topic` for `topic.md`), or a folder of that name,
+/// which opens in the File Browser. The extension is only a guess, so it is
+/// not added while the link is rendered: the tap tries the path as written
+/// first and the `.md` note beside it second.
+enum WikiLinkFileCandidatePolicy {
+    static func paths(for path: String) -> [String] {
+        guard !path.isEmpty,
+              !path.hasSuffix("/"),
+              (path as NSString).pathExtension.isEmpty else {
+            return [path]
+        }
+        return [path, path + ".md"]
+    }
 }
 
 enum WorkspaceWikiLinkFileLookupPolicy {

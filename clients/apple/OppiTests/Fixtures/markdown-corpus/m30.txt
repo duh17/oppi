@@ -4,6 +4,6 @@ See [[foo]] here.
 
 [foo]: https://example.com
 @@@@ tree
-P: T(See )LINK[T(foo)→oppi-resource-reference://resolve?target=foo&workspaceId=ws&fileCandidate=foo.md&sourceServerId=srv&sourceSessionId=s1&label=foo]T( here.)
+P: T(See )LINK[T(foo)→oppi-resource-reference://resolve?target=foo&workspaceId=ws&fileCandidate=foo&sourceServerId=srv&sourceSessionId=s1&label=foo]T( here.)
 @@@@ render
 TEXT: See <a>foo</a> here.

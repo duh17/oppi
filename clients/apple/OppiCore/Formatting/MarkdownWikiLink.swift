@@ -8,9 +8,11 @@ import Foundation
 ///
 /// The raw target stays unresolved. A workspace-relative file candidate travels
 /// beside it so tap-time resolution can compare that candidate with exact Oppi
-/// session matches. Extension and relative-path rules apply only to the wiki
-/// file candidate: extensionless paths gain `.md`, and `./` or `../` resolve
-/// against the source markdown file's directory.
+/// session matches. Only relative-path rules apply to the wiki file candidate:
+/// `./` or `../` resolve against the source markdown file's directory, and an
+/// extensionless path keeps its own name (see `WikiLinkFileCandidatePolicy`,
+/// which decides at tap time whether it is a file, its `.md` note, or a
+/// folder).
 ///
 /// Standard Markdown `[label](path)` destinations reuse the same unresolved
 /// resource-reference URLs. Those paths do not gain `.md`. When a source
@@ -83,17 +85,13 @@ enum MarkdownWikiLinkRewriter {
         }
 
         if let hostPath = resolvedHostPath(path) {
-            let resolved = applyMarkdownExtensionIfNeeded(hostPath)
-            return ClassifiedWikiTarget(parsed: parsed, kind: .hostFile, path: resolved)
+            return ClassifiedWikiTarget(parsed: parsed, kind: .hostFile, path: hostPath)
         }
 
         guard !path.hasPrefix("/"), !path.hasPrefix("~") else { return nil }
         guard !contains("?", in: path), !contains(":", in: path) else { return nil }
 
-        guard var normalized = normalizeWorkspacePath(path) else { return nil }
-        if (normalized as NSString).pathExtension.isEmpty {
-            normalized += ".md"
-        }
+        guard let normalized = normalizeWorkspacePath(path) else { return nil }
         return ClassifiedWikiTarget(parsed: parsed, kind: .workspaceFile, path: normalized)
     }
 
@@ -156,13 +154,6 @@ enum MarkdownWikiLinkRewriter {
 
         let path = url.path
         guard path.hasPrefix("/"), !path.isEmpty else { return nil }
-        return path
-    }
-
-    private static func applyMarkdownExtensionIfNeeded(_ path: String) -> String {
-        if (path as NSString).pathExtension.isEmpty, path != "~" {
-            return path + ".md"
-        }
         return path
     }
 

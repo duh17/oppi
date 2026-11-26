@@ -260,24 +260,27 @@ extension AppOpener {
         var matches: [ResourceReferenceMatch] = []
         for scope in scopes {
             guard let apiClient = scope.connection.apiClient else { return .unavailable }
-            do {
-                let resolvedPath = try await apiClient.resolveHostFile(path: fileCandidatePath)
-                try Task.checkCancellation()
-                if let resolvedPath {
-                    matches.append(.hostFile(HostFileResourceReference(
-                        serverID: scope.serverID,
-                        path: resolvedPath,
-                        serverName: resourceReferenceServerName(scope.serverID)
-                    )))
+            for candidatePath in WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath) {
+                do {
+                    let resolvedPath = try await apiClient.resolveHostFile(path: candidatePath)
+                    try Task.checkCancellation()
+                    if let resolvedPath {
+                        matches.append(.hostFile(HostFileResourceReference(
+                            serverID: scope.serverID,
+                            path: resolvedPath,
+                            serverName: resourceReferenceServerName(scope.serverID)
+                        )))
+                        break
+                    }
+                } catch let APIError.server(status, _) where status == 404 {
+                    continue
+                } catch let APIError.server(status, _) where status == 401 || status == 403 {
+                    return .authorizationFailed
+                } catch let APIError.codedServer(status, _, _) where status == 401 || status == 403 {
+                    return .authorizationFailed
+                } catch {
+                    return .unavailable
                 }
-            } catch let APIError.server(status, _) where status == 404 {
-                continue
-            } catch let APIError.server(status, _) where status == 401 || status == 403 {
-                return .authorizationFailed
-            } catch let APIError.codedServer(status, _, _) where status == 401 || status == 403 {
-                return .authorizationFailed
-            } catch {
-                return .unavailable
             }
         }
         return .complete(matches)
@@ -318,31 +321,28 @@ extension AppOpener {
             // checkout (nil) instead of failing closed, because a gitignored
             // workspace file (for example `.pi/skills/...`) may exist only on
             // the main checkout.
-            let sourceSessionResolved: Bool
-            let sourceSessionWorktreeID: String?
-            if let sourceSessionID = reference.sourceSessionID,
-               let sourceSession = scope.connection.sessionStore.session(id: sourceSessionID),
-               sourceSession.workspaceId == workspaceID {
-                sourceSessionResolved = true
-                sourceSessionWorktreeID = sourceSession.worktreeId
-            } else {
-                sourceSessionResolved = false
-                sourceSessionWorktreeID = nil
-            }
-            let firstWorktreeID = WorkspaceWikiLinkFileLookupPolicy.firstCheckout(
-                sourceSessionResolved: sourceSessionResolved,
-                sourceSessionWorktreeID: sourceSessionWorktreeID
+            let sourceCheckout = sourceCheckout(
+                of: reference,
+                connection: scope.connection,
+                workspaceID: workspaceID
             )
+            let firstWorktreeID = WorkspaceWikiLinkFileLookupPolicy.firstCheckout(
+                sourceSessionResolved: sourceCheckout.resolved,
+                sourceSessionWorktreeID: sourceCheckout.worktreeID
+            )
+            // An extensionless target is tried as the file, then as its `.md`
+            // note, in one listing of the folder that holds both.
+            let candidates = WikiLinkFileCandidatePolicy.paths(for: fileCandidatePath)
 
             var outcome = try await exactFileListingResult(
-                fileCandidatePath,
+                candidates,
                 workspaceID: workspaceID,
                 worktreeID: firstWorktreeID,
                 apiClient: apiClient
             )
             let effectiveWorktreeID = WorkspaceWikiLinkFileLookupPolicy.resolvedCheckout(
-                sourceSessionResolved: sourceSessionResolved,
-                sourceSessionWorktreeID: sourceSessionWorktreeID,
+                sourceSessionResolved: sourceCheckout.resolved,
+                sourceSessionWorktreeID: sourceCheckout.worktreeID,
                 firstOutcome: outcome
             )
 
@@ -353,7 +353,7 @@ extension AppOpener {
             // The server's realpath sandbox still bounds both lookups.
             if effectiveWorktreeID != firstWorktreeID {
                 outcome = try await exactFileListingResult(
-                    fileCandidatePath,
+                    candidates,
                     workspaceID: workspaceID,
                     worktreeID: effectiveWorktreeID,
                     apiClient: apiClient
@@ -361,12 +361,12 @@ extension AppOpener {
             }
 
             switch outcome {
-            case .present:
+            case .present(let path):
                 matches.append(.workspaceFile(WorkspaceFileResourceReference(
                     serverID: scope.serverID,
                     workspaceID: workspaceID,
                     worktreeID: effectiveWorktreeID,
-                    path: fileCandidatePath,
+                    path: path,
                     workspaceName: scope.workspace.name,
                     serverName: resourceReferenceServerName(scope.serverID)
                 )))
@@ -380,18 +380,24 @@ extension AppOpener {
         return .complete(matches)
     }
 
+    /// Whether a wiki link's candidate files sit in their folder, in candidate
+    /// order. The candidates share one parent folder, so one paged listing
+    /// answers them all.
     func exactFileListingResult(
-        _ filePath: String,
+        _ filePaths: [String],
         workspaceID: String,
         worktreeID: String?,
         apiClient: APIClient
     ) async throws -> ExactFileListingOutcome {
-        let fileName = (filePath as NSString).lastPathComponent
-        let parent = (filePath as NSString).deletingLastPathComponent
+        guard let firstPath = filePaths.first else { return .absent }
+        let parent = (firstPath as NSString).deletingLastPathComponent
         let directoryPath = parent.isEmpty || parent == "." ? "" : parent + "/"
 
-        // Page through the folder until the name turns up or the pages end.
+        // Page through the folder until the first candidate turns up or the
+        // pages end. A later candidate found on an early page cannot win yet:
+        // an earlier one may sit on a page that follows.
         var after: String?
+        var laterPresent: String?
         repeat {
             let listing: DirectoryListingResponse
             do {
@@ -411,20 +417,21 @@ extension AppOpener {
             }
 
             try Task.checkCancellation()
-            switch ResourceFileCandidatePolicy.directoryResult(
-                fileName: fileName,
-                entries: listing.entries,
-                truncated: listing.truncated
-            ) {
-            case .some(true):
-                return .present
-            case .some(false):
-                return .absent
-            case .none:
-                // More pages follow; a server that does not page cannot say.
-                guard let next = listing.next else { return .truncated }
-                after = next
+            let present = ResourceFileCandidatePolicy.presentPaths(filePaths, entries: listing.entries)
+            if let first = present.first, first == firstPath {
+                return .present(first)
             }
+            if laterPresent == nil {
+                laterPresent = present.first
+            }
+            // More pages may hold the first name; a server that does not page
+            // cannot say it is absent. A name on a page is present whatever the
+            // pages left unread.
+            guard let next = listing.next else {
+                if let laterPresent { return .present(laterPresent) }
+                return listing.truncated ? .truncated : .absent
+            }
+            after = next
         } while true
     }
 
@@ -659,6 +666,23 @@ extension AppOpener {
         reference.sourceServerID.flatMap { coordinator.connection(for: $0) }
     }
 
+    /// The source session's checkout, as the wiki-link lookup policies take
+    /// it: whether this device knows that session, and the worktree it runs
+    /// in. A session missing from the store, or one belonging to another
+    /// workspace, names no checkout.
+    func sourceCheckout(
+        of reference: ResourceReference,
+        connection: ServerConnection,
+        workspaceID: String
+    ) -> (resolved: Bool, worktreeID: String?) {
+        guard let sourceSessionID = reference.sourceSessionID,
+              let session = connection.sessionStore.session(id: sourceSessionID),
+              session.workspaceId == workspaceID else {
+            return (false, nil)
+        }
+        return (true, session.worktreeId)
+    }
+
     /// The folder a `[[path]]` or `[label](path/)` names when no file does: a
     /// folder in the reference's workspace checkout, or one in the host's
     /// home (`~/…`, the only host folders the File Browser reads). Nil when
@@ -675,15 +699,49 @@ extension AppOpener {
             return FileBrowserNavTarget(serverId: serverID, scope: .hostHome, path: folder)
         case .workspaceFile:
             guard let workspaceID = reference.workspaceID else { return nil }
-            // The source session's checkout, as its files resolve.
-            let worktreeID = reference.sourceSessionID
-                .flatMap { connection.sessionStore.session(id: $0) }
-                .flatMap { $0.workspaceId == workspaceID ? $0.worktreeId : nil }
             let folder = path.hasSuffix("/") ? path : path + "/"
-            guard (try? await api.listWorkspaceDirectory(workspaceId: workspaceID, path: folder, worktreeId: worktreeID)) != nil
-            else { return nil }
-            return FileBrowserNavTarget(serverId: serverID, workspaceId: workspaceID, worktreeId: worktreeID, path: folder)
+            // The source session's checkout first, then main for a folder only
+            // main has: a git-ignored folder such as `.internal/…` is not
+            // checked out into a worktree, exactly as a file there is not.
+            let sourceCheckout = sourceCheckout(
+                of: reference,
+                connection: connection,
+                workspaceID: workspaceID
+            )
+            let firstWorktreeID = WorkspaceWikiLinkFileLookupPolicy.firstCheckout(
+                sourceSessionResolved: sourceCheckout.resolved,
+                sourceSessionWorktreeID: sourceCheckout.worktreeID
+            )
+            if await workspaceListsFolder(folder, workspaceID: workspaceID, worktreeID: firstWorktreeID, api: api) {
+                return FileBrowserNavTarget(
+                    serverId: serverID,
+                    workspaceId: workspaceID,
+                    worktreeId: firstWorktreeID,
+                    path: folder
+                )
+            }
+            guard WorkspaceWikiLinkFileLookupPolicy.shouldFallBackToMainCheckout(
+                worktreeID: firstWorktreeID,
+                outcome: .absent
+            ), await workspaceListsFolder(folder, workspaceID: workspaceID, worktreeID: nil, api: api) else {
+                return nil
+            }
+            return FileBrowserNavTarget(serverId: serverID, workspaceId: workspaceID, path: folder)
         }
+    }
+
+    /// Whether that folder lists in the workspace's checkout.
+    func workspaceListsFolder(
+        _ folder: String,
+        workspaceID: String,
+        worktreeID: String?,
+        api: APIClient
+    ) async -> Bool {
+        (try? await api.listWorkspaceDirectory(
+            workspaceId: workspaceID,
+            path: folder,
+            worktreeId: worktreeID
+        )) != nil
     }
 
     /// Opens a linked folder in the File Browser, beside the focused pane

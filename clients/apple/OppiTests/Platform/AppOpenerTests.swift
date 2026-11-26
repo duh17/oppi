@@ -2164,6 +2164,129 @@ struct AppOpenerTests {
         #expect(harness.recorder.browserURLs == [page])
     }
 
+    // MARK: - Wiki links to files, notes and folders
+
+    /// An extensionless wiki target resolves in order: the file as written,
+    /// its `.md` note, then a folder of that name, which opens in the File
+    /// Browser. Hidden segments (`.internal`) take the same path as any other.
+    @Test(arguments: ["live", ".internal/designs/vega-lite/live"])
+    func anExtensionlessWikiLinkToAFolderOpensItInTheFileBrowser(folderPath: String) async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        let parent = (folderPath as NSString).deletingLastPathComponent
+        let folderParent = parent.isEmpty ? "" : "/" + parent
+        harness.listings.withLock {
+            $0 = [
+                "/workspaces/w1/contents\(folderParent)": contentsListing([
+                    ((folderPath as NSString).lastPathComponent, "directory"),
+                ]),
+                "/workspaces/w1/contents/\(folderPath)": contentsListing([("recipe.md", "file")]),
+            ]
+        }
+
+        harness.opener.follow(.resourceReference(
+            try wikiLinkReference("[[\(folderPath)|the live folder]]")
+        ))
+        await harness.settle()
+
+        #expect(harness.navigation.workspaceStackRouteElements.last
+            == .fileBrowser(FileBrowserNavTarget(
+                serverId: "server-a",
+                workspaceId: "w1",
+                path: folderPath + "/"
+            )))
+        #expect(harness.connection("server-a").extensionToast == nil)
+    }
+
+    /// Obsidian-style notes keep working: an extensionless target opens the
+    /// `.md` file beside it when the folder has no file of that exact name.
+    @Test func anExtensionlessWikiLinkOpensItsMarkdownNote() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        harness.listings.withLock {
+            $0 = ["/workspaces/w1/contents/notes": contentsListing([("topic.md", "file")])]
+        }
+
+        harness.opener.follow(.resourceReference(try wikiLinkReference("[[notes/topic|the topic]]")))
+        await harness.settle()
+
+        #expect(harness.openedWorkspaceFilePath == "notes/topic.md")
+    }
+
+    /// A file that already has no extension wins over the note of the same
+    /// name, so a `Makefile` link never opens `Makefile.md`.
+    @Test func anExtensionlessWikiLinkOpensTheFileOfThatNameBeforeItsNote() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        harness.listings.withLock {
+            $0 = ["/workspaces/w1/contents": contentsListing([
+                ("Makefile", "file"),
+                ("Makefile.md", "file"),
+            ])]
+        }
+
+        harness.opener.follow(.resourceReference(try wikiLinkReference("[[Makefile]]")))
+        await harness.settle()
+
+        #expect(harness.openedWorkspaceFilePath == "Makefile")
+    }
+
+    /// A name the checkout has neither as a file, a note, nor a folder still
+    /// says it cannot resolve, and opens nothing.
+    @Test func aWikiLinkNamingNothingOpensNothingAndSaysSo() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        harness.connection("server-a").workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        harness.listings.withLock {
+            $0 = ["/workspaces/w1/contents/notes": contentsListing([("other.md", "file")])]
+        }
+        let before = harness.navigation.workspaceStackRouteElements
+
+        harness.opener.follow(.resourceReference(try wikiLinkReference("[[notes/missing|a missing note]]")))
+        await harness.settle()
+
+        #expect(harness.navigation.workspaceStackRouteElements == before)
+        #expect(harness.connection("server-a").extensionToast == "Could not resolve [[notes/missing]]")
+    }
+
+    /// A git-ignored folder exists only on the main checkout, exactly as such a
+    /// file does: a worktree session's link opens the folder from main.
+    @Test func aGitIgnoredFolderInAWorktreeSessionOpensFromMain() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a")])
+        let connection = harness.connection("server-a")
+        connection.workspaceStore.workspaces = [makeTestWorkspace(id: "w1")]
+        var session = makeTestSession(id: "session-source", workspaceId: "w1")
+        session.worktreeId = "wt_feature"
+        connection.sessionStore.upsert(session)
+        let vegaLite = ".internal/designs/vega-lite"
+        harness.listings.withLock {
+            $0 = [
+                "/workspaces/w1/contents/\(vegaLite)": contentsListing([("live", "directory")]),
+                "/workspaces/w1/contents/\(vegaLite)/live": contentsListing([("recipe.md", "file")]),
+            ]
+        }
+        // The worktree checks out no `.internal`: both of its listings are a
+        // folder the server does not have.
+        harness.missingListings.withLock {
+            $0 = [
+                "/workspaces/w1/contents/\(vegaLite)?worktreeId=wt_feature",
+                "/workspaces/w1/contents/\(vegaLite)/live?worktreeId=wt_feature",
+            ]
+        }
+
+        harness.opener.follow(.resourceReference(
+            try wikiLinkReference("[[\(vegaLite)/live|the live folder]]")
+        ))
+        await harness.settle()
+
+        #expect(harness.navigation.workspaceStackRouteElements.last
+            == .fileBrowser(FileBrowserNavTarget(
+                serverId: "server-a",
+                workspaceId: "w1",
+                path: "\(vegaLite)/live/"
+            )))
+        #expect(harness.connection("server-a").extensionToast == nil, "\(harness.contentsRequests.withLock { $0 })")
+    }
+
     /// A file past the first page of a large folder's listing still opens:
     /// the lookup reads the pages after it until the name turns up.
     @Test func aLinkFindsAFileOnALaterPageOfItsFolder() async throws {
@@ -2267,14 +2390,16 @@ private final class StubAuthenticator {
 
 @MainActor
 private final class OpenerHarness {
-    /// `?after=<cursor>` of a listing request, or empty; the network routes
-    /// call it off the main actor.
-    nonisolated static func listingCursorKey(_ url: URL?) -> String {
+    /// `?worktreeId=<id>&after=<cursor>` of a listing request, in that order, or
+    /// empty; the network routes call it off the main actor.
+    nonisolated static func listingKey(_ url: URL?) -> String {
         guard let url, let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return "" }
-        for item in items where item.name == "after" {
-            if let value = item.value { return "?after=\(value)" }
+        var key = ""
+        for name in ["worktreeId", "after"] {
+            guard let value = items.first(where: { $0.name == name })?.value else { continue }
+            key += (key.isEmpty ? "?" : "&") + "\(name)=\(value)"
         }
-        return ""
+        return key
     }
 
     let serverStore: ServerStore
@@ -2296,6 +2421,12 @@ private final class OpenerHarness {
     /// listings (JSON by request path), and the handler ends with the harness.
     private let networkRoutes: TestURLProtocol.RouteScope
     let listings = OSAllocatedUnfairLock(initialState: [String: String]())
+    /// Listing keys the server answers as a folder it does not have (a 404), as
+    /// a checkout without a git-ignored path does: `<path>?worktreeId=<id>`.
+    let missingListings = OSAllocatedUnfairLock(initialState: Set<String>())
+    /// Every `/contents` request the fixture's network could not answer, by
+    /// path and key: a test's failure message says which lookups missed.
+    let contentsRequests = OSAllocatedUnfairLock(initialState: [String]())
 
     /// Timeline prefetches (`…/trace-page` requests) the fixture's network saw.
     var traceReads: Int { traceRequests.withLock { $0 } }
@@ -2361,15 +2492,29 @@ private final class OpenerHarness {
         self.opener = opener
         let traceRequests = traceRequests
         let listings = listings
+        let missingListings = missingListings
+        let contentsRequests = contentsRequests
         networkRoutes = TestURLProtocol.routeScope { request in
-            // A later page of a listing is keyed `<path>?after=<cursor>`.
-            let after = OpenerHarness.listingCursorKey(request.url)
-            if let path = request.url?.path,
-               let json = listings.withLock({ $0[(path.hasSuffix("/") ? String(path.dropLast()) : path) + after] }) {
+            // A listing is keyed `<path>?worktreeId=<id>&after=<cursor>`, so a
+            // worktree and the main checkout answer separately.
+            let path = request.url?.path ?? ""
+            let key = (path.hasSuffix("/") ? String(path.dropLast()) : path)
+                + OpenerHarness.listingKey(request.url)
+            if missingListings.withLock({ $0.contains(key) }) {
+                return try mockJSONResponse(
+                    status: 404,
+                    json: #"{"error":"Directory not found"}"#,
+                    for: request
+                )
+            }
+            if let json = listings.withLock({ $0[key] }) {
                 return try mockJSONResponse(json: json, for: request)
             }
-            if request.url?.path.hasSuffix("/trace-page") == true {
+            if path.hasSuffix("/trace-page") {
                 traceRequests.withLock { $0 += 1 }
+            }
+            if path.contains("/contents") {
+                contentsRequests.withLock { $0.append(key) }
             }
             throw URLError(.notConnectedToInternet)
         }
@@ -2446,6 +2591,15 @@ private final class OpenerHarness {
         }
     }
 
+    /// The workspace file the last opened route shows, when it shows one.
+    var openedWorkspaceFilePath: String? {
+        guard case .linkedFile(let file)? = navigation.workspaceStackRouteElements.last,
+              case .workspaceFile(let path, _) = file.kind else {
+            return nil
+        }
+        return path
+    }
+
     var lastSessionRoute: WorkspaceSessionNavTarget? {
         guard case .session(let target)? = navigation.workspaceStackRouteElements.last else {
             return nil
@@ -2501,6 +2655,32 @@ private final class OpenerHarness {
         }
         return connection
     }
+}
+
+/// A workspace folder listing in the server's contents shape: each entry is a
+/// name and `file` or `directory`.
+private func contentsListing(_ entries: [(name: String, type: String)]) -> String {
+    let rows = entries.map { entry in
+        let path = entry.type == "directory" ? entry.name + "/" : entry.name
+        return #"{"name":"\#(entry.name)","path":"\#(path)","type":"\#(entry.type)","size":0,"modifiedAt":0}"#
+    }
+    return #"{"path":"","truncated":false,"entries":[\#(rows.joined(separator: ","))]}"#
+}
+
+/// The reference a rendered chat's `[[wiki link]]` carries into its tap.
+private func wikiLinkReference(_ markdown: String) throws -> ResourceReference {
+    let segments = FlatSegment.build(
+        from: parseCommonMark(markdown),
+        themeID: .dark,
+        serverID: "server-a",
+        workspaceID: "w1",
+        sessionID: "session-source"
+    )
+    let url = try #require(segments.compactMap { segment -> URL? in
+        guard case .text(let attributed) = segment else { return nil }
+        return attributed.runs.compactMap(\.link).first
+    }.first)
+    return try #require(ResourceReferenceURL.parse(url))
 }
 
 private func makeServer(_ id: String) -> PairedServer {

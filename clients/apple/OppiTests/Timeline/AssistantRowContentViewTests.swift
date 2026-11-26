@@ -226,7 +226,7 @@ struct AssistantTimelineRowContentViewTests {
         #expect(parsed.sourceServerID == "server-1")
         #expect(parsed.workspaceID == "workspace-1")
         #expect(parsed.sourceSessionID == "session-source")
-        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV.md")
+        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV")
     }
 
     @MainActor
@@ -887,7 +887,7 @@ struct AssistantTimelineRowContentViewTests {
         let parsed = try #require(ResourceReferenceURL.parse(linkedURL))
         #expect(parsed.target == "notes/sessions/oppi-jZhDRKeV")
         #expect(parsed.workspaceID == "workspace-1")
-        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV.md")
+        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV")
     }
 
     @MainActor

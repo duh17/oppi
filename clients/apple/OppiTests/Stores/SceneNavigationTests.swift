@@ -774,8 +774,8 @@ struct SceneNavigationShellRoutingTests {
         #expect(navigation.workspaceStackRouteElements.count == 1)
     }
 
-    @Test func exactDirectoryLookupPreservesPresentAbsentAndTruncatedSemantics() {
-        let presentEntry = FileEntry(
+    @Test func exactDirectoryLookupFindsItsCandidatesInOrder() {
+        let noteEntry = FileEntry(
             name: "RV97TbYj.md",
             type: .file,
             size: 10,
@@ -790,21 +790,16 @@ struct SceneNavigationShellRoutingTests {
             path: "notes/other.md"
         )
 
-        #expect(ResourceFileCandidatePolicy.directoryResult(
-            fileName: "RV97TbYj.md",
-            entries: [presentEntry, otherEntry],
-            truncated: true
-        ) == true)
-        #expect(ResourceFileCandidatePolicy.directoryResult(
-            fileName: "RV97TbYj.md",
-            entries: [otherEntry],
-            truncated: false
-        ) == false)
-        #expect(ResourceFileCandidatePolicy.directoryResult(
-            fileName: "RV97TbYj.md",
-            entries: [otherEntry],
-            truncated: true
-        ) == nil)
+        // An extensionless target finds its `.md` note; the path as written
+        // comes first when the folder holds both.
+        #expect(ResourceFileCandidatePolicy.presentPaths(
+            ["notes/RV97TbYj", "notes/RV97TbYj.md"],
+            entries: [noteEntry, otherEntry]
+        ) == ["notes/RV97TbYj.md"])
+        #expect(ResourceFileCandidatePolicy.presentPaths(
+            ["notes/RV97TbYj", "notes/RV97TbYj.md"],
+            entries: [otherEntry]
+        ) == [])
     }
 
     @Test func givenWorkspaceFileInsideHostMountWhenResolvingThenItOpensThatWorkspaceFile() {
@@ -1081,7 +1076,7 @@ struct WorkspaceWikiLinkFileLookupPolicyTests {
         ))
         #expect(!WorkspaceWikiLinkFileLookupPolicy.shouldFallBackToMainCheckout(
             worktreeID: "wt_feature",
-            outcome: .present
+            outcome: .present("notes/oppi-jZhDRKeV.md")
         ))
         #expect(!WorkspaceWikiLinkFileLookupPolicy.shouldFallBackToMainCheckout(
             worktreeID: "wt_feature",
@@ -1152,5 +1147,24 @@ struct WorkspaceWikiLinkFileLookupPolicyTests {
             firstOutcome: .absent
         )
         #expect(checkout == nil)
+    }
+}
+
+@Suite("Wiki link file candidates")
+struct WikiLinkFileCandidatePolicyTests {
+    @Test func extensionlessTargetIsTheFileThenItsMarkdownNote() {
+        #expect(WikiLinkFileCandidatePolicy.paths(for: "notes/topic") == ["notes/topic", "notes/topic.md"])
+        // A hidden folder segment is not an extension.
+        #expect(WikiLinkFileCandidatePolicy.paths(for: ".internal/designs/vega-lite/live") == [
+            ".internal/designs/vega-lite/live",
+            ".internal/designs/vega-lite/live.md",
+        ])
+    }
+
+    @Test func namedExtensionAndFolderPathsKeepTheirName() {
+        #expect(WikiLinkFileCandidatePolicy.paths(for: "notes/topic.md") == ["notes/topic.md"])
+        #expect(WikiLinkFileCandidatePolicy.paths(for: "Sources/App.swift") == ["Sources/App.swift"])
+        #expect(WikiLinkFileCandidatePolicy.paths(for: "Sources/") == ["Sources/"])
+        #expect(WikiLinkFileCandidatePolicy.paths(for: "") == [""])
     }
 }

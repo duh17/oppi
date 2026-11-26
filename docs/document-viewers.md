@@ -17,7 +17,7 @@ Assistant messages link to files with wiki links or standard Markdown links. A t
 [Contributing](CONTRIBUTING.md)
 ```
 
-**Workspace links.** Oppi keeps an explicit extension and adds `.md` to an extensionless wiki target. `./` and `../` resolve against the source Markdown file's directory when known; otherwise paths are relative to the workspace root. Backslashes become `/`. Query strings stay literal text. A link to the current session does nothing. The target and label are read as written, as in Obsidian: `*` and `_` inside `[[…]]` are not emphasis, a `[name]: url` definition does not take over `[[name]]`, and the first `]]` ends the link.
+**Workspace links.** Oppi keeps an explicit extension. An extensionless wiki target opens the file of that name, then its `.md` note, then a folder of that name, which opens in the File Browser. `./` and `../` resolve against the source Markdown file's directory when known; otherwise paths are relative to the workspace root. Backslashes become `/`. Query strings stay literal text. A link to the current session does nothing. The target and label are read as written, as in Obsidian: `*` and `_` inside `[[…]]` are not emphasis, a `[name]: url` definition does not take over `[[name]]`, and the first `]]` ends the link.
 
 **Host links.** Absolute POSIX paths, `~` and `~/...`, and local `file://` URLs open a real file the Oppi server process can read. `~otheruser` and non-local `file://` URLs stay literal. A host file opens in the existing viewer on the current stack; it does not switch workspace or start a session in another checkout. The viewer title shows the file's real path. Relative links inside a host Markdown file resolve against that file's directory.
 
@@ -25,7 +25,7 @@ Assistant messages link to files with wiki links or standard Markdown links. A t
 
 **Line anchors.** `#L12` and `#L12-L18` (uppercase `L`, positive one-based numbers, end not before start) focus and highlight those source lines in code, plain-text, and Markdown Source viewers. The rendered Markdown reader highlights every block whose source range overlaps the anchor. A range past the end is clipped, and the file opens at the end with one short notice. Malformed anchors (`#L0`, `#L12-L11`, `#l12`) stay literal text and are not links.
 
-**Resolution.** Oppi resolves a link when you tap it. One match opens directly, several matches show a chooser, and none shows an unresolved-file message. A non-main worktree that lacks the file retries on the main checkout. Authentication or server errors on a host file are reported as such, not as an unresolved file.
+**Resolution.** Oppi resolves a link when you tap it. One match opens directly, several matches show a chooser, and none shows an unresolved-file message. A non-main worktree that lacks the file retries on the main checkout, and a folder the same way, so a Git-ignored folder such as `.internal/**` opens from a worktree session. Authentication or server errors on a host file are reported as such, not as an unresolved file.
 
 **What opens.** Git tracking does not matter: tracked and safe Git-ignored files open the same way. The viewer follows the file type: Markdown, code, JSON, CSV, HTML, CSS, XML, GeoJSON, TopoJSON, PDF, images, audio and video (`.mp3`, `.wav`, `.m4a`, `.mp4`, `.mov`, `.m3u8`), and `.usdz` scenes. Any other file, such as a `.zip`, `.dmg`, or `.docx`, opens as a file card: its type, size, and when it last changed, with **Share** and **Save to Files**, and **Quick Look** when iOS can preview the type (Office and iWork documents, for example). Text too large to show opens as the same card.
 
@@ -57,7 +57,7 @@ When it is on, the Mobile Output Guide ([Oppi extension behavior](extensions.md#
 ````text
 You are running in Oppi: your Markdown renders in a native iPhone/iPad app.
 
-- Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text. Extensionless wiki targets gain .md, so link those with [label](path).
+- Link files or folders the user may want to open, such as files you created, changed, or cite: [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12`, and [[file#Heading]] stay plain text. A wiki target without an extension opens the file, then its `.md` note, then the folder of that name.
 - Embed images, audio, video, or USDZ you made or found: ![[path]] or ![alt](path). [[path]] only links. Only local files embed; remote https images load on tap.
 - Relative paths resolve from this session's workspace checkout root (its worktree, if any), not the shell's cwd. Paths a subagent, tool, or other session reports are relative to its own checkout or worktree. Use ~/ or absolute paths for those and other files on this machine, including other repos; in a sandbox, use sandbox-visible paths. Check that a file exists (e.g. `test -f`) before you link or embed it.
 - Session link: [label](oppi://session/<full-session-id>); never write history://, agent:// or proc:// links for the user.

@@ -988,7 +988,7 @@ struct WorkspaceWikiLinkRenderingTests {
         #expect(parsed.sourceServerID == "server-1")
         #expect(parsed.workspaceID == "workspace-1")
         #expect(parsed.sourceSessionID == "session-source")
-        #expect(parsed.fileCandidatePath == "oppi-jZhDRKeV.md")
+        #expect(parsed.fileCandidatePath == "oppi-jZhDRKeV")
     }
 
     @Test func givenLabeledWikiLinkThenVisibleTextUsesLabelAndTargetUsesPath() throws {
@@ -1000,7 +1000,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "notes/sessions/oppi-jZhDRKeV")
-        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV.md")
+        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV")
     }
 
     @Test func givenMarkdownExtensionInTargetThenPathIsPreserved() throws {
@@ -1058,7 +1058,7 @@ struct WorkspaceWikiLinkRenderingTests {
         let url = try firstLink(in: attributed)
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "./topic")
-        #expect(parsed.fileCandidatePath == "notes/sessions/topic.md")
+        #expect(parsed.fileCandidatePath == "notes/sessions/topic")
     }
 
     @Test func givenIgnoredInternalReportWikiLinkThenCandidatePathRemainsUnchanged() throws {
@@ -1236,8 +1236,8 @@ struct WorkspaceWikiLinkRenderingTests {
 
     @Test func givenRelativeWikiLinkInsideHostMarkdownThenItStaysAHostFileCandidate() throws {
         let cases: [(source: String, directory: String, expected: String)] = [
-            ("[[./topic]]", "/tmp", "/tmp/topic.md"),
-            ("[[../topic]]", "/tmp/notes", "/tmp/topic.md"),
+            ("[[./topic]]", "/tmp", "/tmp/topic"),
+            ("[[../topic]]", "/tmp/notes", "/tmp/topic"),
         ]
 
         for item in cases {
@@ -1802,7 +1802,7 @@ struct StandardMarkdownFileLinkTests {
             sourceDirectory: "notes/sessions"
         ))
         let paths = resourceLinks(in: attributed).compactMap(\.fileCandidatePath)
-        #expect(paths == ["topic.md", "notes/sessions/topic.md"])
+        #expect(paths == ["topic", "notes/sessions/topic.md"])
     }
 
     @Test(arguments: [
@@ -3252,7 +3252,7 @@ struct TableCellInlineContentTests {
         let parsed = try #require(ResourceReferenceURL.parse(url))
         #expect(parsed.target == "notes/sessions/oppi-jZhDRKeV")
         #expect(parsed.workspaceID == "workspace-1")
-        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV.md")
+        #expect(parsed.fileCandidatePath == "notes/sessions/oppi-jZhDRKeV")
     }
 }
 
