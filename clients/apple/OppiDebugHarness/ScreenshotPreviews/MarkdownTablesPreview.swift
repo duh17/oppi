@@ -201,7 +201,8 @@ final class MarkdownMathPreviewController: PreviewRootController {
             MarkdownMessageContentController(
                 message: VegaLiteChartsPreviewFixture.message,
                 scrollIdentifier: "markdownMath.scroll",
-                resourceAccess: VegaLiteChartsPreviewFixture.resourceAccess
+                resourceAccess: VegaLiteChartsPreviewFixture.resourceAccess,
+                reviewComments: true
             )
         case "parity":
             MarkdownMessageContentController(
@@ -311,6 +312,8 @@ private final class MarkdownMessageContentController: UIViewController {
     private let scrollIdentifier: String
     private let streams: Bool
     private let resourceAccess: MarkdownResourceAccess
+    /// A preview of a chat can stage a chart's card action; the charts page passes one.
+    private let reviewComments: Bool
     private var appliedWidth: CGFloat = 0
     private var streamedByteCount = 0
     private var streamTimer: Timer?
@@ -321,14 +324,24 @@ private final class MarkdownMessageContentController: UIViewController {
         message: String,
         scrollIdentifier: String,
         streams: Bool = false,
-        resourceAccess: MarkdownResourceAccess = .empty
+        resourceAccess: MarkdownResourceAccess = .empty,
+        reviewComments: Bool = false
     ) {
         self.message = message
         self.scrollIdentifier = scrollIdentifier
         self.streams = streams
         self.resourceAccess = resourceAccess
+        self.reviewComments = reviewComments
         super.init(nibName: nil, bundle: nil)
     }
+
+    /// A chat's review-comment router, with a stash that accepts a staged comment. One per
+    /// preview, so a layout pass does not rebuild the configuration it is bound to.
+    private lazy var previewRouter = ReviewCommentSelectionRouter(
+        dispatch: { _ in },
+        inlineSave: { _, _ in true },
+        stash: PreviewReviewCommentStash()
+    )
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
@@ -364,6 +377,10 @@ private final class MarkdownMessageContentController: UIViewController {
                 content: message,
                 isStreaming: false,
                 themeID: ThemeRuntimeState.currentThemeID(),
+                reviewCommentSelectionRouter: reviewComments ? previewRouter : nil,
+                reviewCommentSourceContext: reviewComments
+                    ? ReviewCommentSourceContext(sessionId: "preview", surface: .assistantCodeBlock, languageHint: "vega-lite")
+                    : nil,
                 resourceAccess: resourceAccess
             ))
             return
@@ -394,5 +411,14 @@ private final class MarkdownMessageContentController: UIViewController {
             scrollView.accessibilityIdentifier = "markdownMath.streamDone"
         }
     }
+}
+
+/// The preview's staged-comment stash: it takes what the card's action stages.
+@MainActor
+private final class PreviewReviewCommentStash: ReviewCommentStashHandling {
+    var stagedComments: [ReviewComment] { [] }
+    var stagedCount: Int { 0 }
+    func update(_ comment: ReviewComment, body: String) -> String? { nil }
+    func delete(_ comment: ReviewComment) {}
 }
 #endif

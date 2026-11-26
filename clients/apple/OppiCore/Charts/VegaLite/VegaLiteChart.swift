@@ -42,25 +42,48 @@ struct VegaLiteChart: Equatable, Sendable {
 
     // MARK: Preparation
 
-    /// Builds the chart from the spec and the bytes of each file it reads
-    /// (keyed by `data.url` as written). Runs off the main thread under
-    /// `deadline`; throws the card's reason when a budget is exceeded.
+    /// Builds the chart from the spec, the bytes of each file it reads (keyed by `data.url` as
+    /// written), and the document's named inline data (keyed by the name a fence carries). Runs off
+    /// the main thread under `deadline`; throws the card's reason when a budget is exceeded or a
+    /// named data block is missing.
     static func prepare(
         _ spec: Spec,
         files: [String: Data],
+        named: VegaLiteNamedData = VegaLiteNamedData(),
         deadline: VegaLiteDeadline
     ) throws(VegaLiteFailure) -> VegaLiteChart {
         let parse = implicitParse(spec)
         var loaded: [String: VegaLiteTable] = [:]
+        var namedTables: [String: VegaLiteTable] = [:]
         var layers: [Layer] = []
 
         func source(_ data: Spec.DataSource) throws(VegaLiteFailure) -> VegaLiteTable {
             switch data {
             case .values(let values):
                 return VegaLiteTable.fromInline(values, parse: parse)
+            case .named(let name):
+                if let table = namedTables[name] { return table }
+                guard !named.duplicates.contains(name) else {
+                    throw .invalid(VegaLiteReason.namedDataDuplicate.text(["name": name]))
+                }
+                guard let fence = named[name] else {
+                    throw .invalid(VegaLiteReason.namedDataMissing.text(["name": name]))
+                }
+                // A named fence types its values the way a CSV file of that name would.
+                let table = try VegaLiteTable.load(
+                    bytes: Data(fence.text.utf8),
+                    path: "\(name).\(fence.language)",
+                    format: Spec.DataFormat(),
+                    parse: parse,
+                    deadline: deadline
+                )
+                namedTables[name] = table
+                return table
             case .url(let url, let format):
                 if let table = loaded[url] { return table }
-                guard let bytes = files[url] else { throw .unavailable("\(url) could not be read") }
+                guard let bytes = files[url] else {
+                    throw .unavailable(VegaLiteReason.fileUnreadable.text(["file": VegaLiteTable.fileName(url)]))
+                }
                 var fileParse = parse
                 for (field, type) in format.parse { fileParse[field] = type }
                 let table = try VegaLiteTable.load(bytes: bytes, path: url, format: format, parse: fileParse, deadline: deadline)

@@ -24,6 +24,7 @@ export const MOBILE_OUTPUT_GUIDE = [
   "- Session link: [label](oppi://session/<full-session-id>); never write history://, agent:// or proc:// links for the user.",
   "- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey, and kanban.",
   "- ```geojson or ```topojson renders an interactive map.",
+  '- ```vega-lite draws a native chart (Altair `chart.to_json()` works). Data: `data.url` to a workspace CSV/TSV/JSON, or `"data": {"name": "N"}` for a ```csv id=N fence in the same message.',
   "- Inline and display math render, including align, gather, cases, matrices, \\color, \\overset, \\substack, and \\tag. \\newcommand, array, multline, \\cancel, \\not, and \\textbf show as source.",
   "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (also in table cells), an <hr> line, and hidden <!-- comments -->. Other HTML, footnotes, and callouts show as text.",
   "- Linked CSV, HTML, Org, .mmd, GeoJSON, and PDF files open in rendered viewers.",

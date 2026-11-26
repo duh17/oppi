@@ -23,6 +23,7 @@ Oppi brings [Pi](https://github.com/earendil-works/pi) coding sessions to iPhone
 ## Build and Test Rules
 
 - Build, test, and validation guides are the `oppi-dev` skill. A worktree does not list it; read `.pi/skills/oppi-dev/SKILL.md` in the main checkout, the first entry of `git worktree list`.
+- Charts in Markdown are ` ```vega-lite ` blocks: read `dev/vega-lite-views.md` before writing one, and check it with `bun scripts/vega-lite/check-view.ts`.
 - `Oppi.xcodeproj` is generated and untracked. Edit `project.yml`, put plist keys under `info.properties`, and run `clients/apple/scripts/generate-project.sh` (pinned xcodegen; it also copies in the tracked `Package.resolved`).
 - Use `dev/testing/README.md` for commands, schemes, and Swift Testing filters. Run the smallest documented check that proves the change; record video only for UI appearance, animation, or interaction.
 - Simulators are shared by every session on the machine: build, test, and capture through `clients/apple/scripts/sim-pool.sh`. Bare `xcodebuild` needs a unique `-derivedDataPath`. Preserve the runner's summary and log paths. On failure or a stall, inspect the log and active build processes before retrying.

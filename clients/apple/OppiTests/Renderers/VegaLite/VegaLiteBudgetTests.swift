@@ -40,8 +40,9 @@ struct VegaLiteBudgetTests {
 
     @Test func rowsMarksAndTimeOverBudgetSaySo() {
         let rows = "x\n" + String(repeating: "1\n", count: VegaLiteBudget.parsedRows + 1)
+        // The card names the row it stopped on: the first one over the cap.
         #expect(failure { _ = try prepare(#"{"data": {"url": "a.csv"}, "mark": "line"}"#, files: ["a.csv": Data(rows.utf8)]) }
-            == .tooLarge("a.csv has more than 100,000 rows (cap 100,000)"))
+            == .tooLarge("a.csv has 100,001 rows (cap 100,000)"))
 
         let bars = "x\n" + (0..<6_000).map(String.init).joined(separator: "\n")
         let tooMany = failure { _ = try prepare(#"{"data": {"url": "b.csv"}, "mark": "bar", "encoding": {"x": {"field": "x"}}}"#, files: ["b.csv": Data(bars.utf8)]) }

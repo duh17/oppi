@@ -36,11 +36,22 @@ enum VegaLiteChartLoader {
     struct Source {
         let resourceAccess: MarkdownResourceAccess
         let sourceDirectory: String?
+        /// The message's named inline data: what a block reads with `"data": {"name": ...}`.
+        let namedData: VegaLiteNamedData
 
+        init(resourceAccess: MarkdownResourceAccess, sourceDirectory: String?, namedData: VegaLiteNamedData = VegaLiteNamedData()) {
+            self.resourceAccess = resourceAccess
+            self.sourceDirectory = sourceDirectory
+            self.namedData = namedData
+        }
+
+        /// The named data is part of the scope: two messages can draw the same spec from
+        /// different fences.
         fileprivate var cacheKey: String {
             let identity = resourceAccess.identity
-            return [identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID, sourceDirectory]
-                .map { $0 ?? "-" }.joined(separator: "|")
+            let scope = [identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID, sourceDirectory]
+            let named = namedData.isEmpty ? "-" : VegaLiteChartLoader.digest(namedData)
+            return (scope.map { $0 ?? "-" } + [named]).joined(separator: "|")
         }
     }
 
@@ -115,11 +126,16 @@ enum VegaLiteChartLoader {
             }
         }
 
+        let named = source.namedData
         let preparation = Task.detached(priority: .userInitiated) { () -> Result<VegaLiteChartDocument, VegaLiteFailure> in
             let deadline = VegaLiteDeadline(isCancelled: { Task.isCancelled })
             do throws(VegaLiteFailure) {
-                let chart = try VegaLiteChart.prepare(spec, files: files, deadline: deadline)
-                return .success(VegaLiteChartDocument(source: code, chart: chart, identity: identity(code: code, files: files)))
+                let chart = try VegaLiteChart.prepare(spec, files: files, named: named, deadline: deadline)
+                return .success(VegaLiteChartDocument(
+                    source: code,
+                    chart: chart,
+                    identity: identity(code: code, files: files, named: named)
+                ))
             } catch {
                 return .failure(error)
             }
@@ -135,14 +151,94 @@ enum VegaLiteChartLoader {
         }
     }
 
-    nonisolated private static func identity(code: String, files: [String: Data]) -> String {
+    nonisolated private static func identity(code: String, files: [String: Data], named: VegaLiteNamedData) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(code.utf8))
         for url in files.keys.sorted() {
             hasher.update(data: Data(url.utf8))
             if let data = files[url] { hasher.update(data: data) }
         }
+        if !named.isEmpty { hasher.update(data: Data(digest(named).utf8)) }
         return "vega-lite:" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A stable key for the message's named data, in name order.
+    nonisolated static func digest(_ named: VegaLiteNamedData) -> String {
+        var hasher = SHA256()
+        for name in named.sources.keys.sorted() {
+            guard let source = named.sources[name] else { continue }
+            hasher.update(data: Data(name.utf8))
+            hasher.update(data: Data(source.language.utf8))
+            hasher.update(data: Data(source.text.utf8))
+        }
+        for name in named.duplicates.sorted() { hasher.update(data: Data(name.utf8)) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: Named inline data
+
+    /// The named inline data of a message: a ` ```csv id=NAME ` (or `tsv`) fence at the top level
+    /// makes its text the data any block in the same message reads with `"data": {"name": "NAME"}`.
+    /// A fence still streaming is not data yet, one indented into a list is not read, and a name two
+    /// fences share is ambiguous, so neither is read.
+    nonisolated static func namedData(in document: String) -> VegaLiteNamedData {
+        var data = VegaLiteNamedData()
+        let lines = document.components(separatedBy: "\n")
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            index += 1
+            guard let opener = FenceOpener(line: line) else { continue }
+            let bodyStart = index
+            while index < lines.count, !opener.closes(lines[index]) { index += 1 }
+            guard index < lines.count else { break }
+            let body = lines[bodyStart ..< index].joined(separator: "\n")
+            index += 1
+            guard let name = opener.dataName else { continue }
+            data.add(VegaLiteNamedSource(language: opener.language ?? "csv", text: body), name: name)
+        }
+        return data
+    }
+
+    /// An opening code fence of a Markdown document, as the app's parser reads one.
+    private struct FenceOpener {
+        let character: Character
+        let count: Int
+        /// The info string's first token, lowercased.
+        let language: String?
+        /// The `id=NAME` a data fence carries.
+        let dataName: String?
+
+        init?(line: String) {
+            var rest = Substring(line)
+            var indent = 0
+            while rest.first == " ", indent < 3 { rest = rest.dropFirst(); indent += 1 }
+            guard let character = rest.first, character == "`" || character == "~" else { return nil }
+            var count = 0
+            while rest.first == character { rest = rest.dropFirst(); count += 1 }
+            guard count >= 3 else { return nil }
+            let info = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A backtick fence's info string cannot hold a backtick (CommonMark).
+            guard character == "~" || !info.contains("`") else { return nil }
+            self.character = character
+            self.count = count
+            let tokens = info.split(whereSeparator: \.isWhitespace)
+            language = tokens.first.map { $0.lowercased() }
+            let id = tokens.dropFirst().first { $0.hasPrefix("id=") }.map { String($0.dropFirst(3)) }
+            let isDataFence = language.map { VegaLiteSubset.namedDataFenceLanguages.contains($0) } ?? false
+            dataName = isDataFence && id?.isEmpty == false ? id : nil
+        }
+
+        /// Whether `line` closes this fence: the same character, at least as many, and nothing else.
+        func closes(_ line: String) -> Bool {
+            var rest = Substring(line)
+            var indent = 0
+            while rest.first == " " { rest = rest.dropFirst(); indent += 1; if indent > 3 { return false } }
+            var count = 0
+            while rest.first == character { rest = rest.dropFirst(); count += 1 }
+            guard count >= self.count else { return false }
+            return rest.allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+        }
     }
 
     private static func fetch(_ url: String, source: Source) async -> Result<Data, VegaLiteFailure> {
@@ -167,7 +263,7 @@ enum VegaLiteChartLoader {
         } catch is CancellationError {
             return .failure(.unavailable("cancelled"))
         } catch {
-            return .failure(.unavailable("\(name) could not be read"))
+            return .failure(.unavailable(VegaLiteReason.fileUnreadable.text(["file": name])))
         }
     }
 }

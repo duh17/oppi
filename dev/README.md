@@ -8,6 +8,7 @@ In-repo guides for people and agents changing Oppi. Public user docs live in [`d
 - [Networking](networking.md): HTTPS/WSS routing, pairing trust, embedded Tailscale
 - [Telemetry](telemetry.md): diagnostics policy, catalog, storage, review commands
 - [Testing](testing/README.md): server, Apple, simulator, E2E, coverage, and gate commands
+- [Vega-Lite chart blocks](vega-lite-views.md): the chart subset contract, its data sources, and the rules a block must keep
 
 ## What belongs in dev/
 

@@ -1,0 +1,284 @@
+import { describe, expect, test } from "bun:test";
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  checkView,
+  describeBytes,
+  loadSubset,
+  reason,
+  type FileProbe,
+} from "./check-view.ts";
+
+const subset = loadSubset();
+
+function probe(files: Record<string, string | number>): FileProbe {
+  return {
+    size: (path) => {
+      const file = files[path];
+      return file === undefined
+        ? undefined
+        : typeof file === "number"
+          ? file
+          : Buffer.byteLength(file);
+    },
+    read: (path) => String(files[path] ?? ""),
+  };
+}
+
+function check(blocks: object[], files: Record<string, string | number> = {}) {
+  const text = blocks
+    .map((block) => "```vega-lite\n" + JSON.stringify(block, null, 1) + "\n```")
+    .join("\n\nProse.\n\n");
+  return checkView(text, subset, probe(files), (path) => path);
+}
+
+/** Checks a document written as Markdown, named data fences included. */
+function checkDocument(
+  text: string,
+  files: Record<string, string | number> = {},
+) {
+  return checkView(text, subset, probe(files), (path) => path);
+}
+
+const laps = "lap,pace,hr\n1,4.9,122\n2,4.7,131\n";
+const bars = {
+  data: { url: "laps.csv" },
+  mark: "bar",
+  encoding: {
+    x: { field: "lap", type: "ordinal" },
+    y: { field: "pace", type: "quantitative", scale: { domain: [5.2, 3.7] } },
+    y2: { datum: 5.2 },
+    color: {
+      field: "hr",
+      type: "quantitative",
+      scale: {
+        type: "threshold",
+        domain: [140, 150],
+        range: ["#555", "#77f", "#9e6"],
+      },
+    },
+  },
+};
+
+const namedBars = {
+  data: { name: "laps" },
+  mark: "bar",
+  encoding: {
+    x: { field: "lap", type: "ordinal" },
+    y: { field: "pace", type: "quantitative" },
+  },
+};
+
+const lapsFence = "```csv id=laps\n" + laps + "```";
+
+function documentWith(block: object, fence = lapsFence) {
+  return `${fence}\n\n\`\`\`vega-lite\n${JSON.stringify(block, null, 1)}\n\`\`\`\n`;
+}
+
+describe("check-view", () => {
+  test("a block inside the subset whose file exists is ok", () => {
+    const [result] = check([bars], { "laps.csv": laps });
+    expect(result?.verdict).toBe("ok");
+  });
+
+  test("a missing file and an oversized one print the app's own reasons", () => {
+    expect(check([bars])[0]?.errors).toEqual([
+      "spec.data: laps.csv could not be read",
+    ]);
+    expect(check([bars])[0]?.errors).toEqual([
+      `spec.data: ${reason(subset, "fileUnreadable", { file: "laps.csv" })}`,
+    ]);
+
+    const [big] = check([bars], { "laps.csv": 51 * 1024 * 1024 });
+    expect(big?.verdict).toBe("outside");
+    expect(big?.outside).toEqual([
+      "spec.data: laps.csv is 51.0 MB (cap 5.0 MB for CSV)",
+    ]);
+    expect(big?.outside).toEqual([
+      `spec.data: ${reason(subset, "fileTooLarge", {
+        file: "laps.csv",
+        size: describeBytes(51 * 1024 * 1024),
+        cap: describeBytes(subset.limits.csvBytes),
+        type: "CSV",
+      })}`,
+    ]);
+  });
+
+  test("marks, channels, and transforms outside the table fall back", () => {
+    const results = check(
+      [
+        { ...bars, mark: "arc" },
+        { ...bars, encoding: { ...bars.encoding, theta: { field: "hr" } } },
+        {
+          ...bars,
+          transform: [{ joinaggregate: [{ op: "sum", field: "hr", as: "t" }] }],
+        },
+        { ...bars, transform: [{ calculate: "random() * 2", as: "r" }] },
+      ],
+      { "laps.csv": laps },
+    );
+    expect(results.map((result) => result.verdict)).toEqual([
+      "outside",
+      "outside",
+      "outside",
+      "outside",
+    ]);
+    // The app's reason, after the location the app does not need.
+    expect(results[0]?.outside).toEqual(["spec.mark: uses the `arc` mark"]);
+    expect(results[1]?.outside).toEqual([
+      "spec.encoding.theta: uses the `theta` channel",
+    ]);
+    expect(results[2]?.outside).toEqual([
+      "spec.transform[0]: uses the `joinaggregate` transform",
+    ]);
+    expect(results[3]?.outside).toEqual([
+      "spec.transform[0]: expression function random() is outside the subset",
+    ]);
+  });
+
+  test("grouped bars are inside the subset", () => {
+    const grouped = {
+      data: { url: "laps.csv" },
+      mark: "bar",
+      encoding: {
+        x: { field: "lap", type: "ordinal" },
+        xOffset: { field: "hr" },
+        y: { field: "pace", type: "quantitative" },
+        color: { field: "hr" },
+      },
+    };
+    const [barsByHour, horizontal] = check(
+      [
+        grouped,
+        {
+          ...grouped,
+          encoding: {
+            y: grouped.encoding.x,
+            yOffset: grouped.encoding.xOffset,
+            x: grouped.encoding.y,
+            color: grouped.encoding.color,
+          },
+        },
+      ],
+      { "laps.csv": laps },
+    );
+    expect(barsByHour?.verdict).toBe("ok");
+    expect(barsByHour?.outside).toEqual([]);
+    expect(horizontal?.verdict).toBe("ok");
+  });
+
+  test("a param on a layer parent and a param read from another block are invalid", () => {
+    const tap = { name: "lap", select: { type: "point", fields: ["lap"] } };
+    const parent = {
+      data: { url: "laps.csv" },
+      params: [tap],
+      layer: [{ mark: "bar", encoding: bars.encoding }],
+    };
+    const reader = {
+      ...bars,
+      encoding: {
+        ...bars.encoding,
+        opacity: { condition: { param: "lap", value: 1 }, value: 0.3 },
+      },
+    };
+    const definer = { ...bars, params: [tap] };
+    const [onParent, , readsForeign] = check([parent, definer, reader], {
+      "laps.csv": laps,
+    });
+    expect(onParent?.errors[0]).toContain("[layer parent]");
+    expect(readsForeign?.errors[0]).toContain("[standalone]");
+  });
+
+  test("labelExpr may use the subset's functions", () => {
+    const paced = {
+      ...bars,
+      encoding: {
+        ...bars.encoding,
+        y: {
+          ...bars.encoding.y,
+          axis: {
+            labelExpr:
+              "floor(datum.value) + ':' + round((datum.value % 1) * 60)",
+          },
+        },
+      },
+    };
+    expect(check([paced], { "laps.csv": laps })[0]?.verdict).toBe("ok");
+  });
+});
+
+describe("check-view named data", () => {
+  test("a csv fence anywhere in the document is the data a block names", () => {
+    const [after] = checkDocument(documentWith(namedBars));
+    expect(after?.verdict).toBe("ok");
+    // Order does not matter: the block can come first.
+    const [before] = checkDocument(
+      `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n${lapsFence}\n`,
+    );
+    expect(before?.verdict).toBe("ok");
+  });
+
+  test("a tsv fence parses as tab-separated data", () => {
+    const tsv = "```tsv id=laps\nlap\tpace\n1\t4.9\n2\t4.7\n```";
+    const [result] = checkDocument(documentWith(namedBars, tsv));
+    expect(result?.verdict).toBe("ok");
+  });
+
+  test("a missing name is invalid with the app's reason", () => {
+    const [result] = checkDocument(documentWith(namedBars, ""));
+    expect(result?.verdict).toBe("invalid");
+    expect(result?.errors).toEqual([
+      "spec.data: no data named laps in this message",
+    ]);
+    expect(result?.errors).toEqual([
+      `spec.data: ${reason(subset, "namedDataMissing", { name: "laps" })}`,
+    ]);
+  });
+
+  test("a name two fences share is ambiguous, so neither is read", () => {
+    const [result] = checkDocument(
+      documentWith(namedBars, `${lapsFence}\n\n${lapsFence}`),
+    );
+    expect(result?.verdict).toBe("invalid");
+    expect(result?.errors).toEqual([
+      "spec.data: two `laps` data blocks in this message",
+    ]);
+  });
+
+  test("a fence still open, an indented fence, and a plain csv fence are not data", () => {
+    const stillOpen = `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n\`\`\`csv id=laps\n${laps}`;
+    expect(checkDocument(stillOpen)[0]?.errors).toEqual([
+      "spec.data: no data named laps in this message",
+    ]);
+
+    // A fence indented into a list item is that item's code block, not the document's data.
+    const indented = `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n- a step\n\n    \`\`\`csv id=laps\n    lap,pace\n    1,4.9\n    \`\`\`\n`;
+    expect(checkDocument(indented)[0]?.errors).toEqual([
+      "spec.data: no data named laps in this message",
+    ]);
+
+    const noId = `\`\`\`csv\n${laps}\`\`\`\n\n\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n`;
+    expect(checkDocument(noId)[0]?.errors).toEqual([
+      "spec.data: no data named laps in this message",
+    ]);
+  });
+
+  test("an inline data fence is not a file read", () => {
+    const [result] = checkDocument(documentWith(namedBars));
+    expect(result?.warnings).toEqual([]);
+  });
+});
+
+describe("check-view on the guidance doc's example", () => {
+  const doc = readFileSync(
+    join(import.meta.dir, "..", "..", "dev", "vega-lite-views.md"),
+    "utf8",
+  );
+
+  test("the chart example in dev/vega-lite-views.md draws from its own csv fence", () => {
+    const results = checkDocument(doc);
+    expect(results.map((result) => result.verdict)).toEqual(["ok"]);
+  });
+});

@@ -68,6 +68,29 @@ struct VegaLiteDeadline: Sendable {
     }
 }
 
+/// A named inline data fence (` ```csv id=rows `) as the document wrote it.
+struct VegaLiteNamedSource: Equatable, Sendable {
+    /// The fence language, which is also the format its text parses as (`csv`, `tsv`).
+    let language: String
+    let text: String
+}
+
+/// A message's named inline data. Resolution is document-scoped and order-independent: a chart
+/// reads `"data": {"name": "rows"}` from a fence anywhere in the same message.
+struct VegaLiteNamedData: Equatable, Sendable {
+    private(set) var sources: [String: VegaLiteNamedSource] = [:]
+    /// Names two fences share. A chart cannot tell which one it means, so both stay unread.
+    private(set) var duplicates: Set<String> = []
+
+    var isEmpty: Bool { sources.isEmpty }
+
+    subscript(name: String) -> VegaLiteNamedSource? { sources[name] }
+
+    mutating func add(_ source: VegaLiteNamedSource, name: String) {
+        if sources[name] != nil { duplicates.insert(name) } else { sources[name] = source }
+    }
+}
+
 /// Rows of one data source, column-major by name and row-major in storage.
 /// Transforms append columns; every row has every column.
 struct VegaLiteTable: Equatable, Sendable {
@@ -129,7 +152,12 @@ struct VegaLiteTable: Equatable, Sendable {
         let type = formatType(path: path, format: format)
         let cap = type == "json" ? VegaLiteBudget.jsonBytes : VegaLiteBudget.csvBytes
         guard bytes.count <= cap else {
-            throw .tooLarge("\(fileName(path)) is \(VegaLiteBudget.describeBytes(bytes.count)) (cap \(VegaLiteBudget.describeBytes(cap)) for \(type.uppercased()))")
+            throw .tooLarge(VegaLiteReason.fileTooLarge.text([
+                "file": fileName(path),
+                "size": VegaLiteBudget.describeBytes(bytes.count),
+                "cap": VegaLiteBudget.describeBytes(cap),
+                "type": type.uppercased(),
+            ]))
         }
         try deadline.check()
         var table: VegaLiteTable
@@ -173,7 +201,11 @@ struct VegaLiteTable: Equatable, Sendable {
             record.removeAll(keepingCapacity: true)
             if records.count & 4095 == 0 { try deadline.check() }
             if records.count > VegaLiteBudget.parsedRows + 1 {
-                throw .tooLarge("\(fileName(path)) has more than \(VegaLiteBudget.parsedRows.formatted()) rows (cap \(VegaLiteBudget.parsedRows.formatted()))")
+                throw .tooLarge(VegaLiteReason.fileTooManyRows.text([
+                    "file": fileName(path),
+                    "rows": VegaLiteReason.rows(records.count - 1),
+                    "cap": VegaLiteReason.rows(VegaLiteBudget.parsedRows),
+                ]))
             }
         }
         var start = bytes.startIndex
@@ -241,7 +273,11 @@ struct VegaLiteTable: Equatable, Sendable {
         }
         guard let items = root as? [Any] else { throw .invalid("\(fileName(path)) is not an array of rows") }
         guard items.count <= VegaLiteBudget.parsedRows else {
-            throw .tooLarge("\(fileName(path)) has \(items.count) rows (cap \(VegaLiteBudget.parsedRows))")
+            throw .tooLarge(VegaLiteReason.fileTooManyRows.text([
+                "file": fileName(path),
+                "rows": VegaLiteReason.rows(items.count),
+                "cap": VegaLiteReason.rows(VegaLiteBudget.parsedRows),
+            ]))
         }
         return fromRows(items.map(jsonValue))
     }

@@ -99,6 +99,7 @@ final class NativeVegaLiteBlockView: UIView {
     func applyAsChart(code: String, source: VegaLiteChartLoader.Source, palette: ThemePalette) {
         let sameBlock = self.code == code && self.source?.resourceAccess.identity == source.resourceAccess.identity
             && self.source?.sourceDirectory == source.sourceDirectory
+            && self.source?.namedData == source.namedData
         if sameBlock, self.palette?.uiCache === palette.uiCache, document != nil || cardView != nil || loadTask != nil {
             return
         }
@@ -157,7 +158,12 @@ final class NativeVegaLiteBlockView: UIView {
             guard let palette else { return }
             chartView.isHidden = true
             heightConstraint?.isActive = false
-            let card = VegaLiteFallbackCardView(fallback: fallback, palette: palette)
+            let canSendToAgent = reviewCommentSelectionRouter != nil && reviewCommentSourceContext != nil
+            let card = VegaLiteFallbackCardView(
+                fallback: fallback,
+                palette: palette,
+                sendToAgent: canSendToAgent ? { [weak self] in self?.sendToAgent(fallback) } : nil
+            )
             card.translatesAutoresizingMaskIntoConstraints = false
             addSubview(card)
             NSLayoutConstraint.activate([
@@ -232,6 +238,21 @@ final class NativeVegaLiteBlockView: UIView {
         let size: CGSize
     }
 
+    /// Hands a failure back to the agent: the block's own spec, quoted in a review
+    /// comment staged for the next message, with the reason the card shows. The chat
+    /// stages it in one tap; a surface without an inline composer opens the comment
+    /// itself.
+    private func sendToAgent(_ fallback: VegaLiteFallback) {
+        guard let router = reviewCommentSelectionRouter, let sourceContext = reviewCommentSourceContext else { return }
+        let request = ReviewCommentSelectionRequest(selectedText: fallback.source, source: sourceContext)
+        guard router.supportsInlineCommentComposer else {
+            router.dispatch(request)
+            return
+        }
+        let body = String(localized: "This chart didn't draw: \(fallback.failure.reason). Please fix the spec before sending it again.")
+        Task { _ = await router.saveInlineComment(body: body, request: request) }
+    }
+
     private func showRaster(_ raster: RasterBox, palette: ThemePalette) {
         chartView.isHidden = false
         chartView.backgroundColor = palette.ui.bgHighlight
@@ -295,10 +316,11 @@ final class NativeVegaLiteBlockView: UIView {
 }
 
 /// The card a block shows instead of a chart: its title, one line on why,
-/// and (unless it is only too large) its spec.
+/// its spec, and — when the chat can stage a comment — a way to hand the
+/// failure back to the agent that wrote the block.
 @MainActor
 final class VegaLiteFallbackCardView: UIView {
-    init(fallback: VegaLiteFallback, palette: ThemePalette) {
+    init(fallback: VegaLiteFallback, palette: ThemePalette, sendToAgent: (() -> Void)? = nil) {
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgHighlight
         layer.cornerRadius = 8
@@ -340,6 +362,26 @@ final class VegaLiteFallbackCardView: UIView {
         reason.text = Self.reasonLine(fallback.failure)
         reason.accessibilityIdentifier = "vegaLite.card.reason"
         stack.addArrangedSubview(reason)
+
+        if let sendToAgent {
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = String(localized: "Send to agent")
+            configuration.image = UIImage(systemName: "arrow.up.message")
+            configuration.imagePadding = 6
+            configuration.contentInsets = .zero
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = UIFontMetrics(forTextStyle: .footnote)
+                    .scaledFont(for: .systemFont(ofSize: 13, weight: .semibold))
+                return attributes
+            }
+            let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in sendToAgent() })
+            button.tintColor = palette.ui.syntaxKeyword
+            button.contentHorizontalAlignment = .leading
+            button.accessibilityIdentifier = "vegaLite.card.sendToAgent"
+            button.accessibilityHint = String(localized: "Stages this reason and the chart's spec as a comment for the agent")
+            stack.addArrangedSubview(button)
+        }
 
         if case .tooLarge = fallback.failure {
             return

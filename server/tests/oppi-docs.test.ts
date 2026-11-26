@@ -135,6 +135,21 @@ describe("Oppi documentation prompt hint", () => {
   });
 });
 
+// The guide is prompt text paid on every session, so the chart guidance is one line: the block and
+// both routes to its data. A command only this repo's checkout has stays out of it.
+describe("Mobile Output Guide charts", () => {
+  it("names the vega-lite block and both routes to its data, and no repo-only command", () => {
+    const lines = buildMobileOutputGuide().split("\n");
+    const block = lines.find((line) => line.startsWith("- ```vega-lite"));
+    expect(block).toContain("native chart");
+    expect(block).toContain("chart.to_json()");
+    expect(block).toContain("data.url");
+    expect(block).toContain("```csv id=N");
+    expect(block).toContain('"data": {"name": "N"}');
+    expect(lines.filter((line) => line.includes("check-view.ts"))).toEqual([]);
+  });
+});
+
 // The guide teaches agents the oppi:// links they write. Each one, with its placeholders filled, must
 // be a decoding vector in protocol/links.json, whose every vector Apple PaneLinkCodecTests decodes:
 // a link the guide shows always opens in the app.

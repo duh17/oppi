@@ -4,9 +4,11 @@ import Foundation
 /// The `markdown-math` preview's `charts` page (`SCREENSHOT_MATH_PAGE=charts`):
 /// one assistant message with Vega-Lite blocks reading workspace files: a pace
 /// line over zone bands, laps coloured by heart-rate zone (threshold), monthly
-/// spending against budget, a block outside the native subset, and a
-/// 1,000,000-row CSV that must show "Too large to draw here" without a hang.
-/// The data is generated, deterministic, and shaped like a real long run.
+/// spending against budget, weekly volume from a `csv id=` fence in the reply
+/// itself, a block naming data the message does not carry (its card offers
+/// "Send to agent"), and a 1,000,000-row CSV that must show "Too large to draw
+/// here" without a hang. The data is generated, deterministic, and shaped like
+/// a real long run.
 enum VegaLiteChartsPreviewFixture {
     static let message = #"""
     ## Long run · 29.9 km
@@ -76,6 +78,34 @@ enum VegaLiteChartsPreviewFixture {
        {"c": "Dining", "m": "Sep", "v": 220}, {"c": "Dining", "m": "Oct", "v": 310}, {"c": "Dining", "m": "Nov", "v": 395}]},
      "mark": "bar",
      "encoding": {"x": {"field": "c", "type": "nominal"}, "xOffset": {"field": "m"}, "y": {"field": "v", "type": "quantitative"}, "color": {"field": "m"}}}
+    ```
+
+    The last six weeks, straight from this reply:
+
+    ```csv id=weeks
+    week,km,quality
+    1,42.5,Easy
+    2,48.1,Easy
+    3,55.0,Build
+    4,61.2,Build
+    5,38.4,Taper
+    6,29.9,Race
+    ```
+
+    ```vega-lite
+    {"title": "Weekly volume", "data": {"name": "weeks"}, "height": 170,
+     "mark": {"type": "bar", "cornerRadiusEnd": 3},
+     "encoding": {"x": {"field": "week", "type": "ordinal", "title": "Week"},
+                  "y": {"field": "km", "type": "quantitative", "title": "km"},
+                  "color": {"field": "quality", "type": "nominal", "legend": {"orient": "top"}}}}
+    ```
+
+    A block naming data this message does not carry:
+
+    ```vega-lite
+    {"title": "Race summary", "data": {"name": "summary"}, "height": 150, "mark": "bar",
+     "encoding": {"x": {"field": "split", "type": "ordinal", "title": "Split"},
+                  "y": {"field": "pace", "type": "quantitative", "title": "Pace"}}}
     ```
 
     Every second of the run, straight from the watch:

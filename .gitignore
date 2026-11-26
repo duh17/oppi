@@ -39,6 +39,8 @@ scripts/*
 !scripts/file-line-budget-baseline.json
 !scripts/pre-push-plan.ts
 !scripts/pre-push-plan.test.ts
+!scripts/vega-lite/
+!scripts/vega-lite/**
 !scripts/heavy.sh
 !scripts/heavy.test.ts
 !scripts/batch-gate.ts

@@ -36,7 +36,7 @@ struct VegaLiteSpec: Equatable, Sendable {
         guard source.utf8.count <= maxSourceBytes else {
             throw .invalid("the spec is \(source.utf8.count / 1024) KB (cap \(maxSourceBytes / 1024) KB)")
         }
-        guard let json = OrderedJSON.parse(source) else { throw .invalid("the spec is not valid JSON") }
+        guard let json = OrderedJSON.parse(source) else { throw .invalid(VegaLiteReason.invalidJSON.text()) }
         guard case .object = json else { throw .invalid("the spec is not a JSON object") }
         var params = Set<String>()
         collectParams(json, into: &params)
@@ -90,6 +90,8 @@ struct VegaLiteSpec: Equatable, Sendable {
     enum DataSource: Equatable, Sendable {
         case url(String, DataFormat)
         case values([OrderedJSON])
+        /// A ` ```csv id=NAME ` fence in the same document, resolved when the chart prepares.
+        case named(String)
     }
 
     struct DataFormat: Equatable, Sendable {
@@ -417,7 +419,7 @@ private struct SpecParser {
         if case .string(let url)? = json["url"] {
             if let scheme = url.split(separator: ":", maxSplits: 1).first, url.contains(":"),
                scheme.allSatisfy({ $0.isLetter }), scheme.count > 1 {
-                throw .outside("reads `\(url)`; data must be a local file")
+                throw .outside(VegaLiteReason.notLocalFile.text(["url": url]))
             }
             var format = Spec.DataFormat()
             if let formatJSON = json["format"] {
@@ -432,15 +434,21 @@ private struct SpecParser {
         }
         if case .array(let values)? = json["values"] {
             guard values.count <= VegaLiteBudget.inlineRows else {
-                throw .outside("has \(values.count) inline rows (cap \(VegaLiteBudget.inlineRows)); put them in a file")
+                throw .outside(VegaLiteReason.inlineTooManyRows.text([
+                    "rows": VegaLiteReason.rows(values.count),
+                    "cap": VegaLiteReason.rows(VegaLiteBudget.inlineRows),
+                ]))
             }
             return .values(values)
         }
-        if json["name"] != nil { throw .outside("uses named data") }
+        if case .string(let name)? = json["name"], !name.trimmingCharacters(in: .whitespaces).isEmpty {
+            return .named(name)
+        }
+        if json["name"] != nil { throw .invalid("data `name` must be text") }
         if json["sequence"] != nil || json["graticule"] != nil || json["sphere"] != nil {
             throw .outside("uses a data generator")
         }
-        throw .invalid("data needs a `url` or `values`")
+        throw .invalid(VegaLiteReason.dataNeedsSource.text())
     }
 
     func expression(_ text: String) throws(Issue) -> VegaLiteExpression {

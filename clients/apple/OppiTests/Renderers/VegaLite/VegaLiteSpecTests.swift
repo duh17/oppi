@@ -21,6 +21,8 @@ struct VegaLiteSpecTests {
             let windowOps, interpolations, expressionFunctions, expressionConstants: [String]
             struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows: Int }
             let limits: Limits
+            let namedDataFenceLanguages: [String]
+            let reasons: [String: String]
         }
         let table = try JSONDecoder().decode(Table.self, from: ProtocolFixtures.data("vega-lite-subset.json"))
         #expect(Set(table.topLevelKeys) == VegaLiteSubset.topLevelKeys)
@@ -46,6 +48,9 @@ struct VegaLiteSpecTests {
         #expect(table.limits.csvBytes == VegaLiteBudget.csvBytes)
         #expect(table.limits.jsonBytes == VegaLiteBudget.jsonBytes)
         #expect(table.limits.parsedRows == VegaLiteBudget.parsedRows)
+        #expect(Set(table.namedDataFenceLanguages) == VegaLiteSubset.namedDataFenceLanguages)
+        // The checker prints these templates too: an agent reads the card's reason from it.
+        #expect(table.reasons == VegaLiteReason.templates)
 
         // The parser draws every listed mark and transform, and refuses what is not listed.
         for mark in table.marks {

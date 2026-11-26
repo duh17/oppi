@@ -30,4 +30,51 @@ enum VegaLiteSubset {
         "year", "month", "date", "day", "hours",
     ]
     static let expressionConstants: Set<String> = ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"]
+    /// Fences whose `id=NAME` makes their text the message's data, read by `"data": {"name": "NAME"}`.
+    static let namedDataFenceLanguages: Set<String> = ["csv", "tsv"]
+}
+
+/// The reasons the app and `scripts/vega-lite/check-view.ts` both print, so the reason an agent
+/// reads from the checker is the one the card shows. `protocol/vega-lite-subset.json` holds
+/// the same templates (the device locale never changes them); `VegaLiteSpecTests` compares them.
+enum VegaLiteReason: String, CaseIterable, Sendable {
+    case invalidJSON
+    case notLocalFile
+    case dataNeedsSource
+    case namedDataMissing
+    case namedDataDuplicate
+    case inlineTooManyRows
+    case fileUnreadable
+    case fileTooLarge
+    case fileTooManyRows
+
+    var template: String {
+        switch self {
+        case .invalidJSON: "the spec is not valid JSON"
+        case .notLocalFile: "reads `{url}`; data must be a local file"
+        case .dataNeedsSource: "data needs a `url`, `values` or `name`"
+        case .namedDataMissing: "no data named {name} in this message"
+        case .namedDataDuplicate: "two `{name}` data blocks in this message"
+        case .inlineTooManyRows: "has {rows} inline rows (cap {cap}); put them in a file"
+        case .fileUnreadable: "{file} could not be read"
+        case .fileTooLarge: "{file} is {size} (cap {cap} for {type})"
+        case .fileTooManyRows: "{file} has {rows} rows (cap {cap})"
+        }
+    }
+
+    /// The reason with its placeholders filled: `\{name\}`, `\{url\}`, `\{file\}`, `\{size\}`, `\{cap\}`, `\{type\}`, `\{rows\}`.
+    func text(_ values: [String: String] = [:]) -> String {
+        var text = template
+        for (key, value) in values { text = text.replacingOccurrences(of: "{\(key)}", with: value) }
+        return text
+    }
+
+    /// A row count in a shared reason: grouped, and the same on a device in any locale.
+    static func rows(_ count: Int) -> String {
+        count.formatted(.number.locale(Locale(identifier: "en_US")))
+    }
+
+    static var templates: [String: String] {
+        Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0.template) })
+    }
 }

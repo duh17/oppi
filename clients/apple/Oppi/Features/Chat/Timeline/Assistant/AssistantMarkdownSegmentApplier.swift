@@ -282,6 +282,8 @@ final class AssistantMarkdownSegmentApplier {
     private var geoJSONViews: [Int: NativeGeoJSONBlockView] = [:]
     /// References to Vega-Lite chart views for in-place updates.
     private var vegaLiteViews: [Int: NativeVegaLiteBlockView] = [:]
+    /// The message's named inline data, kept for the Markdown text it was read from.
+    private var namedDataCache: (content: String, data: VegaLiteNamedData)?
     /// References to LaTeX block views for in-place updates.
     private var latexViews: [Int: NativeLatexBlockView] = [:]
     private var sourceLineRanges: [ClosedRange<Int>?] = []
@@ -1507,9 +1509,22 @@ final class AssistantMarkdownSegmentApplier {
         }
         chartView.applyAsChart(
             code: code,
-            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: sourceDirectory),
+            source: VegaLiteChartLoader.Source(
+                resourceAccess: config.resourceAccess,
+                sourceDirectory: sourceDirectory,
+                namedData: namedData(in: config.content)
+            ),
             palette: palette
         )
+    }
+
+    /// The message's named inline data (` ```csv id=NAME ` fences), read once per distinct
+    /// Markdown text and only when a chart needs it.
+    private func namedData(in content: String) -> VegaLiteNamedData {
+        if let namedDataCache, namedDataCache.content == content { return namedDataCache.data }
+        let data = VegaLiteChartLoader.namedData(in: content)
+        namedDataCache = (content, data)
+        return data
     }
 
     private func applyMermaid(
