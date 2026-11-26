@@ -204,11 +204,13 @@ final class FullScreenCodeViewController: UIViewController {
         return ComposerCanvasDestinationResolver.resolve(from: presenter)
     }
 
+    /// A rendered document (Markdown or Org) opens one of its visuals (a
+    /// chart, a diagram) full screen over itself.
     var allowsFocusedVisualPreview: Bool {
-        if case .markdown = content.readingContent {
-            return true
+        switch content.readingContent {
+        case .markdown, .orgMode: true
+        default: false
         }
-        return false
     }
 
     deinit {

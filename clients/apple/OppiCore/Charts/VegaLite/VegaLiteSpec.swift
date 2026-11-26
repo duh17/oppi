@@ -112,7 +112,7 @@ struct VegaLiteSpec: Equatable, Sendable {
         case named(String)
     }
 
-    struct DataFormat: Equatable, Sendable {
+    struct DataFormat: Hashable, Sendable {
         var type: String?
         var property: String?
         var delimiter: String?

@@ -1514,7 +1514,9 @@ final class AssistantMarkdownSegmentApplier {
                 sourceDirectory: sourceDirectory,
                 namedData: namedData(in: config.content)
             ),
-            palette: palette
+            palette: palette,
+            availableWidth: preparationWidth,
+            drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously
         )
     }
 

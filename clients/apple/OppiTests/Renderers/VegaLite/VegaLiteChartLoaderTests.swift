@@ -92,4 +92,24 @@ struct VegaLiteChartLoaderTests {
         _ = try #require(chart(await VegaLiteChartLoader.load(code: spec, source: source)))
         #expect(VegaLiteChartLoader.cached(code: spec, source: source) == nil)
     }
+
+    /// A dashboard's charts share their files: three charts over one file opening
+    /// together read it once, and showing them again asks about it once.
+    @Test func chartsSharingAFileReadItOnce() async throws {
+        let file = TestServedFile(Data("week,km,hours\n1,40,3\n2,52,4\n".utf8))
+        let source = source(reading: file)
+        let specs = ["km", "hours", "week"].map { field in
+            #"{"data": {"url": "training/weekly.csv"}, "mark": "bar", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "\#(field)", "type": "quantitative"}}}"#
+        }
+        // Main-actor tasks, as the blocks of one document start their loads.
+        let loads = specs.map { spec in Task { await VegaLiteChartLoader.load(code: spec, source: source) } }
+        for load in loads { #expect(rows(await load.value) == 2) }
+        #expect(file.bodyReads == 1, "one read for three charts")
+        #expect(file.notModifiedReads == 0)
+
+        let checks = specs.map { spec in Task { await VegaLiteChartLoader.revalidated(code: spec, source: source) } }
+        for check in checks { #expect(await check.value == nil, "nothing changed") }
+        #expect(file.notModifiedReads == 1, "one 304 for three charts shown again")
+        #expect(file.bodyReads == 1)
+    }
 }

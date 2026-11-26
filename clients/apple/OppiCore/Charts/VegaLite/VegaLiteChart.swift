@@ -35,6 +35,7 @@ struct VegaLiteChart: Equatable, Sendable {
     struct DataRequest: Hashable, Sendable {
         let url: String
         let type: String
+        let format: Spec.DataFormat
     }
 
     // MARK: Requests
@@ -43,7 +44,7 @@ struct VegaLiteChart: Equatable, Sendable {
         var requests: [DataRequest] = []
         func visit(_ view: Spec.View) {
             if case .url(let url, let format)? = view.data {
-                let request = DataRequest(url: url, type: VegaLiteTable.formatType(path: url, format: format))
+                let request = DataRequest(url: url, type: VegaLiteTable.formatType(path: url, format: format), format: format)
                 if !requests.contains(request) { requests.append(request) }
             }
             view.layers.forEach(visit)
@@ -52,19 +53,30 @@ struct VegaLiteChart: Equatable, Sendable {
         return requests
     }
 
+    /// A data file's rows as read, before any chart types its columns: what
+    /// `prepare` takes in `tables`, so charts reading one file share one parse.
+    static func readTable(_ bytes: Data, for request: DataRequest, deadline: VegaLiteDeadline) throws(VegaLiteFailure) -> VegaLiteTable {
+        try VegaLiteTable.load(bytes: bytes, path: request.url, format: request.format, parse: [:], deadline: deadline)
+    }
+
     // MARK: Preparation
 
     /// Builds the chart from the spec, the bytes of each file it reads (keyed by `data.url` as
     /// written), and the document's named inline data (keyed by the name a fence carries). Runs off
     /// the main thread under `deadline`; throws the card's reason when a budget is exceeded or a
     /// named data block is missing. `selections` are the document's, for `filter {param}`; the
-    /// official renderer's first draw is `[:]` (nothing selected).
+    /// official renderer's first draw is `[:]` (nothing selected). With `missingFilesAreEmpty`, a
+    /// file not in `files` reads as no rows: the chart's frame (title, axes, a legend whose domain the
+    /// spec names) lays out before its data arrives. `tables` holds files already read
+    /// (`readTable`), keyed like `files`: they are typed here, not parsed again.
     static func prepare(
         _ spec: Spec,
         files: [String: Data],
+        tables: [String: VegaLiteTable] = [:],
         named: VegaLiteNamedData = VegaLiteNamedData(),
         deadline: VegaLiteDeadline,
-        selections: VegaLiteSelections = [:]
+        selections: VegaLiteSelections = [:],
+        missingFilesAreEmpty: Bool = false
     ) throws(VegaLiteFailure) -> VegaLiteChart {
         let parse = implicitParse(spec)
         var loaded: [String: VegaLiteTable] = [:]
@@ -97,11 +109,17 @@ struct VegaLiteChart: Equatable, Sendable {
                 return table
             case .url(let url, let format):
                 if let table = loaded[url] { return table }
-                guard let bytes = files[url] else {
-                    throw .unavailable(VegaLiteReason.fileUnreadable.text(["file": VegaLiteTable.fileName(url)]))
-                }
                 var fileParse = parse
                 for (field, type) in format.parse { fileParse[field] = type }
+                if var table = tables[url] {
+                    table.applyParse(fileParse, deadline: deadline)
+                    loaded[url] = table
+                    return table
+                }
+                guard let bytes = files[url] else {
+                    if missingFilesAreEmpty { return VegaLiteTable() }
+                    throw .unavailable(VegaLiteReason.fileUnreadable.text(["file": VegaLiteTable.fileName(url)]))
+                }
                 let table = try VegaLiteTable.load(bytes: bytes, path: url, format: format, parse: fileParse, deadline: deadline)
                 loaded[url] = table
                 return table

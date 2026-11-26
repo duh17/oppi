@@ -10,12 +10,13 @@ struct VegaLiteChartDocument: Sendable {
     let identity: String
     /// What a chart with a `filter {param}` prepares again from when one of
     /// those selections changes; nil for every other chart, so only those
-    /// keep their file bytes.
+    /// keep their files' rows.
     let inputs: Inputs?
 
     struct Inputs: Sendable {
         let spec: VegaLiteSpec
-        let files: [String: Data]
+        /// Each file's rows as read (`VegaLiteChart.readTable`).
+        let tables: [String: VegaLiteTable]
         let named: VegaLiteNamedData
         /// The identity of the chart prepared with nothing selected.
         let baseIdentity: String
@@ -33,7 +34,7 @@ struct VegaLiteChartDocument: Sendable {
         let used = filterSelections(selections)
         do throws(VegaLiteFailure) {
             let chart = try VegaLiteChart.prepare(
-                inputs.spec, files: inputs.files, named: inputs.named, deadline: VegaLiteDeadline(), selections: used
+                inputs.spec, files: [:], tables: inputs.tables, named: inputs.named, deadline: VegaLiteDeadline(), selections: used
             )
             let suffix = used.sorted { $0.key < $1.key }.map { "|\($0.key):\($0.value.signature)" }.joined()
             return Self(source: source, chart: chart, identity: inputs.baseIdentity + suffix, inputs: inputs)
@@ -69,6 +70,11 @@ enum VegaLiteBlockOutcome: Sendable {
 /// read, and only when each read named one. A cached chart shows at once;
 /// `revalidated` then asks for each file holding its version, so unchanged
 /// files answer `304` and a changed one prepares the chart again.
+///
+/// A data file is read and parsed once per version, however many charts read
+/// it (`readFile`): concurrent reads of one file join, its rows are cached
+/// under the version, and an answer about a file stands for the charts that
+/// open with it (`answerLifetime`).
 @MainActor
 enum VegaLiteChartLoader {
     struct Source {
@@ -96,9 +102,9 @@ enum VegaLiteChartLoader {
     /// A finished outcome and the versions of the data files it was prepared from.
     private final class Entry: @unchecked Sendable {
         let outcome: VegaLiteBlockOutcome
-        /// Each `data.url` the spec read, with the version read.
-        let files: [String: FileVersion]
-        init(_ outcome: VegaLiteBlockOutcome, files: [String: FileVersion]) {
+        /// Each data file the spec read, with the version read.
+        let files: [VegaLiteChart.DataRequest: FileVersion]
+        init(_ outcome: VegaLiteBlockOutcome, files: [VegaLiteChart.DataRequest: FileVersion]) {
             self.outcome = outcome
             self.files = files
         }
@@ -125,6 +131,25 @@ enum VegaLiteChartLoader {
         cache.store.object(forKey: key(code: code, source: source))?.outcome
     }
 
+    /// The size the chart's still layout takes at `config` before its files
+    /// are read: the spec laid out with no rows. That is the drawn size
+    /// whenever the rows do not change the frame (a title, axes, a set height, a
+    /// legend whose domain the spec names), so a block holds its final height
+    /// while it loads. Nil for a spec that cannot draw. Main-thread cheap: no
+    /// file is read and nothing is drawn.
+    static func frameSize(code: String, source: Source, config: RenderConfiguration) -> CGSize? {
+        guard let spec = try? VegaLiteSpec.parse(code),
+              let chart = try? VegaLiteChart.prepare(
+                  spec, files: [:], named: source.namedData, deadline: VegaLiteDeadline(), missingFilesAreEmpty: true
+              ) else { return nil }
+        return DocumentRenderPipeline.layoutGraphical(
+            renderer: VegaLiteRenderer(part: .still),
+            document: chart,
+            identity: "vega-lite-frame|\(source.cacheKey)|\(code)",
+            config: config
+        ).size
+    }
+
     /// The block's outcome: the cached one, else read and prepared.
     static func load(code: String, source: Source) async -> VegaLiteBlockOutcome {
         if let hit = cache.store.object(forKey: key(code: code, source: source)) { return hit.outcome }
@@ -139,11 +164,11 @@ enum VegaLiteChartLoader {
     static func revalidated(code: String, source: Source) async -> VegaLiteBlockOutcome? {
         let key = key(code: code, source: source)
         guard let entry = cache.store.object(forKey: key), !entry.files.isEmpty else { return nil }
-        for (url, held) in entry.files {
-            switch await fetch(url, source: source, holding: held) {
-            case .success(.notModified):
+        for (request, held) in entry.files {
+            switch await readFile(request, source: source, holding: held) {
+            case .success(let file) where file.version == held:
                 continue
-            case .success(.modified):
+            case .success:
                 guard !Task.isCancelled else { return nil }
                 let outcome = await prepareAndStore(code: code, source: source)
                 if case .chart(let fresh) = outcome, case .chart(let shown) = entry.outcome, fresh.identity == shown.identity {
@@ -188,7 +213,7 @@ enum VegaLiteChartLoader {
 
     /// The outcome, and the version of each file it read: nil when a read
     /// named none.
-    private static func prepare(code: String, source: Source) async -> (VegaLiteBlockOutcome, [String: FileVersion]?) {
+    private static func prepare(code: String, source: Source) async -> (VegaLiteBlockOutcome, [VegaLiteChart.DataRequest: FileVersion]?) {
         let parsed: Result<VegaLiteSpec, VegaLiteSpec.Issue> = await Task.detached(priority: .userInitiated) {
             do throws(VegaLiteSpec.Issue) { return .success(try VegaLiteSpec.parse(code)) } catch { return .failure(error) }
         }.value
@@ -202,22 +227,23 @@ enum VegaLiteChartLoader {
             return (.fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .outside(reason), source: code)), [:])
         }
 
-        var files: [String: Data] = [:]
-        var versions: [String: FileVersion]? = [:]
+        var tables: [String: VegaLiteTable] = [:]
+        var tokens: [String: String] = [:]
+        var versions: [VegaLiteChart.DataRequest: FileVersion]? = [:]
         var total = 0
         for request in VegaLiteChart.dataRequests(spec) {
-            switch await fetch(request.url, source: source, holding: nil) {
-            case .success(let read):
-                let data = read.data ?? Data()
-                if let version = read.version { versions?[request.url] = version } else { versions = nil }
-                total += data.count
+            switch await readFile(request, source: source, holding: nil) {
+            case .success(let file):
+                if let version = file.version { versions?[request] = version } else { versions = nil }
+                total += file.size
                 guard total <= VegaLiteBudget.viewBytes else {
                     return (.fallback(VegaLiteFallback(
                         title: spec.title, failure: .tooLarge("its files add up to more than \(VegaLiteBudget.describeBytes(VegaLiteBudget.viewBytes))"),
                         source: code
                     )), versions)
                 }
-                files[request.url] = data
+                tables[request.url] = file.table
+                tokens[request.url] = file.token
             case .failure(let fetchFailure):
                 return (.fallback(VegaLiteFallback(title: spec.title, failure: fetchFailure.failure, source: code)), versions)
             }
@@ -227,10 +253,10 @@ enum VegaLiteChartLoader {
         let preparation = Task.detached(priority: .userInitiated) { () -> Result<VegaLiteChartDocument, VegaLiteFailure> in
             let deadline = VegaLiteDeadline(isCancelled: { Task.isCancelled })
             do throws(VegaLiteFailure) {
-                let chart = try VegaLiteChart.prepare(spec, files: files, named: named, deadline: deadline)
-                let identity = identity(code: code, files: files, named: named)
+                let chart = try VegaLiteChart.prepare(spec, files: [:], tables: tables, named: named, deadline: deadline)
+                let identity = identity(code: code, files: tokens, named: named)
                 let inputs = chart.filterParams.isEmpty
-                    ? nil : VegaLiteChartDocument.Inputs(spec: spec, files: files, named: named, baseIdentity: identity)
+                    ? nil : VegaLiteChartDocument.Inputs(spec: spec, tables: tables, named: named, baseIdentity: identity)
                 return .success(VegaLiteChartDocument(source: code, chart: chart, identity: identity, inputs: inputs))
             } catch {
                 return .failure(error)
@@ -247,12 +273,13 @@ enum VegaLiteChartLoader {
         }
     }
 
-    nonisolated private static func identity(code: String, files: [String: Data], named: VegaLiteNamedData) -> String {
+    /// `files` names what each `data.url` read: its version, or its bytes' digest.
+    nonisolated private static func identity(code: String, files: [String: String], named: VegaLiteNamedData) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(code.utf8))
         for url in files.keys.sorted() {
             hasher.update(data: Data(url.utf8))
-            if let data = files[url] { hasher.update(data: data) }
+            if let token = files[url] { hasher.update(data: Data(token.utf8)) }
         }
         if !named.isEmpty { hasher.update(data: Data(digest(named).utf8)) }
         return "vega-lite:" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -337,11 +364,170 @@ enum VegaLiteChartLoader {
         }
     }
 
-    private static func fetch(_ url: String, source: Source, holding held: FileVersion?) async -> Result<FileRead, FetchFailure> {
-        let name = VegaLiteTable.fileName(url)
-        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory) else {
-            return .failure(FetchFailure(failure: .outside("reads `\(url)`; data must be a file in the workspace")))
+    // MARK: Data files
+
+    /// A data file's rows as read (`VegaLiteChart.readTable`), shared by every
+    /// chart that reads that version of the file.
+    private struct DataFile: Sendable {
+        let table: VegaLiteTable
+        let size: Int
+        /// Nil when the server named no version: the rows are used, never cached.
+        let version: FileVersion?
+        /// What the chart's identity hashes: the version, or the bytes' digest.
+        let token: String
+    }
+
+    private final class TableEntry: @unchecked Sendable {
+        let table: VegaLiteTable
+        let size: Int
+        init(table: VegaLiteTable, size: Int) {
+            self.table = table
+            self.size = size
         }
+    }
+
+    /// Parsed rows by file version and format, bounded by an estimate of their bytes.
+    private final class TableCache: @unchecked Sendable {
+        let store: NSCache<NSString, TableEntry> = {
+            let cache = NSCache<NSString, TableEntry>()
+            cache.totalCostLimit = 32 * 1024 * 1024
+            cache.name = "org.oppi.VegaLiteChartLoader.tables"
+            return cache
+        }()
+    }
+
+    private static let tables = TableCache()
+
+    private static func tableKey(_ version: FileVersion, _ request: VegaLiteChart.DataRequest) -> NSString {
+        let format = request.format
+        return "\(version.cacheKey)\u{1}\(request.type)|\(format.delimiter ?? "")|\(format.property ?? "")" as NSString
+    }
+
+    /// The last answer about a file: the version it named, when, and whether it
+    /// was a `304` to a reader holding that version.
+    private struct Answer {
+        let version: FileVersion
+        let at: ContinuousClock.Instant
+        let confirmedHeld: Bool
+    }
+
+    /// How long an answer about a file stands for other charts. Charts of one
+    /// document open within it (the first screen, then render-ahead's slices),
+    /// so each file is asked once per open, not once per chart. A load trusts
+    /// any recent answer; a revalidation trusts another revalidation's `304`,
+    /// so a chart shown again still asks once its own read is not that answer.
+    static let answerLifetime: Duration = .seconds(1)
+
+    private static var answers: [String: Answer] = [:]
+
+    /// A read of one file holding one version, in one format: charts asking
+    /// the same while it runs join it.
+    private struct ReadKey: Hashable {
+        let file: String
+        let held: FileVersion?
+        let request: VegaLiteChart.DataRequest
+    }
+
+    private static var inFlight: [ReadKey: (id: UUID, task: Task<Result<DataFile, FetchFailure>, Never>)] = [:]
+
+    /// One data file for a chart. `held` is the version a cached chart drew
+    /// (revalidation); a load holds the newest version whose rows are cached,
+    /// so an unchanged file answers `304` and is not parsed again.
+    private static func readFile(
+        _ request: VegaLiteChart.DataRequest,
+        source: Source,
+        holding explicit: FileVersion?
+    ) async -> Result<DataFile, FetchFailure> {
+        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(request.url, sourceDirectory: source.sourceDirectory) else {
+            return .failure(FetchFailure(failure: .outside("reads `\(request.url)`; data must be a file in the workspace")))
+        }
+        let identity = source.resourceAccess.identity
+        let file = ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
+            + ["\(reference.kind)", reference.path]).joined(separator: "|")
+        func cachedFile(_ version: FileVersion) -> DataFile? { cachedTable(version, request) }
+        if let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
+            // A newer version than the one held, or this version just confirmed.
+            if explicit == nil || explicit != answer.version || answer.confirmedHeld { return .success(cached) }
+        }
+        let held = explicit ?? answers[file].flatMap { cachedFile($0.version) != nil ? $0.version : nil }
+        let key = ReadKey(file: file, held: held, request: request)
+        if let running = inFlight[key] { return await running.task.value }
+        let id = UUID()
+        let task = Task { await fetchFile(request, reference: reference, source: source, holding: held) }
+        inFlight[key] = (id, task)
+        let result = await task.value
+        if inFlight[key]?.id == id { inFlight[key] = nil }
+        switch result {
+        case .success(let read):
+            if answers.count >= 256 { answers.removeAll(keepingCapacity: true) }
+            answers[file] = read.version.map { Answer(version: $0, at: .now, confirmedHeld: $0 == held) }
+        case .failure(let failure) where failure.isGone:
+            answers[file] = nil
+        case .failure:
+            break
+        }
+        return result
+    }
+
+    private static func cachedTable(_ version: FileVersion, _ request: VegaLiteChart.DataRequest) -> DataFile? {
+        tables.store.object(forKey: tableKey(version, request)).map {
+            DataFile(table: $0.table, size: $0.size, version: version, token: version.cacheKey)
+        }
+    }
+
+    /// Asks for the file holding `held`, and parses new bytes off the main thread.
+    private static func fetchFile(
+        _ request: VegaLiteChart.DataRequest,
+        reference: (kind: ResourceReferenceKind, path: String),
+        source: Source,
+        holding held: FileVersion?
+    ) async -> Result<DataFile, FetchFailure> {
+        let read: FileRead
+        switch await fetch(request.url, reference: reference, source: source, holding: held) {
+        case .success(let value): read = value
+        case .failure(let failure): return .failure(failure)
+        }
+        let data: Data
+        let version: FileVersion?
+        switch read {
+        case .notModified(let current):
+            if let file = cachedTable(current, request) { return .success(file) }
+            // Its rows were evicted while the request ran: read the bytes.
+            return await fetchFile(request, reference: reference, source: source, holding: nil)
+        case .modified(let body, let named):
+            data = body
+            version = named
+        }
+        guard data.count <= VegaLiteBudget.viewBytes else {
+            return .failure(FetchFailure(failure: .tooLarge("its files add up to more than \(VegaLiteBudget.describeBytes(VegaLiteBudget.viewBytes))")))
+        }
+        let parsed = await Task.detached(priority: .userInitiated) { () -> Result<VegaLiteTable, VegaLiteFailure> in
+            do throws(VegaLiteFailure) {
+                return .success(try VegaLiteChart.readTable(data, for: request, deadline: VegaLiteDeadline()))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch parsed {
+        case .success(let table):
+            let size = table.rows.count * max(table.fields.count, 1) * 24
+            if let version {
+                tables.store.setObject(TableEntry(table: table, size: data.count), forKey: tableKey(version, request), cost: size)
+            }
+            let token = version?.cacheKey ?? SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return .success(DataFile(table: table, size: data.count, version: version, token: token))
+        case .failure(let failure):
+            return .failure(FetchFailure(failure: failure))
+        }
+    }
+
+    private static func fetch(
+        _ url: String,
+        reference: (kind: ResourceReferenceKind, path: String),
+        source: Source,
+        holding held: FileVersion?
+    ) async -> Result<FileRead, FetchFailure> {
+        let name = VegaLiteTable.fileName(url)
         let access = source.resourceAccess
         do {
             switch reference.kind {

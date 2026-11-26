@@ -11,6 +11,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 ## Data
 
 - `data.url` reads a CSV, TSV, or JSON file: the document's folder, else the workspace root (`VegaLiteChartLoader.fetch`).
+- Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - A ` ```csv id=NAME ` or ` ```tsv id=NAME ` fence in the same message is the data a block reads with `"data": {"name": "NAME"}`. `VegaLiteChartLoader.namedData(in:)` scans for it: resolution is order-independent, the fence must sit at the top level (never in a list), a fence still streaming is not data, and a name two fences share is unreadable. Values type as a CSV file's do, from how the spec encodes them.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 
@@ -27,6 +28,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 - **A reversed axis needs a baseline.** Lower-is-better bars take a reversed `domain` *and* `y2: {"datum": <slow end>}`, or they hang from the far edge.
 - **Thresholds are the person's data**: `"scale": {"type": "threshold", "domain": [140, 150, 160, 171], "range": [five colours]}`.
 - **Oppi themes the chart.** Colours stay out unless they carry meaning (`mark.color`, a threshold `range`).
+- **Frame it in the spec.** A block holds its spec laid out with no rows while its data loads (`VegaLiteChartLoader.frameSize`); a set `height` and a colour `scale.domain` make that the drawn height, so nothing moves when it draws.
 
 ## Check a block
 
@@ -48,4 +50,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`; UI `VegaLiteInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

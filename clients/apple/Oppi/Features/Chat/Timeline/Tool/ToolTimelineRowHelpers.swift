@@ -353,6 +353,11 @@ enum ToolTimelineRowPresentationHelpers {
             if let collectionView = current as? UICollectionView {
                 return (collectionView, markdownRoot)
             }
+            // A segment view the reader parked off its list (render-ahead, a
+            // recycled cell) is still the reader's to measure.
+            if let reader = current as? NativeFullScreenMarkdownBody {
+                return (reader.collectionView, markdownRoot)
+            }
             view = current.superview
         }
         return (nil, markdownRoot)

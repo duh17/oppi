@@ -1703,9 +1703,11 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     /// ledger's heights, so growth after a block was measured (wrap or pretty
     /// JSON, a chart's card replacing its loading state) has to commit through
     /// the ledger and replace the layout. Each item asking in the same turn is
-    /// remeasured: charts whose data reads fail together all grow together.
+    /// remeasured: charts whose data reads fail together all grow together. A
+    /// view parked off the list asks too (a chart render-ahead prepared draws
+    /// later), or its row would keep the height it was parked at.
     func scheduleForcedItemRemeasure(from sourceView: UIView) {
-        guard let id = enclosingSegmentCell(from: sourceView)?.appliedSegmentID,
+        guard let id = enclosingSegmentCell(from: sourceView)?.appliedSegmentID ?? parkedSegmentID(containing: sourceView),
               let canonicalWidth = preparedCanonicalWidth,
               let token = heightLedger.workToken(
                   for: id,
@@ -1730,6 +1732,34 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         return nil
     }
 
+    /// The segment whose parked views hold `view`.
+    private func parkedSegmentID(containing view: UIView) -> MarkdownReaderSegmentID? {
+        var current: UIView? = view
+        while let candidate = current, candidate.superview !== parkedSegmentHost {
+            current = candidate.superview
+        }
+        guard let parked = current else { return nil }
+        return parkedSegmentViews.first { $0.value.contains { $0 === parked } }?.key
+    }
+
+    /// A parked segment's height, measured where it is parked: its views
+    /// stack with no spacing at the width they were parked at, as a cell
+    /// stacks them. Nothing moves, so no view prepares for display.
+    private func measureParkedSegment(_ id: MarkdownReaderSegmentID, item: Int) -> CGFloat {
+        guard let views = parkedSegmentViews[id], !views.isEmpty else { return itemHeights[item] }
+        let height = views.reduce(CGFloat(0)) { total, view in
+            // Its parked frame would otherwise pin the height being measured.
+            view.translatesAutoresizingMaskIntoConstraints = false
+            defer { view.translatesAutoresizingMaskIntoConstraints = true }
+            return total + view.systemLayoutSizeFitting(
+                CGSize(width: view.bounds.width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        return ceil(max(1, height))
+    }
+
     private func performPendingForcedItemRemeasure() {
         if isConfiguringCell {
             DispatchQueue.main.async { [weak self] in
@@ -1750,11 +1780,17 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
                   abs(canonicalWidth - token.canonicalWidth) <= 0.5,
                   let sourceView = remeasure.sourceView,
                   let item = renderedSegmentIDs.firstIndex(of: token.id),
-                  itemHeights.indices.contains(item),
-                  let cell = enclosingSegmentCell(from: sourceView),
-                  cell.appliedSegmentID == token.id else { continue }
-
-            let next = cell.measuredFittingHeight(width: canonicalWidth)
+                  itemHeights.indices.contains(item) else { continue }
+            let next: CGFloat
+            if let cell = enclosingSegmentCell(from: sourceView) {
+                guard cell.appliedSegmentID == token.id else { continue }
+                next = cell.measuredFittingHeight(width: canonicalWidth)
+            } else if parkedSegmentID(containing: sourceView) == token.id, !waitsForPreparedInternalGeometry(item) {
+                // An image reports its own prepared geometry; others are measured here.
+                next = measureParkedSegment(token.id, item: item)
+            } else {
+                continue
+            }
             guard abs(itemHeights[item] - next) > 0.5 else { continue }
 
             let commit = heightLedger.commitFinal(

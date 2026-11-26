@@ -9,8 +9,10 @@ import UIKit
 /// strip shows what that file holds, so a UI test checks the bytes on disk.
 ///
 /// `OPPI_READER_TASK_FILE` picks the file (`tasks.org` by default, `notebook.org`,
-/// `notes.md`, or one of `seedKinds`' files), and `OPPI_READER_TASK_LONG=1` adds a
-/// screenful of prose and a last task under the Org seed.
+/// `notes.md`, `charts.org`, or one of `seedKinds`' files), and `OPPI_READER_TASK_LONG=1` adds a
+/// screenful of prose and a last task under the Org seed. `OPPI_READER_TASK_SEED_DIR`
+/// names a folder on the host whose files (and subfolders) are copied in too, to
+/// open a real note with the files it links.
 /// `OPPI_READER_TASK_CHROME` picks where the viewer sits, instead of a tree pane
 /// under the stack's bar: `pushed` at the root of a stack, as the router presents
 /// a chat's file pill; `linked` embedded in a screen pushed over a Files page, as
@@ -211,6 +213,105 @@ enum ReaderTaskEditFixture {
         write(EPUBFixture.archive(files: [.init(name: "readme.txt", text: "An archive.")]), "archive.zip")
     }
 
+    /// Vega-Lite charts reading CSVs beside the note (`charts/`): one ride's heart
+    /// rate, speed and power sharing a `t1` scrub, its laps with a `lap` tap, then
+    /// weekly charts with legends, for heights and linked selections in the reader.
+    static let chartsSeed: String = {
+        func scrubbed(_ title: String, _ field: String, _ unit: String, _ color: String) -> String {
+            """
+            #+begin_src vega-lite
+            {"title": "\(title)", "height": 130,
+             "layer": [{"data": {"url": "charts/stream.csv"}, "mark": {"type": "line", "strokeWidth": 1.5, "color": "\(color)"},
+               "encoding": {"x": {"field": "min", "type": "quantitative", "title": "minutes"}, "y": {"field": "\(field)", "type": "quantitative", "title": "\(unit)", "scale": {"zero": false}}}},
+              {"data": {"url": "charts/stream.csv"}, "params": [{"name": "t1", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
+               "mark": {"type": "rule", "strokeWidth": 1.5, "color": "#e0af68"},
+               "encoding": {"x": {"field": "min", "type": "quantitative"}, "opacity": {"condition": {"param": "t1", "empty": false, "value": 1}, "value": 0},
+                "tooltip": [{"field": "min", "title": "min", "format": ".1f"}, {"field": "hr", "title": "HR"}, {"field": "power", "title": "W"}, {"field": "kmh", "title": "km/h", "format": ".1f"}]}}]}
+            #+end_src
+            """
+        }
+        func weekly(_ title: String, _ field: String, _ mark: String) -> String {
+            """
+            #+begin_src vega-lite
+            {"title": "\(title)", "data": {"url": "charts/weekly.csv"}, "height": 140, "mark": \(mark),
+             "encoding": {"x": {"field": "week", "type": "temporal", "title": null, "axis": {"format": "%b %d"}},
+              "y": {"field": "\(field)", "type": "quantitative", "title": "\(field)"},
+              "color": {"field": "sport", "type": "nominal", "title": null, "scale": {"domain": ["Run", "Ride"]}},
+              "tooltip": [{"field": "week", "type": "temporal"}, {"field": "sport"}, {"field": "\(field)"}]}}
+            #+end_src
+            """
+        }
+        return """
+        #+TITLE: Training day
+        One ride, then the weeks before it. Scrub any chart of the ride and the cursor moves on its other charts.
+
+        * Ride
+        \(scrubbed("Heart rate (bpm)", "hr", "bpm", "#f7768e"))
+
+        \(scrubbed("Speed (km/h)", "kmh", "km/h", "#7aa2f7"))
+
+        \(scrubbed("Power (W)", "power", "W", "#bb9af7"))
+
+        #+begin_src vega-lite
+        {"title": "Laps", "data": {"url": "charts/laps.csv"}, "height": 120,
+         "params": [{"name": "lap", "select": {"type": "point", "fields": ["lap"]}}],
+         "mark": {"type": "bar", "cornerRadiusEnd": 2},
+         "encoding": {"x": {"field": "lap", "type": "ordinal", "title": "lap"}, "y": {"field": "watts", "type": "quantitative", "title": "W"},
+          "opacity": {"condition": {"param": "lap", "value": 1}, "value": 0.35},
+          "tooltip": [{"field": "lap"}, {"field": "watts", "title": "W"}]}}
+        #+end_src
+
+        * Weeks
+        Hours, distance and load by sport.
+
+        \(weekly("Weekly hours", "hours", #"{"type": "bar", "width": 8}"#))
+
+        \(weekly("Weekly kilometres", "km", #"{"type": "bar", "width": 8}"#))
+
+        \(weekly("Weekly load", "load", #"{"type": "line", "strokeWidth": 2, "point": true}"#))
+
+        Last paragraph, under the charts.
+        """
+    }()
+
+    private static func seedCharts() {
+        try? FileManager.default.createDirectory(at: url(for: "charts"), withIntermediateDirectories: true)
+        let stream = (0 ... 240).map { i -> String in
+            let minute = Double(i) * 0.25
+            let hr = 118 + min(minute * 0.9, 24) + 6 * sin(minute / 3)
+            let power = 175 + 30 * sin(minute / 4) + 12 * sin(minute * 1.7)
+            let kmh = 34 + 4 * sin(minute / 5) + 1.5 * sin(minute * 1.3)
+            return String(format: "%.2f,%.0f,%.0f,%.1f", minute, hr, power, kmh)
+        }
+        let laps = (1 ... 12).map { "\($0),\(160 + ($0 * 37) % 60)" }
+        let weeks = (0 ..< 26).flatMap { week -> [String] in
+            let day = String(format: "2026-%02d-%02d", 6 + week / 4, 1 + (week % 4) * 7)
+            let ride = 3 + Double((week * 7) % 5)
+            let run = Double((week * 3) % 4)
+            return [
+                String(format: "%@,Run,%.1f,%.1f,%.0f", day, run, run * 11, run * 60),
+                String(format: "%@,Ride,%.1f,%.1f,%.0f", day, ride, ride * 33, ride * 70),
+            ]
+        }
+        func write(_ text: String, _ name: String) { try? Data(text.utf8).write(to: url(for: name), options: .atomic) }
+        write(chartsSeed, "charts.org")
+        write("min,hr,power,kmh\n" + stream.joined(separator: "\n") + "\n", "charts/stream.csv")
+        write("lap,watts\n" + laps.joined(separator: "\n") + "\n", "charts/laps.csv")
+        write("week,sport,hours,km,load\n" + weeks.joined(separator: "\n") + "\n", "charts/weekly.csv")
+    }
+
+    /// `OPPI_READER_TASK_SEED_DIR`: a host folder's files, copied in as they are.
+    private static func seedHostFolder() {
+        guard let folder = ProcessInfo.processInfo.environment["OPPI_READER_TASK_SEED_DIR"],
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return }
+        for name in names {
+            try? FileManager.default.copyItem(
+                at: URL(fileURLWithPath: folder).appendingPathComponent(name),
+                to: url(for: name)
+            )
+        }
+    }
+
     static let markdownSeed = """
     # Release plan [1/3]
 
@@ -248,6 +349,8 @@ enum ReaderTaskEditFixture {
         try? Data(flatSeed.utf8).write(to: url(for: "flat.org"), options: .atomic)
         try? Data(commandOutputSeed.utf8).write(to: url(for: "output.log"), options: .atomic)
         seedKinds()
+        seedCharts()
+        seedHostFolder()
     }
 
     static func makeClient() -> APIClient {
@@ -312,7 +415,7 @@ final class ReaderTaskEditURLProtocol: URLProtocol {
     private func file(in url: URL) -> URL? {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard let path = items.first(where: { $0.name == "path" })?.value,
-              !path.contains("/"), !path.contains("..") else { return nil }
+              !path.hasPrefix("/"), !path.contains("..") else { return nil }
         return ReaderTaskEditFixture.url(for: path)
     }
 
