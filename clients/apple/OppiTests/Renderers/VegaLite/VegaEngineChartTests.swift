@@ -4,9 +4,10 @@ import Testing
 
 /// Charts outside the native subset draw through the official Vega engine:
 /// the routing between the two, the five shapes the device trial measured
-/// (facet, `bin`, `boxplot`, `regression`, `hconcat`), the touch a drawn
-/// scene answers, and the cards that remain: a spec Vega-Lite rejects, data
-/// off the device, too many rows, and a chart over its time budget.
+/// (facet, `bin`, `boxplot`, `regression`, `hconcat`) each taken outside the
+/// subset (a nested view, an engine-only `sample`), the touch a drawn scene
+/// answers, and the cards that remain: a spec Vega-Lite rejects, data off the
+/// device, too many rows, and a chart over its time budget.
 @MainActor
 @Suite("Vega engine charts", .serialized)
 struct VegaEngineChartTests {
@@ -78,16 +79,18 @@ struct VegaEngineChartTests {
         var spec: String {
             switch self {
             case .facet:
+                // A facet inside a concat is outside the subset.
                 #"""
-                {"title": "Weekly hours by sport", "data": {"url": "training/weekly.csv"}, "columns": 1,
+                {"title": "Weekly hours by sport", "data": {"url": "training/weekly.csv"}, "vconcat": [{"columns": 1,
                  "facet": {"field": "sport", "type": "nominal", "title": null},
                  "spec": {"width": 200, "height": 80, "mark": {"type": "bar", "width": 6},
                           "encoding": {"x": {"field": "week", "type": "temporal", "title": null, "axis": {"format": "%b %d"}},
-                                       "y": {"field": "hours", "type": "quantitative", "title": "hours"}}}}
+                                       "y": {"field": "hours", "type": "quantitative", "title": "hours"}}}}]}
                 """#
             case .histogram:
+                // `sample` (every row here) is outside the subset.
                 #"""
-                {"title": "Ride distance", "data": {"name": "rides"}, "mark": "bar",
+                {"title": "Ride distance", "data": {"name": "rides"}, "transform": [{"sample": 1000}], "mark": "bar",
                  "encoding": {"x": {"bin": {"maxbins": 12}, "field": "km", "type": "quantitative", "title": "km"},
                               "y": {"aggregate": "count", "type": "quantitative", "title": "rides"}}}
                 """#
@@ -97,19 +100,20 @@ struct VegaEngineChartTests {
                     + #""encoding": {"x": {"field": "sport", "type": "nominal", "title": null}, "y": {"field": "km", "type": "quantitative"}, "#
                     + #""color": {"field": "sport", "type": "nominal", "legend": null}}}"#
             case .regression:
-                #"{"title": "Distance against heart rate", "data": {"values": \#(VegaEngineChartTests.activities)}, "layer": ["#
+                #"{"title": "Distance against heart rate", "data": {"values": \#(VegaEngineChartTests.activities)}, "transform": [{"sample": 1000}], "layer": ["#
                     + #"{"mark": {"type": "point", "filled": true}, "encoding": {"x": {"field": "km", "type": "quantitative"}, "y": {"field": "avg_hr", "type": "quantitative", "scale": {"zero": false}}}}, "#
                     + #"{"transform": [{"regression": "avg_hr", "on": "km"}], "mark": {"type": "line", "color": "firebrick"}, "#
                     + #""encoding": {"x": {"field": "km", "type": "quantitative"}, "y": {"field": "avg_hr", "type": "quantitative"}}}]}"#
             case .concat:
+                // A concat inside a concat is outside the subset.
                 #"""
-                {"data": {"url": "training/weekly.csv"}, "hconcat": [
+                {"data": {"url": "training/weekly.csv"}, "vconcat": [{"hconcat": [
                   {"title": "Weekly hours", "width": 140, "height": 100, "mark": "bar",
                    "encoding": {"x": {"field": "week", "type": "temporal", "title": null}, "y": {"field": "hours", "type": "quantitative"},
                                 "color": {"field": "sport", "type": "nominal"}}},
                   {"title": "Weekly km", "width": 140, "height": 100, "mark": "line",
                    "encoding": {"x": {"field": "week", "type": "temporal", "title": null}, "y": {"field": "km", "type": "quantitative"},
-                                "color": {"field": "sport", "type": "nominal"}}}]}
+                                "color": {"field": "sport", "type": "nominal"}}}]}]}
                 """#
             }
         }
@@ -144,7 +148,7 @@ struct VegaEngineChartTests {
         let interaction = Self.layout(scene).interaction
         let targets = try #require(interaction.indexes[0]?.targets)
         #expect(targets.count == 36)
-        let cells = Set(targets.map { interaction.cursorSpan(row: $0.row).lowerBound })
+        let cells = Set(targets.map { interaction.cursorSpan(layer: 0, row: $0.row).lowerBound })
         #expect(cells.count == 3)
     }
 
@@ -168,7 +172,8 @@ struct VegaEngineChartTests {
     @Test func dateOnlyValuesReadAsTheDayTheySayInAnyTimeZone() async throws {
         // JavaScript reads `2025-09-01` as UTC midnight, which local time west of
         // Greenwich labels Aug 31; both renderers read it as local midnight.
-        let spec = #"{"data": {"url": "training/days.csv"}, "mark": "tick", "encoding": {"x": {"field": "day", "type": "ordinal", "timeUnit": "yearmonthdate", "title": "day"}, "y": {"field": "km", "type": "quantitative"}}}"#
+        // `sample` (every row here) keeps it on the engine.
+        let spec = #"{"data": {"url": "training/days.csv"}, "transform": [{"sample": 1000}], "mark": "tick", "encoding": {"x": {"field": "day", "type": "ordinal", "timeUnit": "yearmonthdate", "title": "day"}, "y": {"field": "km", "type": "quantitative"}}}"#
         let scene = try #require(Self.scene(await Self.load(spec)))
         #expect(Self.texts(scene.root, role: "axis-label").prefix(3) == ["Sep 01, 2025", "Oct 01, 2025", "Nov 01, 2025"])
         let interaction = Self.layout(scene).interaction
@@ -215,8 +220,8 @@ struct VegaEngineChartTests {
     }
 
     @Test func specsNoRendererDrawsKeepTheirCard() async {
-        // A facet (outside the subset) whose inner view Vega-Lite itself rejects.
-        let rejected = await Self.load(#"{"data": {"values": [{"a": 1}]}, "facet": {"field": "a", "type": "nominal"}, "spec": {"mark": "pie"}}"#)
+        // A boxplot (outside the subset) Vega-Lite itself rejects: it has no continuous axis.
+        let rejected = await Self.load(#"{"data": {"values": [{"a": 1}]}, "mark": "boxplot", "encoding": {"x": {"field": "a", "type": "nominal"}}}"#)
         guard case .invalid(let reason)? = Self.failure(rejected) else {
             Issue.record("expected the card, got \(rejected)")
             return
@@ -257,15 +262,15 @@ struct VegaEngineChartTests {
         let data = #"{"values": [\#(points.joined(separator: ","))]}"#
 
         // A shape legend draws every entry in one colour: no chips.
-        // (`joinaggregate` sends it to the engine.)
-        let shapes = #"{"data": \#(data), "transform": [{"joinaggregate": [{"op": "count", "as": "n"}]}], "mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}, "shape": {"field": "c"}}}"#
+        // (`sample`, which keeps all 18 rows, sends both charts to the engine.)
+        let shapes = #"{"data": \#(data), "transform": [{"sample": 1000}], "mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}, "shape": {"field": "c"}}}"#
         let shaped = try await layout(shapes)
         #expect(shaped.interaction.legendChips.isEmpty)
         #expect(shaped.interaction.indexes[0]?.targets.count == 18)
 
         // Nine colours cycle seven accents, so "a" and "h" share one; a chip
         // hides its own category only. The rule layer, with no colour, stays.
-        let nine = #"{"data": \#(data), "layer": [{"mark": "tick", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}, "color": {"field": "c"}}}, {"mark": "rule", "encoding": {"y": {"datum": 2}, "tooltip": {"value": "goal"}}}]}"#
+        let nine = #"{"data": \#(data), "transform": [{"sample": 1000}], "layer": [{"mark": "tick", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}, "color": {"field": "c"}}}, {"mark": "rule", "encoding": {"y": {"datum": 2}, "tooltip": {"value": "goal"}}}]}"#
         let shown = try await layout(nine)
         #expect(shown.interaction.legendChips.count == 9)
         let all = try #require(shown.interaction.indexes[0]?.targets.count)

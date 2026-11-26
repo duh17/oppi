@@ -5,8 +5,13 @@ import os
 
 /// Lays one chart out for one width: header, top legends, value-axis titles,
 /// the plot with its axes and marks, then bottom labels, legends, and the
-/// reduction note. Scales are resolved twice: once on a provisional plot to
-/// measure tick labels, then on the final plot.
+/// reduction note. Scales are resolved once on a provisional plot, to measure
+/// tick labels, then moved onto the final plot.
+///
+/// A facet or concat (`VegaLiteChart.panels`) lays its panels out in a grid
+/// of equal plots (`PanelGrid`), each the single-view layout: its header, its
+/// axes, its marks. A shared scale labels its axis on the outer panels only,
+/// and titles that every panel shares are drawn once for the grid.
 ///
 /// Layers whose conditions read a selection param, and every layer after the
 /// first of them, are the selection layers: they are laid out apart
@@ -48,10 +53,11 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     /// Layers the interaction hit-tests, and where their marks were drawn.
     private var hitLayers: Set<Int> = []
     private var hits: [Int: [VegaLiteHitIndex.Target]] = [:]
-    /// Kept from `build()` so the selection layers draw again on the same plot.
-    private var finalScales: VegaLiteScales?
-    private var finalPlot: CGRect = .zero
-    private var finalAxes: [AxisPlan] = []
+    /// Kept from `build()` so the selection layers draw again on the same
+    /// plots: per panel, its scales, its plot and its axes.
+    private(set) var finalScales: [VegaLiteScales] = []
+    private(set) var finalPlots: [CGRect] = []
+    private(set) var finalAxes: [[AxisPlan]] = []
     private var selectionStart: Int?
     /// How each layer reads each channel (`ChannelPlan`), and its own colours.
     private var plans: [[ChannelPlan?]]
@@ -80,7 +86,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         fontSize = other.fontSize
         stacks = other.stacks
         finalScales = other.finalScales
-        finalPlot = other.finalPlot
+        finalPlots = other.finalPlots
         finalAxes = other.finalAxes
         selectionStart = other.selectionStart
         seriesKey = other.seriesKey
@@ -112,7 +118,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
 
     // MARK: Axis model
 
-    private struct AxisPlan {
+    struct AxisPlan {
         var key: VegaLiteScales.Key
         var orient: String
         var axis: Spec.Axis
@@ -122,6 +128,8 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         /// The tick step of a continuous axis, for its label precision.
         var step: Double?
         var isFirstY = false
+        /// A normalized stack's axis: shares, labelled as percentages.
+        var isShare = false
     }
 
     // MARK: Build
@@ -151,14 +159,22 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
 
         // Provisional pass: the domain does not depend on the range, so tick
         // labels measured here size the label columns.
-        let plotHeight = resolvedPlotHeight()
-        let provisional = CGRect(x: Axis.outerMargin, y: 0, width: contentWidth, height: plotHeight)
+        let grid = PanelGrid(chart: chart, contentWidth: contentWidth)
+        let heights = grid.panels.map { resolvedPlotHeight(panel: $0, grid: grid) }
+        let provisional = CGRect(x: Axis.outerMargin, y: 0, width: grid.estimatedPlotWidth, height: heights[0])
         let provisionalScales = VegaLiteScales(chart: chart, stacks: stacks, plot: provisional, theme: theme)
         var axes = axisPlans(provisionalScales)
+        // The panels each axis draws in.
+        var keyPanels: [VegaLiteScales.Key: [Int]] = [:]
+        for plan in axes {
+            keyPanels[plan.key] = Array(Set(provisionalScales.resolved[plan.key]?.layers.map { chart.layers[$0].panel } ?? [])).sorted()
+        }
         // Before the plot is placed only the side columns' label widths, and
         // turned x labels' heights, are read: label just those axes twice.
+        // A y axis counts its ticks on its first panel's height.
         for i in axes.indices where axes[i].key.channel == .y || abs(axes[i].axis.labelAngle ?? 0) > 0.01 {
-            fillTicks(&axes[i], scales: provisionalScales, plot: provisional)
+            let height = heights[keyPanels[axes[i].key]?.first ?? 0]
+            fillTicks(&axes[i], scales: provisionalScales, plot: CGRect(origin: provisional.origin, size: CGSize(width: provisional.width, height: height)))
         }
 
         let legends = legendPlans(provisionalScales)
@@ -173,25 +189,44 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
                 stacks[index] = VegaLiteStack(layer: layer) { self.isHiddenSeries(index, rows[$0]) }
             }
         }
+        // Each column of panels is as wide as the labels its panels show.
         let font = labelFont
-        func columnWidth(_ orient: String) -> CGFloat {
-            axes.filter { $0.orient == orient && $0.axis.labels }.flatMap(\.labels)
-                .map { min(MermaidTextUtils.lineWidth($0, font: font), contentWidth * 0.4) }.max() ?? 0
+        var leftWidths = [CGFloat](repeating: 0, count: grid.columns)
+        var rightWidths = [CGFloat](repeating: 0, count: grid.columns)
+        for plan in axes where plan.orient == "left" || plan.orient == "right" {
+            let widest = plan.labels.map { min(MermaidTextUtils.lineWidth($0, font: font), contentWidth * 0.4) }.max() ?? 0
+            for panel in keyPanels[plan.key] ?? [] where showsLabels(plan, panel: panel, grid: grid) {
+                let column = grid.column(panel)
+                if plan.orient == "left" { leftWidths[column] = max(leftWidths[column], widest) } else { rightWidths[column] = max(rightWidths[column], widest) }
+            }
         }
-        let leftWidth = columnWidth("left"), rightWidth = columnWidth("right")
-        let plotLeft = Axis.outerMargin + (leftWidth > 0 ? leftWidth + Axis.yLabelGap : 0)
-        let plotRight = width - Axis.outerMargin - (rightWidth > 0 ? rightWidth + Axis.yLabelGap : 0)
+        let sides = zip(leftWidths, rightWidths).reduce(CGFloat(0)) { total, pair in
+            total + (pair.0 > 0 ? pair.0 + Axis.yLabelGap : 0) + (pair.1 > 0 ? pair.1 + Axis.yLabelGap : 0)
+        }
+        let plotWidth = max((contentWidth - sides - CGFloat(grid.columns - 1) * PanelGrid.gap) / CGFloat(grid.columns), 40)
+        var plotLefts: [CGFloat] = []
+        var columnX = Axis.outerMargin
+        for column in 0 ..< grid.columns {
+            columnX += leftWidths[column] > 0 ? leftWidths[column] + Axis.yLabelGap : 0
+            plotLefts.append(columnX)
+            columnX += plotWidth + (rightWidths[column] > 0 ? rightWidths[column] + Axis.yLabelGap : 0) + PanelGrid.gap
+        }
 
         // Legends that asked for the top go above the plot.
         for legend in legends where legend.orient == "top" {
             y = place(legend, at: y) + Axis.legendGap / 2
         }
 
-        // Value-axis titles sit above the plot, left and right.
+        // Value-axis titles sit above the plot, left and right: once for the
+        // grid when every panel's axis has the same title, else over each panel.
+        let gridYTitles = grid.count == 1 || Set(axes.filter { $0.key.channel == .y }.map(\.title)).count <= 1
+        let gridXTitle = grid.count == 1 || Set(axes.filter { $0.key.channel == .x }.map(\.title)).count <= 1
         let titleFont = Self.font(size: smallSize)
         var titleRowHeight: CGFloat = 0
-        for plan in axes where plan.orient == "left" || plan.orient == "right" {
+        var titledOrients = Set<String>()
+        for plan in axes where gridYTitles && (plan.orient == "left" || plan.orient == "right") {
             guard let title = plan.title else { continue }
+            if grid.count > 1, !titledOrients.insert(plan.orient).inserted { continue }
             let half = contentWidth / (axes.contains { $0.orient == "right" && $0.title != nil } ? 2 : 1)
             let wrapped = MermaidTextUtils.wrapTextTruncated(title, font: titleFont, fontSize: smallSize, maxWidth: half, maxLines: Axis.axisTitleMaxLines)
             let size = MermaidTextUtils.measureText(wrapped, font: titleFont, fontSize: smallSize)
@@ -205,45 +240,107 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         }
         if titleRowHeight > 0 { y += titleRowHeight + Axis.axisTitleGap }
 
-        // An x axis on top takes its label row above the plot.
-        let topAxes = axes.indices.filter { axes[$0].orient == "top" }
+        // Row by row: each panel's header, its own titles, an x axis on top,
+        // the plot, then its x labels and own x title. Panels in a row share
+        // the tallest plot.
         let labelLine = labelSize * 1.4
         let xLabelHeight = xLabelBlockHeight(axes.first { $0.orient == "bottom" || $0.orient == "top" })
-        if !topAxes.isEmpty, axes[topAxes[0]].axis.labels {
-            y += xLabelHeight + Axis.xLabelGap
+        let headerHeight = smallSize * 1.4 + 2
+        let panelAxes: [[AxisPlan]] = grid.panels.map { panel in
+            axes.filter { keyPanels[$0.key]?.contains(panel) == true }.map { plan in
+                var plan = plan
+                plan.axis.labels = showsLabels(plan, panel: panel, grid: grid)
+                return plan
+            }
         }
-        y += 4 // room for marks drawn at the plot's top edge
-        let plot = CGRect(x: plotLeft, y: y, width: max(plotRight - plotLeft, 40), height: plotHeight)
+        func ownTitles(_ panel: Int, _ channel: Spec.Channel) -> [AxisPlan] {
+            guard channel == .y ? !gridYTitles : !gridXTitle else { return [] }
+            return panelAxes[panel].filter { $0.key.channel == channel && $0.title != nil }
+        }
+        func titleHeight(_ plan: AxisPlan, width: CGFloat) -> CGFloat {
+            let wrapped = MermaidTextUtils.wrapTextTruncated(plan.title ?? "", font: titleFont, fontSize: smallSize, maxWidth: width, maxLines: Axis.axisTitleMaxLines)
+            return MermaidTextUtils.measureText(wrapped, font: titleFont, fontSize: smallSize).height
+        }
+        var plots = [CGRect](repeating: .zero, count: grid.count)
+        for row in 0 ..< grid.rows {
+            let members = grid.panels.filter { grid.row($0) == row }
+            var top: CGFloat = 0, bottom: CGFloat = 0, height: CGFloat = 0
+            for panel in members {
+                var above: CGFloat = chart.panels.indices.contains(panel) && chart.panels[panel].title != nil ? headerHeight : 0
+                let yTitles = ownTitles(panel, .y).map { titleHeight($0, width: plotWidth) }
+                if let tallest = yTitles.max() { above += tallest + Axis.axisTitleGap }
+                if panelAxes[panel].contains(where: { $0.orient == "top" && $0.axis.labels }) { above += xLabelHeight + Axis.xLabelGap }
+                var below: CGFloat = panelAxes[panel].contains(where: { $0.orient == "bottom" && $0.axis.labels }) ? Axis.xLabelGap + xLabelHeight : 0
+                if let xTitle = ownTitles(panel, .x).first { below += Axis.axisTitleGap + titleHeight(xTitle, width: plotWidth) }
+                top = max(top, above)
+                bottom = max(bottom, below)
+                height = max(height, heights[panel])
+            }
+            for panel in members {
+                var cursor = y
+                let left = plotLefts[grid.column(panel)]
+                if chart.panels.indices.contains(panel), let title = chart.panels[panel].title {
+                    let text = ChartAxisLayout.truncateToWidth(title, maxWidth: plotWidth, font: titleFont)
+                    front.append(.text(VegaLiteLayout.Text(string: text, origin: CGPoint(x: left, y: cursor), width: plotWidth, align: .center, fontSize: smallSize, color: theme.foreground), clip: nil))
+                    cursor += headerHeight
+                }
+                for plan in ownTitles(panel, .y) {
+                    let isRight = plan.orient == "right"
+                    let wrapped = MermaidTextUtils.wrapTextTruncated(plan.title ?? "", font: titleFont, fontSize: smallSize, maxWidth: plotWidth, maxLines: Axis.axisTitleMaxLines)
+                    front.append(.text(VegaLiteLayout.Text(string: wrapped, origin: CGPoint(x: left, y: cursor), width: plotWidth, align: isRight ? .right : .left, fontSize: smallSize, color: theme.foregroundDim), clip: nil))
+                }
+            }
+            // Room for marks drawn at the plot's top edge.
+            let plotY = y + top + 4
+            for panel in members {
+                plots[panel] = CGRect(x: plotLefts[grid.column(panel)], y: plotY, width: plotWidth, height: height)
+                if let xTitle = ownTitles(panel, .x).first?.title {
+                    let labels: CGFloat = panelAxes[panel].contains(where: { $0.orient == "bottom" && $0.axis.labels }) ? Axis.xLabelGap + xLabelHeight : 0
+                    let wrapped = MermaidTextUtils.wrapTextTruncated(xTitle, font: titleFont, fontSize: smallSize, maxWidth: plotWidth, maxLines: Axis.axisTitleMaxLines)
+                    let origin = CGPoint(x: plots[panel].minX, y: plots[panel].maxY + labels + Axis.axisTitleGap)
+                    front.append(.text(VegaLiteLayout.Text(string: wrapped, origin: origin, width: plotWidth, align: .center, fontSize: smallSize, color: theme.foregroundDim), clip: nil))
+                }
+            }
+            y = plotY + height + bottom + (row < grid.rows - 1 ? PanelGrid.gap : 0)
+        }
 
-        let scales = provisionalScales.moved(from: provisional, to: plot)
-        planScales(scales)
-        // The provisional plot has the final height, so y keeps its ticks.
-        for i in axes.indices where axes[i].key.channel != .y { fillTicks(&axes[i], scales: scales, plot: plot) }
+        finalScales = grid.panels.map { provisionalScales.moved(from: provisional, to: plots[$0]) }
+        finalPlots = plots
+        planScales()
+        // Panels are as wide as each other, so x labels the same in each; y
+        // kept the ticks of its provisional height.
+        for i in axes.indices where axes[i].key.channel != .y {
+            let panel = keyPanels[axes[i].key]?.first ?? 0
+            fillTicks(&axes[i], scales: finalScales[panel], plot: plots[panel])
+        }
+        finalAxes = grid.panels.map { panel in
+            panelAxes[panel].map { plan in
+                var filled = axes.first { $0.key == plan.key } ?? plan
+                filled.axis.labels = plan.axis.labels
+                return filled
+            }
+        }
 
-        drawGrid(axes, scales: scales, plot: plot)
+        for panel in grid.panels { drawGrid(finalAxes[panel], scales: finalScales[panel], plot: plots[panel]) }
         selectionStart = chart.layers.firstIndex(where: Self.readsSelections)
         hitLayers = VegaLiteInteraction.hitLayers(chart)
         let stillLayers = chart.layers.indices.prefix { $0 < (selectionStart ?? chart.layers.count) }
-        for index in stillLayers { drawLayer(index, scales: scales, plot: plot) }
+        for index in stillLayers { drawLayer(index, scales: scales(index), plot: plot(index)) }
         let stillMarks = marks
         marks = []
-        for index in chart.layers.indices.dropFirst(stillLayers.count) { drawLayer(index, scales: scales, plot: plot) }
+        for index in chart.layers.indices.dropFirst(stillLayers.count) { drawLayer(index, scales: scales(index), plot: plot(index)) }
         let selectionMarks = marks
         marks = stillMarks
-        for plan in axes { drawAxis(plan, scales: scales, plot: plot, labelLine: labelLine) }
-        finalScales = scales
-        finalPlot = plot
-        finalAxes = axes
-
-        y = plot.maxY
-        if axes.contains(where: { $0.orient == "bottom" && $0.axis.labels }) {
-            y += Axis.xLabelGap + xLabelHeight
+        for panel in grid.panels {
+            for plan in finalAxes[panel] { drawAxis(plan, scales: finalScales[panel], plot: plots[panel], labelLine: labelLine) }
         }
-        if let xTitle = axes.first(where: { $0.orient == "bottom" || $0.orient == "top" })?.title {
+
+        if gridXTitle, let xTitle = axes.first(where: { $0.orient == "bottom" || $0.orient == "top" })?.title {
             y += Axis.axisTitleGap
-            let wrapped = MermaidTextUtils.wrapTextTruncated(xTitle, font: titleFont, fontSize: smallSize, maxWidth: plot.width, maxLines: Axis.axisTitleMaxLines)
+            let span = CGRect(x: plots[0].minX, y: 0, width: plots[min(grid.columns, grid.count) - 1].maxX - plots[0].minX, height: 0)
+            let wrapped = MermaidTextUtils.wrapTextTruncated(xTitle, font: titleFont, fontSize: smallSize, maxWidth: span.width, maxLines: Axis.axisTitleMaxLines)
             let size = MermaidTextUtils.measureText(wrapped, font: titleFont, fontSize: smallSize)
-            front.append(.text(VegaLiteLayout.Text(string: wrapped, origin: CGPoint(x: plot.minX, y: y), width: plot.width, align: .center, fontSize: smallSize, color: theme.foregroundDim), clip: nil))
+            front.append(.text(VegaLiteLayout.Text(string: wrapped, origin: CGPoint(x: span.minX, y: y), width: span.width, align: .center, fontSize: smallSize, color: theme.foregroundDim), clip: nil))
             y += size.height
         }
         for legend in legends where legend.orient != "top" {
@@ -290,7 +387,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         hits = [:]
         hitLayers = []
         return VegaLiteInteraction(
-            model: self, size: size, plot: finalPlot, hits: drawnHits, axes: axes,
+            model: self, size: size, plots: finalPlots, hits: drawnHits, axes: axes,
             legendChips: legendChips, legendField: seriesField
         )
     }
@@ -316,9 +413,9 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     }
 
     /// A layer whose categories run down y (horizontal bars) scrubs along y.
-    private func isHorizontal(_ index: Int) -> Bool {
+    func isHorizontal(_ index: Int) -> Bool {
         func isBand(_ channel: Spec.Channel) -> Bool {
-            if case .band(let band)? = finalScales?.scale(channel, layer: index)?.scale { return !band.isPoint }
+            if case .band(let band)? = scales(index).scale(channel, layer: index)?.scale { return !band.isPoint }
             return false
         }
         return isBand(.y) && !isBand(.x)
@@ -329,7 +426,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     /// The selection layers' marks for `selections`, on the plot `build()`
     /// laid out. Scales do not depend on a selection, so nothing else moves.
     func selectionItems(_ selections: VegaLiteSelections) -> [Item] {
-        guard let start = selectionStart, let scales = finalScales else { return [] }
+        guard let start = selectionStart, !finalScales.isEmpty else { return [] }
         let builder = VegaLiteLayoutBuilder(copying: self)
         if !selections.isEmpty {
             for (index, layer) in chart.layers.enumerated() where Self.readsSelections(layer) {
@@ -338,7 +435,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         }
         for index in start ..< chart.layers.count {
             builder.shownRows[index] = builder.rowsShown(index)
-            builder.drawLayer(index, scales: scales, plot: finalPlot)
+            builder.drawLayer(index, scales: scales(index), plot: plot(index))
         }
         return builder.marks
     }
@@ -360,123 +457,6 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         return layer.table.rows.map { row in tests.contains { $0(row) } }
     }
 
-    // MARK: Readout
-
-    /// The readout for one row: the `tooltip` fields, else x and y (and with
-    /// `tooltip: true`, the colour field), each formatted like its axis.
-    func readoutLines(layer index: Int, row r: Int) -> [String] {
-        let layer = chart.layers[index]
-        guard layer.table.rows.indices.contains(r) else { return [] }
-        let row = layer.table.rows[r]
-        var defs: [(channel: Spec.Channel?, def: Spec.FieldDef)] = layer.tooltip.map { (nil, $0) }
-        if defs.isEmpty {
-            let channels: [Spec.Channel] = layer.mark.tooltip ? [.x, .y, .color, .xOffset] : [.x, .y]
-            defs = channels.compactMap { channel in layer.encoding[channel].map { (channel, $0.field) } }
-        }
-        return defs.compactMap { channel, def -> String? in
-            guard let field = def.field else { return nil }
-            let value = layer.table.value(row, field)
-            let text = channel.flatMap { axisText(value, channel: $0, layer: index, def: def) } ?? textValue(value, def: def)
-            let title: String? = switch def.title {
-            case .hidden: nil
-            case .text(let text): text
-            case .automatic: Self.defaultTitle(def)
-            }
-            return title.map { "\($0): \(text)" } ?? text
-        }
-    }
-
-    /// Whether a layer draws values a series readout lists: a line, area, bar
-    /// or point with fields on x and y.
-    func isSeriesLayer(_ index: Int) -> Bool {
-        let layer = chart.layers[index]
-        guard [.line, .area, .bar, .point, .circle].contains(layer.mark.type) else { return false }
-        return layer.encoding[.x]?.field.field != nil && layer.encoding[.y]?.field.field != nil
-    }
-
-    /// The channel a layer's categories run along (x, or y for horizontal bars).
-    func categoryChannel(_ index: Int) -> Spec.Channel { isHorizontal(index) ? .y : .x }
-
-    /// The row's value along its category axis.
-    func categoryValue(layer index: Int, row r: Int) -> VegaLiteValue? {
-        let layer = chart.layers[index]
-        guard layer.table.rows.indices.contains(r), let field = layer.encoding[categoryChannel(index)]?.field.field else { return nil }
-        return layer.table.value(layer.table.rows[r], field)
-    }
-
-    /// The category a series readout is at, as its axis labels it.
-    func categoryText(layer index: Int, row r: Int) -> String? {
-        guard let value = categoryValue(layer: index, row: r),
-              let def = chart.layers[index].encoding[categoryChannel(index)]?.field else { return nil }
-        return axisText(value, channel: categoryChannel(index), layer: index, def: def) ?? textValue(value, def: def)
-    }
-
-    /// One series' line in a readout: its colour, its name (the legend's
-    /// label, else the measure's title), and its value, formatted as the
-    /// layer's `tooltip` formats that field, else as its axis.
-    func seriesLine(layer index: Int, row r: Int) -> (color: CGColor, text: String)? {
-        let layer = chart.layers[index]
-        guard layer.table.rows.indices.contains(r), let scales = finalScales else { return nil }
-        let row = layer.table.rows[r]
-        let measure: Spec.Channel = categoryChannel(index) == .x ? .y : .x
-        guard let def = layer.encoding[measure]?.field, let field = def.field else { return nil }
-        let value = layer.table.value(row, field)
-        let text: String
-        if let tooltipDef = layer.tooltip.first(where: { $0.field == field }), tooltipDef.format != nil {
-            text = textValue(value, def: tooltipDef)
-        } else {
-            text = axisText(value, channel: measure, layer: index, def: def) ?? textValue(value, def: def)
-        }
-        let name: String? = if let series = seriesValue(index, row) {
-            legendChips.first { $0.value == series }?.label ?? series.string
-        } else {
-            switch def.title {
-            case .hidden: nil
-            case .text(let title): title
-            case .automatic: Self.defaultTitle(def)
-            }
-        }
-        let (fill, stroke) = colors(index, row, scales: scales)
-        return (layer.mark.type == .line ? stroke : fill, name.map { "\($0): \(text)" } ?? text)
-    }
-
-    /// Whether the chart has series a readout card lists side by side: a
-    /// series legend, or more than one layer of values.
-    var hasSeries: Bool { seriesKey != nil }
-
-    /// `value` as its axis labels it. Without a format, a number gets one
-    /// decimal more than the ticks, less its trailing zeros (144, 18.4).
-    private func axisText(_ value: VegaLiteValue, channel: Spec.Channel, layer: Int, def: Spec.FieldDef) -> String? {
-        guard let scales = finalScales, let resolved = scales.scale(channel, layer: layer),
-              let plan = finalAxes.first(where: { $0.key == scales.key(channel, layer: layer) }) else { return nil }
-        let source = def.type == .temporal ? VegaLiteScales.dateValue(value) : value
-        var text = label(source, resolved: resolved, format: plan.axis.format, formatType: plan.axis.formatType, labelExpr: plan.axis.labelExpr, step: plan.step.map { $0 / 10 })
-        if plan.axis.format == nil, plan.axis.labelExpr == nil, !resolved.isTime, text.contains(".") {
-            while text.hasSuffix("0") { text.removeLast() }
-            if text.hasSuffix(".") { text.removeLast() }
-        }
-        return text
-    }
-
-    /// The value of an x interval at `position`, on a continuous x scale.
-    func xValue(at position: CGFloat, layer: Int) -> Double? {
-        guard case .continuous(let scale)? = finalScales?.scale(.x, layer: layer)?.scale else { return nil }
-        return scale.invert(Double(position))
-    }
-
-    /// Where an x value sits on the plot, on a continuous x scale.
-    func xPosition(of value: Double, layer: Int) -> CGFloat? {
-        guard case .continuous(let scale)? = finalScales?.scale(.x, layer: layer)?.scale else { return nil }
-        return CGFloat(scale.map(value))
-    }
-
-    /// Whether a scrub along this layer steps through categories.
-    func stepsThroughCategories(layer: Int) -> Bool {
-        let channel: Spec.Channel = isHorizontal(layer) ? .y : .x
-        if case .band? = finalScales?.scale(channel, layer: layer)?.scale { return true }
-        return false
-    }
-
     // MARK: Hit targets
 
     private func recordHit(_ index: Int, row: Int, point: CGPoint, rect: CGRect? = nil, sector: VegaLiteHitIndex.Sector? = nil) {
@@ -484,11 +464,15 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         hits[index, default: []].append(VegaLiteHitIndex.Target(row: row, point: point, rect: rect, sector: sector))
     }
 
-    private func resolvedPlotHeight() -> CGFloat {
-        if let height = chart.plotHeight, height > 0 { return CGFloat(min(height, 1200)) }
+    /// A panel's plot height: its view's `height`, the spec's, a discrete y's
+    /// bands, else the phone's default (smaller for a grid of panels).
+    private func resolvedPlotHeight(panel: Int, grid: PanelGrid) -> CGFloat {
+        let own = chart.panels.indices.contains(panel) ? chart.panels[panel].height : nil
+        if let height = own ?? chart.plotHeight, height > 0 { return CGFloat(min(height, 1200)) }
         // Discrete y without a height: Vega-Lite's 20 pt step per band, which a
-        // yOffset splits into one 20 pt slot per group.
-        for layer in chart.layers {
+        // yOffset splits into one 20 pt slot per group. A shared y counts every panel's bands.
+        let ownY = chart.panelScales.contains(.y)
+        for layer in chart.layers where !ownY || layer.panel == panel {
             if let def = layer.encoding[.y]?.field, def.type?.isDiscrete == true, let field = def.field {
                 let count = Set(layer.table.rows.map { layer.table.value($0, field) }).count
                 let groups = layer.encoding[.yOffset]?.field.field.map { offset in
@@ -497,7 +481,8 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
                 return CGFloat(min(max(count * 20 * groups, 40), 800))
             }
         }
-        return Axis.plotHeight(forMaxWidth: width)
+        guard grid.count > 1 else { return Axis.plotHeight(forMaxWidth: width) }
+        return min(Axis.plotHeight(forMaxWidth: width), max(90, grid.estimatedPlotWidth * 0.62))
     }
 
     // MARK: Axes
@@ -505,13 +490,17 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     private func axisPlans(_ scales: VegaLiteScales) -> [AxisPlan] {
         var plans: [AxisPlan] = []
         var yCount = 0
-        for key in scales.resolved.keys.sorted(by: { ($0.channel.rawValue, $0.group) < ($1.channel.rawValue, $1.group) }) {
+        let order = { (key: VegaLiteScales.Key) in (key.channel.rawValue, key.group, key.panel) }
+        for key in scales.resolved.keys.sorted(by: { order($0) < order($1) }) {
             guard key.channel == .x || key.channel == .y, let resolved = scales.resolved[key],
                   let axis = Self.mergedAxis(resolved.defs) else { continue }
             var orient = axis.orient ?? (key.channel == .x ? "bottom" : "left")
-            if key.channel == .y, axis.orient == nil, yCount > 0 { orient = "right" }
+            // A second y of one view goes right; each panel's own y is on the left.
+            if key.channel == .y, axis.orient == nil, yCount > 0, key.group != 0 { orient = "right" }
             var plan = AxisPlan(key: key, orient: orient, axis: axis, title: axisTitle(axis.title, resolved.defs))
-            plan.isFirstY = key.channel == .y && yCount == 0
+            plan.isFirstY = key.channel == .y && (yCount == 0 || key.group == 0)
+            plan.isShare = resolved.layers.contains { stacks[$0]?.isNormalized == true && stacks[$0]?.measure == key.channel }
+            if plan.isShare, plan.axis.format == nil { plan.axis.format = ".0%" }
             if key.channel == .y { yCount += 1 }
             plans.append(plan)
         }
@@ -577,6 +566,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
             return "\(words[op] ?? op) of \(name)"
         }
         if let unit = def.timeUnit { return "\(name) (\(unit.titleSuffix))" }
+        if def.bin != nil { return "\(name) (binned)" }
         return name
     }
 
@@ -588,12 +578,17 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         case .continuous(let scale):
             let length = plan.key.channel == .x ? plot.width : plot.height
             let count = plan.axis.tickCount ?? max(2, Int(ceil(length / 40)))
+            step = scale.tickStep(count: count)
             if let values = plan.axis.values {
                 ticks = values.map(VegaLiteScales.dateValue)
+            } else if let bins = resolved.defs.lazy.compactMap(\.bins).first, bins.step > 0 {
+                // A binned axis ticks every bin boundary (Vega's scale `bins`).
+                let count = Int(((bins.stop - bins.start) / bins.step).rounded())
+                ticks = (0 ... max(count, 0)).map { .number(bins.start + Double($0) * bins.step) }
+                step = bins.step
             } else {
                 ticks = scale.ticks(count: count).map { .number($0) }
             }
-            step = scale.tickStep(count: count)
         case .band(let band):
             ticks = plan.axis.values ?? band.domain
         default:
@@ -806,11 +801,12 @@ extension VegaLiteLayoutBuilder {
         }
     }
 
-    /// Gives every plan its final scale, so a mark reads it by index.
-    func planScales(_ scales: VegaLiteScales) {
+    /// Gives every plan its panel's final scale, so a mark reads it by index.
+    func planScales() {
         for index in plans.indices {
+            let panelScales = scales(index)
             for channel in Spec.Channel.allCases where plans[index][Int(channel.ordinal)] != nil {
-                plans[index][Int(channel.ordinal)]?.scale = scales.scale(channel, layer: index)?.scale
+                plans[index][Int(channel.ordinal)]?.scale = panelScales.scale(channel, layer: index)?.scale
             }
         }
     }
@@ -859,7 +855,7 @@ extension VegaLiteLayoutBuilder {
         return (CGFloat(start), CGFloat(band.bandwidth))
     }
 
-    private func colors(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> (fill: CGColor, stroke: CGColor) {
+    func colors(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> (fill: CGColor, stroke: CGColor) {
         func resolve(_ channel: Spec.Channel) -> CGColor? {
             guard let read = read(channel, index, row) else { return nil }
             if read.isLiteral { return VegaLiteColor(css: read.value.string)?.cgColor }
@@ -959,7 +955,8 @@ extension VegaLiteLayoutBuilder {
         case .bar, .rect: drawBars(index, scales: scales, plot: plot, clip: clip)
         case .line, .area: drawLines(index, scales: scales, plot: plot, clip: clip)
         case .rule: drawRules(index, scales: scales, plot: plot, clip: clip)
-        case .point, .circle: drawPoints(index, scales: scales, plot: plot, clip: clip)
+        case .tick: drawTicks(index, scales: scales, plot: plot, clip: clip)
+        case .point, .circle, .square: drawPoints(index, scales: scales, plot: plot, clip: clip)
         case .text: drawTexts(index, scales: scales, plot: plot, clip: clip)
         case .arc: drawArcs(index, plot: plot, scales: scales, clip: clip)
         }
@@ -1025,7 +1022,10 @@ extension VegaLiteLayoutBuilder {
         let stack = stacks[index]
         let xBand = scales.scale(.x, layer: index).map { if case .band(let b) = $0.scale { !b.isPoint } else { false } } ?? false
         let yBand = scales.scale(.y, layer: index).map { if case .band(let b) = $0.scale { !b.isPoint } else { false } } ?? false
-        let horizontal = mark.type == .bar && (yBand || (layer.encoding[.x2] != nil && layer.encoding[.y2] == nil && !xBand))
+        // A binned x spans its bins with an x2 and still stands up (Vega-Lite's orient).
+        let binnedX = layer.encoding[.x]?.field.bins != nil, binnedY = layer.encoding[.y]?.field.bins != nil
+        let horizontal = mark.type == .bar && !binnedX
+            && (yBand || binnedY || (layer.encoding[.x2] != nil && layer.encoding[.y2] == nil && !xBand))
             && !(xBand && !yBand)
         let continuousThickness: CGFloat = {
             let length = horizontal ? plot.height : plot.width
@@ -1100,7 +1100,10 @@ extension VegaLiteLayoutBuilder {
                 yRange = (plot.minY, plot.maxY)
             }
             guard let xr = xRange, let yr = yRange else { continue }
-            let rect = CGRect(x: min(xr.0, xr.1), y: min(yr.0, yr.1), width: abs(xr.1 - xr.0), height: abs(yr.1 - yr.0))
+            var rect = CGRect(x: min(xr.0, xr.1), y: min(yr.0, yr.1), width: abs(xr.1 - xr.0), height: abs(yr.1 - yr.0))
+            // Vega-Lite's `binSpacing`: a point between neighbouring bins.
+            if binnedX, rect.width > 1.25 { rect = rect.insetBy(dx: 0.5, dy: 0) }
+            if binnedY, rect.height > 1.25 { rect = rect.insetBy(dx: 0, dy: 0.5) }
             guard rect.width.isFinite, rect.height.isFinite, rect.width > 0.01 || rect.height > 0.01 else { continue }
             recordHit(index, row: r, point: CGPoint(x: rect.midX, y: rect.midY), rect: rect)
             let alpha = opacity(index, row, scales: scales)
@@ -1311,7 +1314,8 @@ extension VegaLiteLayoutBuilder {
     private func drawPoints(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
         let layer = chart.layers[index]
         let mark = layer.mark
-        let filled = mark.filled ?? (mark.type == .circle)
+        let filled = mark.filled ?? (mark.type == .circle || mark.type == .square)
+        let defaultShape = mark.type == .square ? "square" : "circle"
         let shown = shownRows[index]
         for (r, row) in layer.table.rows.enumerated() {
             if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
@@ -1324,13 +1328,54 @@ extension VegaLiteLayoutBuilder {
             let area = number(.size, index, row, scales: scales) ?? mark.size ?? 30
             let radius = CGFloat((max(area, 1) / Double.pi).squareRoot())
             let (fill, stroke) = colors(index, row, scales: scales)
-            let shape = effective(.shape, index, row).map(\.value.string) ?? mark.shape ?? "circle"
+            let shape = effective(.shape, index, row).map(\.value.string) ?? mark.shape ?? defaultShape
             // One fill per mark: a single path of thousands of circles is 23× slower.
             marks.append(.symbol(
                 CGPoint(x: x, y: y), radius: radius, shape: shape,
                 fill: filled ? faded(fill, alpha) : nil,
                 stroke: filled ? nil : (faded(stroke, alpha), CGFloat(mark.strokeWidth ?? 2)), clip: clip
             ))
+            markCount += 1
+        }
+    }
+
+    /// Ticks: a short bar across the measure axis, `thickness` wide (1) and
+    /// `size` long (three quarters of a category's step, else 15), as
+    /// Vega-Lite draws them. A tick is vertical unless only y measures (or its
+    /// mark says horizontal).
+    private func drawTicks(_ index: Int, scales: VegaLiteScales, plot: CGRect, clip: CGRect?) {
+        let layer = chart.layers[index]
+        let mark = layer.mark
+        func measures(_ channel: Spec.Channel) -> Bool {
+            guard let def = layer.encoding[channel]?.field else { return false }
+            return def.type == .quantitative && def.bins == nil
+        }
+        let vertical = mark.orient.map { $0 != "horizontal" }
+            ?? (measures(.x) || !measures(.y) && layer.encoding[.y]?.field.type != .temporal)
+        let thickness = CGFloat(mark.thickness ?? 1)
+        let shown = shownRows[index]
+        for (r, row) in layer.table.rows.enumerated() {
+            if skipsHidden(index, r, row, shown: shown, scales: scales) { continue }
+            let across: Spec.Channel = vertical ? .y : .x
+            let length: CGFloat
+            if let size = number(.size, index, row, scales: scales) ?? mark.size {
+                length = CGFloat(size)
+            } else if case .band(let categories)? = scales.scale(across, layer: index)?.scale {
+                length = CGFloat(categories.step) * 0.75
+            } else {
+                length = 15
+            }
+            let x = position(.x, index, row, scales: scales, plot: plot) ?? (layer.encoding[.x] == nil ? plot.midX : nil)
+            let y = position(.y, index, row, scales: scales, plot: plot) ?? (layer.encoding[.y] == nil ? plot.midY : nil)
+            guard let x, let y else { continue }
+            let rect = vertical
+                ? CGRect(x: x - thickness / 2, y: y - length / 2, width: thickness, height: length)
+                : CGRect(x: x - length / 2, y: y - thickness / 2, width: length, height: thickness)
+            recordHit(index, row: r, point: CGPoint(x: x, y: y), rect: rect)
+            let alpha = opacity(index, row, scales: scales)
+            guard alpha > 0.001 else { continue }
+            let (fill, _) = colors(index, row, scales: scales)
+            marks.append(.rect(rect, fill: faded(fill, alpha), stroke: nil, lineWidth: 0, corners: .init(), clip: clip))
             markCount += 1
         }
     }
@@ -1393,7 +1438,7 @@ extension VegaLiteLayoutBuilder {
         }
     }
 
-    private func textValue(_ value: VegaLiteValue, def: Spec.FieldDef) -> String {
+    func textValue(_ value: VegaLiteValue, def: Spec.FieldDef) -> String {
         if def.field == nil, def.datum == nil { return value.string }
         let isTime = def.formatType == "time" || def.formatType == "utc" || (def.formatType == nil && (def.type == .temporal || def.timeUnit != nil))
         if isTime, let ms = VegaLiteScales.dateValue(value).finiteNumber {

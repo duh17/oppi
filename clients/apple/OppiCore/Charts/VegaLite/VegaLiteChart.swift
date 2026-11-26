@@ -23,11 +23,34 @@ struct VegaLiteChart: Equatable, Sendable {
     /// axes and colours hold still while series come and go (as Vega-Lite's
     /// interactive legend, which fades them by opacity, keeps its axes).
     var hiddenSeries: Set<VegaLiteValue> = []
+    /// Small multiples, in reading order: a facet's panels (one per value,
+    /// or per row and column value) or a concat's views. Empty for one view.
+    var panels: [Panel] = []
+    /// How many panels a row holds: the spec's `columns` (a row-by-column
+    /// facet's column count, `hconcat`'s view count). Nil fits the width.
+    var columns: Int?
+    /// A row-by-column grid: its rows never wrap.
+    var fixedColumns = false
+    /// Position channels each panel scales on its own: `resolve` on a facet,
+    /// and x and y of a concat unless its `resolve` shares them.
+    var panelScales: Set<Spec.Channel> = []
+
+    /// The most panels a chart draws natively; more go to the Vega engine.
+    static let maxPanels = 48
+
+    struct Panel: Equatable, Sendable {
+        /// The facet value, or the concat view's title, over the panel.
+        var title: String?
+        /// The view's own plot height, when it sets one.
+        var height: Double?
+    }
 
     struct Layer: Equatable, Sendable {
         var mark: Spec.Mark
         var encoding: [Spec.Channel: Spec.ChannelDef]
         var table: VegaLiteTable
+        /// The panel this layer draws in (`panels`); 0 in a single view.
+        var panel = 0
         /// Selection params this layer takes taps or scrubs for, with point
         /// `fields` resolved from `encodings` (after time-unit and aggregate
         /// renames, so they name this table's columns).
@@ -53,6 +76,7 @@ struct VegaLiteChart: Equatable, Sendable {
                 if !requests.contains(request) { requests.append(request) }
             }
             view.layers.forEach(visit)
+            view.children.forEach(visit)
         }
         visit(spec.root)
         return requests
@@ -147,8 +171,15 @@ struct VegaLiteChart: Equatable, Sendable {
             }
             for param in view.params where param.nearest { nearestParams.insert(param.name) }
             view.layers.forEach(collect)
+            view.children.forEach(collect)
         }
         collect(spec.root)
+        var panels: [Panel] = []
+        var panelScales = Set<Spec.Channel>()
+        var columns: Int?
+        var fixedColumns = false
+        // A composed view's `resolve` is about its panels (`panelScales`), not its layers.
+        var independentScales = spec.root.composition == nil ? spec.root.independentScales : []
 
         // A param on a layer parent goes to its first leaf: Vega-Lite would
         // copy it into every layer, which fails there (`Duplicate signal name`).
@@ -157,7 +188,9 @@ struct VegaLiteChart: Equatable, Sendable {
             table inherited: VegaLiteTable?,
             encoding parentEncoding: [Spec.Channel: Spec.ChannelDef],
             grouping parentGrouping: [Spec.Channel: [Spec.FieldDef]],
-            params inheritedParams: [Spec.Param]
+            params inheritedParams: [Spec.Param],
+            panel: Int = 0,
+            facetFields: [String] = []
         ) throws(VegaLiteFailure) {
             var table: VegaLiteTable
             if let data = view.data {
@@ -171,20 +204,108 @@ struct VegaLiteChart: Equatable, Sendable {
             for transform in view.transforms {
                 try table.apply(transform, deadline: deadline, selections: selections, nearest: nearestParams)
             }
+            switch view.composition {
+            case .concat(let count)?:
+                // Each view is a panel; position scales are its own unless `resolve` shares them.
+                columns = count
+                panelScales = Set([Spec.Channel.x, .y]).subtracting(view.sharedScales).union(view.independentScales)
+                guard view.children.count <= Self.maxPanels else {
+                    throw .outside("concatenates \(view.children.count) views (cap \(Self.maxPanels))")
+                }
+                for (index, child) in view.children.enumerated() {
+                    panels.append(Panel(title: child.title, height: child.height))
+                    independentScales.formUnion(child.independentScales)
+                    try visit(child, table: table, encoding: [:], grouping: [:], params: [], panel: index)
+                }
+                return
+            case .facet(let facet)?:
+                panelScales = view.independentScales
+                guard let child = view.children.first else { return }
+                independentScales = child.independentScales
+                let start = layers.count
+                let fields = [facet.row, facet.column, facet.wrap].compactMap { $0?.field }
+                try visit(child, table: table, encoding: [:], grouping: [:], params: [], facetFields: fields)
+                try splitFacet(facet, layersFrom: start, height: child.height)
+                return
+            case nil:
+                break
+            }
             let encoding = Self.merged(parentEncoding, view.encoding)
             var grouping = parentGrouping
             for (channel, defs) in view.groupingFields { grouping[channel] = defs }
             var params = inheritedParams + view.params
             if let mark = view.mark {
-                var layer = try leaf(mark: mark, encoding: encoding, grouping: grouping, table: table, deadline: deadline)
+                var layer = try leaf(
+                    mark: mark, encoding: encoding, grouping: grouping, table: table, facetFields: facetFields, deadline: deadline
+                )
                 let encoding = layer.encoding
                 layer.params = params.map { Self.projected($0, encoding: encoding) }
+                layer.panel = panel
                 layers.append(layer)
                 params = []
             }
             for layer in view.layers {
-                try visit(layer, table: table, encoding: encoding, grouping: grouping, params: params)
+                try visit(layer, table: table, encoding: encoding, grouping: grouping, params: params, panel: panel, facetFields: facetFields)
                 params = []
+            }
+        }
+
+        /// Splits the facet's layers (from `start`) into one layer per panel,
+        /// layer by layer, so still layers stay ahead of selection layers.
+        /// As in Vega-Lite, the child's transforms, bins and aggregates ran over
+        /// every row (aggregates grouped by the facet fields too) before the
+        /// split, so panels share their bins and are cut from the same rows.
+        func splitFacet(_ facet: Spec.Facet, layersFrom start: Int, height: Double?) throws(VegaLiteFailure) {
+            let faceted = Array(layers[start...])
+            layers.removeSubrange(start...)
+            func domain(_ def: Spec.FieldDef?) -> [VegaLiteValue?] {
+                guard let def, let field = def.field else { return [nil] }
+                var values: [VegaLiteValue] = []
+                for layer in faceted { for row in layer.table.rows { values.append(layer.table.value(row, field)) } }
+                // A sort list names the panels before their rows load, so the frame holds them.
+                if values.isEmpty, case .values(let order) = def.sort { return order }
+                return VegaLiteValue.domain(values, sort: def.sort)
+            }
+            var cells: [[(def: Spec.FieldDef, value: VegaLiteValue)]] = []
+            if let wrap = facet.wrap {
+                cells = domain(wrap).compactMap { $0 }.map { [(wrap, $0)] }
+                columns = facet.columns
+            } else {
+                let rows = domain(facet.row), cols = domain(facet.column)
+                for row in rows {
+                    for column in cols {
+                        var cell: [(def: Spec.FieldDef, value: VegaLiteValue)] = []
+                        if let def = facet.row, let row { cell.append((def, row)) }
+                        if let def = facet.column, let column { cell.append((def, column)) }
+                        cells.append(cell)
+                    }
+                }
+                columns = facet.column == nil ? 1 : cols.count
+                fixedColumns = facet.row != nil && facet.column != nil
+            }
+            guard cells.count <= Self.maxPanels else { throw .outside("facets into \(cells.count) panels (cap \(Self.maxPanels))") }
+            // No rows and no sort list: one untitled panel frames the chart while its data loads.
+            if cells.isEmpty { cells = [[]] }
+            panels = cells.map { cell in
+                Panel(title: cell.isEmpty ? nil : cell.map { Self.facetLabel($0.value, def: $0.def) }.joined(separator: " · "), height: height)
+            }
+            for layer in faceted {
+                try deadline.check()
+                let columnsOfCell = cells.map { cell in cell.map { (layer.table.column($0.def.field ?? ""), $0.value) } }
+                var tables = [[[VegaLiteValue]]](repeating: [], count: cells.count)
+                for row in layer.table.rows {
+                    for (index, cell) in columnsOfCell.enumerated()
+                    where cell.allSatisfy({ column, value in column.map { $0 < row.count && row[$0] == value } ?? false }) {
+                        tables[index].append(row)
+                        break
+                    }
+                }
+                for (index, rows) in tables.enumerated() {
+                    var panelLayer = layer
+                    panelLayer.table.rows = rows
+                    panelLayer.panel = index
+                    layers.append(panelLayer)
+                }
             }
         }
 
@@ -194,10 +315,24 @@ struct VegaLiteChart: Equatable, Sendable {
             subtitle: spec.subtitle,
             plotHeight: spec.height,
             layers: layers,
-            independentScales: spec.root.independentScales,
+            independentScales: independentScales,
             filterParams: filterParams,
-            nearestParams: nearestParams
+            nearestParams: nearestParams,
+            panels: panels,
+            columns: columns,
+            fixedColumns: fixedColumns,
+            panelScales: panelScales.intersection([.x, .y])
         )
+    }
+
+    /// A facet value as its panel header shows it.
+    static func facetLabel(_ value: VegaLiteValue, def: Spec.FieldDef) -> String {
+        if def.type == .temporal || def.formatType == "time" || def.formatType == "utc",
+           let ms = VegaLiteDateParser.parse(value.string) ?? value.finiteNumber {
+            return VegaLiteTimeFormat.format(ms, def.format ?? "%b %d, %Y", utc: def.formatType == "utc")
+        }
+        if case .number(let n) = value, let format = def.format { return VegaLiteNumberFormat.format(n, format) }
+        return value == .null ? "null" : value.string
     }
 
     /// A point param's fields: its own `fields`, else the fields its
@@ -249,7 +384,17 @@ struct VegaLiteChart: Equatable, Sendable {
             for transform in view.transforms {
                 switch transform {
                 case .calculate(_, let name), .timeUnit(_, _, let name): derived.insert(name)
-                case .aggregate(let ops, _): ops.forEach { derived.insert($0.outputName) }
+                case .aggregate(let ops, _), .joinaggregate(let ops, _): ops.forEach { derived.insert($0.outputName) }
+                case .bin(_, let field, let names):
+                    parse[field] = parse[field] ?? "number"
+                    names.forEach { derived.insert($0) }
+                case .regression(let fit):
+                    for field in [fit.x, fit.y] where parse[field] == nil { parse[field] = "number" }
+                    // Outputs named like their inputs (the default) are the inputs' parse.
+                    fit.outputs.filter { $0 != fit.x && $0 != fit.y }.forEach { derived.insert($0) }
+                case .loess(let fit):
+                    for field in [fit.x, fit.y] where parse[field] == nil { parse[field] = "number" }
+                    fit.outputs.filter { $0 != fit.x && $0 != fit.y }.forEach { derived.insert($0) }
                 case .window(let ops, _, _, _, _): ops.forEach { derived.insert($0.outputName) }
                 case .fold(_, let key, let value): derived.insert(key); derived.insert(value)
                 case .filter(.predicate(let field, let unit, let test)):
@@ -275,6 +420,7 @@ struct VegaLiteChart: Equatable, Sendable {
             }
             view.groupingFields.values.forEach { $0.forEach(note) }
             for layer in view.layers { visit(layer, encoding) }
+            for child in view.children { visit(child, [:]) }
         }
         visit(spec.root, [:])
         for name in derived { parse.removeValue(forKey: name) }
@@ -289,11 +435,29 @@ struct VegaLiteChart: Equatable, Sendable {
         encoding: [Spec.Channel: Spec.ChannelDef],
         grouping: [Spec.Channel: [Spec.FieldDef]],
         table: VegaLiteTable,
+        facetFields: [String],
         deadline: VegaLiteDeadline
     ) throws(VegaLiteFailure) -> Layer {
         var table = table
         var encoding = encoding
         var grouping = grouping
+
+        // Encoding bins become a start and an end field, named as Vega-Lite names
+        // them. A bar or rect spans its bin (the end is its x2 or y2); other
+        // marks sit at the bin's middle.
+        for channel in [Spec.Channel.x, .y] {
+            guard var def = encoding[channel]?.field, let bin = def.bin, let field = def.field else { continue }
+            let start = "\(bin.name)_\(field)", end = start + "_end"
+            let cut = try table.bin(bin, field: field, as: [start, end], deadline: deadline)
+            def.sourceField = field
+            def.field = start
+            if let cut { def.bins = Spec.Bins(start: cut.start, stop: cut.stop, step: cut.step, startField: start, endField: end) }
+            encoding[channel]?.field = def
+            let secondary: Spec.Channel = channel == .x ? .x2 : .y2
+            if encoding[secondary] == nil, mark.type == .bar || mark.type == .rect {
+                encoding[secondary] = Spec.ChannelDef(field: Spec.FieldDef(field: end, type: def.type, axis: nil))
+            }
+        }
 
         // Encoding time units become derived fields.
         func applyTimeUnit(_ def: inout Spec.FieldDef) throws(VegaLiteFailure) {
@@ -360,6 +524,8 @@ struct VegaLiteChart: Equatable, Sendable {
                 } else if let field = def.field, !dimensions.contains(field) {
                     dimensions.append(field)
                 }
+                // A bin's end keeps its row, whether or not a channel draws it.
+                if let end = def.bins?.endField, !dimensions.contains(end) { dimensions.append(end) }
             }
             for channel in Spec.Channel.allCases {
                 guard var def = encoding[channel] else { continue }
@@ -371,7 +537,31 @@ struct VegaLiteChart: Equatable, Sendable {
                 for i in defs.indices { classify(&defs[i]) }
                 grouping[channel] = defs
             }
+            // A facet splits the aggregated rows: they keep its fields.
+            for field in facetFields where !dimensions.contains(field) && table.column(field) != nil {
+                dimensions.append(field)
+            }
             table = try table.aggregated(ops, groupby: dimensions, deadline: deadline)
+        }
+
+        // Vega-Lite drops rows outside every bin (and without one) before drawing.
+        for channel in [Spec.Channel.x, .y] {
+            guard encoding[channel]?.field.bins != nil, let field = encoding[channel]?.field.field,
+                  let column = table.column(field) else { continue }
+            table.rows.removeAll { row in !(column < row.count && row[column].finiteNumber != nil) }
+        }
+        // Marks other than a bar or rect sit at the middle of their bin.
+        if mark.type != .bar, mark.type != .rect {
+            for channel in [Spec.Channel.x, .y] {
+                guard let def = encoding[channel]?.field, let bins = def.bins, let field = def.field else { continue }
+                let middle = field + "_mid"
+                let column = table.ensureField(middle)
+                for i in table.rows.indices {
+                    let low = table.value(table.rows[i], field).number, high = table.value(table.rows[i], bins.endField).number
+                    table.rows[i][column] = .number(low + (high - low) / 2)
+                }
+                encoding[channel]?.field.field = middle
+            }
         }
 
         if let cap = VegaLiteBudget.markCap(mark.type), table.count > cap {

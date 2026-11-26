@@ -106,7 +106,7 @@ struct VegaSceneTests {
         #expect(interaction.readout(layer: layer, row: nearest.row, at: nearest.point).lines.map(\.text) == ["week: Jan 12", "km: 52"])
         #expect(interaction.markType(layer: layer) == .point)
         // The cursor runs the height of the view cell that holds the mark.
-        #expect(interaction.cursorSpan(row: nearest.row) == 5 ... 185)
+        #expect(interaction.cursorSpan(layer: layer, row: nearest.row) == 5 ... 185)
     }
 
     @Test func symbolsAndArcsSitOnTheirItemAndArcsAreSlices() throws {

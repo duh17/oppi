@@ -1,8 +1,10 @@
 import Foundation
 
 /// The transforms a native block runs on the rows it received (`filter`,
-/// `calculate`, `aggregate`, `window`, `fold`, `timeUnit`),
-/// with Vega's semantics. Each checks the deadline as it goes. A `filter
+/// `calculate`, `aggregate`, `joinaggregate`, `window`, `fold`, `timeUnit`,
+/// `bin`, `regression`, `loess`), with Vega's semantics: `VegaLiteStatistics`
+/// ports `vega-statistics` line for line, so bins, fits and smooths are the
+/// official engine's numbers. Each checks the deadline as it goes. A `filter
 /// {param}` keeps the rows in the document's selection (`empty` keeps all
 /// or none while nothing is selected).
 extension VegaLiteTable {
@@ -37,7 +39,122 @@ extension VegaLiteTable {
                 if i & 4095 == 0 { try deadline.check() }
                 rows[i][column] = Self.truncated(value(rows[i], field), unit: unit)
             }
+        case .bin(let bin, let field, let names):
+            _ = try self.bin(bin, field: field, as: names, deadline: deadline)
+        case .joinaggregate(let ops, let groupby):
+            try joinAggregate(ops, groupby: groupby, deadline: deadline)
+        case .regression(let regression):
+            self = try fitted(groupby: regression.groupby, x: regression.x, y: regression.y, outputs: regression.outputs, deadline: deadline) { x, y in
+                VegaLiteStatistics.regression(x: x, y: y, method: regression.method, order: regression.order, extent: regression.extent)
+            }
+        case .loess(let loess):
+            self = try fitted(groupby: loess.groupby, x: loess.x, y: loess.y, outputs: loess.outputs, deadline: deadline) { x, y in
+                VegaLiteStatistics.loess(x: x, y: y, bandwidth: loess.bandwidth)
+            }
         }
+    }
+
+    // MARK: bin
+
+    /// Cuts `field` into Vega's bins: each row's bin start and end in `names`
+    /// (Vega's `Bin` transform over the field's `Extent`). Nil when the field
+    /// has no number to bin, and its rows' bins are null.
+    mutating func bin(_ bin: VegaLiteSpec.Bin, field: String, as names: [String], deadline: VegaLiteDeadline) throws(VegaLiteFailure) -> (start: Double, stop: Double, step: Double)? {
+        let startColumn = ensureField(names[0])
+        let endColumn = names.count > 1 ? ensureField(names[1]) : nil
+        func number(_ row: [VegaLiteValue]) -> Double? {
+            switch value(row, field) {
+            case .null: nil
+            case .string(let text) where text.isEmpty: nil
+            case let other: other.number
+            }
+        }
+        var extent: (Double, Double)
+        if let given = bin.extent {
+            extent = (given[0], given[1])
+        } else {
+            var low = Double.infinity, high = -Double.infinity
+            for row in rows {
+                guard let n = number(row) else { continue }
+                if n < low { low = n }
+                if n > high { high = n }
+            }
+            extent = (low, high)
+        }
+        guard extent.0.isFinite, extent.1.isFinite else { return nil }
+        let bins = VegaLiteStatistics.bins(bin, extent: extent)
+        let step = bins.step
+        var start = bins.start
+        var stop = start + ceil((bins.stop - start) / step) * step
+        if let anchor = bin.anchor {
+            let shift = anchor - (start + step * floor((anchor - start) / step))
+            start += shift
+            stop += shift
+        }
+        for i in rows.indices {
+            if i & 4095 == 0 { try deadline.check() }
+            guard let v = number(rows[i]) else {
+                rows[i][startColumn] = .null
+                if let endColumn { rows[i][endColumn] = .null }
+                continue
+            }
+            let binStart: Double
+            if v.isNaN {
+                binStart = .nan
+            } else if v < start {
+                binStart = -.infinity
+            } else if v > stop {
+                binStart = .infinity
+            } else {
+                let clamped = Swift.max(start, Swift.min(v, stop - step))
+                binStart = start + step * floor(1e-14 + (clamped - start) / step)
+            }
+            rows[i][startColumn] = .number(binStart)
+            // Vega's own arithmetic for the end, for the same floating point.
+            if let endColumn { rows[i][endColumn] = .number(start + step * (1 + (binStart - start) / step)) }
+        }
+        return (start, stop, step)
+    }
+
+    // MARK: joinaggregate
+
+    private mutating func joinAggregate(_ ops: [VegaLiteSpec.Aggregate], groupby: [String], deadline: VegaLiteDeadline) throws(VegaLiteFailure) {
+        let grouped = try groups(by: groupby, deadline: deadline)
+        let columns = ops.map { ensureField($0.outputName) }
+        for group in grouped {
+            try deadline.check()
+            for (op, column) in zip(ops, columns) {
+                let values = op.field.map { field in group.rows.map { value(rows[$0], field) } } ?? []
+                let result = Self.aggregate(op.op, values: values, rowCount: group.rows.count)
+                for row in group.rows { rows[row][column] = result }
+            }
+        }
+    }
+
+    // MARK: regression and loess
+
+    /// Vega's `Regression` and `Loess` output: per group, the fitted points,
+    /// with the group's fields first and `outputs` naming x and y.
+    private func fitted(
+        groupby: [String], x: String, y: String, outputs: [String], deadline: VegaLiteDeadline,
+        fit: ([Double], [Double]) -> [(Double, Double)]
+    ) throws(VegaLiteFailure) -> VegaLiteTable {
+        var output = VegaLiteTable(fields: groupby + outputs)
+        for group in try groups(by: groupby, deadline: deadline) {
+            try deadline.check()
+            // Vega's `points`: rows whose x and y are both numbers, in row order.
+            var xs: [Double] = [], ys: [Double] = []
+            for row in group.rows {
+                let u = value(rows[row], x), v = value(rows[row], y)
+                guard !u.isNull, !v.isNull, case let a = u.number, case let b = v.number, !a.isNaN, !b.isNaN else { continue }
+                xs.append(a)
+                ys.append(b)
+            }
+            for point in fit(xs, ys) {
+                output.rows.append(group.key + [.number(point.0), .number(point.1)])
+            }
+        }
+        return output
     }
 
     /// A date value truncated to `unit`; text is parsed as a date first.
@@ -118,7 +235,7 @@ extension VegaLiteTable {
         let values: [VegaLiteValue]
     }
 
-    private func groups(by fields: [String], deadline: VegaLiteDeadline) throws(VegaLiteFailure) -> [(key: [VegaLiteValue], rows: [Int])] {
+    func groups(by fields: [String], deadline: VegaLiteDeadline) throws(VegaLiteFailure) -> [(key: [VegaLiteValue], rows: [Int])] {
         var order: [GroupKey] = []
         var members: [GroupKey: [Int]] = [:]
         for (i, row) in rows.enumerated() {
@@ -149,11 +266,32 @@ extension VegaLiteTable {
             return .number(numbers.reduce(0, +))
         case "mean", "average":
             return numbers.isEmpty ? .null : .number(numbers.reduce(0, +) / Double(numbers.count))
-        case "median":
+        case "median", "q1", "q3":
             guard !numbers.isEmpty else { return .null }
-            let sorted = numbers.sorted()
-            let mid = sorted.count / 2
-            return .number(sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2)
+            let p = op == "q1" ? 0.25 : (op == "q3" ? 0.75 : 0.5)
+            return .number(VegaLiteStatistics.quantile(numbers.sorted(), p))
+        case "variance", "variancep", "stdev", "stdevp", "stderr":
+            // Vega's running deviation (Welford), and its definitions of each.
+            var mean = 0.0, dev = 0.0
+            for (i, v) in numbers.enumerated() {
+                let delta = v - mean
+                mean += delta / Double(i + 1)
+                dev += delta * (v - mean)
+            }
+            let n = Double(numbers.count)
+            let sample = numbers.count > 1, population = numbers.count > 0
+            let deviation = Swift.max(0, dev)
+            switch op {
+            case "variance": return sample ? .number(deviation / (n - 1)) : .null
+            case "variancep": return population ? .number(deviation / n) : .null
+            case "stdev": return sample ? .number((deviation / (n - 1)).squareRoot()) : .null
+            case "stdevp": return population ? .number((deviation / n).squareRoot()) : .null
+            default: return sample ? .number((deviation / (n * (n - 1))).squareRoot()) : .null
+            }
+        case "ci0", "ci1":
+            guard !numbers.isEmpty else { return .null }
+            let interval = VegaLiteStatistics.bootstrapCI(numbers)
+            return .number(op == "ci0" ? interval.0 : interval.1)
         case "min":
             return numbers.min().map { .number($0) } ?? .null
         case "max":

@@ -66,6 +66,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     /// What this chart's last scrub set, to notice another block taking over.
     private var scrubbed: VegaLiteSelections = [:]
     private var brushStart: CGFloat?
+    /// Where a brush began: it stays in that panel.
+    private var brushPanelPoint: CGPoint?
     /// The mark the scrub last ticked on, and where along the axis.
     private var tickKey: AnyHashable?
     private var tickPosition: CGFloat?
@@ -223,7 +225,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     @objc private func handleScrub(_ gesture: UIGestureRecognizer) {
         guard let interaction = layout?.interaction else { return }
         let point = toLayout(gesture.location(in: self))
-        let brushes = mode == .fullScreen ? interaction.brushSites : []
+        let brushes = mode == .fullScreen ? interaction.brushSites(at: brushPanelPoint ?? point) : []
         switch gesture.state {
         case .began:
             haptics = AppHaptics.prepareSelectionTicks()
@@ -232,6 +234,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             if !brushes.isEmpty {
                 hideReadout()
                 brushStart = point.x
+                brushPanelPoint = point
             }
             fallthrough
         case .changed:
@@ -244,22 +247,24 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             }
         default:
             brushStart = nil
+            brushPanelPoint = nil
             haptics = nil
         }
     }
 
     /// Moves the cursor to the mark nearest `point` (layout coordinates):
     /// sets this chart's scrub params from it and shows its readout. On a
-    /// pie, the slice under the finger.
+    /// pie, the slice under the finger; in a facet or concat, the marks of
+    /// the panel under it.
     func scrub(at point: CGPoint) {
         guard let interaction = layout?.interaction else { return }
         var changes: [String: VegaLiteSelection?] = [:]
-        for site in interaction.scrubSites {
+        for site in interaction.scrubSites(at: point) {
             guard let target = interaction.indexes[site.layer]?.nearest(to: point) else { continue }
             changes[site.param.name] = interaction.selection(site, row: target.row)
         }
         scrubbed = changes.compactMapValues { $0 }
-        if let layer = interaction.readoutLayer, let target = readoutTarget(interaction, layer: layer, at: point) {
+        if let layer = interaction.readoutLayer(at: point), let target = readoutTarget(interaction, layer: layer, at: point) {
             tick(interaction, layer: layer, target: target)
             readout = (layer, target.row, target.point)
         }
@@ -302,7 +307,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             return
         }
         let anchor = toView(readout.point)
-        let span = interaction.cursorSpan(row: readout.row)
+        let span = interaction.cursorSpan(layer: readout.layer, row: readout.row)
         let top = toView(CGPoint(x: 0, y: span.lowerBound)).y
         let bottom = toView(CGPoint(x: 0, y: span.upperBound)).y
         let card = interaction.readout(layer: readout.layer, row: readout.row, at: readout.point)
@@ -342,9 +347,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         }
         let path = UIBezierPath()
         for span in interaction.brushSpans(selections) {
-            let a = toView(CGPoint(x: span.lowerBound, y: interaction.plot.minY))
-            let b = toView(CGPoint(x: span.upperBound, y: interaction.plot.maxY))
-            path.append(UIBezierPath(rect: CGRect(x: a.x, y: a.y, width: max(b.x - a.x, 1), height: b.y - a.y)))
+            let rect = toView(span)
+            path.append(UIBezierPath(rect: CGRect(x: rect.minX, y: rect.minY, width: max(rect.width, 1), height: rect.height)))
         }
         brushLayer.path = path.isEmpty ? nil : path.cgPath
     }
@@ -402,7 +406,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             onSummaryChange?()
             return
         }
-        for site in interaction.tapSites {
+        for site in interaction.tapSites(at: point) {
             let hit = interaction.indexes[site.layer]?.hit(at: point, tolerance: Self.tapTolerance / scale, nearest: site.param.nearest)
             let tapped = hit.flatMap { interaction.selection(site, row: $0.row) }
             if let tapped {
@@ -469,7 +473,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         // A scrub starts on the plot; a press elsewhere keeps the message's own menu.
         guard !onChip, interaction.readoutLayer != nil || !interaction.scrubSites.isEmpty
             || (mode == .fullScreen && !interaction.brushSites.isEmpty) else { return false }
-        return interaction.plot.insetBy(dx: -12, dy: -12).contains(point)
+        return interaction.plots.contains { $0.insetBy(dx: -12, dy: -12).contains(point) }
     }
 
     // MARK: Accessibility

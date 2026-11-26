@@ -18,8 +18,8 @@ enum VegaLiteBudget {
     static func markCap(_ type: VegaLiteSpec.MarkType) -> Int? {
         switch type {
         case .line, .area: nil // reduced to the pixel budget instead
-        case .point, .circle: 10_000
-        case .bar, .rect, .rule: 5_000
+        case .point, .circle, .square: 10_000
+        case .bar, .rect, .rule, .tick: 5_000
         case .text: 500
         case .arc: 500
         }

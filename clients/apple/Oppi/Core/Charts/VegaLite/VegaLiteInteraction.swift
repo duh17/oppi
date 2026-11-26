@@ -10,6 +10,11 @@ import Foundation
 /// "Define a param once per block, on one layer"). The readout reads the
 /// first layer with a `tooltip`, else the first drawn layer with x and y.
 ///
+/// A facet or concat answers per panel: a touch reads, scrubs and taps the
+/// panel under the finger (else the nearest), never its neighbours. A param
+/// a facet repeats in every panel is one selection, so a scrub in one panel
+/// moves the cursor layers of all of them.
+///
 /// A chart the Vega engine drew (`VegaSceneLayout`) answers from its scene:
 /// every interactive data mark is a target of one layer, its readout is the
 /// item's tooltip, its legend chips hide series by colour, and it has no
@@ -67,7 +72,13 @@ struct VegaLiteInteraction: Sendable {
 
     private let model: Model
     let size: CGSize
+    /// The first panel's plot; `plots` holds every panel's.
     let plot: CGRect
+    let plots: [CGRect]
+    /// Each layer's panel.
+    private let layerPanels: [Int]
+    /// Each panel's readout layer.
+    private let readoutLayers: [Int?]
     /// Where each hit-tested layer drew its marks, indexed on first touch.
     private let hits: HitIndexes
     let sites: [Site]
@@ -87,19 +98,22 @@ struct VegaLiteInteraction: Sendable {
     private let sceneCells = SceneCells()
 
     init(
-        model: VegaLiteLayoutBuilder, size: CGSize, plot: CGRect,
+        model: VegaLiteLayoutBuilder, size: CGSize, plots: [CGRect],
         hits: [Int: [VegaLiteHitIndex.Target]], axes: [Int: VegaLiteHitIndex.Axis],
         legendChips: [LegendChip] = [], legendField: String? = nil
     ) {
         self.model = .native(model)
         self.size = size
-        self.plot = plot
+        self.plots = plots.isEmpty ? [.zero] : plots
+        plot = self.plots[0]
         self.hits = HitIndexes(targets: hits, axes: axes)
         self.legendChips = legendChips
         self.legendField = legendField
         let chart = model.chart
+        layerPanels = chart.layers.map(\.panel)
         sites = chart.layers.enumerated().flatMap { index, layer in layer.params.map { Site(layer: index, param: $0) } }
-        readoutLayer = Self.readoutLayer(chart)
+        readoutLayers = Self.readoutLayers(chart)
+        readoutLayer = readoutLayers.lazy.compactMap { $0 }.first
         seriesLayers = chart.layers.indices.filter { model.isSeriesLayer($0) && hits[$0] != nil }
         var read = Set<String>()
         for layer in chart.layers {
@@ -117,11 +131,14 @@ struct VegaLiteInteraction: Sendable {
         model = .scene(readouts)
         self.size = size
         self.plot = plot
+        plots = [plot]
+        layerPanels = [0]
         hits = HitIndexes(targets: targets.isEmpty ? [:] : [0: targets], axes: [0: .x])
         self.legendChips = legendChips
         legendField = nil
         sites = []
         readoutLayer = targets.isEmpty ? nil : 0
+        readoutLayers = [readoutLayer]
         seriesLayers = []
         selectionParams = []
         filterParams = []
@@ -131,23 +148,60 @@ struct VegaLiteInteraction: Sendable {
     /// readout layer, and every layer of values a series readout lists.
     static func hitLayers(_ chart: VegaLiteChart) -> Set<Int> {
         var layers = Set(chart.layers.indices.filter { !chart.layers[$0].params.isEmpty })
-        if let readout = readoutLayer(chart) { layers.insert(readout) }
+        layers.formUnion(readoutLayers(chart).compactMap { $0 })
         for (index, layer) in chart.layers.enumerated()
-        where [.line, .area, .bar, .point, .circle].contains(layer.mark.type)
+        where [.line, .area, .bar, .point, .circle, .square].contains(layer.mark.type)
             && layer.encoding[.x]?.field.field != nil && layer.encoding[.y]?.field.field != nil {
             layers.insert(index)
         }
         return layers
     }
 
-    static func readoutLayer(_ chart: VegaLiteChart) -> Int? {
+    /// Each panel's readout layer: the first of its layers with a `tooltip`,
+    /// else the first drawn layer with fields on x and y.
+    static func readoutLayers(_ chart: VegaLiteChart) -> [Int?] {
         let layers = chart.layers
-        if let index = layers.firstIndex(where: { !$0.tooltip.isEmpty || $0.mark.tooltip }) { return index }
-        func has(_ layer: VegaLiteChart.Layer, _ channel: Spec.Channel) -> Bool { layer.encoding[channel]?.field.field != nil }
-        let drawn = layers.indices.filter { layers[$0].mark.type != .rule && layers[$0].mark.type != .text }
-        if let index = drawn.first(where: { has(layers[$0], .x) && has(layers[$0], .y) }) { return index }
-        if let index = layers.firstIndex(where: { has($0, .x) && has($0, .y) }) { return index }
-        return layers.firstIndex { has($0, .x) || has($0, .y) }
+        return (0 ..< max(chart.panels.count, 1)).map { panel in
+            let own = layers.indices.filter { layers[$0].panel == panel }
+            if let index = own.first(where: { !layers[$0].tooltip.isEmpty || layers[$0].mark.tooltip }) { return index }
+            func has(_ index: Int, _ channel: Spec.Channel) -> Bool { layers[index].encoding[channel]?.field.field != nil }
+            let drawn = own.filter { layers[$0].mark.type != .rule && layers[$0].mark.type != .text }
+            if let index = drawn.first(where: { has($0, .x) && has($0, .y) }) { return index }
+            if let index = own.first(where: { has($0, .x) && has($0, .y) }) { return index }
+            return own.first { has($0, .x) || has($0, .y) }
+        }
+    }
+
+    // MARK: Panels
+
+    /// The panel under `point`, else the nearest one.
+    func panel(at point: CGPoint) -> Int {
+        guard plots.count > 1 else { return 0 }
+        return plots.indices.min { distance(plots[$0], point) < distance(plots[$1], point) } ?? 0
+    }
+
+    /// The plot `layer` draws in.
+    func plot(layer: Int) -> CGRect {
+        let panel = layerPanels.indices.contains(layer) ? layerPanels[layer] : 0
+        return plots.indices.contains(panel) ? plots[panel] : plot
+    }
+
+    /// The readout layer of the panel at `point`.
+    func readoutLayer(at point: CGPoint) -> Int? {
+        let panel = panel(at: point)
+        return readoutLayers.indices.contains(panel) ? readoutLayers[panel] : readoutLayer
+    }
+
+    /// The scrub and tap params of the panel at `point`: a facet repeats them
+    /// in every panel, and only the touched one sets them.
+    func scrubSites(at point: CGPoint) -> [Site] { sitesInPanel(scrubSites, at: point) }
+    func tapSites(at point: CGPoint) -> [Site] { sitesInPanel(tapSites, at: point) }
+    func brushSites(at point: CGPoint) -> [Site] { sitesInPanel(brushSites, at: point) }
+
+    private func sitesInPanel(_ sites: [Site], at point: CGPoint) -> [Site] {
+        guard plots.count > 1 else { return sites }
+        let panel = panel(at: point)
+        return sites.filter { layerPanels.indices.contains($0.layer) && layerPanels[$0.layer] == panel }
     }
 
     /// Hit targets of the layers with params and of the readout layer.
@@ -201,10 +255,13 @@ struct VegaLiteInteraction: Sendable {
         return cells.min { distance($0.rect) < distance($1.rect) }?.index.nearest(to: point)
     }
 
-    /// How far the cursor runs at `point`: the plot, or a scene's cell (a
-    /// facet or concat view) that holds the target.
-    func cursorSpan(row: Int) -> ClosedRange<CGFloat> {
-        guard case .scene(let scene) = model, scene.cells.indices.contains(row) else { return plot.minY ... plot.maxY }
+    /// How far the cursor runs for `row` of `layer`: its panel's plot, or a
+    /// scene's cell (a facet or concat view) that holds the target.
+    func cursorSpan(layer: Int, row: Int) -> ClosedRange<CGFloat> {
+        guard case .scene(let scene) = model, scene.cells.indices.contains(row) else {
+            let plot = plot(layer: layer)
+            return plot.minY ... plot.maxY
+        }
         return scene.cells[row].minY ... scene.cells[row].maxY
     }
 
@@ -222,7 +279,8 @@ struct VegaLiteInteraction: Sendable {
         var more = 0
         let axis = model.categoryChannel(layer)
         let maps = seriesRows.maps { seriesMaps(model) }
-        for index in seriesLayers {
+        // Only the series of the panel being read.
+        for index in seriesLayers where layerPanels[index] == layerPanels[layer] {
             var rows = maps.rows[index]?[category] ?? []
             if rows.isEmpty, !model.stepsThroughCategories(layer: index), let nearest = indexes[index]?.nearest(to: point),
                abs(Self.along(nearest.point, axis) - Self.along(point, axis)) <= 12 {
@@ -347,23 +405,25 @@ struct VegaLiteInteraction: Sendable {
     /// The interval a brush from `start` to `end` (layout x) sets on a
     /// continuous x; nil on a category axis.
     func interval(_ site: Site, from start: CGFloat, to end: CGFloat) -> VegaLiteSelection? {
+        let plot = plot(layer: site.layer)
         guard case .native(let model) = self.model, let field = site.param.fields.first,
               let a = model.xValue(at: min(max(start, plot.minX), plot.maxX), layer: site.layer),
               let b = model.xValue(at: min(max(end, plot.minX), plot.maxX), layer: site.layer) else { return nil }
         return .interval(field: field, low: min(a, b), high: max(a, b))
     }
 
-    /// The x span each interval this chart defines covers on its plot, for
-    /// the brush band (another block's brush on the same field shows too).
-    func brushSpans(_ selections: VegaLiteSelections) -> [ClosedRange<CGFloat>] {
+    /// The band each interval this chart defines covers on its panel's plot
+    /// (another block's brush on the same field shows too).
+    func brushSpans(_ selections: VegaLiteSelections) -> [CGRect] {
         guard case .native(let model) = self.model else { return [] }
         return brushSites.compactMap { site in
+            let plot = plot(layer: site.layer)
             guard case .interval(let field, let low, let high)? = selections[site.param.name],
                   field == site.param.fields.first,
                   let a = model.xPosition(of: low, layer: site.layer),
                   let b = model.xPosition(of: high, layer: site.layer) else { return nil }
             let lower = max(min(a, b), plot.minX), upper = min(max(a, b), plot.maxX)
-            return lower <= upper ? lower ... upper : nil
+            return lower <= upper ? CGRect(x: lower, y: plot.minY, width: upper - lower, height: plot.height) : nil
         }
     }
 

@@ -8,7 +8,13 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
 
-`VegaLiteSpec.parse` *is* the subset check, per block: `.outside` (or `.outside` from `VegaLiteChart.prepare`) routes it to the engine (`VegaLiteChartLoader.prepareWithEngine`), `.invalid` is a card. A card remains only for a spec no renderer draws (Vega-Lite's own compile error included), data off the device, a budget, or an engine failure; its **Send to agent** stages the spec and reason as a review comment for the next message.
+`VegaLiteSpec.parse` *is* the subset check, per block: `.outside` (or `.outside` from `VegaLiteChart.prepare`) routes it to the engine (`VegaLiteChartLoader.prepareWithEngine`), `.invalid` is a card. `VegaLiteNormalizer` first rewrites JSON as Vega-Lite's normalizers do: `repeat` into a concat, `row`/`column`/`facet` channels into a facet, `errorbar`/`errorband` into their aggregate and part layers.
+
+## Native statistics and panels
+
+- `VegaLiteStatistics` ports `vega-statistics` (bins, quantiles, regressions, loess, curve sampling) line for line. `scripts/vega-lite/parity-goldens.ts` writes `OppiTests/Fixtures/vega-lite-parity.json` from the vendored engine; `VegaLiteParityTests` compares rows and boxes. Rerun it (`--check` in review) when a case or the engine changes.
+- A facet splits its layers per panel after the child's transforms, bins and aggregates ran over every row (aggregates group by the facet fields), so panels share bins. Layers keep layer-major order, so still layers stay ahead of selection layers.
+- `VegaLiteChart.panelScales` keys x and y per panel (`VegaLiteScales.Key.panel`); `PanelGrid` places panels and labels a shared axis on outer panels only. `VegaLiteInteraction` reads, scrubs and taps the panel under the finger; a repeated param is one selection. A card remains only for a spec no renderer draws (Vega-Lite's own compile error included), data off the device, a budget, or an engine failure; its **Send to agent** stages the spec and reason as a review comment for the next message.
 
 ## The Vega engine
 
@@ -38,7 +44,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - **A reversed axis needs a baseline.** Lower-is-better bars take a reversed `domain` *and* `y2: {"datum": <slow end>}`, or they hang from the far edge.
 - **Thresholds are the person's data**: `"scale": {"type": "threshold", "domain": [140, 150, 160, 171], "range": [five colours]}`.
 - **Oppi themes the chart.** Colours stay out unless they carry meaning (`mark.color`, a threshold `range`).
-- **Frame it in the spec.** A block holds its spec laid out with no rows while its data loads (`VegaLiteChartLoader.frameSize`); a set `height` and a colour `scale.domain` make that the drawn height, so nothing moves when it draws.
+- **Frame it in the spec.** A block holds its spec laid out with no rows while its data loads (`VegaLiteChartLoader.frameSize`); a set `height`, a colour `scale.domain`, and a facet `sort` list of its values make that the drawn height, so nothing moves when it draws.
 
 ## Check a block
 
@@ -60,4 +66,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

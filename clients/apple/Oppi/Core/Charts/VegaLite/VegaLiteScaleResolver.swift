@@ -23,9 +23,12 @@ struct VegaLiteScales {
         case ordinalNumber([VegaLiteValue], [Double])
     }
 
+    /// A scale's identity: its channel, the layer it is independent to (else
+    /// 0), and the panel it is independent to (else 0).
     struct Key: Hashable {
         let channel: Spec.Channel
         let group: Int
+        var panel = 0
     }
 
     /// One channel's scale, the defs that feed it, and what its axis or
@@ -43,10 +46,16 @@ struct VegaLiteScales {
 
     private(set) var resolved: [Key: Resolved] = [:]
     let independent: Set<Spec.Channel>
+    /// Position channels each panel scales on its own, and each layer's panel.
+    let panelIndependent: Set<Spec.Channel>
+    let layerPanels: [Int]
 
     func key(_ channel: Spec.Channel, layer: Int) -> Key {
         let base = channel.scaleChannel
-        return Key(channel: base, group: independent.contains(base) ? layer : 0)
+        // An offset band nests in its position band, so it follows that band's panels.
+        let position: Spec.Channel = base == .xOffset ? .x : (base == .yOffset ? .y : base)
+        let panel = panelIndependent.contains(position) ? layerPanels[layer] : 0
+        return Key(channel: base, group: independent.contains(base) ? layer : 0, panel: panel)
     }
 
     func scale(_ channel: Spec.Channel, layer: Int) -> Resolved? {
@@ -65,6 +74,8 @@ struct VegaLiteScales {
         theme: RenderTheme
     ) {
         independent = chart.independentScales
+        panelIndependent = chart.panelScales
+        layerPanels = chart.layers.map(\.panel)
         // What every layer's defs give each scale, gathered with plain loops:
         // a Debug build pays for every generic closure over these.
         struct Contribution {
@@ -107,7 +118,11 @@ struct VegaLiteScales {
             let defs = items.defs
             // The first def that says something about the scale wins, as in Vega-Lite's merge.
             let primary = defs.first { $0.field != nil } ?? defs[0]
-            let scaleSpec = defs.compactMap(\.scale).first { $0 != Spec.Scale() } ?? primary.scale
+            var scaleSpec = defs.compactMap(\.scale).first { $0 != Spec.Scale() } ?? primary.scale
+            // A binned axis spans its bins, unniced and without zero (Vega-Lite's bin domain).
+            if let bins = defs.lazy.compactMap(\.bins).first, scaleSpec != nil, scaleSpec?.domain == nil {
+                scaleSpec?.domain = [.number(bins.start), .number(bins.stop)]
+            }
             let type = primary.type ?? (primary.datum.map { if case .number = $0 { Spec.DataType.quantitative } else { .nominal } } ?? .nominal)
             let unit = defs.compactMap(\.timeUnit).first
             let isUTC = unit?.utc == true || scaleSpec?.type == "utc"
@@ -343,25 +358,7 @@ struct VegaLiteScales {
     }
 
     static func discreteDomain(_ values: [VegaLiteValue], explicit: [VegaLiteValue]?, sort: Spec.Sort) -> [VegaLiteValue] {
-        if let explicit { return explicit }
-        var seen = Set<VegaLiteValue>()
-        var unique: [VegaLiteValue] = []
-        for value in values where !value.isNull && !seen.contains(value) {
-            seen.insert(value)
-            unique.append(value)
-        }
-        switch sort {
-        case .none:
-            return unique
-        case .descending:
-            return unique.sorted { VegaLiteValue.ascending($1, $0) }
-        case .values(let order):
-            let listed = order.filter { seen.contains($0) }
-            let rest = unique.filter { !order.contains($0) }
-            return listed + rest
-        case .automatic, .ascending, .field, .channel:
-            return unique.sorted { VegaLiteValue.ascending($0, $1) }
-        }
+        explicit ?? VegaLiteValue.domain(values, sort: sort)
     }
 
     /// Colours for a discrete or threshold scale: the spec's range, a named
@@ -457,14 +454,18 @@ extension VegaLiteColor {
 }
 
 /// Stacked bar or area layout for one layer: each row's [start, end] along
-/// the measure axis, stacked per dimension value in colour-domain order with
-/// positive and negative values apart (Vega-Lite's `zero` offset).
+/// the measure axis, stacked per dimension value in colour-domain order, by
+/// Vega's offsets: `zero` keeps positive and negative values apart,
+/// `normalize` makes each stack a share of its total (0 to 1), and `center`
+/// centres each stack on the tallest one's middle.
 struct VegaLiteStack {
     let measure: VegaLiteSpec.Channel
     let starts: [Double?]
     let ends: [Double?]
     /// The highest end: a ring's whole turn.
     let top: Double
+    /// `normalize`: the measure is a share, which its axis labels as a percentage.
+    let isNormalized: Bool
 
     var extentValues: [VegaLiteValue] {
         (starts + ends).compactMap { $0 }.map { .number($0) }
@@ -498,7 +499,8 @@ struct VegaLiteStack {
         }
         guard let measureDef = encoding[measure]?.field, measureDef.stack != "none", let measureField = measureDef.field else { return nil }
         let stackBy: [String] = [.color, .fill, .stroke, .opacity, .size].compactMap { encoding[$0]?.field.field }
-        guard !stackBy.isEmpty || measureDef.stack == "zero" || measure == .theta else { return nil }
+        guard !stackBy.isEmpty || measureDef.stack != nil || measure == .theta else { return nil }
+        let offset = measureDef.stack ?? "zero"
         let table = layer.table
         let dimensionField = encoding[dimension]?.field.field
         // Rows stack within one slot: an offset on the dimension axis (a grouped
@@ -509,38 +511,65 @@ struct VegaLiteStack {
             if encoding[dimension]?.field.type == .temporal { key = VegaLiteScales.dateValue(key) }
             return offsetField.map { [key, table.value(row, $0)] } ?? [key]
         }
-        // Order within a stack: the stack-by field's ascending order.
+        // Order within a stack: an `order` field ascending, else the stack-by
+        // field, descending up a y stack and ascending along x or a ring, as
+        // Vega-Lite sorts its stack (`compile/data/stack.ts`).
         let orderField = encoding[.order]?.field.field ?? stackBy.first
+        let descending = encoding[.order] == nil && measure == .y
         let indices = table.rows.indices.sorted { a, b in
             guard let orderField else { return a < b }
-            let x = table.value(table.rows[a], orderField), y = table.value(table.rows[b], orderField)
+            var x = table.value(table.rows[a], orderField), y = table.value(table.rows[b], orderField)
+            if descending { swap(&x, &y) }
             if VegaLiteValue.ascending(x, y) { return true }
             if VegaLiteValue.ascending(y, x) { return false }
             return a < b
         }
-        var positive: [[VegaLiteValue]: Double] = [:]
-        var negative: [[VegaLiteValue]: Double] = [:]
         var starts = [Double?](repeating: nil, count: table.count)
         var ends = [Double?](repeating: nil, count: table.count)
+        // Each stack's rows in order, and the sum of their sizes (Vega's `partition`).
+        var groupOrder: [[VegaLiteValue]] = []
+        var groups: [[VegaLiteValue]: (rows: [(Int, Double)], sum: Double)] = [:]
         for i in indices where !skipping(i) {
             let row = table.rows[i]
             guard let value = table.value(row, measureField).finiteNumber else { continue }
             let key = groupKey(row)
-            if value >= 0 {
-                let base = positive[key] ?? 0
-                starts[i] = base
-                ends[i] = base + value
-                positive[key] = base + value
-            } else {
-                let base = negative[key] ?? 0
-                starts[i] = base
-                ends[i] = base + value
-                negative[key] = base + value
+            if groups[key] == nil { groupOrder.append(key) }
+            groups[key, default: ([], 0)].rows.append((i, value))
+            groups[key]?.sum += abs(value)
+        }
+        let tallest = groups.values.reduce(0) { max($0, $1.sum) }
+        for key in groupOrder {
+            guard let group = groups[key] else { continue }
+            switch offset {
+            case "normalize", "center":
+                let scale = offset == "normalize" ? (group.sum > 0 ? 1 / group.sum : 0) : 1
+                var last = offset == "center" ? (tallest - group.sum) / 2 : 0
+                var running = 0.0
+                for (i, value) in group.rows {
+                    starts[i] = last
+                    running += abs(value)
+                    last = offset == "center" ? last + abs(value) : scale * running
+                    ends[i] = last
+                }
+            default:
+                var positive = 0.0, negative = 0.0
+                for (i, value) in group.rows {
+                    if value < 0 {
+                        starts[i] = negative
+                        negative += value
+                        ends[i] = negative
+                    } else {
+                        starts[i] = positive
+                        positive += value
+                        ends[i] = positive
+                    }
+                }
             }
         }
         self.measure = measure
         self.starts = starts
         self.ends = ends
+        isNormalized = offset == "normalize"
         top = ends.reduce(0) { max($0, $1 ?? 0) }
     }
 }

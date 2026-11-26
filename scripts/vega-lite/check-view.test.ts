@@ -109,12 +109,9 @@ describe("check-view", () => {
   test("marks, channels, and transforms outside the table draw via Vega, with why", () => {
     const results = check(
       [
-        { ...bars, mark: "tick" },
+        { ...bars, mark: "trail" },
         { ...bars, encoding: { ...bars.encoding, radius: { field: "hr" } } },
-        {
-          ...bars,
-          transform: [{ joinaggregate: [{ op: "sum", field: "hr", as: "t" }] }],
-        },
+        { ...bars, transform: [{ density: "hr" }] },
         { ...bars, transform: [{ calculate: "random() * 2", as: "r" }] },
       ],
       { "laps.csv": laps },
@@ -126,12 +123,12 @@ describe("check-view", () => {
       "vega",
     ]);
     // Why the native renderer does not draw it, after the location the app does not need.
-    expect(results[0]?.outside).toEqual(["spec.mark: uses the `tick` mark"]);
+    expect(results[0]?.outside).toEqual(["spec.mark: uses the `trail` mark"]);
     expect(results[1]?.outside).toEqual([
       "spec.encoding.radius: uses the `radius` channel",
     ]);
     expect(results[2]?.outside).toEqual([
-      "spec.transform[0]: uses the `joinaggregate` transform",
+      "spec.transform[0]: uses the `density` transform",
     ]);
     expect(results[3]?.outside).toEqual([
       "spec.transform[0]: expression function random() is outside the subset",
@@ -145,7 +142,7 @@ describe("check-view", () => {
     expect(pie?.errors[0]).toStartWith("Vega-Lite can't compile it: ");
   });
 
-  test("compound views draw via Vega and read their own files", () => {
+  test("facets and concats are native one level deep and read their own files", () => {
     const facet = {
       data: { url: "laps.csv" },
       facet: { field: "hr", type: "ordinal" },
@@ -154,17 +151,74 @@ describe("check-view", () => {
     const concat = {
       hconcat: [bars, { ...bars, data: { url: "splits.csv" } }],
     };
-    const [faceted, missing, present] = [
+    const [faceted, missing, present, nested] = [
       ...check([facet], { "laps.csv": laps }),
       ...check([concat], { "laps.csv": laps }),
       ...check([concat], { "laps.csv": laps, "splits.csv": laps }),
+      ...check([{ vconcat: [facet, bars] }], { "laps.csv": laps }),
     ];
-    expect(faceted?.verdict).toBe("vega");
+    expect(faceted?.verdict).toBe("ok");
     expect(missing?.verdict).toBe("invalid");
     expect(missing?.errors).toEqual([
       `spec.hconcat[1].data: ${reason(subset, "fileUnreadable", { file: "splits.csv" })}`,
     ]);
-    expect(present?.verdict).toBe("vega");
+    expect(present?.verdict).toBe("ok");
+    // A param a facet's view defines is the block's own.
+    const [scrubbed] = check(
+      [
+        {
+          ...facet,
+          spec: {
+            layer: [
+              { mark: "bar", encoding: bars.encoding },
+              {
+                params: [{ name: "lap", select: { type: "point", encodings: ["x"], on: "pointermove" } }],
+                mark: "rule",
+                encoding: { x: bars.encoding.x, opacity: { condition: { param: "lap", value: 1 }, value: 0 } },
+              },
+            ],
+          },
+        },
+      ],
+      { "laps.csv": laps },
+    );
+    expect([scrubbed?.verdict, ...(scrubbed?.errors ?? [])]).toEqual(["ok"]);
+    expect(nested?.verdict).toBe("vega");
+    expect(nested?.outside).toEqual([
+      "spec.vconcat[0].facet: nests `facet` in a composed view",
+      "spec.vconcat[0].spec: nests `spec` in a composed view",
+    ]);
+  });
+
+  test("histograms, small multiples, trends, bands and shares are native", () => {
+    const rides = "date,sport,watts,km\n2026-01-01,Ride,180,40\n2026-01-02,Run,0,10\n";
+    const x = { field: "date", type: "temporal" };
+    const results = check(
+      [
+        { data: { url: "rides.csv" }, mark: "bar", encoding: { x: { field: "watts", bin: { maxbins: 20 } }, y: { aggregate: "count" } } },
+        { data: { url: "rides.csv" }, mark: "point", encoding: { x, y: { field: "km", type: "quantitative" }, facet: { field: "sport", columns: 2 } } },
+        { data: { url: "rides.csv" }, repeat: ["km", "watts"], columns: 2, spec: { mark: "line", encoding: { x, y: { field: { repeat: "repeat" }, type: "quantitative" } } } },
+        { data: { url: "rides.csv" }, transform: [{ loess: "km", on: "watts", bandwidth: 0.5 }, { regression: "km", on: "watts", method: "poly", order: 2, as: ["w", "k"] }], mark: "line", encoding: { x: { field: "w", type: "quantitative" }, y: { field: "k", type: "quantitative" } } },
+        { data: { url: "rides.csv" }, mark: { type: "errorband", extent: "stdev" }, encoding: { x, y: { field: "km", type: "quantitative" } } },
+        { data: { url: "rides.csv" }, mark: { type: "errorbar", ticks: true }, encoding: { x: { field: "sport", type: "nominal" }, y: { field: "km", type: "quantitative" } } },
+        { data: { url: "rides.csv" }, transform: [{ joinaggregate: [{ op: "sum", field: "km", as: "total" }] }, { window: [{ op: "sum", field: "km", as: "running" }], sort: [{ field: "date" }] }], mark: "area", encoding: { x, y: { field: "km", type: "quantitative", stack: "normalize" }, color: { field: "sport", type: "nominal" } } },
+        { data: { url: "rides.csv" }, mark: "tick", encoding: { x: { field: "km", type: "quantitative" }, y: { field: "sport", type: "nominal" } } },
+      ],
+      { "rides.csv": rides },
+    );
+    expect(results.map((result) => [result.verdict, ...result.outside, ...result.errors])).toEqual(
+      results.map(() => ["ok"]),
+    );
+    // What stays with the engine says so.
+    const [boxplot, binnedColor] = check(
+      [
+        { data: { url: "rides.csv" }, mark: "boxplot", encoding: { x: { field: "sport", type: "nominal" }, y: { field: "km", type: "quantitative" } } },
+        { data: { url: "rides.csv" }, mark: "point", encoding: { x, y: { field: "km", type: "quantitative" }, color: { field: "watts", type: "quantitative", bin: true } } },
+      ],
+      { "rides.csv": rides },
+    );
+    expect(boxplot?.outside).toEqual(["spec.mark: uses the `boxplot` mark"]);
+    expect(binnedColor?.outside).toEqual(["spec.encoding.color.bin: bins the `color` channel"]);
   });
 
   test("rows past the native inline cap draw via Vega up to the engine's cap", () => {
@@ -180,8 +234,12 @@ describe("check-view", () => {
     };
     const binned = {
       data: { url: "laps.csv" },
-      mark: "bar",
-      encoding: { x: { field: "lap", bin: true }, y: { aggregate: "count" } },
+      transform: [{ density: "lap" }],
+      mark: "area",
+      encoding: {
+        x: { field: "value", type: "quantitative" },
+        y: { field: "density", type: "quantitative" },
+      },
     };
     const long =
       "lap\n" +

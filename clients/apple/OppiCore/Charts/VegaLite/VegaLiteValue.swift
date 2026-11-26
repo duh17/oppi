@@ -161,6 +161,30 @@ enum VegaLiteValue: Hashable, Sendable {
         }
         return compare(a, b) == .orderedAscending
     }
+
+    /// The distinct non-null `values` in a discrete domain's order: first
+    /// seen, descending, a listed order (then the rest as seen), or else
+    /// ascending. A discrete scale's domain and a facet's panels both use it.
+    static func domain(_ values: [Self], sort: VegaLiteSpec.Sort) -> [Self] {
+        var seen = Set<Self>()
+        var unique: [Self] = []
+        for value in values where !value.isNull && !seen.contains(value) {
+            seen.insert(value)
+            unique.append(value)
+        }
+        switch sort {
+        case .none:
+            return unique
+        case .descending:
+            return unique.sorted { ascending($1, $0) }
+        case .values(let order):
+            let listed = order.filter { seen.contains($0) }
+            let rest = unique.filter { !order.contains($0) }
+            return listed + rest
+        case .automatic, .ascending, .field, .channel:
+            return unique.sorted { ascending($0, $1) }
+        }
+    }
 }
 
 // MARK: - Dates

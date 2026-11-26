@@ -17,6 +17,7 @@ struct VegaLiteSpecTests {
     @Test func subsetMatchesTheSharedProtocolTable() throws {
         struct Table: Decodable {
             let topLevelKeys, ignoredTopLevelKeys, marks, markProperties, channels, fieldKeys, types: [String]
+            let compositeMarks, errorExtents, facetFieldKeys, binKeys, stackOffsets, regressionMethods: [String]
             let aggregates, timeUnits, scaleTypes, scaleKeys, axisKeys, legendKeys, transforms: [String]
             let windowOps, interpolations, expressionFunctions, expressionConstants: [String]
             let selectionTypes, selectionEncodings, selectionEvents, selectionBindings: [String]
@@ -32,6 +33,12 @@ struct VegaLiteSpecTests {
         #expect(Set(table.markProperties) == VegaLiteSubset.markProperties)
         #expect(Set(table.channels) == VegaLiteSubset.channels)
         #expect(Set(table.fieldKeys) == VegaLiteSubset.fieldKeys)
+        #expect(Set(table.compositeMarks) == VegaLiteSubset.compositeMarks)
+        #expect(Set(table.errorExtents) == VegaLiteSubset.errorExtents)
+        #expect(Set(table.facetFieldKeys) == VegaLiteSubset.facetFieldKeys)
+        #expect(Set(table.binKeys) == VegaLiteSubset.binKeys)
+        #expect(Set(table.stackOffsets) == VegaLiteSubset.stackOffsets)
+        #expect(Set(table.regressionMethods) == VegaLiteSubset.regressionMethods)
         #expect(Set(table.types) == VegaLiteSubset.types)
         #expect(Set(table.aggregates) == VegaLiteSubset.aggregates)
         #expect(Set(table.timeUnits) == VegaLiteSubset.timeUnits)
@@ -60,25 +67,40 @@ struct VegaLiteSpecTests {
 
         // The parser draws every listed mark and transform, and refuses what is not listed.
         for mark in table.marks {
-            #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "\#(mark)"}"#) == nil, "\(mark)")
+            let encoding = table.compositeMarks.contains(mark) ? #", "encoding": {"y": {"field": "a", "type": "quantitative"}}"# : ""
+            #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "\#(mark)"\#(encoding)}"#) == nil, "\(mark)")
         }
-        for (transform, body) in [("filter", #""datum.a > 0""#), ("calculate", #""datum.a", "as": "b""#),
-                                  ("aggregate", #"[{"op": "sum", "field": "a", "as": "s"}]"#),
-                                  ("window", #"[{"op": "sum", "field": "a", "as": "s"}]"#),
-                                  ("fold", #"["a"]"#), ("timeUnit", #""month", "field": "a", "as": "m""#)] {
-            #expect(table.transforms.contains(transform))
+        let transforms = [
+            ("filter", #""datum.a > 0""#), ("calculate", #""datum.a", "as": "b""#),
+            ("aggregate", #"[{"op": "sum", "field": "a", "as": "s"}]"#),
+            ("joinaggregate", #"[{"op": "sum", "field": "a", "as": "s"}]"#),
+            ("window", #"[{"op": "sum", "field": "a", "as": "s"}]"#),
+            ("fold", #"["a"]"#), ("timeUnit", #""month", "field": "a", "as": "m""#),
+            ("bin", #"true, "field": "a", "as": "b""#), ("regression", #""a", "on": "b""#), ("loess", #""a", "on": "b""#),
+        ]
+        #expect(Set(transforms.map(\.0)) == Set(table.transforms))
+        for (transform, body) in transforms {
             #expect(outsideReason(#"{"data": {"values": []}, "transform": [{"\#(transform)": \#(body)}], "mark": "bar"}"#) == nil, "\(transform)")
         }
-        #expect(outsideReason(#"{"data": {"values": []}, "transform": [{"joinaggregate": [{"op": "sum", "field": "a", "as": "t"}]}], "mark": "bar"}"#)?.contains("joinaggregate") == true)
+        for method in table.regressionMethods {
+            #expect(outsideReason(#"{"data": {"values": []}, "transform": [{"regression": "a", "on": "b", "method": "\#(method)"}], "mark": "line"}"#) == nil, "\(method)")
+        }
+        for offset in table.stackOffsets {
+            #expect(outsideReason(#"{"data": {"values": []}, "mark": "bar", "encoding": {"y": {"field": "a", "type": "quantitative", "stack": "\#(offset)"}}}"#) == nil, "\(offset)")
+        }
+        #expect(outsideReason(#"{"data": {"values": []}, "transform": [{"density": "a"}], "mark": "area"}"#)?.contains("density") == true)
     }
 
     @Test func blocksOutsideTheSubsetNameWhy() {
-        #expect(outsideReason(#"{"hconcat": [], "mark": "bar"}"#) == "uses `hconcat`")
-        #expect(outsideReason(#"{"mark": "tick"}"#) == "uses the `tick` mark")
+        #expect(outsideReason(#"{"vconcat": [{"hconcat": [{"mark": "bar"}]}]}"#) == "nests `hconcat` in a composed view")
+        #expect(outsideReason(#"{"facet": {"field": "a"}, "spec": {"facet": {"field": "b"}, "spec": {"mark": "bar"}}}"#) == "nests `facet` in a composed view")
+        #expect(outsideReason(#"{"facet": {"field": "a"}, "resolve": {"scale": {"color": "independent"}}, "spec": {"mark": "bar"}}"#) == "resolves `color` per panel")
+        #expect(outsideReason(#"{"mark": "boxplot"}"#) == "uses the `boxplot` mark")
+        #expect(outsideReason(#"{"mark": "bar", "encoding": {"color": {"field": "a", "bin": true}}}"#) == "bins the `color` channel")
+        #expect(outsideReason(#"{"mark": "bar", "transform": [{"regression": "a", "on": "b", "params": true}]}"#) == "outputs regression parameters")
         #expect(outsideReason(#"{"mark": "arc", "encoding": {"radius": {"field": "m"}}}"#) == "uses the `radius` channel")
         #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"field": "a", "type": "nominal"}, "xOffset": {"field": "a", "type": "quantitative"}}}"#)
             == "offsets `a` continuously; group by a nominal field")
-        #expect(outsideReason(#"{"mark": "bar", "encoding": {"x": {"field": "a", "bin": true}}}"#) == "bins a field")
         #expect(outsideReason(#"{"params": [{"name": "k", "bind": {"input": "range"}}], "mark": "bar"}"#) == "uses a variable param; only selections are drawn")
         #expect(outsideReason(#"{"data": {"url": "https://example.com/a.csv"}, "mark": "bar"}"#)?.contains("local file") == true)
         #expect(outsideReason(#"{"mark": "bar", "transform": [{"calculate": "random()", "as": "r"}]}"#) == "expression function random() is outside the subset")

@@ -52,9 +52,16 @@ export interface Subset {
   topLevelKeys: string[];
   ignoredTopLevelKeys: string[];
   marks: string[];
+  /** Marks drawn as the layers Vega-Lite expands them into. */
+  compositeMarks: string[];
   markProperties: string[];
+  errorExtents: string[];
   channels: string[];
   fieldKeys: string[];
+  /** Keys of a facet field: `facet`, `row`, `column`. */
+  facetFieldKeys: string[];
+  binKeys: string[];
+  stackOffsets: string[];
   types: string[];
   aggregates: string[];
   timeUnits: string[];
@@ -63,6 +70,7 @@ export interface Subset {
   axisKeys: string[];
   legendKeys: string[];
   transforms: string[];
+  regressionMethods: string[];
   windowOps: string[];
   interpolations: string[];
   selectionTypes: string[];
@@ -116,12 +124,18 @@ const ENGINE_PATH = join(
   "VegaEngine",
 );
 
-type Compile = (spec: unknown) => void;
-let compiler: Compile | undefined;
+/** The bundled engine's globals: `vega` and `vegaLite`, as the app's context holds them. */
+export interface Engine {
+  vega: Record<string, any>;
+  vegaLite: {
+    compile: (spec: unknown, options?: unknown) => { spec: unknown };
+  };
+}
+let engine: Engine | undefined;
 
-/** The Vega-Lite compiler the app ships, loaded once into its own context. */
-function compileWithEngine(spec: unknown): void {
-  if (!compiler) {
+/** The Vega and Vega-Lite bundles the app ships, loaded once into their own context. */
+export function loadEngine(): Engine {
+  if (!engine) {
     const context = createContext({
       structuredClone,
       console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
@@ -133,12 +147,14 @@ function compileWithEngine(spec: unknown): void {
     });
     for (const file of ["vega.min.js", "vega-lite.min.js"])
       runInContext(readFileSync(join(ENGINE_PATH, file), "utf8"), context);
-    const vegaLite = context.vegaLite as {
-      compile: (spec: unknown, options: unknown) => unknown;
-    };
-    compiler = (value) => void vegaLite.compile(value, { logger: undefined });
+    engine = { vega: context.vega, vegaLite: context.vegaLite } as Engine;
   }
-  compiler(spec);
+  return engine;
+}
+
+/** The app's Vega-Lite compiler run on `spec`: throws its error when it rejects it. */
+function compileWithEngine(spec: unknown): void {
+  loadEngine().vegaLite.compile(spec, { logger: undefined });
 }
 
 /** A reason exactly as the app's fallback card prints it, so a fix here fixes there too. */
@@ -165,8 +181,10 @@ export function describeBytes(count: number): string {
   return `${count} bytes`;
 }
 
-/** Views that hold other views: the engine draws them, the native renderer does not. */
+/** Views that hold other views: native at the top level, one level deep. */
 const COMPOUND_KEYS = ["hconcat", "vconcat", "concat", "facet", "repeat"];
+/** The facet channels, which make a facet of the rest of the view. */
+const FACET_CHANNELS = ["row", "column", "facet"];
 
 type Json = unknown;
 type JsonObject = Record<string, unknown>;
@@ -321,7 +339,9 @@ function checkBlock(
   const marks = set(subset.marks);
   const markProperties = set(subset.markProperties);
   const channels = set(subset.channels);
-  const fieldKeys = set([...subset.fieldKeys, "bin"]);
+  const fieldKeys = set(subset.fieldKeys);
+  const facetFieldKeys = set(subset.facetFieldKeys);
+  const binKeys = set(subset.binKeys);
   const types = set(subset.types);
   const aggregates = set(subset.aggregates);
   const timeUnits = set([
@@ -469,14 +489,35 @@ function checkBlock(
       if (key !== "data" && key !== "values" && key !== "datasets")
         nestedData(item, `${where}.${key}`);
   };
-  const fieldDef = (def: Json, where: string): void => {
+  /** The app's `bin` reader: `true` or known parameters, never data already binned. */
+  const bin = (value: Json, where: string): void => {
+    if (value === "binned" || (isObject(value) && value.binned === true))
+      outside(`${where}: reads bins the data already holds`);
+    for (const key of unknownKeys(value, binKeys))
+      outside(`${where}: bins with \`${key}\``);
+  };
+  const facetField = (def: Json, where: string): void => {
+    if (!isObject(def)) return;
+    for (const key of unknownKeys(def, facetFieldKeys))
+      outside(`${where}.${key}: uses \`${key}\` in a facet`);
+    if (def.type !== undefined && !types.has(String(def.type)))
+      outside(`${where}.type: uses type \`${String(def.type)}\``);
+  };
+  const fieldDef = (def: Json, where: string, channel?: string): void => {
     if (Array.isArray(def))
-      return def.forEach((item, index) => fieldDef(item, `${where}[${index}]`));
+      return def.forEach((item, index) =>
+        fieldDef(item, `${where}[${index}]`, channel),
+      );
     if (!isObject(def)) return;
     for (const key of unknownKeys(def, fieldKeys))
       outside(`${where}.${key}: uses \`${key}\` in an encoding`);
-    if (def.bin !== undefined && def.bin !== false && def.bin !== null)
-      outside(`${where}.bin: bins a field`);
+    if (def.bin !== undefined && def.bin !== false && def.bin !== null) {
+      if (channel !== "x" && channel !== "y")
+        outside(`${where}.bin: bins the \`${channel ?? "condition"}\` channel`);
+      else if (def.type === "nominal" || def.type === "ordinal")
+        outside(`${where}.bin: bins a discrete field`);
+      else bin(def.bin, `${where}.bin`);
+    }
     if (def.type !== undefined && !types.has(String(def.type)))
       outside(`${where}.type: uses type \`${String(def.type)}\``);
     if (def.aggregate !== undefined && !aggregates.has(String(def.aggregate)))
@@ -519,7 +560,9 @@ function checkBlock(
       outside(`${where}.formatType: uses a custom formatType`);
     if (
       def.stack !== undefined &&
-      ![true, false, null, "zero"].includes(def.stack as never)
+      ![true, false, null, "none", ...subset.stackOffsets].includes(
+        def.stack as never,
+      )
     )
       outside(`${where}.stack: stacks with \`${String(def.stack)}\``);
     for (const condition of def.condition === undefined
@@ -541,9 +584,20 @@ function checkBlock(
     if (!isObject(value)) return;
     const kind = Object.keys(value).find(
       (key) =>
-        !["as", "groupby", "frame", "sort", "ignorePeers", "field"].includes(
-          key,
-        ),
+        ![
+          "as",
+          "groupby",
+          "frame",
+          "sort",
+          "ignorePeers",
+          "field",
+          "on",
+          "method",
+          "order",
+          "extent",
+          "bandwidth",
+          "params",
+        ].includes(key),
     );
     if (!kind || !transforms.has(kind)) {
       outside(`${where}: uses the \`${kind ?? "?"}\` transform`);
@@ -563,26 +617,62 @@ function checkBlock(
       for (const op of list(value.window))
         if (isObject(op) && !windowOps.has(String(op.op)))
           outside(`${where}: uses window op \`${String(op.op)}\``);
-    if (kind === "aggregate")
-      for (const op of list(value.aggregate))
+    if (kind === "aggregate" || kind === "joinaggregate")
+      for (const op of list(value[kind]))
         if (isObject(op) && !aggregates.has(String(op.op)))
           outside(`${where}: uses aggregate \`${String(op.op)}\``);
     if (kind === "timeUnit") unit(value.timeUnit, where);
+    if (kind === "bin") bin(value.bin, where);
+    if (kind === "regression") {
+      if (
+        value.method !== undefined &&
+        !subset.regressionMethods.includes(String(value.method))
+      )
+        outside(`${where}: fits a \`${String(value.method)}\` regression`);
+      if (value.params === true)
+        outside(`${where}: outputs regression parameters`);
+    }
   };
+  /**
+   * A view, as the app's parser reads it: `isTop` views may compose others (facet, repeat,
+   * concat, or the facet channels), and a composed view's children may not compose again.
+   */
   const view = (value: JsonObject, where: string, isTop: boolean): void => {
+    const encoding = isObject(value.encoding) ? value.encoding : {};
+    const composes =
+      COMPOUND_KEYS.some((key) => value[key] !== undefined) ||
+      FACET_CHANNELS.some((key) => encoding[key] !== undefined);
     for (const key of Object.keys(value)) {
       if (ignored.has(key)) {
         if (isTop) warn(`${where}.${key} ignored (Oppi theme)`);
         else outside(`${where}.${key} inside a layer`);
       } else if (!top.has(key)) {
         outside(`${where}.${key}: uses \`${key}\``);
+      } else if (
+        !isTop &&
+        [...COMPOUND_KEYS, "spec", "columns"].includes(key)
+      ) {
+        outside(`${where}.${key}: nests \`${key}\` in a composed view`);
       }
     }
+    if (!isTop)
+      for (const key of FACET_CHANNELS)
+        if (encoding[key] !== undefined)
+          outside(
+            `${where}.encoding.${key}: nests \`facet\` in a composed view`,
+          );
     for (const key of unknownKeys(
       value.resolve,
       new Set(["scale", "axis", "legend"]),
     ))
       outside(`${where}.resolve.${key}: resolves \`${key}\``);
+    if (composes && isObject(value.resolve) && isObject(value.resolve.scale)) {
+      for (const [channel, mode] of Object.entries(value.resolve.scale))
+        if (mode === "independent" && !["x", "y", "x2", "y2"].includes(channel))
+          outside(
+            `${where}.resolve.scale.${channel}: resolves \`${channel}\` per panel`,
+          );
+    }
     data(value.data, `${where}.data`);
     list(value.transform).forEach((item, index) =>
       transform(item, `${where}.transform[${index}]`),
@@ -647,6 +737,14 @@ function checkBlock(
             : {};
       if (!marks.has(String(mark.type)))
         outside(`${where}.mark: uses the \`${String(mark.type)}\` mark`);
+      if (
+        subset.compositeMarks.includes(String(mark.type)) &&
+        mark.extent !== undefined &&
+        !subset.errorExtents.includes(String(mark.extent))
+      )
+        error(
+          `${where}.mark.extent: ${String(mark.type)} extent \`${String(mark.extent)}\``,
+        );
       for (const key of unknownKeys(mark, markProperties))
         warn(`${where}.mark.${key} ignored`);
       if (
@@ -681,15 +779,30 @@ function checkBlock(
           outside(
             `${where}.encoding.${channel}: uses the \`${channel}\` channel`,
           );
-        else fieldDef(def, `${where}.encoding.${channel}`);
+        else if (FACET_CHANNELS.includes(channel))
+          facetField(def, `${where}.encoding.${channel}`);
+        else fieldDef(def, `${where}.encoding.${channel}`, channel);
       }
     }
     const compound = COMPOUND_KEYS.some((key) => value[key] !== undefined);
     if (value.mark === undefined && list(value.layer).length === 0 && !compound)
       error(`${where}: a chart needs a mark or a layer`);
+    // Layers stay at this view's level; a facet's, repeat's or concat's views are one deeper.
     list(value.layer).forEach((layer, index) => {
       if (isObject(layer)) view(layer, `${where}.layer[${index}]`, false);
     });
+    if (isObject(value.facet)) {
+      const facet = value.facet;
+      if (facet.field !== undefined) facetField(facet, `${where}.facet`);
+      else
+        for (const key of ["row", "column"])
+          facetField(facet[key], `${where}.facet.${key}`);
+    }
+    if (isObject(value.spec)) view(value.spec, `${where}.spec`, false);
+    for (const key of ["concat", "hconcat", "vconcat"])
+      list(value[key]).forEach((child, index) => {
+        if (isObject(child)) view(child, `${where}.${key}[${index}]`, false);
+      });
   };
   view(spec, "spec", true);
   nestedData(spec, "spec");
@@ -769,7 +882,10 @@ export function checkView(
         for (const item of list(value.params))
           if (isObject(item) && typeof item.name === "string")
             docParams.add(item.name);
-        list(value.layer).forEach(visit);
+        // Layers, and the views a facet, repeat or concat holds.
+        for (const key of ["layer", "concat", "hconcat", "vconcat"])
+          list(value[key]).forEach(visit);
+        visit(value.spec);
       };
       visit(JSON.parse(block.body) as Json);
     } catch {

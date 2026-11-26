@@ -37,8 +37,9 @@ struct VegaLiteSpec: Equatable, Sendable {
         guard source.utf8.count <= maxSourceBytes else {
             throw .invalid("the spec is \(source.utf8.count / 1024) KB (cap \(maxSourceBytes / 1024) KB)")
         }
-        guard let json = OrderedJSON.parse(source) else { throw .invalid(VegaLiteReason.invalidJSON.text()) }
-        guard case .object = json else { throw .invalid("the spec is not a JSON object") }
+        guard let parsed = OrderedJSON.parse(source) else { throw .invalid(VegaLiteReason.invalidJSON.text()) }
+        guard case .object = parsed else { throw .invalid("the spec is not a JSON object") }
+        let json = try VegaLiteNormalizer.normalize(parsed)
         var params = Set<String>()
         collectParams(json, into: &params)
         let parser = SpecParser(params: params)
@@ -54,7 +55,7 @@ struct VegaLiteSpec: Equatable, Sendable {
             default: throw .invalid("title must be text or an object")
             }
         }
-        if let height = json["height"], let value = height.doubleValue { spec.height = value }
+        spec.height = root.height
         return spec
     }
 
@@ -70,9 +71,12 @@ struct VegaLiteSpec: Equatable, Sendable {
                 if case .string(let name)? = param["name"] { names.insert(name) }
             }
         }
-        if case .array(let layers)? = json["layer"] {
-            for layer in layers { collectParams(layer, into: &names) }
+        for key in ["layer", "concat", "hconcat", "vconcat"] {
+            if case .array(let views)? = json[key] {
+                for view in views { collectParams(view, into: &names) }
+            }
         }
+        if let child = json["spec"] { collectParams(child, into: &names) }
     }
 
     // MARK: Model
@@ -86,7 +90,73 @@ struct VegaLiteSpec: Equatable, Sendable {
         var groupingFields: [Channel: [FieldDef]] = [:]
         var layers: [View] = []
         var independentScales: Set<Channel> = []
+        /// Channels a composed view's `resolve` names `shared`.
+        var sharedScales: Set<Channel> = []
         var params: [Param] = []
+        /// A view in a concat or facet: its own title (a panel header) and plot height.
+        var title: String?
+        var height: Double?
+        /// Small multiples: a facet of `children[0]`, or a concat of `children`.
+        var composition: Composition?
+        var children: [View] = []
+    }
+
+    enum Composition: Equatable, Sendable {
+        case facet(Facet)
+        /// `hconcat` is one row, `vconcat` one column; nil columns fit the width.
+        case concat(columns: Int?)
+    }
+
+    /// A facet's fields: `row` and `column` make a grid, `wrap` (the `facet`
+    /// field) a flow of panels `columns` wide.
+    struct Facet: Equatable, Sendable {
+        var row: FieldDef?
+        var column: FieldDef?
+        var wrap: FieldDef?
+        var columns: Int?
+    }
+
+    /// Vega-Lite's `bin` parameters, on a transform or an encoding.
+    struct Bin: Equatable, Sendable {
+        var maxbins: Double?
+        var step: Double?
+        var steps: [Double]?
+        var extent: [Double]?
+        var nice: Bool?
+        var base: Double?
+        var divide: [Double]?
+        var minstep: Double?
+        var anchor: Double?
+        /// Vega-Lite's name for the bin start an encoding derives (`bin_maxbins_10_km`).
+        var name: String = "bin"
+    }
+
+    /// The bins a prepared, binned field was cut into: its axis ticks at the
+    /// boundaries, and the field holding each bin's end.
+    struct Bins: Equatable, Sendable {
+        var start: Double
+        var stop: Double
+        var step: Double
+        var startField: String
+        var endField: String
+    }
+
+    struct Regression: Equatable, Sendable {
+        var y: String
+        var x: String
+        var groupby: [String]
+        var method: String
+        var order: Int
+        var extent: [Double]?
+        var outputs: [String]
+    }
+
+    struct Loess: Equatable, Sendable {
+        var y: String
+        var x: String
+        var groupby: [String]
+        var bandwidth: Double
+        var outputs: [String]
     }
 
     /// A selection param. A point selection projects onto `fields`, or onto
@@ -156,7 +226,7 @@ struct VegaLiteSpec: Equatable, Sendable {
     }
 
     enum MarkType: String, CaseIterable, Sendable {
-        case bar, line, area, point, circle, rule, rect, text, arc
+        case bar, line, area, point, circle, square, tick, rule, rect, text, arc
         // A raw-value enum compares and hashes its string; these key every
         // encoding lookup in a layout's hot loop, so they use the case instead.
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.ordinal == rhs.ordinal }
@@ -200,6 +270,8 @@ struct VegaLiteSpec: Equatable, Sendable {
         var outerRadius: Double?
         /// Where a text mark positioned by `theta` sits from the centre.
         var radius: Double?
+        /// A tick's thickness (its length is `size`).
+        var thickness: Double?
     }
 
     enum Title: Equatable, Sendable {
@@ -228,6 +300,9 @@ struct VegaLiteSpec: Equatable, Sendable {
         var scale: Scale? = Scale()
         var sort: Sort = .automatic
         var stack: String?
+        /// `bin` as written; preparation cuts the field and sets `bins`.
+        var bin: Bin?
+        var bins: Bins?
         var format: String?
         var formatType: String?
         var value: VegaLiteValue?
@@ -338,6 +413,10 @@ struct VegaLiteSpec: Equatable, Sendable {
         case window([WindowOp], frame: (Int?, Int?), sort: [SortField], groupby: [String], ignorePeers: Bool)
         case fold([String], key: String, value: String)
         case timeUnit(VegaLiteTimeUnit, field: String, as: String)
+        case bin(Bin, field: String, as: [String])
+        case joinaggregate([Aggregate], groupby: [String])
+        case regression(Regression)
+        case loess(Loess)
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             switch (lhs, rhs) {
@@ -348,6 +427,10 @@ struct VegaLiteSpec: Equatable, Sendable {
                 a == b && f.0 == f2.0 && f.1 == f2.1 && s == s2 && g == g2 && i == i2
             case let (.fold(a, k, v), .fold(b, k2, v2)): a == b && k == k2 && v == v2
             case let (.timeUnit(a, f, x), .timeUnit(b, f2, y)): a == b && f == f2 && x == y
+            case let (.bin(a, f, x), .bin(b, f2, y)): a == b && f == f2 && x == y
+            case let (.joinaggregate(a, x), .joinaggregate(b, y)): a == b && x == y
+            case let (.regression(a), .regression(b)): a == b
+            case let (.loess(a), .loess(b)): a == b
             default: false
             }
         }
@@ -362,8 +445,10 @@ private struct SpecParser {
 
     let params: Set<String>
 
-    /// Vega-Lite marks that are valid but drawn by a later slice.
-    static let laterMarks: Set<String> = ["tick", "square", "trail", "geoshape", "image", "boxplot", "errorbar", "errorband"]
+    /// Vega-Lite marks the Vega engine draws instead.
+    static let laterMarks: Set<String> = ["trail", "geoshape", "image", "boxplot"]
+    /// Keys that compose views: allowed at the top level only.
+    static let compositionKeys: Set<String> = ["facet", "spec", "concat", "hconcat", "vconcat", "columns"]
 
     static func lines(_ json: OrderedJSON) -> String? {
         switch json {
@@ -378,9 +463,11 @@ private struct SpecParser {
         var view = Spec.View()
         for field in fields {
             let key = field.key
-            if ["vconcat", "hconcat", "concat", "facet", "repeat", "spec"].contains(key) {
-                throw .outside("uses `\(key)`")
+            if Self.compositionKeys.contains(key) {
+                guard top else { throw .outside("nests `\(key)` in a composed view") }
+                continue
             }
+            if key == "repeat" { throw .invalid("repeat needs a `spec`") }
             if key == "projection" { throw .outside("uses `projection`; draw maps with a geojson block") }
             if key == "datasets" || key == "selection" { throw .outside("uses `\(key)`") }
             if VegaLiteSubset.ignoredTopLevelKeys.contains(key) {
@@ -389,6 +476,8 @@ private struct SpecParser {
             }
             guard VegaLiteSubset.topLevelKeys.contains(key) else { throw .outside("uses `\(key)`") }
         }
+        if !top, let title = json["title"] { view.title = Self.lines(title) ?? title["text"].flatMap(Self.lines) }
+        view.height = json["height"]?.doubleValue
         if let data = json["data"] { view.data = try dataSource(data) }
         if case .array(let transforms)? = json["transform"] {
             view.transforms = try transforms.map(transform)
@@ -440,15 +529,90 @@ private struct SpecParser {
             for entry in resolve {
                 guard ["scale", "axis", "legend"].contains(entry.key) else { throw .outside("resolves `\(entry.key)`") }
                 guard entry.key == "scale", case .object(let channels) = entry.value else { continue }
-                for channel in channels where channel.value.stringValue == "independent" {
-                    if let name = Spec.Channel(rawValue: channel.key) { view.independentScales.insert(name) }
+                for channel in channels {
+                    guard let name = Spec.Channel(rawValue: channel.key) else { continue }
+                    switch channel.value.stringValue {
+                    case "independent": view.independentScales.insert(name)
+                    case "shared": view.sharedScales.insert(name)
+                    default: continue
+                    }
                 }
             }
+        }
+        if top { try composition(json, into: &view) }
+        if view.composition != nil {
+            guard view.mark == nil, view.layers.isEmpty, view.encoding.isEmpty else {
+                throw .invalid("a facet or concat takes no `mark`, `layer` or `encoding` of its own")
+            }
+            // Panels have their own axes; a colour or size scale per panel would need a legend per panel.
+            if let channel = view.independentScales.first(where: { !$0.isPosition }) {
+                throw .outside("resolves `\(channel.rawValue)` per panel")
+            }
+            return view
         }
         if view.mark == nil && view.layers.isEmpty {
             throw .invalid("a chart needs a `mark` or a `layer`")
         }
         return view
+    }
+
+    /// A facet (`facet` and its `spec`) or a concat (`concat`, `hconcat`,
+    /// `vconcat`) at the top level; `repeat` and the facet channels arrive
+    /// here already rewritten as one of them (`VegaLiteNormalizer`).
+    private func composition(_ json: OrderedJSON, into view: inout Spec.View) throws(Issue) {
+        let columns = json["columns"]?.doubleValue.map { max(1, Int($0)) }
+        if let facetJSON = json["facet"] {
+            guard let child = json["spec"] else { throw .invalid("a facet needs a `spec`") }
+            var facet = Spec.Facet(columns: columns)
+            if facetJSON["field"] != nil {
+                facet.wrap = try facetField(facetJSON)
+            } else {
+                facet.row = try facetJSON["row"].map(facetField)
+                facet.column = try facetJSON["column"].map(facetField)
+                guard facet.row != nil || facet.column != nil else { throw .invalid("a facet needs a `field`, `row` or `column`") }
+            }
+            view.composition = .facet(facet)
+            view.children = [try self.view(child, top: false)]
+            return
+        }
+        for key in ["concat", "hconcat", "vconcat"] {
+            guard let items = json[key] else { continue }
+            guard case .array(let list) = items, !list.isEmpty else { throw .invalid("`\(key)` needs a list of views") }
+            let count: Int? = switch key {
+            case "hconcat": list.count
+            case "vconcat": 1
+            default: columns
+            }
+            view.composition = .concat(columns: count)
+            view.children = try list.map { item throws(Issue) in try self.view(item, top: false) }
+            return
+        }
+        if json["spec"] != nil { throw .invalid("`spec` needs a `facet` or `repeat`") }
+    }
+
+    /// A facet field: what splits rows into panels, and how panels sort.
+    func facetField(_ json: OrderedJSON) throws(Issue) -> Spec.FieldDef {
+        guard case .object(let fields) = json, let name = json["field"]?.stringValue else {
+            throw .invalid("a facet needs a `field`")
+        }
+        var def = Spec.FieldDef(field: name, type: .nominal)
+        for entry in fields {
+            switch entry.key {
+            case "field": continue
+            case "type":
+                guard let type = Spec.DataType(rawValue: entry.value.stringValue ?? "") else {
+                    throw .outside("uses type `\(entry.value.stringValue ?? "?")`")
+                }
+                def.type = type
+            case "title": def.title = Self.title(entry.value)
+            case "sort": def.sort = sort(entry.value)
+            case "format": def.format = entry.value.stringValue
+            case "formatType": def.formatType = entry.value.stringValue
+            case let key where VegaLiteSubset.facetFieldKeys.contains(key): continue
+            default: throw .outside("uses `\(entry.key)` in a facet")
+            }
+        }
+        return def
     }
 
     /// The selections agents write: a tap on `fields` or an encoding, a
@@ -534,8 +698,11 @@ private struct SpecParser {
     }
 
     func transform(_ json: OrderedJSON) throws(Issue) -> Spec.Transform {
+        // `extent` and `sort` also name other transforms' parameters (a regression's
+        // extent, a window's sort): they are the transform only when nothing else is.
         let known = ["filter", "calculate", "aggregate", "window", "fold", "timeUnit", "joinaggregate", "bin", "density", "loess", "regression", "quantile", "lookup", "pivot", "flatten", "impute", "sample", "stack", "extent", "sort"]
-        guard case .object(let fields) = json, let kind = fields.first(where: { known.contains($0.key) })?.key else {
+        guard case .object(let fields) = json,
+              let kind = known.first(where: { name in fields.contains { $0.key == name } }) else {
             throw .invalid("unknown transform")
         }
         guard VegaLiteSubset.transforms.contains(kind) else { throw .outside("uses the `\(kind)` transform") }
@@ -546,6 +713,43 @@ private struct SpecParser {
         }
         if case .array(let ops)? = json["aggregate"] {
             return .aggregate(try ops.map(aggregate), groupby: Self.strings(json["groupby"]))
+        }
+        if case .array(let ops)? = json["joinaggregate"] {
+            return .joinaggregate(try ops.map(aggregate), groupby: Self.strings(json["groupby"]))
+        }
+        if let binJSON = json["bin"] {
+            guard let field = json["field"]?.stringValue else { throw .invalid("bin needs `field`") }
+            guard let bin = try bin(binJSON, defaultMaxbins: 10) else { throw .invalid("bin needs `true` or its parameters") }
+            let names: [String] = switch json["as"] {
+            case .string(let name)?: [name, name + "_end"]
+            case .array(let items)?: items.compactMap(\.stringValue)
+            default: []
+            }
+            guard !names.isEmpty else { throw .invalid("bin needs `as`") }
+            return .bin(bin, field: field, as: names)
+        }
+        if let y = json["regression"]?.stringValue {
+            guard let x = json["on"]?.stringValue else { throw .invalid("regression needs `on`") }
+            let method = json["method"]?.stringValue ?? "linear"
+            guard VegaLiteSubset.regressionMethods.contains(method) else { throw .outside("fits a `\(method)` regression") }
+            if json["params"]?.boolValue == true { throw .outside("outputs regression parameters") }
+            var extent: [Double]?
+            if case .array(let bounds)? = json["extent"] { extent = bounds.compactMap(\.doubleValue) }
+            let names = Self.strings(json["as"])
+            return .regression(Spec.Regression(
+                y: y, x: x, groupby: Self.strings(json["groupby"]), method: method,
+                order: json["order"]?.doubleValue.map { max(0, Int($0)) } ?? 3,
+                extent: extent?.count == 2 ? extent : nil,
+                outputs: names.count == 2 ? names : [x, y]
+            ))
+        }
+        if let y = json["loess"]?.stringValue {
+            guard let x = json["on"]?.stringValue else { throw .invalid("loess needs `on`") }
+            let names = Self.strings(json["as"])
+            return .loess(Spec.Loess(
+                y: y, x: x, groupby: Self.strings(json["groupby"]),
+                bandwidth: json["bandwidth"]?.doubleValue ?? 0.3, outputs: names.count == 2 ? names : [x, y]
+            ))
         }
         if case .array(let ops)? = json["window"] {
             let windowOps = try ops.map { op throws(Issue) -> Spec.WindowOp in
@@ -580,6 +784,55 @@ private struct SpecParser {
             return .timeUnit(unit, field: field, as: name)
         }
         throw .invalid("`\(kind)` is missing its fields")
+    }
+
+    /// `bin: true` or its parameters, as Vega-Lite reads them (`maxbins`
+    /// defaults per channel); nil for `false` or `null`.
+    func bin(_ json: OrderedJSON, defaultMaxbins: Double) throws(Issue) -> Spec.Bin? {
+        switch json {
+        case .bool(false), .null: return nil
+        case .bool(true): return Spec.Bin(maxbins: defaultMaxbins, name: "bin_maxbins_\(Int(defaultMaxbins))")
+        case .string("binned"): throw .outside("reads bins the data already holds")
+        case .object(let fields):
+            var bin = Spec.Bin()
+            var name = "bin"
+            for entry in fields {
+                let v = entry.value
+                func numbers() -> [Double]? {
+                    guard case .array(let items) = v else { return nil }
+                    return items.compactMap(\.doubleValue)
+                }
+                switch entry.key {
+                case "maxbins": bin.maxbins = v.doubleValue
+                case "step": bin.step = v.doubleValue
+                case "steps": bin.steps = numbers()
+                case "extent":
+                    guard let extent = numbers(), extent.count == 2 else { throw .outside("bins over an extent Oppi does not read") }
+                    bin.extent = extent
+                case "nice": bin.nice = v.boolValue
+                case "base": bin.base = v.doubleValue
+                case "divide": bin.divide = numbers()
+                case "minstep": bin.minstep = v.doubleValue
+                case "anchor": bin.anchor = v.doubleValue
+                case "binned":
+                    if v.boolValue == true { throw .outside("reads bins the data already holds") }
+                    continue
+                default: throw .outside("bins with `\(entry.key)`")
+                }
+                let text = numbers().map { $0.map(VegaLiteValue.formatNumber).joined(separator: ",") }
+                    ?? v.doubleValue.map(VegaLiteValue.formatNumber) ?? v.boolValue.map { $0 ? "true" : "false" } ?? ""
+                name += "_\(entry.key)_\(text)"
+            }
+            if bin.maxbins == nil, bin.step == nil {
+                bin.maxbins = defaultMaxbins
+                name += "_maxbins_\(Int(defaultMaxbins))"
+            }
+            // Vega-Lite's `varName`: anything but a word character is `_`.
+            bin.name = String(name.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
+            return bin
+        default:
+            throw .invalid("bin must be `true` or an object")
+        }
     }
 
     func aggregate(_ json: OrderedJSON) throws(Issue) -> Spec.Aggregate {
@@ -673,6 +926,7 @@ private struct SpecParser {
             case "height": mark.height = v.doubleValue
             case "outerRadius": mark.outerRadius = v.doubleValue
             case "radius": mark.radius = v.doubleValue
+            case "thickness": mark.thickness = v.doubleValue
             default:
                 // Style keys the native renderer does not draw are warnings in
                 // the validator; the chart draws without them.
@@ -733,7 +987,7 @@ private struct SpecParser {
                 def.sort = sort(v)
             case "stack":
                 def.stack = v == .null ? "none" : (v.boolValue.map { $0 ? "zero" : "none" } ?? v.stringValue)
-                if let stack = def.stack, !["zero", "none"].contains(stack) {
+                if let stack = def.stack, stack != "none", !VegaLiteSubset.stackOffsets.contains(stack) {
                     throw .outside("stacks with `\(stack)`")
                 }
             case "format":
@@ -747,7 +1001,9 @@ private struct SpecParser {
             case "value": def.value = v.value
             case "datum": def.datum = v.value
             case "bin":
-                if v != .bool(false) && v != .null { throw .outside("bins a field") }
+                guard let bin = try bin(v, defaultMaxbins: 10) else { continue }
+                guard channel == .x || channel == .y else { throw .outside("bins the `\(channel?.rawValue ?? "condition")` channel") }
+                def.bin = bin
             case "condition", "band", "param", "test", "empty":
                 continue
             default:
@@ -757,7 +1013,8 @@ private struct SpecParser {
         // A secondary channel shares its primary's axis and adds nothing to it.
         if channel == .x2 || channel == .y2 { def.axis = nil }
         if def.type == nil, def.timeUnit != nil { def.type = .temporal }
-        if def.type == nil, def.aggregate != nil { def.type = .quantitative }
+        if def.type == nil, def.aggregate != nil || def.bin != nil { def.type = .quantitative }
+        if def.bin != nil, def.type?.isDiscrete == true { throw .outside("bins a discrete field") }
         return def
     }
 
