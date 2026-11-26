@@ -55,9 +55,10 @@ final class ReaderChartInteractionUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(element.isHittable, "\(element) never became hittable")
     }
 
-    /// Scrubbing the heart-rate chart moves the speed and power cursors; a tap
-    /// clears all three; a tap on a lap bar selects it; full screen, a drag scrubs.
-    func testScrubLinksTheRidesChartsAndATapSelectsALap() {
+    /// Scrubbing the heart-rate chart moves the speed and power cursors (their
+    /// shared `min` column); a tap clears all three; a tap on a lap bar
+    /// highlights it and a second clears it; full screen, a drag scrubs.
+    func testScrubLinksTheRidesChartsAndATapHighlightsALap() {
         launch()
         let heartRate = chart("Heart rate (bpm)")
         let speed = chart("Speed (km/h)")
@@ -70,10 +71,10 @@ final class ReaderChartInteractionUITests: XCTestCase, PreviewUITestCase {
         let end = heartRate.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
         start.press(forDuration: 0.8, thenDragTo: end, withVelocity: 120, thenHoldForDuration: 0.6)
         XCTAssertTrue(waitForValue(heartRate, containing: "HR: "), "The readout stays after lifting: \(value(heartRate))")
-        XCTAssertTrue(waitForValue(speed, containing: "selected"), "The speed cursor follows: \(value(speed))")
+        XCTAssertTrue(waitForValue(speed, containing: "min: "), "The speed cursor follows: \(value(speed))")
         XCTAssertEqual(heartRate.frame.minY, top, accuracy: 1, "A scrub does not scroll the reader")
         scrollUntilHittable(power)
-        XCTAssertTrue(waitForValue(power, containing: "selected"), "The power cursor follows: \(value(power))")
+        XCTAssertTrue(waitForValue(power, containing: "min: "), "The power cursor follows: \(value(power))")
 
         power.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         XCTAssertTrue(waitForNoValue(power), "A tap clears the scrub: \(value(power))")
@@ -81,9 +82,12 @@ final class ReaderChartInteractionUITests: XCTestCase, PreviewUITestCase {
 
         let laps = chart("Laps")
         scrollUntilHittable(laps)
-        laps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
-        XCTAssertTrue(waitForValue(laps, containing: "selected"), "A tap selects a lap: \(value(laps))")
+        let lap = laps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        lap.tap()
+        XCTAssertTrue(waitForValue(laps, containing: "highlighted"), "A tap highlights a lap: \(value(laps))")
         XCTAssertTrue(value(laps).hasPrefix("lap "), value(laps))
+        lap.tap()
+        XCTAssertTrue(waitForNoValue(laps), "A second tap clears it: \(value(laps))")
 
         scrollUntilHittable(power, up: false)
         power.tap()

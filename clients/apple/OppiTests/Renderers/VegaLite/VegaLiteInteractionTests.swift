@@ -5,7 +5,8 @@ import Testing
 
 /// Selections in native Vega-Lite charts (view grammar §3): the params agents
 /// write, the marks a finger finds, conditions and filters that read the
-/// document's selections, and one selection shared by two blocks.
+/// chart's own selections, and what a chart shares with the other blocks of
+/// its document and how it follows them.
 @Suite("Vega-Lite selections and interaction")
 struct VegaLiteInteractionTests {
     private func prepare(_ source: String, selections: VegaLiteSelections = [:]) throws -> VegaLiteChart {
@@ -171,7 +172,7 @@ struct VegaLiteInteractionTests {
         #expect(try prepare(spec(empty: false), selections: ["lap": .point(["lap": .number(3)])]).layers[0].table.count == 1)
     }
 
-    @Test func aPointFromAnotherBlockSnapsToTheNearestValueWhereTheParamSaysNearest() {
+    @Test func aPointSnapsToTheNearestValueWhereTheParamSaysNearest() {
         let table = VegaLiteTable(fields: ["km", "lap"], rows: [[.number(18.3), .string("9")], [.number(18.5), .string("9")], [.number(18.7), .string("10")]])
         let scrub: VegaLiteSelections = ["scrub": .point(["km": .number(18.43)])]
         let near = VegaLiteSelectionMatcher(table: table, selections: scrub, nearest: ["scrub"])
@@ -196,12 +197,12 @@ struct VegaLiteInteractionTests {
         #expect(tipped.readoutLines(layer: try #require(tipped.readoutLayer), row: 3) == ["km: 1.5", "HR: 123"])
     }
 
-    // MARK: Linked blocks
+    // MARK: Links
 
     @MainActor
-    @Test func aScrubOnOneBlockMovesTheCursorOfEveryBlockSharingTheParam() throws {
+    @Test func aScrubSharesItsXAndAChartWithThatColumnFollowsWhileItsOwnParamsStay() throws {
         let paceChart = try prepare(Self.run("pace", step: 0.2))
-        // Heart rate sampled elsewhere along the run: the cursor snaps to its nearest km.
+        // Heart rate sampled elsewhere along the run: the cursor goes to its nearest km.
         let hrChart = try prepare(Self.run("hr", step: 0.3))
         let pace = layout(paceChart), hr = layout(hrChart)
         let store = VegaLiteSelectionStore()
@@ -213,20 +214,53 @@ struct VegaLiteInteractionTests {
         }
 
         paceView.scrub(at: CGPoint(x: pace.interaction.plot.midX, y: pace.interaction.plot.midY))
-        guard case .point(let fields)? = store.selections["scrub"], let km = fields["km"]?.finiteNumber else {
-            Issue.record("The scrub set no km: \(store.selections)")
+        guard case .value(let shared)? = store.scrub?.fields["km"], let km = shared.finiteNumber else {
+            Issue.record("The scrub shared no km: \(String(describing: store.scrub))")
             return
         }
+        #expect(store.scrub?.fields.count == 1, "Only the x field is shared, never pace")
         #expect(paceView.summary?.hasPrefix("\(VegaLiteValue.number(km).string) km, Pace: ") == true, "\(paceView.summary ?? "nil")")
-        let rows = hrChart.layers[1].table.rows
+        let rows = hrChart.layers[0].table.rows
         let nearest = try #require(rows.indices.min { abs(rows[$0][0].number - km) < abs(rows[$1][0].number - km) })
-        let expectedX = try #require(hr.interaction.indexes[1]?.targets.first { $0.row == nearest }?.point.x)
-        #expect(ruleXs(hr.interaction.selectionItems(store.selections)) == [expectedX])
-        #expect(hrView.summary == "km \(VegaLiteValue.number(km).string) selected")
+        #expect(hrView.summary == "\(VegaLiteValue.number(rows[nearest][0].number).string) km, Hr: \(Int(rows[nearest][2].number))")
+        // Each chart's `scrub` param is its own: the pace chart set it, the heart-rate chart did not.
+        #expect(paceView.selections["scrub"] != nil)
+        #expect(hrView.selections.isEmpty)
+        #expect(ruleXs(hr.interaction.selectionItems(hrView.selections)).isEmpty)
 
         // A tap on the heart-rate chart clears the shared scrub, and the pace readout with it.
         hrView.tap(at: CGPoint(x: 1, y: 1))
-        #expect(store.selections["scrub"] == nil)
+        #expect(store.scrub == nil)
         #expect(paceView.summary == nil)
+        #expect(hrView.summary == nil)
+    }
+
+    private static let lapBars = #"{"data": {"values": [{"lap": 1, "pace": 4.9, "sport": "Run"}, {"lap": 2, "pace": 4.7, "sport": "Run"}, {"lap": 3, "pace": 4.5, "sport": "Ride"}]}, "mark": "bar", "encoding": {"x": {"field": "lap", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}, "color": {"field": "sport", "type": "nominal"}}}"#
+
+    @Test func aTapSharesTheItemsCategoriesNeverItsMeasures() throws {
+        let bars = layout(try prepare(Self.lapBars)).interaction
+        #expect(bars.tapShare(layer: 0, row: 1) == ["lap": .value(.number(2)), "sport": .value(.string("Run"))])
+        #expect(bars.scrubShare(layer: 0, row: 1) == ["lap": .value(.number(2))])
+        // A line over a quantitative x has no category: a tap shares nothing, a scrub its km.
+        let line = layout(try prepare(Self.run("hr", step: 1))).interaction
+        #expect(line.tapShare(layer: 0, row: 3) == nil)
+        #expect(line.scrubShare(layer: 0, row: 3) == ["km": .value(.number(3))])
+        // A histogram's bar shares its bin, under the field's own name.
+        let histogram = layout(try prepare(#"{"data": {"values": [{"km": 1}, {"km": 7}, {"km": 12}]}, "mark": "bar", "encoding": {"x": {"field": "km", "bin": {"step": 5}}, "y": {"aggregate": "count"}}}"#)).interaction
+        #expect(histogram.tapShare(layer: 0, row: 0) == ["km": .range(0, 5)])
+    }
+
+    @Test func anotherBlocksHighlightDimsTheRestAndMovesNothing() throws {
+        var chart = try prepare(Self.lapBars.replacingOccurrences(of: #", "color": {"field": "sport", "type": "nominal"}"#, with: ""))
+        let plain = layout(chart)
+        // A table's "2" is the chart's lap 2.
+        chart.highlight = ["lap": .value(.string("2"))]
+        let lit = layout(chart)
+        #expect(lit.size == plain.size)
+        #expect(barAlphas(plain.items) == [1, 1, 1])
+        #expect(barAlphas(lit.items) == [VegaLiteLayoutBuilder.dimmedOpacity, 1, VegaLiteLayoutBuilder.dimmedOpacity])
+        // A highlight on a column the chart lacks leaves it as it is.
+        chart.highlight = ["date": .value(.string("2026-11-14"))]
+        #expect(barAlphas(layout(chart).items) == [1, 1, 1])
     }
 }

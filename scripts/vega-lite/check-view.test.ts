@@ -299,7 +299,7 @@ describe("check-view", () => {
     expect(horizontal?.verdict).toBe("ok");
   });
 
-  test("a param on a layer parent and a param read from another block are invalid", () => {
+  test("a param on a layer parent, and one only another block defines, are invalid", () => {
     const tap = { name: "lap", select: { type: "point", fields: ["lap"] } };
     const parent = {
       data: { url: "laps.csv" },
@@ -318,11 +318,13 @@ describe("check-view", () => {
       "laps.csv": laps,
     });
     expect(onParent?.errors[0]).toContain("[layer parent]");
-    expect(readsForeign?.errors[0]).toContain("[standalone]");
+    // Params are block-local: another block's `lap` is not this one's.
+    expect(readsForeign?.errors).toEqual([
+      "spec.encoding.opacity.condition: unknown param 'lap'",
+    ]);
   });
 
   test("the selections the app draws pass; other events, encodings, and types do not", () => {
-    // One name per block: one name in two blocks of different shapes is a link error.
     let count = 0;
     const withParam = (select: unknown, bind?: unknown) => ({
       ...bars,
@@ -402,6 +404,10 @@ describe("check-view", () => {
 });
 
 describe("check-view named data", () => {
+  // A named fence shares its chart's columns, so it is a linked table too: these read the charts.
+  const checkDocument = (text: string) =>
+    checkView(text, subset, probe({}), (path) => path).filter((result) => !result.fence);
+
   test("a csv fence anywhere in the document is the data a block names", () => {
     const [after] = checkDocument(documentWith(namedBars));
     expect(after?.verdict).toBe("ok");
@@ -466,7 +472,6 @@ describe("check-view named data", () => {
 describe("check-view linked blocks", () => {
   const lapBars = {
     data: { url: "laps.csv" },
-    params: [{ name: "lap", select: { type: "point", fields: ["lap"] } }],
     mark: "bar",
     encoding: {
       x: { field: "lap", type: "ordinal" },
@@ -476,35 +481,18 @@ describe("check-view linked blocks", () => {
   const withChart = (fence: string): string =>
     `\`\`\`vega-lite\n${JSON.stringify(lapBars)}\n\`\`\`\n\n${fence}\n`;
 
-  test("a table or map joining a param a chart defines, from a file that exists, is ok", () => {
+  test("a src= table, a table sharing a chart's column, and a map take part; a plain csv does not", () => {
     const results = checkDocument(
       withChart(
-        "```csv src=laps.csv select=lap\n```\n\n```geojson select=lap\n{}\n```",
+        "```csv src=laps.csv\n```\n\n```csv\nlap,note\n1,easy\n```\n\n```csv\nday,mood\n1,ok\n```\n\n```geojson\n{}\n```",
       ),
       { "laps.csv": laps },
     );
     expect(results.map((result) => [result.fence, result.verdict])).toEqual([
       [undefined, "ok"],
       ["csv", "ok"],
+      ["csv", "ok"],
       ["geojson", "ok"],
-    ]);
-  });
-
-  test("select= naming a param no vega-lite block defines is invalid with the app's note", () => {
-    const [, table] = checkDocument(
-      withChart("```csv select=scrub\nlap,hr\n1,140\n```"),
-      { "laps.csv": laps },
-    );
-    expect(table?.verdict).toBe("invalid");
-    expect(table?.errors).toEqual([
-      `select=scrub: ${reason(subset, "selectionUndefined", { name: "scrub" })}`,
-    ]);
-    // A list names each param it lacks.
-    const [, map] = checkDocument(withChart("```geojson select=lap,scrub\n{}\n```"), {
-      "laps.csv": laps,
-    });
-    expect(map?.errors).toEqual([
-      `select=lap,scrub: ${reason(subset, "selectionUndefined", { name: "scrub" })}`,
     ]);
   });
 
@@ -528,11 +516,9 @@ describe("check-view linked blocks", () => {
     ]);
   });
 
-  test("plain data fences, and attributes on fences that do not take them, are not checked", () => {
+  test("attributes on fences that do not take them are not checked", () => {
     const results = checkDocument(
-      withChart(
-        "```csv id=laps\nlap\n1\n```\n\n```json src=x.json select=nope\n{}\n```",
-      ),
+      withChart("```json src=x.json\n{}\n```"),
       { "laps.csv": laps },
     );
     expect(results.map((result) => result.fence)).toEqual([undefined]);
@@ -540,51 +526,29 @@ describe("check-view linked blocks", () => {
 
   test("fence attributes are key=value tokens after the language, first key winning", () => {
     expect([
-      ...fenceAttributes("csv src=a.csv  select=lap bare =x y= src=b.csv"),
+      ...fenceAttributes("csv src=a.csv  id=laps bare =x y= src=b.csv"),
     ]).toEqual([
       ["src", "a.csv"],
-      ["select", "lap"],
+      ["id", "laps"],
     ]);
   });
 });
 
 describe("check-view link check", () => {
   const run = "km,pace,hr,lap\n0.1,5.2,120,1\n0.2,5.1,124,1\n";
-  const scrubChart = (
-    title: string,
-    field: string,
-    url = "run.csv",
-    select: object = {
-      type: "point",
-      encodings: ["x"],
-      on: "pointermove",
-      nearest: true,
-    },
-  ) => ({
+  const lineChart = (title: string, field: string, url = "run.csv") => ({
     title,
     data: { url },
-    encoding: { x: { field, type: "quantitative" } },
-    layer: [
-      {
-        mark: "line",
-        encoding: { y: { field: "pace", type: "quantitative" } },
-      },
-      {
-        params: [{ name: "scrub", select }],
-        mark: "rule",
-        encoding: {
-          opacity: {
-            condition: { param: "scrub", empty: false, value: 1 },
-            value: 0,
-          },
-        },
-      },
-    ],
+    mark: "line",
+    encoding: {
+      x: { field, type: "quantitative" },
+      y: { field: "pace", type: "quantitative" },
+    },
   });
   const fence = (spec: object) =>
     "```vega-lite\n" + JSON.stringify(spec) + "\n```";
   const route = (properties: object) =>
-    "```geojson select=scrub\n" +
+    "```geojson\n" +
     JSON.stringify({
       type: "FeatureCollection",
       features: [
@@ -608,12 +572,13 @@ describe("check-view link check", () => {
     "other.csv": "t,pace\n1,5\n",
   };
 
-  test("the same name over the same field links, and the groups name every block", () => {
+  test("a chart's x, its categories and id-like columns link every block that has them", () => {
     const doc = [
-      fence(scrubChart("Pace", "km")),
-      fence(scrubChart("HR", "km")),
+      fence(lineChart("Pace", "km")),
+      fence(lineChart("HR", "km")),
       route({ coordinateProperties: { km: [0, 1], hr: [120, 130] } }),
-      "```csv src=run.csv select=scrub\n```",
+      "```csv src=run.csv\n```",
+      fence({ ...bars, title: "Laps" }),
     ].join("\n\n");
     const { blocks, links } = checkViewWithLinks(
       doc,
@@ -621,99 +586,49 @@ describe("check-view link check", () => {
       probe(files),
       (path) => path,
     );
-    expect(blocks.map((block) => block.verdict)).toEqual([
-      "ok",
-      "ok",
-      "ok",
-      "ok",
-    ]);
+    expect(blocks.map((block) => block.verdict)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
     expect(blocks.flatMap((block) => block.warnings)).toEqual([]);
+    // `pace` and `hr` are measures: no tap or scrub shares them, so they link nothing.
     expect(links).toEqual([
-      {
-        param: "scrub",
-        fields: ["km"],
-        members: ['"Pace"', '"HR"', "geojson L9", "run.csv"],
-      },
+      { column: "km", members: ['"Pace"', '"HR"', "geojson L9", "run.csv"] },
+      { column: "lap", members: ['"Pace"', '"HR"', "run.csv", '"Laps"'] },
     ]);
   });
 
-  test("one name with another field or type is an error naming both blocks", () => {
-    const [, onTime] = checkDocument(
-      [
-        fence(scrubChart("Pace", "km")),
-        fence(scrubChart("Time", "t", "other.csv")),
-      ].join("\n\n"),
-      files,
-    );
-    expect(onTime?.verdict).toBe("invalid");
-    expect(onTime?.errors).toEqual([
-      `[link] param 'scrub' is a point on t in "Time" (L5) but a point on km in "Pace" (L1): same name, different shape, so they won't link`,
-    ]);
-    const [, brush] = checkDocument(
-      [
-        fence(scrubChart("Pace", "km")),
-        fence(
-          scrubChart("Brush", "km", "run.csv", {
-            type: "interval",
-            encodings: ["x"],
-          }),
-        ),
-      ].join("\n\n"),
-      files,
-    );
-    expect(brush?.errors[0]).toContain(
-      'is an interval on km in "Brush" (L5) but a point on km in "Pace" (L1)',
-    );
-  });
-
-  test("a block whose rows lack the field won't follow: a warning per block", () => {
-    // A reader of `scrub` over laps.csv (no km), a route with no km, a table with no km.
-    const lapBars = {
-      ...bars,
-      params: [{ name: "scrub", select: { type: "point", fields: ["km"] } }],
-    };
+  test("a link column holding numbers in one block and text in another warns", () => {
     const results = checkDocument(
-      [
-        fence(scrubChart("Pace", "km")),
-        fence(lapBars),
-        route({ coordinateProperties: { hr: [120, 130] } }),
-        "```csv select=scrub\nlap,hr\n1,140\n```",
-      ].join("\n\n"),
+      [fence(bars), "```csv\nlap,note\nL1,easy\nL2,hard\n```"].join("\n\n"),
       files,
     );
-    expect(results.map((result) => [result.verdict, result.warnings])).toEqual([
-      ["ok", []],
-      ["ok", ["[link] won't follow 'scrub': no column 'km'"]],
-      ["ok", ["[link] won't follow 'scrub': no column 'km'"]],
-      ["ok", ["[link] won't follow 'scrub': no column 'km'"]],
+    expect(results.map((result) => result.warnings)).toEqual([
+      [],
+      ["[link] 'lap' is text here but number in vega-lite L1 (L1): its values never match"],
     ]);
   });
 
-  test("columns follow the transforms, else the source", () => {
-    // `calculate` makes km from metres; an unknown transform leaves the source columns.
+  test("columns follow the transforms", () => {
+    // `calculate` makes km from metres; an aggregate keeps only its groups, so lap but no km.
     const fromMetres = {
-      ...scrubChart("Metres", "km", "other.csv"),
+      ...lineChart("Metres", "km", "other.csv"),
       transform: [{ calculate: "datum.t / 1000", as: "km" }],
     };
-    const [, calculated] = checkDocument(
-      [fence(scrubChart("Pace", "km")), fence(fromMetres)].join("\n\n"),
-      files,
-    );
-    expect(calculated?.warnings).toEqual([]);
-    const unknown = {
-      ...fromMetres,
-      transform: [
-        { lookup: "t", from: {} },
-        { calculate: "1", as: "km" },
-      ],
+    const byLap = {
+      title: "By lap",
+      data: { url: "run.csv" },
+      transform: [{ aggregate: [{ op: "mean", field: "hr", as: "hr" }], groupby: ["lap"] }],
+      mark: "bar",
+      encoding: { x: { field: "lap", type: "ordinal" }, y: { field: "hr", type: "quantitative" } },
     };
-    const [, unresolved] = checkDocument(
-      [fence(scrubChart("Pace", "km")), fence(unknown)].join("\n\n"),
-      files,
+    const { links } = checkViewWithLinks(
+      [fence(lineChart("Pace", "km")), fence(fromMetres), fence(byLap)].join("\n\n"),
+      subset,
+      probe(files),
+      (path) => path,
     );
-    expect(unresolved?.warnings).toContain(
-      "[link] won't follow 'scrub': no column 'km'",
-    );
+    expect(links).toEqual([
+      { column: "km", members: ['"Pace"', '"Metres"'] },
+      { column: "lap", members: ['"Pace"', '"By lap"'] },
+    ]);
   });
 });
 
@@ -724,7 +639,11 @@ describe("check-view on the guidance doc's example", () => {
   );
 
   test("the chart example in dev/vega-lite-views.md draws from its own csv fence", () => {
+    // Its csv fence shares the chart's columns, so the app draws it as a linked table.
     const results = checkDocument(doc);
-    expect(results.map((result) => result.verdict)).toEqual(["ok"]);
+    expect(results.map((result) => [result.fence, result.verdict])).toEqual([
+      ["csv", "ok"],
+      [undefined, "ok"],
+    ]);
   });
 });

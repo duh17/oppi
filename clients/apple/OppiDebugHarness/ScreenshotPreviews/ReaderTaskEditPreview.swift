@@ -214,19 +214,15 @@ enum ReaderTaskEditFixture {
     }
 
     /// Vega-Lite charts reading CSVs beside the note (`charts/`): one ride's heart
-    /// rate, speed and power sharing a `t1` scrub, its laps with a `lap` tap, then
-    /// weekly charts with legends, for heights and linked selections in the reader.
+    /// rate, speed and power linked through their `min` column, its laps, then
+    /// weekly charts with legends, for heights and linked blocks in the reader.
     static let chartsSeed: String = {
         func scrubbed(_ title: String, _ field: String, _ unit: String, _ color: String) -> String {
             """
             #+begin_src vega-lite
-            {"title": "\(title)", "height": 130,
-             "layer": [{"data": {"url": "charts/stream.csv"}, "mark": {"type": "line", "strokeWidth": 1.5, "color": "\(color)"},
-               "encoding": {"x": {"field": "min", "type": "quantitative", "title": "minutes"}, "y": {"field": "\(field)", "type": "quantitative", "title": "\(unit)", "scale": {"zero": false}}}},
-              {"data": {"url": "charts/stream.csv"}, "params": [{"name": "t1", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
-               "mark": {"type": "rule", "strokeWidth": 1.5, "color": "#e0af68"},
-               "encoding": {"x": {"field": "min", "type": "quantitative"}, "opacity": {"condition": {"param": "t1", "empty": false, "value": 1}, "value": 0},
-                "tooltip": [{"field": "min", "title": "min", "format": ".1f"}, {"field": "hr", "title": "HR"}, {"field": "power", "title": "W"}, {"field": "kmh", "title": "km/h", "format": ".1f"}]}}]}
+            {"title": "\(title)", "height": 130, "data": {"url": "charts/stream.csv"}, "mark": {"type": "line", "strokeWidth": 1.5, "color": "\(color)"},
+             "encoding": {"x": {"field": "min", "type": "quantitative", "title": "minutes"}, "y": {"field": "\(field)", "type": "quantitative", "title": "\(unit)", "scale": {"zero": false}},
+              "tooltip": [{"field": "min", "title": "min", "format": ".1f"}, {"field": "hr", "title": "HR"}, {"field": "power", "title": "W"}, {"field": "kmh", "title": "km/h", "format": ".1f"}]}}
             #+end_src
             """
         }
@@ -254,10 +250,8 @@ enum ReaderTaskEditFixture {
 
         #+begin_src vega-lite
         {"title": "Laps", "data": {"url": "charts/laps.csv"}, "height": 120,
-         "params": [{"name": "lap", "select": {"type": "point", "fields": ["lap"]}}],
          "mark": {"type": "bar", "cornerRadiusEnd": 2},
          "encoding": {"x": {"field": "lap", "type": "ordinal", "title": "lap"}, "y": {"field": "watts", "type": "quantitative", "title": "W"},
-          "opacity": {"condition": {"param": "lap", "value": 1}, "value": 0.35},
           "tooltip": [{"field": "lap"}, {"field": "watts", "title": "W"}]}}
         #+end_src
 

@@ -13,8 +13,9 @@ import UIKit
 /// static reader draws a chart whose data is already read on the spot, as it
 /// draws Mermaid, so it measures the block at its final height. The
 /// selection layers, cursor and readout draw above that raster
-/// (`VegaLiteChartInteractionView`), sharing selections with the other
-/// blocks of the message or document (`VegaLiteSelectionStore`). A spec
+/// (`VegaLiteChartInteractionView`), linked with the other blocks of the
+/// message or document by column name (`VegaLiteSelectionStore`); another
+/// block's highlight draws the raster again, dimmed outside it. A spec
 /// outside the native subset arrives drawn by the Vega engine and shows the
 /// same way. A block that cannot draw shows its card instead: "Can't draw
 /// this chart" with the reason and spec for a spec no renderer draws (or
@@ -63,6 +64,8 @@ final class NativeVegaLiteBlockView: UIView {
     /// Series the legend hides. They stay hidden at a new width and across a
     /// `filter {param}` refilter; new content starts with every series.
     private var hiddenSeries: Set<VegaLiteValue> = []
+    /// What another block of the document highlights (`VegaLiteLinking`).
+    private var highlight: VegaLiteLinkFields?
     private var rasterWidth: CGFloat?
     private var naturalSize: CGSize?
     /// The width its owner lays the block out at, before the block has bounds
@@ -116,6 +119,19 @@ final class NativeVegaLiteBlockView: UIView {
             self?.hiddenSeries = hidden
             self?.renderForCurrentWidth()
         }
+        interactionView.onHighlightChange = { [weak self] highlight in
+            guard let self else { return }
+            let before = self.document.map(self.drawn)?.identity
+            self.highlight = highlight
+            if let document = self.document, self.drawn(document).identity != before, self.imageView.image != nil {
+                self.renderForCurrentWidth()
+            }
+        }
+    }
+
+    /// The chart as drawn: without the series its legend hides, dimmed outside the highlight.
+    private func drawn(_ document: VegaLiteChartDocument) -> VegaLiteChartDocument {
+        document.hiding(hiddenSeries).highlighting(highlight)
     }
 
     override func didMoveToWindow() {
@@ -310,7 +326,7 @@ final class NativeVegaLiteBlockView: UIView {
 
     private func renderForCurrentWidth() {
         guard let loaded = document, let palette else { return }
-        let document = loaded.hiding(hiddenSeries)
+        let document = drawn(loaded)
         let width = layoutWidth
         guard width > 0 else {
             showStatus(String(localized: "Loading chart…"))
@@ -323,7 +339,7 @@ final class NativeVegaLiteBlockView: UIView {
         rasterTask?.cancel()
         rasterTask = Task { [weak self] in
             let raster = await Task.detached(priority: .userInitiated) { Self.raster(document, config: config) }.value
-            guard !Task.isCancelled, let self, self.document?.hiding(self.hiddenSeries).identity == document.identity else { return }
+            guard !Task.isCancelled, let self, self.document.map(self.drawn)?.identity == document.identity else { return }
             self.rasterTask = nil
             self.show(raster, of: document, palette: palette)
         }
@@ -338,8 +354,8 @@ final class NativeVegaLiteBlockView: UIView {
         self.document = document
         loadedDocument = document
         rasterWidth = width
-        let drawn = document.hiding(hiddenSeries)
-        show(Self.raster(drawn, config: Self.configuration(palette, width: width)), of: drawn, palette: palette)
+        let shown = drawn(document)
+        show(Self.raster(shown, config: Self.configuration(palette, width: width)), of: shown, palette: palette)
         return true
     }
 

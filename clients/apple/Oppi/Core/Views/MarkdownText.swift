@@ -366,12 +366,13 @@ enum FlatSegment: Sendable {
     /// the diagram or show as a code block based on streaming state.
     case mermaidDiagram(code: String)
     /// A GeoJSON/TopoJSON fence. Closed fences render a map; open fences stay code.
-    /// `select` names the selection its points and vertices join (`select=`).
-    case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind, select: String? = nil)
+    /// Its points and vertices link with the document's other blocks (`VegaLiteLinking`).
+    case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind)
     /// A ` ```csv ` or ` ```tsv ` fence of the view grammar: one with `src=`
     /// (its rows come from that file, relative to `sourceDirectory`, else the
-    /// workspace root) or `select=` (its rows join a selection). Closed, it
-    /// draws as a table grid; a plain data fence stays code.
+    /// workspace root) or one sharing a column with a chart of the document
+    /// (`VegaLiteLinking.headerShares`). Closed, it draws as a linked table
+    /// grid; a plain data fence stays code.
     case dataTable(code: String, fence: MarkdownFenceInfo, sourceDirectory: String?)
     /// A chart fence: Vega-Lite, or a Mermaid chart kind (pie, xychart,
     /// quadrantChart) that draws through its Vega-Lite translation. Closed
@@ -532,18 +533,30 @@ enum FlatSegment: Sendable {
             hasPendingText = true
         }
 
+        // The fields the document's charts encode: a csv fence sharing one is a
+        // linked table. Read once, the first time a plain csv fence asks.
+        var chartFields: Set<String>?
+        func linksToCharts(_ code: String, language: String) -> Bool {
+            let encoded = chartFields ?? VegaLiteLinking.columns(specs: blocks.compactMap { block in
+                guard case .codeBlock(let info?, let spec) = block, MarkdownFenceInfo(info).language == "vega-lite" else { return nil }
+                return spec
+            }).encoded
+            chartFields = encoded
+            return VegaLiteLinking.headerShares(code, language: language, with: encoded)
+        }
+
         func appendCodeSegment(language: String?, code: String, lineRange: ClosedRange<Int>?) {
             if let lang = language {
                 let fence = MarkdownFenceInfo(lang)
                 switch fence.language {
                 case "geojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .geojson, select: fence["select"]), lineRange: lineRange)
+                    appendSegment(.geoJSONMap(code: code, kind: .geojson), lineRange: lineRange)
                     return
                 case "topojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .topojson, select: fence["select"]), lineRange: lineRange)
+                    appendSegment(.geoJSONMap(code: code, kind: .topojson), lineRange: lineRange)
                     return
                 case let table where VegaLiteSubset.sourceFenceLanguages.contains(table)
-                    && (fence["src"] != nil || fence["select"] != nil):
+                    && (fence["src"] != nil || linksToCharts(code, language: table)):
                     appendSegment(.dataTable(code: code, fence: fence, sourceDirectory: sourceDirectory), lineRange: lineRange)
                     return
                 case "vega-lite":

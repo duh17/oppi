@@ -25,10 +25,10 @@ enum MarkdownFence {
 }
 
 /// A fence's info string read as the view grammar writes it: the language,
-/// then space-separated `key=value` attributes (` ```csv src=laps.csv select=lap `).
+/// then space-separated `key=value` attributes (` ```csv src=laps.csv `).
 /// GitHub and other viewers read only the language, so a document with
 /// attributes still reads as text there. Every fence that takes attributes
-/// (`csv`/`tsv` `id=`, `src=` and `select=`, `geojson` `select=`) reads them here.
+/// (`csv`/`tsv` `id=` and `src=`) reads them here.
 struct MarkdownFenceInfo: Equatable, Hashable, Sendable {
     /// The first token, lowercased; empty when the info string is.
     let language: String

@@ -23,10 +23,10 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// the full-screen viewer. Inline in a tool row, a tap opens that viewer.
     var allowsCellDetail = false
 
-    /// Body rows (from 0) drawn highlighted: the rows a linked selection holds.
+    /// Body rows (from 0) drawn highlighted: the rows another block shares (`VegaLiteLinking`).
     private(set) var highlightedRows: Set<Int> = []
 
-    /// The owner's action for a body row (a ` ```csv select= ` table): a tap
+    /// The owner's action for a body row (a linked ` ```csv ` table): a tap
     /// on any of the row's cells and an accessibility activation of one both
     /// call it with the row. Its cells are then buttons with stable ids,
     /// `dataTable.row.<row>.<column>`.

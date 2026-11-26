@@ -53,6 +53,22 @@ struct VegaLiteChartDocument: Sendable {
         return Self(source: source, drawing: drawing, identity: identity + suffix, inputs: inputs)
     }
 
+    /// This chart dimmed outside another block's `highlight`, when one of its
+    /// layers has one of the fields; else as it is. A chart the engine drew
+    /// keeps no rows to match, so it never dims.
+    func highlighting(_ highlight: VegaLiteLinkFields?) -> Self {
+        guard case .native(var chart) = drawing else { return self }
+        let shown = highlight.flatMap { fields in
+            chart.layers.contains { layer in fields.keys.contains { layer.table.column($0) != nil } } ? fields : nil
+        }
+        guard shown != chart.highlight else { return self }
+        chart.highlight = shown
+        let suffix = shown.map { fields in
+            "|highlight:" + fields.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.text)" }.joined(separator: ",")
+        } ?? ""
+        return Self(source: source, drawing: .native(chart), identity: identity + suffix, inputs: inputs)
+    }
+
     /// The selections among `selections` that decide this chart's rows.
     func filterSelections(_ selections: VegaLiteSelections) -> VegaLiteSelections {
         selections.filter { filterParams.contains($0.key) }
@@ -478,32 +494,18 @@ enum VegaLiteChartLoader {
         return data
     }
 
-    /// The selection params a document's ` ```vega-lite ` blocks define, by
-    /// name: what a ` ```csv select= ` or ` ```geojson select= ` block joins.
-    /// Each spec is laid out with no rows (as `frameSize` does), so a param on
-    /// encodings names the fields it projects. A block the native renderer does
-    /// not draw defines nothing: the Vega engine's selections are not live.
-    /// The last document's answer is kept, since every linked block of one
-    /// document asks for it.
-    static func linkedParams(in document: String) -> [String: VegaLiteLinkedParam] {
-        if let linkedParamsCache, linkedParamsCache.document == document { return linkedParamsCache.params }
-        let fences = closedFences(in: document)
-        var params: [String: VegaLiteLinkedParam] = [:]
-        if fences.contains(where: { $0.info.language == "vega-lite" }) {
-            let named = namedData(in: document)
-            for fence in fences where fence.info.language == "vega-lite" {
-                guard let spec = try? VegaLiteSpec.parse(fence.body),
-                      let chart = try? VegaLiteChart.prepare(
-                          spec, files: [:], named: named, deadline: VegaLiteDeadline(), missingFilesAreEmpty: true
-                      ) else { continue }
-                VegaLiteLinkedParam.collect(chart, into: &params)
-            }
-        }
-        linkedParamsCache = (document, params)
-        return params
+    /// The fields a document's ` ```vega-lite ` blocks link on
+    /// (`VegaLiteLinking.Columns`): what a table row or map feature tap
+    /// shares. The last document's answer is kept, since every linked block
+    /// of one document asks for it.
+    static func linkedColumns(in document: String) -> VegaLiteLinking.Columns {
+        if let linkedColumnsCache, linkedColumnsCache.document == document { return linkedColumnsCache.columns }
+        let columns = VegaLiteLinking.Columns(specs: closedFences(in: document).filter { $0.info.language == "vega-lite" }.map(\.body))
+        linkedColumnsCache = (document, columns)
+        return columns
     }
 
-    private static var linkedParamsCache: (document: String, params: [String: VegaLiteLinkedParam])?
+    private static var linkedColumnsCache: (document: String, columns: VegaLiteLinking.Columns)?
 
     /// The top-level fences of a Markdown document whose closing fence has
     /// arrived, with their bodies. A fence still streaming is not read yet.

@@ -38,6 +38,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     private var chartFilterTask: Task<Void, Never>?
     /// Series the chart's legend hides here.
     private var chartHiddenSeries: Set<VegaLiteValue> = []
+    /// What a tap on the chart highlights, the rest drawn dimmed.
+    private var chartHighlight: VegaLiteLinkFields?
     private let palette: ThemePalette
     /// Layout width the current diagram was built for; nil before the first.
     private var mermaidLayoutWidth: CGFloat?
@@ -214,7 +216,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         case .mermaid(let mermaidText):
             text = mermaidText
         case .vegaLite(let loaded):
-            let document = loaded.hiding(chartHiddenSeries)
+            let document = loaded.hiding(chartHiddenSeries).highlighting(chartHighlight)
             // A chart lays out off the main thread; charts take no Visual Markup.
             // The canvas draws the still layers; the interaction draws the rest.
             chartLayoutTask?.cancel()
@@ -261,6 +263,12 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         interaction.onHiddenSeriesChange = { [weak self] hidden in
             guard let self else { return }
             self.chartHiddenSeries = hidden
+            self.mermaidLayoutWidth = nil
+            self.layoutMermaidForCurrentWidth(settled: true)
+        }
+        interaction.onHighlightChange = { [weak self] highlight in
+            guard let self, highlight != self.chartHighlight else { return }
+            self.chartHighlight = highlight
             self.mermaidLayoutWidth = nil
             self.layoutMermaidForCurrentWidth(settled: true)
         }

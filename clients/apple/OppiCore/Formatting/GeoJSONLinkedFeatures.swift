@@ -1,8 +1,8 @@
 import CoreLocation
 import Foundation
 
-/// What a ` ```geojson select=<param> ` map links by field name (view grammar
-/// §3): each point feature with its `properties`, and each vertex of a line
+/// What a ` ```geojson ` map links by column name (view grammar §3,
+/// `VegaLiteLinking`): each point feature with its `properties`, and each vertex of a line
 /// with its line's `properties` and its own values from
 /// `properties.coordinateProperties` (one array per field, one value per
 /// coordinate: the togeojson GPX convention; a MultiLineString's are one array

@@ -1,194 +1,171 @@
 import CoreLocation
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
-/// Selections that cross into ` ```csv ` and ` ```geojson ` blocks (view
-/// grammar §3): the fence attributes that join them, the params the
-/// document's charts define, and the rows a selection holds.
+/// Blocks that link by column name (view grammar §3, `VegaLiteLinking`):
+/// which fences take part, what a document's charts link on, how a shared
+/// value matches each block's rows, and that two messages never link.
 @Suite("Vega-Lite linked blocks")
 struct VegaLiteLinkingTests {
-    // MARK: Fence attributes
+    // MARK: Which blocks take part
 
     @Test func fenceAttributesFollowTheLanguage() {
-        let fence = MarkdownFenceInfo("CSV src=runs/laps.csv  select=lap")
+        let fence = MarkdownFenceInfo("CSV src=runs/laps.csv  id=laps")
         #expect(fence.language == "csv")
         #expect(fence["src"] == "runs/laps.csv")
-        #expect(fence["select"] == "lap")
+        #expect(fence["id"] == "laps")
         #expect(fence.attributes.count == 2)
-    }
-
-    @Test func tokensThatAreNotKeyValuePairsAreNotAttributes() {
-        let fence = MarkdownFenceInfo("geojson title select= =x select=scrub select=other")
-        #expect(fence.language == "geojson")
         // A bare word, an empty value and an empty key are skipped; the first of two keys wins.
-        #expect(fence.attributes == ["select": "scrub"])
-        #expect(MarkdownFenceInfo("").language.isEmpty)
-        #expect(MarkdownFenceInfo("vega-lite").attributes.isEmpty)
+        #expect(MarkdownFenceInfo("geojson title src= =x src=a src=b").attributes == ["src": "a"])
     }
 
-    @Test func aDataFenceWithSrcOrSelectIsATableAndAPlainOneStaysCode() {
-        func segment(_ info: String) -> FlatSegment? {
-            FlatSegment.build(from: [.codeBlock(language: info, code: "lap,hr\n1,140")], themeID: .dark, sourceDirectory: "runs").first
+    private static let lapBars = #"""
+    {"data": {"url": "laps.csv"}, "mark": "bar",
+     "encoding": {"x": {"field": "lap", "type": "ordinal"}, "y": {"field": "hr", "type": "quantitative"},
+      "color": {"field": "sport", "type": "nominal"}, "detail": {"field": "split"}, "tooltip": [{"field": "pace"}]}}
+    """#
+
+    @Test func aDataFenceIsATableWithSrcOrAColumnAChartEncodesAndAPlainOneStaysCode() {
+        func segment(_ info: String, _ code: String = "lap,note\n1,easy") -> FlatSegment? {
+            let chart = MarkdownBlock.codeBlock(language: "vega-lite", code: Self.lapBars)
+            return FlatSegment.build(from: [chart, .codeBlock(language: info, code: code)], themeID: .dark, sourceDirectory: "runs").last
         }
-        guard case .dataTable(_, let fence, let directory)? = segment("csv src=laps.csv") else {
+        guard case .dataTable(_, let fence, let directory)? = segment("csv src=laps.csv", "") else {
             Issue.record("Expected a table for src=")
             return
         }
         #expect(fence["src"] == "laps.csv")
         #expect(directory == "runs")
-        guard case .dataTable? = segment("tsv select=lap") else {
-            Issue.record("Expected a table for select=")
+        guard case .dataTable? = segment("tsv", "\"lap\"\tnote\n1\teasy") else {
+            Issue.record("A table sharing the chart's lap column draws as a table")
             return
         }
-        guard case .codeBlock? = segment("csv"), case .codeBlock? = segment("csv id=laps") else {
-            Issue.record("A plain or named data fence stays code")
+        guard case .codeBlock? = segment("csv", "day,mood\n1,ok"),
+              case .codeBlock? = FlatSegment.build(from: [.codeBlock(language: "csv", code: "lap\n1")], themeID: .dark).first else {
+            Issue.record("A csv sharing no column with a chart stays code")
             return
         }
-        guard case .geoJSONMap(_, .geojson, "scrub")? = segment("geojson select=scrub") else {
-            Issue.record("A map carries its select=")
+        guard case .geoJSONMap(_, .geojson)? = segment("geojson", "{}") else {
+            Issue.record("A map always takes part")
             return
         }
     }
 
     @Test func anOrgSourceBlockCarriesTheAttributesButNotOrgHeaderArguments() {
-        #expect(OrgParser.sourceInfo("csv src=laps.csv :results output select=lap") == "csv src=laps.csv select=lap")
+        #expect(OrgParser.sourceInfo("csv src=laps.csv :results output id=laps") == "csv src=laps.csv id=laps")
         #expect(OrgParser.sourceInfo("python :var x=1 :exports both") == "python")
         #expect(OrgParser.sourceInfo("") == nil)
     }
 
-    @Test func namedDataStillReadsTheIdAttribute() {
-        let named = VegaLiteChartLoader.namedData(in: "```csv  select=lap id=laps\nlap\n1\n```\n\n```tsv id=\n1\n```")
-        #expect(named.sources.keys.sorted() == ["laps"])
+    @Test func theDocumentsChartsLinkOnTheirFieldsAndShareTheirCategories() {
+        let histogram = #"{"data": {"url": "run.csv"}, "mark": "bar", "encoding": {"x": {"field": "km", "bin": true}, "y": {"aggregate": "count"}}}"#
+        let columns = VegaLiteLinking.Columns(specs: [Self.lapBars, histogram, "not a spec"])
+        #expect(columns.encoded == ["lap", "hr", "sport", "split", "pace", "km"])
+        // Measures (a quantitative y, a tooltip) are never categories; a binned x is.
+        #expect(columns.categories == ["lap", "sport", "split", "km"])
+        // A row tap shares those plus id-like columns.
+        let shared = VegaLiteLinking.tapColumns(["lap", "hr", "date", "run_id", "Week", "note"], categories: ["lap", "sport"])
+        #expect(shared == ["lap", "date", "run_id", "Week"])
     }
 
-    // MARK: Params the document defines
+    // MARK: Matching by kind
 
-    private static let pace = #"""
-    {"data": {"url": "run.csv"}, "encoding": {"x": {"field": "km", "type": "quantitative"}},
-     "layer": [{"mark": "line", "encoding": {"y": {"field": "pace", "type": "quantitative"}}},
-      {"params": [{"name": "scrub", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
-       "mark": "rule", "encoding": {"opacity": {"condition": {"param": "scrub", "empty": false, "value": 1}, "value": 0}}}]}
-    """#
-
-    private static let laps = #"""
-    {"data": {"url": "laps.csv"}, "params": [{"name": "lap", "select": {"type": "point", "fields": ["lap"]}}],
-     "mark": "bar", "encoding": {"x": {"field": "lap", "type": "ordinal"}, "y": {"field": "hr", "type": "quantitative"}}}
-    """#
-
-    @Test @MainActor func theDocumentsChartsDefineTheParamsAndTheirFieldTypes() {
-        let document = "```vega-lite\n\(Self.pace)\n```\n\n```csv src=laps.csv select=lap\n```\n\n```vega-lite\n\(Self.laps)\n```"
-        let params = VegaLiteChartLoader.linkedParams(in: document)
-        #expect(params["scrub"] == VegaLiteLinkedParam(kind: .point, fields: ["km"], quantitative: ["km"]))
-        // An ordinal lap matches exactly.
-        #expect(params["lap"] == VegaLiteLinkedParam(kind: .point, fields: ["lap"], quantitative: []))
-        #expect(VegaLiteChartLoader.linkedParams(in: "```csv select=lap\nlap\n1\n```").isEmpty)
-    }
-
-    // MARK: Matching rows
-
-    private static let scrub = VegaLiteLinkedParam(kind: .point, fields: ["km"], quantitative: ["km"])
-    private static let lap = VegaLiteLinkedParam(kind: .point, fields: ["lap"], quantitative: [])
-    private static let brush = VegaLiteLinkedParam(kind: .interval, fields: ["km"], quantitative: ["km"])
-
-    /// Vertices along a route: km in order, laps as a CSV writes them (text).
+    /// Vertices along a route: km in order, laps and dates as a CSV writes them (text).
     private static func route() -> VegaLiteLinkedRows {
-        let km: [Double] = [0, 0.4, 0.9, 1.3, 1.8, 2.2, 2.7]
-        return VegaLiteLinkedRows(count: km.count, columns: [
-            "km": km.map { .number($0) },
-            "lap": ["1", "1", "1", "2", "2", "3", "3"].map { .string($0) },
+        VegaLiteLinkedRows(count: 6, columns: [
+            "km": [0, 0.4, 0.9, 1.3, 1.8, 2.2].map { .number($0) },
+            "lap": ["1", "1", "1", "2", "2", "3"].map { .string($0) },
+            "date": ["2026-11-14", "2026-11-14", "2026-11-14", "2026-11-15", "2026-11-15", "2026-11-16"].map { .string($0) },
+            "zone": ["09", "09", "9", "Z2", "Z2", "Z3"].map { .string($0) },
         ])
     }
 
-    @Test func aPointOnAQuantitativeFieldMatchesTheNearestValue() {
+    @Test func aScrubLandsOnTheNearestNumberOrDateAndTheEqualText() throws {
         let rows = Self.route()
-        #expect(rows.rows(in: .point(["km": .number(1.2)]), param: Self.scrub) == [3])
-        #expect(rows.rows(in: .point(["km": .number(-5)]), param: Self.scrub) == [0])
-        #expect(rows.rows(in: .point(["km": .number(40)]), param: Self.scrub) == [6])
-        // Numeric text reads as a number.
-        #expect(rows.rows(in: .point(["km": .string("1.4")]), param: Self.scrub) == [3])
+        #expect(rows.scrubRow(["km": .value(.number(1.2))]) == 3)
+        #expect(rows.scrubRow(["km": .value(.number(-5))]) == 0)
+        #expect(rows.scrubRow(["km": .value(.number(40))]) == 5)
+        // A chart's temporal column holds epoch milliseconds; a table's dates are text.
+        let morning = try #require(VegaLiteDateParser.parse("2026-11-15T09:00"))
+        #expect(rows.scrubRow(["date": .value(.number(morning))]) == 3)
+        // Text matches exactly: "9" is not "09".
+        #expect(rows.scrubRow(["zone": .value(.string("9"))]) == 2)
+        #expect(rows.scrubRow(["zone": .value(.string("Z9"))]) == nil)
+        // A bin lands on its first row; a field the table lacks, nowhere.
+        #expect(rows.scrubRow(["km": .range(0.5, 1.5)]) == 2)
+        #expect(rows.scrubRow(["pace": .value(.number(5))]) == nil)
     }
 
-    @Test func everyRowHoldingTheNearestValueMatches() {
-        let rows = VegaLiteLinkedRows(count: 4, columns: ["km": [.number(3), .number(2), .number(1), .number(2)]])
-        #expect(rows.rows(in: .point(["km": .number(2.2)]), param: Self.scrub) == [1, 3])
-        // Halfway between two values picks the lower.
-        #expect(rows.rows(in: .point(["km": .number(2.5)]), param: Self.scrub) == [1, 3])
-    }
-
-    @Test func otherFieldsMatchExactlyWithLooseEquality() {
+    @Test func aHighlightHoldsTheRowsOfEveryFieldTheBlockHasComparedByKind() {
         let rows = Self.route()
-        // A chart's number 2 is the CSV's "2".
-        #expect(rows.rows(in: .point(["lap": .number(2)]), param: Self.lap) == [3, 4])
-        // No nearest for a field the defining block does not encode as quantitative.
-        #expect(rows.rows(in: .point(["lap": .number(4)]), param: Self.lap).isEmpty)
+        // A number column: the CSV's "2" is a chart's 2, and "09" is 9.
+        #expect(rows.rows(matching: ["lap": .value(.number(2))]) == [3, 4])
+        // A text column compares exactly.
+        #expect(rows.rows(matching: ["zone": .value(.string("09"))]) == [0, 1])
+        #expect(rows.rows(matching: ["zone": .value(.number(9))]) == [2])
+        // Dates compare as instants, whatever their form.
+        #expect(rows.rows(matching: ["date": .value(.string("2026-11-15T00:00"))]) == [3, 4])
+        // Every field it has holds; a field it lacks is ignored; none of them, and it does not follow.
+        #expect(rows.rows(matching: ["lap": .value(.number(1)), "sport": .value(.string("Run"))]) == [0, 1, 2])
+        #expect(rows.rows(matching: ["lap": .value(.number(1)), "zone": .value(.string("9"))]) == [2])
+        #expect(rows.rows(matching: ["sport": .value(.string("Run"))]) == nil)
+        // A bin holds `low ..< high`.
+        #expect(rows.rows(matching: ["km": .range(0.4, 1.3)]) == [1, 2])
     }
 
-    @Test func anIntervalMatchesItsClosedRange() {
-        let rows = Self.route()
-        #expect(rows.rows(in: .interval(field: "km", low: 0.9, high: 1.8), param: Self.brush) == [2, 3, 4])
-        #expect(rows.rows(in: .interval(field: "km", low: 3, high: 4), param: Self.brush).isEmpty)
+    @Test func aRowSharesItsValuesWithoutNulls() {
+        let rows = VegaLiteLinkedRows(count: 2, columns: ["lap": [.number(1), .null], "date": [.string("2026-11-14"), .string("2026-11-15")]])
+        #expect(rows.share(row: 0, columns: ["lap", "date", "nope"]) == ["lap": .value(.number(1)), "date": .value(.string("2026-11-14"))])
+        #expect(rows.share(row: 1, columns: ["lap"]).isEmpty)
     }
 
-    @Test func nothingSelectedOrNoSharedFieldMatchesNothing() {
-        let rows = Self.route()
-        #expect(rows.rows(in: nil, param: Self.scrub).isEmpty)
-        #expect(rows.rows(in: .point(["date": .string("2026-11-14")]), param: Self.scrub).isEmpty)
-        // A block reacts to the fields it has: {lap, sport} is {lap} here.
-        #expect(rows.rows(in: .point(["lap": .number(3), "sport": .string("run")]), param: Self.lap) == [5, 6])
-        // Fields it has all hold: lap 1 has no km near 2.7.
-        #expect(rows.rows(in: .point(["lap": .number(1), "km": .number(2.7)]), param: Self.scrub).isEmpty)
+    // MARK: Scope
+
+    /// A chat message's Markdown view with a heart-rate chart over km in it.
+    @MainActor
+    private func message(_ chart: VegaLiteLayout) -> (scope: AssistantMarkdownContentView, chart: VegaLiteChartInteractionView) {
+        let scope = AssistantMarkdownContentView()
+        let view = VegaLiteChartInteractionView(mode: .inline)
+        scope.addSubview(view)
+        view.configure(layout: chart, contentRect: CGRect(origin: .zero, size: chart.size), palette: ThemeID.dark.palette)
+        view.attach(to: view.enclosingVegaLiteSelections)
+        return (scope, view)
     }
 
-    @Test func aTapSetsTheParamFromTheRowsFields() {
-        let rows = Self.route()
-        #expect(rows.selection(row: 4, param: Self.lap) == .point(["lap": .string("2")]))
-        #expect(rows.selection(row: 2, param: Self.brush) == .interval(field: "km", low: 0.9, high: 0.9))
-        #expect(rows.selection(row: 9, param: Self.lap) == nil)
-        #expect(rows.selection(row: 0, param: VegaLiteLinkedParam(kind: .point, fields: ["date"], quantitative: [])) == nil)
-    }
-
-    @Test func aBlockMayJoinSeveralParamsAndNotesTheOnesNoChartDefines() {
-        let links = VegaLiteLinks(select: "scrub,lap,,scrub,pace", params: ["scrub": Self.scrub, "lap": Self.lap])
-        #expect(links.joined.map(\.name) == ["scrub", "lap"])
-        #expect(links.undefined == ["pace"])
-        #expect(links.note == VegaLiteReason.selectionUndefined.text(["name": "pace"]))
-        let rows = Self.route()
-        // Each selection marks its own rows: the scrub's nearest vertex, the lap's stretch.
-        #expect(links.rows(rows, in: ["scrub": .point(["km": .number(2.6)]), "lap": .point(["lap": .number(2)])]) == [[6], [3, 4]])
-        // A tap sets every joined param from the row; on a selected row it clears them.
-        #expect(links.tap(row: 1, of: rows, selected: false) == ["scrub": .point(["km": .number(0.4)]), "lap": .point(["lap": .string("1")])])
-        let cleared: [String: VegaLiteSelection?] = ["scrub": nil, "lap": nil]
-        #expect(links.tap(row: 1, of: rows, selected: true) == cleared)
-        #expect(VegaLiteLinks(select: nil, params: ["lap": Self.lap]).note == nil)
-    }
-
-    // MARK: Follower charts
-
-    @Test func aFollowerChartFindsItsRowsThroughTheLayersIndex() throws {
-        let spec = try VegaLiteSpec.parse(#"""
-        {"data": {"values": [{"km": 0.5, "lap": 1}, {"km": 1.0, "lap": 1}, {"km": 1.5, "lap": 2}, {"km": 1.5, "lap": 2}]},
-         "params": [{"name": "scrub", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
-         "mark": "point", "encoding": {"x": {"field": "km", "type": "quantitative"},
-          "opacity": {"condition": {"param": "scrub", "empty": false, "value": 1}, "value": 0}}}
-        """#)
-        let chart = try VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline(seconds: 60))
-        let layer = try #require(chart.layers.first)
-        func rows(_ selections: VegaLiteSelections, empty: Bool = false) -> [Int]? {
-            VegaLiteSelectionMatcher(table: layer.table, selections: selections, nearest: chart.nearestParams, index: layer.rowIndex)
-                .rows("scrub", empty: empty)
+    @MainActor
+    @Test func blocksLinkWithinOneMessageAndNeverAcrossTwo() throws {
+        func chart(_ field: String) throws -> VegaLiteLayout {
+            let rows = (0 ..< 40).map { #"{"km": \#(Double($0) * 0.5), "\#(field)": \#(100 + $0)}"# }.joined(separator: ",")
+            let spec = #"{"data": {"values": [\#(rows)]}, "mark": "line", "encoding": {"x": {"field": "km", "type": "quantitative"}, "y": {"field": "\#(field)", "type": "quantitative"}}}"#
+            let prepared = try VegaLiteChart.prepare(VegaLiteSpec.parse(spec), files: [:], deadline: VegaLiteDeadline(seconds: 60))
+            return VegaLiteRenderer().layout(.native(prepared), configuration: RenderConfiguration(fontSize: 14, maxWidth: 360, theme: .fallback, displayMode: .document))
         }
-        // Snapped to the nearest km, every row holding it; an interval is its range.
-        #expect(rows(["scrub": .point(["km": .number(1.4)])]) == [2, 3])
-        #expect(rows(["scrub": .interval(field: "km", low: 0.9, high: 1.5)]) == [1, 2, 3])
-        #expect(rows(["scrub": .point(["lap": .number(1)])]) == [0, 1], "another field matches exactly")
-        #expect(rows(["scrub": .point(["date": .string("2026-11-14")])])?.isEmpty == true, "a field the layer lacks matches nothing")
-        // Nothing selected: no row, or every row (nil) when the condition says `empty`.
-        #expect(rows([:])?.isEmpty == true)
-        #expect(rows([:], empty: true) == nil)
-        // The index is the chart's: a copy of the layer shares it.
-        let copy = chart
-        #expect(copy.layers[0].rowIndex === layer.rowIndex)
+        let first = message(try chart("pace"))
+        let firstHR = VegaLiteChartInteractionView(mode: .inline)
+        let hr = try chart("hr")
+        first.scope.addSubview(firstHR)
+        firstHR.configure(layout: hr, contentRect: CGRect(origin: .zero, size: hr.size), palette: ThemeID.dark.palette)
+        firstHR.attach(to: firstHR.enclosingVegaLiteSelections)
+        let second = message(hr)
+
+        let plot = try #require(first.chart.layout?.interaction.plot)
+        first.chart.scrub(at: CGPoint(x: plot.midX, y: plot.midY))
+        guard case .value(let shared)? = first.scope.vegaLiteSelections.scrub?.fields["km"], let km = shared.finiteNumber else {
+            Issue.record("The scrub shared no km")
+            return
+        }
+        // The heart-rate chart reads out its own row at that km.
+        let hrThere = 100 + Int((km / 0.5).rounded())
+        #expect(firstHR.summary?.contains("\(hrThere)") == true, "\(firstHR.summary ?? "nil")")
+        #expect(second.chart.summary == nil, "A chart in another message does not follow")
+        #expect(second.scope.vegaLiteSelections.scrub == nil)
+
+        // A tap on the follower releases the scrub everywhere.
+        firstHR.tap(at: CGPoint(x: 1, y: 1))
+        #expect(first.scope.vegaLiteSelections.scrub == nil)
+        #expect(first.chart.summary == nil)
     }
 
     // MARK: Maps
@@ -209,9 +186,9 @@ struct VegaLiteLinkingTests {
         #expect(features.coordinates[2].longitude == -122.11)
         #expect(features.lines == [nil, 0, 0, 0, 0, 1, 1, 2, 2])
         // A vertex takes its value from coordinateProperties; a point and a plain line from properties.
-        #expect(features.rows.rows(in: .point(["km": .number(0.8)]), param: Self.scrub) == [3])
-        #expect(features.rows.rows(in: .point(["lap": .number(1)]), param: Self.lap) == [0, 1, 2])
-        #expect(features.rows.rows(in: .point(["lap": .number(3)]), param: Self.lap) == [5, 6, 7, 8])
+        #expect(features.rows.scrubRow(["km": .value(.number(0.8))]) == 3)
+        #expect(features.rows.rows(matching: ["lap": .value(.number(1))]) == [0, 1, 2])
+        #expect(features.rows.rows(matching: ["lap": .value(.string("3"))]) == [5, 6, 7, 8])
     }
 
     @Test func matchedRowsDrawAsDotsAndStretchesOfEachLine() throws {

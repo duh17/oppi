@@ -49,7 +49,6 @@
     "fileUnreadable": "{file} could not be read",
     "fileTooLarge": "{file} is {size} (cap {cap} for {type})",
     "fileTooManyRows": "{file} has {rows} rows (cap {cap})",
-    "engineTooManyRows": "has {rows} rows for the chart engine (cap {cap})",
-    "selectionUndefined": "no `{name}` selection in this document; define it in a vega-lite block"
+    "engineTooManyRows": "has {rows} rows for the chart engine (cap {cap})"
   }
 }

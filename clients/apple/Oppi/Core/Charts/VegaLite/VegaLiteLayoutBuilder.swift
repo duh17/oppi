@@ -19,6 +19,8 @@ import os
 /// still layers once and only the selection layers again when a selection
 /// changes (`VegaLiteInteraction`).
 ///
+/// Another block's highlight (`VegaLiteChart.highlight`) dims marks outside it (`emphasis`).
+///
 /// A class, not a struct: a Debug build copies a struct `self` into every
 /// closure a non-mutating method makes, and those copies of the whole
 /// builder were a quarter of a layout. Once `build()` returns, the builder
@@ -50,6 +52,9 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     private var matchers: [Int: VegaLiteSelectionMatcher] = [:]
     /// Per selection layer drawn again, the only rows that can show (`rowsShown`).
     private var shownRows: [Int: [Int]] = [:]
+    /// Per layer, the rows another block's highlight holds; nil dims nothing.
+    private let highlighted: [Set<Int>?]
+    static let dimmedOpacity: CGFloat = 0.25
     /// Layers the interaction hit-tests, and where their marks were drawn.
     private var hitLayers: Set<Int> = []
     private var hits: [Int: [VegaLiteHitIndex.Target]] = [:]
@@ -75,6 +80,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         fontSize = configuration.fontSize
         plans = Self.channelPlans(chart)
         markColors = Self.markColors(chart, theme: configuration.theme)
+        highlighted = chart.layers.map { layer in chart.highlight.flatMap { layer.rowIndex.rows(matching: $0).map(Set.init) } }
     }
 
     /// A builder that draws the selection layers again on `other`'s plot:
@@ -93,6 +99,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         seriesField = other.seriesField
         plans = other.plans
         markColors = other.markColors
+        highlighted = other.highlighted
     }
 
     /// Fonts by size and weight, made once: a chart asks for one per label.
@@ -958,6 +965,11 @@ extension VegaLiteLayoutBuilder {
         return !hitLayers.contains(index) && opacity(index, row, scales: scales) <= 0.001
     }
 
+    /// The opacity share a mark of `rows` (a line's: its series) keeps: all unless a highlight holds none.
+    private func emphasis(_ index: Int, _ rows: some Sequence<Int>) -> CGFloat {
+        highlighted[index].map { held in rows.contains(where: held.contains) ? 1 : Self.dimmedOpacity } ?? 1
+    }
+
     private func faded(_ color: CGColor, _ opacity: CGFloat) -> CGColor {
         color.copy(alpha: color.alpha * opacity) ?? color
     }
@@ -1010,7 +1022,7 @@ extension VegaLiteLayoutBuilder {
             guard let (start, end) = angles(index, row: r), end - start > 0.0001 else { continue }
             let sector = VegaLiteHitIndex.Sector(center: center, radius: radius, start: start, end: end)
             recordHit(index, row: r, point: Self.polar(plot, radius: radius * 0.6, angle: (start + end) / 2), sector: sector)
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001 else { continue }
             let (fill, _) = colors(index, row, scales: scales)
             marks.append(.sector(sector, fill: faded(fill, alpha), clip: clip))
@@ -1117,7 +1129,7 @@ extension VegaLiteLayoutBuilder {
             if binnedY, rect.height > 1.25 { rect = rect.insetBy(dx: 0, dy: 0.5) }
             guard rect.width.isFinite, rect.height.isFinite, rect.width > 0.01 || rect.height > 0.01 else { continue }
             recordHit(index, row: r, point: CGPoint(x: rect.midX, y: rect.midY), rect: rect)
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001 else { continue }
             let (fill, _) = colors(index, row, scales: scales)
             var corners = VegaLiteLayout.Corners()
@@ -1203,7 +1215,7 @@ extension VegaLiteLayoutBuilder {
             case "step-before": (line, baseLine) = (Self.stepped(line, mode: -1, horizontal: horizontal), Self.stepped(baseLine, mode: -1, horizontal: horizontal))
             default: break
             }
-            let alpha = opacity(index, firstRow, scales: scales)
+            let alpha = opacity(index, firstRow, scales: scales) * emphasis(index, members)
             guard alpha > 0.001 else { continue }
             let (fill, stroke) = colors(index, firstRow, scales: scales)
             if mark.type == .area {
@@ -1312,7 +1324,7 @@ extension VegaLiteLayoutBuilder {
             }
             guard let a, let b else { continue }
             recordHit(index, row: r, point: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001, a != b else { continue }
             let (_, stroke) = colors(index, row, scales: scales)
             let width = number(.strokeWidth, index, row, scales: scales) ?? mark.strokeWidth ?? 1
@@ -1332,7 +1344,7 @@ extension VegaLiteLayoutBuilder {
             let y = position(.y, index, row, scales: scales, plot: plot) ?? (layer.encoding[.y] == nil ? plot.midY : nil)
             guard let x, let y else { continue }
             recordHit(index, row: r, point: CGPoint(x: x, y: y))
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001 else { continue }
             let area = number(.size, index, row, scales: scales) ?? mark.size ?? 30
             let radius = CGFloat((max(area, 1) / Double.pi).squareRoot())
@@ -1380,7 +1392,7 @@ extension VegaLiteLayoutBuilder {
                 ? CGRect(x: x - thickness / 2, y: y - length / 2, width: thickness, height: length)
                 : CGRect(x: x - length / 2, y: y - thickness / 2, width: length, height: thickness)
             recordHit(index, row: r, point: CGPoint(x: x, y: y), rect: rect)
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001 else { continue }
             let (fill, _) = colors(index, row, scales: scales)
             marks.append(.rect(rect, fill: faded(fill, alpha), stroke: nil, lineWidth: 0, corners: .init(), clip: clip))
@@ -1406,7 +1418,7 @@ extension VegaLiteLayoutBuilder {
             }
             guard let x, let y else { continue }
             recordHit(index, row: r, point: CGPoint(x: x, y: y))
-            let alpha = opacity(index, row, scales: scales)
+            let alpha = opacity(index, row, scales: scales) * emphasis(index, CollectionOfOne(r))
             guard alpha > 0.001 else { continue }
             var string: String
             if let (def, value) = effective(.text, index, row) {

@@ -1,8 +1,8 @@
 import Foundation
 
 /// One selection's value: a predicate over field names, as Vega-Lite stores
-/// it. A param name is document-wide (view grammar §3), so the same value
-/// tests the rows of every block that defines a param of that name.
+/// it. A param belongs to the chart that defines it; blocks link through
+/// shared column names instead (`VegaLiteLinking`).
 enum VegaLiteSelection: Equatable, Sendable {
     /// `{lap: 9}`, `{km: 18.4}`: each field equals its value.
     case point([String: VegaLiteValue])
@@ -31,22 +31,22 @@ enum VegaLiteSelection: Equatable, Sendable {
     }
 }
 
-/// Every selection set in one document, by param name. A name that is
-/// absent is an empty selection.
+/// Every selection set in one chart, by param name. A name that is absent
+/// is an empty selection.
 typealias VegaLiteSelections = [String: VegaLiteSelection]
 
-/// Tests one table's rows against the document's selections.
+/// Tests one table's rows against the chart's selections.
 ///
-/// A point selection from another block may name a value this table does
-/// not hold: a scrub at km 18.43 on the pace chart and an HR chart sampled
-/// at other distances. Where this chart defines the param with `nearest`,
-/// a numeric value snaps to the table's nearest value of that field, so the
-/// HR chart marks its row nearest 18.43. Other values match exactly
-/// (Vega-Lite's loose equality, so a CSV's `"9"` matches `9`).
+/// A point selection set on one layer may name a value another layer does
+/// not hold: a scrub at km 18.43 on a line and a rule layer sampled at
+/// other distances. Where the chart defines the param with `nearest`, a
+/// numeric value snaps to the table's nearest value of that field. Other
+/// values match as Vega-Lite tests them (loose equality, so a CSV's `"9"`
+/// matches `9`).
 ///
 /// Snapping and `rows` go through the table's index (`VegaLiteLinkedRows`),
-/// which a chart layer keeps (`rowIndex`): a follower chart finds its rows
-/// with a search per scrub frame, not a walk over the table.
+/// which a chart layer keeps (`rowIndex`): a scrub frame finds its rows
+/// with a search, not a walk over the table.
 struct VegaLiteSelectionMatcher: Sendable {
     private let table: VegaLiteTable
     private let index: VegaLiteLinkedRows

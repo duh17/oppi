@@ -3,8 +3,10 @@ import Foundation
 
 /// What a laid-out chart answers about touches, in layout coordinates:
 /// which mark is under or nearest a finger, the selection a tap or scrub
-/// on it sets, the readout for a row, and the selection layers drawn again
-/// for the document's selections.
+/// on it sets, the readout for a row, the selection layers drawn again
+/// for the chart's own selections, and what it shares with the other
+/// blocks of its message or note and where it follows them
+/// (`VegaLiteLinking`).
 ///
 /// A param sits on the layer that takes its taps or scrubs (GRAMMAR:
 /// "Define a param once per block, on one layer"). The readout reads the
@@ -18,7 +20,8 @@ import Foundation
 /// A chart the Vega engine drew (`VegaSceneLayout`) answers from its scene:
 /// every interactive data mark is a target of one layer, its readout is the
 /// item's tooltip, its legend chips hide series by colour, and it has no
-/// selection params (the engine's own selections are not live).
+/// selection params (the engine's own selections are not live). It neither
+/// shares nor follows a link: its scene keeps no rows to match.
 struct VegaLiteInteraction: Sendable {
     typealias Spec = VegaLiteSpec
 
@@ -412,8 +415,7 @@ struct VegaLiteInteraction: Sendable {
         return .interval(field: field, low: min(a, b), high: max(a, b))
     }
 
-    /// The band each interval this chart defines covers on its panel's plot
-    /// (another block's brush on the same field shows too).
+    /// The band each interval this chart defines covers on its panel's plot.
     func brushSpans(_ selections: VegaLiteSelections) -> [CGRect] {
         guard case .native(let model) = self.model else { return [] }
         return brushSites.compactMap { site in
@@ -434,6 +436,75 @@ struct VegaLiteInteraction: Sendable {
         return model.stepsThroughCategories(layer: layer)
     }
 
+    // MARK: Links
+
+    /// Another block's highlight this layout draws, dimming the rest.
+    var highlight: VegaLiteLinkFields? {
+        guard case .native(let model) = self.model else { return nil }
+        return model.chart.highlight
+    }
+
+    /// What a scrub at `row` of `layer` shares: the layer's x field at that
+    /// row, by the name the spec gives it (before a time-unit, bin or
+    /// aggregate rename), a bin as its range. Nil with no x field, or on a
+    /// chart the engine drew.
+    func scrubShare(layer: Int, row: Int) -> VegaLiteLinkFields? {
+        guard case .native(let model) = self.model, let def = model.chart.layers[layer].encoding[.x]?.field,
+              let shared = Self.shared(def, in: model.chart.layers[layer], row: row) else { return nil }
+        return [shared.name: shared.value]
+    }
+
+    /// What a tap on `row` of `layer` shares: its categories (a nominal,
+    /// ordinal or binned x or y, a colour series, its `detail` fields), never
+    /// a measure. Nil when it has none.
+    func tapShare(layer: Int, row: Int) -> VegaLiteLinkFields? {
+        guard case .native(let model) = self.model else { return nil }
+        let layer = model.chart.layers[layer]
+        var fields: VegaLiteLinkFields = [:]
+        let defs = layer.encoding.compactMap { VegaLiteLinking.isCategory($0.key, $0.value.field) ? $0.value.field : nil } + layer.detail
+        for def in defs {
+            if let shared = Self.shared(def, in: layer, row: row) { fields[shared.name] = shared.value }
+        }
+        return fields.isEmpty ? nil : fields
+    }
+
+    private static func shared(_ def: Spec.FieldDef, in layer: VegaLiteChart.Layer, row: Int) -> (name: String, value: VegaLiteLinkValue)? {
+        guard let field = def.field, layer.table.rows.indices.contains(row) else { return nil }
+        let values = layer.table.rows[row]
+        let name = def.sourceField ?? field
+        if let bins = def.bins, let low = layer.table.value(values, bins.startField).finiteNumber,
+           let high = layer.table.value(values, bins.endField).finiteNumber {
+            return (name, .range(low, high))
+        }
+        let value = layer.table.value(values, field)
+        return value.isNull ? nil : (name, .value(value))
+    }
+
+    /// Where this chart follows another block's scrub: in the first of its
+    /// readout layers (then any hit-tested layer) whose table has one of the
+    /// fields, the row nearest the shared value, where its mark was drawn.
+    func follow(_ fields: VegaLiteLinkFields) -> (layer: Int, row: Int, point: CGPoint)? {
+        guard case .native(let model) = self.model else { return nil }
+        var seen = Set<Int>()
+        for layer in readoutLayers.compactMap({ $0 }) + hits.layers where seen.insert(layer).inserted {
+            guard let row = model.chart.layers[layer].rowIndex.scrubRow(fields) else { continue }
+            if let point = hits.point(layer: layer, row: row) { return (layer, row, point) }
+        }
+        return nil
+    }
+
+    /// The mark a tap at `point` shares from: in the readout layer under the
+    /// finger, then any hit-tested layer, the first mark hit that has categories.
+    func tapShare(at point: CGPoint, tolerance: CGFloat) -> VegaLiteLinkFields? {
+        var seen = Set<Int>()
+        for layer in [readoutLayer(at: point)].compactMap({ $0 }) + hits.layers where seen.insert(layer).inserted {
+            guard let target = indexes[layer]?.hit(at: point, tolerance: tolerance, nearest: false),
+                  let fields = tapShare(layer: layer, row: target.row) else { continue }
+            return fields
+        }
+        return nil
+    }
+
     /// The layer's value along its scrub axis for `row`, to tell categories apart.
     func category(layer: Int, row: Int) -> VegaLiteValue? {
         guard case .native(let model) = self.model else { return nil }
@@ -452,10 +523,28 @@ private final class HitIndexes: @unchecked Sendable {
     private var targets: [Int: [VegaLiteHitIndex.Target]]
     private let axes: [Int: VegaLiteHitIndex.Axis]
     private var built: [Int: VegaLiteHitIndex]?
+    private var rowPoints: [Int: [Int: CGPoint]] = [:]
 
     init(targets: [Int: [VegaLiteHitIndex.Target]], axes: [Int: VegaLiteHitIndex.Axis]) {
         self.targets = targets
         self.axes = axes
+    }
+
+    /// The hit-tested layers, in order.
+    var layers: [Int] {
+        lock.withLock { (built.map { Array($0.keys) } ?? Array(targets.keys)).sorted() }
+    }
+
+    /// Where `row` of `layer` drew its mark, from a lookup made on first use.
+    func point(layer: Int, row: Int) -> CGPoint? {
+        let index = indexes[layer]
+        return lock.withLock {
+            if let points = rowPoints[layer] { return points[row] }
+            var points: [Int: CGPoint] = [:]
+            for target in index?.targets ?? [] where points[target.row] == nil { points[target.row] = target.point }
+            rowPoints[layer] = points
+            return points[row]
+        }
     }
 
     var indexes: [Int: VegaLiteHitIndex] {

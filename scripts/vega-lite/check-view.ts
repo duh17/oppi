@@ -17,8 +17,8 @@
  *   vega    — valid Vega-Lite outside the subset: the app draws it through the Vega engine,
  *             static, with a tap readout (`outside` says why it is not native)
  *   card    — the app shows its card: data off the device, or over a load or row cap
- *   invalid — broken for every renderer: bad JSON, a spec Vega-Lite rejects, a param read from
- *             another block, a missing file
+ *   invalid — broken for every renderer: bad JSON, a spec Vega-Lite rejects, a param the block
+ *             does not define, a missing file
  *
  * Exits 1 when any block is a card or invalid.
  *
@@ -31,10 +31,10 @@
  * with `"data": {"name": "NAME"}`, wherever the two sit. A fence still open at the end of the
  * text, an indented fence, and a name two fences share are not data.
  *
- * Linked blocks: a ```csv or ```tsv fence with `src=FILE` reads its table from that file (checked
- * like a `data.url`), and a csv, tsv or geojson fence with `select=PARAM` (or `select=a,b`) joins
- * selections, which a ```vega-lite block of the same document must define. Each is reported as a
- * block of its own.
+ * Linked blocks: blocks link through shared column names (`links.ts`), which it lists as groups
+ * and warns about when one column holds numbers in one block and text in another. A ```csv or
+ * ```tsv fence with `src=FILE` reads its table from that file (checked like a `data.url`); it, a
+ * csv or tsv fence sharing a column with a chart, and a map are each reported as a block.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -101,7 +101,7 @@ export interface Subset {
   namedDataFenceLanguages: string[];
   /** Fences whose `src=FILE` reads their table from a file. */
   sourceFenceLanguages: string[];
-  /** Fences whose `select=PARAM` joins a selection a vega-lite block defines. */
+  /** Fences that link with the charts by column name. */
   linkedFenceLanguages: string[];
   /** Reason templates the app's cards print; `{name}`, `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
   reasons: Record<string, string>;
@@ -374,22 +374,18 @@ function checkFile(
   }
 }
 
-/** A csv, tsv or geojson fence that reads `src=` or joins `select=`; undefined for any other. */
-function checkLinkedBlock(
+/** A csv, tsv or map fence that reads `src=` or links; undefined for any other. */
+function checkDataBlock(
   block: Block,
   subset: Subset,
-  docParams: ReadonlySet<string>,
+  linked: ReadonlySet<number>,
   files: FileProbe,
   resolvePath: (path: string) => string,
 ): BlockResult | undefined {
-  const attributes = fenceAttributes(block.info);
   const src = subset.sourceFenceLanguages.includes(block.lang)
-    ? attributes.get("src")
+    ? fenceAttributes(block.info).get("src")
     : undefined;
-  const select = subset.linkedFenceLanguages.includes(block.lang)
-    ? attributes.get("select")
-    : undefined;
-  if (src === undefined && select === undefined) return undefined;
+  if (src === undefined && !linked.has(block.line)) return undefined;
   const result: BlockResult = {
     line: block.line,
     fence: block.lang,
@@ -399,12 +395,6 @@ function checkLinkedBlock(
     card: [],
     warnings: [],
   };
-  // One param, or a comma-separated list (`select=scrub,lap`).
-  for (const name of new Set((select ?? "").split(",").filter(Boolean)))
-    if (!docParams.has(name))
-      result.errors.push(
-        `select=${select}: ${reason(subset, "selectionUndefined", { name })}`,
-      );
   if (src !== undefined) {
     if (block.body.trim())
       result.warnings.push(`src=${src}: the fence's own rows are ignored`);
@@ -426,10 +416,24 @@ function countRows(text: string, kind: "csv" | "json"): number {
   );
 }
 
+/** The params a spec defines, in any of its views: the only ones its conditions and filters read. */
+function specParams(spec: Json): Set<string> {
+  const names = new Set<string>();
+  const visit = (value: Json): void => {
+    if (!isObject(value)) return;
+    for (const item of list(value.params))
+      if (isObject(item) && typeof item.name === "string") names.add(item.name);
+    for (const key of ["layer", "concat", "hconcat", "vconcat"])
+      list(value[key]).forEach(visit);
+    visit(value.spec);
+  };
+  visit(spec);
+  return names;
+}
+
 function checkBlock(
   block: Block,
   subset: Subset,
-  docParams: ReadonlySet<string>,
   files: FileProbe,
   resolvePath: (path: string) => string,
   named: NamedData,
@@ -488,14 +492,14 @@ function checkBlock(
     return finish(result);
   }
 
-  const defined = new Set<string>();
+  const params = specParams(spec);
   const expression = (text: Json, where: string): void => {
     if (typeof text === "string")
-      for (const issue of expressionIssues(text, subset, docParams))
+      for (const issue of expressionIssues(text, subset, params))
         outside(`${where}: ${issue}`);
   };
   const param = (name: Json, where: string): void => {
-    if (typeof name === "string" && !docParams.has(name))
+    if (typeof name === "string" && !params.has(name))
       error(`${where}: unknown param '${name}'`);
   };
   const unit = (value: Json, where: string): void => {
@@ -769,14 +773,13 @@ function checkBlock(
     list(value.transform).forEach((item, index) =>
       transform(item, `${where}.transform[${index}]`),
     );
-    const params = list(value.params).filter(isObject);
-    if (params.length > 0 && list(value.layer).length > 0) {
+    const viewParams = list(value.params).filter(isObject);
+    if (viewParams.length > 0 && list(value.layer).length > 0) {
       error(
-        `[layer parent] param ${params.map((item) => `'${String(item.name)}'`).join(", ")} sits on a layer parent; Vega-Lite copies it into every layer (Duplicate signal name). Put it on the one layer that takes the tap or scrub`,
+        `[layer parent] param ${viewParams.map((item) => `'${String(item.name)}'`).join(", ")} sits on a layer parent; Vega-Lite copies it into every layer (Duplicate signal name). Put it on the one layer that takes the tap or scrub`,
       );
     }
-    for (const item of params) {
-      defined.add(String(item.name));
+    for (const item of viewParams) {
       const at = `${where}.params '${String(item.name)}'`;
       if (item.select === undefined)
         outside(`${at}: uses a variable param; only selections are drawn`);
@@ -899,21 +902,6 @@ function checkBlock(
   view(spec, "spec", true);
   nestedData(spec, "spec");
 
-  // Every block stands alone as Vega-Lite: a param it reads must be defined in it too.
-  const read = new Set(
-    [...block.body.matchAll(/"param"\s*:\s*"([^"]+)"/g)].map(
-      (match) => match[1] ?? "",
-    ),
-  );
-  const foreign = [...read].filter(
-    (name) => !defined.has(name) && docParams.has(name),
-  );
-  if (foreign.length > 0) {
-    error(
-      `[standalone] param ${foreign.map((name) => `'${name}'`).join(", ")} is defined only in another block; define it here too (same name and fields) so this block stands alone`,
-    );
-  }
-
   // Outside the subset the app's Vega engine draws it, if its compiler takes the spec and the
   // data stays under the engine's row cap.
   if (
@@ -953,7 +941,7 @@ function finish(result: BlockResult): BlockResult {
   return result;
 }
 
-/** Checks every ```vega-lite block of `text`, and every csv, tsv or geojson block with `src=` or `select=`. */
+/** Checks every ```vega-lite block of `text`, and every csv, tsv or map block that reads `src=` or links. */
 export function checkView(
   text: string,
   subset: Subset,
@@ -963,7 +951,7 @@ export function checkView(
   return checkViewWithLinks(text, subset, files, resolvePath).blocks;
 }
 
-/** `checkView`, with the document's link groups (`links.ts`), whose issues it adds to its blocks. */
+/** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks. */
 export function checkViewWithLinks(
   text: string,
   subset: Subset,
@@ -976,35 +964,7 @@ export function checkViewWithLinks(
   );
   // Named data is document-scoped and order-independent, so it is read before any block is checked.
   const named = namedData(all, subset);
-  const docParams = new Set<string>();
-  for (const block of blocks) {
-    try {
-      const visit = (value: Json): void => {
-        if (!isObject(value)) return;
-        for (const item of list(value.params))
-          if (isObject(item) && typeof item.name === "string")
-            docParams.add(item.name);
-        // Layers, and the views a facet, repeat or concat holds.
-        for (const key of ["layer", "concat", "hconcat", "vconcat"])
-          list(value[key]).forEach(visit);
-        visit(value.spec);
-      };
-      visit(JSON.parse(block.body) as Json);
-    } catch {
-      // Reported per block.
-    }
-  }
-  const linked = all.flatMap(
-    (block) =>
-      checkLinkedBlock(block, subset, docParams, files, resolvePath) ?? [],
-  );
-  const results = [
-    ...blocks.map((block) =>
-      checkBlock(block, subset, docParams, files, resolvePath, named),
-    ),
-    ...linked,
-  ].sort((a, b) => a.line - b.line);
-  const { groups, issues } = analyzeLinks(
+  const report = analyzeLinks(
     all.map((block) => ({ ...block, attributes: fenceAttributes(block.info) })),
     (name) =>
       named.duplicates.has(name) ? undefined : named.sources.get(name)?.text,
@@ -1016,15 +976,21 @@ export function checkViewWithLinks(
     },
     subset.linkedFenceLanguages,
   );
-  for (const issue of issues) {
-    const result = results.find((item) => item.line === issue.line);
-    if (!result) continue;
-    (issue.severity === "error" ? result.errors : result.warnings).push(
-      `[link] ${issue.message}`,
-    );
-    finish(result);
-  }
-  return { blocks: results, links: groups };
+  const linked = new Set(report.linked);
+  const results = [
+    ...blocks.map((block) =>
+      checkBlock(block, subset, files, resolvePath, named),
+    ),
+    ...all.flatMap(
+      (block) =>
+        checkDataBlock(block, subset, linked, files, resolvePath) ?? [],
+    ),
+  ].sort((a, b) => a.line - b.line);
+  for (const warning of report.warnings)
+    results
+      .find((item) => item.line === warning.line)
+      ?.warnings.push(`[link] ${warning.message}`);
+  return { blocks: results, links: report.groups };
 }
 
 export const diskProbe: FileProbe = {
@@ -1088,12 +1054,10 @@ function main(args: string[]): number {
       for (const message of result.outside) console.log(`    → ${message}`);
       for (const message of result.warnings) console.log(`    · ${message}`);
     }
-    // Blocks link when they use one param name over the same field.
+    // Blocks link through a column they share: a chart's x or category, or an id-like column.
     if (links.length > 0) console.log("  links:");
     for (const group of links)
-      console.log(
-        `    ${group.param} (${group.fields.join(", ") || "no field"}): ${group.members.join(", ")}`,
-      );
+      console.log(`    ${group.column}: ${group.members.join(", ")}`);
   }
   return results.every(
     (result) => result.verdict === "ok" || result.verdict === "vega",

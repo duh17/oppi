@@ -8,13 +8,12 @@ import UIKit
 /// (`VegaLiteChartLoader.loadTable`), so a table and the charts of the same
 /// file read it once, and a file that cannot be shown gets a chart's card.
 ///
-/// `select=PARAM` (or a comma-separated list) joins selections the
-/// ` ```vega-lite ` blocks of the same document define (`VegaLiteLinks`,
-/// `VegaLiteSelectionStore`): the rows they hold highlight (`VegaLiteLinkedRows`),
-/// the grid scrolls the first of them into view, and a tap on a row, or its
-/// accessibility activation, sets each param from that row's fields (the
-/// highlighted row again clears them). A param no block defines leaves a
-/// one-line note over the grid.
+/// The table links with the other blocks of its document by column name
+/// (`VegaLiteLinking`, `VegaLiteSelectionStore`): another block's scrub marks
+/// the row nearest (or equal to) its value and its highlight the rows that
+/// hold it, and the grid scrolls the first into view. A tap on a row, or its
+/// accessibility activation, shares the row's category and id-like columns
+/// (`VegaLiteLinking.tapColumns`); the highlighted row again clears it.
 ///
 /// The grid shows at most `maxRows` rows and stands at most `maxGridHeight`
 /// tall, scrolling inside; a highlight changes colours only, so the block never
@@ -22,13 +21,6 @@ import UIKit
 @MainActor
 final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private let codeBlockView = NativeCodeBlockView()
-    private let noteLabel: UILabel = {
-        let label = UILabel()
-        label.font = AppFont.systemSmall
-        label.numberOfLines = 0
-        label.accessibilityIdentifier = "dataTable.note"
-        return label
-    }()
     private let statusLabel: UILabel = {
         let label = UILabel()
         label.font = AppFont.systemSmall
@@ -54,7 +46,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         let fence: MarkdownFenceInfo
         let identity: MarkdownResourceAccess.Identity
         let sourceDirectory: String?
-        let links: VegaLiteLinks
+        /// The document's chart categories: with the id-like columns, what a row tap shares.
+        let categories: Set<String>
     }
 
     private var block: Block?
@@ -76,7 +69,6 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         codeBlockView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(codeBlockView)
         addSubview(stack)
-        stack.addArrangedSubview(noteLabel)
         NSLayoutConstraint.activate([
             codeBlockView.topAnchor.constraint(equalTo: topAnchor),
             codeBlockView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -104,7 +96,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         self.store?.removeObserver(self)
         self.store = store
         store.addObserver(self)
-        showSelection(reveal: false)
+        showLinks(reveal: false)
     }
 
     /// The fence is still open: show its text as it streams.
@@ -115,19 +107,18 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         codeBlockView.apply(language: language, code: code, palette: palette, isOpen: isOpen)
     }
 
-    /// The fence is closed: show its table. `params` are the document's
-    /// selection params (`VegaLiteChartLoader.linkedParams`).
+    /// The fence is closed: show its table. `categories` are the fields the
+    /// document's charts use as categories (`VegaLiteChartLoader.linkedColumns`).
     func applyAsTable(
         code: String,
         fence: MarkdownFenceInfo,
         source: VegaLiteChartLoader.Source,
-        params: [String: VegaLiteLinkedParam],
+        categories: Set<String>,
         palette: ThemePalette
     ) {
-        let links = VegaLiteLinks(select: fence["select"], params: params)
         let next = Block(
             code: code, fence: fence, identity: source.resourceAccess.identity,
-            sourceDirectory: source.sourceDirectory, links: links
+            sourceDirectory: source.sourceDirectory, categories: categories
         )
         if next == block, self.palette?.uiCache === palette.uiCache, gridView != nil || cardView != nil || loadTask != nil { return }
         reset()
@@ -135,9 +126,6 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         self.palette = palette
         codeBlockView.isHidden = true
         stack.isHidden = false
-        noteLabel.textColor = palette.ui.comment
-        noteLabel.text = links.note?.replacingOccurrences(of: "`", with: "")
-        noteLabel.isHidden = links.note == nil
         let language = fence.language
         guard let url = fence["src"] else {
             show(Self.inlineTable(code, language: language))
@@ -227,10 +215,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             let grid = DelimitedTableRenderView(plan: plan, palette: palette)
             grid.layer.cornerRadius = 8
             grid.clipsToBounds = true
-            if !block.links.joined.isEmpty {
-                rows = VegaLiteLinkedRows(table: shown)
-                grid.onActivateRow = { [weak self] row in self?.activate(row: row) }
-            }
+            rows = VegaLiteLinkedRows(table: shown)
+            grid.onActivateRow = { [weak self] row in self?.activate(row: row) }
             stack.addArrangedSubview(grid)
             gridView = grid
             let fitted = grid.systemLayoutSizeFitting(
@@ -238,7 +224,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
             ).height
             setBodyHeight(min(fitted, Self.maxGridHeight), for: grid)
-            showSelection(reveal: false)
+            showLinks(reveal: false)
         }
     }
 
@@ -277,28 +263,33 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         ToolTimelineRowPresentationHelpers.forceInvalidateEnclosingCollectionViewLayout(startingAt: self)
     }
 
-    // MARK: Selection
+    // MARK: Links
 
-    func selectionsChanged(_ names: Set<String>) {
-        guard let block, !names.isDisjoint(with: block.links.names) else { return }
-        showSelection(reveal: true)
+    func linkChanged(_ change: VegaLiteSelectionStore.Change) {
+        showLinks(reveal: true)
     }
 
-    /// Highlights the rows the selection holds; `reveal` scrolls the first into view.
-    private func showSelection(reveal: Bool) {
-        guard let grid = gridView, let rows, let block, !block.links.joined.isEmpty else { return }
-        let matched = Set(block.links.rows(rows, in: store?.selections ?? [:]).joined())
-        grid.setHighlightedRows(matched)
-        if reveal, let first = matched.min() { grid.reveal(row: first) }
+    /// Marks the scrub's row and the highlight's rows; `reveal` scrolls the
+    /// first into view.
+    private func showLinks(reveal: Bool) {
+        guard let grid = gridView, let rows else { return }
+        var marked = Set<Int>()
+        if let scrub = store?.scrub, scrub.source != ObjectIdentifier(self), let row = rows.scrubRow(scrub.fields) {
+            marked.insert(row)
+        }
+        if let highlight = store?.highlight { marked.formUnion(rows.rows(matching: highlight.fields) ?? []) }
+        guard marked != grid.highlightedRows else { return }
+        grid.setHighlightedRows(marked)
+        if reveal, let first = marked.min() { grid.reveal(row: first) }
     }
 
-    /// A row's tap or activation: sets the params from the row's fields, or
-    /// clears them when the row is already highlighted.
+    /// A row's tap or activation: shares the row's categories, or clears
+    /// them when they are already shared.
     private func activate(row: Int) {
         guard let rows, let block, let store else { return }
-        let changes = block.links.tap(row: row, of: rows, selected: gridView?.highlightedRows.contains(row) == true)
-        guard !changes.isEmpty else { return }
+        let shared = rows.share(row: row, columns: VegaLiteLinking.tapColumns(rows.table.fields, categories: block.categories))
+        guard !shared.isEmpty else { return }
         AppHaptics.selectionChanged()
-        store.update(changes)
+        store.toggleHighlight(shared, from: self)
     }
 }

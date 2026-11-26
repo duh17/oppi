@@ -15,9 +15,12 @@ struct VegaLiteChart: Equatable, Sendable {
     /// Params a `filter {param}` transform reads: their selections decide
     /// which rows exist, so a change to one prepares the chart again.
     var filterParams: Set<String> = []
-    /// Params this block defines with `nearest`: a value set from another
-    /// block snaps to the nearest value in this block's rows.
+    /// Params this block defines with `nearest`: a value set on one layer
+    /// snaps to the nearest value in another layer's rows.
     var nearestParams: Set<String> = []
+    /// What another block of the message or note highlights (`VegaLiteLinking`):
+    /// marks of rows that do not hold it draw dimmed, everything else stays.
+    var highlight: VegaLiteLinkFields?
     /// Series the viewer's legend hides: values of the series legend's field.
     /// Their marks are not drawn, but every scale still spans them, so the
     /// axes and colours hold still while series come and go (as Vega-Lite's
@@ -59,9 +62,11 @@ struct VegaLiteChart: Equatable, Sendable {
         var params: [Spec.Param] = []
         /// The `tooltip` channel's fields, in order, for the readout.
         var tooltip: [Spec.FieldDef] = []
+        /// The `detail` channel's fields: categories a tap shares.
+        var detail: [Spec.FieldDef] = []
         /// The table's rows indexed by field, made on first use and kept with
-        /// the chart: how this layer finds the rows another block's selection
-        /// holds, every scrub frame, without walking its rows.
+        /// the chart: how this layer finds the rows another block shares,
+        /// every scrub frame, without walking its rows.
         private(set) var rowIndex: VegaLiteLinkedRows
 
         init(
@@ -70,7 +75,8 @@ struct VegaLiteChart: Equatable, Sendable {
             table: VegaLiteTable,
             panel: Int = 0,
             params: [Spec.Param] = [],
-            tooltip: [Spec.FieldDef] = []
+            tooltip: [Spec.FieldDef] = [],
+            detail: [Spec.FieldDef] = []
         ) {
             self.mark = mark
             self.encoding = encoding
@@ -78,6 +84,7 @@ struct VegaLiteChart: Equatable, Sendable {
             self.panel = panel
             self.params = params
             self.tooltip = tooltip
+            self.detail = detail
             rowIndex = VegaLiteLinkedRows(table: table)
         }
     }
@@ -116,7 +123,7 @@ struct VegaLiteChart: Equatable, Sendable {
     /// Builds the chart from the spec, the bytes of each file it reads (keyed by `data.url` as
     /// written), and the document's named inline data (keyed by the name a fence carries). Runs off
     /// the main thread under `deadline`; throws the card's reason when a budget is exceeded or a
-    /// named data block is missing. `selections` are the document's, for `filter {param}`; the
+    /// named data block is missing. `selections` are the chart's, for `filter {param}`; the
     /// official renderer's first draw is `[:]` (nothing selected). With `missingFilesAreEmpty`, a
     /// file not in `files` reads as no rows: the chart's frame (title, axes, a legend whose domain the
     /// spec names) lays out before its data arrives. `tables` holds files already read
@@ -590,6 +597,6 @@ struct VegaLiteChart: Equatable, Sendable {
         if let cap = VegaLiteBudget.markCap(mark.type), table.count > cap {
             throw .tooLarge("\(table.count.formatted()) \(mark.type.rawValue) marks in one layer (cap \(cap.formatted()))")
         }
-        return Layer(mark: mark, encoding: encoding, table: table, tooltip: grouping[.tooltip] ?? [])
+        return Layer(mark: mark, encoding: encoding, table: table, tooltip: grouping[.tooltip] ?? [], detail: grouping[.detail] ?? [])
     }
 }

@@ -7,7 +7,7 @@ import Foundation
 ///
 /// Selection params (`point` on fields or an encoding, `interval` on x) and
 /// their uses (`condition {param}`, `filter {param}`) parse here and are
-/// evaluated against the document's selections (`VegaLiteSelections`); with
+/// evaluated against the chart's own selections (`VegaLiteSelections`); with
 /// nothing selected they draw exactly as the official renderer draws before
 /// the first tap. `href` parses and is not drawn.
 struct VegaLiteSpec: Equatable, Sendable {

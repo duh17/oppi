@@ -3,9 +3,9 @@ import XCTest
 /// Native Vega-Lite charts on the `markdown-math` preview's `charts` page,
 /// driven as a user would: touch and hold scrubs while a plain swipe keeps
 /// scrolling, the heart-rate chart's cursor follows a scrub on the pace chart
-/// (one `scrub` param in two blocks), a tap selects a lap bar, and a drag
-/// scrubs full screen. A chart's accessibility value is its readout or what
-/// it has selected; unit tests own the geometry and the selection rules.
+/// (their shared `km` column), a tap highlights a lap bar, and a drag scrubs
+/// full screen. A chart's accessibility value is its readout or what it
+/// highlights; unit tests own the geometry and the linking rules.
 @MainActor
 final class VegaLiteInteractionUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -57,9 +57,9 @@ final class VegaLiteInteractionUITests: XCTestCase {
     }
 
     /// The pace chart scrubs under touch and hold and the heart-rate chart's
-    /// cursor follows; a tap clears both. A tap on a lap bar selects that lap.
-    /// Full screen, a direct drag scrubs.
-    func testScrubLinksChartsTapSelectsALapAndFullScreenDragScrubs() {
+    /// cursor follows; a tap clears both. A tap on a lap bar highlights that
+    /// lap and a second clears it. Full screen, a direct drag scrubs.
+    func testScrubLinksChartsTapHighlightsALapAndFullScreenDragScrubs() {
         let pace = chart("Pace")
         let heartRate = chart("Heart rate")
         XCTAssertTrue(pace.waitUntilExists(timeout: 10), "The pace chart drew")
@@ -70,7 +70,7 @@ final class VegaLiteInteractionUITests: XCTestCase {
         let end = pace.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.6))
         start.press(forDuration: 0.8, thenDragTo: end, withVelocity: 120, thenHoldForDuration: 0.6)
         XCTAssertTrue(waitForValue(pace, containing: " km"), "The pace readout stays after lifting: \(value(pace))")
-        XCTAssertTrue(waitForValue(heartRate, containing: "selected"), "The heart-rate cursor follows: \(value(heartRate))")
+        XCTAssertTrue(waitForValue(heartRate, containing: "HR: "), "The heart-rate cursor follows: \(value(heartRate))")
         XCTAssertEqual(pace.frame.minY, top, accuracy: 1, "A scrub does not scroll the chat")
 
         pace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
@@ -79,9 +79,12 @@ final class VegaLiteInteractionUITests: XCTestCase {
 
         let laps = chart("Mile splits by heart-rate zone")
         scrollUntilHittable(laps)
-        laps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).tap()
-        XCTAssertTrue(waitForValue(laps, containing: "selected"), "A tap selects the lap: \(value(laps))")
+        let lap = laps.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        lap.tap()
+        XCTAssertTrue(waitForValue(laps, containing: "highlighted"), "A tap highlights the lap: \(value(laps))")
         XCTAssertTrue(value(laps).hasPrefix("lap "), value(laps))
+        lap.tap()
+        XCTAssertTrue(waitForNoValue(laps), "A second tap clears it: \(value(laps))")
 
         scrollUntilHittable(pace, up: false)
         pace.tap()

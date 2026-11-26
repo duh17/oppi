@@ -30,19 +30,21 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - A ` ```csv id=NAME ` or ` ```tsv id=NAME ` fence in the same message is the data a block reads with `"data": {"name": "NAME"}`. `VegaLiteChartLoader.namedData(in:)` scans for it: resolution is order-independent, the fence must sit at the top level (never in a list), a fence still streaming is not data, and a name two fences share is unreadable. Values type as a CSV file's do, from how the spec encodes them.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
-- Fence attributes (`id=`, `src=`, `select=`) are read only by `MarkdownFenceInfo`. A ` ```csv src=FILE ` table reads through `VegaLiteChartLoader.loadTable`, the same versioned read as `data.url`.
+- Fence attributes (`id=`, `src=`) are read only by `MarkdownFenceInfo`. A ` ```csv src=FILE ` table reads through `VegaLiteChartLoader.loadTable`, the same versioned read as `data.url`.
 
-## Selections
+## Links and selections
 
-- A param is a tap (`{"type": "point", "fields": ["lap"]}`), a scrub (`{"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}`), or a full-screen brush (`{"type": "interval", "encodings": ["x"]}`); read it with `condition {param, empty}` or `filter {param}`.
-- A param name is one selection across a message or document (`VegaLiteSelectionStore`): charts that each define `scrub` on `km` move together, snapping to their nearest `km` under `nearest`.
-- ` ```csv `, `tsv` and `geojson` fences join with `select=PARAM` or `select=a,b` (`VegaLiteLinks`; `NativeDataTableBlockView`, `NativeGeoJSONBlockView`), observing the same store. `VegaLiteChartLoader.linkedParams` reads the definitions from the natively drawn charts; `VegaLiteLinkedRows` matches a defining block's quantitative field by nearest value, others exactly, on indexes built on first use, never a scan per frame. It is also each chart layer's `rowIndex`: a follower chart snaps and finds its cursor rows through it (`VegaLiteSelectionMatcher.rows`) and redraws only those.
-- Same param name + same field = linked; run check-view to see the link groups. Its link check (`scripts/vega-lite/links.ts`) flags one name defined with another field or type, and a block whose rows lack the field.
+- Blocks of one message or note link by column name, with no syntax (`VegaLiteLinking`, which owns the sharing rules; scope `VegaLiteSelectionStore`). Its id-like column list (`isIDLike`) is mirrored in `links.ts`.
+- Followers: charts (`VegaLiteInteraction.follow`, `VegaLiteChart.highlight`), tables (`NativeDataTableBlockView`), maps (`NativeGeoJSONBlockView`). A csv fence takes part with `src=` or a column a chart encodes (`VegaLiteLinking.headerShares`), a map always. Engine-drawn charts neither share nor follow.
+- `VegaLiteLinkedRows` matches by column kind (numbers and dates as numbers, text exactly) on indexes built on first use, never a scan per frame; it is also each chart layer's `rowIndex`.
+- A spec's own params (tap, scrub, full-screen brush, `bind: "legend"`, read by `condition` or `filter`) stay inside that chart.
+- check-view lists link groups per column and warns when a column holds numbers in one block and text in another (`scripts/vega-lite/links.ts`).
 - Touch needs no params (`VegaLiteChartInteractionView`, shared by chat, reader and full screen): the readout lists every shown series (`VegaLiteInteraction.readout`), and legend chips hide or solo series (`VegaLiteChart.hiddenSeries`) without rescaling the axes. `"bind": "legend"` hands the chips to the spec's param.
 
 ## Rules a chart must keep
 
 - **Prefer the subset.** A native chart lays out at the bubble's width, is 5–10× faster, and keeps selections live; an engine chart is static at its spec's size, with a tap readout and legend chips.
+- **Blocks in one message or note link automatically through shared column names**; name a column the same in every block when it means the same thing, and differently when it doesn't.
 - **A selection param sits on one layer**, never on a layer parent: Vega-Lite copies it into every layer (`Duplicate signal name`).
 - **A reversed axis needs a baseline.** Lower-is-better bars take a reversed `domain` *and* `y2: {"datum": <slow end>}`, or they hang from the far edge.
 - **Thresholds are the person's data**: `"scale": {"type": "threshold", "domain": [140, 150, 160, 171], "range": [five colours]}`.

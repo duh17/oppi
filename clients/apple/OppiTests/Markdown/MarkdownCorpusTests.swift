@@ -195,7 +195,7 @@ enum MarkdownCorpus {
         case .audio(let embed): "AUDIO(\(embed.reference.target))"
         case .usdz(let embed): "USDZ(\(embed.reference.target))"
         case .mermaidDiagram(let code): "MERMAID: " + oneLine(code)
-        case .geoJSONMap(let code, _, _): "MAP: " + oneLine(code)
+        case .geoJSONMap(let code, _): "MAP: " + oneLine(code)
         case .vegaLiteChart(let code, _, _): "CHART: " + oneLine(code)
         case .dataTable(let code, _, _): "DATA TABLE: " + oneLine(code)
         case .latexBlock(let code): "LATEX: " + oneLine(code)

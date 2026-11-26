@@ -4,12 +4,12 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// A scrub's frame in a document whose charts, table and map share one
-/// selection (view grammar §3), in a chat message: each frame sets the
-/// selection in the message's store, as a scrub on a chart does, and lays the
-/// message out. Every block then finds the rows the selection holds through
-/// its sorted index (`VegaLiteLinkedRows`, built on the first frame): follower
-/// charts redraw their cursor layers from those rows only, the table
+/// A scrub's frame in a document whose charts, table and map link through a
+/// shared `km` column (view grammar §3, `VegaLiteLinking`), in a chat
+/// message: each frame shares a km in the message's store, as a scrub on a
+/// chart does, and lays the message out. Every block then finds its nearest
+/// row through its sorted index (`VegaLiteLinkedRows`, built on the first
+/// frame): follower charts move their cursor and readout there, the table
 /// highlights and reveals its row, the map moves its dot. So a frame costs
 /// the same at row 10 and row 9,990.
 ///
@@ -22,22 +22,22 @@ struct LinkedSelectionPerfBench {
     private static let vertices = 10_000
     private static let chartRows = 10_000
 
-    /// A ` ```csv select=scrub ` table: km, lap, hr.
+    /// A ` ```csv ` table that shares the charts' km: km, lap, hr.
     private static let table: String = {
         let rows = (0 ..< tableRows).map { row in
             String(format: "%.3f,%d,%d", Double(row) * 0.006, row / 170 + 1, 120 + row % 50)
         }.joined(separator: "\n")
-        return "```csv select=scrub\nkm,lap,hr\n\(rows)\n```"
+        return "```csv\nkm,lap,hr\n\(rows)\n```"
     }()
 
-    /// A ` ```geojson select=scrub ` route with km per vertex.
+    /// A ` ```geojson ` route with km per vertex.
     private static let route: String = {
         let coordinates = (0 ..< vertices).map { i in
             String(format: "[%.6f,%.6f]", -122.1 - Double(i) * 0.00002, 47.66 + sin(Double(i) / 400) * 0.01)
         }.joined(separator: ",")
         let km = (0 ..< vertices).map { String(format: "%.4f", Double($0) * 0.003) }.joined(separator: ",")
         return """
-        ```geojson select=scrub
+        ```geojson
         {"type": "FeatureCollection", "features": [{"type": "Feature",
          "properties": {"coordinateProperties": {"km": [\(km)]}},
          "geometry": {"type": "LineString", "coordinates": [\(coordinates)]}}]}
@@ -45,17 +45,14 @@ struct LinkedSelectionPerfBench {
         """
     }()
 
-    /// A stream chart that defines `scrub` on km: a line, and a dot on it at
-    /// the scrub (a point layer: up to 10,000 rows, where a rule caps at 5,000).
-    /// `data` is a named fence, or a file the message's workspace serves.
+    /// A stream chart over km: a line, which follows a scrub with its cursor
+    /// and readout. `data` is a named fence, or a file the message's workspace serves.
     private static func streamChart(_ field: String, data: String) -> String {
         let source = data.hasSuffix(".csv") ? #"{"url": "\#(data)"}"# : #"{"name": "\#(data)"}"#
         return """
         ```vega-lite
-        {"title": "\(field)", "data": \(source), "height": 110, "encoding": {"x": {"field": "km", "type": "quantitative"}},
-         "layer": [{"mark": "line", "encoding": {"y": {"field": "\(field)", "type": "quantitative"}}},
-          {"params": [{"name": "scrub", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}],
-           "mark": "point", "encoding": {"y": {"field": "\(field)", "type": "quantitative"}, "opacity": {"condition": {"param": "scrub", "empty": false, "value": 1}, "value": 0}}}]}
+        {"title": "\(field)", "data": \(source), "height": 110, "mark": "line",
+         "encoding": {"x": {"field": "km", "type": "quantitative"}, "y": {"field": "\(field)", "type": "quantitative"}}}
         ```
         """
     }
@@ -91,8 +88,8 @@ struct LinkedSelectionPerfBench {
             document, files: ["stream.csv": Data(Self.streamRows(Self.chartRows).utf8)], charts: 4, prefix: "linked.four_charts"
         )
         print("METRIC linked.four_charts.chart_rows=\(Self.chartRows)")
-        // Each follower draws its cursor at the row nearest the scrub, and only there.
-        for chart in frame.charts { #expect(chart.summary?.hasPrefix("km ") == true, "\(chart.summary ?? "nil")") }
+        // Each follower reads out the row nearest the scrub.
+        for chart in frame.charts { #expect(chart.summary?.isEmpty == false) }
     }
 
     private struct Frame {
@@ -140,20 +137,24 @@ struct LinkedSelectionPerfBench {
         }
         let cards = all(UILabel.self, in: markdown).filter { $0.accessibilityIdentifier == "vegaLite.card.reason" }.compactMap(\.text)
         #expect(charts.count == expected, "Every chart drew before the scrub; cards: \(cards)")
-        let table = try #require(first(NativeDataTableBlockView.self, in: markdown))
+        // The big table is the last: a named data fence sharing km is a table too.
+        let table = try #require(all(NativeDataTableBlockView.self, in: markdown).last)
         let map = try #require(first(NativeGeoJSONBlockView.self, in: markdown))
         let store = markdown.vegaLiteSelections
+        // A scrub on a chart outside the bench: every chart follows.
+        let scrubbing = NSObject()
+        func share(_ km: Double) { store.setScrub(["km": .value(.number(km))], from: scrubbing) }
 
         // The first frame builds each block's index for `km`.
         let firstFrame = RendererTestSupport.medianNs(iterations: 1, warmup: 0) {
-            store.update(["scrub": .point(["km": .number(1)])])
+            share(1)
             window.layoutIfNeeded()
         }
         print("METRIC \(prefix).first_frame_us=\(us(firstFrame))")
         var frame = 0
         let scrubFrame = RendererTestSupport.medianNs(iterations: 240, warmup: 10) {
             frame += 1
-            store.update(["scrub": .point(["km": .number(Double(frame % 240) * 0.125 + 0.01)])])
+            share(Double(frame % 240) * 0.125 + 0.01)
             window.layoutIfNeeded()
         }
         print("METRIC \(prefix).scrub_frame_us=\(us(scrubFrame))")
@@ -161,7 +162,7 @@ struct LinkedSelectionPerfBench {
         print("METRIC \(prefix).route_vertices=\(vertices)")
         // A scrub never changes the blocks' size.
         let height = table.bounds.height
-        store.update(["scrub": .point(["km": .number(29)])])
+        share(29)
         window.layoutIfNeeded()
         #expect(table.bounds.height == height)
         return Frame(table: table, map: map, charts: charts)

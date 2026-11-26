@@ -282,7 +282,7 @@ final class AssistantMarkdownSegmentApplier {
     private var geoJSONViews: [Int: NativeGeoJSONBlockView] = [:]
     /// References to Vega-Lite chart views for in-place updates.
     private var vegaLiteViews: [Int: NativeVegaLiteBlockView] = [:]
-    /// References to ` ```csv src=/select= ` table views for in-place updates.
+    /// References to linked ` ```csv ` table views for in-place updates.
     private var dataTableViews: [Int: NativeDataTableBlockView] = [:]
     /// The message's named inline data, kept for the Markdown text it was read from.
     private var namedDataCache: (content: String, data: VegaLiteNamedData)?
@@ -714,7 +714,7 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mermaidView)
             mermaidViews[index] = mermaidView
 
-        case .geoJSONMap(let code, let kind, let select):
+        case .geoJSONMap(let code, let kind):
             let mapView = NativeGeoJSONBlockView()
             let isOpen = isOpenStreamingCodeFence(
                 at: index,
@@ -734,7 +734,6 @@ final class AssistantMarkdownSegmentApplier {
                 mapView,
                 code: code,
                 kind: kind,
-                select: select,
                 isOpen: isOpen,
                 config: config,
                 palette: palette
@@ -1108,7 +1107,7 @@ final class AssistantMarkdownSegmentApplier {
                     preferredDisplayWidth: preparationWidth
                 )
 
-            case .geoJSONMap(let code, let kind, let select):
+            case .geoJSONMap(let code, let kind):
                 if let mapView = geoJSONViews[index] {
                     let isOpen = config.isStreaming
                         && index == segments.count - 1
@@ -1125,7 +1124,6 @@ final class AssistantMarkdownSegmentApplier {
                         mapView,
                         code: code,
                         kind: kind,
-                        select: select,
                         isOpen: isOpen,
                         config: config,
                         palette: palette
@@ -1522,7 +1520,6 @@ final class AssistantMarkdownSegmentApplier {
         _ mapView: NativeGeoJSONBlockView,
         code: String,
         kind: GeoJSONViewerPlan.Kind,
-        select: String?,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
@@ -1539,8 +1536,7 @@ final class AssistantMarkdownSegmentApplier {
         mapView.applyAsMap(
             code: code,
             kind: kind,
-            select: select,
-            params: select == nil ? [:] : VegaLiteChartLoader.linkedParams(in: config.content),
+            categories: VegaLiteChartLoader.linkedColumns(in: config.content).categories,
             palette: palette
         )
     }
@@ -1562,7 +1558,7 @@ final class AssistantMarkdownSegmentApplier {
             code: code,
             fence: fence,
             source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: sourceDirectory),
-            params: fence["select"] == nil ? [:] : VegaLiteChartLoader.linkedParams(in: config.content),
+            categories: VegaLiteChartLoader.linkedColumns(in: config.content).categories,
             palette: palette
         )
     }

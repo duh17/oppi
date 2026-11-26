@@ -5,31 +5,24 @@ import UIKit
 /// Open fences stay a code block. Closed fences show the production MapKit
 /// view. Tap opens the document-viewer chrome with Rendered/Source.
 ///
-/// With `select=PARAM` (or a comma-separated list) the map joins selections
-/// the ` ```vega-lite ` blocks of the same document define (`VegaLiteLinks`,
-/// `VegaLiteSelectionStore`): the points and line vertices they hold are marked
-/// (`GeoJSONLinkedFeatures`), so with `select=scrub,lap` a scrub on the pace
-/// chart moves a dot along the route and a lap tap lights up that lap's
-/// stretch. A tap on a point or the line sets each param from that point's or
-/// vertex's fields; a tap elsewhere clears them, and with nothing to clear
-/// opens the map. A param no block defines leaves a one-line note on the map.
+/// The map links with the other blocks of its document by column name
+/// (`VegaLiteLinking`, `VegaLiteSelectionStore`), through its points'
+/// `properties` and its lines' per-vertex `coordinateProperties`
+/// (`GeoJSONLinkedFeatures`): a scrub on a pace chart puts a dot on the
+/// route's nearest vertex, and a lap tap lights up that lap's stretch. A tap
+/// on a point or the line shares that point's or vertex's category and
+/// id-like columns (`VegaLiteLinking.tapColumns`); a tap elsewhere clears
+/// the highlight, and with nothing to clear opens the map.
 @MainActor
 final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private let codeBlockView = NativeCodeBlockView()
     private var mapView: GeoJSONMapView?
-    private let noteLabel: UILabel = {
-        let label = UILabel()
-        label.font = AppFont.systemSmall
-        label.numberOfLines = 0
-        label.layer.cornerRadius = 6
-        label.clipsToBounds = true
-        label.isHidden = true
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.accessibilityIdentifier = "geojson.note"
-        return label
-    }()
-    /// The selections this map joins, and what it links.
-    private var link: (links: VegaLiteLinks, features: GeoJSONLinkedFeatures)?
+    /// The document's chart categories a tap shares.
+    private var categories: Set<String> = []
+    /// The map's points and vertices with their fields, read from `linkPlan`
+    /// the first time a link or a tap needs them (nil: not GeoJSON).
+    private var linkPlan: GeoJSONViewerPlan?
+    private var readFeatures: GeoJSONLinkedFeatures??
     /// Selections when no enclosing document shares its own.
     private let ownSelections = VegaLiteSelectionStore()
     private var store: VegaLiteSelectionStore?
@@ -72,19 +65,17 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         mapHeightConstraint?.isActive = false
         unavailableHeightConstraint?.isActive = false
         isShowingMap = false
-        noteLabel.isHidden = true
         codeBlockView.apply(language: language, code: code, palette: palette, isOpen: isOpen)
         isAccessibilityElement = false
         accessibilityIdentifier = nil
     }
 
-    /// Shows the map. `select` is the fence's `select=`, and `params` the
-    /// document's selection params (`VegaLiteChartLoader.linkedParams`).
+    /// Shows the map. `categories` are the fields the document's charts use as
+    /// categories (`VegaLiteChartLoader.linkedColumns`).
     func applyAsMap(
         code: String,
         kind: GeoJSONViewerPlan.Kind,
-        select: String? = nil,
-        params: [String: VegaLiteLinkedParam] = [:],
+        categories: Set<String> = [],
         palette: ThemePalette
     ) {
         currentCode = code
@@ -93,20 +84,15 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             path: kind == .topojson ? "inline.topojson" : "inline.geojson",
             text: code
         )
-        let links = VegaLiteLinks(select: select, params: params)
-        noteLabel.textColor = palette.ui.fg
-        noteLabel.backgroundColor = palette.ui.bgDark.withAlphaComponent(0.85)
-        noteLabel.text = links.note.map { " " + $0.replacingOccurrences(of: "`", with: "") + " " }
-        noteLabel.isHidden = links.note == nil
+        self.categories = categories
         if let mapView, mapView.displays(plan) {
-            if link?.links != links { relink(links, plan: plan) }
             showMap(mapView)
             return
         }
         mapView?.removeFromSuperview()
         let next = GeoJSONMapView(plan: plan, allowsInteraction: false)
         next.translatesAutoresizingMaskIntoConstraints = false
-        insertSubview(next, belowSubview: noteLabel)
+        addSubview(next)
         NSLayoutConstraint.activate([
             next.topAnchor.constraint(equalTo: topAnchor),
             next.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -114,17 +100,18 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             next.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         mapView = next
-        relink(links, plan: plan)
+        linkPlan = plan
+        readFeatures = nil
+        showLinks()
         showMap(next)
     }
 
-    /// Reads what the map links when it joins a defined param.
-    private func relink(_ links: VegaLiteLinks, plan: GeoJSONViewerPlan) {
-        link = nil
-        if !links.joined.isEmpty, let data = plan.geoJSONData, let features = GeoJSONLinkedFeatures.read(data) {
-            link = (links, features)
-        }
-        showSelection()
+    /// What the map links, read on first use.
+    private var features: GeoJSONLinkedFeatures? {
+        if let readFeatures { return readFeatures }
+        let read = linkPlan?.geoJSONData.flatMap(GeoJSONLinkedFeatures.read)
+        readFeatures = .some(read)
+        return read
     }
 
     override func didMoveToWindow() {
@@ -135,33 +122,36 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         self.store?.removeObserver(self)
         self.store = store
         store.addObserver(self)
-        showSelection()
+        showLinks()
     }
 
-    func selectionsChanged(_ names: Set<String>) {
-        guard let link, !names.isDisjoint(with: link.links.names) else { return }
-        showSelection()
+    func linkChanged(_ change: VegaLiteSelectionStore.Change) {
+        showLinks()
     }
 
-    /// Marks what each joined selection holds: a scrub's vertex as a dot, a
-    /// lap's vertices as a stretch of line.
-    private func showSelection() {
+    /// Marks what the document shares: the scrub's vertex as a dot, a
+    /// highlighted lap's vertices as a stretch of line.
+    private func showLinks() {
         guard let mapView else { return }
-        guard let link else {
+        let shares = [(store?.scrub, true), (store?.highlight, false)].compactMap { shared, isScrub in shared.map { ($0, isScrub) } }
+        guard !shares.isEmpty, let features else {
             mapView.highlight(GeoJSONLinkedFeatures.Marks(), in: GeoJSONLinkedFeatures.empty)
             updateSelectionSummary(nil)
             return
         }
-        let selections = store?.selections ?? [:]
+        let rows = features.rows
         var marks = GeoJSONLinkedFeatures.Marks()
         var parts: [String] = []
-        for (joined, rows) in zip(link.links.joined, link.links.rows(link.features.rows, in: selections)) {
-            let own = link.features.marks(rows)
+        for (shared, isScrub) in shares {
+            let matched: [Int] = isScrub ? rows.scrubRow(shared.fields).map { [$0] } ?? [] : rows.rows(matching: shared.fields) ?? []
+            guard !matched.isEmpty else { continue }
+            let own = features.marks(matched)
             marks.points += own.points
             marks.runs += own.runs
-            if let selection = selections[joined.name] { parts.append("\(selection.summary), \(rows.count) points") }
+            let text = shared.fields.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.text)" }.joined(separator: ", ")
+            parts.append("\(text), \(matched.count) points")
         }
-        mapView.highlight(marks, in: link.features)
+        mapView.highlight(marks, in: features)
         updateSelectionSummary(parts.isEmpty ? nil : parts.joined(separator: "; "))
     }
 
@@ -177,23 +167,22 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        guard let link, let mapView, let store else {
+        guard let features, let mapView, let store else {
             _ = openMapPreview()
             return
         }
         let point = gesture.location(in: mapView)
-        let selected = link.links.joined.filter { store.selections[$0.name] != nil }
-        if let row = mapView.linkedRow(near: point, in: link.features, tolerance: Self.tapTolerance) {
-            let held = link.links.rows(link.features.rows, in: store.selections).contains { $0.contains(row) }
-            let changes = link.links.tap(row: row, of: link.features.rows, selected: held)
-            if !changes.isEmpty {
+        if let row = mapView.linkedRow(near: point, in: features, tolerance: Self.tapTolerance) {
+            let rows = features.rows
+            let shared = rows.share(row: row, columns: VegaLiteLinking.tapColumns(rows.table.fields, categories: categories))
+            if !shared.isEmpty {
                 AppHaptics.selectionChanged()
-                store.update(changes)
+                store.toggleHighlight(shared, from: self)
                 return
             }
         }
-        if !selected.isEmpty {
-            store.update(Dictionary(uniqueKeysWithValues: selected.map { ($0.name, VegaLiteSelection?.none) }))
+        if store.highlight != nil {
+            store.toggleHighlight(nil, from: self)
         } else {
             _ = openMapPreview()
         }
@@ -220,13 +209,6 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         addGestureRecognizer(tap)
-
-        addSubview(noteLabel)
-        NSLayoutConstraint.activate([
-            noteLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            noteLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            noteLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-        ])
     }
 
     private func showMap(_ view: GeoJSONMapView) {

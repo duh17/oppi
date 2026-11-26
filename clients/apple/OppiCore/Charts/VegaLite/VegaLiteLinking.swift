@@ -1,108 +1,144 @@
 import Foundation
+import os
 
-/// A selection param as the document's ` ```vega-lite ` blocks define it, read
-/// by a block that joins it without defining it: ` ```csv select=lap `,
-/// ` ```geojson select=scrub ` (view grammar §3). The param's fields come from
-/// the defining block; a field that block encodes as `quantitative` matches the
-/// nearest value of a point selection, every other field matches exactly.
-struct VegaLiteLinkedParam: Equatable, Sendable {
-    var kind: VegaLiteSpec.Param.Kind
-    /// The fields a tap sets, in the defining block's order.
-    var fields: [String]
-    /// Fields a defining block encodes as quantitative.
-    var quantitative: Set<String>
+/// One value a block shares with the others of its message or note: a
+/// value, or a bin's range (`low ..< high`).
+enum VegaLiteLinkValue: Hashable, Sendable {
+    case value(VegaLiteValue)
+    case range(Double, Double)
 
-    /// Every selection param `chart` defines, merged into `params` by name: a
-    /// name two blocks (or a facet's panels) define is one param, so their
-    /// fields unite and the first kind stays.
-    static func collect(_ chart: VegaLiteChart, into params: inout [String: VegaLiteLinkedParam]) {
-        for layer in chart.layers {
-            for param in layer.params {
-                var quantitative = Set<String>()
-                for def in layer.encoding.values where def.field.type == .quantitative {
-                    if let field = def.field.field, param.fields.contains(field) { quantitative.insert(field) }
-                }
-                guard var known = params[param.name] else {
-                    params[param.name] = Self(kind: param.kind, fields: param.fields, quantitative: quantitative)
-                    continue
-                }
-                for field in param.fields where !known.fields.contains(field) { known.fields.append(field) }
-                known.quantitative.formUnion(quantitative)
-                params[param.name] = known
-            }
+    var text: String {
+        switch self {
+        case .value(let value): value.string
+        case .range(let low, let high): "\(VegaLiteValue.formatNumber(low))–\(VegaLiteValue.formatNumber(high))"
         }
     }
 }
 
-/// The params a ` ```csv ` or ` ```geojson ` block joins with `select=`: one
-/// name, or several separated by commas (`select=scrub,lap`: a route that
-/// shows the scrub's vertex and the tapped lap's stretch), as the document's
-/// charts define them.
-struct VegaLiteLinks: Equatable, Sendable {
-    struct Link: Equatable, Sendable {
-        let name: String
-        let param: VegaLiteLinkedParam
+/// What a block shares, by column name.
+typealias VegaLiteLinkFields = [String: VegaLiteLinkValue]
+
+/// How the blocks of one message or note link (view grammar §3): through
+/// shared column names, with no syntax, as Power BI cross-highlights and
+/// Grafana shares a crosshair.
+///
+/// - A scrub on a natively drawn chart shares its x field at the scrubbed
+///   mark (`VegaLiteInteraction.scrubShare`). Every block with a column of
+///   that name follows: a chart moves its cursor, a table marks a row, a map
+///   a point, each at the nearest value of a number or date column and the
+///   equal value of a text one (`VegaLiteLinkedRows.scrubRow`).
+/// - A tap on a bar, point or slice shares the item's categories, never a
+///   measure (`VegaLiteInteraction.tapShare`); a table row or map feature
+///   shares the columns the document's charts use as categories plus any
+///   id-like column (`tapColumns`). Every block with one of those columns
+///   highlights the rows holding them all and dims the rest; axes, sizes
+///   and layout stay as they are.
+///
+/// A chart's own Vega-Lite params stay inside that chart. Charts the Vega
+/// engine draws neither share nor follow.
+enum VegaLiteLinking {
+    /// Columns any row or feature tap shares besides the charts' categories:
+    /// `id`, `*_id`, `lap`, `week` and `date`. Kept small on purpose; the
+    /// checker (`scripts/vega-lite/links.ts`) uses the same list.
+    static func isIDLike(_ column: String) -> Bool {
+        let name = column.lowercased()
+        return ["id", "lap", "week", "date"].contains(name) || name.hasSuffix("_id")
     }
 
-    /// The named params the document defines, in `select=` order.
-    let joined: [Link]
-    /// Names no chart of the document defines.
-    let undefined: [String]
+    /// The fields a document's natively drawn charts link on, read from
+    /// their specs alone: every field they encode (a csv fence sharing one
+    /// draws as a table) and the ones they use as categories (what a row or
+    /// feature tap shares).
+    struct Columns: Equatable, Sendable {
+        var encoded: Set<String> = []
+        var categories: Set<String> = []
 
-    init(select: String?, params: [String: VegaLiteLinkedParam]) {
-        var joined: [Link] = [], undefined: [String] = []
-        for name in (select ?? "").split(separator: ",").map(String.init) where !name.isEmpty {
-            guard !joined.contains(where: { $0.name == name }), !undefined.contains(name) else { continue }
-            if let param = params[name] { joined.append(Link(name: name, param: param)) } else { undefined.append(name) }
-        }
-        self.joined = joined
-        self.undefined = undefined
-    }
-
-    var names: Set<String> { Set(joined.map(\.name)) }
-
-    /// The one-line note a block shows for names no chart defines.
-    var note: String? {
-        guard !undefined.isEmpty else { return nil }
-        return undefined.map { VegaLiteReason.selectionUndefined.text(["name": $0]) }.joined(separator: "; ")
-    }
-
-    /// The rows each joined selection holds, in `joined` order.
-    func rows(_ rows: VegaLiteLinkedRows, in selections: VegaLiteSelections) -> [[Int]] {
-        joined.map { rows.rows(in: selections[$0.name], param: $0.param) }
-    }
-
-    /// What a tap on `row` sets: every joined param from the row's fields, or
-    /// each cleared when the row is already `selected`.
-    func tap(row: Int, of rows: VegaLiteLinkedRows, selected: Bool) -> [String: VegaLiteSelection?] {
-        var changes: [String: VegaLiteSelection?] = [:]
-        for link in joined {
-            if selected {
-                changes[link.name] = .some(nil)
-            } else if let selection = rows.selection(row: row, param: link.param) {
-                changes[link.name] = selection
+        init(specs: [String]) {
+            for source in specs {
+                guard let spec = try? VegaLiteSpec.parse(source) else { continue }
+                add(spec.root)
             }
         }
-        return changes
+
+        private mutating func add(_ view: VegaLiteSpec.View) {
+            for (channel, def) in view.encoding {
+                guard let field = def.field.field else { continue }
+                encoded.insert(field)
+                if VegaLiteLinking.isCategory(channel, def.field) { categories.insert(field) }
+            }
+            for (channel, defs) in view.groupingFields {
+                for field in defs.compactMap(\.field) {
+                    encoded.insert(field)
+                    if channel == .detail { categories.insert(field) }
+                }
+            }
+            view.layers.forEach { add($0) }
+            view.children.forEach { add($0) }
+        }
+    }
+
+    /// `Columns(specs:)`, keeping the last answer: a streaming message asks
+    /// again for the same specs with every token.
+    static func columns(specs: [String]) -> Columns {
+        columnsCache.withLock { cache in
+            if let cache, cache.specs == specs { return cache.columns }
+            let columns = Columns(specs: specs)
+            cache = (specs, columns)
+            return columns
+        }
+    }
+
+    private static let columnsCache = OSAllocatedUnfairLock<(specs: [String], columns: Columns)?>(initialState: nil)
+
+    /// Whether a ` ```csv ` or ` ```tsv ` fence's header shares a column with
+    /// `encoded`, the fields the document's charts encode: such a fence draws
+    /// as a linked table, a plain one stays code.
+    static func headerShares(_ code: String, language: String, with encoded: Set<String>) -> Bool {
+        guard !encoded.isEmpty,
+              let header = code.split(whereSeparator: \.isNewline).first(where: { !$0.allSatisfy(\.isWhitespace) }) else { return false }
+        return header.split(separator: language == "tsv" ? "\t" : ",").contains { cell in
+            let name = cell.trimmingCharacters(in: .whitespaces)
+            return encoded.contains(name.hasPrefix("\"") && name.hasSuffix("\"") && name.count > 1 ? String(name.dropFirst().dropLast()) : name)
+        }
+    }
+
+    /// Whether a chart's `def` on `channel` names a category a tap shares: a
+    /// nominal, ordinal or binned x or y, or a colour series.
+    static func isCategory(_ channel: VegaLiteSpec.Channel, _ def: VegaLiteSpec.FieldDef) -> Bool {
+        guard def.aggregate == nil else { return false }
+        switch channel {
+        case .x, .y: return def.type?.isDiscrete == true || def.bin != nil || def.bins != nil
+        case .color, .fill, .stroke: return def.type?.isDiscrete == true
+        default: return false
+        }
+    }
+
+    /// What a row or feature tap shares: of `fields`, the document's chart
+    /// categories and the id-like ones.
+    static func tapColumns(_ fields: [String], categories: Set<String>) -> [String] {
+        fields.filter { categories.contains($0) || isIDLike($0) }
     }
 }
 
-/// One table's rows, indexed for selections by field: what every block that
-/// follows a selection matches with. A chart layer keeps one with its table
-/// (`VegaLiteChart.Layer.rowIndex`), a ` ```csv ` table and a map's points and
-/// vertices one each, so a scrub frame on any of them is a search, never a
-/// walk over the rows.
+/// One table's rows, indexed by column for links and selections: what every
+/// block that follows matches with. A chart layer keeps one with its table
+/// (`VegaLiteChart.Layer.rowIndex`), a ` ```csv ` table and a map's points
+/// and vertices one each, so a scrub frame on any of them is a search, never
+/// a walk over the rows.
 ///
-/// A field's index is made the first time it is asked for and kept: its
-/// numbers sorted (nearest value and range, a binary search) and its values by
-/// row (exact match, Vega-Lite's loose equality: a CSV's `"9"` is `9`).
-///
-/// As a linked block's rows, a selection is a predicate over field names, so a
-/// block reacts to the fields it has and ignores the others; a block with none
-/// of them matches nothing.
+/// A column is read by kind, from its values: numbers (numeric text too) and
+/// dates, which compare as numbers (a date as its epoch milliseconds, as a
+/// chart's temporal column holds it), or text when any value is neither.
+/// Text compares exactly, so `"09"` is not `"9"` in a text column. Each
+/// column's kind, value index (exact match) and sorted numbers (nearest
+/// value and ranges, a binary search) are made the first time they are
+/// asked for and kept.
 final class VegaLiteLinkedRows: Equatable, @unchecked Sendable {
+    enum Kind: Sendable { case number, text }
+
     let table: VegaLiteTable
     private let lock = NSLock()
+    private var kinds: [String: Kind] = [:]
     private var sorted: [String: SortedColumn] = [:]
     private var exact: [String: [VegaLiteValue: [Int]]] = [:]
 
@@ -128,76 +164,93 @@ final class VegaLiteLinkedRows: Equatable, @unchecked Sendable {
         return table.value(table.rows[row], field)
     }
 
+    // MARK: Links
+
+    /// The row a scrub's `fields` lands on: of the first field (by name) this
+    /// table has, the nearest value in a number or date column, else the
+    /// first equal one; nil when it has none of them or nothing matches.
+    func scrubRow(_ fields: VegaLiteLinkFields) -> Int? {
+        guard let (field, shared) = fields.sorted(by: { $0.key < $1.key }).first(where: { table.column($0.key) != nil }) else {
+            return nil
+        }
+        switch shared {
+        case .range(let low, let high):
+            return rows(field, from: low, through: high.nextDown).first
+        case .value(let value):
+            guard let kind = kind(field) else { return nil }
+            if kind == .text { return rows(field, equalTo: value).first }
+            guard let number = Self.key(value, kind)?.finiteNumber else { return nil }
+            return sortedColumn(field, kind).nearestRow(to: number)
+        }
+    }
+
+    /// The rows a highlight's `fields` holds, ascending: every row holding
+    /// each field this table has. Nil when it has none of them, so it does
+    /// not follow (and dims nothing).
+    func rows(matching fields: VegaLiteLinkFields) -> [Int]? {
+        var result: [Int]?
+        for (field, shared) in fields.sorted(by: { $0.key < $1.key }) where table.column(field) != nil {
+            let matched: [Int] = switch shared {
+            case .value(let value): rows(field, equalTo: value)
+            case .range(let low, let high): rows(field, from: low, through: high.nextDown)
+            }
+            guard let previous = result else {
+                result = matched
+                continue
+            }
+            let keep = Set(matched)
+            result = previous.filter { keep.contains($0) }
+        }
+        return result
+    }
+
+    /// What a tap on `row` shares: its values of `columns`, the null ones left out.
+    func share(row: Int, columns: [String]) -> VegaLiteLinkFields {
+        var fields: VegaLiteLinkFields = [:]
+        for column in columns where table.column(column) != nil {
+            let value = value(row: row, field: column)
+            if !value.isNull { fields[column] = .value(value) }
+        }
+        return fields
+    }
+
     // MARK: Lookups
+
+    /// The kind of `field`'s values; nil when the table has no such column.
+    func kind(_ field: String) -> Kind? {
+        guard let column = table.column(field) else { return nil }
+        return lock.withLock {
+            if let known = kinds[field] { return known }
+            var kind: Kind?
+            for row in table.rows where column < row.count {
+                let value = row[column]
+                if value.isNull || value == .string("") { continue }
+                kind = Self.number(value) == nil ? .text : .number
+                if kind == .text { break }
+            }
+            let resolved = kind ?? .text
+            kinds[field] = resolved
+            return resolved
+        }
+    }
 
     /// The value of `field` nearest `wanted`, as its row holds it; between two
     /// as near, the lower. Nil when the field holds no number.
     func nearestValue(_ field: String, to wanted: Double) -> VegaLiteValue? {
-        guard table.column(field) != nil, let row = sortedColumn(field).nearestRow(to: wanted) else { return nil }
+        guard let kind = kind(field), kind != .text, let row = sortedColumn(field, kind).nearestRow(to: wanted) else { return nil }
         return value(row: row, field: field)
     }
 
-    /// The rows whose `field` equals `value` (loose equality), ascending.
+    /// The rows whose `field` equals `value` as the column's kind compares, ascending.
     func rows(_ field: String, equalTo value: VegaLiteValue) -> [Int] {
-        guard table.column(field) != nil, let key = Self.key(value) else { return [] }
-        return exactColumn(field)[key] ?? []
+        guard let kind = kind(field), let key = Self.key(value, kind) else { return [] }
+        return exactColumn(field, kind)[key] ?? []
     }
 
     /// The rows whose `field` lies in the closed range (dates as epoch milliseconds), ascending.
     func rows(_ field: String, from low: Double, through high: Double) -> [Int] {
-        guard table.column(field) != nil else { return [] }
-        return sortedColumn(field).rows(from: low, through: high)
-    }
-
-    // MARK: Linked blocks
-
-    /// The rows `selection` holds, ascending; none when nothing is selected.
-    /// A point value on a quantitative field picks the rows holding the value
-    /// nearest it (a scrub at km 18.43 marks the vertex nearest 18.43); an
-    /// interval picks its closed range; any other value matches exactly.
-    func rows(in selection: VegaLiteSelection?, param: VegaLiteLinkedParam) -> [Int] {
-        switch selection {
-        case nil:
-            return []
-        case .interval(let field, let low, let high)?:
-            return rows(field, from: low, through: high)
-        case .point(let fields)?:
-            var result: [Int]?
-            for (field, value) in fields.sorted(by: { $0.key < $1.key }) where table.column(field) != nil {
-                var wanted = value
-                if param.quantitative.contains(field), let number = Self.number(value) {
-                    guard let nearest = nearestValue(field, to: number) else { return [] }
-                    wanted = nearest
-                }
-                let rows = rows(field, equalTo: wanted)
-                guard let previous = result else {
-                    result = rows
-                    continue
-                }
-                let keep = Set(rows)
-                result = previous.filter { keep.contains($0) }
-            }
-            return result ?? []
-        }
-    }
-
-    /// The selection a tap on `row` sets: the row's values of the param's
-    /// fields, or for an interval the range of that one value. Nil when the
-    /// row holds none of them.
-    func selection(row: Int, param: VegaLiteLinkedParam) -> VegaLiteSelection? {
-        guard table.rows.indices.contains(row) else { return nil }
-        switch param.kind {
-        case .point:
-            var fields: [String: VegaLiteValue] = [:]
-            for field in param.fields where table.column(field) != nil {
-                let value = value(row: row, field: field)
-                if !value.isNull { fields[field] = value }
-            }
-            return fields.isEmpty ? nil : .point(fields)
-        case .interval:
-            guard let field = param.fields.first, let number = Self.number(value(row: row, field: field)) else { return nil }
-            return .interval(field: field, low: number, high: number)
-        }
+        guard let kind = kind(field), kind != .text else { return [] }
+        return sortedColumn(field, kind).rows(from: low, through: high)
     }
 
     // MARK: Indexes
@@ -210,31 +263,35 @@ final class VegaLiteLinkedRows: Equatable, @unchecked Sendable {
         return nil
     }
 
-    /// A value as an exact-match key: numbers and numeric text as one number,
-    /// anything else as its text. Null matches nothing.
-    private static func key(_ value: VegaLiteValue) -> VegaLiteValue? {
+    /// `value` as a key of a `kind` column: a number (a date's epoch
+    /// milliseconds), or the exact text. Nil when it is null or not that kind.
+    private static func key(_ value: VegaLiteValue, _ kind: Kind) -> VegaLiteValue? {
         if value.isNull { return nil }
-        if let number = value.finiteNumber { return .number(number) }
-        return .string(value.string)
+        switch kind {
+        case .number: return number(value).map { .number($0) }
+        case .text: return .string(value.string)
+        }
     }
 
-    private func sortedColumn(_ field: String) -> SortedColumn {
+    private func sortedColumn(_ field: String, _ kind: Kind) -> SortedColumn {
         lock.withLock {
             if let built = sorted[field] { return built }
             let column = table.column(field)
-            let built = SortedColumn(table.rows.map { row in column.map { $0 < row.count ? row[$0] : .null } ?? .null })
+            let built = SortedColumn(table.rows.map { row in
+                column.flatMap { $0 < row.count ? Self.key(row[$0], kind)?.finiteNumber : nil }
+            })
             sorted[field] = built
             return built
         }
     }
 
-    private func exactColumn(_ field: String) -> [VegaLiteValue: [Int]] {
+    private func exactColumn(_ field: String, _ kind: Kind) -> [VegaLiteValue: [Int]] {
         lock.withLock {
             if let built = exact[field] { return built }
             var built: [VegaLiteValue: [Int]] = [:]
             if let column = table.column(field) {
                 for (row, values) in table.rows.enumerated() where column < values.count {
-                    if let key = Self.key(values[column]) { built[key, default: []].append(row) }
+                    if let key = Self.key(values[column], kind) { built[key, default: []].append(row) }
                 }
             }
             exact[field] = built
@@ -247,11 +304,11 @@ final class VegaLiteLinkedRows: Equatable, @unchecked Sendable {
         let values: [Double]
         let rows: [Int]
 
-        init(_ column: [VegaLiteValue]) {
+        init(_ column: [Double?]) {
             var pairs: [(value: Double, row: Int)] = []
             pairs.reserveCapacity(column.count)
             for (row, value) in column.enumerated() {
-                if let number = VegaLiteLinkedRows.number(value) { pairs.append((number, row)) }
+                if let value { pairs.append((value, row)) }
             }
             pairs.sort { $0.value != $1.value ? $0.value < $1.value : $0.row < $1.row }
             values = pairs.map(\.value)

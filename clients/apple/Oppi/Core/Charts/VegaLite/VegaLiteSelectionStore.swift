@@ -1,34 +1,53 @@
 import UIKit
 
-/// The selections of one Markdown document or chat message (view grammar
-/// §3): a param name is shared by every Vega-Lite block of the document, so
-/// a scrub on the pace chart moves the HR chart's cursor. Selections are
-/// device-local and never leave the app; they start empty whenever the
-/// document is shown anew.
+/// What the blocks of one Markdown document or chat message share (view
+/// grammar §3, `VegaLiteLinking`): the scrub (a chart's x value, a shared
+/// crosshair) and the highlight (a tapped item's categories). Every block
+/// with a column of a shared name follows. Shared values are device-local
+/// and never leave the app; they start empty whenever the document is shown
+/// anew.
 ///
 /// The scope is the nearest superview that is a `VegaLiteSelectionScope`
 /// (a chat message's Markdown view, the full-screen Markdown reader); a
-/// block with none keeps its own store.
+/// block with none keeps its own store, so two messages never link.
 @MainActor
 final class VegaLiteSelectionStore {
-    private(set) var selections: VegaLiteSelections = [:]
-    private let observers = NSHashTable<AnyObject>.weakObjects()
-
-    /// Sets each named selection (nil empties it) and tells every block once.
-    func update(_ changes: [String: VegaLiteSelection?]) {
-        var changed = Set<String>()
-        for (name, value) in changes where selections[name] != value {
-            selections[name] = value
-            changed.insert(name)
-        }
-        notify(changed)
+    /// Fields one block shares, and which block: it does not follow itself.
+    struct Shared: Equatable {
+        let fields: VegaLiteLinkFields
+        let source: ObjectIdentifier
     }
 
-    /// Empties every selection: the document is showing different content.
+    enum Change { case scrub, highlight }
+
+    private(set) var scrub: Shared?
+    private(set) var highlight: Shared?
+    private let observers = NSHashTable<AnyObject>.weakObjects()
+
+    /// Sets the scrub from `source`; nil (or no fields) clears it.
+    func setScrub(_ fields: VegaLiteLinkFields?, from source: AnyObject) {
+        let next = fields.flatMap { $0.isEmpty ? nil : Shared(fields: $0, source: ObjectIdentifier(source)) }
+        guard next != scrub else { return }
+        scrub = next
+        notify(.scrub)
+    }
+
+    /// A tap's highlight from `source`: the same fields again, or none,
+    /// clear it.
+    func toggleHighlight(_ fields: VegaLiteLinkFields?, from source: AnyObject) {
+        let next = fields.flatMap { $0.isEmpty || $0 == highlight?.fields ? nil : Shared(fields: $0, source: ObjectIdentifier(source)) }
+        guard next != highlight else { return }
+        highlight = next
+        notify(.highlight)
+    }
+
+    /// Clears both: the document is showing different content.
     func reset() {
-        let names = Set(selections.keys)
-        selections = [:]
-        notify(names)
+        let had = (scrub != nil, highlight != nil)
+        scrub = nil
+        highlight = nil
+        if had.0 { notify(.scrub) }
+        if had.1 { notify(.highlight) }
     }
 
     func addObserver(_ observer: VegaLiteSelectionObserver) {
@@ -39,27 +58,26 @@ final class VegaLiteSelectionStore {
         observers.remove(observer)
     }
 
-    private func notify(_ names: Set<String>) {
-        guard !names.isEmpty else { return }
+    private func notify(_ change: Change) {
         for case let observer as VegaLiteSelectionObserver in observers.allObjects {
-            observer.selectionsChanged(names)
+            observer.linkChanged(change)
         }
     }
 }
 
 @MainActor
 protocol VegaLiteSelectionObserver: AnyObject {
-    func selectionsChanged(_ names: Set<String>)
+    func linkChanged(_ change: VegaLiteSelectionStore.Change)
 }
 
-/// A view whose Vega-Lite blocks share selections by param name.
+/// A view whose blocks link with each other.
 @MainActor
 protocol VegaLiteSelectionScope: AnyObject {
     var vegaLiteSelections: VegaLiteSelectionStore { get }
 }
 
 extension UIView {
-    /// The selections of the document this view is drawn in, if any.
+    /// The store of the document this view is drawn in, if any.
     var enclosingVegaLiteSelections: VegaLiteSelectionStore? {
         var view = superview
         while let current = view {

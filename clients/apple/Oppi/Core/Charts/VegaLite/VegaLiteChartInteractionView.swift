@@ -1,19 +1,26 @@
 import UIKit
 
 /// The live layer over a chart's still drawing: the selection layers drawn
-/// for the document's selections, the scrub cursor and its readout card, an
+/// for the chart's own selections, the scrub cursor and its readout card, an
 /// interval's brush band, the legend chips, and the gestures that set them.
 /// The chat timeline, the note reader and full screen all use this one view.
+///
+/// Links (`VegaLiteLinking`, the document's `VegaLiteSelectionStore`): a
+/// scrub shares the chart's x value and a tap on a bar, point or slice its
+/// categories. Another block's scrub moves this chart's cursor to its
+/// nearest row (`VegaLiteInteraction.follow`); another block's
+/// highlight goes to the owner (`onHighlightChange`), which draws the chart
+/// again with the rest dimmed. The spec's own params stay in this chart.
 ///
 /// Gestures (view grammar §4):
 /// - In chat (`.inline`) the chart is a still card the timeline scrolls
 ///   past: a plain swipe scrolls. Touch and hold, then drag, to scrub.
 ///   Lifting keeps the cursor and readout (so they can be read, and a
-///   later comment can anchor to them) until a tap on this chart or another
-///   sharing the scrub param. A tap on a bar or point selects it (a tap param), a tap
-///   on the selected one or on empty plot clears it, and a tap with nothing
-///   to clear opens the chart full screen. Intervals are brushed full screen
-///   only, so a drag in chat never fights the scroll.
+///   later comment can anchor to them) until a tap on any chart showing
+///   the scrub. A tap on a bar or point highlights it (and selects it for a
+///   tap param), a tap on the highlighted one or on empty plot clears it,
+///   and a tap with nothing to clear opens the chart full screen. Intervals
+///   are brushed full screen only, so a drag in chat never fights the scroll.
 /// - Full screen (`.fullScreen`) a one-finger drag on the plot scrubs, or
 ///   brushes when the chart defines an interval; two fingers pan and pinch.
 /// - Everywhere, a tap on a legend chip hides or shows its series, and a
@@ -35,6 +42,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     var onOpenFullScreen: (() -> Void)?
     /// A selection a `filter {param}` reads changed: prepare the chart again.
     var onFilterSelectionsChange: ((VegaLiteSelections) -> Void)?
+    /// The document's highlight changed: draw the chart again for it.
+    var onHighlightChange: ((VegaLiteLinkFields?) -> Void)?
     /// The readout or selection changed (accessibility value).
     var onSummaryChange: (() -> Void)?
     /// The legend hid or showed series: lay the chart out again without them.
@@ -63,8 +72,10 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
 
     /// The readout's row, while one shows.
     private var readout: (layer: Int, row: Int, point: CGPoint)?
-    /// What this chart's last scrub set, to notice another block taking over.
-    private var scrubbed: VegaLiteSelections = [:]
+    /// The readout follows another block's scrub: the cursor is a plain rule.
+    private var following = false
+    /// The chart's own params' selections; they never leave it.
+    private(set) var selections: VegaLiteSelections = [:]
     private var brushStart: CGFloat?
     /// Where a brush began: it stays in that panel.
     private var brushPanelPoint: CGPoint?
@@ -134,18 +145,16 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         setNeedsLayout()
     }
 
-    /// Joins the document's selections; nil detaches.
+    /// Joins the document's links; nil detaches.
     func attach(to store: VegaLiteSelectionStore?) {
         guard store !== self.store else { return }
         self.store?.removeObserver(self)
         self.store = store
         store?.addObserver(self)
-        scrubbed = [:]
         hideReadout()
-        redrawSelections()
+        if store?.scrub != nil { linkChanged(.scrub) }
+        onHighlightChange?(store?.highlight?.fields)
     }
-
-    var selections: VegaLiteSelections { store?.selections ?? [:] }
 
     private func applyColors(_ palette: ThemePalette) {
         cursorLayer.strokeColor = palette.ui.comment.cgColor
@@ -191,14 +200,33 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         updateCursor()
     }
 
+    // MARK: Links
+
+    func linkChanged(_ change: VegaLiteSelectionStore.Change) {
+        switch change {
+        case .highlight:
+            onHighlightChange?(store?.highlight?.fields)
+            onSummaryChange?()
+        case .scrub:
+            guard let interaction = layout?.interaction, store?.scrub?.source != ObjectIdentifier(self) else { return }
+            // One cursor per document: another block's scrub replaces this chart's own.
+            let ownScrub = interaction.scrubSites.filter { selections[$0.param.name] != nil }
+            if !ownScrub.isEmpty { set(Dictionary(uniqueKeysWithValues: ownScrub.map { ($0.param.name, VegaLiteSelection?.none) })) }
+            if let fields = store?.scrub?.fields, let target = interaction.follow(fields) {
+                readout = target
+                following = true
+            } else if readout != nil {
+                readout = nil
+            }
+            updateCursor()
+            onSummaryChange?()
+        }
+    }
+
     // MARK: Selections
 
-    func selectionsChanged(_ names: Set<String>) {
+    private func selectionsChanged(_ names: Set<String>) {
         guard let interaction = layout?.interaction else { return }
-        // Another block scrubbed or cleared this chart's scrub params.
-        if readout != nil, interaction.scrubSites.contains(where: { selections[$0.param.name] != scrubbed[$0.param.name] }) {
-            hideReadout()
-        }
         if !names.isDisjoint(with: interaction.selectionParams) { redrawSelections() }
         if !names.isDisjoint(with: interaction.brushSites.map(\.param.name)) { updateBrush() }
         if let site = interaction.legendSite, names.contains(site.param.name) { updateLegendDim() }
@@ -216,8 +244,14 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         updateLegendDim()
     }
 
+    /// Sets each of this chart's selections (nil empties it).
     private func set(_ changes: [String: VegaLiteSelection?]) {
-        store?.update(changes)
+        var changed = Set<String>()
+        for (name, value) in changes where selections[name] != value {
+            selections[name] = value
+            changed.insert(name)
+        }
+        if !changed.isEmpty { selectionsChanged(changed) }
     }
 
     // MARK: Scrub
@@ -253,9 +287,9 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     }
 
     /// Moves the cursor to the mark nearest `point` (layout coordinates):
-    /// sets this chart's scrub params from it and shows its readout. On a
-    /// pie, the slice under the finger; in a facet or concat, the marks of
-    /// the panel under it.
+    /// sets this chart's scrub params from it, shows its readout, and shares
+    /// its x value with the document. On a pie, the slice under the finger;
+    /// in a facet or concat, the marks of the panel under it.
     func scrub(at point: CGPoint) {
         guard let interaction = layout?.interaction else { return }
         var changes: [String: VegaLiteSelection?] = [:]
@@ -263,12 +297,15 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             guard let target = interaction.indexes[site.layer]?.nearest(to: point) else { continue }
             changes[site.param.name] = interaction.selection(site, row: target.row)
         }
-        scrubbed = changes.compactMapValues { $0 }
+        var shared: VegaLiteLinkFields?
         if let layer = interaction.readoutLayer(at: point), let target = readoutTarget(interaction, layer: layer, at: point) {
             tick(interaction, layer: layer, target: target)
             readout = (layer, target.row, target.point)
+            following = false
+            shared = interaction.scrubShare(layer: layer, row: target.row)
         }
         set(changes)
+        store?.setScrub(shared, from: self)
         updateCursor()
         onSummaryChange?()
     }
@@ -296,6 +333,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
 
     private func hideReadout() {
         readout = nil
+        following = false
         updateCursor()
     }
 
@@ -312,9 +350,10 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         let bottom = toView(CGPoint(x: 0, y: span.upperBound)).y
         let card = interaction.readout(layer: readout.layer, row: readout.row, at: readout.point)
         // The chart's own scrub layer (a rule on a condition) is the cursor
-        // when it has one; a chart without draws a plain rule. A slice has none.
+        // when it has one; a chart without, or following another block,
+        // draws a plain rule. A slice has none.
         let markType = interaction.markType(layer: readout.layer)
-        if interaction.scrubSites.isEmpty, markType != .arc {
+        if following || interaction.scrubSites.isEmpty, markType != .arc {
             let path = UIBezierPath()
             path.move(to: CGPoint(x: anchor.x, y: top))
             path.addLine(to: CGPoint(x: anchor.x, y: bottom))
@@ -330,6 +369,11 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             dots.append(UIBezierPath(ovalIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)))
         }
         dotLayer.path = dots.isEmpty ? nil : dots.cgPath
+        // A follower shows the crosshair only; its readout is its accessibility value.
+        guard !following else {
+            readoutView.isHidden = true
+            return
+        }
         readoutView.show(card)
         readoutView.isHidden = card.lines.isEmpty && card.header == nil
         let size = readoutView.sizeThatFits(CGSize(width: min(bounds.width - 8, 260), height: .greatestFiniteMagnitude))
@@ -376,8 +420,8 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
     }
 
     /// A tap at `point` (layout coordinates): toggles a legend chip, else
-    /// clears a scrub or brush, else selects or clears the tapped mark, else
-    /// reads a pie's slice, else opens full screen in chat.
+    /// clears a scrub or brush, else highlights (and selects) or clears the
+    /// tapped mark, else reads a pie's slice, else opens full screen in chat.
     func tap(at point: CGPoint) {
         guard let interaction = layout?.interaction else {
             if mode == .inline { onOpenFullScreen?() }
@@ -387,10 +431,12 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             tapLegend(chip, interaction)
             return
         }
-        // A tap on another slice moves the pie's readout there.
+        // A tap on another slice moves the pie's readout there, and its highlight.
         if let readout, let slice = interaction.slice(at: point),
            slice.layer != readout.layer || slice.target.row != readout.row {
             self.readout = (slice.layer, slice.target.row, slice.target.point)
+            following = false
+            store?.toggleHighlight(interaction.tapShare(layer: slice.layer, row: slice.target.row), from: self)
             updateCursor()
             onSummaryChange?()
             return
@@ -399,10 +445,13 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         let scrubbing = readout != nil || interaction.scrubSites.contains { selections[$0.param.name] != nil }
         let brushed = interaction.brushSites.contains { selections[$0.param.name] != nil }
         if scrubbing || brushed {
+            let readSlice = readout.map { interaction.markType(layer: $0.layer) == .arc } ?? false
             for site in interaction.scrubSites + interaction.brushSites { changes[site.param.name] = .some(nil) }
             hideReadout()
-            scrubbed = [:]
             set(changes)
+            if store?.scrub != nil { store?.setScrub(nil, from: self) }
+            // A slice's readout and its highlight go together.
+            if readSlice, store?.highlight?.source == ObjectIdentifier(self) { store?.toggleHighlight(nil, from: self) }
             onSummaryChange?()
             return
         }
@@ -417,13 +466,20 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
                 changes[site.param.name] = .some(nil)
             }
         }
+        // The document's highlight: the tapped item's categories, or a tap
+        // off every item clears it.
+        let shared = interaction.tapShare(at: point, tolerance: Self.tapTolerance / scale)
+        let clears = shared == nil && store?.highlight != nil
+        if shared != nil { AppHaptics.selectionChanged() }
+        if shared != nil || clears { store?.toggleHighlight(shared, from: self) }
         if changes.isEmpty, let slice = interaction.slice(at: point) {
             readout = (slice.layer, slice.target.row, slice.target.point)
+            following = false
             updateCursor()
             onSummaryChange?()
             return
         }
-        if changes.isEmpty {
+        if changes.isEmpty, shared == nil, !clears {
             if mode == .inline { onOpenFullScreen?() }
             return
         }
@@ -489,6 +545,9 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         } else {
             let names = Set(interaction.sites.map(\.param.name)).union(interaction.selectionParams).sorted()
             parts += names.compactMap { selections[$0]?.summary }
+        }
+        if let highlight = interaction.highlight {
+            parts.append(highlight.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.text)" }.joined(separator: ", ") + " highlighted")
         }
         let hidden = interaction.legendChips.filter { interaction.hiddenSeries.contains($0.value) }.map(\.label)
         if !hidden.isEmpty { parts.append("Hidden: " + hidden.joined(separator: ", ")) }

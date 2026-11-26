@@ -1747,7 +1747,7 @@ struct ChatTimelinePreparationRunwayTests {
                 "usdz"
             case .mermaidDiagram(let code):
                 "mermaid:\(code)"
-            case .geoJSONMap(let code, let kind, _):
+            case .geoJSONMap(let code, let kind):
                 "geojson:\(kind):\(code)"
             case .dataTable(let code, let fence, _):
                 "table:\(fence.language):\(code)"

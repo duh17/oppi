@@ -125,18 +125,16 @@ struct VegaLiteLegendTests {
         "params": [{"name": "sport", "select": {"type": "point", "fields": ["sport"]}, "bind": "legend"}], "mark": "bar",
         """#)
         let selecting = layout(try chart(bound))
-        let store = VegaLiteSelectionStore()
         let boundView = VegaLiteChartInteractionView(mode: .inline)
         boundView.configure(layout: selecting, contentRect: CGRect(origin: .zero, size: selecting.size), palette: ThemeID.dark.palette)
-        boundView.attach(to: store)
         asked = nil
         boundView.onHiddenSeriesChange = { asked = $0 }
         let boundRide = try #require(selecting.interaction.legendChips.last)
         boundView.tap(at: CGPoint(x: boundRide.rect.midX, y: boundRide.rect.midY))
-        #expect(store.selections["sport"] == .point(["sport": .string("Ride")]))
+        #expect(boundView.selections["sport"] == .point(["sport": .string("Ride")]))
         #expect(asked == nil)
         boundView.tap(at: CGPoint(x: boundRide.rect.midX, y: boundRide.rect.midY))
-        #expect(store.selections["sport"] == nil)
+        #expect(boundView.selections["sport"] == nil)
     }
 
     @MainActor

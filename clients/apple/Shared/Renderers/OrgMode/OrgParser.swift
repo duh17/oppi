@@ -468,7 +468,7 @@ struct OrgParser: DocumentParser, Sendable {
     /// `comment`, or a name Org does not define — is read from its body lines
     /// here too. Callers find where the body ends first (`block(in:at:)`).
     /// A source block's language, and the view grammar's `key=value`
-    /// attributes after it (`#+begin_src csv src=laps.csv select=lap`), as a
+    /// attributes after it (`#+begin_src csv src=laps.csv id=laps`), as a
     /// Markdown fence's info string carries them (`MarkdownFenceInfo`). Org's
     /// own header arguments (`:results output`, `:var x=1`) stay out: each
     /// `:key` takes the token after it.
