@@ -3,9 +3,16 @@ import UIKit
 
 /// Production MapKit surface for GeoJSON/TopoJSON. Tiles may fail offline;
 /// annotations and overlays stay. Never shows the user location puck.
+///
+/// Each feature draws with its own simplestyle-spec properties, and overlays are
+/// added in document order, so a later feature draws on top of an earlier one:
+/// that is what layers are on this map.
 final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
     private let plan: GeoJSONViewerPlan
     private let mapView = MKMapView(frame: .zero)
+    /// The style of each added overlay, which the delegate's renderer request
+    /// arrives with only the overlay itself.
+    private var styles: [ObjectIdentifier: GeoJSONSimpleStyle] = [:]
     /// Shown instead of the map when nothing could be drawn: the same load
     /// state every other document block uses, never a decoder message.
     private let statusView = UIContentUnavailableView(loadState: .loading(nil))
@@ -41,50 +48,86 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         if annotation is MKUserLocation {
             return nil
         }
+        let palette = ThemeRuntimeState.currentUIKitPalette()
         if annotation is MKClusterAnnotation {
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: "geojson.cluster") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "geojson.cluster")
             view.annotation = annotation
-            view.markerTintColor = .systemBlue
+            view.markerTintColor = palette.blue
             view.displayPriority = .required
             view.canShowCallout = true
             return view
         }
-        let view = mapView.dequeueReusableAnnotationView(withIdentifier: "geojson.point") as? MKMarkerAnnotationView
-            ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "geojson.point")
+        let style = GeoJSONMapStyle(
+            (annotation as? GeoJSONMapAnnotation)?.style ?? .none,
+            isArea: false,
+            palette: palette
+        )
+        let view = mapView.dequeueReusableAnnotationView(withIdentifier: "geojson.point") as? GeoJSONMarkerAnnotationView
+            ?? GeoJSONMarkerAnnotationView(annotation: annotation, reuseIdentifier: "geojson.point")
         view.annotation = annotation
         view.clusteringIdentifier = "geojson.point"
         view.collisionMode = .circle
         view.displayPriority = .defaultHigh
         view.canShowCallout = true
+        // A dequeued view carries the last feature's marker, so every part of
+        // its look is set here, cleared ones included.
+        view.markerTintColor = style.markerColor
+        view.glyphText = nil
+        view.glyphImage = nil
+        switch style.glyph {
+        case .symbol(let name):
+            view.glyphImage = UIImage(systemName: name)
+        case .character(let text):
+            view.glyphText = text
+        case nil:
+            break
+        }
+        view.draw(at: style.markerScale)
         return view
     }
 
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+        Self.renderer(
+            for: overlay,
+            style: styles[ObjectIdentifier(overlay)] ?? .none,
+            palette: ThemeRuntimeState.currentUIKitPalette()
+        )
+    }
+
+    /// The renderer for one overlay in its feature's style, in the app's colours
+    /// where the feature names none.
+    static func renderer(
+        for overlay: MKOverlay,
+        style: GeoJSONSimpleStyle,
+        palette: ThemeUIKitPalette
+    ) -> MKOverlayRenderer {
+        func paint(_ renderer: MKOverlayPathRenderer, isArea: Bool) {
+            let resolved = GeoJSONMapStyle(style, isArea: isArea, palette: palette)
+            renderer.strokeColor = resolved.stroke
+            renderer.lineWidth = resolved.strokeWidth
+            if isArea {
+                renderer.fillColor = resolved.fill
+            }
+        }
         if let polygon = overlay as? MKPolygon {
             let renderer = MKPolygonRenderer(polygon: polygon)
-            renderer.fillColor = UIColor.systemBlue.withAlphaComponent(0.22)
-            renderer.strokeColor = UIColor.systemBlue
-            renderer.lineWidth = 2
+            paint(renderer, isArea: true)
+            return renderer
+        }
+        if let polygon = overlay as? MKMultiPolygon {
+            let renderer = MKMultiPolygonRenderer(multiPolygon: polygon)
+            paint(renderer, isArea: true)
             return renderer
         }
         if let polyline = overlay as? MKPolyline {
             let renderer = MKPolylineRenderer(polyline: polyline)
-            renderer.strokeColor = UIColor.systemBlue
-            renderer.lineWidth = 3
+            paint(renderer, isArea: false)
             return renderer
         }
-        if let multiPolygon = overlay as? MKMultiPolygon {
-            let renderer = MKMultiPolygonRenderer(multiPolygon: multiPolygon)
-            renderer.fillColor = UIColor.systemBlue.withAlphaComponent(0.22)
-            renderer.strokeColor = UIColor.systemBlue
-            renderer.lineWidth = 2
-            return renderer
-        }
-        if let multiPolyline = overlay as? MKMultiPolyline {
-            let renderer = MKMultiPolylineRenderer(multiPolyline: multiPolyline)
-            renderer.strokeColor = UIColor.systemBlue
-            renderer.lineWidth = 3
+        if let polyline = overlay as? MKMultiPolyline {
+            let renderer = MKMultiPolylineRenderer(multiPolyline: polyline)
+            paint(renderer, isArea: false)
             return renderer
         }
         return MKOverlayRenderer(overlay: overlay)
@@ -135,8 +178,13 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
 
         mapView.isHidden = false
         statusView.isHidden = true
+        styles = Dictionary(
+            contents.overlays.map { (ObjectIdentifier($0.overlay), $0.style) },
+            uniquingKeysWith: { first, _ in first }
+        )
         mapView.addAnnotations(contents.annotations)
-        mapView.addOverlays(contents.overlays, level: .aboveRoads)
+        // Document order, so a later feature draws on top of an earlier one.
+        mapView.addOverlays(contents.overlays.map(\.overlay), level: .aboveRoads)
         fitVisibleGeometry()
     }
 
@@ -166,7 +214,7 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
 
         var rect = MKMapRect.null
         for overlay in contents.overlays {
-            rect = rect.union(overlay.boundingMapRect)
+            rect = rect.union(overlay.overlay.boundingMapRect)
         }
         for annotation in contents.annotations {
             let point = MKMapPoint(annotation.coordinate)
@@ -175,5 +223,39 @@ final class GeoJSONMapView: UIView, MKMapViewDelegate, ReaderBody {
         }
         guard !rect.isNull, !rect.isEmpty else { return }
         mapView.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 36, left: 28, bottom: 36, right: 28), animated: false)
+    }
+}
+
+/// A point marker that draws at `marker-size`.
+///
+/// `MKMarkerAnnotationView` has one size, so a larger or smaller marker is the
+/// view scaled. A scale is about the view's centre and a marker's tail hangs
+/// below it, so the view moves up by half what it grew, which keeps the tail on
+/// the coordinate it names.
+final class GeoJSONMarkerAnnotationView: MKMarkerAnnotationView {
+    private var markerScale: CGFloat = 1
+    private var naturalCenterOffset: CGPoint?
+    private var appliedScale: CGFloat = 1
+    private var appliedOffset: CGPoint?
+
+    func draw(at scale: CGFloat) {
+        markerScale = scale
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // MapKit sets the offset that puts a marker's tail on its coordinate;
+        // the first layout is where it is known.
+        let natural = naturalCenterOffset ?? centerOffset
+        naturalCenterOffset = natural
+        guard appliedScale != markerScale || appliedOffset != natural else { return }
+        appliedScale = markerScale
+        appliedOffset = natural
+        transform = CGAffineTransform(scaleX: markerScale, y: markerScale)
+        centerOffset = CGPoint(
+            x: natural.x,
+            y: natural.y - (markerScale - 1) * bounds.height / 2
+        )
     }
 }

@@ -41,8 +41,16 @@ enum GeoJSONMapModel {
     }
 
     struct Contents {
+        /// One drawable overlay with the simplestyle-spec properties of the
+        /// feature it came from: features that name different styles are how a
+        /// document draws distinct layers.
+        struct Overlay {
+            let overlay: MKOverlay
+            let style: GeoJSONSimpleStyle
+        }
+
         var annotations: [MKPointAnnotation]
-        var overlays: [MKOverlay]
+        var overlays: [Overlay]
         /// Set when nothing could be drawn. Never carries a decoder message.
         var failure: Failure?
 
@@ -63,14 +71,15 @@ enum GeoJSONMapModel {
         do {
             let objects = try MKGeoJSONDecoder().decode(drawableData)
             var annotations: [MKPointAnnotation] = []
-            var overlays: [MKOverlay] = []
+            var builder = OverlayBuilder()
             for object in objects {
-                ingest(object, title: nil, annotations: &annotations, overlays: &overlays)
+                ingest(object, style: .none, annotations: &annotations, builder: &builder)
             }
-            guard !annotations.isEmpty || !overlays.isEmpty else {
+            builder.flush()
+            guard !annotations.isEmpty || !builder.overlays.isEmpty else {
                 return failure(.noCoordinates)
             }
-            return Contents(annotations: annotations, overlays: overlays, failure: nil)
+            return Contents(annotations: annotations, overlays: builder.overlays, failure: nil)
         } catch {
             // Foundation's decode errors ("The operation couldn't be completed.
             // (Foundation._GenericObjCError error 0.)") tell a person nothing,
@@ -86,54 +95,95 @@ enum GeoJSONMapModel {
 
     private static func ingest(
         _ object: MKGeoJSONObject,
-        title: String?,
+        style: GeoJSONSimpleStyle,
         annotations: inout [MKPointAnnotation],
-        overlays: inout [MKOverlay]
+        builder: inout OverlayBuilder
     ) {
         if let feature = object as? MKGeoJSONFeature {
-            let featureTitle = propertyTitle(from: feature.properties) ?? title
+            // A GeometryCollection's members share the feature's one style.
+            let featureStyle = GeoJSONSimpleStyle(properties: feature.properties)
             for geometry in feature.geometry {
-                ingest(geometry, title: featureTitle, annotations: &annotations, overlays: &overlays)
+                ingest(geometry, style: featureStyle, annotations: &annotations, builder: &builder)
             }
             return
         }
         if let shape = object as? MKShape {
-            ingestShape(shape, title: title, annotations: &annotations, overlays: &overlays)
+            ingestShape(shape, style: style, annotations: &annotations, builder: &builder)
         }
     }
 
     private static func ingestShape(
         _ shape: MKShape,
-        title: String?,
+        style: GeoJSONSimpleStyle,
         annotations: inout [MKPointAnnotation],
-        overlays: inout [MKOverlay]
+        builder: inout OverlayBuilder
     ) {
-        if let title {
+        if let title = style.title {
             shape.title = title
         }
         if let point = shape as? MKPointAnnotation {
-            annotations.append(point)
+            let annotation = GeoJSONMapAnnotation(coordinate: point.coordinate, style: style)
+            annotation.title = style.title
+            annotation.subtitle = style.description
+            annotations.append(annotation)
             return
         }
         if let overlay = shape as? MKOverlay {
-            overlays.append(overlay)
+            builder.add(overlay, style: style)
         }
     }
 
-    private static func propertyTitle(from properties: Data?) -> String? {
-        guard let properties,
-              let object = try? JSONSerialization.jsonObject(with: properties) as? [String: Any] else {
-            return nil
-        }
-        for key in ["name", "title", "NAME", "Title"] {
-            if let value = object[key] as? String {
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    return trimmed
-                }
+    /// Collects overlays, joining a line onto the line being built when the two
+    /// are drawn the same and meet.
+    ///
+    /// MapKit costs about a quarter of a millisecond per overlay to add and draw,
+    /// so two thousand one-segment lines took half a second to appear. A joined
+    /// line keeps the document's order and colours exactly, because only a line
+    /// that continues the one before it joins: a document that changes colour on
+    /// every segment is still one overlay per segment.
+    private struct OverlayBuilder {
+        private(set) var overlays: [Contents.Overlay] = []
+        /// The line being extended, not yet an overlay.
+        private var pending: (coordinates: [CLLocationCoordinate2D], style: GeoJSONSimpleStyle)?
+
+        mutating func add(_ overlay: MKOverlay, style: GeoJSONSimpleStyle) {
+            guard let line = overlay as? MKPolyline, line.pointCount > 0 else {
+                flush()
+                overlays.append(Contents.Overlay(overlay: overlay, style: style))
+                return
             }
+            let coordinates = (0 ..< line.pointCount).map { line.points()[$0].coordinate }
+            if pending?.style.drawsSameLine(as: style) == true,
+               let end = pending?.coordinates.last, let start = coordinates.first,
+               abs(end.latitude - start.latitude) < 1e-9,
+               abs(end.longitude - start.longitude) < 1e-9 {
+                pending?.coordinates.append(contentsOf: coordinates.dropFirst())
+                return
+            }
+            flush()
+            pending = (coordinates, style)
         }
-        return nil
+
+        mutating func flush() {
+            guard let pending else { return }
+            overlays.append(Contents.Overlay(
+                overlay: MKPolyline(coordinates: pending.coordinates, count: pending.coordinates.count),
+                style: pending.style
+            ))
+            self.pending = nil
+        }
+    }
+}
+
+/// A point feature's annotation, carrying the style its feature named so the
+/// marker view can draw it. `MKPointAnnotation` has no room for it.
+final class GeoJSONMapAnnotation: MKPointAnnotation {
+    let style: GeoJSONSimpleStyle
+
+    init(coordinate: CLLocationCoordinate2D, style: GeoJSONSimpleStyle) {
+        self.style = style
+        super.init()
+        self.coordinate = coordinate
     }
 }
 

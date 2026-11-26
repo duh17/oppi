@@ -302,7 +302,7 @@ struct GeoJSONDocumentTests {
             GeoJSONViewerPlan.resolved(path: "donut.geojson", text: geoJSON)
         )
         #expect(loaded.failureReason == nil)
-        let polygon = try #require(loaded.overlays.first as? MKPolygon)
+        let polygon = try #require(loaded.overlays.first?.overlay as? MKPolygon)
         #expect(polygon.interiorPolygons?.count == 1)
     }
 

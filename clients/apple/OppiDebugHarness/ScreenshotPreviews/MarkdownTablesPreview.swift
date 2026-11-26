@@ -151,6 +151,9 @@ final class MarkdownTablesPreviewController: PreviewRootController {
 /// parser glue repairs (emphasis and reference definitions inside `[[…]]`,
 /// embed sizes, embeds in table cells and quotes) and an Org paragraph with
 /// dollars and stars; workspace images come from a local stand-in fetcher.
+/// `SCREENSHOT_MATH_PAGE=maps` draws a map from simplestyle properties (a
+/// 2,000-segment track coloured by pace, a park, four markers) and `=maps-plain`
+/// the same kind of map with no style at all.
 final class MarkdownMathPreviewController: PreviewRootController {
     init(root: AppRootEnvironment) {
         super.init(
@@ -205,6 +208,16 @@ final class MarkdownMathPreviewController: PreviewRootController {
                 message: parityAnswer,
                 scrollIdentifier: "markdownMath.scroll",
                 resourceAccess: previewWorkspaceAccess
+            )
+        case "maps":
+            MarkdownMessageContentController(
+                message: GeoJSONMapsPreviewFixture.styledMessage,
+                scrollIdentifier: "markdownMath.scroll"
+            )
+        case "maps-plain":
+            MarkdownMessageContentController(
+                message: GeoJSONMapsPreviewFixture.plainMessage,
+                scrollIdentifier: "markdownMath.scroll"
             )
         default:
             MarkdownMessageContentController(message: message, scrollIdentifier: "markdownMath.scroll")
