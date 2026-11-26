@@ -137,8 +137,12 @@ struct VegaLiteReaderChartHeightTests {
         }
         let block = NativeVegaLiteBlockView()
         block.applyAsChart(code: spec, source: source, palette: ThemeID.dark.palette, availableWidth: 350, drawsSynchronously: true)
-        #expect(Self.isDrawn(block), "drawn before apply returns, as Mermaid is")
+        // Laid out before apply returns, rastered off the main thread.
+        let heldHeight = block.systemLayoutSizeFitting(CGSize(width: 350, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+        let drew = await waitForMainActorCondition(timeout: .seconds(5)) { Self.isDrawn(block) }
+        #expect(drew, "the cached chart drew")
         let drawnHeight = block.systemLayoutSizeFitting(CGSize(width: 350, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+        #expect(abs(drawnHeight - heldHeight) <= 0.5, "it held its drawn height before it drew")
         let revalidated = await waitForMainActorCondition(timeout: .seconds(5)) { file.notModifiedReads == 1 }
         #expect(revalidated, "the drawn version was asked for again")
 
@@ -148,7 +152,7 @@ struct VegaLiteReaderChartHeightTests {
         try await Task.sleep(for: VegaLiteChartLoader.answerLifetime)
         let again = NativeVegaLiteBlockView()
         again.applyAsChart(code: spec, source: source, palette: ThemeID.dark.palette, availableWidth: 350, drawsSynchronously: true)
-        #expect(Self.isDrawn(again), "the cached chart shows on the spot")
+        #expect(Self.isDrawn(again), "a chart drawn before shows on the spot")
         let redrawn = await waitForMainActorCondition(timeout: .seconds(5)) {
             again.systemLayoutSizeFitting(CGSize(width: 350, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
                 > drawnHeight + 20 && Self.isDrawn(again)

@@ -65,6 +65,28 @@ final class VegaLiteSelectionStore {
     }
 }
 
+/// One colour per category across the charts of one message or note, the
+/// scope blocks link in: each category gets the next of the theme's
+/// categorical colours (`RenderTheme.categoricalAccents`) the first time a
+/// chart draws it, and keeps it for every chart after, so "opus" is one
+/// colour wherever it appears. Device-local, like the selections.
+@MainActor
+final class VegaLiteCategoryColors {
+    private var indices: [VegaLiteValue: Int] = [:]
+
+    /// Each of `categories`' palette index, assigning the next free one to a
+    /// category no chart drew yet.
+    func assign(_ categories: [VegaLiteValue]) -> [VegaLiteValue: Int] {
+        var assigned: [VegaLiteValue: Int] = [:]
+        for category in categories {
+            let index = indices[category] ?? indices.count
+            indices[category] = index
+            assigned[category] = index
+        }
+        return assigned
+    }
+}
+
 @MainActor
 protocol VegaLiteSelectionObserver: AnyObject {
     func linkChanged(_ change: VegaLiteSelectionStore.Change)

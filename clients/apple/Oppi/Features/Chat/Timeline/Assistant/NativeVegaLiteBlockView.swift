@@ -9,9 +9,11 @@ import UIKit
 /// the height of its spec laid out with no rows (`VegaLiteChartLoader.frameSize`),
 /// reads its data (`VegaLiteChartLoader`), prepares the chart off the main
 /// thread, and rasterizes its still layers through `DocumentRenderPipeline` at
-/// the bubble's width, scaled to the same 400 pt inline cap as Mermaid. A
-/// static reader draws a chart whose data is already read on the spot, as it
-/// draws Mermaid, so it measures the block at its final height. The
+/// the bubble's width, at the chart's own height (`VegaLiteInlinePresentation`:
+/// a chat bubble clips a tall chart at its cap, a note shows it whole). A
+/// static reader lays out a chart whose data is already read on the spot (its
+/// note's data is read ahead, `VegaLiteChartLoader.prefetch`), so it measures
+/// the block at its final height, and rasters it off the main thread. The
 /// selection layers, cursor and readout draw above that raster
 /// (`VegaLiteChartInteractionView`), linked with the other blocks of the
 /// message or document by column name (`VegaLiteSelectionStore`); another
@@ -47,6 +49,24 @@ final class NativeVegaLiteBlockView: UIView {
         return label
     }()
     private let interactionView = VegaLiteChartInteractionView(mode: .inline)
+    /// Over the foot of a chart taller than its cap: a fade and a way to see it all.
+    private let clipFade = CAGradientLayer()
+    private lazy var openFullScreenButton: UIButton = {
+        var configuration = UIButton.Configuration.gray()
+        configuration.title = String(localized: "Open full screen")
+        configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
+        configuration.imagePadding = 6
+        configuration.buttonSize = .small
+        configuration.cornerStyle = .capsule
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            _ = self?.openFullScreen()
+        })
+        button.accessibilityIdentifier = "vegaLite.chart.openFullScreen"
+        button.isHidden = true
+        return button
+    }()
+    /// How tall the block may stand (`VegaLiteInlinePresentation`).
+    private var maxHeight = VegaLiteInlinePresentation.noteMaxHeight
     /// Selections when no enclosing document shares its own.
     private let ownSelections = VegaLiteSelectionStore()
     private var cardView: VegaLiteFallbackCardView?
@@ -66,6 +86,9 @@ final class NativeVegaLiteBlockView: UIView {
     private var hiddenSeries: Set<VegaLiteValue> = []
     /// What another block of the document highlights (`VegaLiteLinking`).
     private var highlight: VegaLiteLinkFields?
+    /// The colours the document's charts share, and this chart's categories' share of them.
+    private var categoryColors: VegaLiteCategoryColors?
+    private var assignedColors: [VegaLiteValue: Int] = [:]
     private var rasterWidth: CGFloat?
     private var naturalSize: CGSize?
     /// The width its owner lays the block out at, before the block has bounds
@@ -92,6 +115,10 @@ final class NativeVegaLiteBlockView: UIView {
         interactionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         interactionView.isHidden = true
         chartView.addSubview(interactionView)
+        clipFade.isHidden = true
+        chartView.layer.addSublayer(clipFade)
+        openFullScreenButton.translatesAutoresizingMaskIntoConstraints = false
+        chartView.addSubview(openFullScreenButton)
         chartView.isHidden = true
         addSubview(chartView)
         let height = heightAnchor.constraint(equalToConstant: Self.loadingHeight)
@@ -111,6 +138,8 @@ final class NativeVegaLiteBlockView: UIView {
             statusLabel.leadingAnchor.constraint(equalTo: chartView.leadingAnchor, constant: 14),
             statusLabel.trailingAnchor.constraint(equalTo: chartView.trailingAnchor, constant: -14),
             statusLabel.centerYAnchor.constraint(equalTo: chartView.centerYAnchor),
+            openFullScreenButton.centerXAnchor.constraint(equalTo: chartView.centerXAnchor),
+            openFullScreenButton.bottomAnchor.constraint(equalTo: chartView.bottomAnchor, constant: -10),
         ])
         interactionView.onOpenFullScreen = { [weak self] in _ = self?.openFullScreen() }
         interactionView.onFilterSelectionsChange = { [weak self] selections in self?.refilter(selections) }
@@ -129,9 +158,16 @@ final class NativeVegaLiteBlockView: UIView {
         }
     }
 
-    /// The chart as drawn: without the series its legend hides, dimmed outside the highlight.
+    /// The chart as drawn: in the document's colours, without the series its
+    /// legend hides, dimmed outside the highlight.
     private func drawn(_ document: VegaLiteChartDocument) -> VegaLiteChartDocument {
-        document.hiding(hiddenSeries).highlighting(highlight)
+        document.coloring(assignedColors).hiding(hiddenSeries).highlighting(highlight)
+    }
+
+    /// Takes the document's colour for each category `document` draws.
+    private func adoptColors(of document: VegaLiteChartDocument) {
+        guard let categories = document.drawing.chart?.paletteCategories(), !categories.isEmpty else { return }
+        assignedColors = categoryColors?.assign(categories) ?? [:]
     }
 
     override func didMoveToWindow() {
@@ -161,25 +197,32 @@ final class NativeVegaLiteBlockView: UIView {
     }
 
     /// The fence is closed: draw the chart, or its card. `availableWidth` is the
-    /// width the owner will lay the block out at; `drawsSynchronously` draws a
-    /// chart whose data is cached before returning (a static reader).
+    /// width the owner will lay the block out at; `drawsSynchronously` lays out
+    /// a chart whose data is cached before returning (a static reader).
+    /// `categoryColors` are the document's (`VegaLiteChartLoader.categoryColors`);
+    /// `maxHeight` is the surface's cap (`VegaLiteInlinePresentation`).
     func applyAsChart(
         code: String,
         source: VegaLiteChartLoader.Source,
         palette: ThemePalette,
+        categoryColors: VegaLiteCategoryColors? = nil,
+        maxHeight: CGFloat = VegaLiteInlinePresentation.noteMaxHeight,
         availableWidth: CGFloat? = nil,
         drawsSynchronously: Bool = false
     ) {
         let sameBlock = self.code == code && self.source?.resourceAccess.identity == source.resourceAccess.identity
             && self.source?.sourceDirectory == source.sourceDirectory
             && self.source?.namedData == source.namedData
-        if sameBlock, self.palette?.uiCache === palette.uiCache, document != nil || cardView != nil || loadTask != nil {
+        if sameBlock, self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
+           document != nil || cardView != nil || loadTask != nil {
             return
         }
         reset()
         self.code = code
         self.source = source
         self.palette = palette
+        self.categoryColors = categoryColors
+        self.maxHeight = maxHeight
         preparationWidth = availableWidth.flatMap { $0 > 0 ? $0 : nil }
         codeBlockView.isHidden = true
         if let outcome = VegaLiteChartLoader.cached(code: code, source: source) {
@@ -194,7 +237,7 @@ final class NativeVegaLiteBlockView: UIView {
         let width = layoutWidth
         if width > 0,
            let frame = VegaLiteChartLoader.frameSize(code: code, source: source, config: Self.configuration(palette, width: width)) {
-            reservedHeight = MermaidInlinePresentation(naturalSize: frame, availableWidth: width).height
+            reservedHeight = presentation(naturalSize: frame, width: width).height
         }
         showStatus(String(localized: "Loading chart…"))
         loadTask = Task { [weak self] in
@@ -233,6 +276,7 @@ final class NativeVegaLiteBlockView: UIView {
         resizeSettle.cancel()
         document = nil
         loadedDocument = nil
+        assignedColors = [:]
         hiddenSeries = []
         interactionView.isHidden = true
         rasterWidth = nil
@@ -240,6 +284,8 @@ final class NativeVegaLiteBlockView: UIView {
         preparationWidth = nil
         reservedHeight = Self.loadingHeight
         imageView.image = nil
+        openFullScreenButton.isHidden = true
+        clipFade.isHidden = true
         cardView?.removeFromSuperview()
         cardView = nil
         chartView.isHidden = true
@@ -265,12 +311,28 @@ final class NativeVegaLiteBlockView: UIView {
         return preparationWidth ?? superview?.bounds.width ?? 0
     }
 
+    /// A chart lays out at the block's width and its own height; the block
+    /// clips it at `maxHeight` (`VegaLiteInlinePresentation`), never scales it.
     private static func configuration(_ palette: ThemePalette, width: CGFloat) -> RenderConfiguration {
-        DocumentRenderPipeline.mermaidConfiguration(
-            theme: palette.renderTheme,
-            availableWidth: width,
-            maxDisplayHeight: MermaidInlinePresentation.maxHeight
-        )
+        DocumentRenderPipeline.mermaidConfiguration(theme: palette.renderTheme, availableWidth: width)
+    }
+
+    private func presentation(naturalSize: CGSize, width: CGFloat) -> VegaLiteInlinePresentation {
+        VegaLiteInlinePresentation(naturalSize: naturalSize, availableWidth: width, maxHeight: maxHeight)
+    }
+
+    /// The fade and Open full screen over a clipped chart's foot.
+    private func showClip(_ presentation: VegaLiteInlinePresentation) {
+        openFullScreenButton.isHidden = !presentation.isClipped
+        clipFade.isHidden = !presentation.isClipped
+        guard presentation.isClipped, let palette else { return }
+        let fade: CGFloat = 72
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clipFade.frame = CGRect(x: 0, y: presentation.height - fade, width: bounds.width, height: fade)
+        clipFade.colors = [palette.ui.bgHighlight.withAlphaComponent(0).cgColor, palette.ui.bgHighlight.cgColor]
+        CATransaction.commit()
+        chartView.bringSubviewToFront(openFullScreenButton)
     }
 
     private func show(_ outcome: VegaLiteBlockOutcome) {
@@ -278,6 +340,7 @@ final class NativeVegaLiteBlockView: UIView {
         case .chart(let document):
             self.document = document
             loadedDocument = document
+            adoptColors(of: document)
             if !document.filterSelections(interactionView.selections).isEmpty {
                 refilter(interactionView.selections)
             } else {
@@ -310,9 +373,10 @@ final class NativeVegaLiteBlockView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if let naturalSize, bounds.width > 0 {
-            let presentation = MermaidInlinePresentation(naturalSize: naturalSize, availableWidth: bounds.width)
+            let presentation = presentation(naturalSize: naturalSize, width: bounds.width)
             imageView.frame = presentation.imageFrame
             interactionView.setContentRect(presentation.imageFrame)
+            showClip(presentation)
             setHeight(presentation.height)
         }
         guard document != nil, bounds.width > 0 else { return }
@@ -345,19 +409,46 @@ final class NativeVegaLiteBlockView: UIView {
         }
     }
 
-    /// Draws a chart whose data is read before returning, as a static reader
-    /// draws Mermaid, so the block measures at its drawn height. False when the
-    /// block has no width yet.
+    /// Lays out a chart whose data is read before returning, so a static reader
+    /// measures the block at its drawn height, and rasters it off the main
+    /// thread: a note's reader reaches many charts, and drawing each on the
+    /// main thread cost up to 20 ms of scrolling. A raster drawn before is
+    /// shown at once. False when the block has no width yet.
     private func drawSynchronously(_ document: VegaLiteChartDocument, palette: ThemePalette) -> Bool {
         let width = layoutWidth
         guard width > 0 else { return false }
         self.document = document
         loadedDocument = document
-        rasterWidth = width
+        adoptColors(of: document)
         let shown = drawn(document)
-        show(Self.raster(shown, config: Self.configuration(palette, width: width)), of: shown, palette: palette)
+        let config = Self.configuration(palette, width: width)
+        if let raster = Self.cachedRaster(shown, config: config) {
+            rasterWidth = width
+            show(raster, of: shown, palette: palette)
+            return true
+        }
+        let size = DocumentRenderPipeline.layoutGraphical(
+            renderer: VegaLiteRenderer(part: .still), document: shown.drawing,
+            identity: VegaLiteRenderer.stillIdentity(shown.identity), config: config
+        ).size
+        reservedHeight = presentation(naturalSize: size, width: width).height
+        renderForCurrentWidth()
         return true
     }
+
+    /// The still layers' raster when the pipeline holds it, without drawing.
+    private static func cachedRaster(_ document: VegaLiteChartDocument, config: RenderConfiguration) -> RasterBox? {
+        let renderer = VegaLiteRenderer(part: .still)
+        let identity = VegaLiteRenderer.stillIdentity(document.identity)
+        guard let image = DocumentRenderPipeline.cachedInlineGraphicalImage(
+            renderer: renderer, identity: identity, config: config, scale: rasterScale
+        ), let layout = DocumentRenderPipeline.layoutGraphical(
+            renderer: renderer, document: document.drawing, identity: identity, config: config
+        ).result as? VegaLiteLayout else { return nil }
+        return RasterBox(image: image.image, size: image.size, layout: layout)
+    }
+
+    nonisolated private static let rasterScale: CGFloat = 3
 
     /// The still layers, rastered and cached; the selection layers draw live above.
     nonisolated private static func raster(_ document: VegaLiteChartDocument, config: RenderConfiguration) -> RasterBox? {
@@ -367,7 +458,7 @@ final class NativeVegaLiteBlockView: UIView {
             renderer: renderer, document: document.drawing, identity: identity, config: config
         ).result as? VegaLiteLayout,
             let image = DocumentRenderPipeline.renderInlineGraphicalImage(
-                renderer: renderer, document: document.drawing, identity: identity, config: config, scale: 3
+                renderer: renderer, document: document.drawing, identity: identity, config: config, scale: rasterScale
             ) else { return nil }
         return RasterBox(image: image.image, size: image.size, layout: layout)
     }
@@ -399,6 +490,7 @@ final class NativeVegaLiteBlockView: UIView {
             guard !Task.isCancelled, let self, let filtered, self.loadedDocument?.identity == loaded.identity else { return }
             self.filterTask = nil
             self.document = filtered
+            self.adoptColors(of: filtered)
             self.renderForCurrentWidth()
         }
     }
@@ -425,10 +517,11 @@ final class NativeVegaLiteBlockView: UIView {
         imageView.isHidden = false
         imageView.image = raster.image
         naturalSize = raster.size
-        let presentation = MermaidInlinePresentation(naturalSize: raster.size, availableWidth: layoutWidth)
+        let presentation = presentation(naturalSize: raster.size, width: layoutWidth)
         imageView.frame = presentation.imageFrame
         interactionView.isHidden = false
         interactionView.configure(layout: raster.layout, contentRect: presentation.imageFrame, palette: palette)
+        showClip(presentation)
         setHeight(presentation.height)
         isAccessibilityElement = true
         accessibilityIdentifier = "vegaLite.chart.open"
@@ -484,13 +577,44 @@ final class NativeVegaLiteBlockView: UIView {
     private func openFullScreen() -> Bool {
         guard let document = loadedDocument ?? document, imageView.image != nil else { return false }
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
-            .vegaLite(document),
+            .vegaLite(document.coloring(assignedColors)),
             from: self,
             reviewCommentSelectionRouter: reviewCommentSelectionRouter,
             reviewCommentSessionId: reviewCommentSourceContext?.sessionId,
             reviewCommentSourceLabel: reviewCommentSourceContext?.sourceLabel
         )
         return true
+    }
+}
+
+/// How tall an inline chart stands. A chart lays out at the block's width
+/// and its own height, and its text is never scaled to fit a cap: in a note
+/// (the reader, an Org file) it stands at that height up to `noteMaxHeight`,
+/// about twice a phone's screen; in a chat bubble up to `chatMaxHeight`, as
+/// tall as a Mermaid diagram there. A taller chart is clipped at the cap, its
+/// foot faded under an Open full screen button: laying it out at the cap
+/// instead would squeeze its bands and panels until their labels thin out,
+/// which changes what the chart says, while the top of a clipped chart reads
+/// as drawn and the whole is one tap away.
+struct VegaLiteInlinePresentation: Equatable {
+    static let chatMaxHeight: CGFloat = MermaidInlinePresentation.maxHeight
+    static let noteMaxHeight: CGFloat = 1_600
+
+    /// The block's height.
+    let height: CGFloat
+    /// The chart's raster in the block: its natural size (narrowed only to
+    /// fit the width), top-aligned, taller than `height` when clipped.
+    let imageFrame: CGRect
+    let isClipped: Bool
+
+    init(naturalSize: CGSize, availableWidth: CGFloat, maxHeight: CGFloat) {
+        let width = max(availableWidth, 1)
+        let natural = CGSize(width: max(naturalSize.width, 1), height: max(naturalSize.height, 1))
+        let scale = min(1, width / natural.width)
+        let size = CGSize(width: natural.width * scale, height: natural.height * scale)
+        height = max(1, min(size.height, maxHeight))
+        isClipped = size.height > maxHeight + 0.5
+        imageFrame = CGRect(origin: CGPoint(x: (width - size.width) / 2, y: 0), size: size)
     }
 }
 

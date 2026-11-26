@@ -1586,6 +1586,10 @@ final class AssistantMarkdownSegmentApplier {
                 syntax: syntax
             ),
             palette: palette,
+            categoryColors: VegaLiteChartLoader.categoryColors(in: config.content),
+            // A chat bubble caps a tall chart; a note shows it whole.
+            maxHeight: config.renderingMode == .live
+                ? VegaLiteInlinePresentation.chatMaxHeight : VegaLiteInlinePresentation.noteMaxHeight,
             availableWidth: preparationWidth,
             drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously
         )

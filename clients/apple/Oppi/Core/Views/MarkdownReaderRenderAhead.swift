@@ -242,8 +242,9 @@ enum MarkdownReaderHeightEstimate {
             // Data loads after first paint; a chart settles near this height.
             return 280
         case .dataTable:
-            // A grid stands at most `maxGridHeight`; a short one settles lower.
-            return NativeDataTableBlockView.maxGridHeight
+            // Rows load after first paint; a grid stands as tall as its rows,
+            // up to `NativeDataTableBlockView.maxGridHeight`, most of them lower.
+            return 320
         case .latexBlock(let code):
             // TeX parsing plus CoreGraphics layout is too expensive for
             // first paint. Estimate from source lines; real rasters are

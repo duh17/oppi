@@ -48,6 +48,22 @@ struct VegaLiteChartLoaderTests {
         #expect(rows(VegaLiteChartLoader.cached(code: spec, source: source)) == 3)
     }
 
+    @Test func aNotesPrefetchPreparesEveryBlockAndCountsThem() async throws {
+        let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
+        let source = source(reading: file)
+        let line = #"{"data": {"url": "training/weekly.csv"}, "mark": "line", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "km", "type": "quantitative"}}}"#
+        let note = "# Week\n\n```vega-lite\n\(spec)\n```\n\nProse.\n\n```vega-lite\n\(line)\n```\n\n```csv src=training/weekly.csv\n```\n"
+        var heard: [[Int]] = []
+        await VegaLiteChartLoader.prefetch(document: note, source: source) { ready, total in heard.append([ready, total]) }
+
+        #expect(heard.first == [0, 3], "two charts and a table, none ready yet")
+        #expect(heard.last == [3, 3])
+        #expect(heard.map { $0[0] } == heard.map { $0[0] }.sorted(), "the count only grows")
+        #expect(rows(VegaLiteChartLoader.cached(code: spec, source: source)) == 2, "a block reached later draws from the cache")
+        #expect(rows(VegaLiteChartLoader.cached(code: line, source: source)) == 2)
+        #expect(VegaLiteChartLoader.cachedTable("training/weekly.csv", language: "csv", source: source)?.count == 2)
+    }
+
     @Test func theSameVersionAnswers304AndDrawsNothingAgain() async throws {
         let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
         let source = source(reading: file)

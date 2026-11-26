@@ -1,0 +1,1 @@
+- **Client:** A wiki link to a heading, such as `[[release.md#Open items|the open items]]`, opens that note at the heading instead of showing as raw text, and `[[#Open items]]` jumps to a heading of the same note. The heading matches by its text, ignoring case and punctuation.

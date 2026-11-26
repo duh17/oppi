@@ -9,7 +9,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     private let themeID: ThemeID
     private let summaryLabel = UILabel()
     private let layout = DelimitedTableGridLayout()
-    private let collectionView: UICollectionView
+    private let collectionView: GridCollectionView
     private let emptyLabel = UILabel()
     /// Covers the strip between the grid's top edge and its pinned header (the
     /// floating bars' inset), so rows scrolled past the header do not show above it.
@@ -44,11 +44,24 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         set { collectionView.alwaysBounceVertical = newValue }
     }
 
+    /// Set when the grid stands inside a page that scrolls vertically (a
+    /// note, a chat): a vertical swipe moves the page, never the grid
+    /// (`GridCollectionView`). Off in the full-screen viewer, where the grid is the page.
+    var sitsInScrollingPage: Bool {
+        get { collectionView.sitsInScrollingPage }
+        set {
+            collectionView.sitsInScrollingPage = newValue
+            // The page keeps clear of the bars; a grid inside it that took their
+            // insets as well would shift its rows under its pinned header.
+            collectionView.contentInsetAdjustmentBehavior = newValue ? .never : .automatic
+        }
+    }
+
     init(plan: DelimitedTableViewerPlan, palette: ThemePalette? = nil) {
         self.plan = plan
         self.themeID = ThemeRuntimeState.currentThemeID()
         self.palette = palette ?? ThemeRuntimeState.currentPalette()
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView = GridCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
         configure()
         reloadMetrics()
@@ -356,6 +369,23 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             text: item.text,
             palette: palette
         ), animated: true)
+    }
+}
+
+/// The grid's scroll view. Inside a vertically scrolling page it never takes a
+/// vertical swipe, which moves the page instead: Apple's guidance is not to
+/// nest scroll views of one direction, and a swipe down a note that lands on a
+/// table must not get stuck in it. It still scrolls sideways, and its owner can
+/// still scroll it to a row (`reveal(row:)`).
+private final class GridCollectionView: UICollectionView {
+    var sitsInScrollingPage = false
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard sitsInScrollingPage, gestureRecognizer === panGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let velocity = panGestureRecognizer.velocity(in: self)
+        return abs(velocity.x) > abs(velocity.y) && super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 }
 

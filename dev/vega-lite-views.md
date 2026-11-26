@@ -39,6 +39,9 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - `VegaLiteLinkedRows` matches by column kind (numbers and dates as numbers, text exactly) on indexes built on first use, never a scan per frame; it is also each chart layer's `rowIndex`.
 - A spec's own params (tap, scrub, full-screen brush, `bind: "legend"`, read by `condition` or `filter`) stay inside that chart.
 - check-view lists link groups per column and warns when a column holds numbers in one block and text in another (`scripts/vega-lite/links.ts`).
+- Default nominal colours are per document: `VegaLiteCategoryColors` over `RenderTheme.categoricalAccents`.
+- `DocumentBlockPrefetch` reads a finished note's or message's blocks ahead, with one progress line.
+- Inline height: `VegaLiteInlinePresentation` clips at the surface's cap, never scales.
 - Touch needs no params (`VegaLiteChartInteractionView`, shared by chat, reader and full screen): the readout lists every shown series (`VegaLiteInteraction.readout`), and legend chips hide or solo series (`VegaLiteChart.hiddenSeries`) without rescaling the axes. `"bind": "legend"` hands the chips to the spec's param.
 
 ## Rules a chart must keep
@@ -71,4 +74,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`, `VegaLiteDashboardReadabilityTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

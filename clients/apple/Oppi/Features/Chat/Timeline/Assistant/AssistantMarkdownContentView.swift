@@ -227,6 +227,8 @@ final class AssistantMarkdownContentView: UIView {
     }()
 
     private var currentConfig: Configuration?
+    /// The finished message's charts and file tables read ahead, with one line of progress.
+    private let blockPrefetch = DocumentBlockPrefetch()
     /// The message's chart selections: its Vega-Lite blocks share params by name.
     let vegaLiteSelections = VegaLiteSelectionStore()
     /// Host-owned link routing. Extension surfaces route classified taps through
@@ -317,8 +319,14 @@ final class AssistantMarkdownContentView: UIView {
         stackView.setContentHuggingPriority(.required, for: .vertical)
         stackView.setContentCompressionResistancePriority(.required, for: .vertical)
         addSubview(stackView)
+        let blockProgress = blockPrefetch.progressView
+        blockProgress.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blockProgress)
 
         NSLayoutConstraint.activate([
+            // Over the message, so it never changes the row's height.
+            blockProgress.topAnchor.constraint(equalTo: topAnchor),
+            blockProgress.trailingAnchor.constraint(equalTo: trailingAnchor),
             stackView.topAnchor.constraint(equalTo: topAnchor),
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -332,6 +340,7 @@ final class AssistantMarkdownContentView: UIView {
         segmentApplier.clear()
         currentConfig = nil
         vegaLiteSelections.reset()
+        blockPrefetch.cancel()
         stackView.invalidateIntrinsicContentSize()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
@@ -378,6 +387,17 @@ final class AssistantMarkdownContentView: UIView {
 
         stackView.invalidateIntrinsicContentSize()
         invalidateIntrinsicContentSize()
+        // A finished message reads its charts and tables together, with one
+        // line of progress; the reader does the same for a note.
+        if config.renderingMode == .live, !config.isStreaming {
+            blockPrefetch.start(
+                document: config.content,
+                source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: config.sourceDirectory),
+                palette: config.themeID.palette
+            )
+        } else {
+            blockPrefetch.cancel()
+        }
 
         if let surface = config.perfSurface {
             let elapsed = MarkdownStreamingPerf.timestampNs() - cycleStart

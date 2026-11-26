@@ -266,6 +266,8 @@ enum MarkdownWikiLinkRewriter {
                 ))
             } else if let rewritten = inline(forWikiLinkContent: rawContent, context: context) {
                 result.append(rewritten)
+            } else if context.linksHeadings, let heading = headingLink(forWikiLinkContent: rawContent) {
+                result.append(heading)
             } else {
                 result.append(.text(String(text[open.lowerBound ..< close.upperBound])))
             }
@@ -277,6 +279,15 @@ enum MarkdownWikiLinkRewriter {
         }
 
         return result.isEmpty ? [.text(text)] : result
+    }
+
+    /// `[[#Heading]]` or `[[#Heading|label]]`: a link to a heading of this
+    /// document, in a reader that scrolls to headings.
+    private static func headingLink(forWikiLinkContent rawContent: String) -> MarkdownInline? {
+        let (target, label) = wikiLinkParts(rawContent)
+        guard target.hasPrefix("#"), let anchor = wikiHeadingAnchor(target) else { return nil }
+        let shown = label == target ? String(target.dropFirst()).trimmingCharacters(in: .whitespaces) : label
+        return .link(children: [.text(shown)], destination: anchor.linkDestination)
     }
 
     private static func inline(
@@ -550,6 +561,7 @@ enum MarkdownWikiLinkRewriter {
             fileCandidatePath: fileCandidatePath,
             kind: classified.kind,
             lineAnchor: classified.parsed.lineAnchor,
+            headingAnchor: classified.parsed.headingAnchor,
             visibleLabel: visibleLabel
         )
     }
@@ -587,6 +599,7 @@ enum MarkdownWikiLinkRewriter {
             fileCandidatePath: fileCandidatePath,
             kind: classified.kind,
             lineAnchor: classified.parsed.lineAnchor,
+            headingAnchor: classified.parsed.headingAnchor,
             visibleLabel: display
         )
     }
@@ -763,11 +776,27 @@ enum MarkdownWikiLinkRewriter {
 
         let path = String(target[..<hash]).trimmingCharacters(in: .whitespacesAndNewlines)
         let fragment = String(target[hash...])
-        guard !path.isEmpty,
-              let lineAnchor = SourceLineAnchor.parse(fragment) else {
+        guard !path.isEmpty else { return nil }
+        if let lineAnchor = SourceLineAnchor.parse(fragment) {
+            return ParsedWikiTarget(path: path, lineAnchor: lineAnchor)
+        }
+        // `#L12` written wrong (`#L0`, `#L12-L11`, `#l12`) stays text rather than naming a heading.
+        let afterHash = fragment.utf8.dropFirst()
+        if let mark = afterHash.first, mark == UInt8(ascii: "L") || mark == UInt8(ascii: "l"),
+           let digit = afterHash.dropFirst().first, (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains(digit) {
             return nil
         }
-        return ParsedWikiTarget(path: path, lineAnchor: lineAnchor)
+        guard let heading = wikiHeadingAnchor(fragment) else { return nil }
+        return ParsedWikiTarget(path: path, lineAnchor: nil, headingAnchor: heading)
+    }
+
+    /// A wiki link's `#Heading`, which names the heading by its text, as
+    /// Obsidian writes it: matched by slug, so case and punctuation need not
+    /// be exact. Nil for an empty one.
+    private static func wikiHeadingAnchor(_ fragment: String) -> ReaderHeadingAnchor? {
+        let text = fragment.dropFirst().trimmingCharacters(in: .whitespaces)
+        let slug = ReaderOutline.slug(text)
+        return slug.isEmpty ? nil : .slug(slug)
     }
 
     /// Whether `text` holds the ASCII character `ascii`, by bytes: Foundation's

@@ -1140,9 +1140,8 @@ struct WorkspaceWikiLinkRenderingTests {
         "[[Sources/App.swift#L12-L]]",
         "[[Sources/App.swift#L12-Lx]]",
         "[[Sources/App.swift#l12]]",
-        "[[Sources/App.swift#Heading]]",
     ])
-    func malformedOrHeadingAnchorRemainsLiteral(source: String) throws {
+    func malformedLineAnchorRemainsLiteral(source: String) throws {
         let segments = FlatSegment.build(
             from: parseCommonMark("Open \(source)"),
             themeID: .dark,
@@ -1209,7 +1208,6 @@ struct WorkspaceWikiLinkRenderingTests {
         "[[~other/secrets.md]]",
         "[[file://hostname/tmp/foo.md]]",
         "[[file:/tmp/foo.md]]",
-        "[[/tmp/foo.md#Heading]]",
     ])
     func givenUnsupportedHostWikiLinkThenItRemainsLiteral(source: String) throws {
         let attributed = try textSegment(from: FlatSegment.build(
@@ -1388,10 +1386,6 @@ struct WorkspaceWikiLinkRenderingTests {
         AtomicWikiTableCase(
             content: "[[target|]]",
             expectedCells: ["[[target", "]]", "x", ""]
-        ),
-        AtomicWikiTableCase(
-            content: "[[notes#Heading|label]]",
-            expectedCells: ["[[notes#Heading", "label]]", "x", ""]
         ),
         AtomicWikiTableCase(
             content: "[[target|label",
@@ -1610,13 +1604,16 @@ struct WorkspaceWikiLinkRenderingTests {
         #expect(plainText(from: inlines) == "| [[note|label]] |")
     }
 
-    @Test func givenUnsupportedHeadingSuffixThenRawWikiSyntaxIsPreserved() throws {
-        let blocks = parseCommonMark("See [[notes/daily/2026-06-06#Heading|today heading]]")
+    @Test func aWikiLinkToAHeadingOpensItsNoteAtThatHeading() throws {
+        let blocks = parseCommonMark("See [[notes/daily/2026-06-06#Open Items|today's list]]")
         let segments = FlatSegment.build(from: blocks, themeID: .dark, workspaceID: "workspace-1")
         let attributed = try textSegment(from: segments)
 
-        #expect(String(attributed.characters) == "See [[notes/daily/2026-06-06#Heading|today heading]]")
-        #expect(attributed.runs.compactMap(\.link).isEmpty)
+        #expect(String(attributed.characters) == "See today's list")
+        let parsed = try #require(ResourceReferenceURL.parse(try firstLink(in: attributed)))
+        #expect(parsed.fileCandidatePath == "notes/daily/2026-06-06")
+        #expect(parsed.headingAnchor == .slug("open-items"))
+        #expect(parsed.lineAnchor == nil)
     }
 
     @Test func givenWikiSyntaxInsideInlineCodeThenItIsNotRewritten() throws {

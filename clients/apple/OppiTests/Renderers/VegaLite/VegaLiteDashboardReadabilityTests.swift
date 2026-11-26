@@ -1,0 +1,188 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import Oppi
+
+/// What a note of thirty charts needs to read well: one colour per category
+/// across its charts, axis labels that thin evenly instead of vanishing, a
+/// time axis that a single event does not stretch, and charts that keep their
+/// own height (and text size) inline.
+@Suite("Vega-Lite dashboard readability")
+@MainActor
+struct VegaLiteDashboardReadabilityTests {
+    private func chart(_ source: String) throws -> VegaLiteChart {
+        try VegaLiteChart.prepare(VegaLiteSpec.parse(source), files: [:], deadline: VegaLiteDeadline(seconds: 60))
+    }
+
+    private func layout(_ chart: VegaLiteChart, width: CGFloat = 360) -> VegaLiteLayout {
+        VegaLiteRenderer().layout(.native(chart), configuration: RenderConfiguration(fontSize: 14, maxWidth: width, theme: .fallback, displayMode: .document))
+    }
+
+    /// Bars by model, coloured by model.
+    private func modelBars(_ models: [String]) -> String {
+        let values = models.enumerated().map { #"{"model": "\#($0.element)", "cost": \#($0.offset + 1)}"# }.joined(separator: ",")
+        return #"""
+        {"data": {"values": [\#(values)]}, "mark": "bar",
+         "encoding": {"x": {"field": "model", "type": "nominal"}, "y": {"field": "cost", "type": "quantitative"},
+                      "color": {"field": "model", "type": "nominal"}}}
+        """#
+    }
+
+    /// Each bar's fill, by its model, in the order the chart draws them.
+    private func barFills(_ chart: VegaLiteChart) -> [String: CGColor] {
+        let drawn = layout(chart)
+        let models = drawn.interaction.legendChips.map(\.label)
+        let fills = drawn.interaction.legendChips.map(\.color)
+        return Dictionary(uniqueKeysWithValues: zip(models, fills))
+    }
+
+    // MARK: Palette
+
+    @Test func oneCategoryKeepsOneColourAcrossTheChartsOfANote() throws {
+        let colors = VegaLiteCategoryColors()
+        var first = try chart(modelBars(["opus", "sonnet"]))
+        first.categoryColors = colors.assign(first.paletteCategories())
+        // A later chart lists another model first: opus keeps its colour.
+        var second = try chart(modelBars(["grok", "opus", "gemini-flash"]))
+        second.categoryColors = colors.assign(second.paletteCategories())
+
+        let a = barFills(first), b = barFills(second)
+        #expect(a["opus"] == b["opus"])
+        #expect(b["grok"] != a["opus"] && b["grok"] != a["sonnet"])
+        #expect(b["gemini-flash"] != b["grok"] && b["gemini-flash"] != a["sonnet"])
+    }
+
+    @Test func twelveCategoriesDrawTwelveColours() throws {
+        let models = (1 ... 12).map { "model-\($0)" }
+        var bars = try chart(modelBars(models))
+        bars.categoryColors = VegaLiteCategoryColors().assign(bars.paletteCategories())
+        let fills = barFills(bars)
+        #expect(fills.count == 12)
+        #expect(Set(fills.values.map { $0.components ?? [] }).count == 12, "no colour repeats among twelve categories")
+        // The palette starts with the theme's accents, so a short chart looks as before.
+        #expect(fills["model-1"] == RenderTheme.fallback.diagramAccents[0])
+    }
+
+    @Test func aSpecsOwnColoursAreNotReassigned() throws {
+        let colors = VegaLiteCategoryColors()
+        _ = colors.assign([.string("Ride")])
+        let spec = #"""
+        {"data": {"values": [{"sport": "Run", "h": 1}, {"sport": "Ride", "h": 2}]}, "mark": "bar",
+         "encoding": {"x": {"field": "sport", "type": "nominal"}, "y": {"field": "h", "type": "quantitative"},
+                      "color": {"field": "sport", "type": "nominal", "scale": {"range": ["#ff0000", "#0000ff"]}}}}
+        """#
+        let ranged = try chart(spec)
+        #expect(ranged.paletteCategories().isEmpty, "a range the spec gives carries meaning; the note's palette leaves it alone")
+    }
+
+    // MARK: Axis labels
+
+    /// Thirteen categories down a 150 pt plot: one label line does not fit each band.
+    private static let crowded = #"""
+    {"height": 150, "data": {"values": [\#((1 ... 13).map { #"{"route": "route-\#(String(format: "%02d", $0))", "n": \#($0)}"# }.joined(separator: ","))]},
+     "mark": "bar",
+     "encoding": {"y": {"field": "route", "type": "nominal"}, "x": {"field": "n", "type": "quantitative"}}}
+    """#
+
+    @Test func aCrowdedBandAxisLabelsEveryOtherCategoryAndTicksEachOne() throws {
+        let drawn = layout(try chart(Self.crowded))
+        let plot = drawn.interaction.plot
+        let labels = drawn.items.compactMap { item -> String? in
+            if case .text(let text, _) = item, text.align == .right, text.string.hasPrefix("route-") { return text.string }
+            return nil
+        }
+        #expect(labels == ["route-01", "route-03", "route-05", "route-07", "route-09", "route-11", "route-13"])
+        let ticks = drawn.items.filter { item in
+            if case .segment(let a, let b, _, _, _, _) = item { return a.y == b.y && abs(b.x - plot.minX) < 0.5 && abs(b.x - a.x - 3) < 0.01 }
+            return false
+        }
+        #expect(ticks.count == 13, "every category keeps a tick, so the skipped ones show")
+    }
+
+    @Test func bandLabelStrideIsOneUntilLabelsCollide() {
+        #expect(ChartAxisLayout.bandLabelStride(step: 20, labelExtent: 14) == 1)
+        #expect(ChartAxisLayout.bandLabelStride(step: 14, labelExtent: 14) == 1)
+        #expect(ChartAxisLayout.bandLabelStride(step: 13.9, labelExtent: 14) == 2)
+        #expect(ChartAxisLayout.bandLabelStride(step: 4.6, labelExtent: 14) == 4)
+        #expect(ChartAxisLayout.bandLabelStride(step: 0, labelExtent: 14) == 1)
+    }
+
+    // MARK: Time axis
+
+    @Test func oneEventSpansTheDayAroundItNotADecade() throws {
+        let rare = try chart(#"""
+        {"data": {"values": [{"hour": "2026-11-24T10:00:00", "timeouts": 1}]}, "mark": "bar",
+         "encoding": {"x": {"field": "hour", "type": "temporal"}, "y": {"field": "timeouts", "type": "quantitative"}}}
+        """#)
+        let scales = VegaLiteScales(chart: rare, stacks: [:], plot: CGRect(x: 0, y: 0, width: 300, height: 200), theme: .fallback)
+        guard case .continuous(let x)? = scales.resolved[VegaLiteScales.Key(channel: .x, group: 0)]?.scale else {
+            Issue.record("x is a time scale")
+            return
+        }
+        let event = try #require(VegaLiteDateParser.parse("2026-11-24T10:00:00"))
+        #expect(x.domain.1 - x.domain.0 == 86_400_000)
+        #expect(x.domain.0 < event && event < x.domain.1)
+        let labels = layout(rare).items.compactMap { item -> String? in
+            if case .text(let text, _) = item { return text.string }
+            return nil
+        }
+        #expect(!labels.contains { $0.contains("2022") || $0.contains("2032") })
+    }
+
+    // MARK: Inline height
+
+    @Test func aNoteShowsAChartAtItsOwnHeightUpToTwoScreens() {
+        let tall = VegaLiteInlinePresentation(naturalSize: CGSize(width: 360, height: 900), availableWidth: 360, maxHeight: VegaLiteInlinePresentation.noteMaxHeight)
+        #expect(tall.height == 900)
+        #expect(!tall.isClipped)
+        #expect(tall.imageFrame.size == CGSize(width: 360, height: 900))
+
+        let huge = VegaLiteInlinePresentation(naturalSize: CGSize(width: 360, height: 2_400), availableWidth: 360, maxHeight: VegaLiteInlinePresentation.noteMaxHeight)
+        #expect(huge.height == VegaLiteInlinePresentation.noteMaxHeight)
+        #expect(huge.isClipped)
+        #expect(huge.imageFrame.size.height == 2_400, "clipped, never scaled: text keeps its size")
+    }
+
+    @Test func aChatBubbleClipsATallChartWithoutScalingIt() {
+        let tall = VegaLiteInlinePresentation(naturalSize: CGSize(width: 360, height: 900), availableWidth: 360, maxHeight: VegaLiteInlinePresentation.chatMaxHeight)
+        #expect(tall.height == VegaLiteInlinePresentation.chatMaxHeight)
+        #expect(tall.isClipped)
+        #expect(tall.imageFrame == CGRect(x: 0, y: 0, width: 360, height: 900))
+
+        let short = VegaLiteInlinePresentation(naturalSize: CGSize(width: 360, height: 240), availableWidth: 360, maxHeight: VegaLiteInlinePresentation.chatMaxHeight)
+        #expect(short.height == 240)
+        #expect(!short.isClipped)
+    }
+
+    // MARK: Table numbers
+
+    @Test func aColumnOfNumbersSharesItsDecimalsAndOtherColumnsStayAsWritten() {
+        let rows = NativeDataTableBlockView.alignedDecimals([
+            ["opus", "3.7", "12", "2026-11-24", ""],
+            ["sonnet", "12.25", "4", "2026-11-25", "n/a"],
+            ["grok", "-0.1234567", "", "2026-11-26", "1.5"],
+        ])
+        #expect(rows.map { $0[1] } == ["3.7000", "12.2500", "-0.1235"], "at most four decimals")
+        #expect(rows.map { $0[2] } == ["12", "4", ""], "whole numbers stay whole")
+        #expect(rows.map { $0[3] } == ["2026-11-24", "2026-11-25", "2026-11-26"])
+        #expect(rows.map { $0[4] } == ["", "n/a", "1.5"], "a column with text is left alone")
+        #expect(rows.map { $0[0] } == ["opus", "sonnet", "grok"])
+    }
+
+    // MARK: Shape
+
+    @Test func aShapeFieldDrawsOneSymbolPerCategory() throws {
+        let points = try chart(#"""
+        {"data": {"values": [{"x": 1, "y": 1, "route": "bluetooth"}, {"x": 2, "y": 2, "route": "speaker"}, {"x": 3, "y": 3, "route": "bluetooth"}]},
+         "mark": "point",
+         "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"},
+                      "shape": {"field": "route", "type": "nominal"}}}
+        """#)
+        let plot = layout(points).interaction.plot.insetBy(dx: -1, dy: -1)
+        let shapes = layout(points).items.compactMap { item -> String? in
+            if case .symbol(let center, _, let shape, _, _, _) = item, plot.contains(center) { return shape }
+            return nil
+        }
+        #expect(shapes == ["circle", "square", "circle"])
+    }
+}

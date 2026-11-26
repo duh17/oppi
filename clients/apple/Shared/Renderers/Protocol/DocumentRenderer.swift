@@ -175,6 +175,25 @@ struct RenderTheme: Sendable {
         [accentBlue, accentGreen, accentOrange, accentPurple, accentRed, accentYellow, accentCyan]
     }
 
+    /// The default categorical palette of a chart, fourteen colours: the
+    /// accents, then each accent mixed with the foreground (paler on a dark
+    /// theme, deeper on a light one), so an eighth category is not the first
+    /// colour again.
+    var categoricalAccents: [CGColor] {
+        let accents = diagramAccents
+        return accents + accents.map { Self.mix($0, foreground, 0.45) }
+    }
+
+    /// `a` moved `amount` of the way to `b`, in sRGB.
+    private static func mix(_ a: CGColor, _ b: CGColor, _ amount: CGFloat) -> CGColor {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let x = a.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              let y = b.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              x.count >= 4, y.count >= 4 else { return a }
+        let c = (0 ..< 3).map { x[$0] + (y[$0] - x[$0]) * amount }
+        return CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: x[3])
+    }
+
     /// Every token a mermaid renderer may paint, including syntax-mapped inks.
     var paletteInks: [CGColor] {
         [

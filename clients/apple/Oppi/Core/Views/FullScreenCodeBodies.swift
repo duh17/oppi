@@ -179,6 +179,8 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     private(set) var deferredInitialRenderTask: Task<Void, Never>?
     private(set) var asyncRenderTask: Task<Void, Never>?
     private var renderAheadTask: Task<Void, Never>?
+    /// The note's charts and file tables read ahead, with one line of progress over the page.
+    private let blockPrefetch = DocumentBlockPrefetch()
     private var scheduledRenderAheadFirstVisibleItem: Int?
     private(set) var latestSnapshot: ThinkingSnapshot
     private var pendingReaderPreferences: FullScreenReaderPreferences?
@@ -337,8 +339,13 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         lineAnchorHighlightView.backgroundColor = .clear
         lineAnchorHighlightView.isOpaque = false
         addSubview(lineAnchorHighlightView)
+        let blockProgress = blockPrefetch.progressView
+        blockProgress.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blockProgress)
 
         NSLayoutConstraint.activate([
+            blockProgress.centerXAnchor.constraint(equalTo: centerXAnchor),
+            blockProgress.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -12),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
             collectionView.topAnchor.constraint(equalTo: topAnchor),
@@ -674,6 +681,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
 
         let cycleStart = MarkdownStreamingPerf.timestampNs()
         currentConfig = config
+        startChartPrefetch(config)
         let shouldResolveFileLines = !config.isStreaming
             && (config.reviewCommentSourceContext?.filePath != nil || config.lineAnchor != nil)
         if shouldRenderLargeCompletedSnapshotAsync(config: config, shouldResolveFileLines: shouldResolveFileLines) {
@@ -718,6 +726,22 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         }
 
         viewportOwner.scheduleFollowTail()
+    }
+
+    /// Reads and prepares the note's charts and file tables in the background
+    /// (`VegaLiteChartLoader.prefetch`): the reader lays out only the first
+    /// screens, and a block it reaches later then draws from the cache at once.
+    /// A reader that cannot scroll (an inline tool row) shows only its top.
+    private func startChartPrefetch(_ config: AssistantMarkdownContentView.Configuration) {
+        guard !config.isStreaming, collectionView.isScrollEnabled else {
+            blockPrefetch.cancel()
+            return
+        }
+        blockPrefetch.start(
+            document: config.content,
+            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: config.sourceDirectory),
+            palette: themeID.palette
+        )
     }
 
     private func shouldRenderLargeCompletedSnapshotAsync(

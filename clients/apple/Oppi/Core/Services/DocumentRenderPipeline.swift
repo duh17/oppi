@@ -516,6 +516,19 @@ enum DocumentRenderPipeline {
         }
     }
 
+    /// The raster `renderInlineGraphicalImage` keeps for these arguments, if
+    /// it is cached; nothing is laid out or drawn.
+    static func cachedInlineGraphicalImage<R: GraphicalDocumentRenderer>(
+        renderer: R,
+        identity: String,
+        config: RenderConfiguration,
+        scale: CGFloat
+    ) -> (image: UIImage, size: CGSize)? {
+        let key = renderCacheKey(kind: documentKind(R.self), text: identity, config: config, scale: scale)
+        guard let hit = renderCache.cache.object(forKey: key), let image = hit.image else { return nil }
+        return (image: image, size: hit.size)
+    }
+
     private static func documentKind<R>(_: R.Type) -> String {
         "graphical-document:\(String(reflecting: R.self))"
     }

@@ -49,6 +49,16 @@ enum ChartAxisLayout {
         theme.foregroundDim.copy(alpha: 0.45) ?? theme.foregroundDim
     }
 
+    // MARK: Band labels
+
+    /// How many categories one band-axis label covers: 1 when a label fits in
+    /// each band's `step`, else the smallest uniform stride whose labels clear each
+    /// other (`labelExtent` is a label's height on y, its width plus a gap on x).
+    nonisolated static func bandLabelStride(step: CGFloat, labelExtent: CGFloat) -> Int {
+        guard step > 0, labelExtent > step else { return 1 }
+        return Int((labelExtent / step).rounded(.up))
+    }
+
     // MARK: Y ticks
 
     /// The y ticks whose labels fit one column: walk down from the top tick — the range end, which a

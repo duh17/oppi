@@ -463,6 +463,16 @@ struct VegaLiteLayout: Sendable {
             path.addLines(between: [CGPoint(x: c.x, y: c.y + r * 1.2), CGPoint(x: c.x + r * 1.1, y: c.y - r * 0.8), CGPoint(x: c.x - r * 1.1, y: c.y - r * 0.8)])
             path.closeSubpath()
             return path
+        case "triangle-right":
+            let path = CGMutablePath()
+            path.addLines(between: [CGPoint(x: c.x + r * 1.2, y: c.y), CGPoint(x: c.x - r * 0.8, y: c.y + r * 1.1), CGPoint(x: c.x - r * 0.8, y: c.y - r * 1.1)])
+            path.closeSubpath()
+            return path
+        case "triangle-left":
+            let path = CGMutablePath()
+            path.addLines(between: [CGPoint(x: c.x - r * 1.2, y: c.y), CGPoint(x: c.x + r * 0.8, y: c.y + r * 1.1), CGPoint(x: c.x + r * 0.8, y: c.y - r * 1.1)])
+            path.closeSubpath()
+            return path
         case "cross":
             let a = r * 0.35
             let path = CGMutablePath()

@@ -26,6 +26,11 @@ struct VegaLiteChart: Equatable, Sendable {
     /// axes and colours hold still while series come and go (as Vega-Lite's
     /// interactive legend, which fades them by opacity, keeps its axes).
     var hiddenSeries: Set<VegaLiteValue> = []
+    /// The document's colour for each category this chart colours by with the
+    /// default palette (`paletteCategories`): an index into the theme's
+    /// categorical colours, so one value is one colour in every chart of a
+    /// message or note. A category not listed takes its place in the domain.
+    var categoryColors: [VegaLiteValue: Int] = [:]
     /// Small multiples, in reading order: a facet's panels (one per value,
     /// or per row and column value) or a concat's views. Empty for one view.
     var panels: [Panel] = []
@@ -94,6 +99,27 @@ struct VegaLiteChart: Equatable, Sendable {
         let url: String
         let type: String
         let format: Spec.DataFormat
+    }
+
+    // MARK: Palette
+
+    /// The categories a nominal colour, fill or stroke field draws in the
+    /// default palette (no `range` or `scheme`), in each domain's order.
+    func paletteCategories() -> [VegaLiteValue] {
+        var seen = Set<VegaLiteValue>()
+        var categories: [VegaLiteValue] = []
+        for layer in layers {
+            for channel in [Spec.Channel.color, .fill, .stroke] {
+                guard let def = layer.encoding[channel]?.field, let field = def.field, def.type == .nominal,
+                      let scale = def.scale, scale.range == nil, scale.scheme == nil, scale.type == nil || scale.type == "ordinal",
+                      let column = layer.table.column(field) else { continue }
+                let values = scale.domain ?? VegaLiteValue.domain(
+                    layer.table.rows.map { column < $0.count ? $0[column] : .null }, sort: def.sort
+                )
+                for value in values where seen.insert(value).inserted { categories.append(value) }
+            }
+        }
+        return categories
     }
 
     // MARK: Requests

@@ -121,7 +121,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
 
     private static let fonts = OSAllocatedUnfairLock<[FontKey: CTFont]>(uncheckedState: [:])
 
-    private var labelFont: CTFont { Self.font(size: labelSize) }
+    var labelFont: CTFont { Self.font(size: labelSize) }
 
     // MARK: Axis model
 
@@ -252,7 +252,13 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         // the tallest plot.
         let labelLine = labelSize * 1.4
         let xLabelHeight = xLabelBlockHeight(axes.first { $0.orient == "bottom" || $0.orient == "top" })
-        let headerHeight = smallSize * 1.4 + 2
+        // A panel's header wraps to two lines before it truncates.
+        let headers: [Int: (text: String, height: CGFloat)] = Dictionary(uniqueKeysWithValues: grid.panels.compactMap { panel in
+            guard chart.panels.indices.contains(panel), let title = chart.panels[panel].title else { return nil }
+            let wrapped = MermaidTextUtils.wrapTextTruncated(title, font: titleFont, fontSize: smallSize, maxWidth: plotWidth, maxLines: 2)
+            let lines = CGFloat(wrapped.split(separator: "\n", omittingEmptySubsequences: false).count)
+            return (panel, (wrapped, lines * smallSize * 1.4 + 2))
+        })
         let panelAxes: [[AxisPlan]] = grid.panels.map { panel in
             axes.filter { keyPanels[$0.key]?.contains(panel) == true }.map { plan in
                 var plan = plan
@@ -272,8 +278,9 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         for row in 0 ..< grid.rows {
             let members = grid.panels.filter { grid.row($0) == row }
             var top: CGFloat = 0, bottom: CGFloat = 0, height: CGFloat = 0
+            let rowHeader = members.compactMap { headers[$0]?.height }.max() ?? 0
             for panel in members {
-                var above: CGFloat = chart.panels.indices.contains(panel) && chart.panels[panel].title != nil ? headerHeight : 0
+                var above: CGFloat = headers[panel] == nil ? 0 : rowHeader
                 let yTitles = ownTitles(panel, .y).map { titleHeight($0, width: plotWidth) }
                 if let tallest = yTitles.max() { above += tallest + Axis.axisTitleGap }
                 if panelAxes[panel].contains(where: { $0.orient == "top" && $0.axis.labels }) { above += xLabelHeight + Axis.xLabelGap }
@@ -286,10 +293,10 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
             for panel in members {
                 var cursor = y
                 let left = plotLefts[grid.column(panel)]
-                if chart.panels.indices.contains(panel), let title = chart.panels[panel].title {
-                    let text = ChartAxisLayout.truncateToWidth(title, maxWidth: plotWidth, font: titleFont)
-                    front.append(.text(VegaLiteLayout.Text(string: text, origin: CGPoint(x: left, y: cursor), width: plotWidth, align: .center, fontSize: smallSize, color: theme.foreground), clip: nil))
-                    cursor += headerHeight
+                if let header = headers[panel] {
+                    // Bottom-aligned, so one-line headers in a row of two-line ones sit on the plot.
+                    front.append(.text(VegaLiteLayout.Text(string: header.text, origin: CGPoint(x: left, y: cursor + rowHeader - header.height), width: plotWidth, align: .center, fontSize: smallSize, color: theme.foreground), clip: nil))
+                    cursor += rowHeader
                 }
                 for plan in ownTitles(panel, .y) {
                     let isRight = plan.orient == "right"
@@ -660,21 +667,6 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         return text
     }
 
-    private func xLabelBlockHeight(_ plan: AxisPlan?) -> CGFloat {
-        guard let plan, plan.axis.labels else { return 0 }
-        let line = labelSize * 1.4
-        let angle = abs((plan.axis.labelAngle ?? defaultLabelAngle(plan)) * .pi / 180)
-        guard angle > 0.01 else { return line }
-        let widest = plan.labels.map { min(MermaidTextUtils.lineWidth($0, font: labelFont), 120) }.max() ?? 0
-        return min(widest * sin(angle) + line * cos(angle), 140)
-    }
-
-    private func defaultLabelAngle(_ plan: AxisPlan) -> Double {
-        // Vega-Lite turns discrete x labels to -90° by default; a phone reads
-        // them flat, skipping the ones that would collide.
-        0
-    }
-
     private func drawGrid(_ axes: [AxisPlan], scales: VegaLiteScales, plot: CGRect) {
         for plan in axes {
             guard let resolved = scales.resolved[plan.key], case .continuous = resolved.scale else { continue }
@@ -690,72 +682,6 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
                     back.append(.segment(CGPoint(x: plot.minX, y: p), CGPoint(x: plot.maxX, y: p), stroke: Axis.gridColor(theme), width: 0.5, dash: [], clip: nil))
                 }
             }
-        }
-    }
-
-    private func drawAxis(_ plan: AxisPlan, scales: VegaLiteScales, plot: CGRect, labelLine: CGFloat) {
-        guard let resolved = scales.resolved[plan.key] else { return }
-        let lineColor = Axis.axisLineColor(theme)
-        if plan.axis.domain {
-            switch plan.orient {
-            case "left": front.append(.segment(CGPoint(x: plot.minX, y: plot.minY), CGPoint(x: plot.minX, y: plot.maxY), stroke: lineColor, width: 1, dash: [], clip: nil))
-            case "right": front.append(.segment(CGPoint(x: plot.maxX, y: plot.minY), CGPoint(x: plot.maxX, y: plot.maxY), stroke: lineColor, width: 1, dash: [], clip: nil))
-            case "top": front.append(.segment(CGPoint(x: plot.minX, y: plot.minY), CGPoint(x: plot.maxX, y: plot.minY), stroke: lineColor, width: 1, dash: [], clip: nil))
-            default: front.append(.segment(CGPoint(x: plot.minX, y: plot.maxY), CGPoint(x: plot.maxX, y: plot.maxY), stroke: lineColor, width: 1, dash: [], clip: nil))
-            }
-        }
-        guard plan.axis.labels, !plan.ticks.isEmpty else { return }
-        let font = labelFont
-        let positions = plan.ticks.map { resolved.scale.position($0) }
-        if plan.key.channel == .y {
-            // Keep labels inside the plot's span, then skip collisions from the top down.
-            let indexed = positions.indices.compactMap { i -> (Int, CGFloat)? in
-                guard let p = positions[i], p >= plot.minY - 1, p <= plot.maxY + 1 else { return nil }
-                return (i, p)
-            }.sorted { $0.1 > $1.1 }
-            let shown = Axis.shownYTickIndices(positions: indexed.map(\.1), labelHeight: labelLine)
-            for s in shown {
-                let (i, p) = indexed[s]
-                let text = ChartAxisLayout.truncateToWidth(plan.labels[i], maxWidth: contentWidth * 0.4, font: font)
-                let isLeft = plan.orient != "right"
-                let w = MermaidTextUtils.lineWidth(text, font: font)
-                let x = isLeft ? plot.minX - Axis.yLabelGap - w : plot.maxX + Axis.yLabelGap
-                front.append(.text(VegaLiteLayout.Text(string: text, origin: CGPoint(x: x, y: p - labelLine / 2 + 1), width: w + 1, align: isLeft ? .right : .left, fontSize: labelSize, color: theme.foregroundDim), clip: nil))
-            }
-            return
-        }
-        let labelY = plan.orient == "top" ? plot.minY - Axis.xLabelGap - xLabelBlockHeight(plan) : plot.maxY + Axis.xLabelGap
-        let angle = (plan.axis.labelAngle ?? 0) * .pi / 180
-        let indexed = positions.indices.compactMap { i -> (Int, CGFloat)? in
-            guard let p = positions[i], p >= plot.minX - 1, p <= plot.maxX + 1 else { return nil }
-            return (i, p)
-        }
-        if abs(angle) > 0.01 {
-            // Turned labels: keep one per text height along the axis.
-            let spacing = labelLine / max(abs(sin(angle)), 0.25)
-            var lastX = -CGFloat.infinity
-            for (i, p) in indexed where p - lastX >= spacing {
-                lastX = p
-                let text = ChartAxisLayout.truncateToWidth(plan.labels[i], maxWidth: 120, font: font)
-                let w = MermaidTextUtils.lineWidth(text, font: font)
-                let pivot = CGPoint(x: p, y: labelY + (plan.orient == "top" ? xLabelBlockHeight(plan) : 0))
-                let origin = angle < 0 ? CGPoint(x: p - w, y: pivot.y - labelLine / 2) : CGPoint(x: p, y: pivot.y - labelLine / 2)
-                front.append(.text(VegaLiteLayout.Text(string: text, origin: origin, width: w + 1, align: angle < 0 ? .right : .left, fontSize: labelSize, color: theme.foregroundDim, rotation: (pivot, angle)), clip: nil))
-            }
-            return
-        }
-        let labels = indexed.map { plan.labels[$0.0] }
-        let shown = Axis.xLabelsToShow(
-            labels: labels,
-            widths: labels.map { MermaidTextUtils.lineWidth($0, font: font) },
-            slotCenters: indexed.map(\.1),
-            minGap: Axis.xLabelMinGap,
-            // Keep the last label off the canvas edge: full screen has no margin around it.
-            maxWidth: width - Axis.outerMargin / 2,
-            font: font
-        )
-        for item in shown {
-            front.append(.text(VegaLiteLayout.Text(string: item.text, origin: CGPoint(x: item.x, y: labelY), width: item.width + 1, align: .center, fontSize: labelSize, color: theme.foregroundDim), clip: nil))
         }
     }
 }
@@ -911,6 +837,13 @@ extension VegaLiteLayoutBuilder {
                 stroke: mark.stroke.flatMap { VegaLiteColor(css: $0)?.cgColor }
             )
         }
+    }
+
+    /// The row's symbol: a constant shape name, or its value through the shape scale.
+    private func shape(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> String? {
+        guard let read = read(.shape, index, row) else { return nil }
+        if read.isLiteral { return read.value.string }
+        return (read.scale ?? scales.scale(.shape, layer: index)?.scale)?.shape(read.value)
     }
 
     private func number(_ channel: Spec.Channel, _ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> Double? {
@@ -1349,7 +1282,7 @@ extension VegaLiteLayoutBuilder {
             let area = number(.size, index, row, scales: scales) ?? mark.size ?? 30
             let radius = CGFloat((max(area, 1) / Double.pi).squareRoot())
             let (fill, stroke) = colors(index, row, scales: scales)
-            let shape = effective(.shape, index, row).map(\.value.string) ?? mark.shape ?? defaultShape
+            let shape = shape(index, row, scales: scales) ?? mark.shape ?? defaultShape
             // One fill per mark: a single path of thousands of circles is 23× slower.
             marks.append(.symbol(
                 CGPoint(x: x, y: y), radius: radius, shape: shape,

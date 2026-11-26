@@ -10,11 +10,18 @@ extension VegaLiteLayoutBuilder {
             case swatches([(value: VegaLiteValue, label: String, color: CGColor)], lines: Bool)
             case gradient(colors: [CGColor], labels: [(CGFloat, String)])
             case steps(colors: [CGColor], labels: [String])
+            /// A shape scale of its own field: each category's symbol.
+            case symbols([(label: String, shape: String)])
         }
         var key: VegaLiteScales.Key
         var title: String?
         var orient: String
         var kind: Kind
+        /// The field the legend lists.
+        var field: String?
+        /// A shape scale on the same field as these swatches: each draws its symbol, as
+        /// Vega-Lite merges the two legends.
+        var shapes: VegaLiteScales.Scale?
     }
 
     /// The colour legend whose chips show and hide series: the first legend
@@ -26,8 +33,11 @@ extension VegaLiteLayoutBuilder {
     func legendPlans(_ scales: VegaLiteScales) -> [LegendPlan] {
         var plans: [LegendPlan] = []
         var seen = Set<String>()
-        for key in scales.resolved.keys.sorted(by: { ($0.channel.rawValue, $0.group) < ($1.channel.rawValue, $1.group) }) {
-            guard VegaLiteScales.colorChannels.contains(key.channel), let resolved = scales.resolved[key] else { continue }
+        // Shape last, so a shape on a colour legend's field joins that legend.
+        let order = { (key: VegaLiteScales.Key) in (key.channel == .shape ? 1 : 0, key.channel.rawValue, key.group) }
+        for key in scales.resolved.keys.sorted(by: { order($0) < order($1) }) {
+            guard VegaLiteScales.colorChannels.contains(key.channel) || key.channel == .shape,
+                  let resolved = scales.resolved[key] else { continue }
             guard let primary = resolved.defs.first(where: { $0.field != nil }) ?? resolved.defs.first,
                   let legend = primary.legend else { continue }
             let title: String? = switch legend.title {
@@ -62,13 +72,25 @@ extension VegaLiteLayoutBuilder {
                 kind = .gradient(colors: colors, labels: labels)
             case .thresholdColor(let thresholds, let colors):
                 kind = .steps(colors: colors, labels: thresholds.map { legendLabel(.number($0)) })
+            case .ordinalShape(let domain, let shapes) where !shapes.isEmpty:
+                if let index = plans.firstIndex(where: { plan in
+                    if case .swatches = plan.kind { plan.field != nil && plan.field == primary.field } else { false }
+                }) {
+                    plans[index].shapes = resolved.scale
+                    continue
+                }
+                let entries = (legend.values ?? domain).compactMap { value -> (label: String, shape: String)? in
+                    resolved.scale.shape(value).map { (legendLabel(value), $0) }
+                }
+                guard !entries.isEmpty else { continue }
+                kind = .symbols(entries)
             default:
                 continue
             }
             let id = "\(title ?? "")|\(key.channel.rawValue)"
             guard !seen.contains(id) else { continue }
             seen.insert(id)
-            plans.append(LegendPlan(key: key, title: title, orient: legend.orient ?? "bottom", kind: kind))
+            plans.append(LegendPlan(key: key, title: title, orient: legend.orient ?? "bottom", kind: kind, field: primary.field))
         }
         return plans
     }
@@ -104,7 +126,10 @@ extension VegaLiteLayoutBuilder {
                         front.append(.rect(chip, fill: theme.foreground.copy(alpha: hidden ? 0.03 : 0.08), stroke: nil, lineWidth: 0, corners: .init(topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius), clip: nil))
                         legendChips.append(VegaLiteInteraction.LegendChip(value: entry.value, label: entry.label, color: entry.color, rect: chip))
                     }
-                    if hidden {
+                    if let shape = legend.shapes?.shape(entry.value) {
+                        let center = CGPoint(x: swatch.midX, y: swatch.midY)
+                        front.append(.symbol(center, radius: swatch.width / 2.4, shape: shape, fill: hidden ? nil : color, stroke: hidden ? (color, 1.5) : nil, clip: nil))
+                    } else if hidden {
                         front.append(.rect(swatch.insetBy(dx: 0.75, dy: 0.75), fill: nil, stroke: color, lineWidth: 1.5, corners: .init(topLeft: 2, topRight: 2, bottomRight: 2, bottomLeft: 2), clip: nil))
                     } else if lines {
                         front.append(.segment(CGPoint(x: swatch.minX, y: swatch.midY), CGPoint(x: swatch.maxX, y: swatch.midY), stroke: color, width: 2.5, dash: [], clip: nil))
@@ -116,6 +141,23 @@ extension VegaLiteLayoutBuilder {
                 }
                 // Chips stand 3 pt above and below their text; keep rows apart.
                 y += row.height + (isSeries ? 4 : 0)
+            }
+            return y
+        case .symbols(let entries):
+            let rows = Axis.wrapLegend(
+                items: entries.enumerated().map { ($0.offset, $0.element.label) }, font: font, fontSize: smallSize,
+                maxWidth: contentWidth, itemPadding: 0
+            )
+            for row in rows {
+                var x = Axis.outerMargin
+                for item in row.items {
+                    let swatch = CGRect(x: x, y: y + 1, width: Axis.swatchSize, height: Axis.swatchSize)
+                    let center = CGPoint(x: swatch.midX, y: swatch.midY)
+                    front.append(.symbol(center, radius: swatch.width / 2.4, shape: entries[item.seriesIndex].shape, fill: theme.foregroundDim, stroke: nil, clip: nil))
+                    front.append(.text(VegaLiteLayout.Text(string: item.text, origin: CGPoint(x: swatch.maxX + Axis.swatchTextGap, y: y), fontSize: smallSize, color: theme.foreground), clip: nil))
+                    x += item.width + Axis.legendItemGap
+                }
+                y += row.height
             }
             return y
         case .gradient(let colors, let labels):

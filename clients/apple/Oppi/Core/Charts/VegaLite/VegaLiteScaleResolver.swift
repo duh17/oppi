@@ -21,6 +21,8 @@ struct VegaLiteScales {
         /// Continuous values to a numeric range (opacity, size, strokeWidth).
         case continuousNumber(VegaLiteContinuousScale)
         case ordinalNumber([VegaLiteValue], [Double])
+        /// Discrete values to symbol names (the shape channel).
+        case ordinalShape([VegaLiteValue], [String])
     }
 
     /// A scale's identity: its channel, the layer it is independent to (else
@@ -84,7 +86,7 @@ struct VegaLiteScales {
             var values: [VegaLiteValue] = []
         }
         var contributions: [Key: Contribution] = [:]
-        let channels: [Spec.Channel] = [.x, .x2, .y, .y2, .xOffset, .yOffset, .color, .fill, .stroke, .opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth]
+        let channels: [Spec.Channel] = [.x, .x2, .y, .y2, .xOffset, .yOffset, .color, .fill, .stroke, .opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth, .shape]
         for (index, layer) in chart.layers.enumerated() {
             for channel in channels {
                 guard let channelDef = layer.encoding[channel] else { continue }
@@ -142,7 +144,8 @@ struct VegaLiteScales {
                 plot: plot,
                 theme: theme,
                 isUTC: isUTC,
-                stacked: layerIndexes.contains { stacks[$0]?.measure == key.channel }
+                stacked: layerIndexes.contains { stacks[$0]?.measure == key.channel },
+                categoryColors: chart.categoryColors
             )
             resolved[key] = Resolved(
                 scale: scale, type: type, defs: defs, isTime: isTime, isUTC: isUTC, timeUnit: unit, layers: layerIndexes
@@ -220,7 +223,8 @@ struct VegaLiteScales {
         plot: CGRect,
         theme: RenderTheme,
         isUTC: Bool,
-        stacked: Bool
+        stacked: Bool,
+        categoryColors: [VegaLiteValue: Int]
     ) -> Scale {
         let spec = spec ?? Spec.Scale()
         let isPosition = channel == .x || channel == .y
@@ -262,7 +266,14 @@ struct VegaLiteScales {
             }
             if discrete {
                 let domain = discreteDomain(values, explicit: spec.domain, sort: sort)
-                var colors = colorList(spec, count: domain.count, theme: theme, ordinal: type == .ordinal)
+                var colors: [CGColor]
+                if type == .nominal, spec.range == nil, spec.scheme == nil, !domain.isEmpty {
+                    // The document's colour per category (`VegaLiteChart.categoryColors`).
+                    let palette = theme.categoricalAccents
+                    colors = domain.enumerated().map { i, value in palette[(categoryColors[value] ?? i) % palette.count] }
+                } else {
+                    colors = colorList(spec, count: domain.count, theme: theme, ordinal: type == .ordinal)
+                }
                 if spec.reverse { colors.reverse() }
                 return .ordinalColor(domain, colors)
             }
@@ -279,6 +290,15 @@ struct VegaLiteScales {
             }
             if spec.reverse { stops.reverse() }
             return .sequentialColor(VegaLiteContinuousScale(kind: kind, domain: domain, range: (0, 1), clamp: true), stops: stops, mid: spec.domainMid)
+        }
+
+        if channel == .shape {
+            // A shape field names categories, as Vega-Lite's `symbol` range draws
+            // them; `scale: null` takes its values as shape names.
+            guard hasScale else { return .ordinalShape([], []) }
+            let domain = discreteDomain(values, explicit: spec.domain, sort: sort)
+            let range = spec.range?.map(\.string).filter { !$0.isEmpty } ?? []
+            return .ordinalShape(domain, range.isEmpty ? Self.symbolRange : range)
         }
 
         // Opacity, size, stroke width.
@@ -316,6 +336,11 @@ struct VegaLiteScales {
         }
     }
 
+    /// Vega's default `symbol` range.
+    static let symbolRange = ["circle", "square", "triangle-up", "cross", "diamond", "triangle-right", "triangle-down", "triangle-left"]
+
+    private static let dayMs = 86_400_000.0
+
     static func continuousDomain(
         _ values: [VegaLiteValue],
         spec: Spec.Scale,
@@ -349,7 +374,12 @@ struct VegaLiteScales {
         if let domainMin = spec.domainMin { lo = domainMin }
         if let domainMax = spec.domainMax { hi = domainMax }
         if lo == hi {
-            if lo == 0 { hi = 1 } else { lo -= abs(lo) * 0.1; hi += abs(hi) * 0.1 }
+            if kind == .time || kind == .utc {
+                // One instant (a single rare event): the day around it. A tenth of
+                // its epoch milliseconds spread one event over a decade.
+                lo -= Self.dayMs / 2
+                hi += Self.dayMs / 2
+            } else if lo == 0 { hi = 1 } else { lo -= abs(lo) * 0.1; hi += abs(hi) * 0.1 }
         }
         if spec.nice ?? niceDefault, kind == .linear || kind == .sqrt, spec.domainMin == nil, spec.domainMax == nil {
             (lo, hi) = VegaLiteContinuousScale.niced(lo, hi)
@@ -379,7 +409,7 @@ struct VegaLiteScales {
         if ordinal, let ramp = VegaLiteScheme.ramp("blues") {
             return sampled(ramp, count: count)
         }
-        let accents = theme.diagramAccents
+        let accents = theme.categoricalAccents
         return (0..<max(count, 1)).map { accents[$0 % accents.count] }
     }
 
@@ -431,6 +461,15 @@ extension VegaLiteScales.Scale {
         default:
             return nil
         }
+    }
+
+    /// The symbol a shape scale gives `value`: its value itself when the
+    /// field holds shape names (`scale: null`).
+    func shape(_ value: VegaLiteValue) -> String? {
+        guard case .ordinalShape(let domain, let shapes) = self else { return nil }
+        guard !shapes.isEmpty else { return value.string }
+        guard let i = domain.firstIndex(of: value) ?? domain.firstIndex(where: { VegaLiteValue.looseEquals($0, value) }) else { return nil }
+        return shapes[i % shapes.count]
     }
 
     func number(_ value: VegaLiteValue) -> Double? {

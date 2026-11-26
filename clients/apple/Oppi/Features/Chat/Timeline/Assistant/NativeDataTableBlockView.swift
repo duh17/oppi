@@ -15,9 +15,14 @@ import UIKit
 /// accessibility activation, shares the row's category and id-like columns
 /// (`VegaLiteLinking.tapColumns`); the highlighted row again clears it.
 ///
-/// The grid shows at most `maxRows` rows and stands at most `maxGridHeight`
-/// tall, scrolling inside; a highlight changes colours only, so the block never
-/// changes size while a chart is scrubbed.
+/// The grid shows at most `maxRows` rows and stands as tall as its rows, up to
+/// `maxGridHeight`. A vertical swipe on it always moves the page
+/// (`DelimitedTableRenderView.sitsInScrollingPage`); a longer table shows how
+/// many rows it has and opens whole full screen, and a linked row past its
+/// first rows still scrolls into the grid. A highlight changes colours only, so
+/// the block never changes size while a chart is scrubbed. A column of plain
+/// numbers shows each with as many decimals as the column's longest
+/// (`alignedDecimals`).
 @MainActor
 final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private let codeBlockView = NativeCodeBlockView()
@@ -35,6 +40,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         return stack
     }()
     private var gridView: DelimitedTableRenderView?
+    /// Under a grid taller than `maxGridHeight`: opens the whole table full screen.
+    private var allRowsButton: UIButton?
     private var cardView: VegaLiteFallbackCardView?
     private var bodyHeight: NSLayoutConstraint?
     /// Selections when no enclosing document shares its own.
@@ -59,8 +66,9 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
 
     /// The most rows a block shows (view grammar: a data file holds at most 5,000).
     static let maxRows = 5_000
-    /// The tallest the grid stands inline; a longer table scrolls inside it.
-    static let maxGridHeight: CGFloat = 320
+    /// The tallest the grid stands inline, about sixteen rows; a longer table
+    /// offers its rows full screen.
+    static let maxGridHeight: CGFloat = 600
     private static let loadingHeight: CGFloat = 96
 
     override init(frame: CGRect) {
@@ -173,6 +181,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private func removeBody() {
         gridView?.removeFromSuperview()
         gridView = nil
+        allRowsButton?.removeFromSuperview()
+        allRowsButton = nil
         cardView?.removeFromSuperview()
         cardView = nil
         statusLabel.removeFromSuperview()
@@ -213,6 +223,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
                 kind: block.fence.language == "tsv" ? .tsv : .csv, source: "", table: Self.grid(shown, totalRows: table.count)
             )
             let grid = DelimitedTableRenderView(plan: plan, palette: palette)
+            grid.sitsInScrollingPage = true
             grid.layer.cornerRadius = 8
             grid.clipsToBounds = true
             rows = VegaLiteLinkedRows(table: shown)
@@ -224,8 +235,34 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
             ).height
             setBodyHeight(min(fitted, Self.maxGridHeight), for: grid)
+            if fitted > Self.maxGridHeight + 0.5 { addAllRowsButton(rowCount: table.count, grid: grid, palette: palette) }
             showLinks(reveal: false)
         }
+    }
+
+    /// "All N rows" under a grid that shows only its first rows: the table
+    /// full screen, where it scrolls both ways.
+    private func addAllRowsButton(rowCount: Int, grid: DelimitedTableRenderView, palette: ThemePalette) {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "All \(rowCount) rows")
+        configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
+        configuration.imagePadding = 6
+        configuration.buttonSize = .small
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
+        let name = block?.fence["src"].map(VegaLiteTable.fileName) ?? "table.\(block?.fence.language ?? "csv")"
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self, weak grid] _ in
+            guard let self, let grid else { return }
+            // TSV, so a comma inside a cell stays one cell.
+            let tsv = (name as NSString).deletingPathExtension + ".tsv"
+            ToolTimelineRowPresentationHelpers.presentFullScreenContent(
+                .document(.delimitedTable(text: grid.copyText(.tsv), filePath: tsv)), from: self
+            )
+        })
+        button.tintColor = palette.ui.syntaxKeyword
+        button.contentHorizontalAlignment = .leading
+        button.accessibilityIdentifier = "dataTable.allRows"
+        stack.addArrangedSubview(button)
+        allRowsButton = button
     }
 
     /// The rows as the grid shows them: every cell as text, under the grid's
@@ -240,12 +277,58 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             return String(text.prefix(limits.maxCellCharacters))
         }
         let headers = table.fields.prefix(columns).map(clip)
-        let rows = table.rows.map { row in (0 ..< columns).map { $0 < row.count ? clip(row[$0].isNull ? "" : row[$0].string) : "" } }
+        let rows = alignedDecimals(table.rows.map { row in (0 ..< columns).map { $0 < row.count ? clip(row[$0].isNull ? "" : row[$0].string) : "" } })
         return DelimitedTable(
             headers: headers, rows: rows, columnCount: columns,
             totalRowCount: totalRows + 1, totalColumnCount: table.fields.count,
             truncatedRows: totalRows > table.count, truncatedColumns: table.fields.count > columns, truncatedCells: clipped
         )
+    }
+
+    /// Each column whose cells are all plain decimal numbers, written with the
+    /// same number of decimals (the column's most, up to four), so a column of
+    /// right-aligned numbers lines up on its point. Other columns, and empty
+    /// cells, stay as written.
+    static func alignedDecimals(_ rows: [[String]]) -> [[String]] {
+        guard let width = rows.first?.count, width > 0 else { return rows }
+        var rows = rows
+        for column in 0 ..< width {
+            var decimals = 0
+            var numeric = false
+            for row in rows where column < row.count && !row[column].isEmpty {
+                guard let places = decimalPlaces(row[column]) else { numeric = false; break }
+                numeric = true
+                decimals = max(decimals, places)
+            }
+            decimals = min(decimals, 4)
+            guard numeric, decimals > 0 else { continue }
+            for index in rows.indices where column < rows[index].count && !rows[index][column].isEmpty {
+                let cell = rows[index][column]
+                guard let places = decimalPlaces(cell), places != decimals else { continue }
+                if places < decimals {
+                    rows[index][column] = cell + (places == 0 ? "." : "") + String(repeating: "0", count: decimals - places)
+                } else if let value = Double(cell) {
+                    rows[index][column] = String(format: "%.\(decimals)f", value)
+                }
+            }
+        }
+        return rows
+    }
+
+    /// The digits after the point of a plain decimal (`-12`, `3.50`), or nil for anything else.
+    private static func decimalPlaces(_ text: String) -> Int? {
+        var digits = 0, places = 0, sawPoint = false
+        for (offset, byte) in text.utf8.enumerated() {
+            switch byte {
+            case UInt8(ascii: "-") where offset == 0: continue
+            case UInt8(ascii: ".") where !sawPoint: sawPoint = true
+            case UInt8(ascii: "0") ... UInt8(ascii: "9"):
+                digits += 1
+                if sawPoint { places += 1 }
+            default: return nil
+            }
+        }
+        return digits > 0 && (!sawPoint || places > 0) ? places : nil
     }
 
     private func setBodyHeight(_ height: CGFloat, for view: UIView) {

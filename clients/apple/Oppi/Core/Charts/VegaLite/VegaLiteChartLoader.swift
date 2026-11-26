@@ -53,6 +53,15 @@ struct VegaLiteChartDocument: Sendable {
         return Self(source: source, drawing: drawing, identity: identity + suffix, inputs: inputs)
     }
 
+    /// This chart with the document's colour per category
+    /// (`VegaLiteChart.categoryColors`). A chart the engine drew keeps its own.
+    func coloring(_ colors: [VegaLiteValue: Int]) -> Self {
+        guard case .native(var chart) = drawing, colors != chart.categoryColors else { return self }
+        chart.categoryColors = colors
+        let suffix = colors.isEmpty ? "" : "|colors:" + colors.sorted { $0.value < $1.value }.map { "\($0.key.string)=\($0.value)" }.joined(separator: ",")
+        return Self(source: source, drawing: .native(chart), identity: identity + suffix, inputs: inputs)
+    }
+
     /// This chart dimmed outside another block's `highlight`, when one of its
     /// layers has one of the fields; else as it is. A chart the engine drew
     /// keeps no rows to match, so it never dims.
@@ -223,12 +232,88 @@ enum VegaLiteChartLoader {
         ).size
     }
 
-    /// The block's outcome: the cached one, else read and prepared.
+    /// The block's outcome: the cached one, else read and prepared. A block and
+    /// a note's `prefetch` asking for the same chart while it is prepared share
+    /// the one preparation.
     static func load(code: String, source: Source) async -> VegaLiteBlockOutcome {
         if source.syntax == .mermaid { return mermaidOutcome(code: code, source: source) }
-        if let hit = cache.store.object(forKey: key(code: code, source: source)) { return hit.outcome }
-        return await prepareAndStore(code: code, source: source)
+        let key = key(code: code, source: source)
+        if let hit = cache.store.object(forKey: key) { return hit.outcome }
+        if let running = loading[key] { return await running.task.value }
+        let id = UUID()
+        // Unstructured, so one caller's cancellation does not stop the others' preparation.
+        let task = Task { await prepareAndStore(code: code, source: source) }
+        loading[key] = (id, task)
+        let outcome = await task.value
+        if loading[key]?.id == id { loading[key] = nil }
+        return outcome
     }
+
+    private static var loading: [NSString: (id: UUID, task: Task<VegaLiteBlockOutcome, Never>)] = [:]
+
+    /// Reads and prepares every chart and ` ```csv src= ` table of a note in
+    /// the background, a few at a time in document order, so a block the
+    /// reader reaches later draws from the cache at once instead of showing
+    /// its loading frame. Files are read once each (`readFile`). A block the
+    /// reader reaches first loads at once (`load`), not behind this queue, and
+    /// the queue's turn for it then joins that load. `progress` hears how many
+    /// blocks are ready of how many, first with none. Returns when every block
+    /// is ready or the task is cancelled.
+    static func prefetch(
+        document: String,
+        source: Source,
+        progress: @escaping @MainActor (_ ready: Int, _ total: Int) -> Void = { _, _ in }
+    ) async {
+        let named = namedData(in: document)
+        let chartSource = Source(
+            resourceAccess: source.resourceAccess, sourceDirectory: source.sourceDirectory, namedData: named
+        )
+        let queue = PrefetchQueue()
+        for fence in closedFences(in: document) {
+            let language = fence.info.language
+            if language == "vega-lite" {
+                let code = fence.body
+                queue.jobs.append { _ = await load(code: code, source: chartSource) }
+            } else if VegaLiteSubset.namedDataFenceLanguages.contains(language), let url = fence.info["src"] {
+                queue.jobs.append { _ = await loadTable(url, language: language, source: source) }
+            }
+        }
+        guard !queue.jobs.isEmpty else { return }
+        let total = queue.jobs.count
+        progress(0, total)
+        let workers = (0 ..< min(prefetchWidth, total)).map { _ in
+            Task { @MainActor in
+                while !Task.isCancelled, let job = queue.next() {
+                    await job()
+                    queue.ready += 1
+                    progress(queue.ready, total)
+                }
+            }
+        }
+        await withTaskCancellationHandler {
+            for worker in workers { await worker.value }
+        } onCancel: {
+            for worker in workers { worker.cancel() }
+        }
+    }
+
+    /// A note's blocks still to prefetch, in document order.
+    @MainActor
+    private final class PrefetchQueue {
+        var jobs: [@MainActor () async -> Void] = []
+        var ready = 0
+        private var position = 0
+
+        func next() -> (@MainActor () async -> Void)? {
+            guard position < jobs.count else { return nil }
+            defer { position += 1 }
+            return jobs[position]
+        }
+    }
+
+    /// Blocks a note's prefetch prepares at once: enough to keep the cores
+    /// busy, few enough that the blocks on screen are not kept waiting.
+    private static let prefetchWidth = 3
 
     private static func mermaidOutcome(code: String, source: Source) -> VegaLiteBlockOutcome {
         let key = key(code: code, source: source)
@@ -506,6 +591,19 @@ enum VegaLiteChartLoader {
     }
 
     private static var linkedColumnsCache: (document: String, columns: VegaLiteLinking.Columns)?
+
+    /// The category colours a document's charts share. Kept by the document's
+    /// text, so a block measured off screen and the same block on screen, or
+    /// the message drawn again, get the same colours.
+    static func categoryColors(in document: String) -> VegaLiteCategoryColors {
+        if let colors = categoryColorsCache[document] { return colors }
+        if categoryColorsCache.count >= 32 { categoryColorsCache.removeAll(keepingCapacity: true) }
+        let colors = VegaLiteCategoryColors()
+        categoryColorsCache[document] = colors
+        return colors
+    }
+
+    private static var categoryColorsCache: [String: VegaLiteCategoryColors] = [:]
 
     /// The top-level fences of a Markdown document whose closing fence has
     /// arrived, with their bodies. A fence still streaming is not read yet.
