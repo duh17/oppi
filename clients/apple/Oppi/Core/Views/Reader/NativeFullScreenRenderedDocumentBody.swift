@@ -7,6 +7,13 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     enum DocumentContent {
         case latex(String)
         case mermaid(String)
+        case vegaLite(VegaLiteChartDocument)
+    }
+
+    /// A single-canvas diagram laid out for this body's width.
+    private enum Diagram {
+        case mermaid(String)
+        case vegaLite(VegaLiteChartDocument)
     }
 
     private struct LatexView {
@@ -22,7 +29,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     private var latexZoomContentView: UIView?
     private var installedLatexDoubleTap = false
     private(set) var mermaidPicker: ZoomableGraphicalView?
-    private var mermaidSource: (text: String, theme: RenderTheme)?
+    private var diagramSource: (diagram: Diagram, theme: RenderTheme)?
+    private var chartLayoutTask: Task<Void, Never>?
     /// Layout width the current diagram was built for; nil before the first.
     private var mermaidLayoutWidth: CGFloat?
     /// Lays the diagram out again once a width change settles.
@@ -52,11 +60,15 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         backgroundColor = palette.ui.bgDark
 
         switch content {
-        case .mermaid(let text):
+        case .mermaid, .vegaLite:
             // ZoomableGraphicalView has its own scroll + zoom — embed directly.
             // The diagram is laid out once this body has a width
             // (`layoutMermaidForCurrentWidth`).
-            mermaidSource = (text, palette.renderTheme)
+            if case .mermaid(let text) = content {
+                diagramSource = (.mermaid(text), palette.renderTheme)
+            } else if case .vegaLite(let document) = content {
+                diagramSource = (.vegaLite(document), palette.renderTheme)
+            }
             let zoomable = ZoomableGraphicalView(size: CGSize(width: 1, height: 1), draw: { _, _ in })
             mermaidPicker = zoomable
             zoomable.translatesAutoresizingMaskIntoConstraints = false
@@ -158,7 +170,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     /// that maps to the same layout width changes nothing, so the reader's
     /// zoom stays.
     private func layoutMermaidForCurrentWidth(settled: Bool = false) {
-        guard let source = mermaidSource, let zoomable = mermaidPicker, bounds.width > 0 else { return }
+        guard let source = diagramSource, let zoomable = mermaidPicker, bounds.width > 0 else { return }
         let config = DocumentRenderPipeline.mermaidConfiguration(theme: source.theme, availableWidth: bounds.width)
         guard config.maxWidth != mermaidLayoutWidth else {
             mermaidResizeSettle.cancel()
@@ -178,8 +190,27 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         #if DEBUG
         debugMermaidLayoutCountForTesting += 1
         #endif
+        let text: String
+        switch source.diagram {
+        case .mermaid(let mermaidText):
+            text = mermaidText
+        case .vegaLite(let document):
+            // A chart lays out off the main thread; charts take no Visual Markup.
+            chartLayoutTask?.cancel()
+            chartLayoutTask = Task { [weak self, weak zoomable] in
+                let layout = await Task.detached(priority: .userInitiated) {
+                    let layout = DocumentRenderPipeline.layoutGraphical(
+                        renderer: VegaLiteRenderer(), document: document.chart, identity: document.identity, config: config
+                    )
+                    return ChartLayoutBox(size: layout.size, draw: layout.draw)
+                }.value
+                guard !Task.isCancelled, let self, self.mermaidLayoutWidth == config.maxWidth else { return }
+                zoomable?.update(size: layout.size, draw: layout.draw)
+            }
+            return
+        }
         let layout = DocumentRenderPipeline.layoutGraphical(
-            parser: MermaidParser(), renderer: MermaidRenderer(), text: source.text, config: config
+            parser: MermaidParser(), renderer: MermaidRenderer(), text: text, config: config
         )
         zoomable.update(size: layout.size, draw: layout.draw)
         zoomable.configureSemanticPick(map: layout.semanticMap) { [weak self] target in
@@ -278,6 +309,12 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
 
 }
 
+/// A chart layout handed from its background layout to the main thread.
+private struct ChartLayoutBox: @unchecked Sendable {
+    let size: CGSize
+    let draw: (CGContext, CGPoint) -> Void
+}
+
 extension NativeFullScreenRenderedDocumentBody: ReaderBody {
     /// LaTeX lays out again at the new text size; a diagram ignores reader
     /// preferences (its content has no Viewing Options).
@@ -288,9 +325,15 @@ extension NativeFullScreenRenderedDocumentBody: ReaderBody {
         installLatexContent(text: latexText)
     }
 
-    var picker: (any ReaderPicking)? { mermaidPicker }
+    /// Charts take no Visual Markup: no picking and no Annotate.
+    private var isChart: Bool {
+        if case .vegaLite? = diagramSource?.diagram { return true }
+        return false
+    }
 
-    var annotateAvailability: ReaderAnnotateAvailability { .ready }
+    var picker: (any ReaderPicking)? { isChart ? nil : mermaidPicker }
+
+    var annotateAvailability: ReaderAnnotateAvailability { isChart ? .unavailable : .ready }
 
     func renderedSnapshot() async throws -> UIImage {
         layoutIfNeeded()

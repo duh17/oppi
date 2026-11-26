@@ -2,7 +2,7 @@
 
 Oppi opens text and document output in native full-screen viewers on iPhone and iPad, for reading, reviewing, copying, sharing, and selecting. Viewers do not change the file, tool output, session transcript, or agent context.
 
-Covered here: markdown, code, source text, diffs, terminal output, HTML, rendered formats (Org, LaTeX math, Mermaid, GeoJSON, TopoJSON), EPUB books, and Graphviz, which opens as highlighted source. Images, audio, video, and PDFs use their own controls; inline embeds are in [Attachment rendering](attachment-rendering.md).
+Covered here: markdown, code, source text, diffs, terminal output, HTML, rendered formats (Org, LaTeX math, Mermaid, Vega-Lite, GeoJSON, TopoJSON), EPUB books, and Graphviz, which opens as highlighted source. Images, audio, video, and PDFs use their own controls; inline embeds are in [Attachment rendering](attachment-rendering.md).
 
 ## File links in agent output
 
@@ -200,6 +200,8 @@ An `.epub` file opens as a book in the file viewer. The server sends books of up
 **Visual Markup.** In the full-screen rendered view, the bottom-left pencil starts Visual Markup, and a bottom-right pick menu offers **Pick Object** for flowchart, pie, and sequence diagrams. You can still pan and pinch while picking, and **Browse** leaves pick mode. A tap highlights the node, edge, slice, legend row, participant, or message, with **Comment** beside it. A pie slice and its legend row are one object, as are a sequence arrow and its label. Overlapping hits open a chooser with readable labels. The comment prompt includes the readable label and short source excerpts, never internal IDs. If the source changes, the prompt keeps the original object and marks it stale. Other Mermaid types render but are not selectable.
 
 **GeoJSON and TopoJSON.** `.geojson` and `.topojson` files, fenced `geojson` and `topojson` blocks, and `.json` files whose root `type` is `FeatureCollection`, `GeometryCollection`, or `Topology` open with Rendered (a MapKit map) and Source (JSON). Other JSON, such as `package.json`, stays a JSON listing. Invalid input keeps the source JSON and shows a short reason.
+
+**Vega-Lite charts.** A fenced `vega-lite` block draws its chart natively: a still image in chat and the reader, full screen on tap (Rendered / Source), and shared as an image, a PDF, or the spec. `data.url` reads a CSV, TSV, or JSON file relative to the document (the workspace root in chat); inline `values` work too. The native subset is listed in `protocol/vega-lite-subset.json`, and the `oppi-views` skill's `check-view.ts` checks a document against it. A chart outside the subset shows **Can't draw natively** with the reason and its spec. Data over this device's budget (a CSV over 5 MB, JSON over 2 MB, more than 100,000 rows, too many marks, or more than a second to prepare) shows **Too large to draw here** without being parsed or slowing the app; a line longer than the chart is wide is reduced to its pixels, and the chart says so. Charts take no Visual Markup comments, and selections, tooltips, and links in a spec are not interactive yet.
 
 ## HTML
 

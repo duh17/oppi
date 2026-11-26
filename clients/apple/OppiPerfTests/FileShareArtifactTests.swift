@@ -390,6 +390,8 @@ struct FileShareArtifactTests {
             return t
         case .code(let t, _, _):
             return t
+        case .vegaLite(let document):
+            return document.source
         case .diff(let hunks, _):
             // A diff exports as unified text: each hunk header, then its lines
             // prefixed by kind.

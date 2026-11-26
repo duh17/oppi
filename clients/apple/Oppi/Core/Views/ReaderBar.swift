@@ -111,8 +111,8 @@ extension ReaderBarAction {
             return family.readerFamily == nil
                 ? [.copy, .share, .sourceToggle]
                 : [.copy, .share, .sourceToggle, .viewingOptions]
-        case .mermaid:
-            // A rendered diagram ignores reader preferences too.
+        case .mermaid, .vegaLite:
+            // A rendered diagram or chart ignores reader preferences too.
             return [.copy, .share, .sourceToggle]
         case .book:
             // A book's Share sends its archive, which only the viewer that read

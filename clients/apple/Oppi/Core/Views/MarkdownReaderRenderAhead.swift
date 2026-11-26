@@ -22,6 +22,7 @@ struct MarkdownReaderSegmentID: Hashable, Sendable {
         case usdz
         case mermaid
         case geoJSON
+        case vegaLite
         case latex
     }
 }
@@ -39,6 +40,7 @@ extension FlatSegment {
         case .usdz: .usdz
         case .mermaidDiagram: .mermaid
         case .geoJSONMap: .geoJSON
+        case .vegaLiteChart: .vegaLite
         case .latexBlock: .latex
         }
     }
@@ -234,6 +236,9 @@ enum MarkdownReaderHeightEstimate {
             return min(400, max(120, lineCount * 24 + 44))
         case .geoJSONMap:
             return 220
+        case .vegaLiteChart:
+            // Data loads after first paint; a chart settles near this height.
+            return 280
         case .latexBlock(let code):
             // TeX parsing plus CoreGraphics layout is too expensive for
             // first paint. Estimate from source lines; real rasters are

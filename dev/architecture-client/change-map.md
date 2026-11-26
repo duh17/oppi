@@ -11,7 +11,7 @@ A native document renderer draws a file format in the expanded tool row, the ful
 3. **One composition point:** add the case to `DocumentFamily` (`Core/Views/DocumentFamily.swift`). Its exhaustive switches are the list; there is no registry, and call sites forward `.document` without naming the kind. A different default is a new `InlineTraits` field, never a per-kind branch at a call site. `ToolContentDescriptorBuilder` resolves the type once; nothing reclassifies it.
 4. **Tests:** parser/plan tests, a `DocumentFamilyTests` case, a `ToolPresentationBuilderTests` case yielding `.document`, plus hosted-surface reuse or `FileShareServiceTests` where relevant.
 
-A document renderer does not touch session runtime, transport, the reducer, or the surface owners beyond `ToolExpandedHostedSurface.installDocument`. A format shown as a fenced block in assistant prose (Mermaid, maps, LaTeX) is a Markdown segment instead.
+A document renderer does not touch session runtime, transport, the reducer, or the surface owners beyond `ToolExpandedHostedSurface.installDocument`. A format shown as a fenced block in assistant prose (Mermaid, Vega-Lite charts, maps, LaTeX) is a Markdown segment instead; a graphical one plugs into `DocumentRenderPipeline` as a `GraphicalDocumentRenderer` (a chart's data-bearing document lays out by identity). The Vega-Lite subset is `protocol/vega-lite-subset.json`; `VegaLiteSubset` and the `oppi-views` skill script both follow it.
 
 ## Adding a file viewer format
 

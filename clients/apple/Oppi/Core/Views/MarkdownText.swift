@@ -367,6 +367,10 @@ enum FlatSegment: Sendable {
     case mermaidDiagram(code: String)
     /// A GeoJSON/TopoJSON fence. Closed fences render a map; open fences stay code.
     case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind)
+    /// A Vega-Lite chart fence. Closed fences draw the chart; its `data.url`s
+    /// resolve against `sourceDirectory` (the document's folder), else the
+    /// workspace root.
+    case vegaLiteChart(code: String, sourceDirectory: String?)
     /// A LaTeX math code block. Rendered as a formula when the fence is
     /// closed, or as a syntax-highlighted code block while streaming.
     case latexBlock(code: String)
@@ -529,6 +533,9 @@ enum FlatSegment: Sendable {
                     return
                 case "topojson":
                     appendSegment(.geoJSONMap(code: code, kind: .topojson), lineRange: lineRange)
+                    return
+                case "vega-lite":
+                    appendSegment(.vegaLiteChart(code: code, sourceDirectory: sourceDirectory), lineRange: lineRange)
                     return
                 default:
                     break

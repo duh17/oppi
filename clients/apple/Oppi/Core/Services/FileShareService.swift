@@ -61,6 +61,8 @@ enum FileShareService {
     /// Content that can be shared. Maps from FullScreenCodeContent.
     enum ShareableContent {
         case mermaid(String, fileName: String? = nil)
+        /// A chart with its data read: image and PDF draw it, Source is its spec.
+        case vegaLite(VegaLiteChartDocument)
         case latex(String, fileName: String? = nil)
         case markdown(String, fileName: String? = nil)
         /// `documentPath` resolves the file links of an image or PDF export; `fileName` stays the bare name.
@@ -92,6 +94,8 @@ enum FileShareService {
                 return FileShareService.fileName(fromPath: filePath)
             case .imageData(_, let filename), .pdfData(_, let filename), .fileData(_, let filename):
                 return FileShareService.fileName(fromPath: filename)
+            case .vegaLite:
+                return nil
             }
         }
 
@@ -195,6 +199,15 @@ enum FileShareService {
                 sourceLabel: "Mermaid Source",
                 genericBase: "diagram",
                 sourceExtension: "mmd"
+            )
+        case .vegaLite:
+            return textExportSpec(
+                originalFileName: nil,
+                defaultFormat: .image,
+                formats: [.image, .pdf, .source],
+                sourceLabel: "Vega-Lite Spec",
+                genericBase: "chart",
+                sourceExtension: "vl.json"
             )
         case .latex:
             return textExportSpec(
@@ -371,6 +384,16 @@ enum FileShareService {
         switch content {
         case .mermaid(let source, _):
             image = renderMermaidToImage(source)
+        case .vegaLite(let document):
+            let layout = vegaLiteExportLayout(document)
+            image = DocumentRenderPipeline.renderGraphicalToImage(
+                size: layout.size,
+                draw: layout.draw,
+                backgroundColor: currentBackgroundColor,
+                padding: exportPadding,
+                minWidth: graphicalMinWidth,
+                format: exportImageFormat
+            )
         case .latex(let source, _):
             image = renderLatexToImage(source)
         case .markdown(let source, _):
@@ -830,6 +853,13 @@ enum FileShareService {
         switch content {
         case .mermaid(let source, _):
             pdfData = renderMermaidToPDF(source)
+        case .vegaLite(let document):
+            let layout = vegaLiteExportLayout(document)
+            pdfData = DocumentRenderPipeline.renderGraphicalToPDF(
+                size: layout.size,
+                draw: layout.draw,
+                backgroundColor: currentBackgroundColor
+            )
         case .latex(let source, _):
             pdfData = renderLatexToPDF(source)
         case .html(let source, _):
@@ -859,6 +889,15 @@ enum FileShareService {
         }
 
         return .pdf(pdfData, filename: spec.pdfFilename)
+    }
+
+    private static func vegaLiteExportLayout(_ document: VegaLiteChartDocument) -> DocumentRenderPipeline.GraphicalLayout {
+        DocumentRenderPipeline.layoutGraphical(
+            renderer: VegaLiteRenderer(),
+            document: document.chart,
+            identity: document.identity,
+            config: exportConfig
+        )
     }
 
     private static func renderMermaidToPDF(_ source: String) -> Data {
@@ -1116,6 +1155,8 @@ enum FileShareService {
         switch content {
         case .mermaid(let text, _):
             return .file(writeTempFile(content: text, filename: filename))
+        case .vegaLite(let document):
+            return .file(writeTempFile(content: document.source, filename: filename))
         case .latex(let text, _):
             return .file(writeTempFile(content: text, filename: filename))
         case .markdown(let text, _):
@@ -1310,6 +1351,7 @@ enum FileShareService {
     private static func contentTypeTag(_ content: ShareableContent) -> String {
         switch content {
         case .mermaid: return "mermaid"
+        case .vegaLite: return "vega-lite"
         case .latex: return "latex"
         case .markdown: return "markdown"
         case .orgMode: return "org"

@@ -1749,6 +1749,8 @@ struct ChatTimelinePreparationRunwayTests {
                 "mermaid:\(code)"
             case .geoJSONMap(let code, let kind):
                 "geojson:\(kind):\(code)"
+            case .vegaLiteChart(let code, _):
+                "vega-lite:\(code)"
             case .latexBlock(let code):
                 "latex:\(code)"
             }

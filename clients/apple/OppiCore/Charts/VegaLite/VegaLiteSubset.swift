@@ -1,0 +1,33 @@
+import Foundation
+
+/// What the native renderer draws, by name. `protocol/vega-lite-subset.json`
+/// is the same table: the renderer's tests and the view-check skill script
+/// both read it, so the app and the validator agents run cannot disagree
+/// about the subset. Change both together.
+enum VegaLiteSubset {
+    static let topLevelKeys: Set<String> = ["$schema", "title", "description", "width", "height", "data", "transform", "params", "mark", "encoding", "layer", "resolve", "name"]
+    /// Accepted at the top level and not drawn: Oppi applies its own theme.
+    static let ignoredTopLevelKeys: Set<String> = ["config", "background", "padding", "autosize", "usermeta"]
+    static let marks: Set<String> = Set(VegaLiteSpec.MarkType.allCases.map(\.rawValue))
+    /// Mark properties the renderer reads; others are drawn without.
+    static let markProperties: Set<String> = ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height"]
+    static let channels: Set<String> = Set(VegaLiteSpec.Channel.allCases.map(\.rawValue))
+    static let fieldKeys: Set<String> = ["field", "type", "aggregate", "timeUnit", "title", "axis", "legend", "scale", "sort", "stack", "format", "formatType", "condition", "value", "datum"]
+    static let types: Set<String> = ["quantitative", "temporal", "ordinal", "nominal"]
+    static let aggregates: Set<String> = ["count", "sum", "mean", "average", "median", "min", "max", "distinct"]
+    /// Each also in its `utc` form.
+    static let timeUnits: Set<String> = ["year", "quarter", "month", "yearmonth", "yearmonthdate", "monthdate", "date", "day", "week", "yearweek", "hours"]
+    static let scaleTypes: Set<String> = ["linear", "log", "sqrt", "time", "utc", "band", "point", "ordinal", "threshold"]
+    static let scaleKeys: Set<String> = ["type", "domain", "domainMin", "domainMax", "domainMid", "range", "scheme", "reverse", "zero", "nice", "clamp", "padding", "paddingInner", "paddingOuter"]
+    static let axisKeys: Set<String> = ["title", "orient", "format", "formatType", "labelExpr", "labelAngle", "tickCount", "values", "grid", "labels", "ticks", "domain"]
+    static let legendKeys: Set<String> = ["title", "orient", "direction", "format", "labelExpr", "values"]
+    static let transforms: Set<String> = ["filter", "calculate", "aggregate", "window", "fold", "timeUnit"]
+    static let windowOps: Set<String> = ["row_number", "rank", "count", "sum", "mean", "average", "min", "max", "first_value", "last_value", "lag", "lead"]
+    static let interpolations: Set<String> = ["linear", "monotone", "step", "step-before", "step-after"]
+    static let expressionFunctions: Set<String> = [
+        "abs", "ceil", "floor", "round", "sqrt", "pow", "log", "exp", "min", "max", "clamp",
+        "isValid", "toNumber", "toString", "format", "timeFormat", "utcFormat",
+        "year", "month", "date", "day", "hours",
+    ]
+    static let expressionConstants: Set<String> = ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"]
+}

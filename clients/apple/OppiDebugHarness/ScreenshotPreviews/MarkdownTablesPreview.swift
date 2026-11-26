@@ -194,6 +194,12 @@ final class MarkdownMathPreviewController: PreviewRootController {
             MarkdownMessageContentController(message: costReport, scrollIdentifier: "markdownMath.scroll")
         case "stream":
             MarkdownMessageContentController(message: streamedAnswer, scrollIdentifier: "markdownMath.scroll", streams: true)
+        case "charts":
+            MarkdownMessageContentController(
+                message: VegaLiteChartsPreviewFixture.message,
+                scrollIdentifier: "markdownMath.scroll",
+                resourceAccess: VegaLiteChartsPreviewFixture.resourceAccess
+            )
         case "parity":
             MarkdownMessageContentController(
                 message: parityAnswer,

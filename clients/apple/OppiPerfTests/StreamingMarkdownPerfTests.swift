@@ -214,6 +214,7 @@ struct IncrementalParseCorrectnessTests {
             case .usdz: return .text
             case .mermaidDiagram: return .codeBlock(language: "mermaid")
             case .geoJSONMap: return .codeBlock(language: "geojson")
+            case .vegaLiteChart: return .codeBlock(language: "vega-lite")
             case .latexBlock: return .codeBlock(language: "latex")
             }
         }

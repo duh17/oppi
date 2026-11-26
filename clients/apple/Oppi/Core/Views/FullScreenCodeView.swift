@@ -42,6 +42,8 @@ indirect enum FullScreenCodeContent {
     case latex(content: String, filePath: String?)
     case orgMode(content: String, filePath: String?)
     case mermaid(content: String, filePath: String?)
+    /// A Vega-Lite chart with its data already read, opened from its card.
+    case vegaLite(VegaLiteChartDocument)
     case graphviz(content: String, filePath: String?)
     /// CSV/TSV table or GeoJSON/TopoJSON map; `DocumentFamily` owns the per-kind behavior.
     case document(DocumentFamily)

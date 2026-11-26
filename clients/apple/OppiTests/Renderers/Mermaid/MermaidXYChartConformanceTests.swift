@@ -381,7 +381,7 @@ struct MermaidXYChartConformanceTests {
         let labels = (0..<20).map { "Label\($0)" }
         let widths = Array(repeating: CGFloat(48), count: 20)
         let centers = (0..<20).map { CGFloat($0) * 18 + 24 }
-        let shown = MermaidXYChartRenderer.xLabelsToShow(
+        let shown = ChartAxisLayout.xLabelsToShow(
             labels: labels,
             widths: widths,
             slotCenters: centers,

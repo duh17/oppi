@@ -105,6 +105,20 @@ struct FlatSegmentBuildTests {
         }
     }
 
+    @Test func vegaLiteFenceProducesChartSegmentReadingDataBesideTheDocument() {
+        let code = #"{"data": {"url": "laps.csv"}, "mark": "bar"}"#
+        let blocks: [MarkdownBlock] = [.codeBlock(language: "vega-lite", code: code)]
+        let segments = FlatSegment.build(from: blocks, themeID: .dark, sourceDirectory: "runs/nov")
+        guard case .vegaLiteChart(let chart, let directory) = segments.first else {
+            Issue.record("Expected .vegaLiteChart, got \(segments)")
+            return
+        }
+        #expect(chart == code)
+        #expect(directory == "runs/nov")
+        #expect(MarkdownWikiLinkRewriter.resolveFileReference("laps.csv", sourceDirectory: directory)?.path == "runs/nov/laps.csv")
+        #expect(MarkdownWikiLinkRewriter.resolveFileReference("https://x.dev/a.csv", sourceDirectory: directory) == nil)
+    }
+
     @Test func topojsonFenceProducesMapSegment() {
         let code = "{\"type\":\"Topology\",\"objects\":{},\"arcs\":[]}"
         let blocks: [MarkdownBlock] = [.codeBlock(language: "topojson", code: code)]

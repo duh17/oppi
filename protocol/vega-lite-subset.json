@@ -1,0 +1,28 @@
+{
+  "description": "The Vega-Lite subset the app draws natively. A ```vega-lite block that uses anything else shows its fallback card. Apple VegaLiteSubsetContractTests requires VegaLiteSubset to list exactly these names; the oppi-views skill's check-view.ts reads this file. Edit by hand, with both, when the native renderer gains a feature.",
+  "topLevelKeys": ["$schema", "title", "description", "width", "height", "data", "transform", "params", "mark", "encoding", "layer", "resolve", "name"],
+  "ignoredTopLevelKeys": ["config", "background", "padding", "autosize", "usermeta"],
+  "marks": ["bar", "line", "area", "point", "circle", "rule", "rect", "text"],
+  "markProperties": ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height"],
+  "channels": ["x", "y", "x2", "y2", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "size", "shape", "text", "tooltip", "detail", "order", "href"],
+  "fieldKeys": ["field", "type", "aggregate", "timeUnit", "title", "axis", "legend", "scale", "sort", "stack", "format", "formatType", "condition", "value", "datum"],
+  "types": ["quantitative", "temporal", "ordinal", "nominal"],
+  "aggregates": ["count", "sum", "mean", "average", "median", "min", "max", "distinct"],
+  "timeUnits": ["year", "quarter", "month", "yearmonth", "yearmonthdate", "monthdate", "date", "day", "week", "yearweek", "hours"],
+  "scaleTypes": ["linear", "log", "sqrt", "time", "utc", "band", "point", "ordinal", "threshold"],
+  "scaleKeys": ["type", "domain", "domainMin", "domainMax", "domainMid", "range", "scheme", "reverse", "zero", "nice", "clamp", "padding", "paddingInner", "paddingOuter"],
+  "axisKeys": ["title", "orient", "format", "formatType", "labelExpr", "labelAngle", "tickCount", "values", "grid", "labels", "ticks", "domain"],
+  "legendKeys": ["title", "orient", "direction", "format", "labelExpr", "values"],
+  "transforms": ["filter", "calculate", "aggregate", "window", "fold", "timeUnit"],
+  "windowOps": ["row_number", "rank", "count", "sum", "mean", "average", "min", "max", "first_value", "last_value", "lag", "lead"],
+  "interpolations": ["linear", "monotone", "step", "step-before", "step-after"],
+  "expressionFunctions": ["abs", "ceil", "floor", "round", "sqrt", "pow", "log", "exp", "min", "max", "clamp", "isValid", "toNumber", "toString", "format", "timeFormat", "utcFormat", "year", "month", "date", "day", "hours"],
+  "expressionConstants": ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"],
+  "limits": {
+    "specBytes": 65536,
+    "inlineRows": 200,
+    "csvBytes": 5242880,
+    "jsonBytes": 2097152,
+    "parsedRows": 100000
+  }
+}

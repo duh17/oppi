@@ -280,6 +280,8 @@ final class AssistantMarkdownSegmentApplier {
     private var mermaidViews: [Int: NativeMermaidBlockView] = [:]
     /// References to GeoJSON/TopoJSON map views for in-place updates.
     private var geoJSONViews: [Int: NativeGeoJSONBlockView] = [:]
+    /// References to Vega-Lite chart views for in-place updates.
+    private var vegaLiteViews: [Int: NativeVegaLiteBlockView] = [:]
     /// References to LaTeX block views for in-place updates.
     private var latexViews: [Int: NativeLatexBlockView] = [:]
     private var sourceLineRanges: [ClosedRange<Int>?] = []
@@ -432,6 +434,7 @@ final class AssistantMarkdownSegmentApplier {
         usdzViews.removeAll()
         mermaidViews.removeAll()
         geoJSONViews.removeAll()
+        vegaLiteViews.removeAll()
         latexViews.removeAll()
         renderedSegmentSignatures = []
         renderedBuildContext = nil
@@ -732,6 +735,32 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mapView)
             geoJSONViews[index] = mapView
 
+        case .vegaLiteChart(let code, let sourceDirectory):
+            let chartView = NativeVegaLiteBlockView()
+            chartView.configureReviewCommentSelection(
+                router: config.reviewCommentSelectionRouter,
+                sourceContext: assistantCodeBlockSourceContext(
+                    language: "vega-lite",
+                    config: config,
+                    lineRange: sourceLineRange(at: index)
+                )
+            )
+            applyVegaLite(
+                chartView,
+                code: code,
+                sourceDirectory: sourceDirectory,
+                isOpen: isOpenStreamingCodeFence(
+                    at: index,
+                    segmentCount: segmentCount,
+                    isStreaming: config.isStreaming,
+                    hasUnclosedCodeFence: hasUnclosedCodeFence
+                ),
+                config: config,
+                palette: palette
+            )
+            stackView.addArrangedSubview(chartView)
+            vegaLiteViews[index] = chartView
+
         case .latexBlock(let code):
             let latexView = NativeLatexBlockView()
             let isOpen = isOpenStreamingCodeFence(
@@ -846,6 +875,7 @@ final class AssistantMarkdownSegmentApplier {
             usdzViews.removeValue(forKey: index)
             mermaidViews.removeValue(forKey: index)
             geoJSONViews.removeValue(forKey: index)
+            vegaLiteViews.removeValue(forKey: index)
             latexViews.removeValue(forKey: index)
         }
 
@@ -1068,6 +1098,18 @@ final class AssistantMarkdownSegmentApplier {
                         code: code,
                         kind: kind,
                         isOpen: isOpen,
+                        palette: palette
+                    )
+                }
+
+            case .vegaLiteChart(let code, let sourceDirectory):
+                if let chartView = vegaLiteViews[index] {
+                    applyVegaLite(
+                        chartView,
+                        code: code,
+                        sourceDirectory: sourceDirectory,
+                        isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                        config: config,
                         palette: palette
                     )
                 }
@@ -1451,6 +1493,25 @@ final class AssistantMarkdownSegmentApplier {
         mapView.applyAsMap(code: code, kind: kind, palette: palette)
     }
 
+    private func applyVegaLite(
+        _ chartView: NativeVegaLiteBlockView,
+        code: String,
+        sourceDirectory: String?,
+        isOpen: Bool,
+        config: AssistantMarkdownContentView.Configuration,
+        palette: ThemePalette
+    ) {
+        guard !isOpen else {
+            chartView.applyAsCode(code: code, palette: palette, isOpen: true)
+            return
+        }
+        chartView.applyAsChart(
+            code: code,
+            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: sourceDirectory),
+            palette: palette
+        )
+    }
+
     private func applyMermaid(
         _ mermaidView: NativeMermaidBlockView,
         code: String,
@@ -1607,12 +1668,13 @@ private enum SegmentSignature: Equatable {
     case usdz(reference: ResourceReference)
     case mermaidDiagram
     case geoJSONMap
+    case vegaLiteChart
     case latexBlock
 
     /// Streaming tail whose rendered content can change when a later block appears.
     var isMutableStreamingTail: Bool {
         switch self {
-        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .latexBlock:
+        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .latexBlock:
             true
         case .table, .thematicBreak, .image, .video, .audio, .usdz:
             false
@@ -1641,6 +1703,8 @@ private enum SegmentSignature: Equatable {
             self = .mermaidDiagram
         case .geoJSONMap:
             self = .geoJSONMap
+        case .vegaLiteChart:
+            self = .vegaLiteChart
         case .latexBlock:
             self = .latexBlock
         }

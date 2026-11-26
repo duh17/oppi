@@ -475,12 +475,56 @@ enum DocumentRenderPipeline {
         config: RenderConfiguration
     ) -> GraphicalLayout where P.Document == R.Document {
         let kind = graphicalKind(P.self, R.self)
+        return cachedGraphicalLayout(kind: kind, identity: text, renderer: renderer, config: config) {
+            cachedDocument(parser: parser, kind: kind, text: text)
+        }
+    }
+
+    /// Lays out a document that was not parsed from text alone (a Vega-Lite
+    /// chart and the data files it read). `identity` stands for the document
+    /// in the layout and raster caches, so it must change whenever the
+    /// document does.
+    static func layoutGraphical<R: GraphicalDocumentRenderer>(
+        renderer: R,
+        document: R.Document,
+        identity: String,
+        config: RenderConfiguration
+    ) -> GraphicalLayout {
+        cachedGraphicalLayout(kind: documentKind(R.self), identity: identity, renderer: renderer, config: config) {
+            document
+        }
+    }
+
+    /// `renderInlineGraphicalImage` for a document laid out by identity.
+    static func renderInlineGraphicalImage<R: GraphicalDocumentRenderer>(
+        renderer: R,
+        document: R.Document,
+        identity: String,
+        config: RenderConfiguration,
+        scale: CGFloat = 2.0
+    ) -> (image: UIImage, size: CGSize)? {
+        rasterizeInline(kind: documentKind(R.self), identity: identity, config: config, scale: scale) {
+            layoutGraphical(renderer: renderer, document: document, identity: identity, config: config)
+        }
+    }
+
+    private static func documentKind<R>(_: R.Type) -> String {
+        "graphical-document:\(String(reflecting: R.self))"
+    }
+
+    private static func cachedGraphicalLayout<R: GraphicalDocumentRenderer>(
+        kind: String,
+        identity text: String,
+        renderer: R,
+        config: RenderConfiguration,
+        document makeDocument: () -> R.Document
+    ) -> GraphicalLayout {
         let layoutKey = layoutCacheKey(kind: kind, text: text, config: config)
         if let hit = layoutCache.cache.object(forKey: layoutKey) {
             return GraphicalLayout(size: hit.size, draw: hit.draw, semanticMap: hit.semanticMap)
         }
 
-        let document = cachedDocument(parser: parser, kind: kind, text: text)
+        let document = makeDocument()
         #if DEBUG
         debugCounters.incrementLayout()
         #endif
@@ -509,14 +553,20 @@ enum DocumentRenderPipeline {
         config: RenderConfiguration,
         scale: CGFloat = 2.0
     ) -> (image: UIImage, size: CGSize)? where P.Document == R.Document {
-        let kind = graphicalKind(P.self, R.self)
+        rasterizeInline(kind: graphicalKind(P.self, R.self), identity: text, config: config, scale: scale) {
+            layoutGraphical(parser: parser, renderer: renderer, text: text, config: config)
+        }
+    }
+
+    private static func rasterizeInline(
+        kind: String,
+        identity text: String,
+        config: RenderConfiguration,
+        scale: CGFloat,
+        layout makeLayout: () -> GraphicalLayout
+    ) -> (image: UIImage, size: CGSize)? {
         let entry = renderCached(kind: kind, text: text, config: config, scale: scale) {
-            let layout = layoutGraphical(
-                parser: parser,
-                renderer: renderer,
-                text: text,
-                config: config
-            )
+            let layout = makeLayout()
             // A diagram too large for `scale` rasterizes at a lower one rather
             // than falling back to source. Inline display is capped at the
             // surface width and height, so the reduced raster still has more

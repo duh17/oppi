@@ -28,7 +28,7 @@ extension FullScreenCodeContent {
             return family.filePath
         case .book(let document):
             return document.filePath
-        case .thinking, .terminal, .liveSource, .notebook, .markdownTable:
+        case .thinking, .terminal, .liveSource, .notebook, .markdownTable, .vegaLite:
             return nil
         }
     }
@@ -47,6 +47,7 @@ extension FullScreenCodeContent {
         case .latex: return "latex"
         case .orgMode: return "orgMode"
         case .mermaid: return "mermaid"
+        case .vegaLite: return "vegaLite"
         case .graphviz: return "graphviz"
         case .document(let family): return family.kindName
         case .markdownTable: return "markdownTable"
@@ -76,7 +77,7 @@ extension FullScreenCodeContent {
             return .html
         case .latex:
             return .renderedDocument
-        case .mermaid:
+        case .mermaid, .vegaLite:
             // Rendered diagrams ignore reader preferences; Source uses `.code`.
             return nil
         case .document(let family):
@@ -115,7 +116,7 @@ extension FullScreenCodeContent {
              .code(let text, _, _, _):
             text
         case .document(let family): family.text
-        case .plainText, .diff, .thinking, .terminal, .liveSource, .graphviz, .markdownTable, .book, .notebook:
+        case .plainText, .diff, .thinking, .terminal, .liveSource, .graphviz, .markdownTable, .book, .notebook, .vegaLite:
             nil
         }
     }
@@ -185,6 +186,8 @@ extension FullScreenCodeContent {
             return .code(content: text, language: "org", filePath: filePath, startLine: 1)
         case .mermaid(let text, let filePath):
             return .code(content: text, language: "mermaid", filePath: filePath, startLine: 1)
+        case .vegaLite(let document):
+            return .code(content: document.source, language: "json", filePath: nil, startLine: 1)
         case .document(let family):
             return family.sourceContent
         case .liveSource(let trace, _):
@@ -212,7 +215,7 @@ extension FullScreenCodeContent {
         case .diff(let document):
             guard Self.isHTMLFilePath(document.filePath) else { return nil }
             return showingSource ? String(localized: "Diff") : String(localized: "Render")
-        case .latex, .orgMode, .mermaid:
+        case .latex, .orgMode, .mermaid, .vegaLite:
             return showingSource ? String(localized: "Rendered") : String(localized: "Source")
         case .document(let family):
             return family.sourceToggleTitle(showingSource: showingSource)
@@ -233,6 +236,8 @@ extension FullScreenCodeContent {
             return text
         case .diff(let document):
             return document.copyText
+        case .vegaLite(let document):
+            return document.source
         case .markdown(let text, _, _, let rawText, _):
             return showingSource ? (completeRaw ?? rawText ?? text) : text
         case .thinking(let text, let trace):
@@ -259,6 +264,7 @@ extension FullScreenCodeContent {
     func shareableContent(showingSource: Bool, completeRaw: String?) -> FileShareService.ShareableContent? {
         switch self {
         case .mermaid(let text, let filePath): return .mermaid(text, fileName: filePath)
+        case .vegaLite(let document): return .vegaLite(document)
         case .latex(let text, let filePath): return .latex(text, fileName: filePath)
         case .markdown(let text, let filePath, _, let rawText, _):
             if showingSource, let raw = completeRaw ?? rawText { return .plainText(raw, fileName: filePath) }
@@ -317,6 +323,8 @@ extension FullScreenCodeContent {
             text = content
         case .document(let family):
             text = family.text
+        case .vegaLite(let document):
+            text = document.source
         case .markdownTable(let document):
             text = document.text(.markdown)
         case .notebook(let plan):
@@ -525,6 +533,15 @@ extension FullScreenCodeContent {
                     filePath: filePath,
                     languageHint: "mermaid"
                 )
+            )
+        case .vegaLite(let document):
+            return NativeFullScreenRenderedDocumentBody(
+                content: .vegaLite(document),
+                themeID: themeID,
+                palette: palette,
+                readerPreferences: readerPreferences,
+                reviewCommentSelectionRouter: nil,
+                reviewCommentSourceContext: nil
             )
         case .graphviz(let text, let filePath):
             return NativeFullScreenCodeBody(

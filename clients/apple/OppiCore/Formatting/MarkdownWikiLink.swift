@@ -662,6 +662,21 @@ enum MarkdownWikiLinkRewriter {
         return [.link(children: children, destination: url.absoluteString)]
     }
 
+    /// Where a file path written in a document points, resolved like a Markdown
+    /// file link: relative to the document's folder when known, else the
+    /// workspace root; `/`, `~/`, and `file://` paths are host files. Nil for
+    /// URLs and paths that escape the workspace. Chart `data.url`s read data
+    /// through this.
+    static func resolveFileReference(
+        _ destination: String,
+        sourceDirectory: String?
+    ) -> (kind: ResourceReferenceKind, path: String)? {
+        if let scheme = rfc3986Scheme(of: destination.trimmingCharacters(in: .whitespaces)), scheme != "file" {
+            return nil
+        }
+        return classifyMarkdownLinkTarget(destination, sourceDirectory: sourceDirectory).map { ($0.kind, $0.path) }
+    }
+
     /// Markdown file links always join against the source directory when it is
     /// known. Wiki links stay workspace-root-relative unless they start with
     /// `./` or `../`. Neither query strings nor `.md` suffixing apply here.

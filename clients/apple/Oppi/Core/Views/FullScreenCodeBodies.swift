@@ -2373,6 +2373,7 @@ extension NativeFullScreenMarkdownBody {
             case .usdz: "usdz"
             case .mermaidDiagram: "mermaid"
             case .geoJSONMap: "geojson"
+            case .vegaLiteChart: "vega-lite"
             case .latexBlock: "latex"
             }
         }
