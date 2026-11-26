@@ -20,6 +20,7 @@ import { isPathWithinRoot } from "./path-utils.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 
+import { isNotModified, sendNotModified } from "./http-conditional.js";
 import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
 import { generateId } from "./id.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
@@ -1360,11 +1361,18 @@ export function streamSessionAttachment(
   res: ServerResponse,
   method = "GET",
 ): void {
+  // An attachment's bytes never change under its id (the id is derived from
+  // them), so the id is its version.
   const commonHeaders = {
     "Content-Type": attachment.record.mimeType,
     "Cache-Control": "private, max-age=3600",
     "Accept-Ranges": "bytes",
+    ETag: `"${attachment.record.sha256 !== undefined ? `sha256-${attachment.record.sha256}` : attachment.record.id}"`,
   };
+  if (isNotModified(req.headers, commonHeaders.ETag)) {
+    sendNotModified(res, commonHeaders);
+    return;
+  }
   const range = parseByteRangeHeader(req.headers?.range, attachment.size);
   const isHeadRequest = method.toUpperCase() === "HEAD";
 

@@ -22,8 +22,9 @@ struct ChatMediaCacheBoundsTests {
         }
     }
 
-    private func mediaURL(_ name: String) throws -> URL {
-        try #require(URL(string: "https://example.com/media/\(name)"))
+    /// A media file's version, the key the caches take.
+    private func mediaURL(_ name: String) -> FileVersion {
+        FileVersion(location: "https://example.com/media/\(name)", etag: "\"v1\"")
     }
 
     private func imageOfSize(_ size: CGSize) -> UIImage {
@@ -32,7 +33,7 @@ struct ChatMediaCacheBoundsTests {
 
     /// How many of `urls` the image cache still holds, polled because `NSCache`
     /// evicts on its own schedule.
-    private func cachedRasterCount(_ urls: [URL], timeout: Duration) async -> Int {
+    private func cachedRasterCount(_ urls: [FileVersion], timeout: Duration) async -> Int {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         var survivors = urls.count
         while ContinuousClock.now < deadline {
@@ -72,7 +73,7 @@ struct ChatMediaCacheBoundsTests {
         let limit = MarkdownMediaCaches.imageTotalCostLimit
         let size = CGSize(width: 2_000, height: 1_000)
         let cost = MarkdownMediaCaches.decodedByteCost(of: makeRaster(width: 2_000, height: 1_000))
-        let urls = try (0..<10).map { try mediaURL("over-limit-\($0).png") }
+        let urls = (0..<10).map { mediaURL("over-limit-\($0).png") }
         #expect(cost * urls.count > limit, "The fixture must cross the limit to prove eviction")
         #expect(urls.count <= MarkdownMediaCaches.imageCountLimit, "Only cost can evict these")
 
@@ -97,7 +98,7 @@ struct ChatMediaCacheBoundsTests {
         let limit = MarkdownMediaCaches.dataTotalCostLimit
         let bytes = 4 * 1024 * 1024
         let data = Data(count: bytes)
-        let urls = try (0..<6).map { try mediaURL("over-limit-\($0).svg") }
+        let urls = (0..<6).map { mediaURL("over-limit-\($0).svg") }
         #expect(bytes * urls.count > limit)
 
         for url in urls {
@@ -117,8 +118,8 @@ struct ChatMediaCacheBoundsTests {
         defer { _ = MarkdownMediaCaches.trim() }
 
         let image = makeRaster(width: 400, height: 300)
-        let imageURL = try mediaURL("reported.png")
-        let svgURL = try mediaURL("reported.svg")
+        let imageURL = mediaURL("reported.png")
+        let svgURL = mediaURL("reported.svg")
         MarkdownMediaCaches.cacheRaster(image, for: imageURL)
         MarkdownMediaCaches.cacheImageData(Data(count: 4_096), kind: .svg, for: svgURL)
 
@@ -138,8 +139,8 @@ struct ChatMediaCacheBoundsTests {
         defer { _ = MarkdownMediaCaches.trim() }
 
         let image = makeRaster(width: 400, height: 300)
-        let imageURL = try mediaURL("reinserted.png")
-        let svgURL = try mediaURL("reinserted.svg")
+        let imageURL = mediaURL("reinserted.png")
+        let svgURL = mediaURL("reinserted.svg")
         for _ in 0..<3 {
             MarkdownMediaCaches.cacheRaster(image, for: imageURL)
             MarkdownMediaCaches.cacheImageData(Data(count: 4_096), kind: .svg, for: svgURL)
@@ -163,10 +164,10 @@ struct ChatMediaCacheBoundsTests {
                 UIColor.systemTeal.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
             }
-        })
+        }, readVersion: { source, _ in FileVersion(location: source.url.absoluteString, etag: "\"v1\"") })
         let size = CGSize(width: 64, height: 32)
         let source = AuthenticatedMediaSource(
-            url: try mediaURL("clips/trim.mp4"),
+            url: try #require(URL(string: "https://example.com/media/clips/trim.mp4")),
             authorizationHeaderValue: "Bearer token",
             tlsCertFingerprint: nil,
             contentTypeHint: "video/mp4",
@@ -174,12 +175,12 @@ struct ChatMediaCacheBoundsTests {
         )
 
         let frame = try #require(await store.image(for: source, maxPixelSize: size))
-        #expect(store.cachedImage(for: source, maxPixelSize: size) === frame)
+        #expect(store.lastImage(for: source, maxPixelSize: size) === frame)
 
         let trimmed = store.removeAll()
 
         #expect(trimmed.entries == 1)
         #expect(trimmed.bytes > 0)
-        #expect(store.cachedImage(for: source, maxPixelSize: size) == nil)
+        #expect(store.lastImage(for: source, maxPixelSize: size) == nil)
     }
 }

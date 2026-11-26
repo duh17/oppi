@@ -743,7 +743,7 @@ struct MarkdownInlineVideoTests {
             filePath: "docs/readme.md",
             workspaceID: "workspace-a",
             serverBaseURL: baseURL,
-            fetchSessionFileData: { _ in Data() },
+            readSessionFile: { _, _ in .modified(Data(), version: nil) },
             sessionID: "session-a"
         )
         guard case .markdown(let text, let path, _, _, _) = content else {
@@ -1242,6 +1242,7 @@ struct MarkdownInlineVideoTests {
                 try? await Task.sleep(for: .milliseconds(30))
                 return source.sourceFileExtension == "bad" ? nil : Self.solidImage()
             },
+            readVersion: { source, _ in FileVersion(location: source.url.absoluteString, etag: "\"v1\"") },
             notificationCenter: center
         )
         let good = dummyMediaSource(fileName: "good.mp4")
@@ -1255,7 +1256,7 @@ struct MarkdownInlineVideoTests {
         #expect(await counter.count == 1)
 
         // Re-entry is a synchronous cache hit.
-        #expect(store.cachedImage(for: good, maxPixelSize: size) != nil)
+        #expect(store.lastImage(for: good, maxPixelSize: size) != nil)
         _ = await store.image(for: good, maxPixelSize: size)
         #expect(await counter.count == 1)
 
@@ -1276,8 +1277,8 @@ struct MarkdownInlineVideoTests {
         #expect(await counter.count == 3)
 
         center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-        for _ in 0..<20 where store.cachedImage(for: good, maxPixelSize: size) != nil { await Task.yield() }
-        #expect(store.cachedImage(for: good, maxPixelSize: size) == nil)
+        for _ in 0..<20 where store.lastImage(for: good, maxPixelSize: size) != nil { await Task.yield() }
+        #expect(store.lastImage(for: good, maxPixelSize: size) == nil)
         _ = await store.image(for: good, maxPixelSize: size)
         #expect(await counter.count == 4)
     }
@@ -1295,6 +1296,7 @@ struct MarkdownInlineVideoTests {
                 await gate.wait()
                 return Self.solidImage()
             },
+            readVersion: { source, _ in FileVersion(location: source.url.absoluteString, etag: "\"v1\"") },
             notificationCenter: center
         )
         let source = dummyMediaSource(fileName: "late.mp4")
@@ -1311,12 +1313,45 @@ struct MarkdownInlineVideoTests {
         _ = await request.value
         for _ in 0..<10 { await Task.yield() }
 
-        #expect(store.cachedImage(for: source, maxPixelSize: size) == nil, "late result refilled the cache")
+        #expect(store.lastImage(for: source, maxPixelSize: size) == nil, "late result refilled the cache")
         // The key is not poisoned: a fresh request generates again.
         await gate.open()
         _ = await store.image(for: source, maxPixelSize: size)
         #expect(await counter.count == 2)
-        #expect(store.cachedImage(for: source, maxPixelSize: size) != nil)
+        #expect(store.lastImage(for: source, maxPixelSize: size) != nil)
+    }
+
+    @MainActor
+    @Test("a re-recorded video shows its new still; an unchanged one answers 304 and is not decoded again")
+    func stillStoreFollowsTheVideoVersion() async throws {
+        let counter = StillGenerationCounter()
+        let video = TestServedFile(Data("take 1".utf8))
+        let store = InlineVideoStillFrameStore(
+            generator: { _, _ in
+                await counter.record()
+                return Self.solidImage()
+            },
+            readVersion: { source, held in try video.read(at: source.url.absoluteString, holding: held).version },
+            notificationCenter: NotificationCenter()
+        )
+        let source = dummyMediaSource(fileName: "take-\(UUID().uuidString).mp4")
+        let size = CGSize(width: 640, height: 360)
+
+        let first = try #require(await store.image(for: source, maxPixelSize: size))
+        #expect(store.lastImage(for: source, maxPixelSize: size) === first)
+
+        // Reopened, unchanged: the server answers 304 and the frame is the cached one.
+        let same = await store.image(for: source, maxPixelSize: size)
+        #expect(same === first)
+        #expect(video.notModifiedReads == 1)
+        #expect(await counter.count == 1)
+
+        // Re-recorded under the same name: a new version, a new frame.
+        video.data = Data("take 2".utf8)
+        let second = try #require(await store.image(for: source, maxPixelSize: size))
+        #expect(second !== first)
+        #expect(await counter.count == 2)
+        #expect(store.lastImage(for: source, maxPixelSize: size) === second)
     }
 
     private static func solidImage() -> UIImage {

@@ -8,6 +8,7 @@ import { constants as zlibConstants, createBrotliCompress, createGzip } from "no
 import { fileURLToPath } from "node:url";
 
 import { fileSha256, fileVersionKey } from "./file-digest.js";
+import { isNotModified, sendNotModified } from "./http-conditional.js";
 import { browseSizeLimit, getContentType } from "./file-serving-policy.js";
 import { expandHome, isPathWithinRoot } from "./path-utils.js";
 import { encodeHostResolvedPathHeader, expandExactHostPath } from "./host-file-path.js";
@@ -180,12 +181,13 @@ function makeCompressor(encoding: "br" | "gzip"): Transform {
  * clean 500 and a swapped path a 404 instead of a truncated 200. Returns the
  * response status once the body transfer ends and the handle is closed.
  *
+ * Every response names the file version in a strong `ETag` (device, inode,
+ * size, and mtime in nanoseconds) beside `Last-Modified`, and a request that
+ * already holds that version (`If-None-Match`, or `If-Modified-Since`) gets a
+ * `304` with no body (`http-conditional.ts`). Client caches key on the tag.
+ *
  * Downloads resume from here:
  *
- * - A response to a request that carries `Range` names the file version in a
- *   strong `ETag` (device, inode, size, and mtime in nanoseconds). Only
- *   ranged requests get it: the editor reads without `Range`, and its `ETag`
- *   is the content hash of a tagged read (`sendExactFileBytes`).
  * - `If-Range` with that tag serves the range only while the file is the same
  *   version; any other tag, or a date, serves the whole file as a 200, so a
  *   client restarts instead of splicing two versions.
@@ -214,17 +216,20 @@ export async function sendFileBytes(
   const { handle, size } = opened;
   const headersIn = req?.headers ?? {};
   const etag = `"${opened.version}"`;
-  const asksForRange = headersIn.range !== undefined;
   const compressible = isCompressibleContentType(file.contentType);
   const commonHeaders: Record<string, string> = {
     "Content-Type": file.contentType,
     "Cache-Control": "private, no-cache",
     "Accept-Ranges": "bytes",
     "Last-Modified": new Date(opened.modifiedMs).toUTCString(),
-    ...(asksForRange ? { ETag: etag } : {}),
+    ETag: etag,
     ...(compressible ? { Vary: "Accept-Encoding" } : {}),
     ...options.extraHeaders,
   };
+  if (isNotModified(headersIn, etag, opened.modifiedMs)) {
+    await handle.close();
+    return sendNotModified(res, commonHeaders);
+  }
   if (headersIn[FILE_DIGEST_REQUEST_HEADER] === "sha-256") {
     try {
       const digest = await fileSha256(handle, opened.version);
@@ -305,21 +310,35 @@ export async function sendFileBytes(
 
 /**
  * Send already-read bytes. Used when an ETag must hash the exact body that
- * goes on the wire, so a later open cannot observe a different file.
+ * goes on the wire, so a later open cannot observe a different file. A file
+ * (one with a `version`) answers a request that already holds its tag with
+ * `304`, like `sendFileBytes`.
  */
 export function sendExactFileBytes(
+  req: IncomingMessage,
   res: ServerResponse,
   method: string,
   file: { bytes: Buffer; contentType: string },
-  extraHeaders?: Record<string, string>,
+  options: {
+    /** The bytes' tag and modification time; absent for a file that is not there yet. */
+    version?: { etag: string; modifiedMs: number };
+    extraHeaders?: Record<string, string>;
+  } = {},
 ): number {
+  const { version } = options;
   const headers: Record<string, string> = {
     "Content-Type": file.contentType,
     "Cache-Control": "private, no-cache",
     "Accept-Ranges": "bytes",
     "Content-Length": file.bytes.length.toString(),
-    ...extraHeaders,
+    ...(version
+      ? { ETag: version.etag, "Last-Modified": new Date(version.modifiedMs).toUTCString() }
+      : {}),
+    ...options.extraHeaders,
   };
+  if (version && isNotModified(req.headers, version.etag, version.modifiedMs)) {
+    return sendNotModified(res, headers);
+  }
   if (method.toUpperCase() === "HEAD") {
     res.writeHead(200, headers);
     res.end();

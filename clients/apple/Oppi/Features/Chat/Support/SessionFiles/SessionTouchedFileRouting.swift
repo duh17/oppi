@@ -75,7 +75,7 @@ enum SessionFileFullScreenContentBuilder {
         filePath: String,
         workspaceID: String?,
         serverBaseURL: URL?,
-        fetchSessionFileData: ((String) async throws -> Data)?,
+        readSessionFile: ((_ path: String, _ held: FileVersion?) async throws -> FileRead)?,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
@@ -92,10 +92,10 @@ enum SessionFileFullScreenContentBuilder {
                     sessionID: sessionID,
                     serverBaseURL: serverBaseURL
                 ),
-                fetchWorkspaceFile: fetchSessionFileData.map { fetch in
-                    { _, path in try await fetch(path) }
+                fetchWorkspaceFile: readSessionFile.map { read in
+                    { _, path, held in try await read(path, held) }
                 },
-                fetchHostFile: fetchSessionFileData,
+                fetchHostFile: readSessionFile,
                 makeMarkdownVideoSource: makeMarkdownVideoSource,
                 makeMarkdownAudioSource: makeMarkdownAudioSource,
                 makeMarkdownUSDZFile: makeMarkdownUSDZFile,
@@ -154,12 +154,21 @@ struct SessionTouchedFileOrigin: Equatable {
         SessionTouchedFileLoadRoute.resolve(path: path, workspaceRuntime: workspaceRuntime, hostMount: hostMount)
     }
 
-    func browse(api: APIClient, path: String) async throws -> Data {
+    func read(api: APIClient, path: String, holding held: FileVersion? = nil) async throws -> FileRead {
+        let (origin, requestPath) = currentFile(path)
+        return try await api.currentFileRead(origin, path: requestPath, holding: held)
+    }
+
+    /// The file's bytes, for a reader that keeps no copy.
+    func data(api: APIClient, path: String) async throws -> Data {
+        let (origin, requestPath) = currentFile(path)
+        return try await api.currentFileData(origin, path: requestPath)
+    }
+
+    private func currentFile(_ path: String) -> (APIClient.CurrentFileOrigin, String) {
         switch route(path) {
-        case .hostFile(let hostPath):
-            try await api.browseHostFile(path: hostPath)
-        case .sessionRaw(let rawPath):
-            try await api.getSessionFileData(sessionId: sessionId, path: rawPath)
+        case .hostFile(let hostPath): (.host(controlSessionId: nil), hostPath)
+        case .sessionRaw(let rawPath): (.session(sessionId: sessionId), rawPath)
         }
     }
 
@@ -222,7 +231,7 @@ struct SessionTouchedFileOrigin: Equatable {
             filePath: filePath,
             workspaceID: workspaceId,
             serverBaseURL: api.baseURL,
-            fetchSessionFileData: { path in try await origin.browse(api: api, path: path) },
+            readSessionFile: { path, held in try await origin.read(api: api, path: path, holding: held) },
             makeMarkdownVideoSource: { embed in
                 try await origin.mediaSource(
                     api: api,
@@ -238,7 +247,7 @@ struct SessionTouchedFileOrigin: Equatable {
                 )
             },
             makeMarkdownUSDZFile: { embed in
-                let data = try await origin.browse(api: api, path: embed.filePath)
+                let data = try await origin.data(api: api, path: embed.filePath)
                 let key = USDZLocalFileStore.cacheKey(
                     kind: embed.reference.kind,
                     workspaceID: embed.reference.workspaceID ?? workspaceId,

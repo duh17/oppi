@@ -43,16 +43,23 @@ enum InlineVideoStillFrameGenerator {
     }
 }
 
-/// Memory-bounded still-frame owner keyed by source identity and target size.
+/// Memory-bounded still-frame owner keyed by the video's `FileVersion` and
+/// target size.
 ///
-/// A row that scrolls back in finds its frame here instead of refetching or
-/// re-decoding. Concurrent requests for one key share one generation, and a
-/// waiter that goes away (row recycled) never cancels the shared work, so the
-/// result still lands in the cache. A failed key is not retried for a short
-/// window so a missing file does not refetch on every scroll-in.
+/// A row that scrolls back in finds its frame here instead of re-decoding.
+/// Each request asks the server for the video's version first (a `HEAD`
+/// holding the version last seen, so an unchanged file answers `304`), so a
+/// re-recorded video is a new key and never shows the old frame. Concurrent
+/// requests for one key share one generation, and a waiter that goes away
+/// (row recycled) never cancels the shared work, so the result still lands in
+/// the cache. A failed key is not retried for a short window so a broken file
+/// does not regenerate on every scroll-in.
 @MainActor
 final class InlineVideoStillFrameStore {
     typealias Generator = @Sendable (AuthenticatedMediaSource, CGSize) async -> UIImage?
+    /// The source's current version, holding the one last seen. Nil when the
+    /// server names none; throws when it cannot be asked.
+    typealias VersionReader = @Sendable (AuthenticatedMediaSource, FileVersion?) async throws -> FileVersion?
 
     static let countLimit = 48
     static let totalCostLimit = 48 * 1024 * 1024
@@ -70,6 +77,7 @@ final class InlineVideoStillFrameStore {
     /// writes its result back, so a memory warning cannot be undone by work in flight.
     private var epoch = 0
     private let generator: Generator
+    private let readVersion: VersionReader
     #if DEBUG
     private(set) var debugGenerationCountForTesting = 0
     #endif
@@ -78,9 +86,13 @@ final class InlineVideoStillFrameStore {
         generator: @escaping Generator = { source, size in
             await InlineVideoStillFrameGenerator.generate(source: source, maxPixelSize: size)
         },
+        readVersion: @escaping VersionReader = { source, held in
+            try await source.loadFileHead(holding: held).version
+        },
         notificationCenter: NotificationCenter = .default
     ) {
         self.generator = generator
+        self.readVersion = readVersion
         cache.countLimit = Self.countLimit
         cache.totalCostLimit = Self.totalCostLimit
         // The shared store lives for the process. Test stores leave a weak-self
@@ -94,16 +106,42 @@ final class InlineVideoStillFrameStore {
         }
     }
 
-    private static func key(_ source: AuthenticatedMediaSource, _ size: CGSize) -> String {
-        "\(source.identity)|\(Int(size.width))x\(Int(size.height))"
+    private static func key(_ version: FileVersion, _ size: CGSize) -> String {
+        "\(version.cacheKey)|\(Int(size.width))x\(Int(size.height))"
     }
 
-    func cachedImage(for source: AuthenticatedMediaSource, maxPixelSize: CGSize) -> UIImage? {
-        cache.object(forKey: Self.key(source, maxPixelSize) as NSString)
+    /// The frame cached for this version of the video, if any.
+    func cachedImage(for version: FileVersion, maxPixelSize: CGSize) -> UIImage? {
+        cache.object(forKey: Self.key(version, maxPixelSize) as NSString)
     }
 
+    /// The frame last cached for `source`, before asking whether it changed.
+    func lastImage(for source: AuthenticatedMediaSource, maxPixelSize: CGSize) -> UIImage? {
+        FileVersionIndex.shared.version(for: source.identity).flatMap { cachedImage(for: $0, maxPixelSize: maxPixelSize) }
+    }
+
+    /// The frame of the video as it is now. A video that cannot be asked about
+    /// keeps the frame last cached; one the server says is gone has none; one
+    /// with no version is generated and not cached.
     func image(for source: AuthenticatedMediaSource, maxPixelSize: CGSize) async -> UIImage? {
-        let key = Self.key(source, maxPixelSize)
+        let name = source.identity
+        let held = FileVersionIndex.shared.version(for: name)
+        let current: FileVersion?
+        do {
+            current = try await readVersion(source, held)
+        } catch FileDownloadError.rejected(let status, _) where status == 404 {
+            FileVersionIndex.shared.record(nil, for: name)
+            return nil
+        } catch {
+            return lastImage(for: source, maxPixelSize: maxPixelSize)
+        }
+        FileVersionIndex.shared.record(current, for: name)
+        guard let current else { return await generator(source, maxPixelSize) }
+        return await image(for: source, version: current, maxPixelSize: maxPixelSize)
+    }
+
+    private func image(for source: AuthenticatedMediaSource, version: FileVersion, maxPixelSize: CGSize) async -> UIImage? {
+        let key = Self.key(version, maxPixelSize)
         if let cached = cache.object(forKey: key as NSString) { return cached }
         if let failed = failedAt[key], Date().timeIntervalSince(failed) < Self.failureRetryInterval {
             return nil

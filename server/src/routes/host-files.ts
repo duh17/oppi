@@ -454,7 +454,9 @@ export function createHostFileRoutes(
       const editTarget = req.headers.range ? null : editTargetFor(request);
       const inspection = editTarget ? await inspectFileForEdit(editTarget) : null;
       if (inspection?.kind === "creatable") {
+        // Not a file yet, so no version: nothing for a cache to keep.
         status = sendExactFileBytes(
+          req,
           res,
           method,
           {
@@ -465,28 +467,30 @@ export function createHostFileRoutes(
             ),
           },
           {
-            [FILE_EDIT_CREATABLE_HEADER]: "1",
-            // A missing file has no canonical path: the origin that offers to
-            // create it (Pi's own files, a checkout's pane layouts) is the one
-            // that writes it.
-            ...(asksForEditOrigin(req) && request.origin.kind === "pi"
-              ? {
-                  [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
-                    kind: "pi",
-                    agentDir: request.origin.agentDir,
-                    path: request.path,
-                  }),
-                }
-              : {}),
-            ...(asksForEditOrigin(req) && request.origin.kind === "oppi"
-              ? {
-                  [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
-                    kind: "oppi",
-                    dataDir: request.origin.dataDir,
-                    path: request.path,
-                  }),
-                }
-              : {}),
+            extraHeaders: {
+              [FILE_EDIT_CREATABLE_HEADER]: "1",
+              // A missing file has no canonical path: the origin that offers to
+              // create it (Pi's own files, a checkout's pane layouts) is the one
+              // that writes it.
+              ...(asksForEditOrigin(req) && request.origin.kind === "pi"
+                ? {
+                    [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
+                      kind: "pi",
+                      agentDir: request.origin.agentDir,
+                      path: request.path,
+                    }),
+                  }
+                : {}),
+              ...(asksForEditOrigin(req) && request.origin.kind === "oppi"
+                ? {
+                    [FILE_EDIT_ORIGIN_HEADER]: fileEditOriginQuery({
+                      kind: "oppi",
+                      dataDir: request.origin.dataDir,
+                      path: request.path,
+                    }),
+                  }
+                : {}),
+            },
           },
         );
         return;
@@ -518,10 +522,11 @@ export function createHostFileRoutes(
           }
           if (tagged) {
             status = sendExactFileBytes(
+              req,
               res,
               method,
               { bytes: tagged.bytes, contentType: servable.file.contentType },
-              { ...extraHeaders, ETag: tagged.etag },
+              { version: { etag: tagged.etag, modifiedMs: tagged.modifiedMs }, extraHeaders },
             );
             return;
           }

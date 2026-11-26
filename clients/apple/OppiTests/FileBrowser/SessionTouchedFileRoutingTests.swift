@@ -376,7 +376,7 @@ struct SessionTouchedFileRoutingTests {
                 serverBaseURL: testUnwrap(URL(string: "https://origin.example")),
                 routesFileReferencesThroughSession: true
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let controller = FullScreenCodeViewController(
             content: .markdown(content: "[Child](child.md)", filePath: "docs/current.md", resourceAccess: context)
@@ -408,7 +408,7 @@ struct SessionTouchedFileRoutingTests {
                 serverBaseURL: testUnwrap(URL(string: "https://origin.example")),
                 routesFileReferencesThroughSession: true
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let controller = FullScreenCodeViewController(
             content: .markdown(
@@ -444,7 +444,7 @@ struct SessionTouchedFileRoutingTests {
                 serverBaseURL: testUnwrap(URL(string: "https://origin.example")),
                 routesFileReferencesThroughSession: true
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let controller = FullScreenCodeViewController(
             content: .markdown(

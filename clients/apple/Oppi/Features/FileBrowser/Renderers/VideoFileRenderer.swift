@@ -35,7 +35,7 @@ final class VideoFileRenderer: FileRenderer {
         )
     }
 
-    var retention: FileRendererRetention { .keepOnReshow }
+    static var retention: FileRendererRetention { .keepOnReshow }
 
     func mount(in host: FileRendererHost) -> UIView {
         let model = AuthenticatedMediaPlayerModel()

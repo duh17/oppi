@@ -478,7 +478,7 @@ struct ResourcePressureImageSurfaceTests {
             view.apply(
                 url: url,
                 alt: "Pressure raster",
-                fetchWorkspaceFile: { _, _ in
+                fetchWorkspaceFile: served { _, _ in
                     fetchCount.value += 1
                     return png
                 },
@@ -523,7 +523,7 @@ struct ResourcePressureImageSurfaceTests {
             detailScale: StreamingRenderPolicy.imageDetailScale(for: .critical)
         )
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, _ in
+            fetchWorkspaceFile: served { _, _ in
                 fetchCount.value += 1
                 return svgData
             }
@@ -533,7 +533,7 @@ struct ResourcePressureImageSurfaceTests {
         view.apply(
             url: url,
             alt: "Keep SVG",
-            fetchWorkspaceFile: { _, _ in
+            fetchWorkspaceFile: served { _, _ in
                 fetchCount.value += 1
                 return svgData
             },
@@ -568,7 +568,7 @@ struct ResourcePressureImageSurfaceTests {
         view.apply(
             url: url,
             alt: "Keep SVG",
-            fetchWorkspaceFile: { _, _ in
+            fetchWorkspaceFile: served { _, _ in
                 fetchCount.value += 1
                 return svgData
             },

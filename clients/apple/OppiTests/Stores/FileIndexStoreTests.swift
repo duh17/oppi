@@ -2,19 +2,31 @@ import Foundation
 import Testing
 @testable import Oppi
 
+/// A `/paths` route: the listing with a version named by its paths, and a
+/// `304` to a reader that holds the current one.
 private actor FileIndexFetcherStub: WorkspaceFileIndexFetching {
-    private let response: FileIndexResponse
+    var paths: [String]
     private(set) var requestedWorkspaceIds: [String] = []
     private(set) var requestedWorktreeIds: [String?] = []
+    private(set) var heldVersions: [FileVersion?] = []
 
     init(paths: [String]) {
-        response = FileIndexResponse(paths: paths, truncated: false)
+        self.paths = paths
     }
 
-    func fetchFileIndex(workspaceId: String, worktreeId: String?) async throws -> FileIndexResponse {
+    func setPaths(_ paths: [String]) { self.paths = paths }
+
+    func fetchFileIndex(
+        workspaceId: String,
+        worktreeId: String?,
+        holding held: FileVersion?
+    ) async throws -> VersionedRead<FileIndexResponse> {
         requestedWorkspaceIds.append(workspaceId)
         requestedWorktreeIds.append(worktreeId)
-        return response
+        heldVersions.append(held)
+        let version = FileVersion(location: "paths:\(workspaceId)", etag: paths.joined(separator: "|"))
+        if held == version { return .notModified(version) }
+        return .modified(FileIndexResponse(paths: paths, truncated: false), version: version)
     }
 }
 
@@ -93,5 +105,33 @@ struct FileIndexStoreTests {
 
         #expect(loadedCached)
         #expect(store.paths == ["cached.swift"] || store.paths == ["fresh.swift"])
+    }
+
+    /// Files changed by something the app never hears about (a shell, another
+    /// device): the next appear asks again and shows the new list; an
+    /// unchanged index answers `304` and keeps the list it has.
+    @Test func eachAppearRevalidatesTheIndexItHolds() async {
+        let fetcher = FileIndexFetcherStub(paths: ["a.swift"])
+        let store = FileIndexStore()
+
+        store.ensureLoaded(workspaceId: "ws-1", apiClient: fetcher)
+        #expect(await waitForMainActorCondition { store.paths == ["a.swift"] })
+
+        // A second appear: asked again, holding the version shown.
+        var held: [FileVersion?] = []
+        for _ in 0..<50 where held.count < 2 {
+            store.ensureLoaded(workspaceId: "ws-1", apiClient: fetcher)
+            try? await Task.sleep(for: .milliseconds(20))
+            held = await fetcher.heldVersions
+        }
+        #expect(held.count >= 2)
+        #expect(held.last??.etag == "a.swift", "the read holds the shown version")
+        #expect(store.paths == ["a.swift"])
+
+        await fetcher.setPaths(["a.swift", "b.swift"])
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            store.ensureLoaded(workspaceId: "ws-1", apiClient: fetcher)
+            return store.paths == ["a.swift", "b.swift"]
+        })
     }
 }

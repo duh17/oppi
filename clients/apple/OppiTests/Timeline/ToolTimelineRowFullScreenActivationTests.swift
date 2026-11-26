@@ -389,7 +389,7 @@ struct ToolTimelineRowFullScreenActivationTests {
                 workspaceID: "workspace-1",
                 serverBaseURL: URL(string: "https://example.test")
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
 
         let content = ToolTimelineRowFullScreenSupport.staticFullScreenContent(

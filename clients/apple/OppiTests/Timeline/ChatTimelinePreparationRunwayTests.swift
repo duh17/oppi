@@ -386,7 +386,7 @@ struct ChatTimelinePreparationRunwayTests {
             serverBaseURL: URL(string: "https://oppi.example"),
             target: target,
             imageLoaders: ChatTimelinePreparationRunway.ImageLoaders(
-                fetchWorkspaceFile: { _, path in
+                fetchWorkspaceFile: served { _, path in
                     await fetchGate.fetch(path: path, data: png)
                 }
             )
@@ -425,7 +425,7 @@ struct ChatTimelinePreparationRunwayTests {
             serverBaseURL: URL(string: "https://oppi.example"),
             target: target,
             imageLoaders: ChatTimelinePreparationRunway.ImageLoaders(
-                fetchWorkspaceFile: { _, path in
+                fetchWorkspaceFile: served { _, path in
                     await fetchGate.fetch(path: path, data: png)
                 }
             )
@@ -610,7 +610,7 @@ struct ChatTimelinePreparationRunwayTests {
             filePath: "images/waiter.png"
         ))
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await fetchGate.fetch(path: path, data: png)
             }
         )
@@ -674,7 +674,7 @@ struct ChatTimelinePreparationRunwayTests {
             filePath: "images/waiter-again.png"
         ))
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await fetchGate.fetch(path: path, data: png)
             }
         )
@@ -760,7 +760,7 @@ struct ChatTimelinePreparationRunwayTests {
             filePath: "images/empty-demands.png"
         ))
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await fetchGate.fetch(path: path, data: png)
             }
         )
@@ -853,7 +853,7 @@ struct ChatTimelinePreparationRunwayTests {
             serverBaseURL: URL(string: "https://oppi.example"),
             target: target,
             imageLoaders: ChatTimelinePreparationRunway.ImageLoaders(
-                fetchWorkspaceFile: { _, path in
+                fetchWorkspaceFile: served { _, path in
                     await counter.record(path)
                     return png
                 }
@@ -876,7 +876,7 @@ struct ChatTimelinePreparationRunwayTests {
         let counter = TimelineRunwayFetchCounter()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await counter.record(path)
                 return png
             }
@@ -946,7 +946,7 @@ struct ChatTimelinePreparationRunwayTests {
         let gate = TimelineRunwayFetchGate()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await gate.fetch(path: path, data: png)
             }
         )
@@ -1024,7 +1024,7 @@ struct ChatTimelinePreparationRunwayTests {
         let png = try #require(image.pngData())
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, _ in png }
+            fetchWorkspaceFile: served { _, _ in png }
         )
         var admitted = 0
         for index in 0..<100 {
@@ -1062,7 +1062,7 @@ struct ChatTimelinePreparationRunwayTests {
         let gate = TimelineRunwayFetchGate()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await gate.fetch(path: path, data: png)
             }
         )
@@ -1103,7 +1103,7 @@ struct ChatTimelinePreparationRunwayTests {
         let gate = TimelineRunwayFetchGate()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await gate.fetch(path: path, data: png)
             }
         )
@@ -1199,7 +1199,7 @@ struct ChatTimelinePreparationRunwayTests {
         let gate = TimelineRunwayFetchGate()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await gate.fetch(path: path, data: png)
             }
         )
@@ -1261,7 +1261,7 @@ struct ChatTimelinePreparationRunwayTests {
             filePath: "images/bucket.png"
         ))
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, _ in png }
+            fetchWorkspaceFile: served { _, _ in png }
         )
         let firstTarget = ChatTimelinePreparationRunway.ImageTarget(
             pointWidth: 65,
@@ -1318,7 +1318,7 @@ struct ChatTimelinePreparationRunwayTests {
             filePath: "images/chart.png"
         ))
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await fetchCounter.record(path)
                 return png
             }
@@ -1412,7 +1412,7 @@ struct ChatTimelinePreparationRunwayTests {
         let broker = TimelineImagePreparationBroker()
         let counter = TimelineRunwayFetchCounter()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await counter.record(path)
                 return Data()
             }
@@ -1442,15 +1442,15 @@ struct ChatTimelinePreparationRunwayTests {
         let counter = TimelineRunwayFetchCounter()
         let broker = TimelineImagePreparationBroker()
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 await counter.record("workspace:\(path)")
                 return png
             },
-            fetchSessionFile: { _, _, path in
+            fetchSessionFile: served { _, _, path in
                 await counter.record("session:\(path)")
                 return png
             },
-            fetchHostFile: { path in
+            fetchHostFile: served { path in
                 await counter.record("host:\(path)")
                 return png
             }
@@ -1628,7 +1628,7 @@ struct ChatTimelinePreparationRunwayTests {
             detailScale: StreamingRenderPolicy.imageDetailScale(for: .serious)
         )
         let loaders = ChatTimelinePreparationRunway.ImageLoaders(
-            fetchWorkspaceFile: { _, _ in png }
+            fetchWorkspaceFile: served { _, _ in png }
         )
 
         #expect(broker.request(

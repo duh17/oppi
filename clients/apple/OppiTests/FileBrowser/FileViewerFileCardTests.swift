@@ -128,6 +128,57 @@ struct FileViewerFileCardTests {
         #expect(hosts.first is ReviewCommentPDFView, "The swipe belongs on the PDF view")
     }
 
+    /// A kept renderer (the card, a player) asks on every re-show whether its
+    /// file changed: a `304` keeps it, a new version reads the file again.
+    @Test func aKeptCardIsReadAgainOnlyWhenItsFileChanged() async throws {
+        let served = ServedVersion(byteCount: 12_345_678, etag: "\"v1\"")
+        let notModified = RequestCounter()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard request.url?.path == "/files/current" else { return nil }
+            guard request.httpMethod == "HEAD" else {
+                return try mockJSONResponse(status: 413, json: #"{"error":"File too large (max 10MB)"}"#, for: request)
+            }
+            let (byteCount, etag) = served.current
+            if request.value(forHTTPHeaderField: "If-None-Match") == etag {
+                notModified.increment()
+                let response = try #require(HTTPURLResponse(
+                    url: request.url ?? URL(fileURLWithPath: "/"), statusCode: 304, httpVersion: nil,
+                    headerFields: ["ETag": etag]
+                ))
+                return (Data(), response)
+            }
+            return try headResponse(byteCount: byteCount, for: request, etag: etag)
+        })
+        defer { routes.end() }
+
+        let (viewer, window) = try showViewer(path: "exports/archive-sample.zip", size: nil)
+        defer { window.isHidden = true }
+        let card = try #require(await mountedCard(in: viewer, window: window))
+        #expect(label("fileViewer.card.summary", in: viewer.view)?.text?.contains("12.3 MB") == true)
+        let navigation = try #require(viewer.navigationController)
+        // Covered by a pushed page, then shown again.
+        func reshow() async {
+            navigation.pushViewController(UIViewController(), animated: false)
+            _ = await waitForMainActorCondition(timeout: .seconds(5)) { window.layoutIfNeeded(); return viewer.viewIfLoaded?.window == nil }
+            navigation.popViewController(animated: false)
+            _ = await waitForMainActorCondition(timeout: .seconds(5)) { window.layoutIfNeeded(); return viewer.viewIfLoaded?.window != nil }
+        }
+
+        // Shown again, unchanged: one 304, the same card.
+        await reshow()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { notModified.total == 1 })
+        window.layoutIfNeeded()
+        #expect(find(FileCardView.self, in: viewer.view) === card)
+
+        // Replaced on the server: the next showing reads it again.
+        served.current = (4_500_000, "\"v2\"")
+        await reshow()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            window.layoutIfNeeded()
+            return label("fileViewer.card.summary", in: viewer.view)?.text?.contains("4.5 MB") == true
+        })
+    }
+
     // MARK: Helpers
 
     private func showViewer(
@@ -166,7 +217,7 @@ struct FileViewerFileCardTests {
     }
 }
 
-private func headResponse(byteCount: Int, for request: URLRequest) throws -> (Data, HTTPURLResponse) {
+private func headResponse(byteCount: Int, for request: URLRequest, etag: String = "\"v1\"") throws -> (Data, HTTPURLResponse) {
     let response = try #require(HTTPURLResponse(
         url: request.url ?? URL(fileURLWithPath: "/"),
         statusCode: 200,
@@ -175,9 +226,21 @@ private func headResponse(byteCount: Int, for request: URLRequest) throws -> (Da
             "Content-Type": "application/octet-stream",
             "Content-Length": "\(byteCount)",
             "Last-Modified": "Wed, 04 Mar 2026 05:06:07 GMT",
+            "ETag": etag,
         ]
     ))
     return (Data(), response)
+}
+
+/// The size and version the test server reports for its file.
+private final class ServedVersion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: (Int, String)
+    init(byteCount: Int, etag: String) { value = (byteCount, etag) }
+    var current: (Int, String) {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
 }
 
 private final class RequestCounter: @unchecked Sendable {

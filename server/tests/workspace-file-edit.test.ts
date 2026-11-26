@@ -67,6 +67,7 @@ import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
 import {
+  EDIT_TAG,
   makeRawRequest,
   makeResponse,
   MockWritableResponse,
@@ -335,7 +336,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query({ origin: "session", sessionId: "host-session", path: "README.md" })}`,
     );
     expect(sessionRes.statusCode).toBe(200);
-    expect(sessionRes.headers.ETag).toBeUndefined();
+    expect(sessionRes.headers.ETag).not.toMatch(EDIT_TAG);
 
     const hostRes = await currentFile(
       fixture,
@@ -343,7 +344,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query({ origin: "host", path: join(fixture.outside, "secret.txt") })}`,
     );
     expect(hostRes.statusCode).toBe(200);
-    expect(hostRes.headers.ETag).toBeUndefined();
+    expect(hostRes.headers.ETag).not.toMatch(EDIT_TAG);
 
     const big = await currentFile(
       fixture,
@@ -351,7 +352,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query(workspaceQuery(fixture, "big.md"))}`,
     );
     expect(big.statusCode).toBe(200);
-    expect(big.headers.ETag).toBeUndefined();
+    expect(big.headers.ETag).not.toMatch(EDIT_TAG);
 
     const binary = await currentFile(
       fixture,
@@ -359,7 +360,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query(workspaceQuery(fixture, "binary.dat"))}`,
     );
     expect(binary.statusCode).toBe(200);
-    expect(binary.headers.ETag).toBeUndefined();
+    expect(binary.headers.ETag).not.toMatch(EDIT_TAG);
 
     const nul = await currentFile(
       fixture,
@@ -367,7 +368,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query(workspaceQuery(fixture, "nul.dat"))}`,
     );
     expect(nul.statusCode).toBe(200);
-    expect(nul.headers.ETag).toBeUndefined();
+    expect(nul.headers.ETag).not.toMatch(EDIT_TAG);
 
     const utf8Dat = await currentFile(
       fixture,
@@ -376,7 +377,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
     );
     expect(utf8Dat.statusCode).toBe(200);
     expect(utf8Dat.body.toString("utf8")).toBe("hello");
-    expect(utf8Dat.headers.ETag).toBeUndefined();
+    expect(utf8Dat.headers.ETag).not.toMatch(EDIT_TAG);
 
     const alias = await currentFile(
       fixture,
@@ -385,7 +386,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
     );
     expect(alias.statusCode).toBe(200);
     expect(alias.body.toString("utf8")).toBe("host workspace\n");
-    expect(alias.headers.ETag).toBeUndefined();
+    expect(alias.headers.ETag).not.toMatch(EDIT_TAG);
 
     const outside = await currentFile(
       fixture,
@@ -394,7 +395,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
     );
     expect(outside.statusCode).toBe(200);
     expect(outside.body.toString("utf8")).toBe("host-secret");
-    expect(outside.headers.ETag).toBeUndefined();
+    expect(outside.headers.ETag).not.toMatch(EDIT_TAG);
 
     const dotted = await currentFile(
       fixture,
@@ -402,7 +403,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
       `/files/current?${query(workspaceQuery(fixture, "sub/../README.md"))}`,
     );
     expect(dotted.statusCode).toBe(200);
-    expect(dotted.headers.ETag).toBeUndefined();
+    expect(dotted.headers.ETag).not.toMatch(EDIT_TAG);
   });
 
   it("keeps sandbox main reads and edits inside a subdirectory mount of a git repo", async () => {

@@ -30,7 +30,7 @@ struct NativeMarkdownImageViewSVGTests {
         view.apply(
             url: url,
             alt: "Red green",
-            fetchWorkspaceFile: { _, _ in svgData },
+            fetchWorkspaceFile: served { _, _ in svgData },
             fetchSessionFile: nil
         )
 
@@ -78,7 +78,7 @@ struct NativeMarkdownImageViewSVGTests {
         view.apply(
             url: url,
             alt: "Reload",
-            fetchWorkspaceFile: { _, _ in svgData },
+            fetchWorkspaceFile: served { _, _ in svgData },
             fetchSessionFile: nil
         )
 
@@ -132,7 +132,7 @@ struct NativeMarkdownImageViewSVGTests {
         view.apply(
             url: url,
             alt: "System architecture diagram",
-            fetchWorkspaceFile: { _, _ in svgData },
+            fetchWorkspaceFile: served { _, _ in svgData },
             fetchSessionFile: nil
         )
 
@@ -208,7 +208,7 @@ struct NativeMarkdownImageViewSVGTests {
             imageView.apply(
                 url: url,
                 alt: "Scroll return",
-                fetchWorkspaceFile: { _, _ in svgData },
+                fetchWorkspaceFile: served { _, _ in svgData },
                 fetchSessionFile: nil,
                 preferredDisplayWidth: imageFrame.width
             )

@@ -25,6 +25,12 @@ import Foundation
 /// - a control session has a session and server but no workspace;
 /// - a plain file or an export has no server context (``empty``).
 ///
+/// It names where files come from, never which version of them: an equal
+/// identity only spares a re-render of the same views. Every view that shows
+/// a file (an image, a video still, a chart's data) finds its cached copy by
+/// `FileVersion` and asks the server again each time it is applied, so a
+/// changed file replaces the copy whatever this value compares.
+///
 /// ## Providers
 ///
 /// Providers are closures that read one origin's bytes or media. `nil` means that
@@ -83,13 +89,21 @@ struct MarkdownResourceAccess {
         }
     }
 
+    /// A file read for a cache: the caller passes the version it holds (or nil),
+    /// and gets new bytes with their version or `.notModified` (`FileRead`).
+    typealias FetchWorkspaceFile = (_ workspaceID: String, _ path: String, _ held: FileVersion?) async throws -> FileRead
+    typealias FetchSessionFile = (
+        _ workspaceID: String, _ sessionID: String, _ path: String, _ held: FileVersion?
+    ) async throws -> FileRead
+    typealias FetchHostFile = (_ path: String, _ held: FileVersion?) async throws -> FileRead
+
     let identity: Identity
-    /// Workspace-relative image bytes for `(workspaceID, path)`.
-    let fetchWorkspaceFile: ((_ workspaceID: String, _ path: String) async throws -> Data)?
-    /// Session-file image bytes for `(workspaceID, sessionID, path)`.
-    let fetchSessionFile: ((_ workspaceID: String, _ sessionID: String, _ path: String) async throws -> Data)?
-    /// Owner-host image bytes. Sandbox owners remap guest POSIX paths.
-    let fetchHostFile: ((_ path: String) async throws -> Data)?
+    /// Workspace-relative file bytes for `(workspaceID, path)`.
+    let fetchWorkspaceFile: FetchWorkspaceFile?
+    /// Session-file bytes for `(workspaceID, sessionID, path)`.
+    let fetchSessionFile: FetchSessionFile?
+    /// Owner-host file bytes. Sandbox owners remap guest POSIX paths.
+    let fetchHostFile: FetchHostFile?
     let makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider?
     let makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider?
     let makeMarkdownUSDZFile: MarkdownUSDZFileProvider?
@@ -99,9 +113,9 @@ struct MarkdownResourceAccess {
 
     init(
         identity: Identity = Identity(),
-        fetchWorkspaceFile: ((_ workspaceID: String, _ path: String) async throws -> Data)? = nil,
-        fetchSessionFile: ((_ workspaceID: String, _ sessionID: String, _ path: String) async throws -> Data)? = nil,
-        fetchHostFile: ((_ path: String) async throws -> Data)? = nil,
+        fetchWorkspaceFile: FetchWorkspaceFile? = nil,
+        fetchSessionFile: FetchSessionFile? = nil,
+        fetchHostFile: FetchHostFile? = nil,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,

@@ -120,7 +120,7 @@ final class WideImageFixture {
                 text: imageRowText,
                 isStreaming: streaming,
                 columnWidth: column,
-                fetch: { _, _ in
+                fetch: served { _, _ in
                     await fetches.recordFetch()
                     try await Task.sleep(for: .milliseconds(150))
                     return imageData
@@ -175,7 +175,7 @@ final class WideImageFixture {
         text: String,
         isStreaming: Bool,
         columnWidth: CGFloat,
-        fetch: ((String, String) async throws -> Data)? = nil
+        fetch: MarkdownResourceAccess.FetchWorkspaceFile? = nil
     ) -> AssistantTimelineRowConfiguration {
         var configuration = AssistantTimelineRowConfiguration(
             text: text,

@@ -43,7 +43,8 @@ extension APIClient {
             tlsCertFingerprint: tlsCertFingerprint,
             tlsServerName: environment.tlsServerName,
             contentTypeHint: contentTypeHint,
-            sourceFileExtension: sourceFileExtension
+            sourceFileExtension: sourceFileExtension,
+            session: pinnedSession
         )
     }
 }

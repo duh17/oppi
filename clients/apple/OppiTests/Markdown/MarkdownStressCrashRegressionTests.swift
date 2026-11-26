@@ -361,7 +361,7 @@ struct MarkdownStressCrashRegressionTests {
                 sessionID: "session-a",
                 serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
             ),
-            fetchWorkspaceFile: { _, _ in Data() },
+            fetchWorkspaceFile: served { _, _ in Data() },
             makeMarkdownVideoSource: { _ in try await gate.source() }
         )
         return FullScreenCodeViewController(

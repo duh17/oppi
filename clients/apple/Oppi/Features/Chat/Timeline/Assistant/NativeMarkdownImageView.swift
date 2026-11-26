@@ -36,19 +36,29 @@ final class NativeMarkdownImageView: UIView {
     private struct PreparedImageResult {
         let artifact: PreparedImageArtifact
         let filePath: String
+        /// The version of the bytes it was prepared from; nil keeps it out of the caches.
+        let version: FileVersion?
     }
 
     /// One joined operation owns fetch, metadata inspection, raster decode, or
     /// web-rendered image preparation. Every runway/display waiter receives the
-    /// same artifact instead of repeating work after a joined fetch.
+    /// same artifact instead of repeating work after a joined fetch. Its
+    /// result is nil when a revalidation found the held version current.
     private struct InFlightLoad {
         let id: UUID
-        let task: Task<PreparedImageResult, Error>
+        let task: Task<PreparedImageResult?, Error>
         var rasterPixelSize: CGSize?
         var metadataWaiters: [UUID: (CGSize) -> Void]
     }
 
-    private static var inFlightLoads: [URL: InFlightLoad] = [:]
+    /// A load of `url`, or a revalidation of the version it `held`: the two
+    /// never join, because only the holder can use a `304`.
+    private struct InFlightKey: Hashable {
+        let url: URL
+        let held: FileVersion?
+    }
+
+    private static var inFlightLoads: [InFlightKey: InFlightLoad] = [:]
     #if DEBUG
     private static var debugPreparedOperationCount = 0
     static var debugRasterDecodeGateForTesting: (() async -> Void)?
@@ -101,14 +111,17 @@ final class NativeMarkdownImageView: UIView {
     private let visiblePreparationDemandID = UUID()
     private var currentPreparationContext: TimelineImagePreparationContext?
     private var usesCanonicalLoadingForCurrentRequest = false
+    /// The cached version this view last asked the server about (`revalidate`).
+    private var revalidatedVersion: FileVersion?
 
-    typealias FetchWorkspaceFile = (_ workspaceID: String, _ path: String) async throws -> Data
-    typealias FetchSessionFile = (_ workspaceID: String, _ sessionID: String, _ path: String) async throws -> Data
-    typealias FetchHostFile = (_ path: String) async throws -> Data
-    typealias FetchRemoteImage = (_ url: URL) async throws -> Data
+    typealias ImageLoaders = ChatTimelinePreparationRunway.ImageLoaders
+    typealias FetchWorkspaceFile = MarkdownResourceAccess.FetchWorkspaceFile
+    typealias FetchSessionFile = MarkdownResourceAccess.FetchSessionFile
+    typealias FetchHostFile = MarkdownResourceAccess.FetchHostFile
+    typealias FetchRemoteImage = (_ url: URL, _ held: FileVersion?) async throws -> FileRead
 
-    var fetchRemoteImage: FetchRemoteImage = { url in
-        try await RemoteMarkdownImageFetcher.fetch(url)
+    var fetchRemoteImage: FetchRemoteImage = { url, held in
+        try await RemoteMarkdownImageFetcher.fetch(url, holding: held)
     }
 
     /// Whether `.loadableRemote` images load without the tap prompt
@@ -401,6 +414,7 @@ final class NativeMarkdownImageView: UIView {
             cancelPreparationDemand()
             currentRequestIdentity = identity
             currentURL = url
+            revalidatedVersion = nil
             sourceHeightToWidthRatio = nil
             fittedWidth = nil
             refitScheduled = false
@@ -437,34 +451,36 @@ final class NativeMarkdownImageView: UIView {
             usesCanonicalLoadingForCurrentRequest = true
         }
 
+        // Export mode: show alt text immediately. The snapshot happens right
+        // after layout with no file providers and no network, so a cached
+        // picture could not be asked about first: it may be a version the file
+        // no longer holds, and an export never shows one. Alt text is honest.
+        if renderingMode == .export {
+            showExportPlaceholder(alt: alt)
+            return
+        }
+
         // Check synchronous cache first — works for markdown surfaces that do
-        // not use the timeline's destination-size broker.
-        if let cachedAnimated = MarkdownMediaCaches.cachedImageData(.animatedRaster, for: url),
-           let artifact = Self.preparedAnimatedRasterArtifact(
-               data: cachedAnimated,
-               filePath: url.path
-           ) {
-            presentPreparedImage(artifact, url: url)
-            return
-        }
-        if let cached = MarkdownMediaCaches.cachedRaster(for: url) {
-            showLoadedState(image: cached)
-            return
-        }
-        if let cachedSVGData = MarkdownMediaCaches.cachedImageData(.svg, for: url),
-           let artifact = Self.preparedWebArtifact(
-               data: cachedSVGData,
-               filePath: url.path
-           ) {
-            presentPreparedImage(artifact, url: url)
+        // not use the timeline's destination-size broker. A cached picture is
+        // the version last read, so the file is asked again (`revalidate`).
+        if let version = FileVersionIndex.shared.version(for: url.absoluteString),
+           let artifact = Self.cachedArtifact(for: version, filePath: url.path) {
+            presentPreparedImage(artifact, version: version)
+            revalidate(
+                url: url,
+                alt: alt,
+                held: version,
+                loaders: ImageLoaders(
+                    fetchWorkspaceFile: fetchWorkspaceFile,
+                    fetchSessionFile: fetchSessionFile,
+                    fetchHostFile: fetchHostFile
+                )
+            )
             return
         }
 
         switch renderingMode {
         case .export:
-            // Export mode: show alt text immediately. No async network load —
-            // the snapshot happens right after layout, so a loading spinner
-            // would be captured. Alt text is honest and renders instantly.
             showExportPlaceholder(alt: alt)
 
         case .live, .staticReader:
@@ -517,6 +533,9 @@ final class NativeMarkdownImageView: UIView {
         }
         if let prepared = context.preparedImage(for: url) {
             showPreparedTimelineRaster(prepared)
+            if let version = prepared.version {
+                revalidatePrepared(url: url, alt: alt, held: version, context: context)
+            }
             return true
         }
 
@@ -524,6 +543,9 @@ final class NativeMarkdownImageView: UIView {
         case .ready:
             guard let prepared = context.preparedImage(for: url) else { return false }
             showPreparedTimelineRaster(prepared)
+            if let version = prepared.version {
+                revalidatePrepared(url: url, alt: alt, held: version, context: context)
+            }
         case .inFlight:
             showLoadingState(alt: alt)
             startTimelinePreparationWaiterIfNeeded(url: url, alt: alt, context: context)
@@ -558,13 +580,59 @@ final class NativeMarkdownImageView: UIView {
                 self.showPreparedTimelineRaster(artifact)
                 return
             }
-            await self.loadImage(
-                url: url,
-                alt: alt,
-                fetchWorkspaceFile: context.loaders.fetchWorkspaceFile,
-                fetchSessionFile: context.loaders.fetchSessionFile,
-                fetchHostFile: context.loaders.fetchHostFile
-            )
+            await self.loadImage(url: url, alt: alt, held: nil, loaders: context.loaders)
+        }
+    }
+
+    /// `revalidate` for a picture the runway prepared: new bytes are prepared
+    /// and cached by the runway, so the row's next apply shows them from there
+    /// instead of a loading placeholder and a second download.
+    private func revalidatePrepared(
+        url: URL,
+        alt: String,
+        held: FileVersion,
+        context: TimelineImagePreparationContext
+    ) {
+        guard revalidatedVersion != held else { return }
+        revalidatedVersion = held
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            do {
+                let answer = try await context.revalidate(url: url, holding: held)
+                guard let self, !Task.isCancelled, self.currentURL == url else { return }
+                switch answer {
+                case .unchanged:
+                    return
+                case .prepared(let fresh):
+                    // Just read: the next apply need not ask about it again.
+                    self.revalidatedVersion = fresh.version
+                    self.showPreparedTimelineRaster(fresh)
+                case .notPreparable:
+                    await self.loadImage(url: url, alt: alt, held: nil, loaders: context.loaders)
+                }
+            } catch {
+                guard let self, !Task.isCancelled, self.currentURL == url,
+                      WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error) else { return }
+                self.showErrorState(alt: alt)
+            }
+        }
+    }
+
+    /// Asks for the file behind a picture shown from a cache, holding the
+    /// version it was read at: a `304` keeps it, new bytes replace it, and a
+    /// file that is gone shows the failed state. A transient failure keeps it.
+    private func revalidate(url: URL, alt: String, held: FileVersion, loaders: ImageLoaders) {
+        if RemoteMarkdownImagePolicy.decision(for: url) == .loadableRemote, !loadsRemoteImagesAutomatically() {
+            // Asking a remote host again is a request the owner did not allow.
+            return
+        }
+        // Once per version this view shows: a row reconfigured with the same
+        // request is not a new appearance.
+        guard revalidatedVersion != held else { return }
+        revalidatedVersion = held
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            await self?.loadImage(url: url, alt: alt, held: held, loaders: loaders)
         }
     }
 
@@ -586,14 +654,13 @@ final class NativeMarkdownImageView: UIView {
     ) {
         pendingRemoteLoad = nil
         showLoadingState(alt: alt)
+        let loaders = ImageLoaders(
+            fetchWorkspaceFile: fetchWorkspaceFile,
+            fetchSessionFile: fetchSessionFile,
+            fetchHostFile: fetchHostFile
+        )
         loadTask = Task { [weak self] in
-            await self?.loadImage(
-                url: url,
-                alt: alt,
-                fetchWorkspaceFile: fetchWorkspaceFile,
-                fetchSessionFile: fetchSessionFile,
-                fetchHostFile: fetchHostFile
-            )
+            await self?.loadImage(url: url, alt: alt, held: nil, loaders: loaders)
         }
     }
 
@@ -622,27 +689,26 @@ final class NativeMarkdownImageView: UIView {
         var errorDescription: String? { "No permitted image loader is available" }
     }
 
-    private func loadImage(
-        url: URL,
-        alt: String,
-        fetchWorkspaceFile: FetchWorkspaceFile?,
-        fetchSessionFile: FetchSessionFile?,
-        fetchHostFile: FetchHostFile?
-    ) async {
+    /// Loads `url`'s picture and shows it. With `held`, the picture on screen
+    /// is that version: an unchanged file leaves it, a failure that is not a
+    /// missing file keeps it.
+    private func loadImage(url: URL, alt: String, held: FileVersion?, loaders: ImageLoaders) async {
         do {
             let prepared = try await joinedPreparedImage(
                 url: url,
-                fetchWorkspaceFile: fetchWorkspaceFile,
-                fetchSessionFile: fetchSessionFile,
-                fetchHostFile: fetchHostFile,
+                held: held,
+                loaders: loaders,
                 onRasterMetadata: { [weak self] pixelSize in
+                    // A revalidation keeps the picture's height until it replaces it.
+                    guard held == nil else { return }
                     self?.publishChatRasterMetadataIfNeeded(pixelSize)
                 }
             )
-            guard !Task.isCancelled, currentURL == url else { return }
-            presentPreparedImage(prepared.artifact, url: url)
+            guard !Task.isCancelled, currentURL == url, let prepared else { return }
+            presentPreparedImage(prepared.artifact, version: prepared.version)
         } catch {
             guard !Task.isCancelled, currentURL == url else { return }
+            if held != nil, !WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error) { return }
             logger.error("Markdown image load failed: \(error.localizedDescription) url=\(url.absoluteString)")
             if RemoteMarkdownImagePolicy.decision(for: url) == .blockedRemote {
                 showBlockedRemoteState(alt: alt)
@@ -652,65 +718,73 @@ final class NativeMarkdownImageView: UIView {
         }
     }
 
+    /// Reads `url` through the loader its kind names, holding `held` when the
+    /// caller shows that version, and records the version it finds.
+    static func readImage(
+        url: URL,
+        held: FileVersion?,
+        loaders: ImageLoaders,
+        remoteFetch: FetchRemoteImage?
+    ) async throws -> (read: FileRead, filePath: String) {
+        let read: FileRead
+        let filePath: String
+        if let components = SessionFileURL.parse(url), let fetch = loaders.fetchSessionFile {
+            read = try await fetch(components.workspaceID, components.sessionID, components.filePath, held)
+            filePath = components.filePath
+        } else if let components = WorkspaceFileURL.parse(url), let fetch = loaders.fetchWorkspaceFile {
+            read = try await fetch(components.workspaceID, components.filePath, held)
+            filePath = components.filePath
+        } else if let hostPath = HostFileURL.parse(url), let fetch = loaders.fetchHostFile {
+            read = try await fetch(hostPath, held)
+            filePath = hostPath
+        } else {
+            guard let remoteFetch, RemoteMarkdownImagePolicy.decision(for: url) == .loadableRemote else {
+                throw JoinedLoadError.unavailable
+            }
+            read = try await remoteFetch(url, held)
+            filePath = url.path
+        }
+        FileVersionIndex.shared.record(read.version, for: url.absoluteString)
+        return (read, filePath)
+    }
+
     private func joinedPreparedImage(
         url: URL,
-        fetchWorkspaceFile: FetchWorkspaceFile?,
-        fetchSessionFile: FetchSessionFile?,
-        fetchHostFile: FetchHostFile?,
+        held: FileVersion?,
+        loaders: ImageLoaders,
         onRasterMetadata: @escaping (CGSize) -> Void
-    ) async throws -> PreparedImageResult {
+    ) async throws -> PreparedImageResult? {
+        let key = InFlightKey(url: url, held: held)
         let waiterID = UUID()
-        if var existing = Self.inFlightLoads[url] {
+        if var existing = Self.inFlightLoads[key] {
             if let pixelSize = existing.rasterPixelSize {
                 onRasterMetadata(pixelSize)
             } else {
                 existing.metadataWaiters[waiterID] = onRasterMetadata
-                Self.inFlightLoads[url] = existing
+                Self.inFlightLoads[key] = existing
             }
             return try await existing.task.value
         }
 
         let id = UUID()
         let remoteFetch = fetchRemoteImage
-        let task = Task { @MainActor () throws -> PreparedImageResult in
-            let data: Data
-            let filePath: String
-            if let components = SessionFileURL.parse(url), let fetchSessionFile {
-                data = try await fetchSessionFile(
-                    components.workspaceID,
-                    components.sessionID,
-                    components.filePath
-                )
-                filePath = components.filePath
-            } else if let components = WorkspaceFileURL.parse(url), let fetchWorkspaceFile {
-                data = try await fetchWorkspaceFile(
-                    components.workspaceID,
-                    components.filePath
-                )
-                filePath = components.filePath
-            } else if let hostPath = HostFileURL.parse(url), let fetchHostFile {
-                data = try await fetchHostFile(hostPath)
-                filePath = hostPath
-            } else {
-                guard RemoteMarkdownImagePolicy.decision(for: url) == .loadableRemote else {
-                    throw JoinedLoadError.unavailable
-                }
-                data = try await remoteFetch(url)
-                filePath = url.path
-            }
+        let task = Task { @MainActor () throws -> PreparedImageResult? in
+            let fetched = try await Self.readImage(url: url, held: held, loaders: loaders, remoteFetch: remoteFetch)
+            guard case .modified(let data, let version) = fetched.read else { return nil }
+            let filePath = fetched.filePath
 
             #if DEBUG
             Self.debugPreparedOperationCount += 1
             #endif
             if let artifact = Self.preparedWebArtifact(data: data, filePath: filePath) {
-                return PreparedImageResult(artifact: artifact, filePath: filePath)
+                return PreparedImageResult(artifact: artifact, filePath: filePath, version: version)
             }
             if let artifact = Self.preparedAnimatedRasterArtifact(data: data, filePath: filePath) {
-                return PreparedImageResult(artifact: artifact, filePath: filePath)
+                return PreparedImageResult(artifact: artifact, filePath: filePath, version: version)
             }
             let pixelSize = Self.pixelSize(of: data)
             if let pixelSize {
-                Self.publishRasterMetadata(pixelSize, for: url, operationID: id)
+                Self.publishRasterMetadata(pixelSize, for: key, operationID: id)
             }
             guard let image = await Self.decodeRasterImage(data: data) else {
                 logger.error("Fetched file is not a valid image: \(filePath) (\(data.count) bytes)")
@@ -718,10 +792,11 @@ final class NativeMarkdownImageView: UIView {
             }
             return PreparedImageResult(
                 artifact: .raster(image: image, pixelSize: pixelSize ?? image.size),
-                filePath: filePath
+                filePath: filePath,
+                version: version
             )
         }
-        Self.inFlightLoads[url] = InFlightLoad(
+        Self.inFlightLoads[key] = InFlightLoad(
             id: id,
             task: task,
             rasterPixelSize: nil,
@@ -730,13 +805,13 @@ final class NativeMarkdownImageView: UIView {
 
         do {
             let result = try await task.value
-            if Self.inFlightLoads[url]?.id == id {
-                Self.inFlightLoads.removeValue(forKey: url)
+            if Self.inFlightLoads[key]?.id == id {
+                Self.inFlightLoads.removeValue(forKey: key)
             }
             return result
         } catch {
-            if Self.inFlightLoads[url]?.id == id {
-                Self.inFlightLoads.removeValue(forKey: url)
+            if Self.inFlightLoads[key]?.id == id {
+                Self.inFlightLoads.removeValue(forKey: key)
             }
             throw error
         }
@@ -744,14 +819,14 @@ final class NativeMarkdownImageView: UIView {
 
     private static func publishRasterMetadata(
         _ pixelSize: CGSize,
-        for url: URL,
+        for key: InFlightKey,
         operationID: UUID
     ) {
-        guard var load = inFlightLoads[url], load.id == operationID else { return }
+        guard var load = inFlightLoads[key], load.id == operationID else { return }
         load.rasterPixelSize = pixelSize
         let waiters = load.metadataWaiters.values
         load.metadataWaiters.removeAll(keepingCapacity: false)
-        inFlightLoads[url] = load
+        inFlightLoads[key] = load
         for waiter in waiters {
             waiter(pixelSize)
         }
@@ -821,24 +896,40 @@ final class NativeMarkdownImageView: UIView {
         #endif
     }
 
-    private func presentPreparedImage(_ artifact: PreparedImageArtifact, url: URL) {
+    /// The picture a cache holds for `version`, ready to present.
+    private static func cachedArtifact(for version: FileVersion, filePath: String) -> PreparedImageArtifact? {
+        if let data = MarkdownMediaCaches.cachedImageData(.animatedRaster, for: version),
+           let artifact = preparedAnimatedRasterArtifact(data: data, filePath: filePath) {
+            return artifact
+        }
+        if let image = MarkdownMediaCaches.cachedRaster(for: version) {
+            return .raster(image: image, pixelSize: image.size)
+        }
+        if let data = MarkdownMediaCaches.cachedImageData(.svg, for: version) {
+            return preparedWebArtifact(data: data, filePath: filePath)
+        }
+        return nil
+    }
+
+    /// Shows a picture and, when its bytes have a version, caches it under that version.
+    private func presentPreparedImage(_ artifact: PreparedImageArtifact, version: FileVersion?) {
         switch artifact {
         case .raster(let image, let pixelSize):
-            MarkdownMediaCaches.cacheRaster(image, for: url)
+            if let version { MarkdownMediaCaches.cacheRaster(image, for: version) }
             applyFittedDisplayHeight(width: pixelSize.width, height: pixelSize.height)
             #if DEBUG
             debugPixelReservedHeightForTesting = heightConstraint?.constant
             #endif
             showLoadedState(image: image)
         case .web(let data, let mimeType, let aspectRatio):
-            MarkdownMediaCaches.cacheImageData(data, kind: .svg, for: url)
+            if let version { MarkdownMediaCaches.cacheImageData(data, kind: .svg, for: version) }
             showSVGLoadedState(
                 data: data,
                 mimeType: mimeType,
                 aspectRatio: aspectRatio
             )
         case .animatedRaster(let data, let mimeType, let aspectRatio):
-            MarkdownMediaCaches.cacheImageData(data, kind: .animatedRaster, for: url)
+            if let version { MarkdownMediaCaches.cacheImageData(data, kind: .animatedRaster, for: version) }
             showAnimatedRasterState(
                 data: data,
                 mimeType: mimeType,
@@ -1784,10 +1875,13 @@ private final class RemoteMarkdownImageRedirectDelegate: NSObject, URLSessionTas
 private enum RemoteMarkdownImageFetcher {
     private static let maxBytes = 8 * 1_024 * 1_024
 
+    /// The picture's bytes and the version its server named (`ETag`); holding
+    /// that version asks with `If-None-Match`, and a `304` returns it.
     static func fetch(
         _ url: URL,
+        holding held: FileVersion?,
         resolveHost: @escaping RemoteMarkdownImagePolicy.ResolveHost = RemoteMarkdownImageHostResolver.resolve
-    ) async throws -> Data {
+    ) async throws -> FileRead {
         guard await RemoteMarkdownImagePolicy.resolvedDecision(for: url, resolveHost: resolveHost) == .loadableRemote else {
             throw RemoteMarkdownImageLoadError.blockedResolvedHost(url.host(percentEncoded: false))
         }
@@ -1798,6 +1892,8 @@ private enum RemoteMarkdownImageFetcher {
             "image/avif,image/heic,image/heif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml;q=0.9,*/*;q=0.1",
             forHTTPHeaderField: "Accept"
         )
+        let ifNoneMatch = held?.ifNoneMatch(for: url)
+        request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
@@ -1815,6 +1911,7 @@ private enum RemoteMarkdownImageFetcher {
         defer { session.invalidateAndCancel() }
 
         let (bytes, response) = try await session.bytes(for: request)
+        if let held, ifNoneMatch != nil, (response as? HTTPURLResponse)?.statusCode == 304 { return .notModified(held) }
         try validate(response: response)
 
         var data = Data()
@@ -1828,7 +1925,7 @@ private enum RemoteMarkdownImageFetcher {
                 throw RemoteMarkdownImageLoadError.contentTooLarge(Int64(data.count))
             }
         }
-        return data
+        return .modified(data, version: FileVersion(location: url, response: response))
     }
 
     private static func validate(response: URLResponse) throws {

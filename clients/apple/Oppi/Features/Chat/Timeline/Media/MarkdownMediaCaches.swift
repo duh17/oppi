@@ -1,9 +1,10 @@
 import UIKit
 
 /// The decoded images markdown shows, and the source bytes behind the ones a
-/// WebView draws or the image view animates. Keyed by media URL and shared by
-/// every screen, so the timeline's rows, a reader, and a fullscreen view all
-/// hit the same entry.
+/// WebView draws or the image view animates. Keyed by the image file's
+/// `FileVersion`, so an edited picture is a new key, and shared by every
+/// screen, so the timeline's rows, a reader, and a fullscreen view all hit the
+/// same entry. A view finds its image's version in `FileVersionIndex`.
 ///
 /// Both caches are bounded by what their entries cost, not by how many there
 /// are: one fullscreen photo decodes to tens of MB.
@@ -30,8 +31,8 @@ enum MarkdownMediaCaches {
         case animatedRaster
     }
 
-    private static let images: NSCache<NSURL, UIImage> = {
-        let cache = NSCache<NSURL, UIImage>()
+    private static let images: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
         cache.totalCostLimit = imageTotalCostLimit
         cache.countLimit = imageCountLimit
         return cache
@@ -44,8 +45,8 @@ enum MarkdownMediaCaches {
     private static var imageFootprint = CacheFootprint()
     private static var dataFootprint = CacheFootprint()
 
-    private static func makeImageDataCache() -> NSCache<NSURL, NSData> {
-        let cache = NSCache<NSURL, NSData>()
+    private static func makeImageDataCache() -> NSCache<NSString, NSData> {
+        let cache = NSCache<NSString, NSData>()
         cache.totalCostLimit = dataTotalCostLimit
         cache.countLimit = dataCountLimit
         return cache
@@ -66,12 +67,12 @@ enum MarkdownMediaCaches {
         return byteOverflow ? .max : bytes
     }
 
-    static func cachedRaster(for url: URL) -> UIImage? {
-        images.object(forKey: url as NSURL)
+    static func cachedRaster(for version: FileVersion) -> UIImage? {
+        images.object(forKey: version.cacheKey as NSString)
     }
 
-    static func cacheRaster(_ image: UIImage, for url: URL) {
-        let key = url as NSURL
+    static func cacheRaster(_ image: UIImage, for version: FileVersion) {
+        let key = version.cacheKey as NSString
         let cost = decodedByteCost(of: image)
         // A row that shows a cached image inserts it again, and that hit is not
         // new memory: only a cold insert grows the tally.
@@ -81,19 +82,19 @@ enum MarkdownMediaCaches {
         images.setObject(image, forKey: key, cost: cost)
     }
 
-    static func cachedImageData(_ kind: ImageDataKind, for url: URL) -> Data? {
-        imageDataCache(kind).object(forKey: url as NSURL) as Data?
+    static func cachedImageData(_ kind: ImageDataKind, for version: FileVersion) -> Data? {
+        imageDataCache(kind).object(forKey: version.cacheKey as NSString) as Data?
     }
 
-    static func cacheImageData(_ data: Data, kind: ImageDataKind, for url: URL) {
-        let key = url as NSURL
+    static func cacheImageData(_ data: Data, kind: ImageDataKind, for version: FileVersion) {
+        let key = version.cacheKey as NSString
         if imageDataCache(kind).object(forKey: key) == nil {
             dataFootprint.record(data.count, limit: dataTotalCostLimit)
         }
         imageDataCache(kind).setObject(data as NSData, forKey: key, cost: data.count)
     }
 
-    private static func imageDataCache(_ kind: ImageDataKind) -> NSCache<NSURL, NSData> {
+    private static func imageDataCache(_ kind: ImageDataKind) -> NSCache<NSString, NSData> {
         kind == .svg ? svgData : animatedRasterData
     }
 

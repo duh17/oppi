@@ -64,6 +64,11 @@ enum VegaLiteBlockOutcome: Sendable {
 /// document's `MarkdownResourceAccess`, so a chart reads exactly what the
 /// document's links and images may read. A file over its load cap is never
 /// parsed, and preparation stops at the time budget.
+///
+/// A prepared outcome is cached with the `FileVersion` of every data file it
+/// read, and only when each read named one. A cached chart shows at once;
+/// `revalidated` then asks for each file holding its version, so unchanged
+/// files answer `304` and a changed one prepares the chart again.
 @MainActor
 enum VegaLiteChartLoader {
     struct Source {
@@ -88,9 +93,15 @@ enum VegaLiteChartLoader {
         }
     }
 
+    /// A finished outcome and the versions of the data files it was prepared from.
     private final class Entry: @unchecked Sendable {
         let outcome: VegaLiteBlockOutcome
-        init(_ outcome: VegaLiteBlockOutcome) { self.outcome = outcome }
+        /// Each `data.url` the spec read, with the version read.
+        let files: [String: FileVersion]
+        init(_ outcome: VegaLiteBlockOutcome, files: [String: FileVersion]) {
+            self.outcome = outcome
+            self.files = files
+        }
     }
 
     private final class Cache: @unchecked Sendable {
@@ -104,21 +115,69 @@ enum VegaLiteChartLoader {
 
     private static let cache = Cache()
 
-    /// A finished outcome for this block from this source, if one is cached.
-    static func cached(code: String, source: Source) -> VegaLiteBlockOutcome? {
-        cache.store.object(forKey: "\(source.cacheKey)\u{1}\(code)" as NSString)?.outcome
+    private static func key(code: String, source: Source) -> NSString {
+        "\(source.cacheKey)\u{1}\(code)" as NSString
     }
 
+    /// The outcome last prepared for this block from this source, if one is
+    /// cached. It may predate an edit of its files: show it, then `revalidated`.
+    static func cached(code: String, source: Source) -> VegaLiteBlockOutcome? {
+        cache.store.object(forKey: key(code: code, source: source))?.outcome
+    }
+
+    /// The block's outcome: the cached one, else read and prepared.
     static func load(code: String, source: Source) async -> VegaLiteBlockOutcome {
-        let key = "\(source.cacheKey)\u{1}\(code)" as NSString
-        if let hit = cache.store.object(forKey: key) { return hit.outcome }
-        let outcome = await prepare(code: code, source: source)
+        if let hit = cache.store.object(forKey: key(code: code, source: source)) { return hit.outcome }
+        return await prepareAndStore(code: code, source: source)
+    }
+
+    /// A new outcome for a cached block whose data files changed since it was
+    /// prepared. Each file is asked for holding the version read; nil when
+    /// every one answers it is unchanged, when a file cannot be reached now (the
+    /// chart stays), or when the new bytes draw the same chart. A file the
+    /// server says is gone drops the chart for the card that says so.
+    static func revalidated(code: String, source: Source) async -> VegaLiteBlockOutcome? {
+        let key = key(code: code, source: source)
+        guard let entry = cache.store.object(forKey: key), !entry.files.isEmpty else { return nil }
+        for (url, held) in entry.files {
+            switch await fetch(url, source: source, holding: held) {
+            case .success(.notModified):
+                continue
+            case .success(.modified):
+                guard !Task.isCancelled else { return nil }
+                let outcome = await prepareAndStore(code: code, source: source)
+                if case .chart(let fresh) = outcome, case .chart(let shown) = entry.outcome, fresh.identity == shown.identity {
+                    return nil
+                }
+                if case .fallback(let fallback) = outcome, case .unavailable = fallback.failure { return nil }
+                return outcome
+            case .failure(let failure) where failure.isGone:
+                cache.store.removeObject(forKey: key)
+                return await prepareAndStore(code: code, source: source)
+            case .failure:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Why a data file was not read; `isGone` when the server answered that it
+    /// is not there (or not readable from here) rather than failing to answer.
+    private struct FetchFailure: Error {
+        let failure: VegaLiteFailure
+        var isGone = false
+    }
+
+    private static func prepareAndStore(code: String, source: Source) async -> VegaLiteBlockOutcome {
+        let (outcome, files) = await prepare(code: code, source: source)
         guard !Task.isCancelled else { return outcome }
         if case .fallback(let fallback) = outcome, case .unavailable = fallback.failure {
             // A file that could not be read may be there next time.
             return outcome
         }
-        cache.store.setObject(Entry(outcome), forKey: key, cost: cost(outcome))
+        // Bytes without a version could change unseen: never cache them.
+        guard let files else { return outcome }
+        cache.store.setObject(Entry(outcome, files: files), forKey: key(code: code, source: source), cost: cost(outcome))
         return outcome
     }
 
@@ -127,7 +186,9 @@ enum VegaLiteChartLoader {
         return max(1024, document.chart.layers.reduce(0) { $0 + $1.table.count * max($1.table.fields.count, 1) * 24 })
     }
 
-    private static func prepare(code: String, source: Source) async -> VegaLiteBlockOutcome {
+    /// The outcome, and the version of each file it read: nil when a read
+    /// named none.
+    private static func prepare(code: String, source: Source) async -> (VegaLiteBlockOutcome, [String: FileVersion]?) {
         let parsed: Result<VegaLiteSpec, VegaLiteSpec.Issue> = await Task.detached(priority: .userInitiated) {
             do throws(VegaLiteSpec.Issue) { return .success(try VegaLiteSpec.parse(code)) } catch { return .failure(error) }
         }.value
@@ -136,26 +197,29 @@ enum VegaLiteChartLoader {
         case .success(let value):
             spec = value
         case .failure(.invalid(let reason)):
-            return .fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .invalid(reason), source: code))
+            return (.fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .invalid(reason), source: code)), [:])
         case .failure(.outside(let reason)):
-            return .fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .outside(reason), source: code))
+            return (.fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .outside(reason), source: code)), [:])
         }
 
         var files: [String: Data] = [:]
+        var versions: [String: FileVersion]? = [:]
         var total = 0
         for request in VegaLiteChart.dataRequests(spec) {
-            switch await fetch(request.url, source: source) {
-            case .success(let data):
+            switch await fetch(request.url, source: source, holding: nil) {
+            case .success(let read):
+                let data = read.data ?? Data()
+                if let version = read.version { versions?[request.url] = version } else { versions = nil }
                 total += data.count
                 guard total <= VegaLiteBudget.viewBytes else {
-                    return .fallback(VegaLiteFallback(
+                    return (.fallback(VegaLiteFallback(
                         title: spec.title, failure: .tooLarge("its files add up to more than \(VegaLiteBudget.describeBytes(VegaLiteBudget.viewBytes))"),
                         source: code
-                    ))
+                    )), versions)
                 }
                 files[request.url] = data
-            case .failure(let failure):
-                return .fallback(VegaLiteFallback(title: spec.title, failure: failure, source: code))
+            case .failure(let fetchFailure):
+                return (.fallback(VegaLiteFallback(title: spec.title, failure: fetchFailure.failure, source: code)), versions)
             }
         }
 
@@ -178,8 +242,8 @@ enum VegaLiteChartLoader {
             preparation.cancel()
         }
         switch result {
-        case .success(let document): return .chart(document)
-        case .failure(let failure): return .fallback(VegaLiteFallback(title: spec.title, failure: failure, source: code))
+        case .success(let document): return (.chart(document), versions)
+        case .failure(let failure): return (.fallback(VegaLiteFallback(title: spec.title, failure: failure, source: code)), versions)
         }
     }
 
@@ -273,29 +337,32 @@ enum VegaLiteChartLoader {
         }
     }
 
-    private static func fetch(_ url: String, source: Source) async -> Result<Data, VegaLiteFailure> {
+    private static func fetch(_ url: String, source: Source, holding held: FileVersion?) async -> Result<FileRead, FetchFailure> {
         let name = VegaLiteTable.fileName(url)
         guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory) else {
-            return .failure(.outside("reads `\(url)`; data must be a file in the workspace"))
+            return .failure(FetchFailure(failure: .outside("reads `\(url)`; data must be a file in the workspace")))
         }
         let access = source.resourceAccess
         do {
             switch reference.kind {
             case .workspaceFile:
                 guard let fetch = access.fetchWorkspaceFile, let workspaceID = access.identity.workspaceID else {
-                    return .failure(.unavailable("\(name) is not reachable from here"))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here")))
                 }
-                return .success(try await fetch(workspaceID, reference.path))
+                return .success(try await fetch(workspaceID, reference.path, held))
             case .hostFile:
                 guard let fetch = access.fetchHostFile else {
-                    return .failure(.unavailable("\(name) is not reachable from here"))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here")))
                 }
-                return .success(try await fetch(reference.path))
+                return .success(try await fetch(reference.path, held))
             }
         } catch is CancellationError {
-            return .failure(.unavailable("cancelled"))
+            return .failure(FetchFailure(failure: .unavailable("cancelled")))
         } catch {
-            return .failure(.unavailable(VegaLiteReason.fileUnreadable.text(["file": name])))
+            return .failure(FetchFailure(
+                failure: .unavailable(VegaLiteReason.fileUnreadable.text(["file": name])),
+                isGone: WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error)
+            ))
         }
     }
 }

@@ -18,6 +18,10 @@ struct AuthenticatedMediaSource: Sendable {
     /// `/files/current/media-info` for the same file. Nil for sources the
     /// server cannot describe (session attachments).
     let mediaInfoURL: URL?
+    /// The API client's long-lived session, pinned to this server: a version
+    /// check reuses its warm connection instead of a new handshake. Nil for
+    /// sources built outside a client (tests, static credentials).
+    let session: URLSession?
 
     init(
         url: URL,
@@ -26,8 +30,10 @@ struct AuthenticatedMediaSource: Sendable {
         tlsServerName: String? = nil,
         contentTypeHint: String?,
         sourceFileExtension: String?,
-        mediaInfoURL: URL? = nil
+        mediaInfoURL: URL? = nil,
+        session: URLSession? = nil
     ) {
+        self.session = session
         self.url = url
         self.authorizationProvider = authorizationProvider
         self.tlsCertFingerprint = tlsCertFingerprint
@@ -105,9 +111,18 @@ struct AuthenticatedMediaSource: Sendable {
         )
     }
 
-    /// What a HEAD says about the file: its size and when it last changed.
-    /// A refused request throws `FileDownloadError.rejected` with its status.
-    func loadFileHead(configuration: URLSessionConfiguration) async throws -> RemoteFileHead {
+    /// What a HEAD says about the file: its size, when it last changed, and
+    /// its version. Holding a version of this source asks with
+    /// `If-None-Match`; an unchanged file answers `304`, returned as a head
+    /// that carries only the held version. A refused request throws
+    /// `FileDownloadError.rejected` with its status.
+    ///
+    /// It goes through the client's `session` when the source has one;
+    /// otherwise a one-off session built from `configuration`.
+    func loadFileHead(
+        configuration: URLSessionConfiguration = .ephemeral,
+        holding held: FileVersion? = nil
+    ) async throws -> RemoteFileHead {
         let authorization = try await authorizationProvider()
         guard !authorization.isEmpty else {
             throw URLError(.userAuthenticationRequired)
@@ -116,21 +131,29 @@ struct AuthenticatedMediaSource: Sendable {
         request.httpMethod = "HEAD"
         request.setValue(authorization, forHTTPHeaderField: "Authorization")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue(held?.ifNoneMatch(for: url), forHTTPHeaderField: "If-None-Match")
 
-        let delegate = AuthenticatedMediaFileDownloadDelegate(
-            pinnedLeafFingerprint: tlsCertFingerprint,
-            expectedServerName: tlsServerName
-        )
-        TailnetTransportRoute.apply(to: configuration)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
-        let (_, response) = try await session.data(for: request)
+        let response: URLResponse
+        if let session {
+            (_, response) = try await session.data(for: request)
+        } else {
+            let delegate = AuthenticatedMediaFileDownloadDelegate(
+                pinnedLeafFingerprint: tlsCertFingerprint,
+                expectedServerName: tlsServerName
+            )
+            TailnetTransportRoute.apply(to: configuration)
+            let oneOff = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+            defer { oneOff.finishTasksAndInvalidate() }
+            (_, response) = try await oneOff.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if let held, held.ifNoneMatch(for: url) != nil, http.statusCode == 304 {
+            return RemoteFileHead(byteCount: nil, modifiedAt: nil, version: held)
+        }
         guard (200..<300).contains(http.statusCode) else {
             throw FileDownloadError.rejected(status: http.statusCode, message: nil)
         }
-        return RemoteFileHead(response: http)
+        return RemoteFileHead(response: http, location: url)
     }
 
     /// Header-derived length, without downloading audio bytes. Nil when the
@@ -235,20 +258,23 @@ struct FileDownloadProgress: Sendable, Equatable {
     var reconnecting = false
 }
 
-/// A file's size and modification time, from the headers of a HEAD.
+/// A file's size, modification time, and version, from the headers of a HEAD.
 struct RemoteFileHead: Sendable, Equatable {
     let byteCount: Int64?
     let modifiedAt: Date?
+    let version: FileVersion?
 
-    init(byteCount: Int64?, modifiedAt: Date?) {
+    init(byteCount: Int64?, modifiedAt: Date?, version: FileVersion? = nil) {
         self.byteCount = byteCount
         self.modifiedAt = modifiedAt
+        self.version = version
     }
 
-    init(response: HTTPURLResponse) {
+    init(response: HTTPURLResponse, location: URL) {
         let length = response.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
         byteCount = length.flatMap { $0 >= 0 ? $0 : nil }
         modifiedAt = response.value(forHTTPHeaderField: "Last-Modified").flatMap(Self.httpDate)
+        version = FileVersion(location: location, response: response)
     }
 
     /// An HTTP date (`Wed, 04 Mar 2026 05:06:07 GMT`, RFC 9110).

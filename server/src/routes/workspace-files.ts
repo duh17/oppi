@@ -1,4 +1,5 @@
-import type { ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Dirent, Stats } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -14,6 +15,7 @@ import {
   SEARCH_ROOT_IGNORE_DIRS,
 } from "../file-serving-policy.js";
 import { execGit, gitTrustForWorkspace, HOST_GIT_TRUST, type GitTrust } from "../git-safe.js";
+import { isNotModified, sendNotModified } from "../http-conditional.js";
 import type { FileIndexResponse, Workspace } from "../types.js";
 import { resolveWorkspaceUserPath } from "../workspace-user-path.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
@@ -258,12 +260,20 @@ async function listGitVisibleFiles(root: string): Promise<SearchWalkResult | nul
 
 // ─── File Index Cache ───
 
+/**
+ * How stale an index may be. No cheap version covers a whole tree (a folder's
+ * mtime misses a change one level down), so the bound is time: a listing is
+ * at most this old, and the client revalidates it on each appear.
+ */
 const FILE_INDEX_TTL_MS = 30_000; // 30 seconds
 
-interface CachedFileIndex {
-  paths: string[];
-  truncated: boolean;
+interface CachedFileIndex extends VersionedFileIndex {
   timestamp: number;
+}
+
+/** An index and its `ETag`: the hash of its paths, so an unchanged listing answers `304`. */
+export interface VersionedFileIndex extends FileIndexResponse {
+  etag: string;
 }
 
 const fileIndexCache = new Map<string, CachedFileIndex>();
@@ -275,19 +285,23 @@ const fileIndexCache = new Map<string, CachedFileIndex>();
 export async function getFileIndex(
   workspaceRoot: string,
   trust: GitTrust,
-): Promise<FileIndexResponse> {
+): Promise<VersionedFileIndex> {
   // Host and sandbox list a shared directory differently.
   const cacheKey = `${trust.kind}\0${workspaceRoot}`;
   const cached = fileIndexCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < FILE_INDEX_TTL_MS) {
-    return { paths: cached.paths, truncated: cached.truncated };
+    return { paths: cached.paths, truncated: cached.truncated, etag: cached.etag };
   }
 
   const result =
     (trust.kind === "host" ? await listGitVisibleFiles(workspaceRoot) : null) ??
     (await walkDirectoryForSearch(workspaceRoot));
-  fileIndexCache.set(cacheKey, { ...result, timestamp: Date.now() });
-  return result;
+  const hash = createHash("sha256");
+  for (const path of result.paths) hash.update(path).update("\0");
+  hash.update(result.truncated ? "truncated" : "complete");
+  const versioned = { ...result, etag: `"paths-${hash.digest("base64url")}"` };
+  fileIndexCache.set(cacheKey, { ...versioned, timestamp: Date.now() });
+  return versioned;
 }
 
 export function createWorkspaceFileRoutes(
@@ -350,7 +364,12 @@ export function createWorkspaceFileRoutes(
     helpers.json(res, directoryListingResponse(requestedPath || "/", result));
   }
 
-  async function handleFileIndex(wsId: string, url: URL, res: ServerResponse): Promise<void> {
+  async function handleFileIndex(
+    wsId: string,
+    url: URL,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     const workspace = ctx.storage.getWorkspace(wsId);
     if (!workspace) {
       helpers.error(res, 404, "Workspace not found");
@@ -369,17 +388,22 @@ export function createWorkspaceFileRoutes(
       return;
     }
 
-    const response = await getFileIndex(mappedRoot, gitTrustForWorkspace(workspace));
-    helpers.json(res, response);
+    const { etag, ...index } = await getFileIndex(mappedRoot, gitTrustForWorkspace(workspace));
+    const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+    if (isNotModified(req.headers, etag)) {
+      sendNotModified(res, headers);
+      return;
+    }
+    helpers.compressedJson(req, res, index, 200, headers);
   }
 
-  return async ({ method, path, url, res }) => {
+  return async ({ method, path, url, req, res }) => {
     const normalizedMethod = method.toUpperCase();
 
     // GET /workspaces/:id/paths — flat path list for client-side fuzzy search.
     const pathsMatch = path.match(/^\/workspaces\/([^/]+)\/paths$/);
     if (pathsMatch && normalizedMethod === "GET") {
-      await handleFileIndex(pathsMatch[1], url, res);
+      await handleFileIndex(pathsMatch[1], url, req, res);
       return true;
     }
 

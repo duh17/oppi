@@ -586,6 +586,9 @@ actor APIClient: ClientLogUploading {
     /// A copy of the API session's configuration, for a session that outlives its resource timeout (a file download).
     nonisolated var sessionConfiguration: URLSessionConfiguration { session.configuration }
 
+    /// The pinned API session itself, for media sources' short requests (a version `HEAD`).
+    nonisolated var pinnedSession: URLSession { session }
+
     private static func requireNonEmptyBearer(_ token: String) throws -> String {
         guard !token.isEmpty else {
             throw DeviceAuthError.challengeUnavailable

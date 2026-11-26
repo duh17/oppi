@@ -3,6 +3,13 @@ import Testing
 import UIKit
 @testable import Oppi
 
+/// A workspace-file provider over `read`'s bytes, read without a version.
+private func served(
+    _ read: @escaping (_ workspaceID: String, _ path: String) async throws -> Data
+) -> MarkdownResourceAccess.FetchWorkspaceFile {
+    { workspaceID, path, _ in .modified(try await read(workspaceID, path), version: nil) }
+}
+
 /// End-to-end integration tests for the markdown rendering pipeline.
 ///
 /// These tests render markdown through the FULL pipeline:
@@ -391,7 +398,7 @@ struct MarkdownRenderingIntegrationTests {
                     workspaceID: "test-ws",
                     serverBaseURL: URL(string: "https://example.com/api")!
                 ),
-                fetchWorkspaceFile: { _, _ in Data() } // dummy — we just need non-nil
+                fetchWorkspaceFile: served { _, _ in Data() } // dummy — we just need non-nil
             ),
             sourceFilePath: "docs/readme.md",
             renderingMode: .export
@@ -456,7 +463,7 @@ struct MarkdownRenderingIntegrationTests {
                         workspaceID: "test-ws",
                         serverBaseURL: URL(string: "https://example.com/api")!
                     ),
-                    fetchWorkspaceFile: { _, _ in Data() }
+                    fetchWorkspaceFile: served { _, _ in Data() }
                 )
             )
         } else {
@@ -492,7 +499,7 @@ struct MarkdownRenderingIntegrationTests {
                 workspaceID: "test-ws",
                 serverBaseURL: URL(string: "https://example.com/api")!
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let content = FullScreenCodeContent.markdown(
             content: "![Chart](images/chart.png)",
@@ -535,7 +542,7 @@ struct MarkdownRenderingIntegrationTests {
                     workspaceID: "test-ws",
                     serverBaseURL: URL(string: "https://example.com/api")!
                 ),
-                fetchWorkspaceFile: { _, _ in Data() }
+                fetchWorkspaceFile: served { _, _ in Data() }
             ),
             sourceFilePath: "docs/readme.md"
         )

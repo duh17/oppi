@@ -2,13 +2,16 @@ import Foundation
 
 /// Client-side floor for a paired Oppi server.
 ///
-/// The app requires `oppi-server` 0.55.0: it reads the schedule calendar,
-/// host file editing, stream auth renewal, composite extension surfaces, and a
-/// stopped summary after `session_ended` without checking for them.
+/// The app requires `oppi-server` 0.57.0: its file caches key on the version
+/// (`ETag`) every file read names, and revalidate with `If-None-Match`; an
+/// older server names none on most reads, so nothing would be cached. It also
+/// reads the schedule calendar, host file editing, stream auth renewal,
+/// composite extension surfaces, and a stopped summary after `session_ended`
+/// without checking for them.
 /// Compare against `GET /server/info` `version`. Unparseable versions are treated
 /// as unknown, not old.
 enum ServerReleaseVersion {
-    static let minimumSupported = "0.55.0"
+    static let minimumSupported = "0.57.0"
 
     static func isBelowMinimum(_ version: String?, minimum: String = minimumSupported) -> Bool {
         guard let version else { return false }

@@ -1612,7 +1612,7 @@ struct APIClientTests {
             return self.mockResponse(json: "{\"path\":\"/\",\"entries\":[],\"truncated\":false}")
         }
 
-        _ = try await client.fetchWorkspaceFile(workspaceID: "w1", path: workspacePath)
+        _ = try await client.currentFileRead(.workspace(workspaceId: "w1", worktreeId: nil), path: workspacePath)
         _ = try await client.browseWorkspaceFile(workspaceId: "w1", path: workspacePath)
         _ = try await client.listWorkspaceDirectory(workspaceId: "w1", path: directoryPath)
         #expect(step == 3)
@@ -1887,7 +1887,7 @@ struct APIClientTests {
             return (Data("session image bytes".utf8), response)
         }
         let fetchImage = try #require(reader.fetchHostFile)
-        let image = try await fetchImage("/workspace/project/docs/image.png")
+        let image = try #require(try await fetchImage("/workspace/project/docs/image.png", nil).data)
         #expect(String(data: image, encoding: .utf8) == "session image bytes")
         for path in ["/workspace/project/docs/clip.mp4", "docs/clip.mp4"] {
             let reference = ResourceReference(

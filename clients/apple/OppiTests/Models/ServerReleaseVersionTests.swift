@@ -9,8 +9,9 @@ struct ServerReleaseVersionTests {
         #expect(ServerReleaseVersion.isBelowMinimum("0.53.0"))
         #expect(ServerReleaseVersion.isBelowMinimum("0.54.0"))
         #expect(ServerReleaseVersion.isBelowMinimum("0.54.9"))
-        #expect(!ServerReleaseVersion.isBelowMinimum("0.55.0"))
-        #expect(!ServerReleaseVersion.isBelowMinimum("0.56.0"))
+        #expect(ServerReleaseVersion.isBelowMinimum("0.56.0"))
+        #expect(!ServerReleaseVersion.isBelowMinimum("0.57.0"))
+        #expect(!ServerReleaseVersion.isBelowMinimum("0.58.0"))
         #expect(!ServerReleaseVersion.isBelowMinimum(nil))
         #expect(!ServerReleaseVersion.isBelowMinimum("not-a-version"))
     }

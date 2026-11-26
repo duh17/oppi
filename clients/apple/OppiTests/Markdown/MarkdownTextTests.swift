@@ -3030,7 +3030,7 @@ struct SessionFileFullScreenContentBuilderTests {
             filePath: "/tmp/session-report.md",
             workspaceID: "workspace-1",
             serverBaseURL: serverBaseURL,
-            fetchSessionFileData: { _ in Data([1]) },
+            readSessionFile: { _, _ in .modified(Data([1]), version: nil) },
             sessionID: "session-1"
         )
 
@@ -3053,7 +3053,7 @@ struct SessionFileFullScreenContentBuilderTests {
             filePath: "/tmp/session-report.md",
             workspaceID: "workspace-1",
             serverBaseURL: serverBaseURL,
-            fetchSessionFileData: { _ in Data([1]) },
+            readSessionFile: { _, _ in .modified(Data([1]), version: nil) },
             sessionID: "session-1"
         )
 
@@ -3071,7 +3071,7 @@ struct SessionFileFullScreenContentBuilderTests {
             filePath: "/tmp/session-report.md",
             workspaceID: "workspace-1",
             serverBaseURL: serverBaseURL,
-            fetchSessionFileData: { _ in Data([1]) },
+            readSessionFile: { _, _ in .modified(Data([1]), version: nil) },
             sessionID: "session-1"
         )
 
@@ -3404,7 +3404,7 @@ struct AssistantMarkdownInlineImageRenderingTests {
                     workspaceID: "workspace-1",
                     serverBaseURL: serverBaseURL
                 ),
-                fetchWorkspaceFile: { workspaceID, path in
+                fetchWorkspaceFile: served { workspaceID, path in
                     #expect(workspaceID == "workspace-1")
                     #expect(path == "fixtures/red-green.\(ext)")
                     return imageData
@@ -3444,7 +3444,7 @@ struct AssistantMarkdownInlineImageRenderingTests {
                     sessionID: "session-1",
                     serverBaseURL: serverBaseURL
                 ),
-                fetchSessionFile: { _, _, _ in
+                fetchSessionFile: served { _, _, _ in
                     Issue.record("Absolute markdown images must not use the session raw-file fetcher")
                     return Data()
                 }
@@ -3471,7 +3471,7 @@ struct AssistantMarkdownInlineImageRenderingTests {
         func access(_ label: String) -> MarkdownResourceAccess {
             MarkdownResourceAccess(
                 identity: identity,
-                fetchWorkspaceFile: { _, path in
+                fetchWorkspaceFile: served { _, path in
                     loadedBy[path] = label
                     return imageData
                 }
@@ -3896,10 +3896,10 @@ struct NativeMarkdownImageViewTests {
 
         let imageData = try #require(Self.makeRedGreenImage().pngData())
         var fetchCount = 0
-        view.fetchRemoteImage = { url in
+        view.fetchRemoteImage = { url, _ in
             fetchCount += 1
             #expect(url.absoluteString == "https://example.com/image.png")
-            return imageData
+            return .modified(imageData, version: nil)
         }
 
         let url = testUnwrap(URL(string: "https://example.com/image.png"))
@@ -3925,9 +3925,9 @@ struct NativeMarkdownImageViewTests {
 
         let imageData = try #require(Self.makeRedGreenImage().pngData())
         var fetchCount = 0
-        view.fetchRemoteImage = { _ in
+        view.fetchRemoteImage = { _, _ in
             fetchCount += 1
-            return imageData
+            return .modified(imageData, version: nil)
         }
 
         let url = testUnwrap(URL(string: "https://example.com/autoload-on.png"))
@@ -3949,9 +3949,9 @@ struct NativeMarkdownImageViewTests {
 
         let imageData = try #require(Self.makeRedGreenImage().pngData())
         var fetchCount = 0
-        view.fetchRemoteImage = { _ in
+        view.fetchRemoteImage = { _, _ in
             fetchCount += 1
-            return imageData
+            return .modified(imageData, version: nil)
         }
 
         let url = testUnwrap(URL(string: "https://example.com/autoload-late.png"))
@@ -3974,9 +3974,9 @@ struct NativeMarkdownImageViewTests {
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 160)
         view.layoutIfNeeded()
         view.loadsRemoteImagesAutomatically = { switchOn }
-        view.fetchRemoteImage = { _ in
+        view.fetchRemoteImage = { _, _ in
             Issue.record("Blocked remote URLs must not fetch")
-            return Data()
+            return .modified(Data(), version: nil)
         }
 
         for raw in ["http://192.168.1.1/router.png", "https://localhost/a.png", "https://10.0.0.5/a.png"] {
@@ -3992,9 +3992,9 @@ struct NativeMarkdownImageViewTests {
         let view = NativeMarkdownImageView()
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 160)
         view.layoutIfNeeded()
-        view.fetchRemoteImage = { _ in
+        view.fetchRemoteImage = { _, _ in
             Issue.record("Blocked remote URLs must not fetch")
-            return Data()
+            return .modified(Data(), version: nil)
         }
 
         let url = testUnwrap(URL(string: "http://192.168.1.1/router.png"))
@@ -4012,22 +4012,22 @@ struct NativeMarkdownImageViewTests {
         let imageData = try #require(Self.makeRedGreenImage().pngData())
         var hostFetchCount = 0
         var remoteFetchCount = 0
-        view.fetchRemoteImage = { _ in
+        view.fetchRemoteImage = { _, _ in
             remoteFetchCount += 1
             Issue.record("Host file images must not use the remote image fetcher")
-            return Data()
+            return .modified(Data(), version: nil)
         }
 
         let url = try #require(HostFileURL.make(filePath: "/tmp/a.png"))
         view.apply(
             url: url,
             alt: "Host",
-            fetchWorkspaceFile: { _, _ in
+            fetchWorkspaceFile: served { _, _ in
                 Issue.record("Host file images must not use the workspace fetcher")
                 return Data()
             },
             fetchSessionFile: nil,
-            fetchHostFile: { path in
+            fetchHostFile: served { path in
                 hostFetchCount += 1
                 #expect(path == "/tmp/a.png")
                 return imageData
@@ -4063,7 +4063,7 @@ struct NativeMarkdownImageViewTests {
         view.apply(
             url: url,
             alt: "Quarterly revenue chart",
-            fetchWorkspaceFile: { _, _ in imageData },
+            fetchWorkspaceFile: served { _, _ in imageData },
             fetchSessionFile: nil
         )
 
@@ -4102,7 +4102,7 @@ struct NativeMarkdownImageViewTests {
         view.apply(
             url: loadingURL,
             alt: "Loading description",
-            fetchWorkspaceFile: { _, _ in
+            fetchWorkspaceFile: served { _, _ in
                 try await Task.sleep(for: .seconds(30))
                 return Data()
             },
@@ -4147,7 +4147,7 @@ struct NativeMarkdownImageViewTests {
         view.apply(
             url: rasterURL,
             alt: "Raster description",
-            fetchWorkspaceFile: { _, _ in imageData },
+            fetchWorkspaceFile: served { _, _ in imageData },
             fetchSessionFile: nil
         )
         let rasterLoaded = await waitForTimelineCondition(timeoutMs: 1_400) { @MainActor in
@@ -4216,7 +4216,7 @@ struct NativeMarkdownImageViewTests {
         view.apply(
             url: url,
             alt: "Chart",
-            fetchWorkspaceFile: { _, _ in Data(svg.utf8) },
+            fetchWorkspaceFile: served { _, _ in Data(svg.utf8) },
             fetchSessionFile: nil
         )
 
@@ -4270,15 +4270,15 @@ struct NativeMarkdownImageViewTests {
                     sessionID: "session-1",
                     serverBaseURL: URL(string: "https://example.com/api")!
                 ),
-                fetchWorkspaceFile: { _, _ in
+                fetchWorkspaceFile: served { _, _ in
                     Issue.record("Host markdown images must not use the workspace fetcher")
                     return Data()
                 },
-                fetchSessionFile: { _, _, _ in
+                fetchSessionFile: served { _, _, _ in
                     Issue.record("Absolute markdown images must not use the session raw-file fetcher")
                     return Data()
                 },
-                fetchHostFile: { path in
+                fetchHostFile: served { path in
                     hostFetchCount += 1
                     #expect(path == "/tmp/chart.png")
                     return imageData

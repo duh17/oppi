@@ -1,0 +1,1 @@
+- **Compatibility:** This app requires `oppi-server@0.57.0` or later, which names a version on every file it serves so the app can keep pictures, charts and video stills until they change. With an older server it shows "This server is older than this app" with **Open Server Settings** to update it; until then the app reads those files again every time it shows them.

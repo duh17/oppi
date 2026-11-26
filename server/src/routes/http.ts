@@ -49,6 +49,7 @@ function compressedJson(
   res: ServerResponse,
   data: unknown,
   status = 200,
+  headers: Record<string, string> = {},
 ): void {
   const body = JSON.stringify(data);
   const acceptEncoding = req.headers?.["accept-encoding"];
@@ -57,13 +58,14 @@ function compressedJson(
   if (supportsGzip && body.length >= 1024) {
     const compressed = gzipSync(body, { level: 1 });
     res.writeHead(status, {
+      ...headers,
       "Content-Type": "application/json",
       "Content-Encoding": "gzip",
       "Content-Length": compressed.length.toString(),
     });
     res.end(compressed);
   } else {
-    res.writeHead(status, { "Content-Type": "application/json" });
+    res.writeHead(status, { ...headers, "Content-Type": "application/json" });
     res.end(body);
   }
 }

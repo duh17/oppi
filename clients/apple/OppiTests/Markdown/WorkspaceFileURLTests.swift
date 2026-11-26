@@ -222,7 +222,7 @@ struct NativeMarkdownImageWorktreeCacheTests {
         viewA.apply(
             url: urlA,
             alt: "A",
-            fetchWorkspaceFile: { workspace, path in
+            fetchWorkspaceFile: served { workspace, path in
                 fetches.record(urlA)
                 #expect(workspace == workspaceID)
                 #expect(path == "relative.png")
@@ -243,7 +243,7 @@ struct NativeMarkdownImageWorktreeCacheTests {
         viewB.apply(
             url: urlB,
             alt: "B",
-            fetchWorkspaceFile: { workspace, path in
+            fetchWorkspaceFile: served { workspace, path in
                 fetches.record(urlB)
                 #expect(workspace == workspaceID)
                 #expect(path == "relative.png")

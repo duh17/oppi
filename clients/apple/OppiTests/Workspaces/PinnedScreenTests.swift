@@ -102,7 +102,7 @@ struct PinnedScreenTests {
             requests.withLock { $0.append("\(request.httpMethod ?? "") report.pdf") }
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
                 "Content-Type": "application/pdf", "Content-Length": "\(Self.report.count)",
-                "Last-Modified": "Mon, 16 Nov 2026 18:00:00 GMT",
+                "Last-Modified": "Mon, 16 Nov 2026 18:00:00 GMT", "ETag": "\"report-v1\"",
             ]))
             return (request.httpMethod == "HEAD" ? Data() : Self.report, response)
         }

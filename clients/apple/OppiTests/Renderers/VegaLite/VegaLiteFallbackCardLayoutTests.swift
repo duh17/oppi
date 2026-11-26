@@ -45,12 +45,12 @@ struct VegaLiteFallbackCardLayoutTests {
             case .unreachable:
                 return .empty
             case .missing:
-                return MarkdownResourceAccess(fetchHostFile: { _ in
+                return MarkdownResourceAccess(fetchHostFile: { _, _ in
                     try await Task.sleep(for: .milliseconds(150))
                     throw CocoaError(.fileNoSuchFile)
                 })
             case .present:
-                return MarkdownResourceAccess(fetchHostFile: { _ in
+                return MarkdownResourceAccess(fetchHostFile: served { _ in
                     try await Task.sleep(for: .milliseconds(150))
                     return Data("week,sport,load\n2026-06-01,Run,225\n2026-06-01,Ride,457\n2026-06-08,Run,180\n".utf8)
                 })

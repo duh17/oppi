@@ -162,6 +162,9 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
     private var contentGeneration = 0
     /// Path whose text `content` holds, so a re-shown viewer revalidates instead of rebuilding.
     private var loadedTextPath: String?
+    /// The version a kept renderer (audio, video, binary) shows: a re-show keeps
+    /// it only while the server answers that version is still current.
+    private var renderedVersion: FileVersion?
     /// The host path the shown text resolved to; reader resources resolve against it.
     private var loadedHostFilePath: String?
     private var isExpensiveNetwork = false {
@@ -281,7 +284,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         networkTask = nil
         if case .rendered(let renderer, _) = content {
             renderer.viewerDidDisappear()
-            if renderer.retention == .releaseOffScreen { content = .loading }
+            if type(of: renderer).retention == .releaseOffScreen { content = .loading }
         }
         if isLeaving {
             // Popped or dismissed: the editor hands its buffer to the session.
@@ -952,8 +955,18 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         let requestedPath = requestedSelection.path
         let requestedCategory = FileKind.detect(from: requestedPath).previewCategory
         if !force, case .rendered(let renderer, let path) = content,
-           renderer.retention == .keepOnReshow, path == requestedPath {
-            return
+           type(of: renderer).retention == .keepOnReshow, path == requestedPath {
+            // Keep the player while the file is the version it shows (a `304`);
+            // a changed or removed file loads again, and one that cannot be
+            // asked about right now keeps what it shows.
+            do {
+                let head = try await renderInput(api: api, path: requestedPath).head(holding: renderedVersion)
+                if let renderedVersion, head.version == renderedVersion { return }
+            } catch FileDownloadError.rejected(let status, _) where status == 404 {
+            } catch {
+                return
+            }
+            guard isCurrentFile(requestedPath) else { return }
         }
 
         loadedApiClient = api
@@ -992,11 +1005,17 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
 
         loadedTextPath = nil
         loadedHostFilePath = nil
+        renderedVersion = nil
         content = .loading
 
         do {
             if let renderer = FileRendererRegistry.renderer(for: requestedCategory) {
-                guard let rendered = try await renderer.load(renderInput(api: api, path: requestedPath)) else { return }
+                let input = renderInput(api: api, path: requestedPath)
+                // Read before the load: a file that changes in between then
+                // reloads on the next re-show instead of keeping older bytes.
+                let version = renderer.retention == .keepOnReshow ? (try? await input.head())?.version : nil
+                guard let rendered = try await renderer.load(input) else { return }
+                renderedVersion = version
                 showMeasured(.rendered(rendered, path: requestedPath), bytes: requestedSelection.size) {
                     "\(requestedCategory)"
                 }

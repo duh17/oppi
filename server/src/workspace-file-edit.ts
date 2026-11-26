@@ -77,6 +77,8 @@ export type FileEditInspection =
       realRoot: string;
       mode: number;
       size: number;
+      /** The read handle's modification time, for `Last-Modified`. */
+      modifiedMs: number;
     }
   /**
    * The file does not exist, and this target may create it: the parent is the
@@ -400,6 +402,7 @@ export async function inspectFileForEdit(input: FileEditTarget): Promise<FileEdi
       realRoot,
       mode: opened.mode,
       size: bytes.length,
+      modifiedMs: opened.mtimeMs,
     };
   } catch {
     return { kind: "not-found" };

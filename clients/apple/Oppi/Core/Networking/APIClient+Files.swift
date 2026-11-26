@@ -28,13 +28,6 @@ let workspaceFileCreatableHeader = "X-Oppi-Creatable"
 // MARK: - Current-file URLs
 
 extension APIClient {
-    /// What `currentFileVersion` reads: `size` in bytes, `modified` as the
-    /// server's `Last-Modified`. Two reads of an unchanged file are equal.
-    struct CurrentFileVersion: Sendable, Hashable {
-        let size: Int
-        let modified: String
-    }
-
     /// Namespace a current-file path resolves in. It selects resolution only;
     /// pairing/auth is the host-file gate and sandbox paths stay confined.
     enum CurrentFileOrigin: Sendable, Hashable {
@@ -145,14 +138,6 @@ extension APIClient {
         try await get(url: makeCurrentFileURL(.session(sessionId: sessionId), path: path))
     }
 
-    /// Fetch a workspace file by path (images, etc.) through the workspace-origin current-file read.
-    ///
-    /// Used by `MarkdownImageView` to load images referenced in markdown with relative paths.
-    /// Returns raw `Data` so the caller can decode as `UIImage`.
-    func fetchWorkspaceFile(workspaceID: String, path: String, worktreeId: String? = nil) async throws -> Data {
-        try await browseWorkspaceFile(workspaceId: workspaceID, path: path, worktreeId: worktreeId)
-    }
-
     /// List entries in a workspace directory.
     ///
     /// Pass an empty string or "/" for the workspace root. Subdirectory paths
@@ -191,16 +176,19 @@ extension APIClient {
 
     /// Fetch the complete file index for client-side fuzzy search.
     ///
-    /// Returns all workspace-relative file paths in a single response.
-    /// The client caches this and filters locally for instant search feedback.
-    func fetchFileIndex(workspaceId: String, worktreeId: String? = nil) async throws -> FileIndexResponse {
-        try await get(
-            url: makeURL(
-                pathSegments: ["workspaces", workspaceId, "paths"],
-                queryItems: workspaceWorktreeQueryItems(worktreeId)
-            ),
-            as: FileIndexResponse.self
+    /// Returns all workspace-relative file paths in a single response, with
+    /// the index's version. Holding that version asks with `If-None-Match`,
+    /// so an unchanged index answers `.notModified` without the list.
+    func fetchFileIndex(
+        workspaceId: String,
+        worktreeId: String? = nil,
+        holding held: FileVersion? = nil
+    ) async throws -> VersionedRead<FileIndexResponse> {
+        let url = try makeURL(
+            pathSegments: ["workspaces", workspaceId, "paths"],
+            queryItems: workspaceWorktreeQueryItems(worktreeId)
         )
+        return try await versionedRead(url, holding: held) { try JSONDecoder().decode(FileIndexResponse.self, from: $0) }
     }
 
     /// Fetch a workspace file in browse mode (text/code files, not just images).
@@ -244,23 +232,57 @@ extension APIClient {
         return (data, HostFileResolvedPathHeaders.resolvedPath(from: response))
     }
 
-    /// A file's size and modification time, read without its bytes (a
-    /// `HEAD` of the current-file read); nil when the file is not there.
-    func currentFileVersion(_ origin: CurrentFileOrigin, path: String) async throws -> CurrentFileVersion? {
+    /// A file's size and version, read without its bytes (a `HEAD` of the
+    /// current-file read); nil when the file is not there.
+    func currentFileHead(_ origin: CurrentFileOrigin, path: String) async throws -> RemoteFileHead? {
         do {
-            let (_, response) = try await request("HEAD", url: makeCurrentFileURL(origin, path: path))
+            let url = try makeCurrentFileURL(origin, path: path)
+            let (_, response) = try await request("HEAD", url: url)
             try checkStatus(response, data: Data())
-            guard let http = response as? HTTPURLResponse,
-                  let size = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init) else { return nil }
-            return CurrentFileVersion(size: size, modified: http.value(forHTTPHeaderField: "Last-Modified") ?? "")
+            guard let http = response as? HTTPURLResponse else { return nil }
+            return RemoteFileHead(response: http, location: url)
         } catch let APIError.server(status, _) where status == 404 {
             return nil
         }
     }
 
-    /// A file's bytes through the current-file read of `origin`.
-    func currentFile(_ origin: CurrentFileOrigin, path: String) async throws -> Data {
+    /// A file's bytes and their version through the current-file read of
+    /// `origin`. Holding a version of this same read asks with
+    /// `If-None-Match`: an unchanged file answers `.notModified` with no bytes.
+    /// A held version from another location is not sent; that read returns the
+    /// bytes.
+    func currentFileRead(
+        _ origin: CurrentFileOrigin,
+        path: String,
+        holding held: FileVersion? = nil
+    ) async throws -> FileRead {
+        try await versionedRead(try makeCurrentFileURL(origin, path: path), holding: held) { $0 }
+    }
+
+    /// A file's bytes through the current-file read of `origin`, for a reader
+    /// that keeps no copy (so holds no version to send).
+    func currentFileData(_ origin: CurrentFileOrigin, path: String) async throws -> Data {
         try await get(url: makeCurrentFileURL(origin, path: path))
+    }
+
+    /// A GET of `url` holding `held` (`FileVersion.ifNoneMatch`). The HTTP cache
+    /// is off for every Oppi request, so a `304` reaches the caller.
+    private func versionedRead<Body: Sendable>(
+        _ url: URL,
+        holding held: FileVersion?,
+        body: (Data) throws -> Body
+    ) async throws -> VersionedRead<Body> {
+        let ifNoneMatch = held?.ifNoneMatch(for: url)
+        let (data, response) = try await performAuthorized {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+            req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+            return req
+        }
+        if let held, ifNoneMatch != nil, (response as? HTTPURLResponse)?.statusCode == 304 {
+            return .notModified(held)
+        }
+        try checkStatus(response, data: data)
+        return .modified(try body(data), version: FileVersion(location: url, response: response))
     }
 
     /// Same-stem timed-text sidecar names beside an existing media file.
@@ -314,7 +336,9 @@ extension APIClient {
         // The server names a file it would let the editor create; the body is
         // empty and there is no version to overwrite.
         let creatable = http?.value(forHTTPHeaderField: workspaceFileCreatableHeader) != nil
-        let etag = creatable ? nil : http?.value(forHTTPHeaderField: "ETag")
+        // Every read names a version; a refused one's is not a tag to write over.
+        let refused = http?.value(forHTTPHeaderField: fileEditRefusalHeader) != nil
+        let etag = creatable || refused ? nil : http?.value(forHTTPHeaderField: "ETag")
         return WorkspaceFileDiskSnapshot(bytes: data, etag: etag, creatable: creatable)
     }
 
@@ -486,7 +510,8 @@ extension APIClient {
             tlsServerName: environment.tlsServerName,
             contentTypeHint: contentTypeHint,
             sourceFileExtension: sourceFileExtension,
-            mediaInfoURL: try makeCurrentFileURL(origin, path: path, route: .mediaInfo)
+            mediaInfoURL: try makeCurrentFileURL(origin, path: path, route: .mediaInfo),
+            session: pinnedSession
         )
     }
 
@@ -507,7 +532,8 @@ extension APIClient {
             tlsCertFingerprint: tlsCertFingerprint,
             tlsServerName: environment.tlsServerName,
             contentTypeHint: contentTypeHint,
-            sourceFileExtension: sourceFileExtension
+            sourceFileExtension: sourceFileExtension,
+            session: pinnedSession
         )
     }
 }

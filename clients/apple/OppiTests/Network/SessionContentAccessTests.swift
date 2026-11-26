@@ -92,6 +92,7 @@ struct SessionContentAccessTests {
 
         _ = try await connection.sessionContent.fetchHostFile(
             path: "/tmp/a.png",
+            holding: nil,
             workspaceId: "w1",
             sessionId: "s-bound",
             worktreeId: nil
@@ -156,6 +157,7 @@ struct SessionContentAccessTests {
         let task = Task { @MainActor in
             try await content.fetchHostFile(
                 path: "/tmp/a.png",
+                holding: nil,
                 workspaceId: nil,
                 sessionId: nil,
                 worktreeId: nil
@@ -207,6 +209,7 @@ struct SessionContentAccessTests {
         // Unknown runtime: owner-host read.
         _ = try await content.fetchHostFile(
             path: "/tmp/a.png",
+            holding: nil,
             workspaceId: "w1",
             sessionId: "s1",
             worktreeId: nil
@@ -220,6 +223,7 @@ struct SessionContentAccessTests {
         // source session keeps the guest path off the owner-host origin.
         _ = try await content.fetchHostFile(
             path: "/tmp/b.png",
+            holding: nil,
             workspaceId: "w1",
             sessionId: "s1",
             worktreeId: nil,
@@ -228,6 +232,7 @@ struct SessionContentAccessTests {
         // Without a source session the workspace origin carries the worktree.
         _ = try await content.fetchHostFile(
             path: "/tmp/c.png",
+            holding: nil,
             workspaceId: "w1",
             sessionId: nil,
             worktreeId: "wt_feature"
@@ -250,6 +255,7 @@ struct SessionContentAccessTests {
         await expectServerError(status: 404, message: "Host image is unavailable") {
             _ = try await connection.sessionContent.fetchHostFile(
                 path: "/tmp/a.png",
+                holding: nil,
                 workspaceId: nil,
                 sessionId: nil,
                 worktreeId: nil,
@@ -340,9 +346,9 @@ struct SessionContentAccessTests {
         let readWorkspaceFile = try #require(access.fetchWorkspaceFile)
         let readHostFile = try #require(access.fetchHostFile)
         let makeVideoSource = try #require(access.makeMarkdownVideoSource)
-        _ = try await readWorkspaceFile("w1", "docs/a.png")
-        _ = try await readWorkspaceFile("elsewhere", "docs/b.png")
-        _ = try await readHostFile("/tmp/c.png")
+        _ = try await readWorkspaceFile("w1", "docs/a.png", nil)
+        _ = try await readWorkspaceFile("elsewhere", "docs/b.png", nil)
+        _ = try await readHostFile("/tmp/c.png", nil)
         // The reference serializes a different session; the row's bound session decides the origin.
         let video = try await makeVideoSource(try makeVideoEmbed("![[clips/d.mp4]]"))
 
@@ -396,7 +402,7 @@ struct SessionContentAccessTests {
         let readHostFile = try #require(access.fetchHostFile)
         #expect(access.makeMarkdownVideoSource != nil)
 
-        let read = Task { @MainActor in try await readHostFile("/tmp/late.png") }
+        let read = Task { @MainActor in try await readHostFile("/tmp/late.png", nil) }
         await Task.yield()
         #expect(RecordingContentProtocol.requests.isEmpty)
         connection.setAPIClientForTesting(try makeClient(host: "server-late.test"))
@@ -498,7 +504,7 @@ struct SessionContentAccessTests {
         #expect(access.identity.serverBaseURL?.host == "server-a.test")
         // Without a workspace the host provider survives, and it reads through the bound client.
         let readHostFile = try #require(access.fetchHostFile)
-        _ = try await readHostFile("/tmp/diagram.png")
+        _ = try await readHostFile("/tmp/diagram.png", nil)
         let request = try #require(RecordingContentProtocol.requests.first)
         #expect(request.url?.host == "server-a.test")
         expectCurrentFile(request, origin: "host", file: "/tmp/diagram.png")
@@ -695,7 +701,7 @@ private final class PollCounter {
 
 @MainActor
 private final class TaskHandle {
-    var task: Task<Data, Error>?
+    var task: Task<FileRead, Error>?
     func cancel() { task?.cancel() }
 }
 

@@ -28,7 +28,7 @@ final class AudioFileRenderer: FileRenderer {
         return AudioFileRenderer(source: source, file: file)
     }
 
-    var retention: FileRendererRetention { .keepOnReshow }
+    static var retention: FileRendererRetention { .keepOnReshow }
 
     func finishLoading() async {
         let result = await file.access.loadTimedText(api: file.api, path: file.path, kind: .audio)

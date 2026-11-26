@@ -45,7 +45,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { createHostFileRoutes } from "../src/routes/host-files.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import type { RouteContext } from "../src/routes/types.js";
-import { makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
+import { EDIT_TAG, makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
 
 /** Pi's own agent files are the one home area the editor may write. */
 interface Fixture {
@@ -291,7 +291,7 @@ describe("/files/current?origin=pi", () => {
     // One decision point: the read is untagged and not creatable, so the editor
     // offers nothing, and the write answers the same refusal.
     const read = await call(fixture, "GET", "SYSTEM.md");
-    expect(read.headers.ETag).toBeUndefined();
+    expect(read.headers.ETag).not.toMatch(EDIT_TAG);
     expect(read.headers["X-Oppi-Creatable"]).toBeUndefined();
     const write = await call(fixture, "PUT", "SYSTEM.md", Buffer.from("owned\n"), {
       "if-none-match": "*",
@@ -328,7 +328,7 @@ describe("/files/current?origin=pi", () => {
     symlinkSync("..", join(fixture.agentDir, "prompts", "up"));
 
     const read = await call(fixture, "GET", "prompts/up/APPEND_SYSTEM.md");
-    expect(read.headers.ETag).toBeUndefined();
+    expect(read.headers.ETag).not.toMatch(EDIT_TAG);
     const write = await call(
       fixture,
       "PUT",
@@ -351,7 +351,7 @@ describe("/files/current?origin=pi", () => {
     writeFileSync(notes, secret);
 
     const read = await call(fixture, "GET", "prompts/notes.md");
-    expect(read.headers.ETag).toBeUndefined();
+    expect(read.headers.ETag).not.toMatch(EDIT_TAG);
     const write = await call(fixture, "PUT", "prompts/notes.md", Buffer.from("owned\n"), {
       "if-match": tag(secret),
     });
@@ -420,7 +420,7 @@ describe("/files/current?origin=pi", () => {
     mkdirSync(join(fixture.agentDir, "prompts"));
     symlinkSync(outside, join(fixture.agentDir, "prompts", "link.md"));
     const linked = await call(fixture, "GET", "prompts/link.md");
-    expect(linked.headers.ETag).toBeUndefined();
+    expect(linked.headers.ETag).not.toMatch(EDIT_TAG);
     const linkedWrite = await call(fixture, "PUT", "prompts/link.md", Buffer.from("owned\n"), {
       "if-match": anyTag,
     });

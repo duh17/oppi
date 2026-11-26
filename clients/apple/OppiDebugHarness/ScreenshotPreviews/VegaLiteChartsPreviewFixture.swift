@@ -149,8 +149,8 @@ enum VegaLiteChartsPreviewFixture {
     static var resourceAccess: MarkdownResourceAccess {
         MarkdownResourceAccess(
             identity: .init(serverID: "preview", workspaceID: "ws", serverBaseURL: URL(string: "https://oppi.invalid")),
-            fetchWorkspaceFile: { _, path in
-                try await Task.detached(priority: .userInitiated) { try file(path) }.value
+            fetchWorkspaceFile: { _, path, _ in
+                .modified(try await Task.detached(priority: .userInitiated) { try file(path) }.value, version: nil)
             }
         )
     }

@@ -58,18 +58,10 @@ actor FileBrowserCache {
 
     // MARK: - Invalidation
 
-    /// Clear cached directory listings for a workspace when present.
-    func invalidateDirectoryListings(for workspaceId: String, serverId: String) {
-        let dir = workspaceDir(workspaceId, serverId: serverId).appendingPathComponent("dirs", isDirectory: true)
-        try? FileManager.default.removeItem(at: dir)
-        logger.debug("Invalidated directory listings for \(workspaceId)")
-    }
-
-    /// Clear workspace-scoped listings and the cached file index after a global
-    /// workspace mutation invalidation.
+    /// Clear the cached file index after a global workspace mutation
+    /// invalidation. Folder listings are never cached; each is read when shown.
     func invalidateWorkspaceCaches(for workspaceId: String, serverId: String) {
         let workspace = workspaceDir(workspaceId, serverId: serverId)
-        try? FileManager.default.removeItem(at: workspace.appendingPathComponent("dirs", isDirectory: true))
         try? FileManager.default.removeItem(at: workspace.appendingPathComponent("index.json"))
         logger.debug("Invalidated workspace file caches for \(workspaceId)")
     }

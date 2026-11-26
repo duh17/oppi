@@ -120,7 +120,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     workspaceID: "ws-markdown-stress",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { workspaceID, path in
+                fetchWorkspaceFile: served { workspaceID, path in
                     await imageProbe.record(workspaceID: workspaceID, path: path)
                     return pngData
                 }
@@ -237,7 +237,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     workspaceID: "ws-markdown-stress",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in pngData }
+                fetchWorkspaceFile: served { _, _ in pngData }
             ),
             sourceFilePath: "docs/mixed-markdown-stress-corpus.md"
         )
@@ -379,7 +379,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     workspaceID: "ws-markdown-stress",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in pngData }
+                fetchWorkspaceFile: served { _, _ in pngData }
             ),
             sourceFilePath: "docs/mixed-markdown-stress-corpus.md"
         )
@@ -661,7 +661,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     workspaceID: "ws-markdown-interaction",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in
+                fetchWorkspaceFile: served { _, _ in
                     await fetchGate.wait()
                 }
             ),
@@ -750,7 +750,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     workspaceID: "ws-markdown-stress",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in
+                fetchWorkspaceFile: served { _, _ in
                     await fetchGate.wait()
                 }
             ),

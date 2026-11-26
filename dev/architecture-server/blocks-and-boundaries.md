@@ -36,7 +36,8 @@ Part of [Oppi server architecture](../architecture-server.md).
 **Current files** (`host-files.ts`, writes in `workspace-file-edit.ts`, owners in `file-edit-owner.ts`):
 
 - `resolveFileEditOwner` alone decides which origin edits a canonical file (Pi, Skill, deepest checkout, then home outside `isProtectedHostPath`); a sandbox read, or a path through a link inside a sandbox mount, is confined to that workspace. Never decide editability from the request origin.
-- `X-Oppi-Edit-Resolve: 1` reads answer `X-Oppi-Edit-Origin` plus the owner's `ETag`, or `X-Oppi-Edit-Refusal`; reads without it are unchanged for older clients.
+- Every `GET`/`HEAD` of a file names its version in a strong `ETag` and honours `If-None-Match` (and `If-Modified-Since`) with `304` (`http-conditional.ts`): a tagged read's content hash, else `fileVersionKey`. Attachments and `/paths` do too. Client caches key on it, so a file route never answers without one.
+- `X-Oppi-Edit-Resolve: 1` reads answer `X-Oppi-Edit-Origin` plus the owner's content-hash `ETag`, or `X-Oppi-Edit-Refusal`; a refused read's `ETag` is only its version, never an edit tag.
 - `PUT ?origin=host` is owner or `at_` device only, 403 for a refused file, and 409 when a narrower origin owns it; the refusal list and `allowsHostFile` are rechecked on every inspection.
 
 - Workspace-, skill-, and pi-origin reads advertise a strong `ETag` of the exact bytes. `origin=skill` resolves through `ServerResourceService.skillEditRoot` (editable Skills only, a single-file Skill limited to its file). `origin=pi` is allowlisted in `pi-agent-files.ts` (`SYSTEM.md`, `prompts/*.md`), re-checked on the canonical path. `origin=oppi` does the same for `oppi-prompt-texts.ts`.

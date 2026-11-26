@@ -135,6 +135,16 @@ final class NativeVegaLiteBlockView: UIView {
         codeBlockView.isHidden = true
         if let outcome = VegaLiteChartLoader.cached(code: code, source: source) {
             show(outcome)
+            // Its data files may have changed since: ask for each holding the
+            // version drawn, and draw again only when one did.
+            loadTask = Task { [weak self] in
+                let fresh = await VegaLiteChartLoader.revalidated(code: code, source: source)
+                guard !Task.isCancelled, let self, self.code == code else { return }
+                self.loadTask = nil
+                guard let fresh else { return }
+                self.reset()
+                self.show(fresh)
+            }
             return
         }
         showStatus(String(localized: "Loading chart…"))

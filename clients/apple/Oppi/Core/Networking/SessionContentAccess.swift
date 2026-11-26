@@ -271,7 +271,7 @@ final class SessionContentAccess {
         ) else {
             throw APIError.server(status: 404, message: "USDZ source is unavailable")
         }
-        let data = try await fetchData(route: route, apiClient: apiClient)
+        let data = try await route.data(api: apiClient)
         let key = USDZLocalFileStore.cacheKey(
             kind: embed.reference.kind,
             workspaceID: embed.reference.workspaceID ?? workspaceId,
@@ -317,11 +317,12 @@ final class SessionContentAccess {
 
     func fetchHostFile(
         path: String,
+        holding held: FileVersion?,
         workspaceId: String?,
         sessionId: String?,
         worktreeId: String?,
         workspaceRuntime: WorkspaceRuntime? = nil
-    ) async throws -> Data {
+    ) async throws -> FileRead {
         let apiClient = try await waitForAPIClient()
         let scope = resolveMarkdownScope(
             workspaceId: workspaceId,
@@ -339,7 +340,7 @@ final class SessionContentAccess {
         ) else {
             throw APIError.server(status: 404, message: "Host image is unavailable")
         }
-        return try await fetchData(route: route, apiClient: apiClient)
+        return try await route.read(api: apiClient, holding: held)
     }
 
     // MARK: - Markdown resource access (timeline rows)
@@ -392,9 +393,9 @@ final class SessionContentAccess {
 
         // Missing or foreign source session lists main (nil), matching
         // WorkspaceWikiLinkFileLookupPolicy.
-        let readWorkspaceFile: ((_ workspaceID: String, _ path: String) async throws -> Data)? =
+        let readWorkspaceFile: MarkdownResourceAccess.FetchWorkspaceFile? =
             client.map { client in
-                { [sourceSession] requestedWorkspaceID, path in
+                { [sourceSession] requestedWorkspaceID, path, held in
                     let sourceSessionResolved = sourceSession?.workspaceId == requestedWorkspaceID
                     return try await WorkspaceMarkdownImageFileLookup.fetch(
                         workspaceID: requestedWorkspaceID,
@@ -402,18 +403,19 @@ final class SessionContentAccess {
                         sourceSessionResolved: sourceSessionResolved,
                         sourceSessionWorktreeID: sourceSessionResolved ? sourceSession?.worktreeId : nil,
                         fetchWorkspaceFile: { @Sendable workspaceID, path, worktreeId in
-                            try await client.fetchWorkspaceFile(
-                                workspaceID: workspaceID,
+                            try await client.currentFileRead(
+                                .workspace(workspaceId: workspaceID, worktreeId: worktreeId),
                                 path: path,
-                                worktreeId: worktreeId
+                                holding: held
                             )
                         }
                     )
                 }
             }
-        let readHostFile: (_ path: String) async throws -> Data = { [source] path in
+        let readHostFile: MarkdownResourceAccess.FetchHostFile = { [source] path, held in
             try await self.fetchHostFile(
                 path: path,
+                holding: held,
                 workspaceId: source.workspaceID,
                 sessionId: source.sessionID,
                 worktreeId: source.worktreeId,
@@ -556,27 +558,6 @@ final class SessionContentAccess {
         }
     }
 
-    private func fetchData(
-        route: MarkdownVideoMediaSourceRoute,
-        apiClient: APIClient
-    ) async throws -> Data {
-        switch route {
-        case .host(let path):
-            return try await apiClient.browseHostFile(path: path)
-        case .session(_, let sessionID, let path):
-            return try await apiClient.getSessionFileData(
-                sessionId: sessionID,
-                path: path
-            )
-        case .workspace(let workspaceID, let path, let worktreeID):
-            return try await apiClient.fetchWorkspaceFile(
-                workspaceID: workspaceID,
-                path: path,
-                worktreeId: worktreeID
-            )
-        }
-    }
-
     // MARK: - Readiness
 
     private func waitForAPIClient() async throws -> APIClient {
@@ -689,6 +670,29 @@ enum MarkdownVideoMediaSourceRoute: Equatable {
         switch self {
         case .host(let path), .session(_, _, let path), .workspace(_, let path, _):
             return path
+        }
+    }
+
+    /// This route's file through its current-file read (`APIClient.currentFileRead`).
+    /// A host path resolves from `controlSessionId`'s cwd when one is given.
+    func read(
+        api: APIClient,
+        controlSessionId: String? = nil,
+        holding held: FileVersion?
+    ) async throws -> FileRead {
+        try await api.currentFileRead(origin(controlSessionId: controlSessionId), path: path, holding: held)
+    }
+
+    /// This route's bytes, for a reader that keeps no copy.
+    func data(api: APIClient, controlSessionId: String? = nil) async throws -> Data {
+        try await api.currentFileData(origin(controlSessionId: controlSessionId), path: path)
+    }
+
+    private func origin(controlSessionId: String?) -> APIClient.CurrentFileOrigin {
+        switch self {
+        case .host: .host(controlSessionId: controlSessionId)
+        case .session(_, let sessionID, _): .session(sessionId: sessionID)
+        case .workspace(let workspaceID, _, let worktreeID): .workspace(workspaceId: workspaceID, worktreeId: worktreeID)
         }
     }
 

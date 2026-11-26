@@ -23,7 +23,7 @@ protocol FileRenderer: AnyObject {
 
     /// The page handles a horizontal back swipe itself (paging, 3D drag).
     var ownsBackSwipe: Bool { get }
-    var retention: FileRendererRetention { get }
+    static var retention: FileRendererRetention { get }
     /// Runs in the load after the page shows: reads that can follow it.
     func finishLoading() async
     /// Called on every viewer update while mounted: theme colors and observed
@@ -37,7 +37,7 @@ protocol FileRenderer: AnyObject {
 
 extension FileRenderer {
     var ownsBackSwipe: Bool { false }
-    var retention: FileRendererRetention { .reloadOnReshow }
+    static var retention: FileRendererRetention { .reloadOnReshow }
     func finishLoading() async {}
     func updateMounted(palette: ThemePalette) {}
     func viewerDidAppear() {}
@@ -119,13 +119,15 @@ struct FileRenderInput {
         access.remoteFileShare(api: currentAPI, path: path, fileName: fileName, size: nil)
     }
 
-    /// The file's size and modification time from a HEAD, which no size cap
-    /// refuses. Throws `FileDownloadError.rejected` when the server refuses.
-    func head() async throws -> RemoteFileHead {
+    /// The file's size, modification time, and version from a HEAD, which no
+    /// size cap refuses; holding a version, an unchanged file answers with
+    /// only that version (`304`). Throws `FileDownloadError.rejected` when
+    /// the server refuses.
+    func head(holding held: FileVersion? = nil) async throws -> RemoteFileHead {
         let source = try await access.mediaSource(
             api: api, path: path, contentTypeHint: nil, sourceFileExtension: fileExtension
         )
-        return try await source.loadFileHead(configuration: api.sessionConfiguration)
+        return try await source.loadFileHead(configuration: api.sessionConfiguration, holding: held)
     }
 
     /// Captions or lyrics beside this media file, read when the player asks.

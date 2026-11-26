@@ -138,9 +138,12 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         let method = parts.first.map(String.init) ?? ""
         var authorization = ""
         var rangeHeader: String?
+        var ifNoneMatch: String?
         for line in lines.dropFirst() {
             let lower = line.lowercased()
-            if lower.hasPrefix("authorization:") {
+            if lower.hasPrefix("if-none-match:") {
+                ifNoneMatch = String(line.dropFirst("if-none-match:".count)).trimmingCharacters(in: .whitespaces)
+            } else if lower.hasPrefix("authorization:") {
                 authorization = String(line.dropFirst("authorization:".count))
                     .trimmingCharacters(in: .whitespaces)
             } else if lower.hasPrefix("range:") {
@@ -188,6 +191,12 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         }
 
         let total = Int64(body.count)
+        // Like the server: one version for the one body, and 304 to a reader that holds it.
+        let etag = "\"test-body-\(body.count)\""
+        if method == "HEAD" || method == "GET", ifNoneMatch == etag {
+            write(client, status: "304 Not Modified", headers: ["ETag": etag], body: Data())
+            return
+        }
         if method == "HEAD" || method == "GET" {
             if let bounds = parsed {
                 let start = Int(bounds.start)
@@ -202,6 +211,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
                         "Accept-Ranges": "bytes",
                         "Content-Range": "bytes \(bounds.start)-\(bounds.end)/\(total)",
                         "Content-Length": "\(slice.count)",
+                        "ETag": etag,
                     ],
                     body: method == "HEAD" ? Data() : slice
                 )
@@ -214,6 +224,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
                         "Content-Type": "video/mp4",
                         "Accept-Ranges": "bytes",
                         "Content-Length": "\(body.count)",
+                        "ETag": etag,
                     ],
                     body: method == "HEAD" ? Data() : body
                 )

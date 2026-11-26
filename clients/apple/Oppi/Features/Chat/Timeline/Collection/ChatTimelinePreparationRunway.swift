@@ -5,6 +5,9 @@ struct TimelinePreparedRasterImage: @unchecked Sendable {
     let sourcePixelSize: CGSize
     let preparedPixelSize: CGSize
     let decodedByteCost: Int
+    /// The version of the bytes it was prepared from. Only a versioned
+    /// artifact is cached, and a view that shows one revalidates it.
+    var version: FileVersion?
 }
 
 @MainActor
@@ -39,6 +42,10 @@ struct TimelineImagePreparationContext {
 
     func waitForPreparedImage(for url: URL) async -> TimelinePreparedRasterImage? {
         await broker.waitForPreparedImage(url: url, scope: scope, target: target)
+    }
+
+    func revalidate(url: URL, holding held: FileVersion) async throws -> TimelineImagePreparationBroker.Revalidation {
+        try await broker.revalidate(url: url, holding: held, scope: scope, target: target, loaders: loaders)
     }
 
     func cancel(url: URL, visibleDemandID: UUID) {
@@ -667,11 +674,20 @@ final class TimelineImagePreparationBroker {
         }
     }
 
+    /// Where an image is prepared: in-flight work, admission, and failures key on this.
     private struct Key: Hashable, Sendable {
         let scope: ChatTimelinePreparationRunway.Scope
         let url: URL
         let widthPixelBucket: Int
         let maximumHeightPixelBucket: Int
+    }
+
+    /// What a prepared artifact is: the location's slot at one `FileVersion`.
+    /// The cache keys on this, so an edited image misses once its new version
+    /// is in `FileVersionIndex`.
+    private struct CacheKey: Hashable, Sendable {
+        let slot: Key
+        let version: FileVersion
     }
 
     private struct CachedEntry {
@@ -704,10 +720,6 @@ final class TimelineImagePreparationBroker {
         }
     }
 
-    private enum PreparationError: Error {
-        case unavailable
-    }
-
     private static let maximumConcurrentFetches = 3
     static let maximumOperations = 16
     static let maximumDemandRegistrations = 32
@@ -719,7 +731,7 @@ final class TimelineImagePreparationBroker {
     private let rasterPreparer: TimelineSerialRasterPreparer
     private var operations: [Key: Operation] = [:]
     private var queuedKeys: [Key] = []
-    private var cache: [Key: CachedEntry] = [:]
+    private var cache: [CacheKey: CachedEntry] = [:]
     private var failedKeys: [Key: UInt64] = [:]
     private var admittedKeysByItemID: [String: Set<Key>] = [:]
     private var decodedCost = 0
@@ -754,10 +766,10 @@ final class TimelineImagePreparationBroker {
         }
 
         let key = makeKey(url: url, scope: scope, target: target)
-        if var cached = cache[key] {
+        if let cacheKey = currentCacheKey(for: key), var cached = cache[cacheKey] {
             order &+= 1
             cached.order = order
-            cache[key] = cached
+            cache[cacheKey] = cached
             return .ready
         }
 
@@ -833,11 +845,16 @@ final class TimelineImagePreparationBroker {
         target: ChatTimelinePreparationRunway.ImageTarget
     ) -> TimelinePreparedRasterImage? {
         let key = makeKey(url: url, scope: scope, target: target)
-        guard var cached = cache[key] else { return nil }
+        guard let cacheKey = currentCacheKey(for: key), var cached = cache[cacheKey] else { return nil }
         order &+= 1
         cached.order = order
-        cache[key] = cached
+        cache[cacheKey] = cached
         return cached.artifact
+    }
+
+    /// The cache slot at the version of `key`'s image last read.
+    private func currentCacheKey(for key: Key) -> CacheKey? {
+        FileVersionIndex.shared.version(for: key.url.absoluteString).map { CacheKey(slot: key, version: $0) }
     }
 
     func waitForPreparedImage(
@@ -846,12 +863,12 @@ final class TimelineImagePreparationBroker {
         target: ChatTimelinePreparationRunway.ImageTarget
     ) async -> TimelinePreparedRasterImage? {
         let key = makeKey(url: url, scope: scope, target: target)
-        if let cached = cache[key] {
+        if let cacheKey = currentCacheKey(for: key), let cached = cache[cacheKey] {
             return cached.artifact
         }
         guard operations[key] != nil else { return nil }
         return await withCheckedContinuation { continuation in
-            if let cached = cache[key] {
+            if let cacheKey = currentCacheKey(for: key), let cached = cache[cacheKey] {
                 continuation.resume(returning: cached.artifact)
                 return
             }
@@ -861,6 +878,36 @@ final class TimelineImagePreparationBroker {
             }
             operation.waiters.append(continuation)
         }
+    }
+
+    /// What asking for a prepared image's file again found.
+    enum Revalidation {
+        /// `304`: the prepared image is current.
+        case unchanged
+        /// New bytes, prepared and cached under their version, so the row's
+        /// next apply finds them here instead of loading again.
+        case prepared(TimelinePreparedRasterImage)
+        /// New bytes the runway does not prepare (now an SVG or animated).
+        case notPreparable
+    }
+
+    /// Asks for `url` holding the version of the prepared image a row shows.
+    /// Runs at once, outside the prefetch queue: the row is on screen.
+    func revalidate(
+        url: URL,
+        holding held: FileVersion,
+        scope: ChatTimelinePreparationRunway.Scope,
+        target: ChatTimelinePreparationRunway.ImageTarget,
+        loaders: ChatTimelinePreparationRunway.ImageLoaders
+    ) async throws -> Revalidation {
+        let fetched = try await NativeMarkdownImageView.readImage(url: url, held: held, loaders: loaders, remoteFetch: nil)
+        guard case .modified(let data, let version) = fetched.read else { return .unchanged }
+        guard var artifact = await rasterPreparer.prepare(data: data, filePath: fetched.filePath, target: target) else {
+            return .notPreparable
+        }
+        artifact.version = version
+        insert(artifact, for: makeKey(url: url, scope: scope, target: target))
+        return .prepared(artifact)
     }
 
     func cancel(
@@ -982,16 +1029,20 @@ final class TimelineImagePreparationBroker {
         let task = Task { @MainActor () -> TimelinePreparedRasterImage? in
             do {
                 guard !Task.isCancelled else { return nil }
-                let fetched = try await Self.fetchInternalImage(
+                let fetched = try await NativeMarkdownImageView.readImage(
                     url: url,
-                    loaders: loaders
+                    held: nil,
+                    loaders: loaders,
+                    remoteFetch: nil
                 )
-                guard !Task.isCancelled else { return nil }
-                return await rasterPreparer.prepare(
-                    data: fetched.data,
+                guard !Task.isCancelled, case .modified(let data, let version) = fetched.read else { return nil }
+                var artifact = await rasterPreparer.prepare(
+                    data: data,
                     filePath: fetched.filePath,
                     target: target
                 )
+                artifact?.version = version
+                return artifact
             } catch {
                 return nil
             }
@@ -1064,8 +1115,10 @@ final class TimelineImagePreparationBroker {
         }
     }
 
-    private func insert(_ artifact: TimelinePreparedRasterImage, for key: Key) {
-        guard artifact.decodedByteCost <= Self.maximumDecodedCost else { return }
+    private func insert(_ artifact: TimelinePreparedRasterImage, for slot: Key) {
+        guard let version = artifact.version,
+              artifact.decodedByteCost <= Self.maximumDecodedCost else { return }
+        let key = CacheKey(slot: slot, version: version)
         if let existing = cache[key] {
             decodedCost -= existing.artifact.decodedByteCost
         }
@@ -1106,27 +1159,6 @@ final class TimelineImagePreparationBroker {
         return false
     }
 
-    private static func fetchInternalImage(
-        url: URL,
-        loaders: ChatTimelinePreparationRunway.ImageLoaders
-    ) async throws -> (data: Data, filePath: String) {
-        if let components = SessionFileURL.parse(url), let fetch = loaders.fetchSessionFile {
-            return (
-                try await fetch(components.workspaceID, components.sessionID, components.filePath),
-                components.filePath
-            )
-        }
-        if let components = WorkspaceFileURL.parse(url), let fetch = loaders.fetchWorkspaceFile {
-            return (
-                try await fetch(components.workspaceID, components.filePath),
-                components.filePath
-            )
-        }
-        if let path = HostFileURL.parse(url), let fetch = loaders.fetchHostFile {
-            return (try await fetch(path), path)
-        }
-        throw PreparationError.unavailable
-    }
 }
 
 actor TimelineSerialRasterPreparer {

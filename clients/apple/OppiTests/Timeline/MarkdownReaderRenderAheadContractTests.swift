@@ -575,7 +575,7 @@ struct MarkdownReaderRenderAheadContractTests {
                         workspaceID: "cold-\(fixture.name)",
                         serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                     ),
-                    fetchWorkspaceFile: { _, path in try await gate.fetch(path: path) }
+                    fetchWorkspaceFile: served { _, path in try await gate.fetch(path: path) }
                 ),
                 sourceFilePath: "docs/cold.md"
             )
@@ -767,7 +767,7 @@ struct MarkdownReaderRenderAheadContractTests {
                         workspaceID: "reader-width-matrix-\(Int(width))",
                         serverBaseURL: baseURL
                     ),
-                    fetchWorkspaceFile: { _, path in
+                    fetchWorkspaceFile: served { _, path in
                         path.hasSuffix("diagram.svg") ? svg : raster
                     }
                 ),
@@ -833,7 +833,7 @@ struct MarkdownReaderRenderAheadContractTests {
                     workspaceID: "line-anchor-width",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, path in
+                fetchWorkspaceFile: served { _, path in
                     path.hasSuffix("diagram.svg") ? Self.svgData : raster
                 }
             ),
@@ -980,7 +980,7 @@ struct MarkdownReaderRenderAheadContractTests {
                     workspaceID: "chat-metadata",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in data }
+                fetchWorkspaceFile: served { _, _ in data }
             ),
             sourceFilePath: "docs/chat.md",
             renderingMode: .live
@@ -1029,7 +1029,7 @@ struct MarkdownReaderRenderAheadContractTests {
                     workspaceID: "svg-gate",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, path in try await gate.fetch(path: path) }
+                fetchWorkspaceFile: served { _, path in try await gate.fetch(path: path) }
             ),
             sourceFilePath: "docs/svg.md"
         )
@@ -1084,7 +1084,7 @@ struct MarkdownReaderRenderAheadContractTests {
             view.apply(
                 url: url,
                 alt: "joined",
-                fetchWorkspaceFile: { _, path in try await gate.fetch(path: path) },
+                fetchWorkspaceFile: served { _, path in try await gate.fetch(path: path) },
                 fetchSessionFile: nil,
                 renderingMode: .staticReader,
                 preferredDisplayWidth: 369,

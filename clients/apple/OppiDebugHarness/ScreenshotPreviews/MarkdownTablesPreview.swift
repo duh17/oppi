@@ -270,7 +270,7 @@ final class MarkdownMathPreviewController: PreviewRootController {
     private static var previewWorkspaceAccess: MarkdownResourceAccess {
         MarkdownResourceAccess(
             identity: .init(serverID: "preview", workspaceID: "ws", serverBaseURL: URL(string: "https://oppi.invalid")),
-            fetchWorkspaceFile: { _, path in previewPicture(label: path) }
+            fetchWorkspaceFile: { _, path, _ in .modified(previewPicture(label: path), version: nil) }
         )
     }
 

@@ -4,6 +4,12 @@ import { PassThrough, Readable } from "node:stream";
 import { MobileRendererRegistry } from "../../src/mobile-renderer.js";
 import { VoiceBackendHealth } from "../../src/voice-backend-health.js";
 
+/**
+ * The editor's tag: a hash of the bytes it may write over. Every file read also
+ * names a version in `ETag`; only this form makes a file editable.
+ */
+export const EDIT_TAG = /^"sha256-[0-9a-f]{64}"$/;
+
 /** Mounted route fixtures need the same required registry contract as SessionManager. */
 export function makeRouteSessions(): {
   mobileRenderer: MobileRendererRegistry;

@@ -56,7 +56,7 @@ final class BinaryFileRenderer: FileRenderer {
         ))
     }
 
-    var retention: FileRendererRetention { .keepOnReshow }
+    static var retention: FileRendererRetention { .keepOnReshow }
 
     func mount(in host: FileRendererHost) -> UIView {
         self.host = host

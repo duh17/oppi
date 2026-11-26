@@ -632,7 +632,7 @@ struct MutableFullScreenMarkdownBodyTests {
                 sessionID: "session-1",
                 serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let stream = ReaderTrace(SourceSnapshot(
             text: initial,
@@ -790,7 +790,7 @@ struct MutableFullScreenMarkdownBodyTests {
                     sessionID: "session-1",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { _, _ in try #require(Self.pngData()) }
+                fetchWorkspaceFile: served { _, _ in try #require(Self.pngData()) }
             ),
             sourceFilePath: "docs/Draft.md"
         )
@@ -915,7 +915,7 @@ struct MutableFullScreenMarkdownBodyTests {
                 workspaceID: "workspace-a",
                 serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let initial = "# Draft\n\nProvisional"
         let stream = ReaderTrace(SourceSnapshot(
@@ -931,7 +931,7 @@ struct MutableFullScreenMarkdownBodyTests {
                 workspaceID: "workspace-b",
                 serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
             ),
-            fetchWorkspaceFile: { _, _ in Data() }
+            fetchWorkspaceFile: served { _, _ in Data() }
         )
         let final = initial + "\n\n![final](images/final.png)"
         stream.update(SourceSnapshot(
@@ -1042,7 +1042,7 @@ struct MutableFullScreenMarkdownBodyTests {
                     workspaceID: "workspace-1",
                     serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
                 ),
-                fetchWorkspaceFile: { workspaceID, path in
+                fetchWorkspaceFile: served { workspaceID, path in
                     fetched = (workspaceID, path)
                     return try #require(Self.pngData())
                 }

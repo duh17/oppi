@@ -17,7 +17,7 @@ struct WorkspaceMarkdownImageFileLookupTests {
             fetchWorkspaceFile: recorder.fetch
         )
 
-        #expect(data == Data([1, 2, 3]))
+        #expect(data.data == Data([1, 2, 3]))
         #expect(recorder.calls == [
             .init(workspaceID: "ws-1", path: "relative.png", worktreeId: "wt_feature"),
         ])
@@ -37,7 +37,7 @@ struct WorkspaceMarkdownImageFileLookupTests {
             fetchWorkspaceFile: recorder.fetch
         )
 
-        #expect(data == Data([9]))
+        #expect(data.data == Data([9]))
         #expect(recorder.calls == [
             .init(workspaceID: "ws-1", path: "relative.png", worktreeId: "wt_feature"),
             .init(workspaceID: "ws-1", path: "relative.png", worktreeId: nil),
@@ -62,7 +62,7 @@ struct WorkspaceMarkdownImageFileLookupTests {
             fetchWorkspaceFile: recorder.fetch
         )
 
-        #expect(data == Data([4]))
+        #expect(data.data == Data([4]))
         #expect(recorder.calls.map(\.worktreeId) == [Optional("wt_feature"), nil])
     }
 
@@ -79,7 +79,7 @@ struct WorkspaceMarkdownImageFileLookupTests {
             fetchWorkspaceFile: recorder.fetch
         )
 
-        #expect(data == Data([7]))
+        #expect(data.data == Data([7]))
         #expect(recorder.calls.map(\.worktreeId) == [String?.none])
     }
 
@@ -96,7 +96,7 @@ struct WorkspaceMarkdownImageFileLookupTests {
             fetchWorkspaceFile: recorder.fetch
         )
 
-        #expect(data == Data([8]))
+        #expect(data.data == Data([8]))
         #expect(recorder.calls.map(\.worktreeId) == [String?.none])
     }
 
@@ -214,13 +214,13 @@ private final class FetchRecorder: @unchecked Sendable {
         self.resultsByWorktree = mapped
     }
 
-    func fetch(workspaceID: String, path: String, worktreeId: String?) async throws -> Data {
+    func fetch(workspaceID: String, path: String, worktreeId: String?) async throws -> FileRead {
         calls.append(Call(workspaceID: workspaceID, path: path, worktreeId: worktreeId))
         guard let result = resultsByWorktree[WorktreeKey(worktreeId)] else {
             Issue.record("Unexpected fetch worktreeId: \(String(describing: worktreeId))")
             throw APIError.invalidResponse
         }
-        return try result.get()
+        return .modified(try result.get(), version: nil)
     }
 }
 

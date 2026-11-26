@@ -131,6 +131,38 @@ describe("session attachments", () => {
     expect(res.body.toString("utf8")).toBe("2345");
   });
 
+  it("names an attachment's version and answers a held one with 304", async () => {
+    const details = materializeToolMediaDetails({
+      dataDir: root,
+      sessionId: "s-version",
+      toolCallId: "tool-version",
+      details: {
+        audio: {
+          kind: "audio",
+          mimeType: "audio/wav",
+          base64: Buffer.from("0123456789").toString("base64"),
+          fileName: "version.wav",
+        },
+      },
+    }) as { audio: { id: string } };
+    const attachment = (await getSessionAttachment(root, "s-version", details.audio.id))!;
+    const send = async (headers: Record<string, string>) => {
+      const res = new MockWritableResponse();
+      const finished = once(res, "finish");
+      streamSessionAttachment(attachment, makeIncoming(headers), res as unknown as ServerResponse);
+      await finished;
+      return res;
+    };
+
+    const read = await send({});
+    const etag = read.headers.ETag;
+    expect(etag).toMatch(/^".+"$/);
+    const held = await send({ "if-none-match": etag! });
+    expect({ status: held.statusCode, bytes: held.body.length }).toEqual({ status: 304, bytes: 0 });
+    const other = await send({ "if-none-match": '"another"' });
+    expect(other.statusCode).toBe(200);
+  });
+
   it("handles audio attachment HEAD requests without a body", async () => {
     const bytes = Buffer.from("0123456789");
     const details = materializeToolMediaDetails({

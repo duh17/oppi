@@ -686,7 +686,7 @@ struct ChatViewLifecycleTests {
             sessionId: sessionId,
             appNavigation: appNavigation
         )
-        #expect(MarkdownMediaCaches.cachedRaster(for: media.imageURL) != nil)
+        #expect(MarkdownMediaCaches.cachedRaster(for: media.image) != nil)
 
         // The chat leaves the stack, as a pop or a dismiss removes it.
         stack.setViewControllers([UIViewController()], animated: false)
@@ -699,8 +699,8 @@ struct ChatViewLifecycleTests {
         // of reading them one turn after the controller is gone.
         #expect(
             await waitForMainActorCondition(timeout: .seconds(3)) {
-                MarkdownMediaCaches.cachedRaster(for: media.imageURL) == nil
-                    && InlineVideoStillFrameStore.shared.cachedImage(for: media.video, maxPixelSize: media.size) == nil
+                MarkdownMediaCaches.cachedRaster(for: media.image) == nil
+                    && InlineVideoStillFrameStore.shared.lastImage(for: media.video, maxPixelSize: media.size) == nil
             },
             "Closing a chat must empty the shared media caches it filled"
         )
@@ -734,8 +734,8 @@ struct ChatViewLifecycleTests {
 
         let kept = await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) {
             host.controller != nil
-                && MarkdownMediaCaches.cachedRaster(for: media.imageURL) != nil
-                && InlineVideoStillFrameStore.shared.cachedImage(for: media.video, maxPixelSize: media.size) != nil
+                && MarkdownMediaCaches.cachedRaster(for: media.image) != nil
+                && InlineVideoStillFrameStore.shared.lastImage(for: media.video, maxPixelSize: media.size) != nil
         }
         #expect(kept, "A reader over the chat must keep the media the chat filled")
 
@@ -743,7 +743,7 @@ struct ChatViewLifecycleTests {
         // Leaving for good runs the close body; wait for it before the store
         // this test installed is swapped back.
         _ = await waitForMainActorCondition(timeout: .seconds(3)) {
-            host.controller == nil && MarkdownMediaCaches.cachedRaster(for: media.imageURL) == nil
+            host.controller == nil && MarkdownMediaCaches.cachedRaster(for: media.image) == nil
         }
         connection.disconnectStream()
     }
@@ -797,7 +797,7 @@ struct ChatViewLifecycleTests {
     /// What a chat's timeline has cached by the time it closes: one decoded
     /// image and one inline video still frame.
     private struct FilledChatMedia {
-        let imageURL: URL
+        let image: FileVersion
         let video: AuthenticatedMediaSource
         let size: CGSize
         let previousStillFrameStore: InlineVideoStillFrameStore
@@ -818,8 +818,8 @@ struct ChatViewLifecycleTests {
             UIColor.systemBlue.setFill()
             context.fill(CGRect(origin: .zero, size: imageSize))
         }
-        let imageURL = URL(string: "https://example.com/media/chat-close.png")!
-        MarkdownMediaCaches.cacheRaster(image, for: imageURL)
+        let imageVersion = FileVersion(location: "https://example.com/media/chat-close.png", etag: "\"v1\"")
+        MarkdownMediaCaches.cacheRaster(image, for: imageVersion)
 
         let previousStore = InlineVideoStillFrameStore.shared
         let store = InlineVideoStillFrameStore(generator: { _, _ in
@@ -827,7 +827,7 @@ struct ChatViewLifecycleTests {
                 UIColor.systemTeal.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 64, height: 32))
             }
-        })
+        }, readVersion: { source, _ in FileVersion(location: source.url.absoluteString, etag: "\"v1\"") })
         InlineVideoStillFrameStore.installForTesting(store)
         let size = CGSize(width: 64, height: 32)
         let video = AuthenticatedMediaSource(
@@ -839,7 +839,7 @@ struct ChatViewLifecycleTests {
         )
         _ = await store.image(for: video, maxPixelSize: size)
         return FilledChatMedia(
-            imageURL: imageURL,
+            image: imageVersion,
             video: video,
             size: size,
             previousStillFrameStore: previousStore

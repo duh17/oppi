@@ -441,9 +441,11 @@ struct FullScreenMarkdownAsyncRenderTests {
         defer { window.isHidden = true }
 
         var fetchCount = 0
-        let fetch: NativeMarkdownImageView.FetchSessionFile = { _, _, _ in
-            fetchCount += 1
-            return animated
+        // Counts reads that returned bytes: a shown copy is asked about again, and answered 304.
+        let fetch: NativeMarkdownImageView.FetchSessionFile = { _, _, path, held in
+            let read = testFileRead(animated, at: path, holding: held)
+            if case .modified = read { fetchCount += 1 }
+            return read
         }
 
         let first = makeWindowedMarkdownImageView(in: host.view)
@@ -569,7 +571,7 @@ struct FullScreenMarkdownAsyncRenderTests {
                 workspaceID: "workspace-visual-preview",
                 serverBaseURL: URL(string: "https://example.com/api")!
             ),
-            fetchWorkspaceFile: { _, path in
+            fetchWorkspaceFile: served { _, path in
                 guard let data = workspaceFiles[path] else {
                     throw CocoaError(.fileNoSuchFile)
                 }

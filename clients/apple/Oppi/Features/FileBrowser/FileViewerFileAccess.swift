@@ -16,31 +16,29 @@ struct FileViewerFileAccess {
     /// or HEAD) in the workspace checkout, not the working tree.
     var revision: String? = nil
 
+    /// The file at `path` through this viewer's origin, for a reader that keeps no copy.
     func browseFile(api: APIClient, path: String) async throws -> Data {
         if let revision {
-            return try await api.getGitBlob(
-                workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId
-            )
+            return try await api.getGitBlob(workspaceId: workspaceId, revision: revision, path: path, worktreeId: worktreeId)
         }
+        if case .sessionTouched(let origin) = source { return try await origin.data(api: api, path: path) }
+        return try await api.currentFileData(currentFileOrigin, path: path)
+    }
+
+    /// The file at `path` through this viewer's origin, with its version. A
+    /// revision's blob has no version (`HEAD` moves), so nothing caches it.
+    func read(api: APIClient, path: String, holding held: FileVersion? = nil) async throws -> FileRead {
+        if revision != nil { return .modified(try await browseFile(api: api, path: path), version: nil) }
+        if case .sessionTouched(let origin) = source { return try await origin.read(api: api, path: path, holding: held) }
+        return try await api.currentFileRead(currentFileOrigin, path: path, holding: held)
+    }
+
+    /// The current-file origin of every source but a touched file, which routes per path.
+    private var currentFileOrigin: APIClient.CurrentFileOrigin {
         switch source {
-        case .hostFile:
-            return try await api.browseHostFile(
-                path: path,
-                controlSessionId: controlSessionId
-            )
-        case .sessionFile(let sessionId):
-            return try await api.getSessionFileData(
-                sessionId: sessionId,
-                path: path
-            )
-        case .sessionTouched(let origin):
-            return try await origin.browse(api: api, path: path)
-        case .workspaceFile:
-            return try await api.browseWorkspaceFile(
-                workspaceId: workspaceId,
-                path: path,
-                worktreeId: worktreeId
-            )
+        case .hostFile, .sessionTouched: .host(controlSessionId: controlSessionId)
+        case .sessionFile(let sessionId): .session(sessionId: sessionId)
+        case .workspaceFile: .workspace(workspaceId: workspaceId, worktreeId: worktreeId)
         }
     }
 
@@ -183,37 +181,25 @@ struct FileViewerFileAccess {
                     serverBaseURL: api.baseURL,
                     routesFileReferencesThroughSession: source.routesFileReferencesThroughSession
                 ),
-                fetchWorkspaceFile: { wsID, filePath in
-                    switch access.source {
-                    case .hostFile:
-                        return try await api.browseHostFile(
+                fetchWorkspaceFile: { wsID, filePath, held in
+                    // The working tree, also beside a revision's blob.
+                    var current = access
+                    current.revision = nil
+                    if case .workspaceFile = access.source, !wsID.isEmpty {
+                        return try await api.currentFileRead(
+                            .workspace(workspaceId: wsID, worktreeId: access.worktreeId),
                             path: filePath,
-                            controlSessionId: access.controlSessionId
-                        )
-                    case .sessionFile(let sourceSessionId):
-                        return try await api.getSessionFileData(
-                            sessionId: sourceSessionId,
-                            path: filePath
-                        )
-                    case .sessionTouched(let origin):
-                        return try await origin.browse(api: api, path: filePath)
-                    case .workspaceFile:
-                        return try await api.browseWorkspaceFile(
-                            workspaceId: wsID.isEmpty ? access.workspaceId : wsID,
-                            path: filePath,
-                            worktreeId: access.worktreeId
+                            holding: held
                         )
                     }
+                    return try await current.read(api: api, path: filePath, holding: held)
                 },
-                fetchSessionFile: { _, sourceSessionID, path in
-                    try await api.getSessionFileData(
-                        sessionId: sourceSessionID,
-                        path: path
-                    )
+                fetchSessionFile: { _, sourceSessionID, path, held in
+                    try await api.currentFileRead(.session(sessionId: sourceSessionID), path: path, holding: held)
                 },
-                fetchHostFile: { path in
+                fetchHostFile: { path, held in
                     if case .sessionFile = access.source {
-                        return try await access.browseFile(api: api, path: path)
+                        return try await access.read(api: api, path: path, holding: held)
                     }
                     let route = MarkdownVideoMediaSourceRoute.resolve(
                         filePath: path,
@@ -224,26 +210,8 @@ struct FileViewerFileAccess {
                         worktreeID: access.worktreeId,
                         workspaceRuntime: access.workspaceRuntime
                     )
-                    switch route {
-                    case .host(let hostPath):
-                        return try await api.browseHostFile(
-                            path: hostPath,
-                            controlSessionId: access.controlSessionId
-                        )
-                    case .session(_, let sessionID, let sessionPath):
-                        return try await api.getSessionFileData(
-                            sessionId: sessionID,
-                            path: sessionPath
-                        )
-                    case .workspace(let workspaceID, let workspacePath, let worktreeID):
-                        return try await api.fetchWorkspaceFile(
-                            workspaceID: workspaceID,
-                            path: workspacePath,
-                            worktreeId: worktreeID
-                        )
-                    case nil:
-                        throw CocoaError(.fileNoSuchFile)
-                    }
+                    guard let route else { throw CocoaError(.fileNoSuchFile) }
+                    return try await route.read(api: api, controlSessionId: access.controlSessionId, holding: held)
                 },
                 makeMarkdownVideoSource: { embed in
                     try await access.markdownMediaSource(
@@ -298,24 +266,7 @@ struct FileViewerFileAccess {
             ) else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            switch route {
-            case .host(let hostPath):
-                data = try await api.browseHostFile(
-                    path: hostPath,
-                    controlSessionId: controlSessionId
-                )
-            case .session(_, let sessionID, let sessionPath):
-                data = try await api.getSessionFileData(
-                    sessionId: sessionID,
-                    path: sessionPath
-                )
-            case .workspace(let workspaceID, let workspacePath, let worktreeID):
-                data = try await api.fetchWorkspaceFile(
-                    workspaceID: workspaceID,
-                    path: workspacePath,
-                    worktreeId: worktreeID
-                )
-            }
+            data = try await route.data(api: api, controlSessionId: controlSessionId)
         }
         let key = USDZLocalFileStore.cacheKey(
             kind: embed.reference.kind,

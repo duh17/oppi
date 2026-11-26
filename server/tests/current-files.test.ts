@@ -557,6 +557,79 @@ describe("browse size caps", () => {
   });
 });
 
+describe("file versions and conditional reads", () => {
+  const host = (path: string) => `/files/current?${query({ origin: "host", path })}`;
+
+  it("names every read's version and answers a held one with 304 until the file changes", async () => {
+    const fixture = seed();
+    const clip = join(fixture.outside, "clip.mp4");
+    writeFileSync(clip, Buffer.from([0, 0, 0, 1, 2, 3]));
+    utimesSync(clip, new Date("2026-05-01T00:00:00Z"), new Date("2026-05-01T00:00:00Z"));
+
+    const read = await request(fixture, "GET", host(clip));
+    const head = await request(fixture, "HEAD", host(clip));
+    const etag = read.headers.ETag;
+    expect(etag).toMatch(/^"[0-9a-f-]+"$/);
+    expect(head.headers.ETag).toBe(etag);
+    expect(head.headers["Last-Modified"]).toBe("Fri, 01 May 2026 00:00:00 GMT");
+
+    for (const method of ["GET", "HEAD"]) {
+      const held = await request(fixture, method, host(clip), { "if-none-match": etag });
+      expect({ status: held.statusCode, bytes: held.body.length, etag: held.headers.ETag }).toEqual(
+        {
+          status: 304,
+          bytes: 0,
+          etag,
+        },
+      );
+      expect(held.headers["Content-Length"]).toBeUndefined();
+    }
+    const dated = await request(fixture, "GET", host(clip), {
+      "if-modified-since": head.headers["Last-Modified"],
+    });
+    expect(dated.statusCode).toBe(304);
+
+    writeFileSync(clip, Buffer.from([9, 9, 9, 9, 9, 9]));
+    utimesSync(clip, new Date("2026-05-02T00:00:00Z"), new Date("2026-05-02T00:00:00Z"));
+    const changed = await request(fixture, "GET", host(clip), { "if-none-match": etag });
+    expect(changed.statusCode).toBe(200);
+    expect([...changed.body]).toEqual([9, 9, 9, 9, 9, 9]);
+    expect(changed.headers.ETag).not.toBe(etag);
+    const redated = await request(fixture, "GET", host(clip), {
+      "if-modified-since": head.headers["Last-Modified"],
+    });
+    expect(redated.statusCode).toBe(200);
+  });
+
+  it("tags an editable text file by its bytes on GET and HEAD alike, with its modification time", async () => {
+    const fixture = seed();
+    const readme = `/files/current?${query({ origin: "workspace", workspaceId: "ws-host", path: "README.md" })}`;
+    utimesSync(
+      join(fixture.hostRoot, "README.md"),
+      new Date("2026-05-01T00:00:00Z"),
+      new Date("2026-05-01T00:00:00Z"),
+    );
+
+    const read = await request(fixture, "GET", readme);
+    const head = await request(fixture, "HEAD", readme);
+    const etag = read.headers.ETag;
+    expect(etag).toMatch(/^"sha256-[0-9a-f]{64}"$/);
+    expect(head.headers.ETag).toBe(etag);
+    expect(head.headers["Last-Modified"]).toBe("Fri, 01 May 2026 00:00:00 GMT");
+
+    const held = await request(fixture, "GET", readme, { "if-none-match": etag });
+    expect({ status: held.statusCode, bytes: held.body.length }).toEqual({ status: 304, bytes: 0 });
+
+    writeFileSync(join(fixture.hostRoot, "README.md"), "edited\n");
+    const changed = await request(fixture, "GET", readme, { "if-none-match": etag });
+    expect({ status: changed.statusCode, body: changed.text() }).toEqual({
+      status: 200,
+      body: "edited\n",
+    });
+    expect(changed.headers.ETag).not.toBe(etag);
+  });
+});
+
 describe("resumable, verified downloads", () => {
   const search = (path: string) => `/files/current?${query({ origin: "host", path })}`;
 
@@ -565,13 +638,11 @@ describe("resumable, verified downloads", () => {
     const archive = join(fixture.outside, "archive-sample.zip");
     writeFileSync(archive, "0123456789");
 
-    // The editor reads without Range; its ETag is a tagged read's content hash.
     const plain = await request(fixture, "GET", search(archive));
-    expect(plain.headers.ETag).toBeUndefined();
-
     const first = await request(fixture, "GET", search(archive), { range: "bytes=0-" });
     const etag = first.headers.ETag;
     expect(etag).toMatch(/^"[0-9a-f-]+"$/);
+    expect(plain.headers.ETag).toBe(etag);
 
     const resumed = await request(fixture, "GET", search(archive), {
       range: "bytes=4-",

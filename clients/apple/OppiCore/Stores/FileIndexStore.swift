@@ -1,13 +1,12 @@
 import Foundation
 
 protocol WorkspaceFileIndexFetching: Sendable {
-    func fetchFileIndex(workspaceId: String, worktreeId: String?) async throws -> FileIndexResponse
-}
-
-extension WorkspaceFileIndexFetching {
-    func fetchFileIndex(workspaceId: String) async throws -> FileIndexResponse {
-        try await fetchFileIndex(workspaceId: workspaceId, worktreeId: nil)
-    }
+    /// The listing with its version, or `.notModified` when `holding` is current.
+    func fetchFileIndex(
+        workspaceId: String,
+        worktreeId: String?,
+        holding: FileVersion?
+    ) async throws -> VersionedRead<FileIndexResponse>
 }
 
 struct FileIndexStoreEnvironment: Sendable {
@@ -34,10 +33,12 @@ struct FileIndexStoreEnvironment: Sendable {
 /// Shared workspace file index for local fuzzy search.
 ///
 /// Used by both `@file` autocomplete in the composer and the file browser.
-/// Loads the index once per workspace from the `/paths` API, caches it
-/// indefinitely. Invalidation is event-driven: when `git_status` arrives
-/// (after file-mutating tool calls), the index is marked dirty and refreshed
-/// on next access.
+/// Loads the index from the `/paths` API and keeps it with its version. Each
+/// `ensureLoaded` (a chat, the browser, or a quick session appearing) asks the
+/// server again holding that version, so an unchanged index answers `304` and
+/// a changed one replaces the list, whatever changed the files. A `git_status`
+/// push or workspace event also marks it dirty. The server's own index is at
+/// most 30 seconds old (`workspace-files.ts`).
 @MainActor @Observable
 final class FileIndexStore {
     private let environment: FileIndexStoreEnvironment
@@ -58,6 +59,8 @@ final class FileIndexStore {
 
     /// True while the initial fetch is in-flight.
     private(set) var isLoading = false
+    /// A read of the shown index is in flight.
+    @ObservationIgnored private var isRevalidating = false
 
     /// The workspace ID this store is tracking.
     private(set) var workspaceId: String?
@@ -67,6 +70,8 @@ final class FileIndexStore {
 
     private var loadTask: Task<Void, Never>?
     private var dirty = false
+    /// The version of `paths` as the server last named it.
+    private var version: FileVersion?
 
     init(environment: FileIndexStoreEnvironment = .none) {
         self.environment = environment
@@ -74,22 +79,25 @@ final class FileIndexStore {
 
     // MARK: - Public API
 
-    /// Ensure the file index is loaded for a workspace.
-    /// No-op if already cached and clean. Re-fetches if dirty or different workspace.
+    /// Ensure the file index is loaded for a workspace, and ask whether it
+    /// changed: the list shown stays until a changed one arrives. A read
+    /// already in flight for the same index is the answer to this call too.
     func ensureLoaded(
         workspaceId: String,
         worktreeId: String? = nil,
         apiClient: any WorkspaceFileIndexFetching
     ) {
         let normalizedWorktreeId = normalizeWorktreeId(worktreeId)
-        if self.workspaceId == workspaceId, self.worktreeId == normalizedWorktreeId, paths != nil, !dirty {
+        let sameIndex = self.workspaceId == workspaceId && self.worktreeId == normalizedWorktreeId
+        if sameIndex, isLoading || isRevalidating, !dirty {
             return
         }
 
-        if self.workspaceId != workspaceId || self.worktreeId != normalizedWorktreeId {
+        if !sameIndex {
             paths = nil
             suggestionIndex = nil
             suggestionRanker = nil
+            version = nil
         }
         self.workspaceId = workspaceId
         self.worktreeId = normalizedWorktreeId
@@ -148,18 +156,28 @@ final class FileIndexStore {
         }
 
         isLoading = paths == nil
+        // Only a list on screen is worth a `304`; a disk copy still loading is not it.
+        let held = paths == nil ? nil : version
+        isRevalidating = true
 
         loadTask = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.isRevalidating = false } }
             do {
-                let response = try await apiClient.fetchFileIndex(
+                let read = try await apiClient.fetchFileIndex(
                     workspaceId: workspaceId,
-                    worktreeId: worktreeId
+                    worktreeId: worktreeId,
+                    holding: held
                 )
                 guard let self,
                       !Task.isCancelled,
                       self.workspaceId == workspaceId,
                       self.worktreeId == worktreeId
                 else { return }
+                guard case .modified(let response, let version) = read else {
+                    self.isLoading = false
+                    return
+                }
+                self.version = version
                 let index = await Task.detached(priority: .userInitiated) {
                     FileSuggestionIndex(paths: response.paths)
                 }.value

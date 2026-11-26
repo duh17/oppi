@@ -20,7 +20,7 @@ import { createRouteHelpers } from "../src/routes/http.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { ServerResourceService } from "../src/server-resource-service.js";
 import { SkillRegistry } from "../src/skills.js";
-import { makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
+import { EDIT_TAG, makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
 
 interface Fixture {
   root: string;
@@ -207,7 +207,7 @@ describe("/files/current?origin=skill", () => {
     const linked = await call(fixture, "GET", id, "link.md");
     expect(linked.statusCode).toBe(200);
     expect(linked.body.toString("utf8")).toBe("outside\n");
-    expect(linked.headers.ETag).toBeUndefined();
+    expect(linked.headers.ETag).not.toMatch(EDIT_TAG);
   });
 
   it("keeps a single-file Skill to that file and package Skills read-only", async () => {

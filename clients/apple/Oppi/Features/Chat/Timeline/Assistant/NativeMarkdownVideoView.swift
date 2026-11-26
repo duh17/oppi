@@ -529,7 +529,9 @@ final class NativeMarkdownVideoView: UIView {
     }
 
     /// Fetches (or finds cached) the pre-tap still once the row is on screen.
-    /// Failure keeps the placeholder background; it is never an error state.
+    /// A cached still shows at once; the store then asks whether the video
+    /// changed and a new frame replaces it. Failure keeps the placeholder
+    /// background; it is never an error state.
     private func loadStillFrameIfNeeded() {
         guard stillImageView.image == nil,
               stillTask == nil,
@@ -540,15 +542,14 @@ final class NativeMarkdownVideoView: UIView {
               let identity = currentIdentity else { return }
         let size = stillPixelSize(scale: window.screen.scale)
         let store = InlineVideoStillFrameStore.shared
-        if let cached = store.cachedImage(for: source, maxPixelSize: size) {
+        if let cached = store.lastImage(for: source, maxPixelSize: size) {
             applyStill(cached)
-            return
         }
         stillTask = Task { [weak self] in
             let image = await store.image(for: source, maxPixelSize: size)
             guard let self, !Task.isCancelled, self.currentIdentity == identity else { return }
             self.stillTask = nil
-            if let image { self.applyStill(image) }
+            if let image, image !== self.stillImageView.image { self.applyStill(image) }
         }
     }
 

@@ -1016,7 +1016,63 @@ describe("getFileIndex", () => {
   test("reports a filesystem read failure as truncated", async () => {
     const result = await getFileIndex(join(tmpRoot, "does-not-exist"), HOST_GIT_TRUST);
 
-    expect(result).toEqual({ paths: [], truncated: true });
+    expect(result).toEqual({ paths: [], truncated: true, etag: expect.any(String) });
+  });
+
+  test("names the index's version and answers a held one with 304 until the listing changes", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "oppi-ws-index-version-")));
+    try {
+      writeFileSync(join(root, "a.md"), "a");
+      const workspace = {
+        id: "ws-v",
+        name: "v",
+        hostMount: root,
+        createdAt: 1,
+        updatedAt: 1,
+      } as Workspace;
+      const dispatch = createWorkspaceFileRoutes(
+        {
+          storage: { getWorkspace: () => workspace, getDataDir: () => root },
+        } as unknown as RouteContext,
+        createRouteHelpers(),
+      );
+      const paths = async (headers: Record<string, string> = {}) => {
+        const res = makeResponse();
+        const url = new URL("http://localhost/workspaces/ws-v/paths");
+        await dispatch({
+          method: "GET",
+          path: url.pathname,
+          url,
+          req: { headers } as never,
+          res: res as never,
+        });
+        return res;
+      };
+
+      const first = await paths();
+      const etag = first.headers.ETag;
+      expect(first.statusCode).toBe(200);
+      expect(JSON.parse(first.body).paths).toEqual(["a.md"]);
+      expect(etag).toMatch(/^"paths-/);
+      const held = await paths({ "if-none-match": etag });
+      expect({ status: held.statusCode, body: held.body }).toEqual({ status: 304, body: "" });
+
+      // A new file shows once the server's index is older than its bound.
+      writeFileSync(join(root, "b.md"), "b");
+      const later = Date.now() + 31_000;
+      const realNow = Date.now;
+      Date.now = () => later;
+      try {
+        const changed = await paths({ "if-none-match": etag });
+        expect(changed.statusCode).toBe(200);
+        expect(JSON.parse(changed.body).paths.sort()).toEqual(["a.md", "b.md"]);
+        expect(changed.headers.ETag).not.toBe(etag);
+      } finally {
+        Date.now = realNow;
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("reports a depth cap as truncated", async () => {

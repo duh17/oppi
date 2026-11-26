@@ -26,7 +26,7 @@ import type { RouteContext } from "../src/routes/types.js";
 import type { RequestPrincipal } from "../src/request-principal.js";
 import type { ServerConfig, Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
-import { makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
+import { EDIT_TAG, makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
 
 /**
  * One file, many ways in: a reader that asks (`X-Oppi-Edit-Resolve: 1`) learns
@@ -205,7 +205,8 @@ function editAnswer(res: MockWritableResponse): {
     status: res.statusCode,
     ...(origin ? { origin: Object.fromEntries(new URLSearchParams(origin)) } : {}),
     ...(res.headers["X-Oppi-Edit-Refusal"] ? { refusal: res.headers["X-Oppi-Edit-Refusal"] } : {}),
-    ...(res.headers.ETag ? { etag: res.headers.ETag } : {}),
+    // Every read names a version; only a content tag is one the editor writes over.
+    ...(EDIT_TAG.test(res.headers.ETag ?? "") ? { etag: res.headers.ETag } : {}),
   };
 }
 
@@ -527,7 +528,7 @@ describe("/files/current edit origins", () => {
       { resolve: false },
     );
     expect(host.statusCode).toBe(200);
-    expect(host.headers.ETag).toBeUndefined();
+    expect(host.headers.ETag).not.toMatch(EDIT_TAG);
     expect(host.headers["X-Oppi-Edit-Origin"]).toBeUndefined();
   });
 });

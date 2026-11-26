@@ -600,8 +600,8 @@ extension APIClientEndpoint {
         APIClientEndpoint("getSessionFileData") {
             _ = try? await $0.getSessionFileData(sessionId: Placeholder.session, path: Placeholder.path)
         },
-        APIClientEndpoint("fetchWorkspaceFile") {
-            _ = try? await $0.fetchWorkspaceFile(workspaceID: Placeholder.workspace, path: Placeholder.path)
+        APIClientEndpoint("currentFileRead") {
+            _ = try? await $0.currentFileRead(.workspace(workspaceId: Placeholder.workspace, worktreeId: nil), path: Placeholder.path)
         },
         APIClientEndpoint("listWorkspaceDirectory(root)") {
             _ = try? await $0.listWorkspaceDirectory(workspaceId: Placeholder.workspace)

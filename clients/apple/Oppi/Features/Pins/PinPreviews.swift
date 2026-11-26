@@ -35,9 +35,9 @@ struct PinPreview: Equatable, Sendable {
 /// and keeps the one it has until the next read answers.
 ///
 /// Thumbnails are the expensive part, so they live in `cache` for the app's
-/// life under the file's version (size and modification time, read with a
-/// `HEAD`): an unchanged file is never read again, a changed one is. PDF
-/// pages and pictures render off the main actor.
+/// life under the file's `FileVersion` (its `ETag`, read with a `HEAD`): an
+/// unchanged file is never read again, a changed one is. PDF pages and
+/// pictures render off the main actor.
 @MainActor @Observable
 final class PinPreviewStore {
     private(set) var previews: [String: PinPreview] = [:]
@@ -148,17 +148,19 @@ final class PinPreviewStore {
         _ origin: APIClient.CurrentFileOrigin, path: String, key: String, checksPresence: Bool, api: APIClient
     ) async -> PinPreview? {
         guard checksPresence || Thumbnail(path: path) != nil else { return nil }
-        let version: APIClient.CurrentFileVersion
+        let head: RemoteFileHead
         do {
-            guard let found = try await api.currentFileVersion(origin, path: path) else { return .missing }
-            version = found
+            guard let found = try await api.currentFileHead(origin, path: path) else { return .missing }
+            head = found
         } catch {
             return nil
         }
-        guard let kind = Thumbnail(path: path), version.size <= thumbnailLimit else { return nil }
-        let cacheKey = "\(key)|\(version.size)|\(version.modified)" as NSString
-        if let cached = cache.object(forKey: cacheKey) { return cached.preview }
-        guard let data = try? await api.currentFile(origin, path: path) else { return nil }
+        // No stated size cannot be shown to be under the cap.
+        guard let kind = Thumbnail(path: path), let byteCount = head.byteCount, byteCount <= thumbnailLimit else { return nil }
+        let cacheKey = head.version.map { "\(key)|\($0.cacheKey)" as NSString }
+        if let cacheKey, let cached = cache.object(forKey: cacheKey) { return cached.preview }
+        // The bytes' own version keys the thumbnail: the file may have changed since the HEAD.
+        guard let read = try? await api.currentFileRead(origin, path: path), let data = read.data else { return nil }
         let size = SessionFormatting.byteCount(data.count)
         let preview = await Task.detached(priority: .utility) { () -> PinPreview? in
             switch kind {
@@ -166,7 +168,9 @@ final class PinPreviewStore {
             case .image: return imagePreview(data, size: size, ext: (path as NSString).pathExtension.uppercased())
             }
         }.value
-        if let preview { cache.setObject(PreviewBox(preview), forKey: cacheKey) }
+        if let preview, let version = read.version {
+            cache.setObject(PreviewBox(preview), forKey: "\(key)|\(version.cacheKey)" as NSString)
+        }
         return preview
     }
 
