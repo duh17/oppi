@@ -1909,6 +1909,56 @@ struct APIClientTests {
         }
     }
 
+    /// An Org note opened by its host path (a chat's `[[~/notes/training.org]]`) or from its
+    /// workspace draws charts from the CSVs beside it: the reader hands its chart loader the
+    /// origin the note itself was read from, as it does for a Markdown file's images.
+    @MainActor
+    @Test(arguments: [
+        (FileBrowserContentSource.hostFile, "/Users/someone/notes/dashboards/training.org",
+         ["origin": "host", "path": "/Users/someone/notes/dashboards/training/weekly.csv"]),
+        (FileBrowserContentSource.workspaceFile, "dashboards/training.org",
+         ["origin": "workspace", "workspaceId": "notes", "path": "dashboards/training/weekly.csv"]),
+    ])
+    func orgNoteChartsReadTheirDataWhereTheNoteLives(
+        source: FileBrowserContentSource, notePath: String, expectedQuery: [String: String]
+    ) async throws {
+        let client = makeClient()
+        defer { cleanup() }
+        let access = FileViewerFileAccess(
+            source: source, serverId: "server", workspaceId: "notes", worktreeId: nil,
+            sessionId: nil, controlSessionId: nil, workspaceRuntime: .host
+        )
+        let spec = #"{"title": "Weekly hours (\#(notePath))", "data": {"url": "training/weekly.csv"}, "mark": "bar", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "hours", "type": "quantitative"}}}"#
+        let note = "* Volume\n#+begin_src vega-lite\n\(spec)\n#+end_src\n"
+        guard case .orgMode(_, let filePath, let reader) = access.fullScreenContent(
+            text: note, sourcePath: notePath, api: client, audioPlayer: nil
+        ) else {
+            Issue.record("Expected the Org reader")
+            return
+        }
+        var queries: [[String: String]] = []
+        MockURLProtocol.handler = { request in
+            queries.append(self.currentFileQuery(request.url))
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data("week,hours\nw1,3\nw2,4\n".utf8), response)
+        }
+        let config = AssistantMarkdownContentView.Configuration.make(
+            content: note, isStreaming: false, themeID: .dark, resourceAccess: reader, sourceFilePath: filePath
+        )
+        let outcome = await VegaLiteChartLoader.load(
+            code: spec,
+            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: config.sourceDirectory)
+        )
+        guard case .chart(let document) = outcome else {
+            Issue.record("The chart did not draw: \(outcome)")
+            return
+        }
+        #expect(document.chart.layers.first?.table.count == 2)
+        #expect(queries.count == 1)
+        let query = try #require(queries.first)
+        #expect(query.filter { expectedQuery.keys.contains($0.key) } == expectedQuery)
+    }
+
     @MainActor
     @Test func fileBrowserMarkdownMediaProvidersPreserveRoutesIdentityAndMissingOrigin() async throws {
         let client = APIClient(environment: OppiClientEnvironment(

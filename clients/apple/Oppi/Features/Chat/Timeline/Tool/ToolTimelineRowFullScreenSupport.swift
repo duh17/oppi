@@ -165,7 +165,7 @@ enum ToolTimelineRowFullScreenSupport {
             }
             // Document renderers get native rendering in full-screen
             if language == .orgMode {
-                return .orgMode(content: copyText, filePath: filePath)
+                return .orgMode(content: copyText, filePath: filePath, resourceAccess: configuration.resourceAccess)
             }
             if language == .latex {
                 return .latex(content: copyText, filePath: filePath)

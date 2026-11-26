@@ -64,8 +64,14 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     private var isConfiguringCell = false
     private var pendingHeightFlush = false
     private var pendingForcedItemRemeasure = false
-    private weak var pendingForcedItemRemeasureSourceView: UIView?
-    private var pendingForcedItemRemeasureToken: MarkdownReaderHeightLedger.WorkToken?
+    /// Every item whose view changed size since the last remeasure, by segment:
+    /// several charts' cards can land in the same turn.
+    private var pendingForcedItemRemeasures: [MarkdownReaderSegmentID: PendingItemRemeasure] = [:]
+
+    private struct PendingItemRemeasure {
+        let token: MarkdownReaderHeightLedger.WorkToken
+        weak var sourceView: UIView?
+    }
     private var heightFlushGeneration = 0
     /// A collected height change owes the collection a layout replacement, but
     /// not during the pass that collected it: a swap from inside `willDisplay`
@@ -1693,19 +1699,19 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         }
     }
 
-    /// Item-scoped wrap remasure for the full-screen reader. The layout holds
-    /// the ledger's heights, so wrap/pretty-JSON growth has to commit through
-    /// the ledger and replace the layout.
+    /// Item-scoped remeasure for the full-screen reader. The layout holds the
+    /// ledger's heights, so growth after a block was measured (wrap or pretty
+    /// JSON, a chart's card replacing its loading state) has to commit through
+    /// the ledger and replace the layout. Each item asking in the same turn is
+    /// remeasured: charts whose data reads fail together all grow together.
     func scheduleForcedItemRemeasure(from sourceView: UIView) {
-        guard let cell = enclosingSegmentCell(from: sourceView),
-              let id = cell.appliedSegmentID,
+        guard let id = enclosingSegmentCell(from: sourceView)?.appliedSegmentID,
               let canonicalWidth = preparedCanonicalWidth,
               let token = heightLedger.workToken(
                   for: id,
                   canonicalWidth: canonicalWidth
               ) else { return }
-        pendingForcedItemRemeasureSourceView = sourceView
-        pendingForcedItemRemeasureToken = token
+        pendingForcedItemRemeasures[id] = PendingItemRemeasure(token: token, sourceView: sourceView)
         guard !pendingForcedItemRemeasure else { return }
         pendingForcedItemRemeasure = true
         DispatchQueue.main.async { [weak self] in
@@ -1733,33 +1739,36 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         }
 
         pendingForcedItemRemeasure = false
-        let sourceView = pendingForcedItemRemeasureSourceView
-        let token = pendingForcedItemRemeasureToken
-        pendingForcedItemRemeasureSourceView = nil
-        pendingForcedItemRemeasureToken = nil
+        let pending = pendingForcedItemRemeasures.values
+        pendingForcedItemRemeasures.removeAll()
+        guard let canonicalWidth = preparedCanonicalWidth else { return }
 
-        guard let token,
-              token.generation == heightLedger.generation,
-              let canonicalWidth = preparedCanonicalWidth,
-              abs(canonicalWidth - token.canonicalWidth) <= 0.5,
-              let sourceView,
-              let cell = enclosingSegmentCell(from: sourceView),
-              cell.appliedSegmentID == token.id,
-              let item = renderedSegmentIDs.firstIndex(of: token.id),
-              itemHeights.indices.contains(item) else { return }
+        var committed = false
+        for remeasure in pending {
+            let token = remeasure.token
+            guard token.generation == heightLedger.generation,
+                  abs(canonicalWidth - token.canonicalWidth) <= 0.5,
+                  let sourceView = remeasure.sourceView,
+                  let item = renderedSegmentIDs.firstIndex(of: token.id),
+                  itemHeights.indices.contains(item),
+                  let cell = enclosingSegmentCell(from: sourceView),
+                  cell.appliedSegmentID == token.id else { continue }
 
-        let next = cell.measuredFittingHeight(width: canonicalWidth)
-        guard abs(itemHeights[item] - next) > 0.5 else { return }
+            let next = cell.measuredFittingHeight(width: canonicalWidth)
+            guard abs(itemHeights[item] - next) > 0.5 else { continue }
 
-        let commit = heightLedger.commitFinal(
-            token: token,
-            height: next,
-            anchorID: captureViewportAnchorID()
-        )
-        guard commit.accepted else { return }
-        #if DEBUG
-        debugGeometryCommitCount += 1
-        #endif
+            let commit = heightLedger.commitFinal(
+                token: token,
+                height: next,
+                anchorID: captureViewportAnchorID()
+            )
+            guard commit.accepted else { continue }
+            #if DEBUG
+            debugGeometryCommitCount += 1
+            #endif
+            committed = true
+        }
+        guard committed else { return }
         itemHeights = heightLedger.heights()
         replaceCollectionLayout(
             preserveViewport: true,

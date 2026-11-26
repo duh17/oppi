@@ -40,7 +40,9 @@ indirect enum FullScreenCodeContent {
 
     // Document renderers
     case latex(content: String, filePath: String?)
-    case orgMode(content: String, filePath: String?)
+    /// An Org file reads through the Markdown body, so its links, images, media,
+    /// and chart data resolve through `resourceAccess` like a Markdown file's.
+    case orgMode(content: String, filePath: String?, resourceAccess: MarkdownResourceAccess = .empty)
     case mermaid(content: String, filePath: String?)
     /// A Vega-Lite chart with its data already read, opened from its card.
     case vegaLite(VegaLiteChartDocument)
@@ -79,17 +81,22 @@ indirect enum FullScreenCodeContent {
         }
     }
 
-    /// Build content from raw text with resource access for markdown image and media resolution.
-    /// The access is only used for `.markdown` — other file types ignore it.
+    /// Build content from raw text with resource access for the images, media,
+    /// links, and chart data a Markdown or Org file references. Other file
+    /// types ignore it.
     static func fromText(
         _ text: String,
         filePath: String?,
         resourceAccess: MarkdownResourceAccess
     ) -> Self {
         let base = fromText(text, filePath: filePath)
-        if case .markdown(let content, let path, _, let rawText, let sidecarSource) = base {
+        switch base {
+        case .markdown(let content, let path, _, let rawText, let sidecarSource):
             return .markdown(content: content, filePath: path, resourceAccess: resourceAccess, rawText: rawText, sidecarSource: sidecarSource)
+        case .orgMode(let content, let path, _):
+            return .orgMode(content: content, filePath: path, resourceAccess: resourceAccess)
+        default:
+            return base
         }
-        return base
     }
 }

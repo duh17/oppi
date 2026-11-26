@@ -261,7 +261,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
             if let owner = makeEditOwner(
                 subject: payload.editSubject,
                 reader: reader,
-                filePath: content.filePath
+                content: content
             ) {
                 Task { [weak self, weak reader] in
                     _ = await owner.read()
@@ -381,9 +381,12 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
     private func makeEditOwner(
         subject: DocumentEditSubject?,
         reader: FullScreenCodeViewController,
-        filePath: String?
+        content: FullScreenCodeContent
     ) -> DocumentEditOwner? {
         guard let subject, subject != .snapshot else { return nil }
+        // The preview reads the edited text's references where the reader did.
+        let filePath = content.filePath
+        let resourceAccess = content.resourceAccess
         let owner = DocumentEditOwner(
             subject: subject,
             serverId: { [weak self] in self?.payloadLockOrigin?.serverId },
@@ -398,7 +401,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
             handlers: .init(
                 makePreview: { text in
                     FullScreenCodeViewController(
-                        content: .fromText(text, filePath: filePath),
+                        content: .fromText(text, filePath: filePath, resourceAccess: resourceAccess),
                         presentationMode: .contentOnly()
                     )
                 }
@@ -488,11 +491,8 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
 
     /// The source identity the pushed reader was built with.
     private static func documentIdentity(_ payload: ChatReaderPayload) -> MarkdownResourceAccess.Identity {
-        if case .document(let content, _) = payload.kind,
-           case .markdown(_, _, let resourceAccess, _, _) = content {
-            return resourceAccess.identity
-        }
-        return MarkdownResourceAccess.Identity()
+        guard case .document(let content, _) = payload.kind else { return MarkdownResourceAccess.Identity() }
+        return content.resourceAccess.identity
     }
 }
 

@@ -16,7 +16,7 @@ extension FullScreenCodeContent {
              .plainText(_, let filePath),
              .html(_, let filePath),
              .latex(_, let filePath),
-             .orgMode(_, let filePath),
+             .orgMode(_, let filePath, _),
              .mermaid(_, let filePath),
              .graphviz(_, let filePath):
             return filePath
@@ -30,6 +30,18 @@ extension FullScreenCodeContent {
             return document.filePath
         case .thinking, .terminal, .liveSource, .notebook, .markdownTable, .vegaLite:
             return nil
+        }
+    }
+
+    /// Where the document's links, images, media, and chart data are read:
+    /// the origin of the file it came from. Empty for kinds that reference no files.
+    var resourceAccess: MarkdownResourceAccess {
+        switch self {
+        case .markdown(_, _, let resourceAccess, _, _), .orgMode(_, _, let resourceAccess):
+            return resourceAccess
+        case .code, .plainText, .diff, .html, .thinking, .terminal, .liveSource, .latex, .mermaid, .vegaLite,
+             .graphviz, .document, .markdownTable, .book, .notebook:
+            return .empty
         }
     }
 
@@ -112,7 +124,7 @@ extension FullScreenCodeContent {
     private var formattableText: String? {
         switch self {
         case .markdown(let text, _, _, let rawText, _): rawText ?? text
-        case .orgMode(let text, _), .latex(let text, _), .mermaid(let text, _), .html(let text, _),
+        case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _), .html(let text, _),
              .code(let text, _, _, _):
             text
         case .document(let family): family.text
@@ -182,7 +194,7 @@ extension FullScreenCodeContent {
             return .html(content: document.reconstructedNewSideText, filePath: document.filePath)
         case .latex(let text, let filePath):
             return .code(content: text, language: "latex", filePath: filePath, startLine: 1)
-        case .orgMode(let text, let filePath):
+        case .orgMode(let text, let filePath, _):
             return .code(content: text, language: "org", filePath: filePath, startLine: 1)
         case .mermaid(let text, let filePath):
             return .code(content: text, language: "mermaid", filePath: filePath, startLine: 1)
@@ -232,7 +244,7 @@ extension FullScreenCodeContent {
     func copyText(showingSource: Bool, completeRaw: String?) -> String {
         switch self {
         case .code(let text, _, _, _), .plainText(let text, _), .html(let text, _),
-             .latex(let text, _), .orgMode(let text, _), .mermaid(let text, _), .graphviz(let text, _):
+             .latex(let text, _), .orgMode(let text, _, _), .mermaid(let text, _), .graphviz(let text, _):
             return text
         case .diff(let document):
             return document.copyText
@@ -269,7 +281,7 @@ extension FullScreenCodeContent {
         case .markdown(let text, let filePath, _, let rawText, _):
             if showingSource, let raw = completeRaw ?? rawText { return .plainText(raw, fileName: filePath) }
             return .markdown(text, fileName: filePath)
-        case .orgMode(let text, let filePath): return .orgMode(text, fileName: filePath, documentPath: filePath)
+        case .orgMode(let text, let filePath, _): return .orgMode(text, fileName: filePath, documentPath: filePath)
         case .html(let text, let filePath): return .html(text, fileName: filePath)
         case .graphviz(let text, let filePath): return .code(text, language: "dot", fileName: filePath)
         case .document(let family): return family.shareableContent(fileName: family.filePath)
@@ -315,7 +327,7 @@ extension FullScreenCodeContent {
              .markdown(let content, _, _, _, _),
              .html(let content, _),
              .latex(let content, _),
-             .orgMode(let content, _),
+             .orgMode(let content, _, _),
              .mermaid(let content, _),
              .graphviz(let content, _),
              .thinking(let content, _),
@@ -498,7 +510,7 @@ extension FullScreenCodeContent {
                     languageHint: "latex"
                 )
             )
-        case .orgMode(let text, let filePath):
+        case .orgMode(let text, let filePath, let resourceAccess):
             let body = NativeFullScreenMarkdownBody(
                 content: text,
                 sourceFormat: .orgMode,
@@ -510,6 +522,7 @@ extension FullScreenCodeContent {
                     filePath: filePath,
                     languageHint: "org"
                 ),
+                resourceAccess: resourceAccess,
                 sourceFilePath: filePath,
                 taskEditing: context.taskEditing,
                 orgFolds: context.orgFolds,
