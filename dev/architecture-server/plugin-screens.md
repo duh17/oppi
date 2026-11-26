@@ -17,9 +17,10 @@ A built-in plugin can add a sidebar entry whose pages are list screens the app d
 - Swift draws from protocol data only. `scripts/plugin-screen-guard.ts` fails a `PluginScreen*` file that names an entry from `protocol/screens.json`; native screens reach an entry by `ServerConnection.pluginEntry(for:scope:)`.
 - One integer versions the vocabulary. A new row kind needs two real screens and a fixture; an unknown kind draws as an update notice.
 - Pages are projections: nothing is persisted, and a watch has no cursor. An `act` without a result fails and is never resent; one running when its page is unwatched still finishes.
+- A dropped socket never fails its read. Both ends ping it (`startServerPing`; `PluginScreenStream` with `WebSocketPingDeadline`); the app also pings on a new watch and at foreground, replaces a socket on a missed pong or failed send, closes it in the background, and bounds `act`. A page still loading after `loadingDeadline` offers Retry.
 
 ## Tests
 
 - Server: `screens-stream.test.ts`, `mcp-screen.test.ts`, `screens-fixtures.test.ts`.
-- Apple: `PluginScreenProtocolTests`, `PluginScreenViewControllerTests`.
+- Apple: `PluginScreenProtocolTests`, `PluginScreenStreamTests`, `PluginScreenViewControllerTests`.
 - E2E: `PluginScreenE2ETests` against a native server (`e2e.sh --native`).

@@ -770,6 +770,7 @@ export class Server {
       features: () => serverFeatures(this.storage.getConfig()),
       workspaceExists: (id) => this.storage.getWorkspace(id) !== undefined,
       renew: renewAccess,
+      metrics: this.opsMetrics,
     });
     this.boundSessionStreamMux = new BoundSessionStreamMux(streamContext);
     this.dictationStreamMux = new DictationStreamMux(streamContext);

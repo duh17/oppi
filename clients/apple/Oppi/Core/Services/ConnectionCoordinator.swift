@@ -1408,6 +1408,7 @@ final class ConnectionCoordinator {
             // stopped lost no events. Without a stream (not offered, or no route), nothing
             // else tells these lists the app returned.
             let streamReopened = connection.resumeAppEventStreamIfStopped()
+            connection.resumePluginScreenStream()
             if !streamReopened {
                 await connection.refreshWorkspaceAndSessionLists(force: !connection.appEventStreamAvailable)
             }

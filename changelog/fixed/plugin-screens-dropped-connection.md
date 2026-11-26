@@ -1,0 +1,1 @@
+- **Client:** MCP Servers, Skills and other server-drawn pages no longer load forever after the network drops their connection without closing it, as on cellular or after the app was in the background. The app notices the dead connection, reconnects and loads the page again; a page that still hasn't loaded after 15 seconds shows an error with Retry.

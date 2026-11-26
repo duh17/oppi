@@ -10,14 +10,30 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Plug
 /// It reconnects with backoff while anything watches, and sends every watch again on connect,
 /// which answers with the current value: nothing is replayed. An `act` whose socket closes
 /// before its result fails with "connection lost" and is never sent again; the socket stays
-/// open for a result still due after the last unwatch. While a socket is open, the
-/// connection's `StreamAuthRenewer` renews its access (`auth_renew`).
+/// open for a result still due after the last unwatch, but never past `Timing.actDeadline`.
+/// While a socket is open, the connection's `StreamAuthRenewer` renews its access (`auth_renew`).
+///
+/// A socket the network dropped without a close never fails its read, so nothing here may wait
+/// on one: it is pinged every `pingInterval` (`WebSocketPingDeadline`, as the app-event and
+/// session streams are), a new watch on an open socket pings it at once, and a missed pong or a
+/// failed send drops it, which reconnects and sends every watch again. Backgrounding closes the
+/// socket and keeps the watches (`prepareForBackground`); the foreground reopens it (`resume`).
 @MainActor
 final class PluginScreenStream {
     struct Result: Equatable {
         var ok: Bool
         var message: String?
         var nav: PluginScreenNav?
+    }
+
+    struct Timing {
+        var pingInterval: Duration = WebSocketRecoveryPolicy.pingInterval
+        var pingTimeout: Duration = WebSocketRecoveryPolicy.pingTimeout
+        /// The longest an `act` waits for its result. Longer than any action a plugin runs (a
+        /// sign-in may start a CLI on the host and read its source again), so only a lost result
+        /// reaches it.
+        var actDeadline: Duration = .seconds(120)
+        var backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
     }
 
     private struct Watch {
@@ -37,12 +53,16 @@ final class PluginScreenStream {
     private let renewer: StreamAuthRenewer?
     private let session: URLSession
     private let webSocketFactory: (URLRequest) -> PersistentWebSocketTransport
+    private let timing: Timing
     private var socket: PersistentWebSocketTransport?
     private var loop: Task<Void, Never>?
+    /// The socket's keepalive; it drops the socket when a pong does not come.
+    private var keepAlive: Task<Void, Never>?
     private var watches: [String: Watch] = [:]
     private var calls: [String: CheckedContinuation<Result, Never>] = [:]
     private var nextId = 0
-    private static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
+    /// Backgrounded: no socket until `resume`, the watches kept for it.
+    private var suspended = false
 
     init(
         url: URL,
@@ -51,11 +71,13 @@ final class PluginScreenStream {
         tlsCertFingerprint: String?,
         tlsServerName: String?,
         tailnetRoute: TailnetTransportRoute.Snapshot,
+        timing: Timing = Timing(),
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
         self.url = url
         self.token = token
         self.renewer = renewer
+        self.timing = timing
         let session = URLSession(
             configuration: TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute),
             delegate: PinnedServerTrustDelegate(pinnedLeafFingerprint: tlsCertFingerprint, expectedServerName: tlsServerName),
@@ -69,6 +91,7 @@ final class PluginScreenStream {
 
     isolated deinit {
         loop?.cancel()
+        keepAlive?.cancel()
         renewer?.stop()
         socket?.cancel(.goingAway, nil)
         session.invalidateAndCancel()
@@ -76,12 +99,17 @@ final class PluginScreenStream {
 
     /// The stream of `connection`'s server, made on first use.
     static func shared(for connection: ServerConnection) -> PluginScreenStream? {
-        let key = ObjectIdentifier(connection)
-        if let held = streams[key], held.connection === connection, let stream = held.stream { return stream }
+        if let stream = existing(for: connection) { return stream }
         guard let stream = connection.makePluginScreenStream() else { return nil }
         streams = streams.filter { $0.value.stream != nil && $0.value.connection != nil }
-        streams[key] = WeakStream(stream: stream, connection: connection)
+        streams[ObjectIdentifier(connection)] = WeakStream(stream: stream, connection: connection)
         return stream
+    }
+
+    /// The stream of `connection`'s server while a screen holds it.
+    static func existing(for connection: ServerConnection) -> PluginScreenStream? {
+        guard let held = streams[ObjectIdentifier(connection)], held.connection === connection else { return nil }
+        return held.stream
     }
 
     /// The stream URL of the server at `baseURL`.
@@ -94,7 +122,8 @@ final class PluginScreenStream {
     }
 
     /// Watches `page` of `entry` in `scope` (`server`, `workspace:<id>`); `onMessage` gets its
-    /// `value`, `ops`, `failed` and `ended`.
+    /// `value`, `ops`, `failed` and `ended`. An open socket is pinged first thing: one the
+    /// network dropped is replaced, and the new one sends this watch with the others.
     func watch(
         entry: String, scope: String, page: String,
         onMessage: @escaping (PluginScreenServerMessage) -> Void
@@ -102,51 +131,113 @@ final class PluginScreenStream {
         nextId += 1
         let id = "w\(nextId)"
         watches[id] = Watch(entry: entry, scope: scope, page: page, onMessage: onMessage)
-        if loop == nil { start() } else { send(.watch(watch: id, entry: entry, scope: scope, page: page)) }
+        if let socket {
+            send(.watch(watch: id, entry: entry, scope: scope, page: page), on: socket)
+            checkAlive(socket, reason: "watch_ping")
+        } else {
+            startIfNeeded()
+        }
         return id
     }
 
     func unwatch(_ id: String) {
         guard watches.removeValue(forKey: id) != nil else { return }
-        send(.unwatch(watch: id))
+        if let socket { send(.unwatch(watch: id), on: socket) }
         stopWhenIdle()
+    }
+
+    /// Replaces the socket now, skipping any backoff: every watch is sent again on the new one,
+    /// and a result still due fails as on a lost connection. A page that waited too long for its
+    /// value asks for this.
+    func reconnect() {
+        ClientLog.info("PluginScreenStream", "Reconnecting on request", metadata: ["hadSocket": String(socket != nil)])
+        closeSocket()
+        startIfNeeded()
+    }
+
+    /// The app goes to the background: the socket closes with `goingAway`, so the server does not
+    /// wait out its ping, and the watches stay for `resume`. A result still due is lost with it.
+    func prepareForBackground() {
+        suspended = true
+        closeSocket()
+    }
+
+    /// The app is back: watches kept through the background are sent again on a new socket. A
+    /// socket kept open through a short absence is pinged, since the network may have changed.
+    func resume() {
+        suspended = false
+        if let socket { checkAlive(socket, reason: "foreground_ping") } else { startIfNeeded() }
+    }
+
+    /// Pings `socket` now and drops it when no pong comes in time.
+    private func checkAlive(_ socket: PersistentWebSocketTransport, reason: String) {
+        Task { [weak self] in
+            guard let self, await !self.answersPing(socket) else { return }
+            self.drop(socket, reason: reason)
+        }
     }
 
     /// Closes the socket once nothing watches and no result is due.
     private func stopWhenIdle() {
-        if watches.isEmpty, calls.isEmpty { stop() }
+        if watches.isEmpty, calls.isEmpty { closeSocket() }
     }
 
-    /// Sends one action on `watch` and waits for its result.
+    /// Sends one action on `watch` and waits for its result, at most `Timing.actDeadline`.
     func act(watch: String, action: String, row: String?, values: [PluginScreenValue]?) async -> Result {
         guard let socket else { return Result(ok: false, message: String(localized: "Connection lost. Try again.")) }
         nextId += 1
         let call = "c\(nextId)"
+        let deadline = Task { [weak self, timing] in
+            try? await Task.sleep(for: timing.actDeadline)
+            guard !Task.isCancelled else { return }
+            self?.finish(call, Result(ok: false, message: String(localized: "The server did not answer. Try again.")))
+        }
+        defer { deadline.cancel() }
         return await withCheckedContinuation { continuation in
             calls[call] = continuation
             send(.act(watch: watch, call: call, action: action, row: row, values: values), on: socket)
         }
     }
 
-    private func start() {
+    private func finish(_ call: String, _ result: Result) {
+        guard let continuation = calls.removeValue(forKey: call) else { return }
+        continuation.resume(returning: result)
+        stopWhenIdle()
+    }
+
+    private func startIfNeeded() {
+        guard loop == nil, !suspended, !watches.isEmpty else { return }
         loop = Task { [weak self] in
             var failures = 0
-            while !Task.isCancelled, let self, !self.watches.isEmpty {
+            while !Task.isCancelled {
+                guard let self, !self.suspended, !self.watches.isEmpty else { break }
                 let opened = await self.runOnce()
                 failures = opened ? 0 : failures + 1
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: Self.backoff[min(failures, Self.backoff.count - 1)])
+                let delay = self.timing.backoff[min(failures, self.timing.backoff.count - 1)]
+                try? await Task.sleep(for: delay)
             }
+            // Ended by itself (nothing left to watch, or backgrounded): a later watch starts anew.
+            if !Task.isCancelled { self?.loop = nil }
         }
     }
 
-    private func stop() {
+    private func closeSocket() {
         loop?.cancel()
         loop = nil
+        keepAlive?.cancel()
+        keepAlive = nil
         renewer?.stop()
         socket?.cancel(.goingAway, nil)
         socket = nil
         failCalls()
+    }
+
+    /// Ends a socket that is still the current one: its read fails, and the loop reconnects.
+    private func drop(_ socket: PersistentWebSocketTransport, reason: String) {
+        guard self.socket?.identity == socket.identity else { return }
+        ClientLog.info("PluginScreenStream", "Dropping a socket that does not answer", metadata: ["reason": reason])
+        socket.cancel(.goingAway, nil)
     }
 
     private func failCalls() {
@@ -157,30 +248,54 @@ final class PluginScreenStream {
         }
     }
 
-    private func send(_ message: PluginScreenClientMessage, on socket: PersistentWebSocketTransport? = nil) {
-        guard let socket = socket ?? self.socket, let data = try? JSONEncoder().encode(message),
+    /// A send that fails means the socket is gone: replace it rather than lose the frame.
+    private func send(_ message: PluginScreenClientMessage, on socket: PersistentWebSocketTransport) {
+        guard let data = try? JSONEncoder().encode(message),
               let text = String(data: data, encoding: .utf8) else { return }
-        Task { try? await socket.send(.string(text)) }
+        Task { [weak self] in
+            do {
+                try await socket.send(.string(text))
+            } catch {
+                self?.drop(socket, reason: "send_failed")
+            }
+        }
+    }
+
+    private func answersPing(_ socket: PersistentWebSocketTransport) async -> Bool {
+        await WebSocketPingDeadline.wait(timeout: timing.pingTimeout) { socket.sendPing($0) } == .succeeded
     }
 
     /// One connection: every watch sent again, then frames until it closes. True once a frame came.
     private func runOnce() async -> Bool {
-        guard let token = try? await token(), !token.isEmpty else { return false }
+        guard let token = try? await token(), !token.isEmpty, !Task.isCancelled else { return false }
         var request = URLRequest(url: url)
         ServerAuthorization.apply(token: token, to: &request)
         let socket = webSocketFactory(request)
         self.socket = socket
         socket.resume()
         renewer?.start(token: token, send: { text in try await socket.send(.string(text)) }, onRenewed: { _ in })
+        keepAlive = Task { [weak self, timing] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: timing.pingInterval)
+                guard !Task.isCancelled, let self else { return }
+                if await !self.answersPing(socket) {
+                    guard !Task.isCancelled else { return }
+                    self.drop(socket, reason: "keepalive_ping")
+                    return
+                }
+            }
+        }
         defer {
-            renewer?.stop()
-            socket.cancel(.goingAway, nil)
             if self.socket?.identity == socket.identity {
+                keepAlive?.cancel()
+                keepAlive = nil
+                renewer?.stop()
                 self.socket = nil
                 failCalls()
                 // It stayed open only for a result: nothing watches, so it is done.
                 stopWhenIdle()
             }
+            socket.cancel(.goingAway, nil)
         }
         for (id, watch) in watches {
             send(.watch(watch: id, entry: watch.entry, scope: watch.scope, page: watch.page), on: socket)
@@ -208,8 +323,7 @@ final class PluginScreenStream {
             watches.removeValue(forKey: id)?.onMessage(message)
             stopWhenIdle()
         case let .result(call, ok, text, nav):
-            calls.removeValue(forKey: call)?.resume(returning: Result(ok: ok, message: text, nav: nav))
-            stopWhenIdle()
+            finish(call, Result(ok: ok, message: text, nav: nav))
         case .authRenewResult(let result):
             renewer?.handle(result)
         case .unknown:

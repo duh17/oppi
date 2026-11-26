@@ -880,11 +880,17 @@ final class ServerConnection {
     }
 
     /// Close this server's live sockets before iOS suspends the app. Foreground recovery
-    /// reopens the focused stream (`connectStream`) and the app-event stream
-    /// (`resumeAppEventStreamIfStopped`).
+    /// reopens the focused stream (`connectStream`), the app-event stream
+    /// (`resumeAppEventStreamIfStopped`) and the plugin screens' stream (`resumePluginScreenStream`).
     func prepareForBackground() {
         wsClient?.prepareForBackground()
         disconnectAppEventStream()
+        PluginScreenStream.existing(for: self)?.prepareForBackground()
+    }
+
+    /// Reopens the plugin screens' stream for the screens still watching, if backgrounding closed it.
+    func resumePluginScreenStream() {
+        PluginScreenStream.existing(for: self)?.resume()
     }
 
     /// Reopens the app-event stream when it is not running. Returns whether this call started

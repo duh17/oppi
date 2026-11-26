@@ -3,7 +3,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+// Loggers read the level when their module loads; the commit hook runs tests at `error`.
+const previousLogLevel = vi.hoisted(() => {
+  const previous = process.env.OPPI_LOG_LEVEL;
+  process.env.OPPI_LOG_LEVEL = "info";
+  return previous;
+});
+afterAll(() => {
+  if (previousLogLevel === undefined) delete process.env.OPPI_LOG_LEVEL;
+  else process.env.OPPI_LOG_LEVEL = previousLogLevel;
+});
+
 import { PluginHost } from "../src/plugin-host.js";
 import { SCREEN_PAGE_MAX_BYTES, serveScreens } from "../src/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
@@ -16,10 +28,10 @@ import { makeResponse, makeUnconfiguredVoiceBackendHealth } from "./harness/rout
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const hosts: PluginHost[] = [];
-const sockets: EventEmitter[] = [];
+const sockets: FakeSocket[] = [];
 afterEach(async () => {
   // A closed socket releases its watches before the host goes.
-  for (const ws of sockets.splice(0)) ws.emit("close");
+  for (const ws of sockets.splice(0)) ws.terminate();
   await Promise.all(hosts.splice(0).map((host) => host.close()));
 });
 
@@ -102,12 +114,24 @@ class FakeSocket extends EventEmitter {
   readonly OPEN = 1;
   readyState = 1;
   readonly sent: ScreensServerMessage[] = [];
+  /** Whether the app answers pings; a socket the network dropped answers none. */
+  answersPings = true;
+  pings = 0;
   send(text: string): void {
     this.sent.push(JSON.parse(text) as ScreensServerMessage);
   }
+  ping(): void {
+    this.pings += 1;
+    if (this.answersPings) queueMicrotask(() => this.emit("pong"));
+  }
+  terminate(): void {
+    if (this.readyState !== this.OPEN) return;
+    this.readyState = 3;
+    this.emit("close", 1006);
+  }
 }
 
-async function connect() {
+async function connect(options: { pingIntervalMs?: number } = {}) {
   const host = await loadedHost();
   /** The server's switches the stream reads; a test turns one off and calls `featuresChanged`. */
   const features = { ...SERVER_FEATURE_PRESETS.all };
@@ -115,6 +139,7 @@ async function connect() {
     screens: async () => host.screens(),
     features: () => features,
     workspaceExists: (id) => id === "ws1",
+    ...options,
   });
   const ws = new FakeSocket();
   sockets.push(ws);
@@ -273,7 +298,7 @@ describe("plugin screens", () => {
     await vi.waitFor(() =>
       expect(ws.sent).toEqual([{ type: "failed", watch: "w17", message: "Too many open screens" }]),
     );
-    ws.emit("close");
+    ws.terminate();
   });
 
   it("sends a watched page whole, then each change as ops on it", async () => {
@@ -415,5 +440,98 @@ describe("plugin screens", () => {
     c.send({ type: "unwatch", watch: "w1" });
     // It wrote its page after the unwatch: an aborted act would fail here.
     expect(await c.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
+  });
+
+  it("keeps a socket that answers pings and drops one the network lost", async () => {
+    const c = await connect({ pingIntervalMs: 10 });
+    c.send(watch());
+    await c.frame("value");
+    // Answered pings: still open after many intervals.
+    await vi.waitFor(() => expect(c.ws.pings).toBeGreaterThan(5));
+    expect(c.ws.readyState).toBe(c.ws.OPEN);
+
+    // The app is gone without a close: the third missed pong terminates the socket.
+    c.ws.answersPings = false;
+    const before = c.ws.pings;
+    await vi.waitFor(() => expect(c.ws.readyState).not.toBe(c.ws.OPEN));
+    expect(c.ws.pings - before).toBeLessThanOrEqual(3);
+    const pings = c.ws.pings;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(c.ws.pings).toBe(pings);
+  });
+
+  it("logs each connect, watch and close as metadata, never a page or a form's values", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      for (const line of String(chunk).split("\n"))
+        if (line.startsWith("{")) lines.push(JSON.parse(line) as Record<string, unknown>);
+      return true;
+    });
+    try {
+      const c = await connect();
+      c.send(watch());
+      c.send(watch({ watch: "w2", entry: "test.first", scope: "workspace:ws1", page: "add" }));
+      await c.frame("value");
+      c.send({
+        type: "act",
+        watch: "w1",
+        call: "c1",
+        action: "add",
+        values: [{ field: "w", value: "secret-draft" }],
+      });
+      await c.frame("result");
+      c.ws.readyState = 3;
+      c.ws.emit("close", 1001);
+
+      const screens = lines.filter((line) => line.component === "screens_stream");
+      const connId = screens[0]?.connId;
+      // The time and the duration vary; every other field is the line's whole content.
+      const shown = screens.map((line) =>
+        Object.fromEntries(
+          Object.entries(line).filter(([key]) => key !== "ts" && key !== "durationMs"),
+        ),
+      );
+      expect(shown).toEqual([
+        {
+          level: "info",
+          event: "ws.screens_stream_connected",
+          component: "screens_stream",
+          connId,
+          path: "/screens/stream",
+        },
+        {
+          level: "info",
+          event: "screens.watch",
+          component: "screens_stream",
+          connId,
+          watch: "w1",
+          entry: "test.things",
+          scope: "server",
+          page: "list",
+        },
+        {
+          level: "info",
+          event: "screens.watch",
+          component: "screens_stream",
+          connId,
+          watch: "w2",
+          entry: "test.first",
+          scope: "workspace:ws1",
+          page: "add",
+        },
+        {
+          level: "info",
+          event: "ws.screens_stream_closed",
+          component: "screens_stream",
+          connId,
+          code: 1001,
+          watches: 2,
+        },
+      ]);
+      expect(typeof screens[3]?.durationMs).toBe("number");
+      expect(JSON.stringify(lines)).not.toContain("secret-draft");
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });

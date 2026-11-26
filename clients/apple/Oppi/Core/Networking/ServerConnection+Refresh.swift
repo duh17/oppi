@@ -545,8 +545,10 @@ extension ServerConnection {
             Task { await refreshStreamCapabilities() }
         }
 
-        // 2. Reopen the global app event stream when foreground recovery finds it stopped.
+        // 2. Reopen the global app event stream when foreground recovery finds it stopped, and
+        // the plugin screens' stream for a screen still watching.
         let streamReopened = resumeAppEventStreamIfStopped()
+        resumePluginScreenStream()
 
         // 3. Refresh global lists as needed (single-flight + freshness-gated). A stream just
         // reopened reads them itself once its handshake lands; reading them here as well

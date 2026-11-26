@@ -13,6 +13,10 @@
  * does not serve. `act` runs on the watched object and answers its own `result`; it is never
  * retried. An `act` sent right after its `watch` waits for the page to open, and one already
  * running finishes even if the page is unwatched meanwhile: it is the person's own change.
+ *
+ * The server pings each socket (`startServerPing`), so one the network dropped without a close
+ * ends here too. Connects, closes and watches are logged as metadata only: ids, entry, scope
+ * and page, never a page or a form's values.
  */
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { diffRevisions } from "@earendil-works/chord/delta";
@@ -33,6 +37,8 @@ import {
   type SidebarContribution,
 } from "./plugin-screens.js";
 import type { ServerFeatureSwitches } from "./server-features.js";
+import { startServerPing } from "./stream.js";
+import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
   answerAuthRenew,
   authRenewToken,
@@ -62,7 +68,13 @@ interface ScreensStreamOptions {
   /** Whether a workspace scope's workspace exists. */
   readonly workspaceExists: (id: string) => boolean;
   readonly renew?: RenewStreamAccess;
+  readonly metrics?: ServerTelemetry;
+  /** The keepalive ping's interval; tests shorten it. */
+  readonly pingIntervalMs?: number;
 }
+
+const SCREENS_STREAM_PATH = "/screens/stream";
+const PING_INTERVAL_MS = 30_000;
 
 /** One watch, counted from its `watch` message on, before anything it waits for. */
 interface Watching {
@@ -84,14 +96,33 @@ interface Watching {
 
 export class ScreensStreamMux {
   private readonly sockets = new Set<ScreensSocket>();
+  private connectionSeq = 0;
 
   constructor(private readonly options: ScreensStreamOptions) {}
 
   handleWebSocket(ws: WebSocket): void {
-    const socket = new ScreensSocket(ws, this.options);
+    this.connectionSeq += 1;
+    const connId = `screens_stream_${this.connectionSeq}`;
+    const connectedAt = Date.now();
+    log.info("ws.screens_stream_connected", { connId, path: SCREENS_STREAM_PATH });
+    const stopPing = startServerPing(
+      ws,
+      SCREENS_STREAM_PATH,
+      this.options.pingIntervalMs ?? PING_INTERVAL_MS,
+      this.options.metrics,
+      connId,
+    );
+    const socket = new ScreensSocket(ws, this.options, connId);
     this.sockets.add(socket);
-    ws.on("close", () => {
+    ws.on("close", (code: number) => {
+      stopPing();
       this.sockets.delete(socket);
+      log.info("ws.screens_stream_closed", {
+        connId,
+        code,
+        watches: socket.watchCount,
+        durationMs: Date.now() - connectedAt,
+      });
       socket.close();
     });
   }
@@ -109,6 +140,7 @@ class ScreensSocket {
   constructor(
     private readonly ws: WebSocket,
     private readonly options: ScreensStreamOptions,
+    private readonly connId: string,
   ) {
     ws.on("message", (data, isBinary) => {
       if (isBinary) return;
@@ -134,6 +166,10 @@ class ScreensSocket {
     });
   }
 
+  get watchCount(): number {
+    return this.watches.size;
+  }
+
   close(): void {
     for (const id of [...this.watches.keys()]) this.end(id);
   }
@@ -148,6 +184,7 @@ class ScreensSocket {
 
   private async watch(message: Extract<ScreensClientMessage, { type: "watch" }>): Promise<void> {
     const { watch: id, entry: entryId, scope, page } = message;
+    log.info("screens.watch", { connId: this.connId, watch: id, entry: entryId, scope, page });
     this.end(id);
     const ended = (reason: ScreenEndReason): void =>
       this.send({ type: "ended", watch: id, reason });

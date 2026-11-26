@@ -203,4 +203,55 @@ struct PluginScreenViewControllerTests {
         await settle(screen)
         #expect(items() == 3)
     }
+
+    @Test("a page still loading past its deadline offers Retry instead of an endless spinner", .timeLimit(.minutes(1)))
+    func stalledPageOffersRetry() async throws {
+        // A paired server whose screens stream never answers: the page only ever loads.
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:stalled-screens", apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+        )
+        let screen = PluginScreenViewController(entry: Self.entry, page: "list", title: "", root: root)
+        screen.loadingDeadline = .milliseconds(200)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UINavigationController(rootViewController: screen)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        // The state row draws under the page's state id; it is a button (Retry) only while it
+        // offers one, and a recycled cell may keep a hidden one.
+        let state = "screen.\(Self.entry).list.state"
+        let retry = { () -> UIButton? in
+            screen.updatePropertiesIfNeeded()
+            screen.view.layoutIfNeeded()
+            screen.collectionView.layoutIfNeeded()
+            return Self.descendants(of: screen.view)
+                .compactMap { $0 as? UIButton }
+                .first { button in
+                    guard button.accessibilityIdentifier == state, button.window != nil,
+                          button.accessibilityTraits.contains(.button) else { return false }
+                    var view: UIView? = button
+                    while let current = view {
+                        if current.isHidden { return false }
+                        view = current.superview
+                    }
+                    return true
+                }
+        }
+        #expect(retry() == nil, "loading, before its deadline")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { retry() != nil }, "stalled: the failure with Retry")
+
+        // Retry loads again, and stalls again on a server that still does not answer. A longer
+        // deadline this time, so the loading state shows long enough to be seen.
+        screen.loadingDeadline = .seconds(1)
+        try #require(retry()).sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { retry() == nil })
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { retry() != nil })
+
+        // The page's value arrives: its rows replace the failure, and no deadline brings it back.
+        screen.receive(.value(watch: "w", value: try Self.page("list")))
+        await settle(screen)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(400)) { retry() == nil })
+    }
 }

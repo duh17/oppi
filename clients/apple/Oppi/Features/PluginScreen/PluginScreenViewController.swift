@@ -33,6 +33,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var content: PluginScreenPage? { didSet { setNeedsUpdateProperties() } }
     /// Why the page stopped: the server refused a value, or ended the watch.
     private var problem: String? { didSet { setNeedsUpdateProperties() } }
+    /// The page is still loading `loadingDeadline` after its watch: it shows a failure with
+    /// Retry, which reconnects the stream, instead of a spinner that may never end.
+    private var stalled = false { didSet { setNeedsUpdateProperties() } }
+    private var stallTimer: Task<Void, Never>?
+    /// How long a page may load before it shows as stalled; tests shorten it.
+    var loadingDeadline: Duration = .seconds(15)
     /// A form's values by row id, kept here until Submit.
     private var draft: [String: JSONValue] = [:]
     /// Rows (or the bar or the submit) whose action is in flight.
@@ -97,6 +103,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         replica = PluginScreenReplica()
         content = nil
         problem = nil
+        stopStallTimer()
         draft = [:]
         failures = [:]
         query = ""
@@ -117,6 +124,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         super.viewDidDisappear(animated)
         if let watchId { stream?.unwatch(watchId) }
         watchId = nil
+        stopStallTimer()
     }
 
     private func startWatching() {
@@ -128,6 +136,39 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
         problem = nil
         watchId = stream.watch(entry: entry, scope: scope, page: page) { [weak self] message in self?.receive(message) }
+        startStallTimer()
+    }
+
+    /// Whether the page has nothing to show yet: no value, or the server's own loading state.
+    private var awaitsPage: Bool { content == nil || content?.state?.kind == "loading" }
+
+    /// Arms the stall deadline for a watch that just started (or started again).
+    private func startStallTimer() {
+        stopStallTimer()
+        let deadline = loadingDeadline
+        stallTimer = Task { [weak self] in
+            try? await Task.sleep(for: deadline)
+            guard !Task.isCancelled, let self, self.awaitsPage, self.problem == nil else { return }
+            ClientLog.info("PluginScreen", "Page still loading past its deadline", metadata: ["entry": self.entry, "page": self.page])
+            self.stalled = true
+        }
+    }
+
+    private func stopStallTimer() {
+        stallTimer?.cancel()
+        stallTimer = nil
+        stalled = false
+    }
+
+    /// Retry on a stalled page: a new socket, on which the stream sends this watch again and the
+    /// server answers with the page's current value.
+    private func retryStalled() {
+        guard let stream, watchId != nil else {
+            stopStallTimer()
+            return startWatching()
+        }
+        stream.reconnect()
+        startStallTimer()
     }
 
     func receive(_ message: PluginScreenServerMessage) {
@@ -136,6 +177,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             do {
                 content = try replica.apply(message)
                 problem = nil
+                if !awaitsPage { stopStallTimer() }
             } catch {
                 // An unfaithful copy: start over with a fresh value.
                 replica = PluginScreenReplica()
@@ -144,8 +186,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 startWatching()
             }
         case .failed(_, let message):
+            stopStallTimer()
             problem = message
         case .ended(_, let reason):
+            stopStallTimer()
             watchId = nil
             if reason == "gone", !showsHost {
                 Router.finish(self)
@@ -337,11 +381,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             sections.append(ListSection(Self.hostSection, items: [Self.hostRow]))
         }
         guard let content else {
-            let state: LoadState = problem.map { .failed(title: $0, message: nil, retry: nil) } ?? .loading(nil)
+            let state: LoadState = problem.map { .failed(title: $0, message: nil, retry: nil) } ?? (stalled ? stalledState : .loading(nil))
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: state, identifier: stateRowIdentifier))]
         }
         if let state = content.state {
-            return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: loadState(state), identifier: stateRowIdentifier))]
+            let shown = stalled && state.kind == "loading" ? stalledState : loadState(state)
+            return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: shown, identifier: stateRowIdentifier))]
         }
         seedDraft(content)
         if let problem {
@@ -420,6 +465,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             default: break
             }
         }
+    }
+
+    private var stalledState: LoadState {
+        .failed(
+            title: String(localized: "This Page Isn't Loading"),
+            message: String(localized: "The server hasn't answered. Check the connection, then try again."),
+            retry: RetryAction { [weak self] in self?.retryStalled() }
+        )
     }
 
     private func loadState(_ state: PluginScreenPage.State) -> LoadState {
