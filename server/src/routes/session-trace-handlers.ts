@@ -6,6 +6,7 @@ import {
   type SessionOverallDiffResult,
   type SessionTraceViewMode,
 } from "../session-trace-service.js";
+import { CREDENTIAL_READ_REFUSAL } from "../file-edit-owner.js";
 import { admitSessionRoute } from "../session-route-scope.js";
 import { InternalUrlNotFound } from "../internal-urls.js";
 import type { Session, SessionEventsResponse } from "../types.js";
@@ -306,6 +307,9 @@ export function createSessionTraceRouteHandlers(
         return;
       case "current-file-outside-workspace":
         helpers.error(res, 403, "Current file path outside workspace");
+        return;
+      case "current-file-credential":
+        helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
         return;
       case "current-file-not-file":
         helpers.error(res, 400, "Current path is not a file");

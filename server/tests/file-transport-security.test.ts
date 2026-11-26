@@ -106,19 +106,6 @@ describe("current-file transport security", () => {
   });
 
   it.each<Origin>(["workspace", "session"])(
-    "serves .env inside the workspace for origin=%s",
-    async (origin) => {
-      const root = tempRoot("oppi-file-security-");
-      writeFileSync(join(root, ".env"), "SECRET=yes\n", "utf8");
-
-      const res = await readCurrentFile(root, origin, ".env");
-
-      expect(res.statusCode).toBe(200);
-      expect(res.body.toString("utf8")).toBe("SECRET=yes\n");
-    },
-  );
-
-  it.each<Origin>(["workspace", "session"])(
     "resolves reserved and non-ASCII path characters for origin=%s",
     async (origin) => {
       const root = tempRoot("oppi-file-security-encoded-");

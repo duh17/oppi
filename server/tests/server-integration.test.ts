@@ -833,7 +833,7 @@ describe("workspace file serving", () => {
     ]);
     writeFileSync(join(wsRoot, "chart.png"), pngHeader);
     writeFileSync(join(wsRoot, "output", "figure.jpg"), Buffer.alloc(16, 0xab));
-    writeFileSync(join(wsRoot, "secrets.env"), "SECRET=bad");
+    writeFileSync(join(wsRoot, "settings.env"), "SECRET=bad");
 
     const res = await post("/workspaces", {
       name: "file-test",
@@ -871,7 +871,7 @@ describe("workspace file serving", () => {
   });
 
   it("serves non-image file extensions", async () => {
-    const res = await get(workspaceFileUrl(wsId, "secrets.env"));
+    const res = await get(workspaceFileUrl(wsId, "settings.env"));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("SECRET=bad");
   });
@@ -983,10 +983,13 @@ describe("workspace file browser", () => {
     expect(res.headers.get("content-type")).toBe("image/png");
   });
 
-  it("current-file route serves .env files", async () => {
+  it("current-file route refuses .env files as credentials", async () => {
     const res = await get(workspaceFileUrl(wsId, ".env"));
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe("SECRET=bad");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: "Oppi doesn't show credential files",
+      code: "credential_file",
+    });
   });
 
   it("current-file route serves private keys", async () => {

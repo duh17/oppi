@@ -772,6 +772,10 @@ enum VegaLiteChartLoader {
         } catch is CancellationError {
             return .failure(FetchFailure(failure: .unavailable("cancelled")))
         } catch {
+            // A key, token, or env file: the card says why instead of "could not be read".
+            if let refusal = APIError.credentialFileRefusal(error) {
+                return .failure(FetchFailure(failure: .unavailable(refusal), isGone: true))
+            }
             return .failure(FetchFailure(
                 failure: .unavailable(VegaLiteReason.fileUnreadable.text(["file": name])),
                 isGone: WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error)

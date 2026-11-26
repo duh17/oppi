@@ -432,7 +432,7 @@ describe("GET/HEAD /files/current host and control-session origins", () => {
     const missing = join(root, "missing.txt");
     const directory = join(root, "dir");
     mkdirSync(directory);
-    const unreadable = join(root, "secret.txt");
+    const unreadable = join(root, "locked.txt");
     writeFileSync(unreadable, "nope\n", "utf8");
     chmodSync(unreadable, 0);
     const fifo = join(root, "pipe.fifo");
@@ -538,7 +538,7 @@ describe("GET/HEAD /files/current host and control-session origins", () => {
 
   it("returns the canonical realpath for a disguised tilde or symlink request", async () => {
     const root = tempRoot("oppi-hostfile-realpath-");
-    const target = join(root, "secret.txt");
+    const target = join(root, "classified.txt");
     writeFileSync(target, "classified\n", "utf8");
     const alias = join(root, "harmless-note.txt");
     symlinkSync(target, alias);
@@ -561,19 +561,6 @@ describe("GET/HEAD /files/current host and control-session origins", () => {
     expect(tildeRes.statusCode).toBe(200);
     expect(tildeRes.headers["X-Oppi-Resolved-Path"]).toBe(realpathSync(join(home, "secret")));
     expect(tildeRes.headers["X-Oppi-Resolved-Path"]).not.toBe("~/secret");
-  });
-
-  it("does not apply isSensitivePath 403 on the owner host-file path", async () => {
-    const root = tempRoot("oppi-hostfile-env-");
-    const envPath = join(root, ".env");
-    writeFileSync(envPath, "SECRET=yes\n", "utf8");
-
-    const res = await dispatchHost(
-      "GET",
-      `/files/current?origin=host&path=${encodeURIComponent(envPath)}`,
-    );
-    expect(res.statusCode).toBe(200);
-    expect(res.body.toString("utf8")).toBe("SECRET=yes\n");
   });
 
   it("does not list directories and does not require a workspace id", async () => {
@@ -605,7 +592,7 @@ describe("workspace listing confinement", () => {
     const outside = mkdtempSync(join(tmpdir(), "oppi-ws-outside-"));
     try {
       writeFileSync(join(workspaceRoot, "inside.txt"), "inside\n", "utf8");
-      writeFileSync(join(outside, "secret.txt"), "outside\n", "utf8");
+      writeFileSync(join(outside, "private.txt"), "outside\n", "utf8");
       const workspace: Workspace = {
         id: "ws-1",
         name: "Workspace",
@@ -652,7 +639,7 @@ describe("workspace listing confinement", () => {
 
       const hostRes = await dispatchHost(
         "GET",
-        `/files/current?origin=host&path=${encodeURIComponent(join(outside, "secret.txt"))}`,
+        `/files/current?origin=host&path=${encodeURIComponent(join(outside, "private.txt"))}`,
       );
       expect(hostRes.statusCode).toBe(200);
       expect(hostRes.body.toString("utf8")).toBe("outside\n");

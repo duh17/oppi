@@ -175,8 +175,8 @@ function seed(): Fixture {
   writeFileSync(join(hostRoot, "sub", "nested.md"), "nested\n");
   mkdirSync(join(sandboxMount, "reports"));
   writeFileSync(join(sandboxMount, "reports", "out.txt"), "sandbox bytes\n");
-  writeFileSync(join(outside, "secret.txt"), "host-secret");
-  symlinkSync(join(outside, "secret.txt"), join(sandboxMount, "escape.txt"));
+  writeFileSync(join(outside, "private.txt"), "host-secret");
+  symlinkSync(join(outside, "private.txt"), join(sandboxMount, "escape.txt"));
   symlinkSync(join(hostRoot, "README.md"), join(hostRoot, "alias.md"));
 
   const workspaces: Workspace[] = [
@@ -341,7 +341,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
     const hostRes = await currentFile(
       fixture,
       "GET",
-      `/files/current?${query({ origin: "host", path: join(fixture.outside, "secret.txt") })}`,
+      `/files/current?${query({ origin: "host", path: join(fixture.outside, "private.txt") })}`,
     );
     expect(hostRes.statusCode).toBe(200);
     expect(hostRes.headers.ETag).not.toMatch(EDIT_TAG);
@@ -391,7 +391,7 @@ describe("workspace file editor GET/HEAD ETag", () => {
     const outside = await currentFile(
       fixture,
       "GET",
-      `/files/current?${query(workspaceQuery(fixture, join(fixture.outside, "secret.txt")))}`,
+      `/files/current?${query(workspaceQuery(fixture, join(fixture.outside, "private.txt")))}`,
     );
     expect(outside.statusCode).toBe(200);
     expect(outside.body.toString("utf8")).toBe("host-secret");
@@ -836,7 +836,7 @@ describe("PUT /files/current?origin=workspace", () => {
       { "if-match": tag },
     );
     expect(escaped.statusCode).toBe(403);
-    expect(readFileSync(join(fixture.outside, "secret.txt")).toString("utf8")).toBe("host-secret");
+    expect(readFileSync(join(fixture.outside, "private.txt")).toString("utf8")).toBe("host-secret");
   });
 
   it("writes a workspace file only through its workspace, never a host path or a session", async () => {
@@ -949,7 +949,7 @@ describe("PUT /files/current?origin=workspace", () => {
       { "if-match": tag },
     );
     expect([403, 404]).toContain(res.statusCode);
-    expect(readFileSync(join(fixture.outside, "secret.txt")).toString("utf8")).toBe("host-secret");
+    expect(readFileSync(join(fixture.outside, "private.txt")).toString("utf8")).toBe("host-secret");
     expect(readdirSync(fixture.outside).some((name) => name.startsWith(".oppi-edit-"))).toBe(false);
     const relocated = readFileSync(join(`${sub}-was`, "nested.md"));
     expect(relocated.equals(original) || relocated.toString("utf8") === "escaped\n").toBe(true);
@@ -980,7 +980,7 @@ describe("PUT /files/current?origin=workspace", () => {
     const fixture = seed();
     const target = join(fixture.hostRoot, "README.md");
     const original = readFileSync(target);
-    const outside = join(fixture.outside, "secret.txt");
+    const outside = join(fixture.outside, "private.txt");
     const outsideBytes = readFileSync(outside);
     const outsideMode = statSync(outside).mode & 0o777;
     const payload = Buffer.from("editor-bytes\n");

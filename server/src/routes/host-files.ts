@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute } from "node:path";
+import { basename, extname, isAbsolute, resolve } from "node:path";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -20,8 +20,10 @@ import {
   directoryListingResponse,
   listDirectoryEntries,
   listingCursor,
+  resolveContainedPathResult,
 } from "../directory-listing.js";
 import {
+  CREDENTIAL_READ_REFUSAL,
   FILE_EDIT_ORIGIN_HEADER,
   FILE_EDIT_REFUSAL_HEADER,
   FILE_EDIT_RESOLVE_HEADER,
@@ -29,7 +31,10 @@ import {
   fileEditTargetForOwner,
   type FileEditOwnerResult,
   type FileEditOwnerSources,
+  hasHomeCredentialName,
   hostFileEditTarget,
+  isCredentialPath,
+  isInWorkspaceCheckout,
   oppiFileEditTarget,
   piFileEditTarget,
   protectedRoots,
@@ -154,6 +159,35 @@ export function createHostFileRoutes(
         }
       },
     };
+  }
+
+  /**
+   * Whether a read must refuse a file or folder as a credential
+   * (`isCredentialPath`): asked of every name given, the one the request used
+   * and the one after symlinks. A home that cannot be resolved refuses
+   * everything, since the list is measured from it.
+   */
+  function refusesCredential(...paths: string[]): boolean {
+    const roots = protectedRoots(ownerSources());
+    return !roots || paths.some((path) => isCredentialPath(path, roots));
+  }
+
+  /**
+   * `refusesCredential` for a file read, plus the names that are credentials
+   * only outside a checkout (`hasHomeCredentialName`): a workspace read, or a
+   * host path into a workspace's mount or worktree, reads `tokens.json`.
+   */
+  function refusesCredentialFile(origin: CurrentFileOrigin, file: ResolvedCurrentFile): boolean {
+    if (refusesCredential(file.realPath, file.lexicalPath)) return true;
+    if (origin.kind === "workspace") return false;
+    if (!hasHomeCredentialName(file.realPath) && !hasHomeCredentialName(file.lexicalPath)) {
+      return false;
+    }
+    return !isInWorkspaceCheckout(
+      file.realPath,
+      ctx.storage.listWorkspaces(),
+      ctx.storage.getDataDir(),
+    );
   }
 
   /**
@@ -412,6 +446,12 @@ export function createHostFileRoutes(
     const resolved = await resolveCurrentFilePath(request.origin, request.path);
     switch (resolved.kind) {
       case "ok":
+        // Every origin and every companion route (sidecars, media info) comes
+        // through here, so no read of a credential reaches its bytes.
+        if (refusesCredentialFile(request.origin, resolved.file)) {
+          helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
+          return { status: 403 };
+        }
         return { file: resolved.file };
       case "outside-root":
         helpers.error(
@@ -700,7 +740,7 @@ export function createHostFileRoutes(
     if (normalizedMethod !== "GET") return false;
 
     if (path === "/host/contents" || path === "/host/contents/") {
-      await handleListHostDirectory("", url, res, helpers, homeDir);
+      await handleListHostDirectory("", url, res, helpers, homeDir, refusesCredential);
       return true;
     }
 
@@ -713,17 +753,23 @@ export function createHostFileRoutes(
       return true;
     }
 
-    await handleListHostDirectory(requestedPath, url, res, helpers, homeDir);
+    await handleListHostDirectory(requestedPath, url, res, helpers, homeDir, refusesCredential);
     return true;
   };
 }
 
+/**
+ * One page of a home folder. A credential folder (`~/.ssh`, `~/.aws`) shows
+ * in its parent's listing like any folder, but does not open: listing it is
+ * the same 403 as reading a file in it.
+ */
 async function handleListHostDirectory(
   requestedPath: string,
   url: URL,
   res: ServerResponse,
   helpers: RouteHelpers,
   homeDir: string | undefined,
+  refusesCredential: (...paths: string[]) => boolean,
 ): Promise<void> {
   let home: string;
   try {
@@ -738,6 +784,11 @@ async function handleListHostDirectory(
   }
 
   const dirPath = requestedPath.endsWith("/") ? requestedPath.slice(0, -1) : requestedPath;
+  const dir = await resolveContainedPathResult(home, dirPath || ".");
+  if (dir.kind === "ok" && refusesCredential(dir.path, resolve(home, dirPath || "."))) {
+    helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
+    return;
+  }
   const result = await listDirectoryEntries(home, dirPath || ".", { after: listingCursor(url) });
   if (result.kind === "outside-root") {
     helpers.error(res, 403, "Path is outside the home folder");

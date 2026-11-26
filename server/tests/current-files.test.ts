@@ -62,6 +62,8 @@ import {
 import { listDirectoryEntries } from "../src/directory-listing.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
+import { createWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
@@ -96,6 +98,8 @@ interface Fixture {
   home: string;
   workspaces: Workspace[];
   sessions: Session[];
+  /** Pi's agent directory; Pi's own when absent. */
+  agentDir?: string;
 }
 
 const roots: string[] = [];
@@ -121,11 +125,12 @@ async function request(
       storage: {
         getDataDir: () => fixture.dataDir,
         getWorkspace: (id: string) => fixture.workspaces.find((workspace) => workspace.id === id),
+        listWorkspaces: () => fixture.workspaces,
         getSession: (id: string) => fixture.sessions.find((session) => session.id === id),
       },
     } as unknown as RouteContext,
     createRouteHelpers(),
-    { homeDir: fixture.home },
+    { homeDir: fixture.home, piAgentDir: fixture.agentDir },
   );
   const res = new MockWritableResponse();
   const finished = once(res, "finish");
@@ -170,8 +175,8 @@ function seed(): Fixture & { hostRoot: string; sandboxMount: string; outside: st
   writeFileSync(join(hostRoot, "README.md"), "host workspace\n");
   mkdirSync(join(sandboxMount, "reports"));
   writeFileSync(join(sandboxMount, "reports", "out.txt"), "sandbox bytes\n");
-  writeFileSync(join(outside, "secret.txt"), "host-secret");
-  symlinkSync(join(outside, "secret.txt"), join(sandboxMount, "escape.txt"));
+  writeFileSync(join(outside, "private.txt"), "host-secret");
+  symlinkSync(join(outside, "private.txt"), join(sandboxMount, "escape.txt"));
   symlinkSync(outside, join(sandboxMount, "escape-dir"));
   mkdirSync(join(dataDir, "control-conversation", "cwd"), { recursive: true, mode: 0o700 });
   writeFileSync(join(dataDir, "control-conversation", "cwd", "plan.md"), "control plan\n");
@@ -202,11 +207,11 @@ describe("GET/HEAD /files/current", () => {
     const absolute = await request(
       fixture,
       "GET",
-      `/files/current?${query({ origin: "host", path: join(fixture.outside, "secret.txt") })}`,
+      `/files/current?${query({ origin: "host", path: join(fixture.outside, "private.txt") })}`,
     );
     expect(absolute.statusCode).toBe(200);
     expect(absolute.text()).toBe("host-secret");
-    expect(absolute.headers["X-Oppi-Resolved-Path"]).toBe(join(fixture.outside, "secret.txt"));
+    expect(absolute.headers["X-Oppi-Resolved-Path"]).toBe(join(fixture.outside, "private.txt"));
 
     const tilde = await request(
       fixture,
@@ -228,7 +233,7 @@ describe("GET/HEAD /files/current", () => {
 
   it("fails closed for missing, unknown, duplicate, and conflicting origin parameters", async () => {
     const fixture = seed();
-    const file = join(fixture.outside, "secret.txt");
+    const file = join(fixture.outside, "private.txt");
     for (const [search, message] of [
       [query({ path: file }), "Invalid origin"],
       [query({ origin: "owner", path: file }), "Invalid origin"],
@@ -311,7 +316,7 @@ describe("GET/HEAD /files/current", () => {
       `/files/current?${query({
         origin: "workspace",
         workspaceId: "ws-host",
-        path: join(fixture.outside, "secret.txt"),
+        path: join(fixture.outside, "private.txt"),
       })}`,
     );
     expect(outsideHost.statusCode).toBe(200);
@@ -349,9 +354,9 @@ describe("GET/HEAD /files/current", () => {
 
       for (const path of [
         "escape.txt",
-        "escape-dir/secret.txt",
+        "escape-dir/private.txt",
         "/workspace/deep-research/escape.txt",
-        join(fixture.outside, "secret.txt"),
+        join(fixture.outside, "private.txt"),
         "../",
       ]) {
         const escaped = await request(
@@ -437,13 +442,13 @@ describe("GET/HEAD /files/current", () => {
 
   it("serves in-tree symlinks and `..` paths that leave a host workspace", async () => {
     const fixture = seed();
-    symlinkSync(join(fixture.outside, "secret.txt"), join(fixture.hostRoot, "outside-link.txt"));
+    symlinkSync(join(fixture.outside, "private.txt"), join(fixture.hostRoot, "outside-link.txt"));
     fixture.sessions.push(session({ id: "host-reader", workspaceId: "ws-host" }));
 
     for (const path of [
       "outside-link.txt",
-      relative(fixture.hostRoot, join(fixture.outside, "secret.txt")),
-      join(fixture.outside, "secret.txt"),
+      relative(fixture.hostRoot, join(fixture.outside, "private.txt")),
+      join(fixture.outside, "private.txt"),
     ]) {
       const res = await request(
         fixture,
@@ -835,7 +840,7 @@ describe("GET /files/current/sidecars", () => {
     writeFileSync(join(fixture.sandboxMount, "reports", "clip.mp4"), "video");
     writeFileSync(join(fixture.sandboxMount, "reports", "clip.srt"), "srt");
     symlinkSync(
-      join(fixture.outside, "secret.txt"),
+      join(fixture.outside, "private.txt"),
       join(fixture.sandboxMount, "reports", "clip.en.srt"),
     );
 
@@ -1181,5 +1186,250 @@ describe("checked path swapped before the bytes are served", () => {
       "kept-alias.txt",
       "kept.txt",
     ]);
+  });
+});
+
+/**
+ * A key, token, or env file never reaches the device: a chart, table, or image
+ * a reply points at one (`~/.ssh/id_ed25519`, a checkout's `.env`) is refused
+ * by every name a read can give it, after symlinks, on every origin.
+ */
+describe("credential reads", () => {
+  function seedCredentials() {
+    const fixture = seed();
+    const { home, hostRoot, dataDir } = fixture;
+    mkdirSync(join(home, ".ssh"));
+    writeFileSync(join(home, ".ssh", "id_ed25519"), "PRIVATE KEY\n");
+    mkdirSync(join(home, ".aws"));
+    writeFileSync(join(home, ".aws", "usage.csv"), "key,cost\nAKIA,1\n");
+    mkdirSync(join(home, "notes"));
+    writeFileSync(join(home, "notes", "keys.md"), "keyboard shortcuts\n");
+    symlinkSync(join(home, ".ssh", "id_ed25519"), join(home, "notes", "pace.csv"));
+    mkdirSync(join(home, "code", "deploy", ".ssh"), { recursive: true });
+    writeFileSync(join(home, "code", "deploy", ".ssh", "config"), "Host prod\n");
+    writeFileSync(join(hostRoot, ".env"), "TOKEN=live\n");
+    writeFileSync(join(hostRoot, ".env.local"), "TOKEN=live\n");
+    writeFileSync(join(hostRoot, "server.pem"), "CERT\n");
+    writeFileSync(join(hostRoot, ".env.example"), "TOKEN=\n");
+    writeFileSync(join(dataDir, "config.json"), '{"token":"sk_live"}\n');
+    mkdirSync(join(dataDir, "ssh"));
+    writeFileSync(join(dataDir, "ssh", "id_ed25519"), "PRIVATE KEY\n");
+    return fixture;
+  }
+
+  function expectRefused(res: MockWritableResponse, what: string) {
+    expect(res.statusCode, what).toBe(403);
+    if (res.text()) expect(JSON.parse(res.text()), what).toEqual(CREDENTIAL_READ_REFUSAL);
+    expect(res.text(), what).not.toMatch(/PRIVATE KEY|AKIA|sk_live|TOKEN=live|Host prod/);
+  }
+
+  it("refuses a host read by any name, through ~, file://, `..`, encoding, and links", async () => {
+    const fixture = seedCredentials();
+    const { home, dataDir } = fixture;
+    const names = [
+      "~/.ssh/id_ed25519",
+      join(home, ".aws", "usage.csv"),
+      `file://${join(home, ".ssh", "id_ed25519")}`,
+      "~/notes/../.ssh/id_ed25519",
+      // A link with an innocent name that leads to a key.
+      "~/notes/pace.csv",
+      // A key store nested anywhere.
+      "~/code/deploy/.ssh/config",
+      // Oppi's own auth tokens and keys.
+      join(dataDir, "config.json"),
+      join(dataDir, "ssh", "id_ed25519"),
+    ];
+    for (const path of names) {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await request(
+          fixture,
+          method,
+          `/files/current?${query({ origin: "host", path })}`,
+        );
+        expectRefused(res, `${method} ${path}`);
+      }
+    }
+    // A percent-encoded `..` and `/` still name the key.
+    expectRefused(
+      await request(
+        fixture,
+        "GET",
+        "/files/current?origin=host&path=~%2Fnotes%2F%2E%2E%2F.ssh%2Fid_ed25519",
+      ),
+      "encoded traversal",
+    );
+    // The companion routes answer nothing about it either.
+    for (const route of ["sidecars", "media-info"]) {
+      expectRefused(
+        await request(
+          fixture,
+          "GET",
+          `/files/current/${route}?${query({ origin: "host", path: "~/.ssh/id_ed25519" })}`,
+        ),
+        route,
+      );
+    }
+  });
+
+  it("reads the neighbours: a note about keys, an env template, and the rest of the data directory", async () => {
+    const fixture = seedCredentials();
+    const plan = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({
+        origin: "host",
+        path: join(fixture.dataDir, "control-conversation", "cwd", "plan.md"),
+      })}`,
+    );
+    expect(plan.statusCode).toBe(200);
+    expect(plan.text()).toBe("control plan\n");
+
+    const keys = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({ origin: "host", path: "~/notes/keys.md" })}`,
+    );
+    expect(keys.statusCode).toBe(200);
+    expect(keys.text()).toBe("keyboard shortcuts\n");
+
+    const template = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({ origin: "workspace", workspaceId: "ws-host", path: ".env.example" })}`,
+    );
+    expect(template.statusCode).toBe(200);
+    expect(template.text()).toBe("TOKEN=\n");
+  });
+
+  it("refuses a checkout's env and key files through the workspace and its sessions", async () => {
+    const fixture = seedCredentials();
+    for (const path of [".env", ".env.local", "server.pem"]) {
+      for (const origin of [
+        { origin: "workspace", workspaceId: "ws-host" },
+        { origin: "session", sessionId: "host-session" },
+      ]) {
+        const res = await request(fixture, "GET", `/files/current?${query({ ...origin, path })}`);
+        expectRefused(res, `${origin.origin} ${path}`);
+      }
+    }
+  });
+
+  it("reads a checkout's design tokens and secrets docs, but not a tokens file in the home folder", async () => {
+    const fixture = seedCredentials();
+    mkdirSync(join(fixture.hostRoot, "docs"));
+    writeFileSync(join(fixture.hostRoot, "design-tokens.json"), '{"color":"#fff"}\n');
+    writeFileSync(join(fixture.hostRoot, "tokens.json"), '{"space":4}\n');
+    writeFileSync(join(fixture.hostRoot, "docs", "secrets.md"), "# Rotating secrets\n");
+    writeFileSync(join(fixture.home, "tokens.json"), '{"github":"live"}\n');
+
+    for (const path of ["design-tokens.json", "tokens.json", "docs/secrets.md"]) {
+      for (const origin of [
+        { origin: "workspace", workspaceId: "ws-host", path },
+        { origin: "session", sessionId: "host-session", path },
+        // A host link into the checkout is the same repository file.
+        { origin: "host", path: join(fixture.hostRoot, path) },
+      ]) {
+        const res = await request(fixture, "GET", `/files/current?${query(origin)}`);
+        expect(res.statusCode, `${origin.origin} ${path}`).toBe(200);
+      }
+    }
+    expectRefused(
+      await request(
+        fixture,
+        "GET",
+        `/files/current?${query({ origin: "host", path: "~/tokens.json" })}`,
+      ),
+      "~/tokens.json",
+    );
+  });
+
+  it("refuses Pi's config files that can hold API keys, and still reads the rest", async () => {
+    const seeded = seedCredentials();
+    const fixture = { ...seeded, agentDir: join(seeded.home, ".pi", "agent") };
+    mkdirSync(fixture.agentDir, { recursive: true });
+    writeFileSync(join(fixture.agentDir, "models.json"), '{"providers":{"x":{"apiKey":"AKIA"}}}\n');
+    writeFileSync(
+      join(fixture.agentDir, "mcp.json"),
+      '{"servers":{"x":{"env":{"TOKEN=live":"1"}}}}\n',
+    );
+    writeFileSync(join(fixture.agentDir, "settings.json"), '{"theme":"dark"}\n');
+    writeFileSync(join(fixture.agentDir, "SYSTEM.md"), "# Pi\n");
+
+    for (const path of ["~/.pi/agent/models.json", "~/.pi/agent/mcp.json"]) {
+      expectRefused(
+        await request(fixture, "GET", `/files/current?${query({ origin: "host", path })}`),
+        path,
+      );
+    }
+    const settings = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({ origin: "host", path: "~/.pi/agent/settings.json" })}`,
+    );
+    expect(settings.statusCode).toBe(200);
+    const system = await request(
+      fixture,
+      "GET",
+      `/files/current?${query({ origin: "pi", path: "SYSTEM.md" })}`,
+    );
+    expect(system.text()).toBe("# Pi\n");
+  });
+
+  it("lists a credential folder in its parent but does not open it", async () => {
+    const fixture = seedCredentials();
+    const list = async (path: string) => {
+      const res = await request(fixture, "GET", path);
+      return { status: res.statusCode, body: res.text() };
+    };
+
+    const home = await list("/host/contents/");
+    expect(home.status).toBe(200);
+    expect(JSON.parse(home.body).entries.map((entry: { name: string }) => entry.name)).toEqual(
+      expect.arrayContaining([".ssh", ".aws", "notes"]),
+    );
+    for (const path of [
+      "/host/contents/.ssh/",
+      "/host/contents/.aws",
+      "/host/contents/code/deploy/.ssh/",
+      "/host/contents/notes/..%2F.ssh/",
+    ]) {
+      const res = await list(path);
+      expect(res.status, path).toBe(403);
+      expect(JSON.parse(res.body), path).toEqual(CREDENTIAL_READ_REFUSAL);
+      expect(res.body, path).not.toContain("id_ed25519");
+    }
+    expect((await list("/host/contents/notes/")).status).toBe(200);
+
+    mkdirSync(join(fixture.hostRoot, ".ssh"));
+    writeFileSync(join(fixture.hostRoot, ".ssh", "deploy_key"), "PRIVATE KEY\n");
+    const dispatch = createWorkspaceFileRoutes(
+      {
+        storage: {
+          getDataDir: () => fixture.dataDir,
+          getWorkspace: (id: string) => fixture.workspaces.find((workspace) => workspace.id === id),
+        },
+      } as unknown as RouteContext,
+      createRouteHelpers(),
+    );
+    const workspaceList = async (path: string) => {
+      const res = new MockWritableResponse();
+      const finished = once(res, "finish");
+      const url = new URL(`https://localhost${path}`);
+      await dispatch({
+        method: "GET",
+        path: url.pathname,
+        url,
+        req: { headers: {} } as IncomingMessage,
+        res: res as unknown as ServerResponse,
+      });
+      if (!res.writableEnded) await finished;
+      return res;
+    };
+    const root = await workspaceList("/workspaces/ws-host/contents/");
+    expect(root.statusCode).toBe(200);
+    expect(root.text()).toContain('"name":".ssh"');
+    const keyStore = await workspaceList("/workspaces/ws-host/contents/.ssh/");
+    expect(keyStore.statusCode).toBe(403);
+    expect(keyStore.text()).not.toContain("deploy_key");
   });
 });

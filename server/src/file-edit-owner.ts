@@ -32,7 +32,7 @@
 
 import { lstat, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isWorkspaceEditorTextPath } from "./file-serving-policy.js";
 import { LAYOUT_FILE_NAME, LAYOUTS_FOLDER } from "./layout-validation.js";
@@ -50,6 +50,11 @@ export const FILE_EDIT_ORIGIN_HEADER = "X-Oppi-Edit-Origin";
 export const FILE_EDIT_REFUSAL_HEADER = "X-Oppi-Edit-Refusal";
 /** Request header asking a `/files/current` read to name the file's edit origin. */
 export const FILE_EDIT_RESOLVE_HEADER = "x-oppi-edit-resolve";
+/** The 403 body of a read refused because it names a credential (`isCredentialPath`). */
+export const CREDENTIAL_READ_REFUSAL = {
+  error: "Oppi doesn't show credential files",
+  code: "credential_file",
+} as const;
 
 export type FileEditOwner =
   | { kind: "pi"; agentDir: string; path: string }
@@ -98,15 +103,12 @@ export interface FileEditConfinement {
 }
 
 /**
- * Directories and files under the home that never edit as host files, matched
- * home-relative and case-folded (macOS volumes are usually case-insensitive).
- * Only editor text types reach this list (`isWorkspaceEditorTextPath`), so
- * extensionless dotfiles such as `.zshrc` and `.gitconfig` are already
- * read-only; these are the places where a `.json`, `.toml`, `.sh`, `.py`, or
- * `.js` file is a credential, or runs code the next time something starts.
+ * The credentials part of the refusal list (`isCredentialPath`): never edited,
+ * and never read through any origin either. Credential, key, and token stores
+ * under the home (the set the sandbox hides, and more), matched home-relative
+ * and case-folded (macOS volumes are usually case-insensitive).
  */
-const PROTECTED_HOME_PATHS = [
-  // Credentials, keys, and token stores (the set the sandbox hides, and more).
+const CREDENTIAL_HOME_PATHS = [
   ".ssh",
   ".aws",
   ".azure",
@@ -123,6 +125,50 @@ const PROTECTED_HOME_PATHS = [
   ".config/gcloud",
   ".config/op",
   ".local/share/keyrings",
+];
+
+/** Key-store folder names refused anywhere in the path. */
+const CREDENTIAL_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
+
+/**
+ * Credential file names refused anywhere, in a checkout too: env files (but
+ * not the `.example`, `.sample`, and `.template` copies a repository commits),
+ * `.netrc` and `.npmrc`, auth stores (`auth.json`, `mcp-auth.json`), and key
+ * material.
+ */
+const CREDENTIAL_FILE_NAME =
+  /^(?:\.env(?:\.(?!(?:example|sample|template)$).*)?|\.envrc|\.netrc|\.npmrc|(?:.*[-_.])?auth\.json|.*\.(?:pem|key|p12|pfx))$/;
+
+/**
+ * Names that hold credentials in the home folder but are ordinary files in a
+ * repository (a design system's `tokens.json`, docs in `secrets.md`, a
+ * `credentials.ts` module): refused only outside every workspace checkout
+ * (`hasHomeCredentialName`).
+ */
+const HOME_CREDENTIAL_FILE_NAME =
+  /^(?:\.?credentials(?:\.[a-z0-9]+)*|secrets?\.[a-z0-9]+|.*tokens?\.json)$/;
+
+/** Pi's config files that can hold literal API keys and headers, by agent-relative name. */
+const AGENT_DIR_CREDENTIALS = new Set(["models.json", "mcp.json"]);
+
+/**
+ * Oppi's own secrets in its data directory, by top-level name: the config
+ * (auth tokens) and its backups, the identity, ssh, TLS, and iroh keys, and
+ * the server's environment file. The rest of the directory (worktrees,
+ * sandbox mounts, Skills, prompts) reads like any other file.
+ */
+const DATA_DIR_CREDENTIALS =
+  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|env|backups|ssh|tls|iroh)$/;
+
+/**
+ * Directories and files under the home that never edit as host files besides
+ * the credentials, matched like them. Only editor text types reach this list
+ * (`isWorkspaceEditorTextPath`), so extensionless dotfiles such as `.zshrc`
+ * and `.gitconfig` are already read-only; these are the places where a
+ * `.json`, `.toml`, `.sh`, `.py`, or `.js` file runs code the next time
+ * something starts.
+ */
+const PROTECTED_HOME_PATHS = [
   // Oppi's and Pi's own state: auth, config, extensions, packages.
   ".pi",
   ".config/oppi",
@@ -180,13 +226,10 @@ const PROTECTED_HOME_PATHS = [
 const UNPROTECTED_HOME_PATHS = ["library/mobile documents"];
 
 /**
- * Directory names refused anywhere in the path: key stores, git internals
- * (hooks and config), and installed packages a program imports.
+ * Directory names refused anywhere in the path: git internals (hooks and
+ * config), and installed packages a program imports.
  */
 const PROTECTED_SEGMENTS = new Set([
-  ".ssh",
-  ".gnupg",
-  ".aws",
   ".git",
   "node_modules",
   "site-packages",
@@ -194,13 +237,8 @@ const PROTECTED_SEGMENTS = new Set([
   ".venv",
 ]);
 
-/**
- * File names refused anywhere: env files, credential and token stores, key
- * material, and files a runtime loads on its own (Python's site hooks, Bun's
- * `preload`).
- */
-const PROTECTED_FILE_NAME =
-  /^(?:\.env(?:\..*)?|\.envrc|auth\.json|\.?credentials(?:\.[a-z0-9]+)*|secrets?\.[a-z0-9]+|.*tokens?\.json|.*\.(?:pem|key|p12|pfx)|(?:site|user)customize\.py|\.?bunfig\.toml)$/;
+/** File names refused anywhere: files a runtime loads on its own (Python's site hooks, Bun's `preload`). */
+const PROTECTED_FILE_NAME = /^(?:(?:site|user)customize\.py|\.?bunfig\.toml)$/;
 
 function isUnder(rel: string, prefix: string): boolean {
   return rel === prefix || rel.startsWith(`${prefix}/`);
@@ -214,16 +252,65 @@ export interface ProtectedRoots {
 }
 
 /**
- * Whether a path under the home is on the refusal list. Asked about the
+ * Whether a path is a credential wherever it is: a key or env file, a key
+ * store folder, a credential store under the home, or one of Oppi's or Pi's
+ * own secrets. Every read refuses one on every origin, asked about the name
+ * the request used and again after symlinks, so a link to a credential reads
+ * nothing either. Outside every checkout, `hasHomeCredentialName` adds more.
+ */
+export function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean {
+  if (roots.dataDir && isPathWithinRoot(absolutePath, roots.dataDir)) {
+    const top = toPosix(relative(roots.dataDir, absolutePath)).toLowerCase().split("/")[0];
+    if (DATA_DIR_CREDENTIALS.test(top)) return true;
+  }
+  if (roots.agentDir && isPathWithinRoot(absolutePath, roots.agentDir)) {
+    const rel = toPosix(relative(roots.agentDir, absolutePath)).toLowerCase();
+    if (AGENT_DIR_CREDENTIALS.has(rel)) return true;
+  }
+  const rel = toPosix(relative(roots.home, absolutePath)).toLowerCase();
+  const segments = rel.split("/");
+  return (
+    CREDENTIAL_HOME_PATHS.some((path) => isUnder(rel, path)) ||
+    segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
+    CREDENTIAL_FILE_NAME.test(segments[segments.length - 1] ?? "")
+  );
+}
+
+/** Whether a file's name is a credential in the home folder (`HOME_CREDENTIAL_FILE_NAME`). */
+export function hasHomeCredentialName(absolutePath: string): boolean {
+  return HOME_CREDENTIAL_FILE_NAME.test(basename(absolutePath).toLowerCase());
+}
+
+/**
+ * Whether a canonical path lies in a workspace checkout: a workspace's mount
+ * or one of its managed worktrees, where `hasHomeCredentialName` names
+ * ordinary repository files.
+ */
+export function isInWorkspaceCheckout(
+  realPath: string,
+  workspaces: Workspace[],
+  dataDir: string,
+): boolean {
+  return workspaces.some((workspace) =>
+    [workspaceMountRoot(workspace, { create: false }), managedWorktreesRoot(dataDir, workspace.id)]
+      .map(realpathOrNull)
+      .some((root) => root !== null && isPathWithinRoot(realPath, root)),
+  );
+}
+
+/**
+ * Whether a path under the home is on the refusal list: a credential, or a
+ * place that runs code or holds Oppi's and Pi's state. Asked about the
  * lexical path the request named and again about the canonical path after
  * symlinks, so neither a protected name nor a link into a protected place
  * edits.
  */
 export function isProtectedHostPath(absolutePath: string, roots: ProtectedRoots): boolean {
+  if (isCredentialPath(absolutePath, roots) || hasHomeCredentialName(absolutePath)) return true;
   for (const root of [roots.dataDir, roots.agentDir]) {
     if (root && isPathWithinRoot(absolutePath, root)) return true;
   }
-  const rel = relative(roots.home, absolutePath).split(sep).join("/").toLowerCase();
+  const rel = toPosix(relative(roots.home, absolutePath)).toLowerCase();
   if (
     PROTECTED_HOME_PATHS.some((path) => isUnder(rel, path)) &&
     !UNPROTECTED_HOME_PATHS.some((path) => isUnder(rel, path))

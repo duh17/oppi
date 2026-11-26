@@ -83,6 +83,27 @@ struct VegaLiteChartLoaderTests {
         #expect(VegaLiteChartLoader.cached(code: spec, source: source) == nil, "the old rows are not shown again")
     }
 
+    /// A spec that points its data at a credential (a reply steered into reading
+    /// `~/.aws`) shows the card with the server's reason, and draws no rows.
+    @Test func aCredentialDataFileShowsTheRefusalCard() async throws {
+        let access = MarkdownResourceAccess(
+            identity: .init(serverID: "server-1", workspaceID: UUID().uuidString),
+            fetchHostFile: { _, _ in
+                throw APIError.codedServer(
+                    status: 403, message: "Oppi doesn't show credential files", code: "credential_file"
+                )
+            }
+        )
+        let source = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "dashboards")
+        let spec = #"{"data": {"url": "~/.aws/usage.csv"}, "mark": "bar", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "km", "type": "quantitative"}}}"#
+        let outcome = await VegaLiteChartLoader.load(code: spec, source: source)
+        guard case .fallback(let fallback) = outcome else {
+            Issue.record("expected the refusal card, got \(String(describing: outcome))")
+            return
+        }
+        #expect(fallback.failure == .unavailable("Oppi doesn't show credential files"))
+    }
+
     @Test func dataReadWithoutAVersionIsNeverCached() async throws {
         let access = MarkdownResourceAccess(
             identity: .init(serverID: "server-1", workspaceID: UUID().uuidString),
