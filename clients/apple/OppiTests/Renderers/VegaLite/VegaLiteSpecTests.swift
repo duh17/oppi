@@ -64,7 +64,9 @@ struct VegaLiteSpecTests {
     @Test func blocksOutsideTheSubsetNameWhy() {
         #expect(outsideReason(#"{"hconcat": [], "mark": "bar"}"#) == "uses `hconcat`; write one chart per block")
         #expect(outsideReason(#"{"mark": "arc"}"#) == "uses the `arc` mark")
-        #expect(outsideReason(#"{"mark": "bar", "encoding": {"xOffset": {"field": "m"}}}"#) == "uses the `xOffset` channel")
+        #expect(outsideReason(#"{"mark": "bar", "encoding": {"theta": {"field": "m"}}}"#) == "uses the `theta` channel")
+        #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"field": "a", "type": "nominal"}, "xOffset": {"field": "a", "type": "quantitative"}}}"#)
+            == "offsets `a` continuously; group by a nominal field")
         #expect(outsideReason(#"{"mark": "bar", "encoding": {"x": {"field": "a", "bin": true}}}"#) == "bins a field")
         #expect(outsideReason(#"{"params": [{"name": "k", "bind": {"input": "range"}}], "mark": "bar"}"#) == "uses a variable param; only selections are drawn")
         #expect(outsideReason(#"{"data": {"url": "https://example.com/a.csv"}, "mark": "bar"}"#)?.contains("local file") == true)

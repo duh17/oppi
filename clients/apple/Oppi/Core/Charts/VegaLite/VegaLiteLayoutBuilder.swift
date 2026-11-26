@@ -168,11 +168,15 @@ struct VegaLiteLayoutBuilder {
 
     private func resolvedPlotHeight() -> CGFloat {
         if let height = chart.plotHeight, height > 0 { return CGFloat(min(height, 1200)) }
-        // Discrete y without a height: Vega-Lite's 20 pt step per band.
+        // Discrete y without a height: Vega-Lite's 20 pt step per band, which a
+        // yOffset splits into one 20 pt slot per group.
         for layer in chart.layers {
             if let def = layer.encoding[.y]?.field, def.type?.isDiscrete == true, let field = def.field {
                 let count = Set(layer.table.rows.map { layer.table.value($0, field) }).count
-                return CGFloat(min(max(count * 20, 40), 800))
+                let groups = layer.encoding[.yOffset]?.field.field.map { offset in
+                    Set(layer.table.rows.map { layer.table.value($0, offset) }).count
+                } ?? 1
+                return CGFloat(min(max(count * 20 * groups, 40), 800))
             }
         }
         return Axis.plotHeight(forMaxWidth: width)
@@ -197,10 +201,13 @@ struct VegaLiteLayoutBuilder {
     }
 
     /// Layers sharing a scale share one axis: each property comes from the
-    /// first layer that sets it. `axis: null` hides it only when every layer
-    /// says so.
+    /// first layer that sets it. One layer's `axis: null` hides the axis for
+    /// all of them, as in Vega-Lite, so a calendar heatmap's hidden grid axis
+    /// does not come back from a text layer drawn over it.
     static func mergedAxis(_ defs: [Spec.FieldDef]) -> Spec.Axis? {
-        let axes = defs.filter { $0.field != nil || $0.datum != nil }.compactMap(\.axis)
+        let drawn = defs.filter { $0.field != nil || $0.datum != nil }
+        guard !drawn.contains(where: \.hidesAxis) else { return nil }
+        let axes = drawn.compactMap(\.axis)
         guard var merged = axes.first else { return nil }
         for axis in axes.dropFirst() {
             if case .automatic = merged.title { merged.title = axis.title }
@@ -610,6 +617,34 @@ extension VegaLiteLayoutBuilder {
         return scales.scale(channel, layer: index)?.scale.number(value)
     }
 
+    /// Where one grouped bar sits inside its parent band.
+    private enum Slot {
+        case band(start: CGFloat, width: CGFloat)
+        /// The row's offset value has no slot in the band; Vega-Lite draws no mark.
+        case empty
+    }
+
+    /// The nested xOffset or yOffset band, as Vega-Lite lays it out: a band
+    /// scale over the parent bandwidth, so the groups tile the parent band.
+    /// A constant offset (`xOffset: {value: 4}`) nudges the whole band instead,
+    /// and a layer without an offset scale draws in the whole band (nil).
+    private func slot(
+        _ channel: Spec.Channel,
+        in parent: (start: CGFloat, width: CGFloat),
+        _ index: Int,
+        _ row: [VegaLiteValue],
+        scales: VegaLiteScales
+    ) -> Slot? {
+        let layer = chart.layers[index]
+        guard let (def, value) = effective(channel, layer, row) else { return nil }
+        if def.field == nil, def.datum == nil {
+            return value.finiteNumber.map { .band(start: parent.start + CGFloat($0), width: parent.width) }
+        }
+        guard let offset = scales.scale(channel, layer: index), case .band(let band) = offset.scale else { return nil }
+        guard let start = band.start(value) else { return .empty }
+        return .band(start: parent.start + CGFloat(start), width: CGFloat(band.bandwidth))
+    }
+
     private func opacity(_ index: Int, _ row: [VegaLiteValue], scales: VegaLiteScales) -> CGFloat {
         let mark = chart.layers[index].mark
         let defaultOpacity: Double = switch mark.type {
@@ -664,9 +699,21 @@ extension VegaLiteLayoutBuilder {
             var yRange: (CGFloat, CGFloat)?
             // Along x.
             if let b = band(.x, index, row, scales: scales) {
-                var w = b.width
-                if !horizontal, let thickness = mark.width ?? number(.size, index, row, scales: scales) { w = min(CGFloat(thickness), b.width * 4) }
-                xRange = (b.start + (b.width - w) / 2, b.start + (b.width + w) / 2)
+                switch slot(.xOffset, in: b, index, row, scales: scales) {
+                case .empty?:
+                    continue
+                case .band(let start, let width)?:
+                    // Vega-Lite hangs a fixed-width bar from the slot's edge.
+                    if !horizontal, let thickness = mark.width ?? number(.size, index, row, scales: scales) {
+                        xRange = (start, start + min(CGFloat(thickness), b.width * 4))
+                    } else {
+                        xRange = (start, start + width)
+                    }
+                case nil:
+                    var w = b.width
+                    if !horizontal, let thickness = mark.width ?? number(.size, index, row, scales: scales) { w = min(CGFloat(thickness), b.width * 4) }
+                    xRange = (b.start + (b.width - w) / 2, b.start + (b.width + w) / 2)
+                }
             } else if let s = stack, s.measure == .x, let a = s.starts[r], let e = s.ends[r],
                       case .continuous(let scale)? = scales.scale(.x, layer: index)?.scale {
                 xRange = (CGFloat(scale.map(a)), CGFloat(scale.map(e)))
@@ -684,9 +731,20 @@ extension VegaLiteLayoutBuilder {
             }
             // Along y.
             if let b = band(.y, index, row, scales: scales) {
-                var h = b.width
-                if horizontal, let thickness = mark.height ?? number(.size, index, row, scales: scales) { h = min(CGFloat(thickness), b.width * 4) }
-                yRange = (b.start + (b.width - h) / 2, b.start + (b.width + h) / 2)
+                switch slot(.yOffset, in: b, index, row, scales: scales) {
+                case .empty?:
+                    continue
+                case .band(let start, let width)?:
+                    if horizontal, let thickness = mark.height ?? number(.size, index, row, scales: scales) {
+                        yRange = (start, start + min(CGFloat(thickness), b.width * 4))
+                    } else {
+                        yRange = (start, start + width)
+                    }
+                case nil:
+                    var h = b.width
+                    if horizontal, let thickness = mark.height ?? number(.size, index, row, scales: scales) { h = min(CGFloat(thickness), b.width * 4) }
+                    yRange = (b.start + (b.width - h) / 2, b.start + (b.width + h) / 2)
+                }
             } else if let s = stack, s.measure == .y, let a = s.starts[r], let e = s.ends[r],
                       case .continuous(let scale)? = scales.scale(.y, layer: index)?.scale {
                 yRange = (CGFloat(scale.map(a)), CGFloat(scale.map(e)))

@@ -47,13 +47,33 @@ describe("check-view", () => {
   test("marks, channels, and transforms outside the table fall back", () => {
     const results = check([
       { ...bars, mark: "arc" },
-      { ...bars, encoding: { ...bars.encoding, xOffset: { field: "hr" } } },
+      { ...bars, encoding: { ...bars.encoding, theta: { field: "hr" } } },
       { ...bars, transform: [{ joinaggregate: [{ op: "sum", field: "hr", as: "t" }] }] },
       { ...bars, transform: [{ calculate: "random() * 2", as: "r" }] },
     ], { "laps.csv": laps });
     expect(results.map((result) => result.verdict)).toEqual(["outside", "outside", "outside", "outside"]);
     expect(results[2]?.outside[0]).toContain("joinaggregate");
     expect(results[3]?.outside[0]).toContain("random()");
+  });
+
+  test("grouped bars are inside the subset", () => {
+    const grouped = {
+      data: { url: "laps.csv" },
+      mark: "bar",
+      encoding: {
+        x: { field: "lap", type: "ordinal" },
+        xOffset: { field: "hr" },
+        y: { field: "pace", type: "quantitative" },
+        color: { field: "hr" },
+      },
+    };
+    const [barsByHour, horizontal] = check([
+      grouped,
+      { ...grouped, encoding: { y: grouped.encoding.x, yOffset: grouped.encoding.xOffset, x: grouped.encoding.y, color: grouped.encoding.color } },
+    ], { "laps.csv": laps });
+    expect(barsByHour?.verdict).toBe("ok");
+    expect(barsByHour?.outside).toEqual([]);
+    expect(horizontal?.verdict).toBe("ok");
   });
 
   test("a param on a layer parent and a param read from another block are invalid", () => {

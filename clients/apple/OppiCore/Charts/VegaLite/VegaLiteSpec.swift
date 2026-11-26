@@ -100,7 +100,7 @@ struct VegaLiteSpec: Equatable, Sendable {
     }
 
     enum Channel: String, CaseIterable, Sendable {
-        case x, y, x2, y2, color, fill, stroke, opacity, fillOpacity, strokeOpacity
+        case x, y, x2, y2, xOffset, yOffset, color, fill, stroke, opacity, fillOpacity, strokeOpacity
         case strokeWidth, strokeDash, size, shape, text, tooltip, detail, order, href
 
         var isPosition: Bool { self == .x || self == .y || self == .x2 || self == .y2 }
@@ -173,6 +173,9 @@ struct VegaLiteSpec: Equatable, Sendable {
         var timeUnit: VegaLiteTimeUnit?
         var title: Title = .automatic
         var axis: Axis? = Axis()
+        /// The spec wrote `axis: null`: Vega-Lite disables the axis every layer
+        /// sharing this scale would draw.
+        var hidesAxis = false
         var legend: Legend? = Legend()
         /// nil is `scale: null`: the field holds literal values (colours).
         var scale: Scale? = Scale()
@@ -355,7 +358,7 @@ private struct SpecParser {
         if case .object(let channels)? = json["encoding"] {
             for channel in channels {
                 guard let name = Spec.Channel(rawValue: channel.key) else {
-                    if ["xOffset", "yOffset", "theta", "theta2", "radius", "radius2"].contains(channel.key) {
+                    if ["theta", "theta2", "radius", "radius2"].contains(channel.key) {
                         throw .outside("uses the `\(channel.key)` channel")
                     }
                     if ["row", "column", "facet"].contains(channel.key) {
@@ -371,6 +374,13 @@ private struct SpecParser {
                     continue
                 }
                 let def = try fieldDef(channel.value, channel: name)
+                // A grouped mark takes one slot per offset value, so the offset
+                // field has to be a category. A continuous offset scale draws
+                // nothing in the official renderer (it takes no mark width).
+                if name == .xOffset || name == .yOffset, let field = def.field, let type = def.type, !type.isDiscrete,
+                   def.timeUnit == nil {
+                    throw .outside("offsets `\(field)` continuously; group by a nominal field")
+                }
                 if name == .tooltip || name == .detail {
                     view.groupingFields[name] = [def]
                     continue
@@ -632,6 +642,7 @@ private struct SpecParser {
                 def.title = Self.title(v)
             case "axis":
                 def.axis = v == .null ? nil : try axis(v)
+                def.hidesAxis = v == .null
             case "legend":
                 def.legend = v == .null ? nil : try legend(v)
             case "scale":

@@ -66,7 +66,7 @@ struct VegaLiteScales {
     ) {
         independent = chart.independentScales
         var contributions: [Key: [(layer: Int, def: Spec.FieldDef, values: [VegaLiteValue])]] = [:]
-        let channels: [Spec.Channel] = [.x, .x2, .y, .y2, .color, .fill, .stroke, .opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth]
+        let channels: [Spec.Channel] = [.x, .x2, .y, .y2, .xOffset, .yOffset, .color, .fill, .stroke, .opacity, .fillOpacity, .strokeOpacity, .size, .strokeWidth]
         for (index, layer) in chart.layers.enumerated() {
             for channel in channels {
                 guard let channelDef = layer.encoding[channel] else { continue }
@@ -88,7 +88,7 @@ struct VegaLiteScales {
                 }
             }
         }
-        for (key, items) in contributions {
+        for (key, items) in contributions where key.channel != .xOffset && key.channel != .yOffset {
             let layerIndexes = Array(Set(items.map(\.layer))).sorted()
             let defs = items.map(\.def)
             // The first def that says something about the scale wins, as in Vega-Lite's merge.
@@ -116,6 +116,30 @@ struct VegaLiteScales {
             )
             resolved[key] = Resolved(
                 scale: scale, type: type, defs: defs, isTime: isTime, isUTC: isUTC, timeUnit: unit, layers: layerIndexes
+            )
+        }
+        // A grouped mark nests an offset band inside each position band: Vega-Lite
+        // gives xOffset/yOffset a band scale over the parent's bandwidth, so the
+        // groups tile the band side by side. A continuous parent drops the offset
+        // ("xOffset dropped because x is continuous"), which the layout then draws
+        // as one bar in the band.
+        for (key, items) in contributions where key.channel == .xOffset || key.channel == .yOffset {
+            let layerIndexes = Array(Set(items.map(\.layer))).sorted()
+            let parentChannel: Spec.Channel = key.channel == .xOffset ? .x : .y
+            guard let parent = resolved[self.key(parentChannel, layer: layerIndexes[0])],
+                  case .band(let band) = parent.scale, !band.isPoint else { continue }
+            let defs = items.map(\.def)
+            let primary = defs.first { $0.field != nil } ?? defs[0]
+            let spec = defs.compactMap(\.scale).first { $0 != Spec.Scale() } ?? primary.scale
+            let domain = Self.discreteDomain(items.flatMap(\.values), explicit: spec?.domain, sort: primary.sort)
+            let inner = spec?.paddingInner ?? spec?.padding ?? 0
+            let nested = VegaLiteBandScale(
+                domain: domain, range: (0, band.bandwidth),
+                paddingInner: inner, paddingOuter: spec?.paddingOuter ?? spec?.padding ?? 0, isPoint: false
+            )
+            resolved[key] = Resolved(
+                scale: .band(nested), type: primary.type ?? .nominal, defs: defs,
+                isTime: false, isUTC: spec?.type == "utc", timeUnit: nil, layers: layerIndexes
             )
         }
     }
@@ -189,7 +213,10 @@ struct VegaLiteScales {
             if let range = spec.range?.compactMap({ VegaLiteColor(css: $0.string) }), range.count >= 2 {
                 stops = range
             } else {
-                stops = VegaLiteScheme.ramp(spec.scheme ?? "blues") ?? VegaLiteScheme.ramp("blues") ?? []
+                // Vega-Lite's default range for a linear or sqrt colour scale is
+                // Vega's `heatmap` range, yellowgreenblue.
+                stops = VegaLiteScheme.ramp(spec.scheme ?? VegaLiteScheme.heatmapRamp)
+                    ?? VegaLiteScheme.ramp(VegaLiteScheme.heatmapRamp) ?? []
             }
             if spec.reverse { stops.reverse() }
             return .sequentialColor(VegaLiteContinuousScale(kind: kind, domain: domain, range: (0, 1), clamp: true), stops: stops, mid: spec.domainMid)
@@ -421,6 +448,14 @@ struct VegaLiteStack {
         guard !stackBy.isEmpty || measureDef.stack == "zero" else { return nil }
         let table = layer.table
         let dimensionField = encoding[dimension]?.field.field
+        // Rows stack within one slot: an offset on the dimension axis (a grouped
+        // bar) is part of the group key, as in Vega-Lite's `groupby`.
+        let offsetField = encoding[measure == .y ? .xOffset : .yOffset]?.field.field
+        func groupKey(_ row: [VegaLiteValue]) -> [VegaLiteValue] {
+            var key = dimensionField.map { table.value(row, $0) } ?? .null
+            if encoding[dimension]?.field.type == .temporal { key = VegaLiteScales.dateValue(key) }
+            return offsetField.map { [key, table.value(row, $0)] } ?? [key]
+        }
         // Order within a stack: the stack-by field's ascending order.
         let orderField = encoding[.order]?.field.field ?? stackBy.first
         let indices = table.rows.indices.sorted { a, b in
@@ -430,15 +465,14 @@ struct VegaLiteStack {
             if VegaLiteValue.ascending(y, x) { return false }
             return a < b
         }
-        var positive: [VegaLiteValue: Double] = [:]
-        var negative: [VegaLiteValue: Double] = [:]
+        var positive: [[VegaLiteValue]: Double] = [:]
+        var negative: [[VegaLiteValue]: Double] = [:]
         var starts = [Double?](repeating: nil, count: table.count)
         var ends = [Double?](repeating: nil, count: table.count)
         for i in indices {
             let row = table.rows[i]
             guard let value = table.value(row, measureField).finiteNumber else { continue }
-            var key = dimensionField.map { table.value(row, $0) } ?? .null
-            if encoding[dimension]?.field.type == .temporal { key = VegaLiteScales.dateValue(key) }
+            let key = groupKey(row)
             if value >= 0 {
                 let base = positive[key] ?? 0
                 starts[i] = base

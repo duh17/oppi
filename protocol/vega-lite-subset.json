@@ -4,7 +4,7 @@
   "ignoredTopLevelKeys": ["config", "background", "padding", "autosize", "usermeta"],
   "marks": ["bar", "line", "area", "point", "circle", "rule", "rect", "text"],
   "markProperties": ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height"],
-  "channels": ["x", "y", "x2", "y2", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "size", "shape", "text", "tooltip", "detail", "order", "href"],
+  "channels": ["x", "y", "x2", "y2", "xOffset", "yOffset", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "size", "shape", "text", "tooltip", "detail", "order", "href"],
   "fieldKeys": ["field", "type", "aggregate", "timeUnit", "title", "axis", "legend", "scale", "sort", "stack", "format", "formatType", "condition", "value", "datum"],
   "types": ["quantitative", "temporal", "ordinal", "nominal"],
   "aggregates": ["count", "sum", "mean", "average", "median", "min", "max", "distinct"],

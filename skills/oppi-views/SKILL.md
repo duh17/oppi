@@ -20,6 +20,7 @@ It reads the same subset table as the app (`protocol/vega-lite-subset.json` in t
 
 - One chart per block: a single view or a `layer`; `resolve` for independent scales. No `concat`, `facet`, or `repeat`: write more blocks.
 - Marks `bar line area point circle rule rect text`. Scales `linear log sqrt time utc band point ordinal threshold`.
+- A second category inside each bar slot: `xOffset` (or `yOffset`) beside `x` (or `y`), usually sharing its field with `color`. That draws grouped bars, as in a month-by-month comparison.
 - Transforms `filter calculate aggregate window fold timeUnit`; encoding `aggregate` and `timeUnit`.
 - Data: `"data": {"url": "laps.csv"}` (CSV, TSV, or JSON rows; a local path, never a URL) or inline `values` (200 rows at most). A file over 5 MB (CSV) or 2 MB (JSON), or over 100,000 rows, is not drawn: reduce it first.
 - Selection params are read as an empty selection for now (`condition {param}` takes its `empty` branch). Tooltips and `href` are not drawn yet.
