@@ -4,9 +4,11 @@ import Foundation
 /// A chart with its data read and prepared: what the inline card, the
 /// full-screen reader, and export draw. `identity` stands for the spec and
 /// every byte it read, so the render pipeline's caches never mix two charts.
+/// A spec in the native subset is a `VegaLiteChart`; one outside it is the
+/// scene the Vega engine drew (`VegaEngine`).
 struct VegaLiteChartDocument: Sendable {
     let source: String
-    let chart: VegaLiteChart
+    let drawing: VegaLiteDrawing
     let identity: String
     /// What a chart with a `filter {param}` prepares again from when one of
     /// those selections changes; nil for every other chart, so only those
@@ -22,19 +24,38 @@ struct VegaLiteChartDocument: Sendable {
         let baseIdentity: String
     }
 
+    var title: String? {
+        switch drawing {
+        case .native(let chart): chart.title
+        case .scene(let scene): scene.title
+        }
+    }
+
+    /// Params a `filter {param}` reads: a change prepares the chart again.
+    var filterParams: Set<String> { drawing.chart?.filterParams ?? [] }
+
     /// This chart with `hidden` series left out by its legend. Scales still
-    /// span them (`VegaLiteChart.hiddenSeries`), so only marks come and go.
+    /// span them (`VegaLiteChart.hiddenSeries`, `VegaScene.hidden`), so only
+    /// marks come and go.
     func hiding(_ hidden: Set<VegaLiteValue>) -> Self {
-        guard hidden != chart.hiddenSeries else { return self }
-        var chart = chart
-        chart.hiddenSeries = hidden
+        let drawing: VegaLiteDrawing
+        switch self.drawing {
+        case .native(var chart):
+            guard hidden != chart.hiddenSeries else { return self }
+            chart.hiddenSeries = hidden
+            drawing = .native(chart)
+        case .scene(var scene):
+            guard hidden != scene.hidden else { return self }
+            scene.hidden = hidden
+            drawing = .scene(scene)
+        }
         let suffix = hidden.isEmpty ? "" : "|hide:" + hidden.map(\.string).sorted().joined(separator: ",")
-        return Self(source: source, chart: chart, identity: identity + suffix, inputs: inputs)
+        return Self(source: source, drawing: drawing, identity: identity + suffix, inputs: inputs)
     }
 
     /// The selections among `selections` that decide this chart's rows.
     func filterSelections(_ selections: VegaLiteSelections) -> VegaLiteSelections {
-        selections.filter { chart.filterParams.contains($0.key) }
+        selections.filter { filterParams.contains($0.key) }
     }
 
     /// This chart prepared again for `selections`, off the main thread; nil
@@ -47,7 +68,7 @@ struct VegaLiteChartDocument: Sendable {
                 inputs.spec, files: [:], tables: inputs.tables, named: inputs.named, deadline: VegaLiteDeadline(), selections: used
             )
             let suffix = used.sorted { $0.key < $1.key }.map { "|\($0.key):\($0.value.signature)" }.joined()
-            return Self(source: source, chart: chart, identity: inputs.baseIdentity + suffix, inputs: inputs)
+            return Self(source: source, drawing: .native(chart), identity: inputs.baseIdentity + suffix, inputs: inputs)
         } catch {
             return nil
         }
@@ -180,7 +201,7 @@ enum VegaLiteChartLoader {
               ) else { return nil }
         return DocumentRenderPipeline.layoutGraphical(
             renderer: VegaLiteRenderer(part: .still),
-            document: chart,
+            document: .native(chart),
             identity: "vega-lite-frame|\(source.cacheKey)|\(code)",
             config: config
         ).size
@@ -220,7 +241,7 @@ enum VegaLiteChartLoader {
             let chart = try VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline())
             // The source is the chart: it reads no file, so it names the chart itself.
             let identity = "mermaid-chart:" + code
-            return .chart(VegaLiteChartDocument(source: code, chart: chart, identity: identity, inputs: nil))
+            return .chart(VegaLiteChartDocument(source: code, drawing: .native(chart), identity: identity, inputs: nil))
         } catch {
             return .fallback(VegaLiteFallback(title: spec.title, failure: error, source: code))
         }
@@ -244,7 +265,12 @@ enum VegaLiteChartLoader {
                 if case .chart(let fresh) = outcome, case .chart(let shown) = entry.outcome, fresh.identity == shown.identity {
                     return nil
                 }
-                if case .fallback(let fallback) = outcome, case .unavailable = fallback.failure { return nil }
+                if case .fallback(let fallback) = outcome {
+                    switch fallback.failure {
+                    case .unavailable, .busy: return nil
+                    case .invalid, .outside, .tooLarge: break
+                    }
+                }
                 return outcome
             case .failure(let failure) where failure.isGone:
                 cache.store.removeObject(forKey: key)
@@ -265,12 +291,16 @@ enum VegaLiteChartLoader {
 
     private static func prepareAndStore(code: String, source: Source) async -> VegaLiteBlockOutcome {
         let (outcome, files) = await prepare(code: code, source: source)
-        guard !Task.isCancelled else { return outcome }
+        // A cancelled native preparation stopped early; an engine scene ran to
+        // its end, so it is kept for when the block shows again.
+        let isEngineScene = if case .chart(let document) = outcome, case .scene = document.drawing { true } else { false }
+        guard !Task.isCancelled || isEngineScene else { return outcome }
         if case .fallback(let fallback) = outcome, case .unavailable = fallback.failure {
             // A file that could not be read may be there next time.
             return outcome
         }
-        // Bytes without a version could change unseen: never cache them.
+        // Bytes without a version could change unseen, and a transient engine
+        // failure may pass: never cache them.
         guard let files else { return outcome }
         cache.store.setObject(Entry(outcome, files: files), forKey: key(code: code, source: source), cost: cost(outcome))
         return outcome
@@ -278,7 +308,12 @@ enum VegaLiteChartLoader {
 
     private static func cost(_ outcome: VegaLiteBlockOutcome) -> Int {
         guard case .chart(let document) = outcome else { return 1024 }
-        return max(1024, document.chart.layers.reduce(0) { $0 + $1.table.count * max($1.table.fields.count, 1) * 24 })
+        switch document.drawing {
+        case .native(let chart):
+            return max(1024, chart.layers.reduce(0) { $0 + $1.table.count * max($1.table.fields.count, 1) * 24 })
+        case .scene(let scene):
+            return max(1024, scene.itemCount * 160)
+        }
     }
 
     /// The outcome, and the version of each file it read: nil when a read
@@ -293,31 +328,15 @@ enum VegaLiteChartLoader {
             spec = value
         case .failure(.invalid(let reason)):
             return (.fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .invalid(reason), source: code)), [:])
-        case .failure(.outside(let reason)):
-            return (.fallback(VegaLiteFallback(title: VegaLiteSpec.previewTitle(code), failure: .outside(reason), source: code)), [:])
+        case .failure(.outside):
+            return await prepareWithEngine(code: code, source: source)
         }
 
-        var tables: [String: VegaLiteTable] = [:]
-        var tokens: [String: String] = [:]
-        var versions: [VegaLiteChart.DataRequest: FileVersion]? = [:]
-        var total = 0
-        for request in VegaLiteChart.dataRequests(spec) {
-            switch await readFile(request, source: source, holding: nil) {
-            case .success(let file):
-                if let version = file.version { versions?[request] = version } else { versions = nil }
-                total += file.size
-                guard total <= VegaLiteBudget.viewBytes else {
-                    return (.fallback(VegaLiteFallback(
-                        title: spec.title, failure: .tooLarge("its files add up to more than \(VegaLiteBudget.describeBytes(VegaLiteBudget.viewBytes))"),
-                        source: code
-                    )), versions)
-                }
-                tables[request.url] = file.table
-                tokens[request.url] = file.token
-            case .failure(let fetchFailure):
-                return (.fallback(VegaLiteFallback(title: spec.title, failure: fetchFailure.failure, source: code)), versions)
-            }
+        let files = await readFiles(VegaLiteChart.dataRequests(spec), source: source)
+        if let failure = files.failure {
+            return (.fallback(VegaLiteFallback(title: spec.title, failure: failure, source: code)), files.versions)
         }
+        let versions = files.versions, tables = files.tables, tokens = files.tokens
 
         let named = source.namedData
         let preparation = Task.detached(priority: .userInitiated) { () -> Result<VegaLiteChartDocument, VegaLiteFailure> in
@@ -327,7 +346,7 @@ enum VegaLiteChartLoader {
                 let identity = identity(code: code, files: tokens, named: named)
                 let inputs = chart.filterParams.isEmpty
                     ? nil : VegaLiteChartDocument.Inputs(spec: spec, tables: tables, named: named, baseIdentity: identity)
-                return .success(VegaLiteChartDocument(source: code, chart: chart, identity: identity, inputs: inputs))
+                return .success(VegaLiteChartDocument(source: code, drawing: .native(chart), identity: identity, inputs: inputs))
             } catch {
                 return .failure(error)
             }
@@ -339,8 +358,84 @@ enum VegaLiteChartLoader {
         }
         switch result {
         case .success(let document): return (.chart(document), versions)
+        // Valid Vega-Lite the native renderer does not draw (an expression or data type).
+        case .failure(.outside): return await prepareWithEngine(code: code, source: source)
         case .failure(let failure): return (.fallback(VegaLiteFallback(title: spec.title, failure: failure, source: code)), versions)
         }
+    }
+
+    /// A spec outside the native subset, drawn by the Vega engine: its files
+    /// read as a native chart's are, inlined (`VegaEngineInput`), and drawn
+    /// off the main thread. The engine starts loading while the files are read.
+    /// A failure that may pass (over the time budget, the engine busy) comes
+    /// back with no versions, so it is never cached.
+    private static func prepareWithEngine(
+        code: String, source: Source
+    ) async -> (VegaLiteBlockOutcome, [VegaLiteChart.DataRequest: FileVersion]?) {
+        let title = VegaLiteSpec.previewTitle(code)
+        let input: VegaEngineInput
+        do throws(VegaLiteFailure) {
+            input = try VegaEngineInput(code: code)
+        } catch {
+            return (.fallback(VegaLiteFallback(title: title, failure: error, source: code)), [:])
+        }
+        VegaEngine.shared.warmUp()
+        let files = await readFiles(input.requests, source: source)
+        if let failure = files.failure {
+            return (.fallback(VegaLiteFallback(title: title, failure: failure, source: code)), files.versions)
+        }
+        let named = source.namedData
+        let spec: Result<String, VegaLiteFailure> = await Task.detached(priority: .userInitiated) {
+            do throws(VegaLiteFailure) { return .success(try input.spec(tables: files.tables, named: named)) } catch { return .failure(error) }
+        }.value
+        let result: Result<VegaScene, VegaEngine.Failure>
+        switch spec {
+        case .success(let json): result = await VegaEngine.shared.render(spec: json)
+        case .failure(let failure): result = .failure(VegaEngine.Failure(failure: failure))
+        }
+        switch result {
+        case .success(var scene):
+            scene.title = title
+            let document = VegaLiteChartDocument(
+                source: code, drawing: .scene(scene), identity: identity(code: code, files: files.tokens, named: named), inputs: nil
+            )
+            return (.chart(document), files.versions)
+        case .failure(let failure):
+            let fallback = VegaLiteFallback(title: title, failure: failure.failure, source: code)
+            return (.fallback(fallback), failure.isTransient ? nil : files.versions)
+        }
+    }
+
+    /// The files a chart reads, each through `readFile`, under the view's byte budget.
+    private struct ReadFiles: Sendable {
+        var tables: [String: VegaLiteTable] = [:]
+        /// What the chart's identity hashes per file (`DataFile.token`).
+        var tokens: [String: String] = [:]
+        /// Each file's version; nil when a read named none.
+        var versions: [VegaLiteChart.DataRequest: FileVersion]? = [:]
+        var failure: VegaLiteFailure?
+    }
+
+    private static func readFiles(_ requests: [VegaLiteChart.DataRequest], source: Source) async -> ReadFiles {
+        var read = ReadFiles()
+        var total = 0
+        for request in requests {
+            switch await readFile(request, source: source, holding: nil) {
+            case .success(let file):
+                if let version = file.version { read.versions?[request] = version } else { read.versions = nil }
+                total += file.size
+                guard total <= VegaLiteBudget.viewBytes else {
+                    read.failure = .tooLarge("its files add up to more than \(VegaLiteBudget.describeBytes(VegaLiteBudget.viewBytes))")
+                    return read
+                }
+                read.tables[request.url] = file.table
+                read.tokens[request.url] = file.token
+            case .failure(let fetchFailure):
+                read.failure = fetchFailure.failure
+                return read
+            }
+        }
+        return read
     }
 
     /// `files` names what each `data.url` read: its version, or its bytes' digest.

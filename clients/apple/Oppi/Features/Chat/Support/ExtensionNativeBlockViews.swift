@@ -957,7 +957,7 @@ final class ExtensionNativeChartBlockView: UIView, ExtensionNativeBlockRendering
         guard let spec = try? VegaLiteMermaidChart.spec(diagram),
               let chart = try? VegaLiteChart.prepare(spec, files: [:], deadline: VegaLiteDeadline()) else { return nil }
         let renderer = VegaLiteRenderer()
-        let layout = renderer.layout(chart, configuration: configuration)
+        let layout = renderer.layout(.native(chart), configuration: configuration)
         let size = layout.size
         guard size.width > 0, size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()

@@ -73,12 +73,12 @@ struct VegaLitePerfBench {
 
 /// A spec parsed and prepared, as a block's chart.
 private struct VegaLiteSpecParser: DocumentParser {
-    func parse(_ source: String) -> VegaLiteChart {
+    func parse(_ source: String) -> VegaLiteDrawing {
         do {
-            return try VegaLiteChart.prepare(try VegaLiteSpec.parse(source), files: [:], deadline: VegaLiteDeadline())
+            return .native(try VegaLiteChart.prepare(try VegaLiteSpec.parse(source), files: [:], deadline: VegaLiteDeadline()))
         } catch {
             Issue.record("the bench chart did not prepare: \(error)")
-            return VegaLiteChart(layers: [], independentScales: [])
+            return .native(VegaLiteChart(layers: [], independentScales: []))
         }
     }
 }

@@ -1,5 +1,5 @@
 {
-  "description": "The Vega-Lite subset the app draws natively. A ```vega-lite block that uses anything else shows its fallback card. Apple VegaLiteSpecTests requires VegaLiteSubset to list exactly these names, and that VegaLiteReason prints exactly these reasons; scripts/vega-lite/check-view.ts reads this file and prints the same reasons (see dev/vega-lite-views.md). Edit by hand, with both, when the native renderer gains a feature.",
+  "description": "The Vega-Lite subset the app draws natively. A ```vega-lite block that uses anything else draws through the Vega engine the app ships, under `engineRows`. Apple VegaLiteSpecTests requires VegaLiteSubset to list exactly these names, and that VegaLiteReason prints exactly these reasons; scripts/vega-lite/check-view.ts reads this file and prints the same reasons (see dev/vega-lite-views.md). Edit by hand, with both, when the native renderer gains a feature.",
   "topLevelKeys": ["$schema", "title", "description", "width", "height", "data", "transform", "params", "mark", "encoding", "layer", "resolve", "name"],
   "ignoredTopLevelKeys": ["config", "background", "padding", "autosize", "usermeta"],
   "marks": ["bar", "line", "area", "point", "circle", "rule", "rect", "text", "arc"],
@@ -27,7 +27,8 @@
     "inlineRows": 200,
     "csvBytes": 5242880,
     "jsonBytes": 2097152,
-    "parsedRows": 100000
+    "parsedRows": 100000,
+    "engineRows": 5000
   },
   "namedDataFenceLanguages": ["csv", "tsv"],
   "reasons": {
@@ -39,6 +40,7 @@
     "inlineTooManyRows": "has {rows} inline rows (cap {cap}); put them in a file",
     "fileUnreadable": "{file} could not be read",
     "fileTooLarge": "{file} is {size} (cap {cap} for {type})",
-    "fileTooManyRows": "{file} has {rows} rows (cap {cap})"
+    "fileTooManyRows": "{file} has {rows} rows (cap {cap})",
+    "engineTooManyRows": "has {rows} rows for the chart engine (cap {cap})"
   }
 }

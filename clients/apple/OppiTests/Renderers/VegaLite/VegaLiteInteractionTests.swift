@@ -13,7 +13,7 @@ struct VegaLiteInteractionTests {
     }
 
     private func layout(_ chart: VegaLiteChart) -> VegaLiteLayout {
-        VegaLiteRenderer().layout(chart, configuration: RenderConfiguration(fontSize: 14, maxWidth: 360, theme: .fallback, displayMode: .document))
+        VegaLiteRenderer().layout(.native(chart), configuration: RenderConfiguration(fontSize: 14, maxWidth: 360, theme: .fallback, displayMode: .document))
     }
 
     private func outsideReason(_ source: String) -> String? {

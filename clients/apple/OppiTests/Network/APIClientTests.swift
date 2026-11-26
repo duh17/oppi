@@ -1953,7 +1953,7 @@ struct APIClientTests {
             Issue.record("The chart did not draw: \(outcome)")
             return
         }
-        #expect(document.chart.layers.first?.table.count == 2)
+        #expect(document.drawing.chart?.layers.first?.table.count == 2)
         #expect(queries.count == 1)
         let query = try #require(queries.first)
         #expect(query.filter { expectedQuery.keys.contains($0.key) } == expectedQuery)

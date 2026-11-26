@@ -1,6 +1,6 @@
 # Vega-Lite chart blocks
 
-A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` over `OppiCore/Charts/VegaLite`) in chat, the reader, and full screen; `VegaLiteChartInteractionView` draws its selections over the still raster. Contributor and agent guidance for writing one:
+A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` over `OppiCore/Charts/VegaLite`) in chat, the reader, and full screen; `VegaLiteChartInteractionView` draws its selections over the still raster. A spec outside the native subset draws through the official Vega engine instead (below). Contributor and agent guidance for writing one:
 
 ## The contract
 
@@ -8,7 +8,15 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
 
-`VegaLiteSpec.parse` *is* the subset check: `.outside` carries the card's one-line reason for anything the renderer will not draw, `.invalid` for a spec no renderer could draw. A card's **Send to agent** stages the failing spec and that reason as a review comment for the next message.
+`VegaLiteSpec.parse` *is* the subset check, per block: `.outside` (or `.outside` from `VegaLiteChart.prepare`) routes it to the engine (`VegaLiteChartLoader.prepareWithEngine`), `.invalid` is a card. A card remains only for a spec no renderer draws (Vega-Lite's own compile error included), data off the device, a budget, or an engine failure; its **Send to agent** stages the spec and reason as a review comment for the next message.
+
+## The Vega engine
+
+- `VegaEngine` owns one `JSContext` on its own serial queue, never the main thread, and the queue of waiting charts: it loads on the first engine chart (`warmUp()`), runs each under `chartBudget` (past it the card shows and the context is abandoned; JavaScriptCore cannot stop a script), moves waiting charts to a fresh context, and gives the uncached busy card while an abandoned run lives. It drops an idle context on a memory warning.
+- Rows stop at `maxRows` (`engineRows`), generated ones too: `VegaEngineInput` counts `sequence` data and clamps `density` and `quantile`; the bridge caps `sequence()`. A timeout or busy card is never cached; a cancelled block's finished scene is.
+- No network, no `eval`/`Function`: `VegaEngineInput` inlines every `data` (through the loader's shared, version-cached reads; a remote URL is a card), and expressions run through `vega-interpreter` (`ast: true`). `VegaEngineBridge.js` is the only app script.
+- The bundles are vendored by `clients/apple/scripts/vendor-vega-engine.ts` (pinned npm integrity; `--check` fails on drift) into `Oppi/Resources/VegaEngine`, with `VegaEngine-LICENSES.md`; never edit them by hand.
+- `VegaScene` is the bridge's scenegraph; `VegaSceneLayout` turns it into `VegaLiteLayout` items and touch targets. Colours arrive as `VegaSceneTheme` tokens mapped at layout, so a theme change never reruns the engine. Legend chips come only from fill or stroke colour legends and hide by each mark's colour-field value (`Item.key`), never by colour.
 
 ## Data
 
@@ -25,7 +33,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 
 ## Rules a chart must keep
 
-- **One chart per block**: a single view or a `layer`; no `concat`, `facet`, or `repeat`.
+- **Prefer the subset.** A native chart lays out at the bubble's width, is 5–10× faster, and keeps selections live; an engine chart is static at its spec's size, with a tap readout and legend chips.
 - **A selection param sits on one layer**, never on a layer parent: Vega-Lite copies it into every layer (`Duplicate signal name`).
 - **A reversed axis needs a baseline.** Lower-is-better bars take a reversed `domain` *and* `y2: {"datum": <slow end>}`, or they hang from the far edge.
 - **Thresholds are the person's data**: `"scale": {"type": "threshold", "domain": [140, 150, 160, 171], "range": [five colours]}`.
@@ -39,7 +47,7 @@ bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from
 bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
 ```
 
-It exits 1 unless every block is `ok`: `✗` is broken for every renderer, `⊘` is a block the app shows as its card. Its reasons come from the shared table.
+It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table.
 
 ```csv id=miles
 mile,pace
@@ -52,4 +60,4 @@ mile,pace
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, and Apple `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

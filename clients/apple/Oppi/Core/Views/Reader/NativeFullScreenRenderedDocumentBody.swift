@@ -221,7 +221,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
             chartLayoutTask = Task { [weak self, weak zoomable] in
                 let layout = await Task.detached(priority: .userInitiated) { () -> ChartLayoutBox? in
                     let layout = DocumentRenderPipeline.layoutGraphical(
-                        renderer: VegaLiteRenderer(part: .still), document: document.chart,
+                        renderer: VegaLiteRenderer(part: .still), document: document.drawing,
                         identity: VegaLiteRenderer.stillIdentity(document.identity), config: config
                     )
                     guard let chart = layout.result as? VegaLiteLayout else { return nil }
@@ -250,7 +250,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         let interaction = VegaLiteChartInteractionView(mode: .fullScreen)
         interaction.isAccessibilityElement = true
         interaction.accessibilityIdentifier = "vegaLite.fullScreen.chart"
-        interaction.accessibilityLabel = document.chart.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
+        interaction.accessibilityLabel = document.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
         interaction.accessibilityTraits = [.image, .adjustable]
         interaction.onSummaryChange = { [weak interaction] in
             interaction?.accessibilityValue = interaction?.summary

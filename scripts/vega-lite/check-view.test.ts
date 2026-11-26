@@ -92,11 +92,11 @@ describe("check-view", () => {
     ]);
 
     const [big] = check([bars], { "laps.csv": 51 * 1024 * 1024 });
-    expect(big?.verdict).toBe("outside");
-    expect(big?.outside).toEqual([
+    expect(big?.verdict).toBe("card");
+    expect(big?.card).toEqual([
       "spec.data: laps.csv is 51.0 MB (cap 5.0 MB for CSV)",
     ]);
-    expect(big?.outside).toEqual([
+    expect(big?.card).toEqual([
       `spec.data: ${reason(subset, "fileTooLarge", {
         file: "laps.csv",
         size: describeBytes(51 * 1024 * 1024),
@@ -106,7 +106,7 @@ describe("check-view", () => {
     ]);
   });
 
-  test("marks, channels, and transforms outside the table fall back", () => {
+  test("marks, channels, and transforms outside the table draw via Vega, with why", () => {
     const results = check(
       [
         { ...bars, mark: "tick" },
@@ -120,12 +120,12 @@ describe("check-view", () => {
       { "laps.csv": laps },
     );
     expect(results.map((result) => result.verdict)).toEqual([
-      "outside",
-      "outside",
-      "outside",
-      "outside",
+      "vega",
+      "vega",
+      "vega",
+      "vega",
     ]);
-    // The app's reason, after the location the app does not need.
+    // Why the native renderer does not draw it, after the location the app does not need.
     expect(results[0]?.outside).toEqual(["spec.mark: uses the `tick` mark"]);
     expect(results[1]?.outside).toEqual([
       "spec.encoding.radius: uses the `radius` channel",
@@ -136,6 +136,76 @@ describe("check-view", () => {
     expect(results[3]?.outside).toEqual([
       "spec.transform[0]: expression function random() is outside the subset",
     ]);
+  });
+
+  test("a spec Vega-Lite itself rejects is invalid, with its compiler's reason", () => {
+    const [pie] = check([{ ...bars, mark: "pie" }], { "laps.csv": laps });
+    expect(pie?.verdict).toBe("invalid");
+    expect(pie?.outside).toEqual(["spec.mark: uses the `pie` mark"]);
+    expect(pie?.errors[0]).toStartWith("Vega-Lite can't compile it: ");
+  });
+
+  test("compound views draw via Vega and read their own files", () => {
+    const facet = {
+      data: { url: "laps.csv" },
+      facet: { field: "hr", type: "ordinal" },
+      spec: { mark: "bar", encoding: bars.encoding },
+    };
+    const concat = {
+      hconcat: [bars, { ...bars, data: { url: "splits.csv" } }],
+    };
+    const [faceted, missing, present] = [
+      ...check([facet], { "laps.csv": laps }),
+      ...check([concat], { "laps.csv": laps }),
+      ...check([concat], { "laps.csv": laps, "splits.csv": laps }),
+    ];
+    expect(faceted?.verdict).toBe("vega");
+    expect(missing?.verdict).toBe("invalid");
+    expect(missing?.errors).toEqual([
+      `spec.hconcat[1].data: ${reason(subset, "fileUnreadable", { file: "splits.csv" })}`,
+    ]);
+    expect(present?.verdict).toBe("vega");
+  });
+
+  test("rows past the native inline cap draw via Vega up to the engine's cap", () => {
+    const inline = {
+      data: {
+        values: Array.from(
+          { length: subset.limits.inlineRows + 1 },
+          (_, index) => ({ lap: index }),
+        ),
+      },
+      mark: "bar",
+      encoding: { x: { field: "lap", type: "ordinal" } },
+    };
+    const binned = {
+      data: { url: "laps.csv" },
+      mark: "bar",
+      encoding: { x: { field: "lap", bin: true }, y: { aggregate: "count" } },
+    };
+    const long =
+      "lap\n" +
+      Array.from({ length: subset.limits.engineRows + 1 }, (_, i) => i).join(
+        "\n",
+      );
+    const [some] = check([inline]);
+    const [tooMany] = check([binned], { "laps.csv": long });
+    expect(some?.verdict).toBe("vega");
+    expect(tooMany?.verdict).toBe("card");
+    expect(tooMany?.card).toEqual([
+      reason(subset, "engineTooManyRows", {
+        rows: "5,001",
+        cap: "5,000",
+      }),
+    ]);
+  });
+
+  test("data off the device is a card", () => {
+    const [remote] = check([
+      { ...bars, data: { url: "https://example.com/laps.csv" } },
+    ]);
+    expect(remote?.verdict).toBe("card");
+    expect(remote?.card[0]).toContain("data must be a local file");
   });
 
   test("grouped bars are inside the subset", () => {
@@ -227,13 +297,13 @@ describe("check-view", () => {
       "ok",
       "ok",
       "ok",
-      "outside",
-      "outside",
-      "outside",
+      "vega",
+      "vega",
+      "vega",
       "invalid",
       "ok",
       "ok",
-      "outside",
+      "vega",
     ]);
     expect(results[9]?.outside[0]).toContain("binds a param to a control");
     expect(results[3]?.outside[0]).toContain("brushes an interval off x");

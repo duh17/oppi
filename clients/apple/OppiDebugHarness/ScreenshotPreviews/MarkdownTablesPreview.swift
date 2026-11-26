@@ -206,6 +206,13 @@ final class MarkdownMathPreviewController: PreviewRootController {
             )
         case "mermaid-charts":
             MarkdownMessageContentController(message: mermaidCharts, scrollIdentifier: "markdownMath.scroll")
+        case "vega-engine":
+            MarkdownMessageContentController(
+                message: VegaEngineChartsPreviewFixture.message,
+                scrollIdentifier: "markdownMath.scroll",
+                resourceAccess: VegaEngineChartsPreviewFixture.resourceAccess,
+                reviewComments: true
+            )
         case "parity":
             MarkdownMessageContentController(
                 message: parityAnswer,

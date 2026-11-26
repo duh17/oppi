@@ -25,7 +25,7 @@ struct VegaLiteBudgetTests {
     }
 
     private func layout(_ chart: VegaLiteChart, width: CGFloat = 360) -> VegaLiteLayout {
-        VegaLiteRenderer().layout(chart, configuration: RenderConfiguration(fontSize: 14, maxWidth: width, theme: .fallback, displayMode: .document))
+        VegaLiteRenderer().layout(.native(chart), configuration: RenderConfiguration(fontSize: 14, maxWidth: width, theme: .fallback, displayMode: .document))
     }
 
     @Test func aFileOverItsLoadCapIsRefusedUnparsed() {

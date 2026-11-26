@@ -889,7 +889,7 @@ enum FileShareService {
     private static func vegaLiteExportLayout(_ document: VegaLiteChartDocument) -> DocumentRenderPipeline.GraphicalLayout {
         DocumentRenderPipeline.layoutGraphical(
             renderer: VegaLiteRenderer(),
-            document: document.chart,
+            document: document.drawing,
             identity: document.identity,
             config: exportConfig
         )

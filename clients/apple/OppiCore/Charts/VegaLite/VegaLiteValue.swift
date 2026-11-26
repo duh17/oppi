@@ -165,9 +165,12 @@ enum VegaLiteValue: Hashable, Sendable {
 
 // MARK: - Dates
 
-/// Parses date text the way JavaScript's `Date.parse` does for the forms data
-/// files use. Date-only ISO text is UTC midnight; date-time ISO text without an
-/// offset is local time (ECMAScript 2015+).
+/// Parses date text the forms data files use, as JavaScript's `Date.parse`
+/// does with one exception: date-only ISO text (`2025-09-01`, `2025-09`,
+/// `2025`) is local midnight, not UTC midnight, so a day labelled in local
+/// time stays that day west of Greenwich. Date-time ISO text without an
+/// offset is local time (ECMAScript 2015+). The Vega engine reads dates the
+/// same way (`VegaEngineBridge.js` patches its `Date.parse`).
 enum VegaLiteDateParser {
     static func parse(_ text: String, timeZone: TimeZone = .current) -> Double? {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -244,7 +247,7 @@ enum VegaLiteDateParser {
               hour <= 24, minute < 60, second < 61 else { return nil }
         let zone: TimeZone
         if dateOnly {
-            zone = .gmt
+            zone = timeZone
         } else if let offsetSeconds {
             zone = TimeZone(secondsFromGMT: offsetSeconds) ?? .gmt
         } else {

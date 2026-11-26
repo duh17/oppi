@@ -792,11 +792,11 @@ struct MermaidPerfBench {
 
 /// A Mermaid chart kind as the chart it draws as.
 private struct MermaidChartParser: DocumentParser {
-    func parse(_ source: String) -> VegaLiteChart {
+    func parse(_ source: String) -> VegaLiteDrawing {
         guard case .chart(let document) = VegaLiteChartLoader.mermaidChart(source) else {
             Issue.record("\(source) did not draw as a chart")
-            return VegaLiteChart(layers: [], independentScales: [])
+            return .native(VegaLiteChart(layers: [], independentScales: []))
         }
-        return document.chart
+        return document.drawing
     }
 }

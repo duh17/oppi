@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 /**
  * Checks the ```vega-lite blocks of a view document (a `*.view.md`, or Markdown for a chat reply)
- * against the subset the Oppi app draws natively, `protocol/vega-lite-subset.json`. The app's
- * renderer tests read the same table, so a block this script passes is one the app draws.
+ * against what the Oppi app draws: the subset it draws natively, `protocol/vega-lite-subset.json`,
+ * and, for anything else, the official Vega engine it ships (`clients/apple/Oppi/Resources/
+ * VegaEngine`), whose own Vega-Lite compiler this script runs on the block. The app's renderer
+ * tests read the same table, so a block this script passes is one the app draws.
  * Contributor and agent guidance is `dev/vega-lite-views.md`.
  *
  *   bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]
@@ -11,11 +13,14 @@
  * (the workspace root, for chat Markdown and stdin). Files are only measured: size and row count.
  *
  * Verdicts per block:
- *   ok      — the app draws it (warnings name styling it ignores)
- *   outside — valid Vega-Lite the app shows as a "Can't draw natively" card, or a file over its cap
- *   invalid — broken for every renderer: bad JSON, a param read from another block, a missing file
+ *   ok      — the app draws it natively (warnings name styling it ignores)
+ *   vega    — valid Vega-Lite outside the subset: the app draws it through the Vega engine,
+ *             static, with a tap readout (`outside` says why it is not native)
+ *   card    — the app shows its card: data off the device, or over a load or row cap
+ *   invalid — broken for every renderer: bad JSON, a spec Vega-Lite rejects, a param read from
+ *             another block, a missing file
  *
- * Exits 1 when any block is not ok.
+ * Exits 1 when any block is a card or invalid.
  *
  * The reasons it prints are the app's: the data and named-data ones come from the shared
  * `reasons` templates in `protocol/vega-lite-subset.json` (Apple `VegaLiteReason` prints the same
@@ -28,14 +33,18 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { createContext, runInContext } from "node:vm";
 
-export type Verdict = "ok" | "outside" | "invalid";
+export type Verdict = "ok" | "vega" | "card" | "invalid";
 
 export interface BlockResult {
   line: number;
   verdict: Verdict;
   errors: string[];
+  /** Why the native renderer does not draw it: the Vega engine does. */
   outside: string[];
+  /** Why the app shows the card instead of a chart. */
+  card: string[];
   warnings: string[];
 }
 
@@ -68,6 +77,8 @@ export interface Subset {
     csvBytes: number;
     jsonBytes: number;
     parsedRows: number;
+    /** Rows a chart drawn by the Vega engine may read, all sources together. */
+    engineRows: number;
   };
   /** Fences whose `id=NAME` makes their text the file's named data. */
   namedDataFenceLanguages: string[];
@@ -94,6 +105,42 @@ export function loadSubset(path = SUBSET_PATH): Subset {
   return JSON.parse(readFileSync(path, "utf8")) as Subset;
 }
 
+const ENGINE_PATH = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "clients",
+  "apple",
+  "Oppi",
+  "Resources",
+  "VegaEngine",
+);
+
+type Compile = (spec: unknown) => void;
+let compiler: Compile | undefined;
+
+/** The Vega-Lite compiler the app ships, loaded once into its own context. */
+function compileWithEngine(spec: unknown): void {
+  if (!compiler) {
+    const context = createContext({
+      structuredClone,
+      console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      performance,
+    });
+    for (const file of ["vega.min.js", "vega-lite.min.js"])
+      runInContext(readFileSync(join(ENGINE_PATH, file), "utf8"), context);
+    const vegaLite = context.vegaLite as {
+      compile: (spec: unknown, options: unknown) => unknown;
+    };
+    compiler = (value) => void vegaLite.compile(value, { logger: undefined });
+  }
+  compiler(spec);
+}
+
 /** A reason exactly as the app's fallback card prints it, so a fix here fixes there too. */
 export function reason(
   subset: Subset,
@@ -117,6 +164,9 @@ export function describeBytes(count: number): string {
   if (count >= 1024) return `${Math.floor(count / 1024)} KB`;
   return `${count} bytes`;
 }
+
+/** Views that hold other views: the engine draws them, the native renderer does not. */
+const COMPOUND_KEYS = ["hconcat", "vconcat", "concat", "facet", "repeat"];
 
 type Json = unknown;
 type JsonObject = Record<string, unknown>;
@@ -255,11 +305,16 @@ function checkBlock(
     verdict: "ok",
     errors: [],
     outside: [],
+    card: [],
     warnings: [],
   };
   const error = (message: string): void => void result.errors.push(message);
   const outside = (message: string): void => void result.outside.push(message);
+  const card = (message: string): void => void result.card.push(message);
   const warn = (message: string): void => void result.warnings.push(message);
+  /** Rows every data source gives, for the Vega engine's cap. */
+  let rows = 0;
+  const checkedData = new Set<object>();
   const set = (names: string[]): Set<string> => new Set(names);
   const top = set(subset.topLevelKeys);
   const ignored = set(subset.ignoredTopLevelKeys);
@@ -318,11 +373,12 @@ function checkBlock(
       outside(`${where}: uses time unit \`${String(name)}\``);
   };
   const data = (value: Json, where: string): void => {
-    if (!isObject(value)) return;
+    if (!isObject(value) || checkedData.has(value)) return;
+    checkedData.add(value);
     if (typeof value.url === "string") {
       const url = value.url;
       if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:")) {
-        outside(`${where}: ${reason(subset, "notLocalFile", { url })}`);
+        card(`${where}: ${reason(subset, "notLocalFile", { url })}`);
         return;
       }
       const path = resolvePath(url);
@@ -336,16 +392,17 @@ function checkBlock(
       const cap =
         kind === "json" ? subset.limits.jsonBytes : subset.limits.csvBytes;
       if (size > cap) {
-        outside(
+        card(
           `${where}: ${reason(subset, "fileTooLarge", { file, size: describeBytes(size), cap: describeBytes(cap), type: kind.toUpperCase() })}`,
         );
         return;
       }
       try {
-        const rows = countRows(files.read(path), kind);
-        if (rows > subset.limits.parsedRows) {
-          outside(
-            `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(rows), cap: reasonRows(subset.limits.parsedRows) })}`,
+        const count = countRows(files.read(path), kind);
+        rows += count;
+        if (count > subset.limits.parsedRows) {
+          card(
+            `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(count), cap: reasonRows(subset.limits.parsedRows) })}`,
           );
         }
       } catch (readError: unknown) {
@@ -354,6 +411,7 @@ function checkBlock(
         );
       }
     } else if (Array.isArray(value.values)) {
+      rows += value.values.length;
       if (value.values.length > subset.limits.inlineRows) {
         outside(
           `${where}: ${reason(subset, "inlineTooManyRows", { rows: reasonRows(value.values.length), cap: reasonRows(subset.limits.inlineRows) })}`,
@@ -377,20 +435,39 @@ function checkBlock(
       const file = `${name}.${fence.language}`;
       const size = Buffer.byteLength(fence.text);
       if (size > subset.limits.csvBytes) {
-        outside(
+        card(
           `${where}: ${reason(subset, "fileTooLarge", { file, size: describeBytes(size), cap: describeBytes(subset.limits.csvBytes), type: fence.language.toUpperCase() })}`,
         );
         return;
       }
-      const rows = countRows(fence.text, "csv");
-      if (rows > subset.limits.parsedRows) {
-        outside(
-          `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(rows), cap: reasonRows(subset.limits.parsedRows) })}`,
+      const count = countRows(fence.text, "csv");
+      rows += count;
+      if (count > subset.limits.parsedRows) {
+        card(
+          `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(count), cap: reasonRows(subset.limits.parsedRows) })}`,
         );
       }
+    } else if (
+      value.sequence !== undefined ||
+      value.graticule !== undefined ||
+      value.sphere !== undefined
+    ) {
+      outside(`${where}: uses a data generator`);
     } else {
-      outside(`${where}: ${reason(subset, "dataNeedsSource")}`);
+      error(`${where}: ${reason(subset, "dataNeedsSource")}`);
     }
+  };
+  /** Data in views the native walk does not visit: concat, facet and repeat views, lookups. */
+  const nestedData = (value: Json, where: string): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => nestedData(item, `${where}[${index}]`));
+      return;
+    }
+    if (!isObject(value)) return;
+    if (isObject(value.data)) data(value.data, `${where}.data`);
+    for (const [key, item] of Object.entries(value))
+      if (key !== "data" && key !== "values" && key !== "datasets")
+        nestedData(item, `${where}.${key}`);
   };
   const fieldDef = (def: Json, where: string): void => {
     if (Array.isArray(def))
@@ -498,9 +575,7 @@ function checkBlock(
         if (isTop) warn(`${where}.${key} ignored (Oppi theme)`);
         else outside(`${where}.${key} inside a layer`);
       } else if (!top.has(key)) {
-        outside(
-          `${where}.${key}: uses \`${key}\`${["hconcat", "vconcat", "concat", "facet", "repeat"].includes(key) ? "; write one chart per block" : ""}`,
-        );
+        outside(`${where}.${key}: uses \`${key}\``);
       }
     }
     for (const key of unknownKeys(
@@ -609,13 +684,15 @@ function checkBlock(
         else fieldDef(def, `${where}.encoding.${channel}`);
       }
     }
-    if (value.mark === undefined && list(value.layer).length === 0)
+    const compound = COMPOUND_KEYS.some((key) => value[key] !== undefined);
+    if (value.mark === undefined && list(value.layer).length === 0 && !compound)
       error(`${where}: a chart needs a mark or a layer`);
     list(value.layer).forEach((layer, index) => {
       if (isObject(layer)) view(layer, `${where}.layer[${index}]`, false);
     });
   };
   view(spec, "spec", true);
+  nestedData(spec, "spec");
 
   // Every block stands alone as Vega-Lite: a param it reads must be defined in it too.
   const read = new Set(
@@ -631,6 +708,31 @@ function checkBlock(
       `[standalone] param ${foreign.map((name) => `'${name}'`).join(", ")} is defined only in another block; define it here too (same name and fields) so this block stands alone`,
     );
   }
+
+  // Outside the subset the app's Vega engine draws it, if its compiler takes the spec and the
+  // data stays under the engine's row cap.
+  if (
+    result.outside.length > 0 &&
+    result.errors.length === 0 &&
+    result.card.length === 0
+  ) {
+    if (rows > subset.limits.engineRows) {
+      card(
+        reason(subset, "engineTooManyRows", {
+          rows: reasonRows(rows),
+          cap: reasonRows(subset.limits.engineRows),
+        }),
+      );
+    } else {
+      try {
+        compileWithEngine(spec);
+      } catch (compileError: unknown) {
+        error(
+          `Vega-Lite can't compile it: ${(compileError as Error).message ?? String(compileError)}`,
+        );
+      }
+    }
+  }
   return finish(result);
 }
 
@@ -638,9 +740,11 @@ function finish(result: BlockResult): BlockResult {
   result.verdict =
     result.errors.length > 0
       ? "invalid"
-      : result.outside.length > 0
-        ? "outside"
-        : "ok";
+      : result.card.length > 0
+        ? "card"
+        : result.outside.length > 0
+          ? "vega"
+          : "ok";
   return result;
 }
 
@@ -719,16 +823,24 @@ function main(args: string[]): number {
     const count = (verdict: Verdict): number =>
       results.filter((result) => result.verdict === verdict).length;
     console.log(
-      `${target}: ${results.length} vega-lite blocks · ${count("ok")} ok · ${count("outside")} outside · ${count("invalid")} invalid`,
+      `${target}: ${results.length} vega-lite blocks · ${count("ok")} ok · ${count("vega")} draw via Vega · ${count("card")} card · ${count("invalid")} invalid`,
     );
     for (const result of results) {
-      console.log(`  L${result.line}: ${result.verdict}`);
+      console.log(
+        `  L${result.line}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
+      );
       for (const message of result.errors) console.log(`    ✗ ${message}`);
-      for (const message of result.outside) console.log(`    ⊘ ${message}`);
+      for (const message of result.card) console.log(`    ⊘ ${message}`);
+      // Why it is not native: it still draws, through the engine.
+      for (const message of result.outside) console.log(`    → ${message}`);
       for (const message of result.warnings) console.log(`    · ${message}`);
     }
   }
-  return results.every((result) => result.verdict === "ok") ? 0 : 1;
+  return results.every(
+    (result) => result.verdict === "ok" || result.verdict === "vega",
+  )
+    ? 0
+    : 1;
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));

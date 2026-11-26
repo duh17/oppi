@@ -20,7 +20,7 @@ struct VegaLiteSpecTests {
             let aggregates, timeUnits, scaleTypes, scaleKeys, axisKeys, legendKeys, transforms: [String]
             let windowOps, interpolations, expressionFunctions, expressionConstants: [String]
             let selectionTypes, selectionEncodings, selectionEvents, selectionBindings: [String]
-            struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows: Int }
+            struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows, engineRows: Int }
             let limits: Limits
             let namedDataFenceLanguages: [String]
             let reasons: [String: String]
@@ -53,6 +53,7 @@ struct VegaLiteSpecTests {
         #expect(table.limits.csvBytes == VegaLiteBudget.csvBytes)
         #expect(table.limits.jsonBytes == VegaLiteBudget.jsonBytes)
         #expect(table.limits.parsedRows == VegaLiteBudget.parsedRows)
+        #expect(table.limits.engineRows == VegaEngine.maxRows)
         #expect(Set(table.namedDataFenceLanguages) == VegaLiteSubset.namedDataFenceLanguages)
         // The checker prints these templates too: an agent reads the card's reason from it.
         #expect(table.reasons == VegaLiteReason.templates)
@@ -72,7 +73,7 @@ struct VegaLiteSpecTests {
     }
 
     @Test func blocksOutsideTheSubsetNameWhy() {
-        #expect(outsideReason(#"{"hconcat": [], "mark": "bar"}"#) == "uses `hconcat`; write one chart per block")
+        #expect(outsideReason(#"{"hconcat": [], "mark": "bar"}"#) == "uses `hconcat`")
         #expect(outsideReason(#"{"mark": "tick"}"#) == "uses the `tick` mark")
         #expect(outsideReason(#"{"mark": "arc", "encoding": {"radius": {"field": "m"}}}"#) == "uses the `radius` channel")
         #expect(outsideReason(#"{"data": {"values": [{"a": 1}]}, "mark": "bar", "encoding": {"x": {"field": "a", "type": "nominal"}, "xOffset": {"field": "a", "type": "quantitative"}}}"#)

@@ -13,7 +13,7 @@ struct VegaLiteLegendTests {
     }
 
     private func layout(_ chart: VegaLiteChart) -> VegaLiteLayout {
-        VegaLiteRenderer().layout(chart, configuration: RenderConfiguration(fontSize: 14, maxWidth: 360, theme: .fallback, displayMode: .document))
+        VegaLiteRenderer().layout(.native(chart), configuration: RenderConfiguration(fontSize: 14, maxWidth: 360, theme: .fallback, displayMode: .document))
     }
 
     /// Three weeks of hours by sport, stacked.
@@ -145,7 +145,7 @@ struct VegaLiteLegendTests {
             Issue.record("the pie did not draw")
             return
         }
-        let pie = layout(document.chart)
+        let pie = try #require(document.drawing.chart.map(layout))
         let view = VegaLiteChartInteractionView(mode: .inline)
         view.configure(layout: pie, contentRect: CGRect(origin: .zero, size: pie.size), palette: ThemeID.dark.palette)
         var opened = false

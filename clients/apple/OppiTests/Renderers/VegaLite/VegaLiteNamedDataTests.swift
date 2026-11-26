@@ -118,7 +118,7 @@ struct VegaLiteNamedDataTests {
             Issue.record("Expected a chart, got \(outcome)")
             return
         }
-        #expect(document.chart.layers.first?.table.count == 3)
+        #expect(document.drawing.chart?.layers.first?.table.count == 3)
     }
 
     @Test @MainActor func theLoaderShowsTheCardWhenTheNameIsMissing() async {

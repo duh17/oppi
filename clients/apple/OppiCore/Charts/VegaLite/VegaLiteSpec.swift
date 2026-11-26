@@ -379,7 +379,7 @@ private struct SpecParser {
         for field in fields {
             let key = field.key
             if ["vconcat", "hconcat", "concat", "facet", "repeat", "spec"].contains(key) {
-                throw .outside("uses `\(key)`; write one chart per block")
+                throw .outside("uses `\(key)`")
             }
             if key == "projection" { throw .outside("uses `projection`; draw maps with a geojson block") }
             if key == "datasets" || key == "selection" { throw .outside("uses `\(key)`") }
@@ -402,12 +402,6 @@ private struct SpecParser {
         if case .object(let channels)? = json["encoding"] {
             for channel in channels {
                 guard let name = Spec.Channel(rawValue: channel.key) else {
-                    if ["theta2", "radius", "radius2"].contains(channel.key) {
-                        throw .outside("uses the `\(channel.key)` channel")
-                    }
-                    if ["row", "column", "facet"].contains(channel.key) {
-                        throw .outside("uses the `\(channel.key)` channel; write one chart per block")
-                    }
                     throw .outside("uses the `\(channel.key)` channel")
                 }
                 if case .array(let items) = channel.value {

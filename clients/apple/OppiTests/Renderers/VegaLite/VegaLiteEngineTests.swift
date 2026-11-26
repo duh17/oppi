@@ -42,8 +42,10 @@ struct VegaLiteEngineTests {
         #expect(VegaLiteNumberFormat.format(4.94, "") == "4.94")
         #expect(VegaLiteNumberFormat.tickSpecifier(step: 0.2) == ",.1f")
         let ms = try #require(VegaLiteDateParser.parse("2026-11-01"))
-        #expect(VegaLiteTimeFormat.format(ms, "%b %d, %Y", utc: true) == "Nov 01, 2026")
-        #expect(VegaLiteTimeFormat.format(ms, "%a %-d", utc: true) == "Sun 1")
+        #expect(VegaLiteTimeFormat.format(ms, "%b %d, %Y", utc: false) == "Nov 01, 2026")
+        #expect(VegaLiteTimeFormat.format(ms, "%a %-d", utc: false) == "Sun 1")
+        let utc = try #require(VegaLiteDateParser.parse("2026-11-01T00:00:00Z"))
+        #expect(VegaLiteTimeFormat.format(utc, "%b %d, %Y", utc: true) == "Nov 01, 2026")
     }
 
     // MARK: Scales
@@ -124,6 +126,6 @@ struct VegaLiteEngineTests {
     @Test func timeUnitTruncatesInUTC() throws {
         let rows: [[String: VegaLiteValue]] = [["d": .string("2026-11-18")]]
         let result = try transformed(#"{"transform": [{"timeUnit": "utcyearmonth", "field": "d", "as": "m"}], "mark": "bar"}"#, rows)
-        #expect(result.value(result.rows[0], "m") == .number(try #require(VegaLiteDateParser.parse("2026-11-01"))))
+        #expect(result.value(result.rows[0], "m") == .number(try #require(VegaLiteDateParser.parse("2026-11-01T00:00:00Z"))))
     }
 }

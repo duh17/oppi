@@ -9,8 +9,27 @@ import Foundation
 /// A param sits on the layer that takes its taps or scrubs (GRAMMAR:
 /// "Define a param once per block, on one layer"). The readout reads the
 /// first layer with a `tooltip`, else the first drawn layer with x and y.
+///
+/// A chart the Vega engine drew (`VegaSceneLayout`) answers from its scene:
+/// every interactive data mark is a target of one layer, its readout is the
+/// item's tooltip, its legend chips hide series by colour, and it has no
+/// selection params (the engine's own selections are not live).
 struct VegaLiteInteraction: Sendable {
     typealias Spec = VegaLiteSpec
+
+    /// What a scene's targets read: one readout and one plot cell per target
+    /// row, and the mark type the cursor treats the layer as.
+    struct SceneReadouts: Sendable {
+        let lines: [[String]]
+        let cells: [CGRect]
+        let markType: Spec.MarkType
+        let hiddenSeries: Set<VegaLiteValue>
+    }
+
+    private enum Model: Sendable {
+        case native(VegaLiteLayoutBuilder)
+        case scene(SceneReadouts)
+    }
 
     /// A selection param and the layer whose marks set it.
     struct Site: Sendable {
@@ -46,7 +65,7 @@ struct VegaLiteInteraction: Sendable {
     /// The most series one card lists; the rest are counted.
     static let maxReadoutSeries = 8
 
-    private let model: VegaLiteLayoutBuilder
+    private let model: Model
     let size: CGSize
     let plot: CGRect
     /// Where each hit-tested layer drew its marks, indexed on first touch.
@@ -64,13 +83,15 @@ struct VegaLiteInteraction: Sendable {
     /// and where each row's mark was drawn, are worked out on first touch.
     private let seriesLayers: [Int]
     private let seriesRows = SeriesRows()
+    /// A scene's targets by view cell, sorted on first touch.
+    private let sceneCells = SceneCells()
 
     init(
         model: VegaLiteLayoutBuilder, size: CGSize, plot: CGRect,
         hits: [Int: [VegaLiteHitIndex.Target]], axes: [Int: VegaLiteHitIndex.Axis],
         legendChips: [LegendChip] = [], legendField: String? = nil
     ) {
-        self.model = model
+        self.model = .native(model)
         self.size = size
         self.plot = plot
         self.hits = HitIndexes(targets: hits, axes: axes)
@@ -88,6 +109,22 @@ struct VegaLiteInteraction: Sendable {
         }
         selectionParams = read
         filterParams = chart.filterParams
+    }
+
+    /// A scene's interaction: `targets` are layer 0, each target's `row`
+    /// indexing `readouts`.
+    init(scene readouts: SceneReadouts, size: CGSize, plot: CGRect, targets: [VegaLiteHitIndex.Target], legendChips: [LegendChip]) {
+        model = .scene(readouts)
+        self.size = size
+        self.plot = plot
+        hits = HitIndexes(targets: targets.isEmpty ? [:] : [0: targets], axes: [0: .x])
+        self.legendChips = legendChips
+        legendField = nil
+        sites = []
+        readoutLayer = targets.isEmpty ? nil : 0
+        seriesLayers = []
+        selectionParams = []
+        filterParams = []
     }
 
     /// Layers whose marks are hit-tested: every layer with a param, the
@@ -121,15 +158,54 @@ struct VegaLiteInteraction: Sendable {
     var brushSites: [Site] { sites.filter { $0.param.trigger == .drag } }
 
     /// The layer's mark type, for the cursor's dot.
-    func markType(layer: Int) -> Spec.MarkType { model.chart.layers[layer].mark.type }
+    func markType(layer: Int) -> Spec.MarkType {
+        switch model {
+        case .native(let builder): builder.chart.layers[layer].mark.type
+        case .scene(let scene): scene.markType
+        }
+    }
 
     /// The selection layers' marks for `selections`.
     func selectionItems(_ selections: VegaLiteSelections) -> [VegaLiteLayout.Item] {
-        model.selectionItems(selections)
+        guard case .native(let builder) = model else { return [] }
+        return builder.selectionItems(selections)
     }
 
     func readoutLines(layer: Int, row: Int) -> [String] {
-        model.readoutLines(layer: layer, row: row)
+        switch model {
+        case .native(let builder): builder.readoutLines(layer: layer, row: row)
+        case .scene(let scene): scene.lines.indices.contains(row) ? scene.lines[row] : []
+        }
+    }
+
+    /// The mark of `layer` nearest `point` along its axis. On a scene, only
+    /// among the marks of the view cell under the finger (a facet or concat
+    /// view), else of the nearest cell, so the cursor never jumps between them.
+    func nearest(layer: Int, to point: CGPoint) -> VegaLiteHitIndex.Target? {
+        guard case .scene(let scene) = model else { return indexes[layer]?.nearest(to: point) }
+        let cells = sceneCells.cells {
+            var byCell: [(rect: CGRect, targets: [VegaLiteHitIndex.Target])] = []
+            for target in indexes[layer]?.targets ?? [] {
+                let rect = scene.cells.indices.contains(target.row) ? scene.cells[target.row] : .zero
+                if let index = byCell.firstIndex(where: { $0.rect == rect }) {
+                    byCell[index].targets.append(target)
+                } else {
+                    byCell.append((rect, [target]))
+                }
+            }
+            return byCell.map { ($0.rect, VegaLiteHitIndex($0.targets, axis: .x)) }
+        }
+        func distance(_ rect: CGRect) -> CGFloat {
+            hypot(max(rect.minX - point.x, 0, point.x - rect.maxX), max(rect.minY - point.y, 0, point.y - rect.maxY))
+        }
+        return cells.min { distance($0.rect) < distance($1.rect) }?.index.nearest(to: point)
+    }
+
+    /// How far the cursor runs at `point`: the plot, or a scene's cell (a
+    /// facet or concat view) that holds the target.
+    func cursorSpan(row: Int) -> ClosedRange<CGFloat> {
+        guard case .scene(let scene) = model, scene.cells.indices.contains(row) else { return plot.minY ... plot.maxY }
+        return scene.cells[row].minY ... scene.cells[row].maxY
     }
 
     /// The readout card for `row` of `layer`. On a chart of several series
@@ -137,7 +213,7 @@ struct VegaLiteInteraction: Sendable {
     /// horizontal bars), each in its colour, under the category; otherwise
     /// it is the row's `tooltip` fields, else its x and y.
     func readout(layer: Int, row: Int, at point: CGPoint) -> Readout {
-        guard seriesLayers.contains(layer), model.hasSeries || seriesLayers.count > 1,
+        guard case .native(let model) = self.model, seriesLayers.contains(layer), model.hasSeries || seriesLayers.count > 1,
               let category = model.categoryValue(layer: layer, row: row) else {
             return Readout(header: nil, lines: readoutLines(layer: layer, row: row).map { .init(text: $0) }, points: [point])
         }
@@ -145,7 +221,7 @@ struct VegaLiteInteraction: Sendable {
         var points: [CGPoint] = []
         var more = 0
         let axis = model.categoryChannel(layer)
-        let maps = seriesRows.maps { seriesMaps() }
+        let maps = seriesRows.maps { seriesMaps(model) }
         for index in seriesLayers {
             var rows = maps.rows[index]?[category] ?? []
             if rows.isEmpty, !model.stepsThroughCategories(layer: index), let nearest = indexes[index]?.nearest(to: point),
@@ -170,7 +246,7 @@ struct VegaLiteInteraction: Sendable {
     }
 
     /// The series layers' rows by category, and where each row's mark was drawn.
-    private func seriesMaps() -> SeriesRows.Maps {
+    private func seriesMaps(_ model: VegaLiteLayoutBuilder) -> SeriesRows.Maps {
         var maps = SeriesRows.Maps()
         let indexes = indexes
         for index in seriesLayers {
@@ -207,7 +283,12 @@ struct VegaLiteInteraction: Sendable {
     }
 
     /// The series the legend hides now.
-    var hiddenSeries: Set<VegaLiteValue> { model.chart.hiddenSeries }
+    var hiddenSeries: Set<VegaLiteValue> {
+        switch model {
+        case .native(let builder): builder.chart.hiddenSeries
+        case .scene(let scene): scene.hiddenSeries
+        }
+    }
 
     /// A point param the spec binds to its legend (`bind: "legend"`): chips
     /// set it instead of hiding series.
@@ -253,6 +334,7 @@ struct VegaLiteInteraction: Sendable {
     /// The point selection a tap or scrub on `row` sets: the row's values
     /// of the param's fields. Nil when the layer's rows lack them all.
     func selection(_ site: Site, row: Int) -> VegaLiteSelection? {
+        guard case .native(let model) = self.model else { return nil }
         let table = model.chart.layers[site.layer].table
         guard table.rows.indices.contains(row) else { return nil }
         var fields: [String: VegaLiteValue] = [:]
@@ -265,7 +347,7 @@ struct VegaLiteInteraction: Sendable {
     /// The interval a brush from `start` to `end` (layout x) sets on a
     /// continuous x; nil on a category axis.
     func interval(_ site: Site, from start: CGFloat, to end: CGFloat) -> VegaLiteSelection? {
-        guard let field = site.param.fields.first,
+        guard case .native(let model) = self.model, let field = site.param.fields.first,
               let a = model.xValue(at: min(max(start, plot.minX), plot.maxX), layer: site.layer),
               let b = model.xValue(at: min(max(end, plot.minX), plot.maxX), layer: site.layer) else { return nil }
         return .interval(field: field, low: min(a, b), high: max(a, b))
@@ -274,7 +356,8 @@ struct VegaLiteInteraction: Sendable {
     /// The x span each interval this chart defines covers on its plot, for
     /// the brush band (another block's brush on the same field shows too).
     func brushSpans(_ selections: VegaLiteSelections) -> [ClosedRange<CGFloat>] {
-        brushSites.compactMap { site in
+        guard case .native(let model) = self.model else { return [] }
+        return brushSites.compactMap { site in
             guard case .interval(let field, let low, let high)? = selections[site.param.name],
                   field == site.param.fields.first,
                   let a = model.xPosition(of: low, layer: site.layer),
@@ -287,11 +370,13 @@ struct VegaLiteInteraction: Sendable {
     /// Whether a scrub over this layer steps through categories (a tick per
     /// bar) rather than along a continuous axis.
     func stepsThroughCategories(layer: Int) -> Bool {
-        model.stepsThroughCategories(layer: layer)
+        guard case .native(let model) = self.model else { return false }
+        return model.stepsThroughCategories(layer: layer)
     }
 
     /// The layer's value along its scrub axis for `row`, to tell categories apart.
     func category(layer: Int, row: Int) -> VegaLiteValue? {
+        guard case .native(let model) = self.model else { return nil }
         let layer = model.chart.layers[layer]
         guard layer.table.rows.indices.contains(row),
               let field = layer.encoding[.x]?.field.field ?? layer.encoding[.y]?.field.field else { return nil }
@@ -323,6 +408,21 @@ private final class HitIndexes: @unchecked Sendable {
             built = indexes
             targets = [:]
             return indexes
+        }
+    }
+}
+
+/// A scene's hit indexes by view cell, made the first time a finger asks.
+private final class SceneCells: @unchecked Sendable {
+    private let lock = NSLock()
+    private var built: [(rect: CGRect, index: VegaLiteHitIndex)]?
+
+    func cells(_ make: () -> [(rect: CGRect, index: VegaLiteHitIndex)]) -> [(rect: CGRect, index: VegaLiteHitIndex)] {
+        lock.withLock {
+            if let built { return built }
+            let cells = make()
+            built = cells
+            return cells
         }
     }
 }

@@ -17,11 +17,12 @@ struct VegaLiteMermaidChartTests {
     private func chart(_ source: String) throws -> VegaLiteChart {
         let outcome = VegaLiteChartLoader.mermaidChart(source)
         guard case .chart(let document) = outcome else { throw NotAChart(outcome: outcome) }
-        return document.chart
+        guard let chart = document.drawing.chart else { throw NotAChart(outcome: outcome) }
+        return chart
     }
 
     private func layout(_ source: String) throws -> VegaLiteLayout {
-        VegaLiteRenderer().layout(try chart(source), configuration: config)
+        VegaLiteRenderer().layout(.native(try chart(source)), configuration: config)
     }
 
     @Test func everyGalleryChartDrawsAsAChart() throws {
@@ -84,7 +85,7 @@ struct VegaLiteMermaidChartTests {
         #expect(bars.encoding[.y]?.field.scale?.domain == [.number(0), .number(10)])
         #expect(bars.mark.clip)
         #expect(chart.layers[1].mark.point)
-        let laidOut = VegaLiteRenderer().layout(chart, configuration: config)
+        let laidOut = VegaLiteRenderer().layout(.native(chart), configuration: config)
         // Six bars side by side in three bands, and one line.
         #expect(laidOut.markCount == 7)
     }

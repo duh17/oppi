@@ -14,10 +14,14 @@ import UIKit
 /// draws Mermaid, so it measures the block at its final height. The
 /// selection layers, cursor and readout draw above that raster
 /// (`VegaLiteChartInteractionView`), sharing selections with the other
-/// blocks of the message or document (`VegaLiteSelectionStore`). A block
-/// that cannot draw shows its card instead: "Can't draw natively" with its
-/// data and spec for a spec outside the subset, "Too large to draw here" for
-/// one over a budget. Charts take no Visual Markup comments.
+/// blocks of the message or document (`VegaLiteSelectionStore`). A spec
+/// outside the native subset arrives drawn by the Vega engine and shows the
+/// same way. A block that cannot draw shows its card instead: "Can't draw
+/// this chart" with the reason and spec for a spec no renderer draws (or
+/// the engine failed on), "Can't draw here" for data off the device, "Too
+/// large to draw here" for one over a budget, "Not drawn yet" while the engine
+/// is still finishing another chart that ran too long. Charts take no Visual
+/// Markup comments.
 @MainActor
 final class NativeVegaLiteBlockView: UIView {
     private let codeBlockView = NativeCodeBlockView()
@@ -164,7 +168,7 @@ final class NativeVegaLiteBlockView: UIView {
         codeBlockView.isHidden = true
         if let outcome = VegaLiteChartLoader.cached(code: code, source: source) {
             var drewInPlace = false
-            if drawsSynchronously, case .chart(let document) = outcome, document.chart.filterParams.isEmpty {
+            if drawsSynchronously, case .chart(let document) = outcome, document.filterParams.isEmpty {
                 drewInPlace = drawSynchronously(document, palette: palette)
             }
             if !drewInPlace { show(outcome) }
@@ -344,10 +348,10 @@ final class NativeVegaLiteBlockView: UIView {
         let renderer = VegaLiteRenderer(part: .still)
         let identity = VegaLiteRenderer.stillIdentity(document.identity)
         guard let layout = DocumentRenderPipeline.layoutGraphical(
-            renderer: renderer, document: document.chart, identity: identity, config: config
+            renderer: renderer, document: document.drawing, identity: identity, config: config
         ).result as? VegaLiteLayout,
             let image = DocumentRenderPipeline.renderInlineGraphicalImage(
-                renderer: renderer, document: document.chart, identity: identity, config: config, scale: 3
+                renderer: renderer, document: document.drawing, identity: identity, config: config, scale: 3
             ) else { return nil }
         return RasterBox(image: image.image, size: image.size, layout: layout)
     }
@@ -355,7 +359,7 @@ final class NativeVegaLiteBlockView: UIView {
     private func show(_ raster: RasterBox?, of document: VegaLiteChartDocument, palette: ThemePalette) {
         guard let raster else {
             show(.fallback(VegaLiteFallback(
-                title: document.chart.title, failure: .tooLarge("the chart is too large to draw at this size"),
+                title: document.title, failure: .tooLarge("the chart is too large to draw at this size"),
                 source: document.source
             )))
             return
@@ -412,7 +416,7 @@ final class NativeVegaLiteBlockView: UIView {
         setHeight(presentation.height)
         isAccessibilityElement = true
         accessibilityIdentifier = "vegaLite.chart.open"
-        accessibilityLabel = document?.chart.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
+        accessibilityLabel = document?.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
         accessibilityHint = String(localized: "Opens chart full screen")
         // One element: as an accessibility element the view hides its image and label.
         accessibilityTraits = interactionView.isAdjustable ? [.image, .button, .adjustable] : [.image, .button]
@@ -542,8 +546,9 @@ final class VegaLiteFallbackCardView: UIView {
             stack.addArrangedSubview(button)
         }
 
-        if case .tooLarge = fallback.failure {
-            return
+        switch fallback.failure {
+        case .tooLarge, .busy: return
+        case .invalid, .outside, .unavailable: break
         }
         let codeView = NativeCodeBlockView()
         codeView.apply(language: language, code: fallback.source, palette: palette, isOpen: false)
@@ -555,10 +560,11 @@ final class VegaLiteFallbackCardView: UIView {
 
     private static func heading(_ failure: VegaLiteFailure) -> (String, String) {
         switch failure {
-        case .outside: (String(localized: "Can't draw natively"), "chart.bar.xaxis")
+        case .outside: (String(localized: "Can't draw here"), "chart.bar.xaxis")
         case .tooLarge: (String(localized: "Too large to draw here"), "exclamationmark.triangle")
         case .invalid: (String(localized: "Can't draw this chart"), "exclamationmark.triangle")
         case .unavailable: (String(localized: "Can't read the chart's data"), "exclamationmark.triangle")
+        case .busy: (String(localized: "Not drawn yet"), "hourglass")
         }
     }
 
@@ -568,7 +574,7 @@ final class VegaLiteFallbackCardView: UIView {
         switch failure {
         case .outside: return String(localized: "This chart \(reason).")
         case .tooLarge: return String(localized: "The chart's data is over this device's budget: \(reason).")
-        case .invalid, .unavailable: return reason.prefix(1).uppercased() + reason.dropFirst() + "."
+        case .invalid, .unavailable, .busy: return reason.prefix(1).uppercased() + reason.dropFirst() + "."
         }
     }
 }

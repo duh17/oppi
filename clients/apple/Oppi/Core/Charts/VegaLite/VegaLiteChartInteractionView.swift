@@ -270,7 +270,7 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
 
     private func readoutTarget(_ interaction: VegaLiteInteraction, layer: Int, at point: CGPoint) -> VegaLiteHitIndex.Target? {
         if interaction.markType(layer: layer) == .arc { return interaction.slice(at: point)?.target }
-        return interaction.indexes[layer]?.nearest(to: point)
+        return interaction.nearest(layer: layer, to: point)
     }
 
     /// A haptic tick when the scrub reaches another mark: a new category, or
@@ -302,8 +302,9 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
             return
         }
         let anchor = toView(readout.point)
-        let top = toView(CGPoint(x: 0, y: interaction.plot.minY)).y
-        let bottom = toView(CGPoint(x: 0, y: interaction.plot.maxY)).y
+        let span = interaction.cursorSpan(row: readout.row)
+        let top = toView(CGPoint(x: 0, y: span.lowerBound)).y
+        let bottom = toView(CGPoint(x: 0, y: span.upperBound)).y
         let card = interaction.readout(layer: readout.layer, row: readout.row, at: readout.point)
         // The chart's own scrub layer (a rule on a condition) is the cursor
         // when it has one; a chart without draws a plain rule. A slice has none.

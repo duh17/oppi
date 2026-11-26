@@ -244,7 +244,7 @@ struct MermaidThemeContractTests {
         if MermaidParser.isChart(source) {
             guard case .chart(let document) = VegaLiteChartLoader.mermaidChart(source) else { return nil }
             let renderer = VegaLiteRenderer()
-            let layout = renderer.layout(document.chart, configuration: config)
+            let layout = renderer.layout(document.drawing, configuration: config)
             return Drawn(size: layout.size, isPlaceholder: false) { renderer.draw(layout, in: $0, at: .zero) }
         }
         let renderer = MermaidRenderer()

@@ -794,6 +794,7 @@ final class OppiApp {
         let footprintBefore = AppDiagnosticsService.currentFootprintMB()
 
         ToolRowRenderCache.evictAll()
+        VegaEngine.shared.release()
         let cacheStats = MarkdownSegmentCache.shared.snapshot()
         MarkdownSegmentCache.shared.clearAll()
 

@@ -30,20 +30,20 @@ struct VegaLiteChartLoaderTests {
     }
 
     private func rows(_ outcome: VegaLiteBlockOutcome?) -> Int? {
-        chart(outcome)?.chart.layers.first?.table.count
+        chart(outcome)?.drawing.chart?.layers.first?.table.count
     }
 
     @Test func anEditedDataFileDrawsItsNewRowsWhenShownAgain() async throws {
         let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
         let source = source(reading: file)
         let first = try #require(chart(await VegaLiteChartLoader.load(code: spec, source: source)))
-        #expect(first.chart.layers.first?.table.count == 2)
+        #expect(first.drawing.chart?.layers.first?.table.count == 2)
 
         file.data = Data("week,km\n1,40\n2,52\n3,61\n".utf8)
         // First paint still shows the chart it has; revalidation reads the new version.
         #expect(rows(VegaLiteChartLoader.cached(code: spec, source: source)) == 2)
         let fresh = try #require(chart(await VegaLiteChartLoader.revalidated(code: spec, source: source)))
-        #expect(fresh.chart.layers.first?.table.count == 3)
+        #expect(fresh.drawing.chart?.layers.first?.table.count == 3)
         #expect(fresh.identity != first.identity, "a new identity, so no render cache shows the old raster")
         #expect(rows(VegaLiteChartLoader.cached(code: spec, source: source)) == 3)
     }

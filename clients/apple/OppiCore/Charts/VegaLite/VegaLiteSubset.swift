@@ -55,6 +55,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
     case fileUnreadable
     case fileTooLarge
     case fileTooManyRows
+    case engineTooManyRows
 
     var template: String {
         switch self {
@@ -67,6 +68,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
         case .fileUnreadable: "{file} could not be read"
         case .fileTooLarge: "{file} is {size} (cap {cap} for {type})"
         case .fileTooManyRows: "{file} has {rows} rows (cap {cap})"
+        case .engineTooManyRows: "has {rows} rows for the chart engine (cap {cap})"
         }
     }
 

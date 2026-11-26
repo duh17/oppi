@@ -117,7 +117,7 @@
       "- Not on the review server: Rex and Herdr (terminal tools; Server Settings > Features), Sandbox workspaces, Server dictation, read aloud.",
       "",
       "NOTES",
-      "- Agent commands, tools, extensions, and installers run on the user's server, never on iOS. The app downloads no code: extension panels and the Skills and MCP Servers pages are native views drawn from server data, and a tap sends an action name back. HTML previews run in a WKWebView with network blocked and no native bridge.",
+      "- Agent commands, tools, extensions, and installers run on the user's server, never on iOS. The app downloads no code: extension panels and the Skills and MCP Servers pages are native views drawn from server data, and a tap sends an action name back. HTML previews run in a WKWebView with network blocked and no native bridge. Charts beyond the native set run the bundled Vega library in JavaScriptCore, offline; chart specs are JSON data, not code.",
       "- No public content, other users, or software catalog. The model provider applies its own filtering.",
       "- Third-party AI: Oppi names each model or voice provider and asks before first use (here: OpenRouter). Withdraw in Settings > Privacy & Security.",
       "- Push is optional and end-to-end encrypted; our relay cannot read alerts. It needs App Attest; the app works without it.",
