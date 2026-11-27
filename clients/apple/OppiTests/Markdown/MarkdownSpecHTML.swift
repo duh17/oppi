@@ -77,6 +77,8 @@ enum MarkdownSpecHTML {
             out += raw
         case .math(let math, _):
             out += "<div class=\"math\">\(escape(math.source))</div>\n"
+        case .divFence(let fence):
+            out += "<p>\(escape(fence.markup))</p>\n"
         }
     }
 
@@ -113,6 +115,7 @@ enum MarkdownSpecHTML {
         case .videoEmbed(let embed): "<video src=\"\(escape(embed.reference.target))\"></video>"
         case .audioEmbed(let embed): "<audio src=\"\(escape(embed.reference.target))\"></audio>"
         case .usdzEmbed(let embed): "<model src=\"\(escape(embed.reference.target))\"></model>"
+        case .dataEmbed(let embed): "<object data=\"\(escape(embed.reference.target))\"></object>"
         case .softBreak: "\n"
         case .hardBreak: "<br />\n"
         case .html(let raw): raw

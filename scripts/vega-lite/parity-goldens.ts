@@ -81,7 +81,8 @@ interface Case {
   geometry?: boolean;
 }
 
-const data = { name: "workouts" };
+/** Each case reads the one workouts file: the engine gets its rows inline, the native test its table. */
+const data = { url: "workouts.csv" };
 const km = { field: "km", type: "quantitative" };
 const watts = { field: "watts", type: "quantitative" };
 
@@ -539,7 +540,7 @@ async function run(
   const { vega, vegaLite } = loadEngine();
   const inlined = JSON.parse(
     JSON.stringify(spec).replace(
-      '{"name":"workouts"}',
+      '{"url":"workouts.csv"}',
       JSON.stringify({ values: rows(csv) }),
     ),
   );

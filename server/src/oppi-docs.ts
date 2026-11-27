@@ -10,14 +10,15 @@ export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
   "",
   "- Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text. A target without an extension opens the file, then its `.md` note, then the folder.",
-  "- Embed local images, audio, video or 3D models (USDZ, USD, STL, OBJ, PLY) with ![[path]] or ![alt](path); [[path]] only links. Remote https images load on tap.",
+  "- Show a local file in place with ![[path]] or ![alt](path): images, audio, video, 3D models (USDZ, USD, STL, OBJ, PLY), CSV/TSV tables and GeoJSON/TopoJSON maps; [[path]] only links. Remote https images load on tap.",
   "- Relative paths resolve from this session's checkout root (its worktree, if any), not the shell's cwd. Use ~/ or absolute paths for anything else, including paths another session, subagent or tool reports; in a sandbox, use sandbox paths. Check that a file exists before you link or embed it.",
   // Every oppi:// link here is a protocol/links.json vector (oppi-docs.test.ts), which Apple's
   // PaneLinkCodecTests decodes, so the guide never teaches a link the app cannot open.
   "- Link a session as [label](oppi://session/<full-session-id>), never as history://, agent:// or proc://.",
   "- ```mermaid renders only flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, mindmap, xychart, journey, quadrantChart, gitGraph, sankey and kanban.",
   "- ```geojson and ```topojson render a map.",
-  '- ```vega-lite draws a native chart (Altair `chart.to_json()` works). Data: `data.url` to a workspace CSV/TSV/JSON, or `"data": {"name": "N"}` for a ```csv id=N fence in the same message.',
+  "- ```vega-lite draws a native chart (Altair `chart.to_json()` works) from `data.url` (a workspace CSV/TSV/JSON) or `data.values`. Charts, tables and maps in one message link through shared column names.",
+  "- A ::: {layout-ncol=2} line, the blocks, then a ::: line put those blocks side by side; they stack on a phone.",
   "- Inline and display math render, with align, gather, cases, matrices, \\color, \\overset, \\substack and \\tag; \\newcommand, array, multline, \\cancel, \\not and \\textbf show as source.",
   "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr> and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.",
   "- Linked CSV, HTML, Org, .mmd, GeoJSON and PDF files open in viewers.",

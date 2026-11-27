@@ -1,6 +1,6 @@
 import UIKit
 
-/// Reads a finished document's charts and ` ```csv src= ` tables ahead
+/// Reads a finished document's charts and embedded table and map files ahead
 /// (`VegaLiteChartLoader.prefetch`) and shows one line of progress while it
 /// does (`progressView`), for a note in the reader or a long message in chat.
 /// The text and the blocks' reserved frames show at once; the line counts the
@@ -11,17 +11,18 @@ final class DocumentBlockPrefetch {
     private var task: Task<Void, Never>?
     private var document: String?
 
-    /// Starts reading `document`'s blocks, unless it is the document already
-    /// being read; a document with none shows nothing.
-    func start(document: String, source: VegaLiteChartLoader.Source, palette: ThemePalette) {
+    /// Starts reading the blocks of `document`, built as `segments`, unless it
+    /// is the document already being read; a document with none shows nothing.
+    func start(document: String, segments: [FlatSegment], access: MarkdownResourceAccess, palette: ThemePalette) {
         guard document != self.document else { return }
         cancel()
         self.document = document
-        guard UTF8Search.range(of: "vega-lite", in: document) != nil || UTF8Search.range(of: "src=", in: document) != nil else { return }
+        let blocks = VegaLiteChartLoader.prefetchBlocks(in: segments)
+        guard !blocks.isEmpty else { return }
         let view = progressView
         view.palette = palette
         task = Task {
-            await VegaLiteChartLoader.prefetch(document: document, source: source) { ready, total in
+            await VegaLiteChartLoader.prefetch(blocks: blocks, access: access) { ready, total in
                 view.show(ready: ready, of: total)
             }
         }

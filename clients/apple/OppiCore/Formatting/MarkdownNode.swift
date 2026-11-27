@@ -37,6 +37,9 @@ indirect enum MarkdownBlock: Equatable, Sendable {
     /// closing line has not arrived (streaming) or never does; the block then
     /// runs to the end of its container.
     case math(MarkdownMath, isClosed: Bool)
+    /// One line of a Pandoc fenced div (`::: {layout-ncol=2}`, `:::`). The
+    /// blocks between an opening and a closing line stay where they are.
+    case divFence(MarkdownDivFence)
 
     struct TaskItem: Equatable, Sendable {
         let checked: Bool
@@ -81,6 +84,10 @@ indirect enum MarkdownInline: Equatable, Sendable {
     /// `FilePreviewCategory.model3D` file). Produced by the wiki-link rewriter
     /// after origin and file-type checks succeed.
     case usdzEmbed(MarkdownUSDZEmbed)
+    /// Oppi-native `![[laps.csv]]` / `![](route.geojson)` embed of a data
+    /// file, drawn as a table or a map. Produced by the wiki-link rewriter
+    /// after origin and file-type checks succeed.
+    case dataEmbed(MarkdownDataEmbed)
     case softBreak
     case hardBreak
     case html(String)
@@ -187,6 +194,7 @@ func plainText(from inlines: [MarkdownInline]) -> String {
         case .videoEmbed(let embed): return embed.displayLabel
         case .audioEmbed(let embed): return embed.displayLabel
         case .usdzEmbed(let embed): return embed.displayLabel
+        case .dataEmbed(let embed): return embed.displayLabel
         case .softBreak: return " "
         case .hardBreak: return "\n"
         case .html(let s): return MarkdownBadge(markup: s)?.text ?? s

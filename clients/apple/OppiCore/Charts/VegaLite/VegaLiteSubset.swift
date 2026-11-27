@@ -51,12 +51,6 @@ enum VegaLiteSubset {
         "year", "month", "date", "day", "hours",
     ]
     static let expressionConstants: Set<String> = ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"]
-    /// Fences whose `id=NAME` makes their text the message's data, read by `"data": {"name": "NAME"}`.
-    static let namedDataFenceLanguages: Set<String> = ["csv", "tsv"]
-    /// Fences whose `src=FILE` reads their table from a file beside the document.
-    static let sourceFenceLanguages: Set<String> = ["csv", "tsv"]
-    /// Fences that link with the charts by column name (`VegaLiteLinking`).
-    static let linkedFenceLanguages: Set<String> = ["csv", "tsv", "geojson", "topojson"]
 }
 
 /// The reasons the app and `scripts/vega-lite/check-view.ts` both print, so the reason an agent
@@ -66,8 +60,6 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
     case invalidJSON
     case notLocalFile
     case dataNeedsSource
-    case namedDataMissing
-    case namedDataDuplicate
     case inlineTooManyRows
     case fileUnreadable
     case fileTooLarge
@@ -78,9 +70,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
         switch self {
         case .invalidJSON: "the spec is not valid JSON"
         case .notLocalFile: "reads `{url}`; data must be a local file"
-        case .dataNeedsSource: "data needs a `url`, `values` or `name`"
-        case .namedDataMissing: "no data named {name} in this message"
-        case .namedDataDuplicate: "two `{name}` data blocks in this message"
+        case .dataNeedsSource: "data needs a `url` or `values`"
         case .inlineTooManyRows: "has {rows} inline rows (cap {cap}); put them in a file"
         case .fileUnreadable: "{file} could not be read"
         case .fileTooLarge: "{file} is {size} (cap {cap} for {type})"
@@ -89,7 +79,7 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
         }
     }
 
-    /// The reason with its placeholders filled: `\{name\}`, `\{url\}`, `\{file\}`, `\{size\}`, `\{cap\}`, `\{type\}`, `\{rows\}`.
+    /// The reason with its placeholders filled: `\{url\}`, `\{file\}`, `\{size\}`, `\{cap\}`, `\{type\}`, `\{rows\}`.
     func text(_ values: [String: String] = [:]) -> String {
         var text = template
         for (key, value) in values { text = text.replacingOccurrences(of: "{\(key)}", with: value) }

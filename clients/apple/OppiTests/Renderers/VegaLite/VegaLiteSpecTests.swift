@@ -23,7 +23,7 @@ struct VegaLiteSpecTests {
             let selectionTypes, selectionEncodings, selectionEvents, selectionBindings: [String]
             struct Limits: Decodable { let specBytes, inlineRows, csvBytes, jsonBytes, parsedRows, engineRows: Int }
             let limits: Limits
-            let namedDataFenceLanguages, sourceFenceLanguages, linkedFenceLanguages: [String]
+            let linkedLanguages: [String]
             let reasons: [String: String]
         }
         let table = try JSONDecoder().decode(Table.self, from: ProtocolFixtures.data("vega-lite-subset.json"))
@@ -61,9 +61,8 @@ struct VegaLiteSpecTests {
         #expect(table.limits.jsonBytes == VegaLiteBudget.jsonBytes)
         #expect(table.limits.parsedRows == VegaLiteBudget.parsedRows)
         #expect(table.limits.engineRows == VegaEngine.maxRows)
-        #expect(Set(table.namedDataFenceLanguages) == VegaLiteSubset.namedDataFenceLanguages)
-        #expect(Set(table.sourceFenceLanguages) == VegaLiteSubset.sourceFenceLanguages)
-        #expect(Set(table.linkedFenceLanguages) == VegaLiteSubset.linkedFenceLanguages)
+        // The fences and embedded files that draw as linked tables and maps.
+        #expect(Set(table.linkedLanguages) == Set(MarkdownDataKind.allCases.map(\.rawValue)))
         // The checker prints these templates too: an agent reads the card's reason from it.
         #expect(table.reasons == VegaLiteReason.templates)
 

@@ -46,12 +46,11 @@ struct LinkedSelectionPerfBench {
     }()
 
     /// A stream chart over km: a line, which follows a scrub with its cursor
-    /// and readout. `data` is a named fence, or a file the message's workspace serves.
-    private static func streamChart(_ field: String, data: String) -> String {
-        let source = data.hasSuffix(".csv") ? #"{"url": "\#(data)"}"# : #"{"name": "\#(data)"}"#
-        return """
+    /// and readout. `file` is one the message's workspace serves.
+    private static func streamChart(_ field: String, file: String) -> String {
+        """
         ```vega-lite
-        {"title": "\(field)", "data": \(source), "height": 110, "mark": "line",
+        {"title": "\(field)", "data": {"url": "\(file)"}, "height": 110, "mark": "line",
          "encoding": {"x": {"field": "km", "type": "quantitative"}, "y": {"field": "\(field)", "type": "quantitative"}}}
         ```
         """
@@ -63,15 +62,13 @@ struct LinkedSelectionPerfBench {
         }.joined(separator: "\n") + "\n"
     }
 
-    private static func streamData(_ name: String, rows: Int) -> String {
-        "```csv id=\(name)\n\(streamRows(rows))```"
-    }
-
     @Test
     func aScrubFrameOverAFiveThousandRowTableAndATenThousandVertexRoute() async throws {
-        let document = [Self.streamData("laps", rows: 30), Self.streamChart("hr", data: "laps"), Self.table, Self.route]
+        let document = ["![[laps.csv]]", Self.streamChart("hr", file: "laps.csv"), Self.table, Self.route]
             .joined(separator: "\n\n")
-        let frame = try await Self.scrubFrame(document, files: [:], charts: 1, prefix: "linked")
+        let frame = try await Self.scrubFrame(
+            document, files: ["laps.csv": Data(Self.streamRows(30).utf8)], charts: 1, prefix: "linked"
+        )
         #expect(frame.map.accessibilityValue?.hasSuffix("1 points") == true, "The map marks the one vertex nearest the scrub")
         let grid = try #require(Self.first(DelimitedTableRenderView.self, in: frame.table))
         #expect(grid.highlightedRows.count == 1, "The table marks the one row nearest the scrub")
@@ -82,7 +79,7 @@ struct LinkedSelectionPerfBench {
     /// one stream file, as a dashboard's do.
     @Test
     func aScrubFrameDrivingFourTenThousandRowChartsATableAndARoute() async throws {
-        let charts = ["hr", "pace", "cadence", "km"].map { Self.streamChart($0, data: "stream.csv") }
+        let charts = ["hr", "pace", "cadence", "km"].map { Self.streamChart($0, file: "stream.csv") }
         let document = (charts + [Self.table, Self.route]).joined(separator: "\n\n")
         let frame = try await Self.scrubFrame(
             document, files: ["stream.csv": Data(Self.streamRows(Self.chartRows).utf8)], charts: 4, prefix: "linked.four_charts"
@@ -137,7 +134,7 @@ struct LinkedSelectionPerfBench {
         }
         let cards = all(UILabel.self, in: markdown).filter { $0.accessibilityIdentifier == "vegaLite.card.reason" }.compactMap(\.text)
         #expect(charts.count == expected, "Every chart drew before the scrub; cards: \(cards)")
-        // The big table is the last: a named data fence sharing km is a table too.
+        // The big table is the last: the embedded laps file is a table too.
         let table = try #require(all(NativeDataTableBlockView.self, in: markdown).last)
         let map = try #require(first(NativeGeoJSONBlockView.self, in: markdown))
         let store = markdown.vegaLiteSelections

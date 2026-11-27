@@ -155,6 +155,8 @@ enum MarkdownInlineRenderer {
                 appendEmbed(embed.displayLabel, embed.reference, context)
             case .usdzEmbed(let embed):
                 appendEmbed(embed.displayLabel, embed.reference, context)
+            case .dataEmbed(let embed):
+                appendEmbed(embed.displayLabel, embed.reference, context)
             case .softBreak:
                 appendText(style.faces == nil ? "\n" : " ", context)
             case .hardBreak:

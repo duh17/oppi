@@ -282,10 +282,10 @@ final class AssistantMarkdownSegmentApplier {
     private var geoJSONViews: [Int: NativeGeoJSONBlockView] = [:]
     /// References to Vega-Lite chart views for in-place updates.
     private var vegaLiteViews: [Int: NativeVegaLiteBlockView] = [:]
-    /// References to linked ` ```csv ` table views for in-place updates.
+    /// References to linked ` ```csv ` and embedded table views for in-place updates.
     private var dataTableViews: [Int: NativeDataTableBlockView] = [:]
-    /// The message's named inline data, kept for the Markdown text it was read from.
-    private var namedDataCache: (content: String, data: VegaLiteNamedData)?
+    /// `::: {layout-ncol=N}` rows, each drawing its cells with appliers of its own.
+    private var layoutViews: [Int: MarkdownLayoutRowView] = [:]
     /// References to LaTeX block views for in-place updates.
     private var latexViews: [Int: NativeLatexBlockView] = [:]
     private var sourceLineRanges: [ClosedRange<Int>?] = []
@@ -316,12 +316,18 @@ final class AssistantMarkdownSegmentApplier {
         for view in videoViews.values {
             view.setPlaybackVisible(visible)
         }
+        for row in layoutViews.values {
+            row.setVideoPlaybackVisible(visible)
+        }
     }
 
     func stopVideoPlayback() {
         videoPlaybackVisible = false
         for view in videoViews.values {
             view.prepareForRemoval()
+        }
+        for row in layoutViews.values {
+            row.stopVideoPlayback()
         }
     }
 
@@ -365,6 +371,9 @@ final class AssistantMarkdownSegmentApplier {
         for tableView in tableViews.values {
             tableView.fit(toWidth: width)
         }
+        for row in layoutViews.values {
+            row.fit(toWidth: width)
+        }
     }
 
     /// The host learned the width it lays this content out at after the
@@ -375,6 +384,24 @@ final class AssistantMarkdownSegmentApplier {
         for mermaidView in mermaidViews.values {
             mermaidView.adoptHostLayoutWidth(width)
         }
+        for row in layoutViews.values {
+            row.adoptHostLayoutWidth(width)
+        }
+    }
+
+    /// A layout cell's applier: draws into `stack` as this one draws, for the
+    /// same host.
+    private func makeCellApplier(_ stack: UIStackView) -> AssistantMarkdownSegmentApplier {
+        let applier = AssistantMarkdownSegmentApplier(stackView: stack, textViewDelegate: textViewDelegate)
+        applier.taskControlHandler = taskControlHandler
+        applier.sizesTextBlocks = sizesTextBlocks
+        applier.videoPlaybackVisible = videoPlaybackVisible
+        applier.preparesImagesForDisplay = preparesImagesForDisplay
+        applier.imagePreparationContext = imagePreparationContext
+        applier.onImageDisplayHeightChange = onImageDisplayHeightChange
+        applier.onImagePreparedGeometry = onImagePreparedGeometry
+        applier.onVideoPreparedGeometry = onVideoPreparedGeometry
+        return applier
     }
 
     /// Chat folds a long table behind "Show N more rows"; the reader and export
@@ -397,7 +424,7 @@ final class AssistantMarkdownSegmentApplier {
 
     init(
         stackView: UIStackView,
-        textViewDelegate: any UITextViewDelegate,
+        textViewDelegate: (any UITextViewDelegate)?,
         chunkSettleMotionAllowed: @escaping @MainActor @Sendable () -> Bool = MarkdownChunkSettleMotionGate.allowsCurrentEnvironment,
         chunkSettleAnimationDriver: MarkdownChunkSettleAnimationDriver = UIKitMarkdownChunkSettleAnimationDriver()
     ) {
@@ -423,6 +450,9 @@ final class AssistantMarkdownSegmentApplier {
         for view in usdzViews.values {
             view.prepareForRemoval()
         }
+        for row in layoutViews.values {
+            row.prepareForRemoval()
+        }
 
         for view in stackView.arrangedSubviews {
             stackView.removeArrangedSubview(view)
@@ -440,6 +470,7 @@ final class AssistantMarkdownSegmentApplier {
         geoJSONViews.removeAll()
         vegaLiteViews.removeAll()
         dataTableViews.removeAll()
+        layoutViews.removeAll()
         latexViews.removeAll()
         renderedSegmentSignatures = []
         renderedBuildContext = nil
@@ -714,7 +745,7 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mermaidView)
             mermaidViews[index] = mermaidView
 
-        case .geoJSONMap(let code, let kind):
+        case .geoJSONMap(let data):
             let mapView = NativeGeoJSONBlockView()
             let isOpen = isOpenStreamingCodeFence(
                 at: index,
@@ -725,15 +756,14 @@ final class AssistantMarkdownSegmentApplier {
             mapView.configureReviewCommentSelection(
                 router: config.reviewCommentSelectionRouter,
                 sourceContext: assistantCodeBlockSourceContext(
-                    language: kind == .topojson ? "topojson" : "geojson",
+                    language: data.kind.rawValue,
                     config: config,
                     lineRange: sourceLineRange(at: index)
                 )
             )
             applyGeoJSON(
                 mapView,
-                code: code,
-                kind: kind,
+                data: data,
                 isOpen: isOpen,
                 config: config,
                 palette: palette
@@ -741,13 +771,11 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(mapView)
             geoJSONViews[index] = mapView
 
-        case .dataTable(let code, let fence, let sourceDirectory):
+        case .dataTable(let data):
             let tableView = NativeDataTableBlockView()
             applyDataTable(
                 tableView,
-                code: code,
-                fence: fence,
-                sourceDirectory: sourceDirectory,
+                data: data,
                 isOpen: isOpenStreamingCodeFence(
                     at: index,
                     segmentCount: segmentCount,
@@ -759,6 +787,23 @@ final class AssistantMarkdownSegmentApplier {
             )
             stackView.addArrangedSubview(tableView)
             dataTableViews[index] = tableView
+
+        case .layout(let layout):
+            // Weak: this applier holds the row. Only it applies the row (the
+            // reader rebuilds a row rather than parking it), so it is there
+            // whenever the row makes a cell; the plain applier only fills the type.
+            let row = MarkdownLayoutRowView { [weak self] stack in
+                guard let self else { return AssistantMarkdownSegmentApplier(stackView: stack, textViewDelegate: nil) }
+                return self.makeCellApplier(stack)
+            }
+            row.apply(
+                layout,
+                config: config,
+                hasUnclosedCodeFence: config.isStreaming && index == segmentCount - 1 && hasUnclosedCodeFence,
+                width: preparationWidth
+            )
+            stackView.addArrangedSubview(row)
+            layoutViews[index] = row
 
         case .vegaLiteChart(let code, let sourceDirectory, let syntax):
             let chartView = NativeVegaLiteBlockView()
@@ -886,6 +931,9 @@ final class AssistantMarkdownSegmentApplier {
             if let usdz = view as? NativeMarkdownUSDZView {
                 usdz.prepareForRemoval()
             }
+            if let row = view as? MarkdownLayoutRowView {
+                row.prepareForRemoval()
+            }
             stackView.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
@@ -903,6 +951,7 @@ final class AssistantMarkdownSegmentApplier {
             geoJSONViews.removeValue(forKey: index)
             vegaLiteViews.removeValue(forKey: index)
             dataTableViews.removeValue(forKey: index)
+            layoutViews.removeValue(forKey: index)
             latexViews.removeValue(forKey: index)
         }
 
@@ -1107,7 +1156,7 @@ final class AssistantMarkdownSegmentApplier {
                     preferredDisplayWidth: preparationWidth
                 )
 
-            case .geoJSONMap(let code, let kind):
+            case .geoJSONMap(let data):
                 if let mapView = geoJSONViews[index] {
                     let isOpen = config.isStreaming
                         && index == segments.count - 1
@@ -1115,33 +1164,38 @@ final class AssistantMarkdownSegmentApplier {
                     mapView.configureReviewCommentSelection(
                         router: config.reviewCommentSelectionRouter,
                         sourceContext: assistantCodeBlockSourceContext(
-                            language: kind == .topojson ? "topojson" : "geojson",
+                            language: data.kind.rawValue,
                             config: config,
                             lineRange: sourceLineRange(at: index)
                         )
                     )
                     applyGeoJSON(
                         mapView,
-                        code: code,
-                        kind: kind,
+                        data: data,
                         isOpen: isOpen,
                         config: config,
                         palette: palette
                     )
                 }
 
-            case .dataTable(let code, let fence, let sourceDirectory):
+            case .dataTable(let data):
                 if let tableView = dataTableViews[index] {
                     applyDataTable(
                         tableView,
-                        code: code,
-                        fence: fence,
-                        sourceDirectory: sourceDirectory,
+                        data: data,
                         isOpen: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
                         config: config,
                         palette: palette
                     )
                 }
+
+            case .layout(let layout):
+                layoutViews[index]?.apply(
+                    layout,
+                    config: config,
+                    hasUnclosedCodeFence: config.isStreaming && index == segments.count - 1 && hasUnclosedCodeFence,
+                    width: preparationWidth
+                )
 
             case .vegaLiteChart(let code, let sourceDirectory, let syntax):
                 if let chartView = vegaLiteViews[index] {
@@ -1518,50 +1572,49 @@ final class AssistantMarkdownSegmentApplier {
 
     private func applyGeoJSON(
         _ mapView: NativeGeoJSONBlockView,
-        code: String,
-        kind: GeoJSONViewerPlan.Kind,
+        data: MarkdownDataBlock,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
     ) {
-        if isOpen {
-            mapView.applyAsCode(
-                language: kind == .topojson ? "topojson" : "geojson",
-                code: code,
-                palette: palette,
-                isOpen: true
-            )
-            return
-        }
+        let categories = VegaLiteChartLoader.linkedColumns(in: config.content).categories
         // An export captures a still of the map it prepared: a live map has no
         // tiles to draw off screen and captures as an empty box.
-        if config.renderingMode == .export,
-           mapView.applyAsStill(code: code, kind: kind, width: preparationWidth ?? 0) { return }
-        mapView.applyAsMap(
-            code: code,
-            kind: kind,
-            categories: VegaLiteChartLoader.linkedColumns(in: config.content).categories,
-            palette: palette
-        )
+        let stillWidth = config.renderingMode == .export ? preparationWidth ?? 0 : nil
+        switch data {
+        case .fence(let kind, let code):
+            if isOpen {
+                mapView.applyAsCode(language: kind.rawValue, code: code, palette: palette, isOpen: true)
+                return
+            }
+            let mapKind: GeoJSONViewerPlan.Kind = kind == .topojson ? .topojson : .geojson
+            if let stillWidth, mapView.applyAsStill(code: code, kind: mapKind, width: stillWidth) { return }
+            mapView.applyAsMap(code: code, kind: mapKind, categories: categories, palette: palette)
+        case .file(let embed):
+            mapView.applyAsMap(
+                file: embed,
+                access: config.resourceAccess,
+                categories: categories,
+                palette: palette,
+                stillWidth: stillWidth
+            )
+        }
     }
 
     private func applyDataTable(
         _ tableView: NativeDataTableBlockView,
-        code: String,
-        fence: MarkdownFenceInfo,
-        sourceDirectory: String?,
+        data: MarkdownDataBlock,
         isOpen: Bool,
         config: AssistantMarkdownContentView.Configuration,
         palette: ThemePalette
     ) {
-        guard !isOpen else {
-            tableView.applyAsCode(code: code, language: fence.language, palette: palette, isOpen: true)
+        if isOpen, case .fence(let kind, let code) = data {
+            tableView.applyAsCode(code: code, language: kind.rawValue, palette: palette, isOpen: true)
             return
         }
         tableView.applyAsTable(
-            code: code,
-            fence: fence,
-            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: sourceDirectory),
+            data,
+            access: config.resourceAccess,
             categories: VegaLiteChartLoader.linkedColumns(in: config.content).categories,
             palette: palette
         )
@@ -1585,8 +1638,6 @@ final class AssistantMarkdownSegmentApplier {
             source: VegaLiteChartLoader.Source(
                 resourceAccess: config.resourceAccess,
                 sourceDirectory: sourceDirectory,
-                // A Mermaid chart's data is inline.
-                namedData: syntax == .vegaLite ? namedData(in: config.content) : VegaLiteNamedData(),
                 syntax: syntax
             ),
             palette: palette,
@@ -1597,15 +1648,6 @@ final class AssistantMarkdownSegmentApplier {
             availableWidth: preparationWidth,
             drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously
         )
-    }
-
-    /// The message's named inline data (` ```csv id=NAME ` fences), read once per distinct
-    /// Markdown text and only when a chart needs it.
-    private func namedData(in content: String) -> VegaLiteNamedData {
-        if let namedDataCache, namedDataCache.content == content { return namedDataCache.data }
-        let data = VegaLiteChartLoader.namedData(in: content)
-        namedDataCache = (content, data)
-        return data
     }
 
     private func applyMermaid(
@@ -1766,12 +1808,13 @@ private enum SegmentSignature: Equatable {
     case geoJSONMap
     case vegaLiteChart
     case dataTable
+    case layout
     case latexBlock
 
     /// Streaming tail whose rendered content can change when a later block appears.
     var isMutableStreamingTail: Bool {
         switch self {
-        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .dataTable, .latexBlock:
+        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .dataTable, .layout, .latexBlock:
             true
         case .table, .thematicBreak, .image, .video, .audio, .usdz:
             false
@@ -1804,6 +1847,8 @@ private enum SegmentSignature: Equatable {
             self = .vegaLiteChart
         case .dataTable:
             self = .dataTable
+        case .layout:
+            self = .layout
         case .latexBlock:
             self = .latexBlock
         }

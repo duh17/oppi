@@ -71,29 +71,6 @@ struct VegaLiteDeadline: Sendable {
     }
 }
 
-/// A named inline data fence (` ```csv id=rows `) as the document wrote it.
-struct VegaLiteNamedSource: Equatable, Sendable {
-    /// The fence language, which is also the format its text parses as (`csv`, `tsv`).
-    let language: String
-    let text: String
-}
-
-/// A message's named inline data. Resolution is document-scoped and order-independent: a chart
-/// reads `"data": {"name": "rows"}` from a fence anywhere in the same message.
-struct VegaLiteNamedData: Equatable, Sendable {
-    private(set) var sources: [String: VegaLiteNamedSource] = [:]
-    /// Names two fences share. A chart cannot tell which one it means, so both stay unread.
-    private(set) var duplicates: Set<String> = []
-
-    var isEmpty: Bool { sources.isEmpty }
-
-    subscript(name: String) -> VegaLiteNamedSource? { sources[name] }
-
-    mutating func add(_ source: VegaLiteNamedSource, name: String) {
-        if sources[name] != nil { duplicates.insert(name) } else { sources[name] = source }
-    }
-}
-
 /// Rows of one data source, column-major by name and row-major in storage.
 /// Transforms append columns; every row has every column.
 struct VegaLiteTable: Equatable, Sendable {

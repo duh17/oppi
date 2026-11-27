@@ -4,7 +4,8 @@ import Foundation
 /// `ResourceReference` pipeline, and classifies bang embeds after origin checks.
 ///
 /// Supported wiki syntax: `[[target]]`, `[[target|label]]`, and `![[target]]` /
-/// `![alt](path)` embeds of Oppi-backed image, audio, video, or a 3D model.
+/// `![alt](path)` embeds of Oppi-backed image, audio, video, a 3D model, or a
+/// data file drawn as a table (`csv`, `tsv`) or a map (`geojson`, `topojson`).
 ///
 /// The raw target stays unresolved. A workspace-relative file candidate travels
 /// beside it so tap-time resolution can compare that candidate with exact Oppi
@@ -190,7 +191,7 @@ enum MarkdownWikiLinkRewriter {
                 rows: rows.map { row in row.map { rewrite(inlines: $0, context: linking) } },
                 alignments: alignments
             )
-        case .codeBlock, .thematicBreak, .htmlBlock, .math:
+        case .codeBlock, .thematicBreak, .htmlBlock, .math, .divFence:
             return block
         }
     }
@@ -223,7 +224,7 @@ enum MarkdownWikiLinkRewriter {
                     source: source,
                     context: context
                 ))
-            case .code, .videoEmbed, .audioEmbed, .usdzEmbed, .softBreak, .hardBreak, .html, .math:
+            case .code, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .softBreak, .hardBreak, .html, .math:
                 result.append(inline)
             }
         }
@@ -319,6 +320,7 @@ enum MarkdownWikiLinkRewriter {
         case video(MarkdownVideoEmbed)
         case audio(MarkdownAudioEmbed)
         case usdz(MarkdownUSDZEmbed)
+        case data(MarkdownDataEmbed)
         case fileLink(MarkdownInline)
         case remoteImage(source: String)
         case failClosed
@@ -350,6 +352,8 @@ enum MarkdownWikiLinkRewriter {
             return [.audioEmbed(embed)]
         case .usdz(let embed):
             return [.usdzEmbed(embed)]
+        case .data(let embed):
+            return [.dataEmbed(embed)]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage, .failClosed:
@@ -386,6 +390,8 @@ enum MarkdownWikiLinkRewriter {
             return [.audioEmbed(embed)]
         case .usdz(let embed):
             return [.usdzEmbed(embed)]
+        case .data(let embed):
+            return [.dataEmbed(embed)]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage(let remoteSource):
@@ -437,6 +443,17 @@ enum MarkdownWikiLinkRewriter {
         // Origin is an allowed workspace or owner-host file. FileKind decides
         // the embed category only after that origin check.
         let fileKind = FileKind.detect(from: classified.path)
+        if let kind = MarkdownDataKind(fileKind: fileKind) {
+            return .data(MarkdownDataEmbed(
+                reference: embedReference(
+                    rawTarget: trimmed,
+                    classified: classified,
+                    visibleLabel: visibleLabel,
+                    context: context
+                ),
+                kind: kind
+            ))
+        }
         switch fileKind.previewCategory {
         case .image:
             return .image(source: classified.path)
@@ -477,9 +494,13 @@ enum MarkdownWikiLinkRewriter {
         }
     }
 
+    /// A remote image loads on tap; remote media and data files are never
+    /// fetched from the internet.
     private static func remoteImageOrFailClosedAV(_ source: String) -> BangEmbedOutcome {
         let typePath = URL(string: source)?.path ?? source
-        switch FileKind.detect(from: typePath).previewCategory {
+        let fileKind = FileKind.detect(from: typePath)
+        guard MarkdownDataKind(fileKind: fileKind) == nil else { return .failClosed }
+        switch fileKind.previewCategory {
         case .video, .audio, .model3D:
             return .failClosed
         default:

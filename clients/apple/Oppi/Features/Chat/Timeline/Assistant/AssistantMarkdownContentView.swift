@@ -392,7 +392,8 @@ final class AssistantMarkdownContentView: UIView {
         if config.renderingMode == .live, !config.isStreaming {
             blockPrefetch.start(
                 document: config.content,
-                source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: config.sourceDirectory),
+                segments: build.segments,
+                access: config.resourceAccess,
                 palette: config.themeID.palette
             )
         } else {

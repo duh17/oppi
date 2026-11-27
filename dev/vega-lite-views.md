@@ -4,7 +4,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 ## The contract
 
-`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, named-data fence languages, and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it before a block is sent. Change all three together.
+`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, the languages that draw as linked tables and maps (`MarkdownDataKind`), and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it before a block is sent. Change all three together.
 
 Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
 
@@ -26,21 +26,28 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 
 ## Data
 
-- `data.url` reads a CSV, TSV, or JSON file: the document's folder, else the workspace root (`VegaLiteChartLoader.fetch`).
+- Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`.
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
-- A ` ```csv id=NAME ` or ` ```tsv id=NAME ` fence in the same message is the data a block reads with `"data": {"name": "NAME"}`. `VegaLiteChartLoader.namedData(in:)` scans for it: resolution is order-independent, the fence must sit at the top level (never in a list), a fence still streaming is not data, and a name two fences share is unreadable. Values type as a CSV file's do, from how the spec encodes them.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
-- Fence attributes (`id=`, `src=`) are read only by `MarkdownFenceInfo`. A ` ```csv src=FILE ` table reads through `VegaLiteChartLoader.loadTable`, the same versioned read as `data.url`.
+- A fence is read by its language alone (`MarkdownFence.language`).
+- An embedded table or map file takes every embed's path: `MarkdownWikiLinkRewriter` makes a `MarkdownDataEmbed` after the origin check (Org's bare `[[file:x]]` arrives as `![](x)`), `FlatSegment` a `.dataTable(.file)` or `.geoJSONMap(.file)`, read by `VegaLiteChartLoader.loadTable` or `loadMap` (versioned like `data.url`; a map capped at the JSON budget).
+
+## Layout rows
+
+- `MarkdownDivExtension` makes each `:::` fence line a `MarkdownBlock.divFence` leaf, so the blocks between stay top-level for every other reader (find, outline, export, streaming).
+- `FlatSegment.build` makes a top-level `layout-ncol` div one `.layout` of Quarto's cells; other divs draw plainly. `CommonMarkStreamingParser.firstOpenBlock` keeps an open layout div in the streaming tail.
+- `MarkdownLayoutRowView` gives each cell its own `AssistantMarkdownSegmentApplier`; cells stack below `minimumColumnWidth` (280 pt). The reader rebuilds a row instead of parking it (`FullScreenMarkdownSegmentCell.yieldArrangedSegmentViews`).
+- Org never lays out: `MarkdownBlockSerializer` escapes `:::`.
 
 ## Links and selections
 
 - Blocks of one message or note link by column name, with no syntax (`VegaLiteLinking`, which owns the sharing rules; scope `VegaLiteSelectionStore`). Its id-like column list (`isIDLike`) is mirrored in `links.ts`.
-- Followers: charts (`VegaLiteInteraction.follow`, `VegaLiteChart.highlight`), tables (`NativeDataTableBlockView`), maps (`NativeGeoJSONBlockView`). A csv fence takes part with `src=` or a column a chart encodes (`VegaLiteLinking.headerShares`), a map always. Engine-drawn charts neither share nor follow.
+- Followers: charts (`VegaLiteInteraction.follow`, `VegaLiteChart.highlight`), tables (`NativeDataTableBlockView`), maps (`NativeGeoJSONBlockView`). An embedded table or map always takes part, a map fence too, and a csv fence when a chart encodes one of its columns (`VegaLiteLinking.headerShares`). Engine-drawn charts neither share nor follow.
 - `VegaLiteLinkedRows` matches by column kind (numbers and dates as numbers, text exactly) on indexes built on first use, never a scan per frame; it is also each chart layer's `rowIndex`.
 - A spec's own params (tap, scrub, full-screen brush, `bind: "legend"`, read by `condition` or `filter`) stay inside that chart.
 - check-view lists link groups per column and warns when a column holds numbers in one block and text in another (`scripts/vega-lite/links.ts`).
 - Default nominal colours are per document: `VegaLiteCategoryColors` over `RenderTheme.categoricalAccents`.
-- `DocumentBlockPrefetch` reads a finished note's or message's blocks ahead, with one progress line.
+- `DocumentBlockPrefetch` reads a finished document's charts and embedded files ahead (`VegaLiteChartLoader.prefetchBlocks`), with one progress line.
 - Inline height: `VegaLiteInlinePresentation` clips at the surface's cap, never scales.
 - Touch needs no params (`VegaLiteChartInteractionView`, shared by chat, reader and full screen): the readout lists every shown series (`VegaLiteInteraction.readout`), and legend chips hide or solo series (`VegaLiteChart.hiddenSeries`) without rescaling the axes. `"bind": "legend"` hands the chips to the spec's param.
 
@@ -61,17 +68,15 @@ bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from
 bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
 ```
 
-It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table.
+It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (wiki embeds from `--root`, else the git checkout), lists layouts, and warns on fence words.
 
-```csv id=miles
-mile,pace
-1,4.9
-2,4.7
-```
+::: {layout-ncol=2}
+![[runs/miles.csv]]
 
 ```vega-lite
-{"title": "Mile splits", "data": {"name": "miles"}, "mark": "bar",
+{"title": "Mile splits", "data": {"url": "runs/miles.csv"}, "mark": "bar",
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
+:::
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteNamedDataTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`, `VegaLiteDashboardReadabilityTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.
+Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `MarkdownDocumentGrammarTests`, `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteDataReasonTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`, `VegaLiteDashboardReadabilityTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`.

@@ -90,7 +90,7 @@ struct VegaLiteParityTests {
         })
     }
 
-    /// The case's spec, its named data read from `table` instead.
+    /// The case's spec, its data file read from `table` instead.
     private static func chart(_ item: Case, golden: Golden) throws -> VegaLiteChart {
         var spec = try VegaLiteSpec.parse(item.source)
         spec.root.data = .table(table(try #require(golden.data["workouts"])))

@@ -180,7 +180,7 @@ private final class DataTablePreviewContent: UIViewController {
     private static let linked = """
     ## Training block
 
-    ```csv id=weeks
+    ```csv
     week,km,phase
     1,42.5,Base
     2,48.1,Base
@@ -191,7 +191,10 @@ private final class DataTablePreviewContent: UIViewController {
     ```
 
     ```vega-lite
-    {"title": "Weekly volume", "height": 140, "data": {"name": "weeks"},
+    {"title": "Weekly volume", "height": 140, "data": {"values": [
+       {"week": 1, "km": 42.5, "phase": "Base"}, {"week": 2, "km": 48.1, "phase": "Base"},
+       {"week": 3, "km": 55.0, "phase": "Build"}, {"week": 4, "km": 61.2, "phase": "Build"},
+       {"week": 5, "km": 38.4, "phase": "Peak"}, {"week": 6, "km": 29.9, "phase": "Taper"}]},
      "mark": {"type": "bar", "cornerRadiusEnd": 3},
      "encoding": {"x": {"field": "week", "type": "ordinal", "title": "Week"},
                   "y": {"field": "km", "type": "quantitative", "title": "km"},

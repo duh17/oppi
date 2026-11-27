@@ -66,7 +66,7 @@ Do not inline base64 media in Markdown or `details`, and do not write generated 
 
 ## Markdown embeds
 
-In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, or 3D model file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links.
+In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, 3D model, table, or map file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links. In an Org file, a file link without a description (`[[file:laps.csv]]`) embeds the same way.
 
 | Source | Result |
 |---|---|
@@ -74,13 +74,14 @@ In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an
 | `![x](../images/a.png)` | Relative to the Markdown file, when its path is known |
 | `![x](/abs/a.png)`, `![x](~/a.png)`, `file://` | A file on the server's host |
 | `![x](https://example.com/a.png)` | Loads on tap, unless **Settings → Privacy & Security → Load Remote Images** is on |
-| `http://`, localhost, LAN addresses, `data:`, remote audio or video | Not loaded |
+| `http://`, localhost, LAN addresses, `data:`, remote audio, video, tables, or maps | Not loaded |
 
 - **Size:** `![[a.png|300]]` or `![300](a.png)` draws the image at most 300 points wide. `![[a.png|Chart|300x200]]` fits it in a 300 by 200 box.
 - **Video** shows a still frame and a play button. Caption files beside the video (`clip.vtt`, `clip.en.srt`, `.ass`, `.ssa`) overlay playback.
 - **Audio** (`wav`, `mp3`, `m4a`, `m4b`, `aac`, `flac`, `ogg`, `opus`, `caf`) shows a compact player. Expanding it opens the full-screen player, with lyrics from a sidecar beside the file (`song.lrc`, `.vtt`, `.srt`, `.ass`, `.ssa`), chapters from M4B metadata, playback speed, and a sleep timer.
 - **Scripts:** a WebVTT sidecar that names speakers (`<v Narrator>Night fell.</v>`) is shown as a script with the cast, for audiobooks and audio dramas.
 - **3D models** (`usdz`, `usd`, `usda`, `usdc`, `reality`, `stl`, `obj`, `ply`, `abc`) show in the [3D viewer](../viewers.md#3d-models). Tap **Interact** to orbit and zoom, **Expand** for full screen.
+- **Tables** (`csv`, `tsv`) show as a grid and **maps** (`geojson`, `topojson`) as a map, linked with the message's or note's charts through shared column names ([Diagrams, maps, and charts](../viewers.md#diagrams-maps-and-charts)). A table file over 5 MB or a map over 2 MB shows **Too large to draw here**.
 - In a table cell or a heading, an embed shows as a file link.
 
 ## Rules

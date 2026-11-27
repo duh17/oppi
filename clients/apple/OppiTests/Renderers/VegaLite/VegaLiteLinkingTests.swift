@@ -11,52 +11,31 @@ import UIKit
 struct VegaLiteLinkingTests {
     // MARK: Which blocks take part
 
-    @Test func fenceAttributesFollowTheLanguage() {
-        let fence = MarkdownFenceInfo("CSV src=runs/laps.csv  id=laps")
-        #expect(fence.language == "csv")
-        #expect(fence["src"] == "runs/laps.csv")
-        #expect(fence["id"] == "laps")
-        #expect(fence.attributes.count == 2)
-        // A bare word, an empty value and an empty key are skipped; the first of two keys wins.
-        #expect(MarkdownFenceInfo("geojson title src= =x src=a src=b").attributes == ["src": "a"])
-    }
-
     private static let lapBars = #"""
     {"data": {"url": "laps.csv"}, "mark": "bar",
      "encoding": {"x": {"field": "lap", "type": "ordinal"}, "y": {"field": "hr", "type": "quantitative"},
       "color": {"field": "sport", "type": "nominal"}, "detail": {"field": "split"}, "tooltip": [{"field": "pace"}]}}
     """#
 
-    @Test func aDataFenceIsATableWithSrcOrAColumnAChartEncodesAndAPlainOneStaysCode() {
+    @Test func aDataFenceIsATableWhenAChartEncodesOneOfItsColumnsAndAPlainOneStaysCode() {
         func segment(_ info: String, _ code: String = "lap,note\n1,easy") -> FlatSegment? {
             let chart = MarkdownBlock.codeBlock(language: "vega-lite", code: Self.lapBars)
             return FlatSegment.build(from: [chart, .codeBlock(language: info, code: code)], themeID: .dark, sourceDirectory: "runs").last
         }
-        guard case .dataTable(_, let fence, let directory)? = segment("csv src=laps.csv", "") else {
-            Issue.record("Expected a table for src=")
-            return
-        }
-        #expect(fence["src"] == "laps.csv")
-        #expect(directory == "runs")
-        guard case .dataTable? = segment("tsv", "\"lap\"\tnote\n1\teasy") else {
+        guard case .dataTable(.fence(.tsv, let code))? = segment("tsv", "\"lap\"\tnote\n1\teasy") else {
             Issue.record("A table sharing the chart's lap column draws as a table")
             return
         }
+        #expect(code == "\"lap\"\tnote\n1\teasy")
         guard case .codeBlock? = segment("csv", "day,mood\n1,ok"),
               case .codeBlock? = FlatSegment.build(from: [.codeBlock(language: "csv", code: "lap\n1")], themeID: .dark).first else {
             Issue.record("A csv sharing no column with a chart stays code")
             return
         }
-        guard case .geoJSONMap(_, .geojson)? = segment("geojson", "{}") else {
+        guard case .geoJSONMap(.fence(.geojson, _))? = segment("geojson", "{}") else {
             Issue.record("A map always takes part")
             return
         }
-    }
-
-    @Test func anOrgSourceBlockCarriesTheAttributesButNotOrgHeaderArguments() {
-        #expect(OrgParser.sourceInfo("csv src=laps.csv :results output id=laps") == "csv src=laps.csv id=laps")
-        #expect(OrgParser.sourceInfo("python :var x=1 :exports both") == "python")
-        #expect(OrgParser.sourceInfo("") == nil)
     }
 
     @Test func theDocumentsChartsLinkOnTheirFieldsAndShareTheirCategories() {
@@ -193,7 +172,10 @@ struct VegaLiteLinkingTests {
         let note = "```vega-lite\n\(bars)\n```\n\n```vega-lite\n\(panels)\n```\n"
         // A block asks for its chart while the note reads ahead: it joins that preparation.
         let joined = Task { @MainActor in await VegaLiteChartLoader.load(code: bars, source: source) }
-        await VegaLiteChartLoader.prefetch(document: note, source: source)
+        let segments = FlatSegment.build(
+            from: parseCommonMark(note), themeID: .dark, workspaceID: access.identity.workspaceID, sourceDirectory: "dashboards"
+        )
+        await VegaLiteChartLoader.prefetch(blocks: VegaLiteChartLoader.prefetchBlocks(in: segments), access: access)
         guard case .chart = await joined.value else {
             Issue.record("the chart prepared")
             return

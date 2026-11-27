@@ -179,7 +179,7 @@ const fileExtensions = new Set([
   "swift", "md", "json", "txt", "png", "jpg", "jpeg", "gif", "webp", "heic", "pdf", "html", "css", "js", "ts", "tsx",
   "sh", "py", "yml", "yaml", "csv", "log", "mp3", "mp4", "m4a", "wav", "mov", "plist", "xcresult", "app", "zip",
   "usdz", "ttf", "otf", "sql", "toml", "lock", "env", "svg", "xml", "tsv", "gz", "tar", "patch", "diff", "rs", "go",
-  "rb", "kt", "java", "c", "h", "cpp", "mjs", "cjs", "srt", "vtt",
+  "rb", "kt", "java", "c", "h", "cpp", "mjs", "cjs", "srt", "vtt", "geojson", "topojson",
 ]);
 
 function isTestId(text: string): boolean {

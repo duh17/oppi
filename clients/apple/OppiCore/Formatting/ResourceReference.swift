@@ -278,6 +278,64 @@ struct MarkdownUSDZEmbed: Hashable, Sendable {
 /// RealityKit loading stays in the platform UI layer.
 typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -> USDZLocalFileStore.Handle
 
+/// The data a document draws in place, by fence language or file extension:
+/// a table (`csv`, `tsv`) or a map (`geojson`, `topojson`). These blocks link
+/// with the document's charts by column name; `protocol/vega-lite-subset.json`
+/// lists the same names (`linkedLanguages`) for `scripts/vega-lite/check-view.ts`.
+enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
+    case csv, tsv, geojson, topojson
+
+    var isTable: Bool { self == .csv || self == .tsv }
+
+    init?(fileKind: FileKind) {
+        switch fileKind {
+        case .csv: self = .csv
+        case .tsv: self = .tsv
+        case .geojson: self = .geojson
+        case .topojson: self = .topojson
+        default: return nil
+        }
+    }
+}
+
+/// A data file a document shows in place, `![[laps.csv]]` or
+/// `![](route.geojson)`: a table or a map, read through the document's own
+/// access after the origin checks every embed passes.
+///
+/// Remote URLs and stored attachment IDs fail origin classification before
+/// an embed is constructed.
+struct MarkdownDataEmbed: Hashable, Sendable {
+    let reference: ResourceReference
+    let kind: MarkdownDataKind
+
+    var displayLabel: String {
+        let label = reference.visibleLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let label, !label.isEmpty { return label }
+        return reference.target
+    }
+
+    /// The file to read: a workspace-relative path, or a host path when
+    /// `reference.kind` is `.hostFile`.
+    var filePath: String {
+        reference.fileCandidatePath ?? reference.target
+    }
+}
+
+/// A table or a map a document draws: a closed fence's own text, or a data
+/// file it embeds.
+enum MarkdownDataBlock: Hashable, Sendable {
+    /// A ` ```csv ` or ` ```geojson ` fence and its text.
+    case fence(MarkdownDataKind, code: String)
+    case file(MarkdownDataEmbed)
+
+    var kind: MarkdownDataKind {
+        switch self {
+        case .fence(let kind, _): kind
+        case .file(let embed): embed.kind
+        }
+    }
+}
+
 struct SessionResourceReference: Hashable, Sendable {
     let serverID: String
     let sessionID: String

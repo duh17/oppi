@@ -68,7 +68,7 @@ struct FullScreenMarkdownStressCorpusTests {
             switch segment {
             case .mermaidDiagram:
                 mermaid += 1
-            case .geoJSONMap, .vegaLiteChart, .dataTable:
+            case .geoJSONMap, .vegaLiteChart, .dataTable, .layout:
                 break
             case .latexBlock:
                 latex += 1
@@ -326,7 +326,7 @@ struct FullScreenMarkdownStressCorpusTests {
                     visible.contains { timelineFirstView(ofType: NativeMarkdownUSDZView.self, in: $0) != nil },
                     "usdz item \(item) not visible as NativeMarkdownUSDZView"
                 )
-            case .geoJSONMap, .vegaLiteChart, .dataTable:
+            case .geoJSONMap, .vegaLiteChart, .dataTable, .layout:
                 break
             case .mermaidDiagram:
                 let mermaid = visible.compactMap { timelineFirstView(ofType: NativeMermaidBlockView.self, in: $0) }

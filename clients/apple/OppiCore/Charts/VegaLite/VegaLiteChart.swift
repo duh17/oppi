@@ -146,10 +146,9 @@ struct VegaLiteChart: Equatable, Sendable {
 
     // MARK: Preparation
 
-    /// Builds the chart from the spec, the bytes of each file it reads (keyed by `data.url` as
-    /// written), and the document's named inline data (keyed by the name a fence carries). Runs off
-    /// the main thread under `deadline`; throws the card's reason when a budget is exceeded or a
-    /// named data block is missing. `selections` are the chart's, for `filter {param}`; the
+    /// Builds the chart from the spec and the bytes of each file it reads (keyed by `data.url` as
+    /// written). Runs off the main thread under `deadline`; throws the card's reason when a budget
+    /// is exceeded. `selections` are the chart's, for `filter {param}`; the
     /// official renderer's first draw is `[:]` (nothing selected). With `missingFilesAreEmpty`, a
     /// file not in `files` reads as no rows: the chart's frame (title, axes, a legend whose domain the
     /// spec names) lays out before its data arrives. `tables` holds files already read
@@ -158,7 +157,6 @@ struct VegaLiteChart: Equatable, Sendable {
         _ spec: Spec,
         files: [String: Data],
         tables: [String: VegaLiteTable] = [:],
-        named: VegaLiteNamedData = VegaLiteNamedData(),
         deadline: VegaLiteDeadline,
         selections: VegaLiteSelections = [:],
         missingFilesAreEmpty: Bool = false
@@ -173,7 +171,6 @@ struct VegaLiteChart: Equatable, Sendable {
             return types
         }
         var loaded: [String: VegaLiteTable] = [:]
-        var namedTables: [String: VegaLiteTable] = [:]
         var layers: [Layer] = []
         var filterParams = Set<String>()
         var nearestParams = Set<String>()
@@ -184,24 +181,6 @@ struct VegaLiteChart: Equatable, Sendable {
                 return table
             case .values(let values):
                 return VegaLiteTable.fromInline(values, parse: parseTypes())
-            case .named(let name):
-                if let table = namedTables[name] { return table }
-                guard !named.duplicates.contains(name) else {
-                    throw .invalid(VegaLiteReason.namedDataDuplicate.text(["name": name]))
-                }
-                guard let fence = named[name] else {
-                    throw .invalid(VegaLiteReason.namedDataMissing.text(["name": name]))
-                }
-                // A named fence types its values the way a CSV file of that name would.
-                let table = try VegaLiteTable.load(
-                    bytes: Data(fence.text.utf8),
-                    path: "\(name).\(fence.language)",
-                    format: Spec.DataFormat(),
-                    parse: parseTypes(),
-                    deadline: deadline
-                )
-                namedTables[name] = table
-                return table
             case .url(let url, let format):
                 if let table = loaded[url] { return table }
                 var fileParse = parseTypes()

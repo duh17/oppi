@@ -467,28 +467,8 @@ struct OrgParser: DocumentParser, Sendable {
     /// blocks); every other name — `example`, `verse`, `center`, `export`,
     /// `comment`, or a name Org does not define — is read from its body lines
     /// here too. Callers find where the body ends first (`block(in:at:)`).
-    /// A source block's language, and the view grammar's `key=value`
-    /// attributes after it (`#+begin_src csv src=laps.csv id=laps`), as a
-    /// Markdown fence's info string carries them (`MarkdownFenceInfo`). Org's
-    /// own header arguments (`:results output`, `:var x=1`) stay out: each
-    /// `:key` takes the token after it.
-    static func sourceInfo(_ parameters: Substring) -> String? {
-        let tokens = parameters.split(whereSeparator: \.isWhitespace)
-        guard let language = tokens.first else { return nil }
-        var info = [language]
-        var index = 1
-        while index < tokens.count {
-            let token = tokens[index]
-            if token.hasPrefix(":") {
-                index += 2
-                continue
-            }
-            if token.contains("=") { info.append(token) }
-            index += 1
-        }
-        return info.joined(separator: " ")
-    }
-
+    /// A source block's language is its first parameter; Org's header
+    /// arguments after it (`:results output`, `:var x=1`) are not read.
     private func parseGenericBlock(
         name: Substring,
         parameters: Substring,
@@ -497,7 +477,8 @@ struct OrgParser: DocumentParser, Sendable {
     ) -> OrgBlock {
         switch name.uppercased() {
         case "SRC":
-            return .codeBlock(language: Self.sourceInfo(parameters), code: Self.codeText(bodyLines))
+            let language = parameters.split(whereSeparator: \.isWhitespace).first.map(String.init)
+            return .codeBlock(language: language, code: Self.codeText(bodyLines))
         case "QUOTE":
             let inner = parseBlocks(lines: bodyLines, todoKeywords: todoKeywords).map(\.block)
             return .quote(inner)

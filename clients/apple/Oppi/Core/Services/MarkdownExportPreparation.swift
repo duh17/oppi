@@ -7,23 +7,25 @@ import UIKit
 /// The export builds its own `AssistantMarkdownContentView` and captures it in
 /// the same turn (`.export` mode applies each block where it is, and the
 /// capture follows immediately). Blocks that are not ready show a loading frame:
-/// a chart reads its `data.url` files and prepares, a `src=` table reads its
-/// file, a chart and a map raster off the main thread, and a live map has no
-/// tiles to draw off screen at all. So this prepares every one of them first,
-/// through the document's own reads, and the capture then draws what is there.
+/// a chart reads its `data.url` files and prepares, an embedded table or map
+/// reads its file, a chart and a map raster off the main thread, and a live map
+/// has no tiles to draw off screen at all. So this prepares every one of them
+/// first, through the document's own reads, and the capture then draws what is
+/// there.
 ///
 /// The document is read with the export view's own configuration, so each block
-/// resolves exactly what the applier will ask it for: a chart or table prepared
-/// here is the one the block finds (`VegaLiteChartLoader.cached`,
-/// `GeoJSONMapSnapshot.cached`).
+/// resolves exactly what the applier will ask it for: a chart, table or map
+/// prepared here is the one the block finds (`VegaLiteChartLoader.cached`,
+/// `GeoJSONMapSnapshot.cached`), at the width it draws at (a layout cell's
+/// column, else the document's).
 @MainActor
 enum MarkdownExportPreparation {
     /// How many map stills are drawn at once. The charts and tables are the
     /// loader's to schedule (`VegaLiteChartLoader.prefetch`).
     static let concurrency = 3
 
-    /// Loads and draws every chart, `src=` table and map of `document`, so the
-    /// export that captures it at `width` shows what the document says.
+    /// Loads and draws every chart, embedded table and map of `document`, so
+    /// the export that captures it at `width` shows what the document says.
     /// `resourceAccess` is the document's own: the same files the reader reads,
     /// and the same chart results it already cached.
     static func prepare(
@@ -34,58 +36,6 @@ enum MarkdownExportPreparation {
         scale: CGFloat,
         background: UIColor
     ) async {
-        let blocks = blocks(
-            in: document,
-            resourceAccess: resourceAccess,
-            sourceFilePath: sourceFilePath,
-            width: width
-        )
-        guard !blocks.isEmpty else { return }
-
-        // Charts and `src=` tables: the loader's own prefetch reads them a few
-        // at a time in document order and joins a preparation already running,
-        // so a block the reader loaded is not read again.
-        if blocks.contains(where: { $0.readsFile }) {
-            await VegaLiteChartLoader.prefetch(
-                document: document,
-                source: VegaLiteChartLoader.Source(
-                    resourceAccess: resourceAccess,
-                    sourceDirectory: Self.directory(of: sourceFilePath)
-                )
-            )
-        }
-
-        // Then, in document order, what the prefetch leaves the capture to do:
-        // draw each chart's still, and keep a block's outcome the cache drops.
-        let palette = ThemeRuntimeState.currentPalette()
-        let colors = VegaLiteChartLoader.categoryColors(in: document)
-        for block in blocks {
-            switch block {
-            case .chart(let code, let source):
-                await drawChart(
-                    code: code, source: source, colors: colors, width: width, scale: scale, palette: palette
-                )
-            case .table(let url, let language, let source):
-                await keepTable(url: url, language: language, source: source)
-            case .map:
-                continue
-            }
-        }
-
-        await MapStills(
-            plans: blocks.compactMap(\.still),
-            scale: scale,
-            background: background
-        ).run()
-    }
-
-    /// The document's charts, `src=` tables and maps, in the order they read.
-    private static func blocks(
-        in document: String,
-        resourceAccess: MarkdownResourceAccess,
-        sourceFilePath: String?,
-        width: CGFloat
-    ) -> [Block] {
         let config = AssistantMarkdownContentView.Configuration.make(
             content: document,
             isStreaming: false,
@@ -95,44 +45,68 @@ enum MarkdownExportPreparation {
             sourceFilePath: sourceFilePath,
             renderingMode: .export
         )
-        // The message's named data (` ```csv id=NAME `), as the applier reads it
-        // for a chart: it is part of what a chart's result is cached under.
-        let namedData = VegaLiteChartLoader.namedData(in: document)
-        var blocks: [Block] = []
-        for segment in AssistantMarkdownSegmentSource().buildSegments(config) {
-            switch segment {
-            case .vegaLiteChart(let code, let sourceDirectory, let syntax):
-                blocks.append(.chart(code: code, source: VegaLiteChartLoader.Source(
-                    resourceAccess: resourceAccess,
-                    sourceDirectory: sourceDirectory,
-                    namedData: syntax == .vegaLite ? namedData : VegaLiteNamedData(),
-                    syntax: syntax
-                )))
-            case .dataTable(_, let fence, let sourceDirectory):
-                guard let url = fence["src"] else { continue }
-                blocks.append(.table(url: url, language: fence.language, source: VegaLiteChartLoader.Source(
-                    resourceAccess: resourceAccess,
-                    sourceDirectory: sourceDirectory
-                )))
-            case .geoJSONMap(let code, let kind):
-                blocks.append(.map(
-                    plan: GeoJSONViewerPlan.resolved(
-                        path: kind == .topojson ? "inline.topojson" : "inline.geojson",
-                        text: code
-                    ),
-                    size: CGSize(width: width, height: NativeGeoJSONBlockView.inlineHeight)
-                ))
-            default:
+        let segments = AssistantMarkdownSegmentSource().buildSegments(config)
+        let blocks = blocks(in: segments, resourceAccess: resourceAccess, width: width)
+        guard !blocks.isEmpty else { return }
+
+        // Charts and embedded files: the loader's own prefetch reads them a few
+        // at a time in document order and joins a preparation already running,
+        // so a block the reader loaded is not read again.
+        let reads = VegaLiteChartLoader.prefetchBlocks(in: segments)
+        if !reads.isEmpty {
+            await VegaLiteChartLoader.prefetch(blocks: reads, access: resourceAccess)
+        }
+
+        // Then, in document order, what the prefetch leaves the capture to do:
+        // draw each chart's still, and keep a block's outcome the cache drops.
+        let palette = ThemeRuntimeState.currentPalette()
+        let colors = VegaLiteChartLoader.categoryColors(in: document)
+        for block in blocks {
+            switch block {
+            case .chart(let code, let source, let width):
+                await drawChart(
+                    code: code, source: source, colors: colors, width: width, scale: scale, palette: palette
+                )
+            case .table(let embed):
+                await keepTable(embed, access: resourceAccess)
+            case .map(.file(let embed), _):
+                await keepMap(embed, access: resourceAccess)
+            case .map:
                 continue
             }
         }
-        return blocks
+
+        await MapStills(
+            plans: blocks.compactMap { $0.still(access: resourceAccess) },
+            scale: scale,
+            background: background
+        ).run()
     }
 
-    private static func directory(of sourceFilePath: String?) -> String? {
-        guard let sourceFilePath else { return nil }
-        let directory = (sourceFilePath as NSString).deletingLastPathComponent
-        return directory.isEmpty || directory == "." ? nil : directory
+    /// The charts, embedded tables and maps of `segments`, in the order they
+    /// read, each with the width it draws at: a layout cell's column at
+    /// `width`, else `width`.
+    private static func blocks(in segments: [FlatSegment], resourceAccess: MarkdownResourceAccess, width: CGFloat) -> [Block] {
+        segments.flatMap { segment -> [Block] in
+            switch segment {
+            case .vegaLiteChart(let code, let sourceDirectory, let syntax):
+                let source = VegaLiteChartLoader.Source(
+                    resourceAccess: resourceAccess,
+                    sourceDirectory: sourceDirectory,
+                    syntax: syntax
+                )
+                return [.chart(code: code, source: source, width: width)]
+            case .dataTable(.file(let embed)):
+                return [.table(embed)]
+            case .geoJSONMap(let data):
+                return [.map(data, size: CGSize(width: width, height: NativeGeoJSONBlockView.inlineHeight))]
+            case .layout(let layout):
+                let cellWidth = MarkdownLayoutRowView.columnWidth(layout.columns, width: width)
+                return blocks(in: layout.cells.flatMap(\.segments), resourceAccess: resourceAccess, width: cellWidth)
+            default:
+                return []
+            }
+        }
     }
 
     // MARK: Charts
@@ -180,33 +154,40 @@ enum MarkdownExportPreparation {
         }.value
     }
 
-    /// A `src=` table's rows, kept for the capture when the cache does not hold
-    /// them (a read that named no version, a file that could not be read): the
-    /// block then shows its rows or its card, never "Loading table…".
-    private static func keepTable(url: String, language: String, source: VegaLiteChartLoader.Source) async {
-        guard VegaLiteChartLoader.cachedTable(url, language: language, source: source) == nil else { return }
-        _ = await VegaLiteChartLoader.prepareTableForExport(url: url, language: language, source: source)
+    /// An embedded table's rows, kept for the capture when the cache does not
+    /// hold them (a read that named no version, a file that could not be read):
+    /// the block then shows its rows or its card, never "Loading table…".
+    private static func keepTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async {
+        guard VegaLiteChartLoader.cachedTable(embed, access: access) == nil else { return }
+        _ = await VegaLiteChartLoader.prepareTableForExport(embed, access: access)
+    }
+
+    /// An embedded map's text, kept the same way, for its still and its card.
+    private static func keepMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async {
+        guard VegaLiteChartLoader.cachedMap(embed, access: access) == nil else { return }
+        _ = await VegaLiteChartLoader.prepareMapForExport(embed, access: access)
     }
 }
 
 /// One block that has to be ready before the export draws.
 private enum Block {
-    case chart(code: String, source: VegaLiteChartLoader.Source)
-    case table(url: String, language: String, source: VegaLiteChartLoader.Source)
-    case map(plan: GeoJSONViewerPlan, size: CGSize)
+    case chart(code: String, source: VegaLiteChartLoader.Source, width: CGFloat)
+    case table(MarkdownDataEmbed)
+    case map(MarkdownDataBlock, size: CGSize)
 
-    /// Whether the loader's prefetch reads this block (it reads charts and
-    /// `src=` tables; a map still is drawn here).
-    var readsFile: Bool {
-        switch self {
-        case .chart, .table: true
-        case .map: false
+    /// The still a map draws: its fence's text, or its file's as read.
+    @MainActor
+    func still(access: MarkdownResourceAccess) -> (plan: GeoJSONViewerPlan, size: CGSize)? {
+        guard case .map(let data, let size) = self else { return nil }
+        let text: String
+        switch data {
+        case .fence(_, let code): text = code
+        case .file(let embed):
+            guard let read = VegaLiteChartLoader.cachedMap(embed, access: access) else { return nil }
+            text = read
         }
-    }
-
-    var still: (plan: GeoJSONViewerPlan, size: CGSize)? {
-        guard case .map(let plan, let size) = self else { return nil }
-        return (plan, size)
+        let path = data.kind == .topojson ? "inline.topojson" : "inline.geojson"
+        return (GeoJSONViewerPlan.resolved(path: path, text: text), size)
     }
 }
 

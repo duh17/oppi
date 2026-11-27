@@ -7,7 +7,7 @@ import {
   checkView,
   checkViewWithLinks,
   describeBytes,
-  fenceAttributes,
+  layoutDivs,
   loadSubset,
   reason,
   type FileProbe,
@@ -36,7 +36,7 @@ function check(blocks: object[], files: Record<string, string | number> = {}) {
   return checkView(text, subset, probe(files), (path) => path);
 }
 
-/** Checks a document written as Markdown, named data fences included. */
+/** Checks a document written as Markdown: its paths are the probe's names as written. */
 function checkDocument(
   text: string,
   files: Record<string, string | number> = {},
@@ -63,21 +63,6 @@ const bars = {
     },
   },
 };
-
-const namedBars = {
-  data: { name: "laps" },
-  mark: "bar",
-  encoding: {
-    x: { field: "lap", type: "ordinal" },
-    y: { field: "pace", type: "quantitative" },
-  },
-};
-
-const lapsFence = "```csv id=laps\n" + laps + "```";
-
-function documentWith(block: object, fence = lapsFence) {
-  return `${fence}\n\n\`\`\`vega-lite\n${JSON.stringify(block, null, 1)}\n\`\`\`\n`;
-}
 
 describe("check-view", () => {
   test("a block inside the subset whose file exists is ok", () => {
@@ -403,73 +388,49 @@ describe("check-view", () => {
   });
 });
 
-describe("check-view named data", () => {
-  // A named fence shares its chart's columns, so it is a linked table too: these read the charts.
-  const checkDocument = (text: string) =>
-    checkView(text, subset, probe({}), (path) => path).filter((result) => !result.fence);
+describe("check-view data sources and fence words", () => {
+  const named = {
+    data: { name: "laps" },
+    mark: "bar",
+    encoding: {
+      x: { field: "lap", type: "ordinal" },
+      y: { field: "pace", type: "quantitative" },
+    },
+  };
 
-  test("a csv fence anywhere in the document is the data a block names", () => {
-    const [after] = checkDocument(documentWith(namedBars));
-    expect(after?.verdict).toBe("ok");
-    // Order does not matter: the block can come first.
-    const [before] = checkDocument(
-      `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n${lapsFence}\n`,
-    );
-    expect(before?.verdict).toBe("ok");
-  });
-
-  test("a tsv fence parses as tab-separated data", () => {
-    const tsv = "```tsv id=laps\nlap\tpace\n1\t4.9\n2\t4.7\n```";
-    const [result] = checkDocument(documentWith(namedBars, tsv));
-    expect(result?.verdict).toBe("ok");
-  });
-
-  test("a missing name is invalid with the app's reason", () => {
-    const [result] = checkDocument(documentWith(namedBars, ""));
+  test("a spec that names its data has none to read: invalid, with the app's reason", () => {
+    const [result] = check([named]);
     expect(result?.verdict).toBe("invalid");
-    expect(result?.errors).toEqual([
-      "spec.data: no data named laps in this message",
-    ]);
-    expect(result?.errors).toEqual([
-      `spec.data: ${reason(subset, "namedDataMissing", { name: "laps" })}`,
-    ]);
+    expect(result?.errors).toEqual([`spec.data: ${reason(subset, "dataNeedsSource")}`]);
   });
 
-  test("a name two fences share is ambiguous, so neither is read", () => {
-    const [result] = checkDocument(
-      documentWith(namedBars, `${lapsFence}\n\n${lapsFence}`),
-    );
-    expect(result?.verdict).toBe("invalid");
-    expect(result?.errors).toEqual([
-      "spec.data: two `laps` data blocks in this message",
-    ]);
+  test("a name the spec's own datasets hold is data, drawn by the engine", () => {
+    const [result] = check([{ ...named, datasets: { laps: [{ lap: 1, pace: 4.9 }] } }]);
+    expect(result?.verdict).toBe("vega");
+    expect(result?.errors).toEqual([]);
   });
 
-  test("a fence still open, an indented fence, and a plain csv fence are not data", () => {
-    const stillOpen = `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n\`\`\`csv id=laps\n${laps}`;
-    expect(checkDocument(stillOpen)[0]?.errors).toEqual([
-      "spec.data: no data named laps in this message",
+  test("words after a fence's language are unknown and ignored: a warning, not a failure", () => {
+    const doc = [
+      "```vega-lite id=pace\n" + JSON.stringify(bars) + "\n```",
+      "```csv src=laps.csv\n```",
+      "```csv select=lap\nlap,note\n1,easy\n```",
+    ].join("\n\n");
+    const results = checkDocument(doc, { "laps.csv": laps });
+    expect(results.map((result) => [result.fence, result.verdict])).toEqual([
+      [undefined, "ok"],
+      ["csv", "ok"],
+      ["csv", "ok"],
     ]);
-
-    // A fence indented into a list item is that item's code block, not the document's data.
-    const indented = `\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n\n- a step\n\n    \`\`\`csv id=laps\n    lap,pace\n    1,4.9\n    \`\`\`\n`;
-    expect(checkDocument(indented)[0]?.errors).toEqual([
-      "spec.data: no data named laps in this message",
+    expect(results.map((result) => result.warnings)).toEqual([
+      ["unknown fence word `id=pace`: the app reads only the language and ignores it"],
+      ["unknown fence word `src=laps.csv`: the app reads only the language and ignores it"],
+      ["unknown fence word `select=lap`: the app reads only the language and ignores it"],
     ]);
-
-    const noId = `\`\`\`csv\n${laps}\`\`\`\n\n\`\`\`vega-lite\n${JSON.stringify(namedBars)}\n\`\`\`\n`;
-    expect(checkDocument(noId)[0]?.errors).toEqual([
-      "spec.data: no data named laps in this message",
-    ]);
-  });
-
-  test("an inline data fence is not a file read", () => {
-    const [result] = checkDocument(documentWith(namedBars));
-    expect(result?.warnings).toEqual([]);
   });
 });
 
-describe("check-view linked blocks", () => {
+describe("check-view embedded files and linked blocks", () => {
   const lapBars = {
     data: { url: "laps.csv" },
     mark: "bar",
@@ -478,59 +439,122 @@ describe("check-view linked blocks", () => {
       y: { field: "hr", type: "quantitative" },
     },
   };
-  const withChart = (fence: string): string =>
-    `\`\`\`vega-lite\n${JSON.stringify(lapBars)}\n\`\`\`\n\n${fence}\n`;
+  const withChart = (rest: string): string =>
+    `\`\`\`vega-lite\n${JSON.stringify(lapBars)}\n\`\`\`\n\n${rest}\n`;
+  const route = JSON.stringify({ type: "FeatureCollection", features: [] });
 
-  test("a src= table, a table sharing a chart's column, and a map take part; a plain csv does not", () => {
+  test("an embedded table and map, a table sharing a chart's column, and a map fence take part; a plain csv does not", () => {
     const results = checkDocument(
       withChart(
-        "```csv src=laps.csv\n```\n\n```csv\nlap,note\n1,easy\n```\n\n```csv\nday,mood\n1,ok\n```\n\n```geojson\n{}\n```",
+        "![[laps.csv]]\n\n![Route](route.geojson)\n\n```csv\nlap,note\n1,easy\n```\n\n```csv\nday,mood\n1,ok\n```\n\n```geojson\n{}\n```",
       ),
-      { "laps.csv": laps },
+      { "laps.csv": laps, "route.geojson": route },
     );
-    expect(results.map((result) => [result.fence, result.verdict])).toEqual([
-      [undefined, "ok"],
-      ["csv", "ok"],
-      ["csv", "ok"],
-      ["geojson", "ok"],
+    expect(results.map((result) => [result.fence, result.embed, result.verdict])).toEqual([
+      [undefined, undefined, "ok"],
+      ["csv", "laps.csv", "ok"],
+      ["geojson", "route.geojson", "ok"],
+      ["csv", undefined, "ok"],
+      ["geojson", undefined, "ok"],
     ]);
   });
 
-  test("src= reads a file the way data.url does: missing, too large, off the device", () => {
+  test("an embed reads its file the way data.url does: missing, too large, off the device, a map that is not JSON", () => {
     const doc = withChart(
-      "```csv src=gone.csv\n```\n\n```tsv src=big.tsv\n```\n\n```csv src=https://x.dev/a.csv\n```",
+      "![[gone.csv]]\n\n![[big.tsv]]\n\n![](https://x.dev/a.csv)\n\n![[route.geojson|The route]]",
     );
-    const [, gone, big, remote] = checkDocument(doc, {
+    const [, gone, big, remote, map] = checkDocument(doc, {
       "laps.csv": laps,
       "big.tsv": subset.limits.csvBytes + 1,
+      "route.geojson": "{not json",
     });
     expect(gone?.verdict).toBe("invalid");
-    expect(gone?.errors).toEqual([
-      `src=gone.csv: ${reason(subset, "fileUnreadable", { file: "gone.csv" })}`,
-    ]);
+    expect(gone?.errors).toEqual([reason(subset, "fileUnreadable", { file: "gone.csv" })]);
     expect(big?.verdict).toBe("card");
-    expect(big?.card[0]).toStartWith("src=big.tsv: big.tsv is ");
-    expect(remote?.verdict).toBe("card");
-    expect(remote?.card).toEqual([
-      `src=https://x.dev/a.csv: ${reason(subset, "notLocalFile", { url: "https://x.dev/a.csv" })}`,
-    ]);
+    expect(big?.card[0]).toStartWith("big.tsv is ");
+    expect(remote?.verdict).toBe("invalid");
+    expect(remote?.errors).toEqual([reason(subset, "notLocalFile", { url: "https://x.dev/a.csv" })]);
+    expect(map?.embed).toBe("route.geojson");
+    expect(map?.errors).toEqual(["route.geojson is not valid JSON: the map shows that instead"]);
   });
 
-  test("attributes on fences that do not take them are not checked", () => {
-    const results = checkDocument(
-      withChart("```json src=x.json\n{}\n```"),
-      { "laps.csv": laps },
+  test("a wiki embed reads from the workspace root unless it starts ./; a Markdown embed from the document's folder", () => {
+    const files = { "notes/laps.csv": laps, "laps.csv": laps };
+    const results = checkView(
+      "![[laps.csv]]\n\n![[./laps.csv]]\n\n![](laps.csv)\n\n![[notes/laps.csv]]\n",
+      subset,
+      probe(files),
+      (path) => `notes/${path.replace(/^\.\//, "")}`,
+      (path) => path,
     );
-    expect(results.map((result) => result.fence)).toEqual([undefined]);
+    expect(results.map((result) => result.verdict)).toEqual(["ok", "ok", "ok", "ok"]);
+    const missing = checkView("![[laps.csv]]\n", subset, probe({ "notes/laps.csv": laps }), (path) => `notes/${path}`, (path) => path);
+    expect(missing[0]?.errors).toEqual([reason(subset, "fileUnreadable", { file: "laps.csv" })]);
   });
 
-  test("fence attributes are key=value tokens after the language, first key winning", () => {
-    expect([
-      ...fenceAttributes("csv src=a.csv  id=laps bare =x y= src=b.csv"),
-    ]).toEqual([
-      ["src", "a.csv"],
-      ["id", "laps"],
+  test("embeds in code are code, and other files embed without being checked here", () => {
+    const results = checkDocument(
+      "```md\n![[laps.csv]]\n```\n\nSee `![[laps.csv]]` and ![[photo.png]] and ![](clip.mp4).\n",
+    );
+    expect(results).toEqual([]);
+  });
+});
+
+describe("check-view layouts", () => {
+  test("a top-level layout-ncol div lists its columns and cells, Quarto's way", () => {
+    const doc = [
+      "Intro.",
+      "",
+      "::: {layout-ncol=2}",
+      "## Laps",
+      "![[laps.csv]]",
+      "",
+      "```vega-lite",
+      "{}",
+      "```",
+      "",
+      "::: {.note}",
+      "One cell of two paragraphs.",
+      "",
+      "The second.",
+      ":::",
+      "",
+      "A last paragraph.",
+      ":::",
+    ].join("\n");
+    // The heading joins the table; the chart, the nested div and the paragraph are a cell each.
+    expect(layoutDivs(doc)).toEqual([{ line: 3, columns: 2, cells: 4, warnings: [] }]);
+  });
+
+  test("a nested layout, a layout-ncol that is not a count, and a div that never closes warn", () => {
+    const nested = layoutDivs("::: note\n::: {layout-ncol=2}\nA\n:::\n:::\n");
+    expect(nested).toEqual([
+      {
+        line: 2,
+        columns: 0,
+        cells: 0,
+        warnings: ["it sits inside the div at L1: only a top-level div lays out, so its blocks draw plainly"],
+      },
     ]);
+    expect(layoutDivs("::: {layout-ncol=two}\nA\n:::\n")[0]?.warnings).toEqual([
+      "layout-ncol=two is not a column count: the div's blocks draw plainly",
+    ]);
+    const open = layoutDivs("::: {layout-ncol=\"3\"}\nA\n\nB\n");
+    expect(open).toEqual([
+      {
+        line: 1,
+        columns: 3,
+        cells: 2,
+        warnings: ["it never closes, so its cells run to the end of the document: end it with a `:::` line"],
+      },
+    ]);
+    // A fence line inside code is code.
+    expect(layoutDivs("```md\n::: {layout-ncol=2}\n```\n")).toEqual([]);
+  });
+
+  test("the layouts come with the blocks", () => {
+    const { layouts } = checkViewWithLinks("::: {layout-ncol=2}\nA\n\nB\n:::\n", subset, probe({}), (path) => path);
+    expect(layouts).toEqual([{ line: 1, columns: 2, cells: 2, warnings: [] }]);
   });
 });
 
@@ -577,7 +601,7 @@ describe("check-view link check", () => {
       fence(lineChart("Pace", "km")),
       fence(lineChart("HR", "km")),
       route({ coordinateProperties: { km: [0, 1], hr: [120, 130] } }),
-      "```csv src=run.csv\n```",
+      "![[run.csv]]",
       fence({ ...bars, title: "Laps" }),
     ].join("\n\n");
     const { blocks, links } = checkViewWithLinks(
@@ -638,12 +662,18 @@ describe("check-view on the guidance doc's example", () => {
     "utf8",
   );
 
-  test("the chart example in dev/vega-lite-views.md draws from its own csv fence", () => {
-    // Its csv fence shares the chart's columns, so the app draws it as a linked table.
-    const results = checkDocument(doc);
-    expect(results.map((result) => [result.fence, result.verdict])).toEqual([
+  test("the example in dev/vega-lite-views.md lays its table file beside the chart that reads it", () => {
+    const { blocks, links, layouts } = checkViewWithLinks(
+      doc,
+      subset,
+      probe({ "runs/miles.csv": "mile,pace\n1,4.9\n2,4.7\n" }),
+      (path) => path,
+    );
+    expect(blocks.map((result) => [result.fence, result.verdict])).toEqual([
       ["csv", "ok"],
       [undefined, "ok"],
     ]);
+    expect(links).toEqual([{ column: "mile", members: ["miles.csv", '"Mile splits"'] }]);
+    expect(layouts).toEqual([{ line: expect.any(Number), columns: 2, cells: 2, warnings: [] }]);
   });
 });

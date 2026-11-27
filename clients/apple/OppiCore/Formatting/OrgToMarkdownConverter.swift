@@ -455,6 +455,13 @@ enum OrgToMarkdownConverter {
         case .progress(let cookie):
             return [.html(OrgBadges.progress(cookie).markup)]
         case .link(let url, let description):
+            // Org shows a file link without a description in place, as it
+            // shows an image inline: a file the reader draws (an image, audio,
+            // video, a 3D model, a table or a map) embeds like Markdown's
+            // `![[file]]`. With a description, it is a link that opens the file.
+            if description == nil, let path = fileLinkPath(url), Self.embedsInPlace(path) {
+                return [.image(alt: "", source: path)]
+            }
             let label = description.map { convertInlines($0, context: context) } ?? [.text(url)]
             guard let destination = linkDestination(url, context: context) else {
                 // Nothing in the reader can open it: show the label, not a dead link.
@@ -462,6 +469,34 @@ enum OrgToMarkdownConverter {
             }
             return [.link(children: label, destination: destination)]
         }
+    }
+
+    /// Whether the reader draws a file of this path in place.
+    private static func embedsInPlace(_ path: String) -> Bool {
+        let fileKind = FileKind.detect(from: path)
+        if MarkdownDataKind(fileKind: fileKind) != nil { return true }
+        switch fileKind.previewCategory {
+        case .image, .audio, .video, .model3D: return true
+        default: return false
+        }
+    }
+
+    /// The path of an Org file link (`file:x`, or a path starting `./`, `../`,
+    /// `/` or `~/`) without a search option; nil for any other link.
+    private static func fileLinkPath(_ url: String) -> String? {
+        let target = url.trimmingCharacters(in: .whitespaces)
+        let path: String
+        if target.lowercased().hasPrefix("file:") {
+            path = String(target.dropFirst(5))
+        } else if target.hasPrefix("./") || target.hasPrefix("../") || target.hasPrefix("/") || target.hasPrefix("~/") {
+            path = target
+        } else {
+            return nil
+        }
+        // A search option (`::*Heading`, a line) points into a file to open, not one to show.
+        guard !path.contains("::") else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty || trimmed.hasPrefix("//") ? nil : trimmed
     }
 
     /// The destination the reader's link handlers take for an Org link, or nil

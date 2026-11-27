@@ -10,7 +10,8 @@ import UIKit
 ///
 /// The document holds every block an export has to prepare: a chart with inline
 /// data, a chart over a fixture CSV (a `data.url` file read through the
-/// document's own access), a Mermaid diagram, a `src=` table and a GeoJSON map.
+/// document's own access), a Mermaid diagram, an embedded table file
+/// (`![[./runs.csv]]`) and a GeoJSON map.
 ///
 /// `OPPI_TEST_ARTIFACTS` picks the folder; otherwise they go to the app's
 /// Documents folder, and the log prints the path.
@@ -48,8 +49,7 @@ struct ShareExportChartArtifactTests {
     "y":{"field":"heart_rate","type":"quantitative"}}}
     ```
 
-    ```csv src=runs.csv
-    ```
+    ![[./runs.csv]]
 
     ```mermaid
     pie title Laps by effort

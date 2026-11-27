@@ -138,6 +138,7 @@ enum MarkdownCorpus {
         case .videoEmbed(let e): "VIDEO(\(e.reference.target))"
         case .audioEmbed(let e): "AUDIO(\(e.reference.target))"
         case .usdzEmbed(let e): "USDZ(\(e.reference.target))"
+        case .dataEmbed(let e): "DATA[\(e.kind.rawValue)](\(e.reference.target))"
         case .softBreak: "⏎"
         case .hardBreak: "⏎⏎"
         case .html(let s): "HTML(\(s))"
@@ -175,6 +176,8 @@ enum MarkdownCorpus {
             return indent + "HTMLBLOCK: " + oneLine(html)
         case .math(let math, let isClosed):
             return indent + "MATHBLOCK[\(isClosed ? "closed" : "open")]: " + oneLine(math.latex)
+        case .divFence(let fence):
+            return indent + "DIVFENCE: " + fence.markup
         }
     }
 
@@ -195,10 +198,20 @@ enum MarkdownCorpus {
         case .audio(let embed): "AUDIO(\(embed.reference.target))"
         case .usdz(let embed): "USDZ(\(embed.reference.target))"
         case .mermaidDiagram(let code): "MERMAID: " + oneLine(code)
-        case .geoJSONMap(let code, _): "MAP: " + oneLine(code)
+        case .geoJSONMap(let data): "MAP: " + dataBlock(data)
         case .vegaLiteChart(let code, _, _): "CHART: " + oneLine(code)
-        case .dataTable(let code, _, _): "DATA TABLE: " + oneLine(code)
+        case .dataTable(let data): "DATA TABLE: " + dataBlock(data)
+        case .layout(let layout): "LAYOUT[\(layout.columns)]\n" + layout.cells.map { cell in
+                "  CELL\n" + cell.segments.map { "    " + dump($0) }.joined(separator: "\n")
+            }.joined(separator: "\n")
         case .latexBlock(let code): "LATEX: " + oneLine(code)
+        }
+    }
+
+    private static func dataBlock(_ data: MarkdownDataBlock) -> String {
+        switch data {
+        case .fence(_, let code): oneLine(code)
+        case .file(let embed): "FILE[\(embed.kind.rawValue)](\(embed.filePath))"
         }
     }
 

@@ -28,12 +28,15 @@ const strings = (value: Json): string[] =>
     (item): item is string => typeof item === "string",
   );
 
-/** One fenced block as `check-view.ts` reads it. */
+/** One fenced block, or an embedded file's text, as `check-view.ts` reads it. */
 export interface LinkBlock {
   lang: string;
   body: string;
   line: number;
-  attributes: Map<string, string>;
+  /** How the report names the block: an embedded file's name. */
+  name?: string;
+  /** An embedded table or map (`![[laps.csv]]`), which always takes part. */
+  embedded?: boolean;
 }
 
 export interface LinkGroup {
@@ -44,7 +47,7 @@ export interface LinkGroup {
 
 export interface LinkReport {
   groups: LinkGroup[];
-  /** The lines of the csv, tsv and map blocks that take part. */
+  /** The lines of the csv, tsv and map blocks (fences and embeds) that take part. */
   linked: number[];
   warnings: { line: number; message: string }[];
 }
@@ -98,18 +101,12 @@ function delimitedRows(text: string, lang: string): JsonObject[] {
 /** A data source's columns, before any transform; undefined when it cannot be read. */
 function sourceColumns(
   data: Json,
-  named: (name: string) => string | undefined,
   readFile: (url: string) => string | undefined,
 ): Columns | undefined {
   if (!isObject(data)) return undefined;
   if (Array.isArray(data.values))
     return columnsOf(data.values.filter(isObject));
-  const text =
-    typeof data.name === "string"
-      ? named(data.name)
-      : typeof data.url === "string"
-        ? readFile(data.url)
-        : undefined;
+  const text = typeof data.url === "string" ? readFile(data.url) : undefined;
   if (text === undefined) return undefined;
   const url = typeof data.url === "string" ? data.url.toLowerCase() : "";
   const type = isObject(data.format) ? data.format.type : undefined;
@@ -185,7 +182,6 @@ const CATEGORY_CHANNELS = ["color", "fill", "stroke", "detail"];
 /** A ```vega-lite block: its rows' columns over all its views, and its x and category fields. */
 function chartMember(
   block: LinkBlock,
-  named: (name: string) => string | undefined,
   readFile: (url: string) => string | undefined,
 ): Member | undefined {
   let spec: Json;
@@ -214,7 +210,7 @@ function chartMember(
     const source =
       view.data === undefined
         ? parent
-        : sourceColumns(view.data, named, readFile);
+        : sourceColumns(view.data, readFile);
     const columns = source && transformed(source, list(view.transform));
     for (const [name, kind] of columns ?? []) member.columns.set(name, kind);
     const encoding = {
@@ -257,12 +253,9 @@ function chartMember(
   return member;
 }
 
-/** A ```csv / ```tsv table's header, or a map's `properties` and `coordinateProperties`. */
-function dataMember(
-  block: LinkBlock,
-  readFile: (url: string) => string | undefined,
-): Member | undefined {
-  const src = block.attributes.get("src");
+/** A csv or tsv table's header, or a map's `properties` and `coordinateProperties`. */
+function dataMember(block: LinkBlock): Member {
+  const name = block.name ?? `${block.lang} L${block.line}`;
   if (block.lang === "geojson" || block.lang === "topojson") {
     const rows: JsonObject[] = [];
     const visit = (node: Json): void => {
@@ -284,54 +277,43 @@ function dataMember(
     } catch {
       // A map that is not JSON shows as its card; it links nothing.
     }
-    return {
-      line: block.line,
-      name: `${block.lang} L${block.line}`,
-      columns: columnsOf(rows),
-      encoded: new Set(),
-      keys: new Set(),
-    };
+    return { line: block.line, name, columns: columnsOf(rows), encoded: new Set(), keys: new Set() };
   }
-  const text = src ? readFile(src) : block.body;
   return {
     line: block.line,
-    name: src ? (src.split("/").pop() ?? src) : `${block.lang} L${block.line}`,
-    columns:
-      text === undefined
-        ? new Map()
-        : columnsOf(delimitedRows(text, block.lang)),
+    name,
+    columns: columnsOf(delimitedRows(block.body, block.lang)),
     encoded: new Set(),
     keys: new Set(),
   };
 }
 
 /**
- * The document's link groups. `blocks` are the closed top-level fences; `named` reads a
- * ```csv id=NAME fence's text; `readFile` a data file's text by the path the block wrote
- * (undefined when it is not there). A csv or tsv fence takes part with `src=` or a column a
- * chart encodes, as the app draws it as a table then; a map always does.
+ * The document's link groups. `blocks` are the closed top-level fences and the embedded tables and
+ * maps (`embedded`, with their files' text); `readFile` reads a chart's data file by the path its
+ * `data.url` wrote (undefined when it is not there). An embedded table or map always takes part, a
+ * map fence too, and a csv or tsv fence when a chart encodes one of its columns, as the app draws
+ * it as a table then.
  */
 export function analyzeLinks(
   blocks: LinkBlock[],
-  named: (name: string) => string | undefined,
   readFile: (url: string) => string | undefined,
   linkedLanguages: string[],
 ): LinkReport {
   const charts = blocks.flatMap((block) =>
     ["vega-lite", "vegalite", "vl"].includes(block.lang)
-      ? (chartMember(block, named, readFile) ?? [])
+      ? (chartMember(block, readFile) ?? [])
       : [],
   );
   const encoded = new Set(charts.flatMap((chart) => [...chart.encoded]));
   const data = blocks.flatMap((block) => {
     if (!linkedLanguages.includes(block.lang)) return [];
-    const member = dataMember(block, readFile);
+    const member = dataMember(block);
     const isTable = block.lang === "csv" || block.lang === "tsv";
     if (
-      !member ||
-      (isTable &&
-        !block.attributes.has("src") &&
-        ![...member.columns.keys()].some((column) => encoded.has(column)))
+      isTable &&
+      !block.embedded &&
+      ![...member.columns.keys()].some((column) => encoded.has(column))
     )
       return [];
     return [member];

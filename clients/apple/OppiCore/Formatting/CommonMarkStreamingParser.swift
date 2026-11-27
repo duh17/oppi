@@ -32,7 +32,9 @@ struct CommonMarkStreamingParseResult: Equatable, Sendable {
 ///
 /// A top-level block is frozen once a later top-level block has started; each
 /// tick reparses only the open tail from the first unfrozen block, while the
-/// frozen UTF-8 prefix still belongs to this content. The parser also owns the
+/// frozen UTF-8 prefix still belongs to this content. The blocks of a
+/// top-level `layout-ncol` div stay open together until its closing fence and
+/// a block after it arrive (`firstOpenBlock`). The parser also owns the
 /// single "was this tick an append?" verdict for the streaming path: an append
 /// is proved from the last bytes of the previous content, never from the whole
 /// document, so a tick costs O(appended bytes). Anything else is a replacement:
@@ -162,7 +164,7 @@ struct CommonMarkStreamingParser: Sendable {
                 contentUTF8: contentUTF8,
                 blocks: parsed.blocks,
                 ids: ids,
-                lastBlockLine: parsed.lastBlockStartLine
+                blockStartLines: parsed.blockStartLines
             )
         }
         state = split.state
@@ -290,9 +292,14 @@ struct CommonMarkStreamingParser: Sendable {
             state = previousState
             return
         }
+        let keep = Self.firstOpenBlock(tail.blocks)
+        guard keep > 0 else {
+            state = previousState
+            return
+        }
 
         let tailPrefixByteCount = Self.utf8ByteOffset(
-            forLine: tailLastBlockLine,
+            forLine: tail.blockStartLines[keep],
             in: tailContent
         )
         let newPrefixByteCount = previousState.prefixUTF8ByteCount + tailPrefixByteCount
@@ -304,8 +311,8 @@ struct CommonMarkStreamingParser: Sendable {
 
         state = State(
             prefixUTF8ByteCount: newPrefixByteCount,
-            prefixBlocks: previousState.prefixBlocks + tail.blocks.dropLast(),
-            prefixBlockIDs: previousState.prefixBlockIDs + tailIDs.dropLast()
+            prefixBlocks: previousState.prefixBlocks + tail.blocks.prefix(keep),
+            prefixBlockIDs: previousState.prefixBlockIDs + tailIDs.prefix(keep)
         )
     }
 
@@ -314,8 +321,9 @@ struct CommonMarkStreamingParser: Sendable {
         contentUTF8: String.UTF8View,
         blocks: [MarkdownBlock],
         ids: [Int],
-        lastBlockLine: Int
+        blockStartLines: [Int]
     ) -> (state: State?, prefixBlocks: [MarkdownBlock], tailBlocks: [MarkdownBlock]) {
+        let lastBlockLine = blockStartLines.count >= 2 ? blockStartLines[blockStartLines.count - 1] : 1
         guard blocks.count >= 2, lastBlockLine > 1 else {
             return (nil, [], blocks)
         }
@@ -330,22 +338,43 @@ struct CommonMarkStreamingParser: Sendable {
         ) {
             return (nil, [], blocks)
         }
+        let keep = Self.firstOpenBlock(blocks)
+        guard keep > 0 else { return (nil, [], blocks) }
 
-        let byteOffset = Self.utf8ByteOffset(forLine: lastBlockLine, in: content)
+        let byteOffset = Self.utf8ByteOffset(forLine: blockStartLines[keep], in: content)
         guard byteOffset > 0, byteOffset < contentUTF8.count else {
             return (nil, [], blocks)
         }
 
-        let prefixBlocks = Array(blocks.dropLast())
+        let prefixBlocks = Array(blocks.prefix(keep))
         return (
             State(
                 prefixUTF8ByteCount: byteOffset,
                 prefixBlocks: prefixBlocks,
-                prefixBlockIDs: Array(ids.dropLast())
+                prefixBlockIDs: Array(ids.prefix(keep))
             ),
             prefixBlocks,
-            Array(blocks.suffix(1))
+            Array(blocks.suffix(from: keep))
         )
+    }
+
+    /// The first of `blocks` a tick keeps open: the last one, or an earlier
+    /// top-level `layout-ncol` opener whose div has not closed. A layout row is
+    /// built from all of its div's blocks at once (`FlatSegment`), so none of
+    /// them freezes on its own. A div inside another div lays out plainly, so
+    /// only the outermost open div decides.
+    static func firstOpenBlock(_ blocks: [MarkdownBlock]) -> Int {
+        var open: [(index: Int, isLayout: Bool)] = []
+        for (index, block) in blocks.enumerated() {
+            guard case .divFence(let fence) = block else { continue }
+            if fence.isOpening {
+                open.append((index, fence.layoutColumns != nil))
+            } else if !open.isEmpty {
+                open.removeLast()
+            }
+        }
+        if let outermost = open.first, outermost.isLayout { return outermost.index }
+        return max(0, blocks.count - 1)
     }
 
     /// Append verdict for this tick, in O(1) index work: the previous content's

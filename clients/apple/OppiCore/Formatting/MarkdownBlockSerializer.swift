@@ -84,6 +84,9 @@ enum MarkdownBlockSerializer {
 
         case .math(let math, _):
             return "$$\n\(math.latex)\n$$"
+
+        case .divFence(let fence):
+            return fence.markup
         }
     }
 
@@ -131,21 +134,12 @@ enum MarkdownBlockSerializer {
         case .link(let children, let destination):
             let text = serializeInlines(children)
             if let dest = destination {
-                // A path with spaces or parentheses only parses as one
-                // destination inside angle brackets, where `<` and `>` need
-                // a backslash.
-                guard dest.contains(where: { $0 == " " || $0 == "(" || $0 == ")" }) else {
-                    return "[\(text)](\(dest))"
-                }
-                let bracketed = dest
-                    .replacingOccurrences(of: "<", with: "\\<")
-                    .replacingOccurrences(of: ">", with: "\\>")
-                return "[\(text)](<\(bracketed)>)"
+                return "[\(text)](\(Self.destination(dest)))"
             }
             return text
         case .image(let alt, let source, let size):
             let sizedAlt = size.map { alt.isEmpty ? $0.markup : "\(alt)|\($0.markup)" } ?? alt
-            return "![\(sizedAlt)](\(source ?? ""))"
+            return "![\(sizedAlt)](\(Self.destination(source ?? "")))"
         case .videoEmbed(let embed):
             if let label = embed.reference.visibleLabel, label != embed.reference.target {
                 return "![[\(embed.reference.target)|\(label)]]"
@@ -157,6 +151,11 @@ enum MarkdownBlockSerializer {
             }
             return "![[\(embed.reference.target)]]"
         case .usdzEmbed(let embed):
+            if let label = embed.reference.visibleLabel, label != embed.reference.target {
+                return "![[\(embed.reference.target)|\(label)]]"
+            }
+            return "![[\(embed.reference.target)]]"
+        case .dataEmbed(let embed):
             if let label = embed.reference.visibleLabel, label != embed.reference.target {
                 return "![[\(embed.reference.target)|\(label)]]"
             }
@@ -176,6 +175,17 @@ enum MarkdownBlockSerializer {
         }
     }
 
+    /// A link or image destination as CommonMark reads it back: a path with
+    /// spaces or parentheses only parses as one destination inside angle
+    /// brackets, where `<` and `>` need a backslash.
+    private static func destination(_ dest: String) -> String {
+        guard dest.contains(where: { $0 == " " || $0 == "(" || $0 == ")" }) else { return dest }
+        let bracketed = dest
+            .replacingOccurrences(of: "<", with: "\\<")
+            .replacingOccurrences(of: ">", with: "\\>")
+        return "<\(bracketed)>"
+    }
+
     /// Escapes what CommonMark would otherwise read as syntax in a plain text
     /// run, so the text renders as the characters it holds:
     ///
@@ -184,6 +194,9 @@ enum MarkdownBlockSerializer {
     ///   raw HTML or a block quote, and a `*` Org already read as plain (it
     ///   pulled every real `*bold*` span into its own node) never turns back
     ///   into emphasis or a bullet.
+    /// - The first of three or more colons gets a backslash, so an Org line
+    ///   such as `::: {layout-ncol=2}` stays text: fenced divs are Markdown's
+    ///   alone (`MarkdownDivFence`).
     /// - `]` right before `(` or `:` becomes the entity `&#93;`, so `[x](y)`
     ///   typed as prose is no link and a `[x]: y` line no link definition that
     ///   cmark would swallow. A backslash would not do: the reader's math
@@ -199,11 +212,14 @@ enum MarkdownBlockSerializer {
     private static func escapeText(_ text: String) -> String {
         // Fast path, without copying the text: most runs hold nothing to escape.
         var previous: UInt8 = 0
+        var colons = 0
         let hasEscape = text.utf8.contains { byte in
             defer { previous = byte }
+            colons = byte == 0x3A ? colons + 1 : 0
             switch byte {
             case 0x5C, 0x3C, 0x3E, 0x2A: return true
-            case 0x28, 0x3A: return previous == 0x5D
+            case 0x28: return previous == 0x5D
+            case 0x3A: return previous == 0x5D || colons == 3
             default: return false
             }
         }
@@ -242,6 +258,9 @@ enum MarkdownBlockSerializer {
         case 0x5D: // ]
             let next = index + 1 < bytes.count ? bytes[index + 1] : 0
             return next == 0x28 || next == 0x3A // ( :
+        case 0x3A: // the first : of a run of three or more
+            return (index == 0 || bytes[index - 1] != 0x3A)
+                && index + 2 < bytes.count && bytes[index + 1] == 0x3A && bytes[index + 2] == 0x3A
         default:
             return false
         }

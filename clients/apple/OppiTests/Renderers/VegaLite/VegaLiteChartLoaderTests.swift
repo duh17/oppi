@@ -24,6 +24,16 @@ struct VegaLiteChartLoaderTests {
         return VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "dashboards")
     }
 
+    /// A note's blocks as the reader builds them, from the note's folder.
+    private func segments(_ note: String, _ source: VegaLiteChartLoader.Source) -> [FlatSegment] {
+        FlatSegment.build(
+            from: parseCommonMark(note),
+            themeID: .dark,
+            workspaceID: source.resourceAccess.identity.workspaceID,
+            sourceDirectory: source.sourceDirectory
+        )
+    }
+
     private func chart(_ outcome: VegaLiteBlockOutcome?) -> VegaLiteChartDocument? {
         guard case .chart(let document)? = outcome else { return nil }
         return document
@@ -52,16 +62,22 @@ struct VegaLiteChartLoaderTests {
         let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
         let source = source(reading: file)
         let line = #"{"data": {"url": "training/weekly.csv"}, "mark": "line", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "km", "type": "quantitative"}}}"#
-        let note = "# Week\n\n```vega-lite\n\(spec)\n```\n\nProse.\n\n```vega-lite\n\(line)\n```\n\n```csv src=training/weekly.csv\n```\n"
+        // The table embeds the file the charts read, from the note's folder.
+        let note = "# Week\n\n```vega-lite\n\(spec)\n```\n\nProse.\n\n```vega-lite\n\(line)\n```\n\n![[./training/weekly.csv]]\n"
+        let blocks = VegaLiteChartLoader.prefetchBlocks(in: segments(note, source))
         var heard: [[Int]] = []
-        await VegaLiteChartLoader.prefetch(document: note, source: source) { ready, total in heard.append([ready, total]) }
+        await VegaLiteChartLoader.prefetch(blocks: blocks, access: source.resourceAccess) { ready, total in heard.append([ready, total]) }
 
         #expect(heard.first == [0, 3], "two charts and a table, none ready yet")
         #expect(heard.last == [3, 3])
         #expect(heard.map { $0[0] } == heard.map { $0[0] }.sorted(), "the count only grows")
         #expect(rows(VegaLiteChartLoader.cached(code: spec, source: source)) == 2, "a block reached later draws from the cache")
         #expect(rows(VegaLiteChartLoader.cached(code: line, source: source)) == 2)
-        #expect(VegaLiteChartLoader.cachedTable("training/weekly.csv", language: "csv", source: source)?.count == 2)
+        guard case .dataTable(.file(let table))? = blocks.last else {
+            Issue.record("the embedded table is a block to read ahead: \(blocks)")
+            return
+        }
+        #expect(VegaLiteChartLoader.cachedTable(table, access: source.resourceAccess)?.count == 2)
     }
 
     @Test func theSameVersionAnswers304AndDrawsNothingAgain() async throws {

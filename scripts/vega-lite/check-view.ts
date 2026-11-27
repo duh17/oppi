@@ -9,8 +9,10 @@
  *
  *   bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]
  *
- * Data paths resolve like the app resolves them: against the document's folder, or `--root`
- * (the workspace root, for chat Markdown and stdin). Files are only measured: size and row count.
+ * Paths resolve like the app resolves them. A `data.url`, a Markdown embed `![](laps.csv)` and a
+ * wiki embed starting `./` or `../` read from the document's folder, or `--root` (the workspace
+ * root, for chat Markdown and stdin); any other wiki embed `![[laps.csv]]` reads from `--root`,
+ * else the document's git checkout. Files are only measured: size, row count, and valid JSON.
  *
  * Verdicts per block:
  *   ok      — the app draws it natively (warnings name styling it ignores)
@@ -22,19 +24,27 @@
  *
  * Exits 1 when any block is a card or invalid.
  *
- * The reasons it prints are the app's: the data and named-data ones come from the shared
- * `reasons` templates in `protocol/vega-lite-subset.json` (Apple `VegaLiteReason` prints the same
- * text), and the rest keep the app's wording after the location, so an agent fixes exactly what
- * the card would say.
+ * The reasons it prints are the app's: the data ones come from the shared `reasons` templates in
+ * `protocol/vega-lite-subset.json` (Apple `VegaLiteReason` prints the same text), and the rest
+ * keep the app's wording after the location, so an agent fixes exactly what the card would say.
  *
- * Named inline data: a ```csv id=NAME (or tsv) fence in the same file is the data a block reads
- * with `"data": {"name": "NAME"}`, wherever the two sit. A fence still open at the end of the
- * text, an indented fence, and a name two fences share are not data.
+ * A block reads its data from a file (`data.url`) or inline `values`. A spec that names its data
+ * (`"data": {"name": ...}`) has none to read and is invalid, as the app's card says. A fence reads
+ * only its language: a word after it (`src=laps.csv`, `id=laps`) is unknown and ignored, a warning.
+ *
+ * Embedded files: `![[laps.csv]]` or `![](route.geojson)` shows a csv or tsv file as a table and a
+ * geojson or topojson file as a map. Each is checked like a `data.url` (missing, too large, off
+ * the device, a map that is not JSON) and reported as a block.
  *
  * Linked blocks: blocks link through shared column names (`links.ts`), which it lists as groups
- * and warns about when one column holds numbers in one block and text in another. A ```csv or
- * ```tsv fence with `src=FILE` reads its table from that file (checked like a `data.url`); it, a
- * csv or tsv fence sharing a column with a chart, and a map are each reported as a block.
+ * and warns about when one column holds numbers in one block and text in another. An embedded
+ * table or map, a ```csv or ```tsv fence sharing a column with a chart, and a map fence each take
+ * part and are reported as a block.
+ *
+ * Layouts: a top-level `::: {layout-ncol=N}` … `:::` div lays its cells (each block, a heading
+ * joining the block after it, a nested div as one) in N columns, which stack on a screen too
+ * narrow for N columns of 280 pt. It lists each layout and warns about one that never closes, a
+ * `layout-ncol` that is not a column count, and one inside another div (its blocks draw plainly).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -46,8 +56,10 @@ export type Verdict = "ok" | "vega" | "card" | "invalid";
 
 export interface BlockResult {
   line: number;
-  /** A linked block's fence language (`csv`, `geojson`); absent for a vega-lite block. */
+  /** A linked block's language (`csv`, `geojson`); absent for a vega-lite block. */
   fence?: string;
+  /** An embedded file's target as written (`laps.csv` for `![[laps.csv]]`). */
+  embed?: string;
   verdict: Verdict;
   errors: string[];
   /** Why the native renderer does not draw it: the Vega engine does. */
@@ -97,13 +109,9 @@ export interface Subset {
     /** Rows a chart drawn by the Vega engine may read, all sources together. */
     engineRows: number;
   };
-  /** Fences whose `id=NAME` makes their text the file's named data. */
-  namedDataFenceLanguages: string[];
-  /** Fences whose `src=FILE` reads their table from a file. */
-  sourceFenceLanguages: string[];
-  /** Fences that link with the charts by column name. */
-  linkedFenceLanguages: string[];
-  /** Reason templates the app's cards print; `{name}`, `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
+  /** Fence languages and embedded file extensions that draw as linked tables and maps. */
+  linkedLanguages: string[];
+  /** Reason templates the app's cards print; `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
   reasons: Record<string, string>;
 }
 
@@ -210,29 +218,20 @@ const unknownKeys = (value: Json, allowed: ReadonlySet<string>): string[] =>
 
 interface Block {
   lang: string;
-  /** The whole info string as written (`csv id=rows`). */
+  /** The whole info string as written (`csv title=x`). */
   info: string;
   body: string;
   line: number;
 }
 
-/** A ```csv id=NAME fence's text, as the app reads it. */
-export interface NamedSource {
-  language: string;
-  text: string;
-}
-
-/** A file's named inline data: first fence per name, plus names two fences share. */
-export interface NamedData {
-  sources: Map<string, NamedSource>;
-  duplicates: Set<string>;
-}
+/** A fence's opening: its character and length, and the rest of its line. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/;
 
 function fencedBlocks(text: string): Block[] {
   const lines = text.split("\n");
   const blocks: Block[] = [];
   for (let index = 0; index < lines.length; index++) {
-    const match = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/.exec(lines[index] ?? "");
+    const match = FENCE.exec(lines[index] ?? "");
     if (!match) continue;
     const fence = match[1] ?? "```";
     const info = (match[2] ?? "").trim();
@@ -260,31 +259,202 @@ function fencedBlocks(text: string): Block[] {
 }
 
 /**
- * A fence's `key=value` attributes after its language, as the app's `MarkdownFenceInfo` reads
- * them: a bare word, an empty key or an empty value is not one, and the first of two keys wins.
+ * The words of a fence's info string after its language: the app reads none of them
+ * (`MarkdownFence.language`), so each is unknown, `src=laps.csv` and `id=laps` included.
  */
-export function fenceAttributes(info: string): Map<string, string> {
-  const attributes = new Map<string, string>();
-  for (const token of info.split(/\s+/).slice(1)) {
-    const equals = token.indexOf("=");
-    if (equals <= 0 || equals === token.length - 1) continue;
-    const key = token.slice(0, equals);
-    if (!attributes.has(key)) attributes.set(key, token.slice(equals + 1));
-  }
-  return attributes;
+export function unknownFenceWords(info: string): string[] {
+  return info.split(/\s+/).slice(1).filter((word) => word !== "");
 }
 
-/** The named inline data of a document: `id=NAME` on a csv or tsv fence. */
-export function namedData(blocks: Block[], subset: Subset): NamedData {
-  const data: NamedData = { sources: new Map(), duplicates: new Set() };
-  for (const block of blocks) {
-    if (!subset.namedDataFenceLanguages.includes(block.lang)) continue;
-    const name = fenceAttributes(block.info).get("id");
-    if (!name) continue;
-    if (data.sources.has(name)) data.duplicates.add(name);
-    else data.sources.set(name, { language: block.lang, text: block.body });
+const unknownWordsWarning = (words: string[]): string =>
+  `unknown fence ${words.length === 1 ? "word" : "words"} ${words.map((word) => `\`${word}\``).join(", ")}: the app reads only the language and ignores ${words.length === 1 ? "it" : "them"}`;
+
+/** A file a document embeds to show it in place: `![[laps.csv]]`, `![](route.geojson)`. */
+export interface Embed {
+  line: number;
+  /** The target as written, without a `|label`. */
+  target: string;
+  /** `![[x]]`, which reads from the workspace root unless it starts `./` or `../`. */
+  wiki: boolean;
+  /** Its extension, one of the subset's `linkedLanguages`. */
+  kind: string;
+}
+
+/**
+ * The embeds of a document that draw as tables and maps, outside code fences and code spans.
+ * Images, audio, video and 3D models embed too, but the app checks those, not this script.
+ */
+export function dataEmbeds(text: string, subset: Subset): Embed[] {
+  const embeds: Embed[] = [];
+  const lines = text.split("\n");
+  let fence: string | undefined;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (fence) {
+      if (closesFence(fence, line)) fence = undefined;
+      continue;
+    }
+    fence = codeFenceOpening(line);
+    if (fence) continue;
+    const prose = line.replace(/(`+)[^`]*?\1/g, "");
+    const found: { target: string; wiki: boolean }[] = [];
+    for (const match of prose.matchAll(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g))
+      found.push({ target: (match[1] ?? "").trim(), wiki: true });
+    for (const match of prose.matchAll(/!\[[^\]]*\]\((<[^>]+>|[^)\s]+)[^)]*\)/g))
+      found.push({ target: (match[1] ?? "").replace(/^<(.*)>$/, "$1"), wiki: false });
+    for (const { target, wiki } of found) {
+      const path = target.replace(/[#?].*$/, "");
+      const kind = path.split(".").pop()?.toLowerCase() ?? "";
+      if (path.includes(".") && subset.linkedLanguages.includes(kind))
+        embeds.push({ line: index + 1, target, wiki, kind });
+    }
   }
-  return data;
+  return embeds;
+}
+
+/** A `layout-ncol` div: where it opens, its columns, and its cells (both 0 when it does not lay out). */
+export interface LayoutResult {
+  line: number;
+  columns: number;
+  cells: number;
+  warnings: string[];
+}
+
+/** Whether `line` closes a code fence that opened with `fence`. */
+const closesFence = (fence: string, line: string): boolean =>
+  new RegExp(`^\\s*\\${fence[0]}{${fence.length},}\\s*$`).test(line);
+
+/** The fence `line` opens a code block with, if it opens one. */
+function codeFenceOpening(line: string): string | undefined {
+  const match = FENCE.exec(line);
+  // A backtick fence's info string cannot hold a backtick (CommonMark), so that line is prose.
+  if (!match || (match[1]?.[0] === "`" && (match[2] ?? "").includes("`"))) return undefined;
+  return match[1];
+}
+
+/**
+ * A `:::` line as the app's `MarkdownDivFence` reads it: an opening fence's attributes (one `{…}`
+ * group or one bare word, optionally followed by more colons), `""` for a closing fence, or
+ * undefined for any other line.
+ */
+function divFence(line: string): string | undefined {
+  const match = /^ {0,3}:{3,}(.*)$/.exec(line);
+  if (!match) return undefined;
+  const rest = (match[1] ?? "").trim();
+  if (rest === "") return "";
+  const body = rest.replace(/:+$/, "").trim();
+  if (body.startsWith("{")) return /^\{[^{}]*\}$/.test(body) ? body : undefined;
+  return /^[^\s{}:]+$/.test(body) ? body : undefined;
+}
+
+/** `layout-ncol` among braced attributes: its value as written (unquoted), or undefined. */
+function layoutColumnsValue(attributes: string): string | undefined {
+  if (!attributes.startsWith("{")) return undefined;
+  for (const token of attributes.slice(1, -1).split(/\s+/))
+    if (token.startsWith("layout-ncol="))
+      return token.slice("layout-ncol=".length).replace(/^(["'])(.*)\1$/, "$2");
+  return undefined;
+}
+
+/**
+ * The document's `layout-ncol` divs, as the app lays them out (`FlatSegment`): a top-level one puts
+ * its cells in N columns. A cell is a block (text up to a blank line, a heading, a code fence), a
+ * heading joins the block after it, and a div inside is one cell. A `:::` in a code fence is code.
+ */
+export function layoutDivs(text: string): LayoutResult[] {
+  const lines = text.split("\n");
+  // Each code fence's last line, by its first; and each div fence line outside them.
+  const codeEnd = new Map<number, number>();
+  const divs = new Map<number, string>();
+  for (let index = 0; index < lines.length; index++) {
+    const fence = codeFenceOpening(lines[index] ?? "");
+    if (fence) {
+      let end = index + 1;
+      while (end < lines.length && !closesFence(fence, lines[end] ?? "")) end++;
+      codeEnd.set(index, Math.min(end, lines.length - 1));
+      index = end;
+      continue;
+    }
+    const attributes = divFence(lines[index] ?? "");
+    if (attributes !== undefined) divs.set(index, attributes);
+  }
+  // Each div's closing line: the innermost open div takes a closing fence; one never closed runs to the end.
+  const closeOf = new Map<number, number>();
+  const unclosed: number[] = [];
+  for (const [index, attributes] of divs) {
+    if (attributes !== "") unclosed.push(index);
+    else if (unclosed.length > 0) closeOf.set(unclosed.pop() ?? 0, index);
+  }
+  for (const index of unclosed) closeOf.set(index, lines.length);
+
+  const cellCount = (start: number, end: number): number => {
+    let count = 0;
+    let headings = false;
+    let paragraph = false;
+    const block = (): void => {
+      count += 1;
+      headings = false;
+    };
+    for (let index = start; index < end; index++) {
+      const line = lines[index] ?? "";
+      const code = codeEnd.get(index);
+      if (code !== undefined) {
+        block();
+        paragraph = false;
+        index = code;
+        continue;
+      }
+      const attributes = divs.get(index);
+      if (attributes !== undefined) {
+        paragraph = false;
+        if (attributes !== "") {
+          block();
+          index = closeOf.get(index) ?? end;
+        }
+        continue;
+      }
+      if (line.trim() === "") {
+        paragraph = false;
+      } else if (/^ {0,3}#{1,6}(\s|$)/.test(line)) {
+        paragraph = false;
+        headings = true;
+      } else if (!paragraph) {
+        block();
+        paragraph = true;
+      }
+    }
+    return count + (headings ? 1 : 0);
+  };
+
+  const results: LayoutResult[] = [];
+  const open: number[] = [];
+  for (const [index, attributes] of divs) {
+    if (attributes === "") {
+      open.pop();
+      continue;
+    }
+    const value = layoutColumnsValue(attributes);
+    if (value !== undefined) {
+      const columns = Number(value);
+      const close = closeOf.get(index) ?? lines.length;
+      const valid = Number.isInteger(columns) && columns > 0;
+      const lays = valid && open.length === 0;
+      const warnings: string[] = [];
+      if (!valid) warnings.push(`layout-ncol=${value} is not a column count: the div's blocks draw plainly`);
+      else if (!lays)
+        warnings.push(`it sits inside the div at L${(open[0] ?? 0) + 1}: only a top-level div lays out, so its blocks draw plainly`);
+      else if (close >= lines.length)
+        warnings.push("it never closes, so its cells run to the end of the document: end it with a `:::` line");
+      results.push({
+        line: index + 1,
+        columns: lays ? columns : 0,
+        cells: lays ? cellCount(index + 1, close) : 0,
+        warnings,
+      });
+    }
+    open.push(index);
+  }
+  return results;
 }
 
 /** Names an expression reads that the app's expression evaluator does not know. */
@@ -325,8 +495,9 @@ function fileKind(url: string, format: Json): "csv" | "json" {
 }
 
 /**
- * What the app says about a data file a block reads (`data.url` or `src=`): a card for data off the
- * device or over a cap, an error for a file that is not there, else its row count.
+ * What the app says about a data file a block reads (`data.url`, or an embedded table or map): a
+ * card for data off the device or over a cap, an error for a file that is not there or a map that
+ * is not JSON, else its row count.
  */
 function checkFile(
   url: string,
@@ -374,18 +545,14 @@ function checkFile(
   }
 }
 
-/** A csv, tsv or map fence that reads `src=` or links; undefined for any other. */
-function checkDataBlock(
-  block: Block,
-  subset: Subset,
-  linked: ReadonlySet<number>,
-  files: FileProbe,
-  resolvePath: (path: string) => string,
-): BlockResult | undefined {
-  const src = subset.sourceFenceLanguages.includes(block.lang)
-    ? fenceAttributes(block.info).get("src")
-    : undefined;
-  if (src === undefined && !linked.has(block.line)) return undefined;
+/**
+ * A csv, tsv or map fence that links, or one whose info string holds words after its language;
+ * undefined for any other.
+ */
+function checkDataBlock(block: Block, subset: Subset, linked: ReadonlySet<number>): BlockResult | undefined {
+  if (!subset.linkedLanguages.includes(block.lang)) return undefined;
+  const words = unknownFenceWords(block.info);
+  if (words.length === 0 && !linked.has(block.line)) return undefined;
   const result: BlockResult = {
     line: block.line,
     fence: block.lang,
@@ -393,22 +560,56 @@ function checkDataBlock(
     errors: [],
     outside: [],
     card: [],
+    warnings: words.length > 0 ? [unknownWordsWarning(words)] : [],
+  };
+  return finish(result);
+}
+
+/** An embedded table or map: its file, checked as the app reads it. */
+function checkEmbed(
+  embed: Embed,
+  subset: Subset,
+  files: FileProbe,
+  resolvePath: (path: string) => string,
+): BlockResult {
+  const result: BlockResult = {
+    line: embed.line,
+    fence: embed.kind,
+    embed: embed.target,
+    verdict: "ok",
+    errors: [],
+    outside: [],
+    card: [],
     warnings: [],
   };
-  if (src !== undefined) {
-    if (block.body.trim())
-      result.warnings.push(`src=${src}: the fence's own rows are ignored`);
-    const file = checkFile(src, "csv", subset, files, resolvePath);
-    if (file.error) result.errors.push(`src=${src}: ${file.error}`);
-    if (file.card) result.card.push(`src=${src}: ${file.card}`);
+  const isMap = embed.kind === "geojson" || embed.kind === "topojson";
+  if (/^[a-z][a-z0-9+.-]+:/i.test(embed.target) && !embed.target.startsWith("file:")) {
+    // The app never reads an embed off the device: it shows the text as written.
+    result.errors.push(reason(subset, "notLocalFile", { url: embed.target }));
+    return finish(result);
+  }
+  const file = checkFile(embed.target, isMap ? "json" : "csv", subset, files, resolvePath);
+  if (file.error) result.errors.push(file.error);
+  if (file.card) result.card.push(file.card);
+  if (isMap && !file.error && !file.card) {
+    try {
+      JSON.parse(files.read(resolvePath(embed.target)));
+    } catch {
+      result.errors.push(`${embed.target.split("/").pop()} is not valid JSON: the map shows that instead`);
+    }
   }
   return finish(result);
 }
 
 function countRows(text: string, kind: "csv" | "json"): number {
   if (kind === "json") {
-    const parsed = JSON.parse(text) as Json;
-    return Array.isArray(parsed) ? parsed.length : 0;
+    // A map is one document of features, not rows; one that is not JSON is checked apart.
+    try {
+      const parsed = JSON.parse(text) as Json;
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
   }
   return Math.max(
     0,
@@ -436,15 +637,15 @@ function checkBlock(
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
-  named: NamedData,
 ): BlockResult {
+  const words = unknownFenceWords(block.info);
   const result: BlockResult = {
     line: block.line,
     verdict: "ok",
     errors: [],
     outside: [],
     card: [],
-    warnings: [],
+    warnings: words.length > 0 ? [unknownWordsWarning(words)] : [],
   };
   const error = (message: string): void => void result.errors.push(message);
   const outside = (message: string): void => void result.outside.push(message);
@@ -493,6 +694,8 @@ function checkBlock(
   }
 
   const params = specParams(spec);
+  /** Vega-Lite's own named data: a `name` the spec's `datasets` hold is data (the engine draws it). */
+  const datasets: JsonObject = isObject(spec.datasets) ? spec.datasets : {};
   const expression = (text: Json, where: string): void => {
     if (typeof text === "string")
       for (const issue of expressionIssues(text, subset, params))
@@ -533,36 +736,8 @@ function checkBlock(
           `${where}: ${reason(subset, "inlineTooManyRows", { rows: reasonRows(value.values.length), cap: reasonRows(subset.limits.inlineRows) })}`,
         );
       }
-    } else if (value.name !== undefined) {
-      if (typeof value.name !== "string" || !value.name.trim()) {
-        error(`${where}: data \`name\` must be text`);
-        return;
-      }
-      const name = value.name;
-      if (named.duplicates.has(name)) {
-        error(`${where}: ${reason(subset, "namedDataDuplicate", { name })}`);
-        return;
-      }
-      const fence = named.sources.get(name);
-      if (!fence) {
-        error(`${where}: ${reason(subset, "namedDataMissing", { name })}`);
-        return;
-      }
-      const file = `${name}.${fence.language}`;
-      const size = Buffer.byteLength(fence.text);
-      if (size > subset.limits.csvBytes) {
-        card(
-          `${where}: ${reason(subset, "fileTooLarge", { file, size: describeBytes(size), cap: describeBytes(subset.limits.csvBytes), type: fence.language.toUpperCase() })}`,
-        );
-        return;
-      }
-      const count = countRows(fence.text, "csv");
-      rows += count;
-      if (count > subset.limits.parsedRows) {
-        card(
-          `${where}: ${reason(subset, "fileTooManyRows", { file, rows: reasonRows(count), cap: reasonRows(subset.limits.parsedRows) })}`,
-        );
-      }
+    } else if (typeof value.name === "string" && Array.isArray(datasets[value.name])) {
+      rows += (datasets[value.name] as Json[]).length;
     } else if (
       value.sequence !== undefined ||
       value.graticule !== undefined ||
@@ -941,56 +1116,69 @@ function finish(result: BlockResult): BlockResult {
   return result;
 }
 
-/** Checks every ```vega-lite block of `text`, and every csv, tsv or map block that reads `src=` or links. */
+/**
+ * Checks every ```vega-lite block of `text`, every embedded table or map, and every csv, tsv or
+ * map fence that links or carries unknown words. `resolvePath` resolves a path from the document's
+ * folder (a `data.url`, `![](x)`, a wiki embed starting `./` or `../`); `resolveWikiPath` resolves
+ * any other wiki embed (`![[x]]`) from the workspace root, and defaults to `resolvePath`.
+ */
 export function checkView(
   text: string,
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
+  resolveWikiPath: (path: string) => string = resolvePath,
 ): BlockResult[] {
-  return checkViewWithLinks(text, subset, files, resolvePath).blocks;
+  return checkViewWithLinks(text, subset, files, resolvePath, resolveWikiPath).blocks;
 }
 
-/** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks. */
+/** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks, and its layouts. */
 export function checkViewWithLinks(
   text: string,
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
-): { blocks: BlockResult[]; links: LinkGroup[] } {
+  resolveWikiPath: (path: string) => string = resolvePath,
+): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[] } {
   const all = fencedBlocks(text);
   const blocks = all.filter((block) =>
     ["vega-lite", "vegalite", "vl"].includes(block.lang),
   );
-  // Named data is document-scoped and order-independent, so it is read before any block is checked.
-  const named = namedData(all, subset);
+  // An embed's path as the app reads it: a wiki one from the workspace root, unless it starts `./` or `../`.
+  const embeds = dataEmbeds(text, subset).map((embed) => ({
+    embed,
+    resolve: (path: string): string =>
+      embed.wiki && !/^\.\.?\//.test(path) ? resolveWikiPath(path) : resolvePath(path),
+  }));
+  const readFile = (url: string, resolve: (path: string) => string): string | undefined => {
+    if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:")) return undefined;
+    const path = resolve(url);
+    return files.size(path) === undefined ? undefined : files.read(path);
+  };
   const report = analyzeLinks(
-    all.map((block) => ({ ...block, attributes: fenceAttributes(block.info) })),
-    (name) =>
-      named.duplicates.has(name) ? undefined : named.sources.get(name)?.text,
-    (url) => {
-      if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:"))
-        return undefined;
-      const path = resolvePath(url);
-      return files.size(path) === undefined ? undefined : files.read(path);
-    },
-    subset.linkedFenceLanguages,
+    [
+      ...all,
+      ...embeds.flatMap(({ embed, resolve }) => {
+        const body = readFile(embed.target, resolve);
+        return body === undefined
+          ? []
+          : [{ lang: embed.kind, body, line: embed.line, name: embed.target.split("/").pop(), embedded: true }];
+      }),
+    ],
+    (url) => readFile(url, resolvePath),
+    subset.linkedLanguages,
   );
   const linked = new Set(report.linked);
   const results = [
-    ...blocks.map((block) =>
-      checkBlock(block, subset, files, resolvePath, named),
-    ),
-    ...all.flatMap(
-      (block) =>
-        checkDataBlock(block, subset, linked, files, resolvePath) ?? [],
-    ),
+    ...blocks.map((block) => checkBlock(block, subset, files, resolvePath)),
+    ...all.flatMap((block) => checkDataBlock(block, subset, linked) ?? []),
+    ...embeds.map(({ embed, resolve }) => checkEmbed(embed, subset, files, resolve)),
   ].sort((a, b) => a.line - b.line);
   for (const warning of report.warnings)
     results
       .find((item) => item.line === warning.line)
       ?.warnings.push(`[link] ${warning.message}`);
-  return { blocks: results, links: report.groups };
+  return { blocks: results, links: report.groups, layouts: layoutDivs(text) };
 }
 
 export const diskProbe: FileProbe = {
@@ -1000,6 +1188,13 @@ export const diskProbe: FileProbe = {
       : undefined,
   read: (path) => readFileSync(path, "utf8"),
 };
+
+/** The git checkout `dir` is in, for a wiki embed's workspace root; undefined outside one. */
+function checkoutRoot(dir: string): string | undefined {
+  const result = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
+  const root = result.stdout.toString().trim();
+  return result.exitCode === 0 && root ? root : undefined;
+}
 
 function main(args: string[]): number {
   const json = args.includes("--json");
@@ -1019,23 +1214,27 @@ function main(args: string[]): number {
   }
   const text =
     target === "-" ? readFileSync(0, "utf8") : readFileSync(target, "utf8");
-  const base = resolve(
-    root ?? (target === "-" ? process.cwd() : dirname(resolve(target))),
-  );
-  const { blocks: results, links } = checkViewWithLinks(
-    text,
-    loadSubset(),
-    diskProbe,
-    (path) =>
+  const folder = target === "-" ? process.cwd() : dirname(resolve(target));
+  const base = resolve(root ?? folder);
+  const workspace = resolve(root ?? checkoutRoot(folder) ?? folder);
+  const from =
+    (dir: string) =>
+    (path: string): string =>
       isAbsolute(path)
         ? path
         : path.startsWith("~/")
           ? join(process.env.HOME ?? "", path.slice(2))
-          : resolve(base, path),
+          : resolve(dir, path);
+  const { blocks: results, links, layouts } = checkViewWithLinks(
+    text,
+    loadSubset(),
+    diskProbe,
+    from(base),
+    from(workspace),
   );
   if (json) {
     console.log(
-      JSON.stringify({ file: target, blocks: results, links }, null, 1),
+      JSON.stringify({ file: target, blocks: results, links, layouts }, null, 1),
     );
   } else {
     const count = (verdict: Verdict): number =>
@@ -1045,8 +1244,9 @@ function main(args: string[]): number {
       `${target}: ${results.length - linked} vega-lite blocks${linked > 0 ? ` and ${linked} linked` : ""} · ${count("ok")} ok · ${count("vega")} draw via Vega · ${count("card")} card · ${count("invalid")} invalid`,
     );
     for (const result of results) {
+      const label = result.embed !== undefined ? `![[${result.embed}]]` : result.fence;
       console.log(
-        `  L${result.line}${result.fence ? ` (${result.fence})` : ""}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
+        `  L${result.line}${label ? ` (${label})` : ""}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
       );
       for (const message of result.errors) console.log(`    ✗ ${message}`);
       for (const message of result.card) console.log(`    ⊘ ${message}`);
@@ -1058,6 +1258,16 @@ function main(args: string[]): number {
     if (links.length > 0) console.log("  links:");
     for (const group of links)
       console.log(`    ${group.column}: ${group.members.join(", ")}`);
+    // Side by side where each column has 280 pt, else stacked.
+    if (layouts.length > 0) console.log("  layouts:");
+    for (const layout of layouts) {
+      console.log(
+        layout.columns > 0
+          ? `    L${layout.line}: ${layout.cells} ${layout.cells === 1 ? "cell" : "cells"} in ${layout.columns} ${layout.columns === 1 ? "column" : "columns"} (stacked where a column would be under 280 pt)`
+          : `    L${layout.line}: draws plainly`,
+      );
+      for (const message of layout.warnings) console.log(`      · ${message}`);
+    }
   }
   return results.every(
     (result) => result.verdict === "ok" || result.verdict === "vega",

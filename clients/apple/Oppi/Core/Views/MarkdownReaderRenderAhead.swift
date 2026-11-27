@@ -24,6 +24,7 @@ struct MarkdownReaderSegmentID: Hashable, Sendable {
         case geoJSON
         case vegaLite
         case dataTable
+        case layout
         case latex
     }
 }
@@ -43,6 +44,7 @@ extension FlatSegment {
         case .geoJSONMap: .geoJSON
         case .vegaLiteChart: .vegaLite
         case .dataTable: .dataTable
+        case .layout: .layout
         case .latexBlock: .latex
         }
     }
@@ -245,6 +247,17 @@ enum MarkdownReaderHeightEstimate {
             // Rows load after first paint; a grid stands as tall as its rows,
             // up to `NativeDataTableBlockView.maxGridHeight`, most of them lower.
             return 320
+        case .layout(let layout):
+            // Rows of cells, each row as tall as its tallest cell; stacked
+            // cells (a narrow screen) stand one after another.
+            let columns = MarkdownLayoutRowView.arrangedColumns(layout.columns, width: contentWidth)
+            let cellWidth = MarkdownLayoutRowView.columnWidth(layout.columns, width: contentWidth)
+            let cellHeights = layout.cells.map { cell in
+                cell.segments.reduce(CGFloat(0)) { $0 + height(for: $1, containerWidth: cellWidth + 24) + 8 }
+            }
+            return stride(from: 0, to: cellHeights.count, by: columns).reduce(CGFloat(0)) { total, start in
+                total + (cellHeights[start ..< min(start + columns, cellHeights.count)].max() ?? 0)
+            }
         case .latexBlock(let code):
             // TeX parsing plus CoreGraphics layout is too expensive for
             // first paint. Estimate from source lines; real rasters are

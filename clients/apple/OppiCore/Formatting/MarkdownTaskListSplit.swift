@@ -99,7 +99,7 @@ enum MarkdownTaskListSplit {
             items.contains { $0.contains(where: holdsSegmentBlock) }
         case .blockQuote(let children):
             children.contains(where: holdsSegmentBlock)
-        case .paragraph, .heading, .htmlBlock:
+        case .paragraph, .heading, .htmlBlock, .divFence:
             false
         }
     }

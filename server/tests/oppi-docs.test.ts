@@ -130,17 +130,23 @@ describe("Oppi documentation prompt hint", () => {
   });
 });
 
-// The guide is prompt text paid on every session, so the chart guidance is one line: the block and
-// both routes to its data. A command only this repo's checkout has stays out of it.
-describe("Mobile Output Guide charts", () => {
-  it("names the vega-lite block and both routes to its data, and no repo-only command", () => {
-    const lines = buildMobileOutputGuide().split("\n");
+// The guide is prompt text paid on every session, so the document grammar is a few lines: a file
+// shows in place with ![[path]], a chart reads `data.url` or `data.values`, and a layout div puts
+// blocks side by side. It never teaches fence attributes the app does not read, nor a command only
+// this repo's checkout has.
+describe("Mobile Output Guide document grammar", () => {
+  it("teaches embeds, both routes to a chart's data and layout divs, and nothing the app ignores", () => {
+    const guide = buildMobileOutputGuide();
+    const lines = guide.split("\n");
     const block = lines.find((line) => line.startsWith("- ```vega-lite"));
-    expect(block).toContain("native chart");
-    expect(block).toContain("chart.to_json()");
     expect(block).toContain("data.url");
-    expect(block).toContain("```csv id=N");
-    expect(block).toContain('"data": {"name": "N"}');
+    expect(block).toContain("data.values");
+    const embeds = lines.find((line) => line.includes("![[path]]"));
+    expect(embeds).toContain("CSV/TSV tables");
+    expect(embeds).toContain("GeoJSON/TopoJSON maps");
+    expect(guide).toContain("::: {layout-ncol=2}");
+    for (const removed of ["src=", "id=", "select=", '"name"'])
+      expect(guide, `the guide teaches ${removed}`).not.toContain(removed);
     expect(lines.filter((line) => line.includes("check-view.ts"))).toEqual([]);
   });
 });

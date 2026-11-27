@@ -1,9 +1,13 @@
 import UIKit
 
-/// Inline GeoJSON/TopoJSON map for markdown fences.
+/// Inline GeoJSON/TopoJSON map for markdown fences and embedded map files
+/// (`![[route.geojson]]`).
 ///
 /// Open fences stay a code block. Closed fences show the production MapKit
-/// view. Tap opens the document-viewer chrome with Rendered/Source.
+/// view. A file reads through the chart loader's versioned reads
+/// (`VegaLiteChartLoader.loadMap`), shows "Loading map…" at the map's height
+/// until it arrives, and a chart's card when it cannot be shown. Tap opens the
+/// document-viewer chrome with Rendered/Source.
 ///
 /// The map links with the other blocks of its document by column name
 /// (`VegaLiteLinking`, `VegaLiteSelectionStore`), through its points'
@@ -34,6 +38,12 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private var currentCode: String?
     private var currentKind: GeoJSONViewerPlan.Kind = .geojson
     private var isShowingMap = false
+    /// The embedded file the block shows (`applyAsMap(file:)`), with the
+    /// identity it reads through; nil for a fence.
+    private var file: (embed: MarkdownDataEmbed, identity: MarkdownResourceAccess.Identity)?
+    private var loadTask: Task<Void, Never>?
+    /// "Loading map…" or the card, in the map's place.
+    private var placeholder: UIView?
     /// The still an export shows instead of the live map (`applyAsStill`).
     private var stillView: UIImageView?
     private var reviewCommentSelectionRouter: ReviewCommentSelectionRouter?
@@ -62,6 +72,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     }
 
     func applyAsCode(language: String?, code: String, palette: ThemePalette, isOpen: Bool) {
+        forgetFile()
         currentCode = code
         codeBlockView.isHidden = false
         mapView?.isHidden = true
@@ -73,14 +84,76 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         accessibilityIdentifier = nil
     }
 
-    /// Shows the map. `categories` are the fields the document's charts use as
-    /// categories (`VegaLiteChartLoader.linkedColumns`).
+    /// Shows a closed fence's map. `categories` are the fields the document's
+    /// charts use as categories (`VegaLiteChartLoader.linkedColumns`).
     func applyAsMap(
         code: String,
         kind: GeoJSONViewerPlan.Kind,
         categories: Set<String> = [],
         palette: ThemePalette
     ) {
+        forgetFile()
+        drawMap(code: code, kind: kind, categories: categories)
+    }
+
+    /// Shows the map of a file the document embeds: the text last read at
+    /// once, then asked for again holding its version, so an unchanged file
+    /// answers `304` and nothing redraws. A file that cannot be read gets a
+    /// chart's card; one that cannot be reached now keeps the map drawn. An
+    /// export passes `stillWidth` for the still it prepared at that width.
+    func applyAsMap(
+        file embed: MarkdownDataEmbed,
+        access: MarkdownResourceAccess,
+        categories: Set<String>,
+        palette: ThemePalette,
+        stillWidth: CGFloat? = nil
+    ) {
+        if let file, file.embed == embed, file.identity == access.identity, isShowingMap || placeholder != nil || loadTask != nil {
+            self.categories = categories
+            return
+        }
+        forgetFile()
+        file = (embed, access.identity)
+        let kind: GeoJSONViewerPlan.Kind = embed.kind == .topojson ? .topojson : .geojson
+        let draw = { [weak self] (text: String) in
+            guard let self else { return }
+            if let stillWidth, self.applyAsStill(code: text, kind: kind, width: stillWidth) { return }
+            self.drawMap(code: text, kind: kind, categories: categories)
+        }
+        if let text = VegaLiteChartLoader.cachedMap(embed, access: access) {
+            draw(text)
+        } else if let failure = VegaLiteChartLoader.preparedMapFailure(embed, access: access) {
+            // An export prepared this map and could not read it: its draw
+            // cannot wait, so the block shows the card now.
+            showCard(failure, embed: embed, palette: palette)
+            return
+        } else {
+            showLoading(palette: palette)
+        }
+        loadTask = Task { [weak self] in
+            let result = await VegaLiteChartLoader.loadMap(embed, access: access)
+            guard !Task.isCancelled, let self, self.file?.embed == embed else { return }
+            self.loadTask = nil
+            switch result {
+            case .success(let text):
+                if text != self.currentCode || placeholder != nil { draw(text) }
+            case .failure(.unavailable) where self.isShowingMap:
+                return
+            case .failure(let failure):
+                self.showCard(failure, embed: embed, palette: palette)
+            }
+        }
+    }
+
+    private func forgetFile() {
+        loadTask?.cancel()
+        loadTask = nil
+        file = nil
+        removePlaceholder()
+    }
+
+    private func drawMap(code: String, kind: GeoJSONViewerPlan.Kind, categories: Set<String>) {
+        removePlaceholder()
         currentCode = code
         currentKind = kind
         let plan = GeoJSONViewerPlan.resolved(
@@ -226,6 +299,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         )
         let size = CGSize(width: width, height: Self.inlineHeight)
         guard width > 0, let image = GeoJSONMapSnapshot.cached(plan: plan, size: size) else { return false }
+        removePlaceholder()
         currentCode = code
         currentKind = kind
         codeBlockView.isHidden = true
@@ -233,6 +307,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         isShowingMap = false
         let still = stillView ?? UIImageView()
         still.image = image
+        still.isHidden = false
         still.contentMode = .scaleAspectFill
         still.clipsToBounds = true
         still.isAccessibilityElement = false
@@ -280,10 +355,59 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         ToolTimelineRowPresentationHelpers.forceInvalidateEnclosingCollectionViewLayout(startingAt: self)
     }
 
+    /// "Loading map…" at the map's height, so the block does not move when it draws.
+    private func showLoading(palette: ThemePalette) {
+        let label = UILabel()
+        label.font = AppFont.systemSmall
+        label.textAlignment = .center
+        label.text = String(localized: "Loading map…")
+        label.textColor = palette.ui.comment
+        label.backgroundColor = palette.ui.bgHighlight
+        label.layer.cornerRadius = 8
+        label.clipsToBounds = true
+        showPlaceholder(label, keepsMapHeight: true)
+    }
+
+    private func showCard(_ failure: VegaLiteFailure, embed: MarkdownDataEmbed, palette: ThemePalette) {
+        let card = VegaLiteFallbackCardView(
+            fallback: VegaLiteFallback(title: VegaLiteTable.fileName(embed.filePath), failure: failure, source: ""),
+            subject: .map, language: embed.kind.rawValue, palette: palette
+        )
+        showPlaceholder(card, keepsMapHeight: false)
+    }
+
+    private func showPlaceholder(_ view: UIView, keepsMapHeight: Bool) {
+        removePlaceholder()
+        codeBlockView.isHidden = true
+        mapView?.isHidden = true
+        stillView?.isHidden = true
+        isShowingMap = false
+        unavailableHeightConstraint?.isActive = false
+        mapHeightConstraint?.isActive = keepsMapHeight
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: topAnchor),
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        placeholder = view
+        isAccessibilityElement = false
+        accessibilityIdentifier = nil
+        invalidateIntrinsicContentSize()
+        ToolTimelineRowPresentationHelpers.forceInvalidateEnclosingCollectionViewLayout(startingAt: self)
+    }
+
+    private func removePlaceholder() {
+        placeholder?.removeFromSuperview()
+        placeholder = nil
+    }
+
     @discardableResult
     private func openMapPreview() -> Bool {
         guard let code = currentCode, isShowingMap else { return false }
-        let content = FullScreenCodeContent.document(.geoJSON(text: code, filePath: nil))
+        let content = FullScreenCodeContent.document(.geoJSON(text: code, filePath: file?.embed.filePath))
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
             content,
             from: self,

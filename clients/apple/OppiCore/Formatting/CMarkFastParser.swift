@@ -93,8 +93,10 @@ private func cmarkParsedDocument(
     let options = CMARK_OPT_DEFAULT | CMARK_OPT_SOURCEPOS | CMARK_OPT_STRIKETHROUGH_DOUBLE_TILDE
     guard let parser = cmark_parser_new(options) else { return nil }
 
-    // Math first: its block extension has to be asked before `table`.
+    // Math first: its block extension has to be asked before `table`, and so
+    // does the fenced-div line.
     MarkdownMathExtension.attach(to: parser)
+    MarkdownDivExtension.attach(to: parser)
     for ext in [gfm.table, gfm.strikethrough, gfm.tasklist] {
         cmark_parser_attach_syntax_extension(parser, ext)
     }
@@ -265,6 +267,9 @@ private func convertCMarkBlock(
     if let (math, isClosed) = MarkdownMathExtension.blockMath(node) {
         return .math(restoration.restore(math), isClosed: isClosed)
     }
+    if let fence = MarkdownDivExtension.fence(node) {
+        return .divFence(fence)
+    }
 
     switch nodeType {
     case CMARK_NODE_PARAGRAPH:
@@ -286,7 +291,7 @@ private func convertCMarkBlock(
         var children: [MarkdownBlock] = []
         var child = cmark_node_first_child(node)
         while let c = child {
-            if let block = convertCMarkBlock(c, restoration: restoration) {
+            if let block = convertNestedCMarkBlock(c, restoration: restoration) {
                 children.append(block)
             }
             child = cmark_node_next(c)
@@ -311,7 +316,7 @@ private func convertCMarkBlock(
             var itemBlocks: [MarkdownBlock] = []
             var itemChild = cmark_node_first_child(itemNode)
             while let c = itemChild {
-                if let block = convertCMarkBlock(c, restoration: restoration) {
+                if let block = convertNestedCMarkBlock(c, restoration: restoration) {
                     itemBlocks.append(block)
                 }
                 itemChild = cmark_node_next(c)
@@ -359,6 +364,18 @@ private func convertCMarkBlock(
         }
         return nil
     }
+}
+
+/// A block inside a quote or list item. A fenced-div line there is hidden:
+/// only a top-level div lays its blocks out (`FlatSegment`), and any other
+/// shows its blocks plainly.
+private func convertNestedCMarkBlock(
+    _ node: UnsafeMutablePointer<cmark_node>,
+    restoration: CMarkRestoration
+) -> MarkdownBlock? {
+    guard let block = convertCMarkBlock(node, restoration: restoration) else { return nil }
+    if case .divFence = block { return nil }
+    return block
 }
 
 /// Removes the `MarkdownPartialTaskMarker` that starts a task item, when

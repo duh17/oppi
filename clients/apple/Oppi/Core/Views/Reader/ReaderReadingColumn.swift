@@ -85,6 +85,11 @@ struct ReaderReadingColumn: Equatable {
             let advance = ("0" as NSString).size(withAttributes: [.font: AppFont.monoMedium]).width
             return ceil(CGFloat(longestLine) * advance)
                 + NativeCodeBlockView.codeHorizontalPadding
+        case .layout(let layout):
+            // As wide as its columns need to stand side by side, so a layout of
+            // three widens past the prose column where the window allows.
+            let columns = CGFloat(max(1, layout.columns))
+            return columns * MarkdownLayoutRowView.minimumColumnWidth + (columns - 1) * MarkdownLayoutRowView.columnSpacing
         default:
             return nil
         }

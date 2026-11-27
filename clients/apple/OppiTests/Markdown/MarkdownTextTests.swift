@@ -97,7 +97,7 @@ struct FlatSegmentBuildTests {
         let blocks: [MarkdownBlock] = [.codeBlock(language: "geojson", code: code)]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
         #expect(segments.count == 1)
-        if case .geoJSONMap(let mapped, let kind) = segments[0] {
+        if case .geoJSONMap(.fence(let kind, let mapped)) = segments[0] {
             #expect(mapped == code)
             #expect(kind == .geojson)
         } else {
@@ -124,7 +124,7 @@ struct FlatSegmentBuildTests {
         let blocks: [MarkdownBlock] = [.codeBlock(language: "topojson", code: code)]
         let segments = FlatSegment.build(from: blocks, themeID: .dark)
         #expect(segments.count == 1)
-        if case .geoJSONMap(let mapped, let kind) = segments[0] {
+        if case .geoJSONMap(.fence(let kind, let mapped)) = segments[0] {
             #expect(mapped == code)
             #expect(kind == .topojson)
         } else {
@@ -955,7 +955,7 @@ struct WorkspaceWikiLinkRenderingTests {
                 for item in items {
                     if let table = firstTable(in: item.content) { return table }
                 }
-            case .heading, .paragraph, .codeBlock, .thematicBreak, .htmlBlock, .math:
+            case .heading, .paragraph, .codeBlock, .thematicBreak, .htmlBlock, .math, .divFence:
                 continue
             }
         }
@@ -977,7 +977,7 @@ struct WorkspaceWikiLinkRenderingTests {
                 for item in items {
                     if let code = firstCodeBlock(in: item.content) { return code }
                 }
-            case .heading, .paragraph, .table, .thematicBreak, .htmlBlock, .math:
+            case .heading, .paragraph, .table, .thematicBreak, .htmlBlock, .math, .divFence:
                 continue
             }
         }

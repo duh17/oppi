@@ -19,7 +19,6 @@ struct VegaLiteChartDocument: Sendable {
         let spec: VegaLiteSpec
         /// Each file's rows as read (`VegaLiteChart.readTable`).
         let tables: [String: VegaLiteTable]
-        let named: VegaLiteNamedData
         /// The identity of the chart prepared with nothing selected.
         let baseIdentity: String
     }
@@ -90,7 +89,7 @@ struct VegaLiteChartDocument: Sendable {
         let used = filterSelections(selections)
         do throws(VegaLiteFailure) {
             let chart = try VegaLiteChart.prepare(
-                inputs.spec, files: [:], tables: inputs.tables, named: inputs.named, deadline: VegaLiteDeadline(), selections: used
+                inputs.spec, files: [:], tables: inputs.tables, deadline: VegaLiteDeadline(), selections: used
             )
             let suffix = used.sorted { $0.key < $1.key }.map { "|\($0.key):\($0.value.signature)" }.joined()
             return Self(source: source, drawing: .native(chart), identity: inputs.baseIdentity + suffix, inputs: inputs)
@@ -130,7 +129,9 @@ enum VegaLiteChartSyntax: Sendable, Equatable {
 }
 
 /// Reads a ` ```vega-lite ` block's data and prepares its chart, off the main
-/// thread and under the client budgets (view grammar §7.7).
+/// thread and under the client budgets (view grammar §7.7). It also reads the
+/// table and map files a document embeds (`![[laps.csv]]`), through the same
+/// versioned reads, so a chart and a table of one file read it once.
 ///
 /// `data.url` resolves like a Markdown file link in the same document: against
 /// the document's folder when there is one, else the workspace root; `/`,
@@ -153,29 +154,22 @@ enum VegaLiteChartLoader {
     struct Source {
         let resourceAccess: MarkdownResourceAccess
         let sourceDirectory: String?
-        /// The message's named inline data: what a block reads with `"data": {"name": ...}`.
-        let namedData: VegaLiteNamedData
         let syntax: VegaLiteChartSyntax
 
         init(
             resourceAccess: MarkdownResourceAccess,
             sourceDirectory: String?,
-            namedData: VegaLiteNamedData = VegaLiteNamedData(),
             syntax: VegaLiteChartSyntax = .vegaLite
         ) {
             self.resourceAccess = resourceAccess
             self.sourceDirectory = sourceDirectory
-            self.namedData = namedData
             self.syntax = syntax
         }
 
-        /// The named data is part of the scope: two messages can draw the same spec from
-        /// different fences.
         fileprivate var cacheKey: String {
             let identity = resourceAccess.identity
             let scope = [identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID, sourceDirectory]
-            let named = namedData.isEmpty ? "-" : VegaLiteChartLoader.digest(namedData)
-            return (scope.map { $0 ?? "-" } + [named, syntax.language]).joined(separator: "|")
+            return (scope.map { $0 ?? "-" } + [syntax.language]).joined(separator: "|")
         }
     }
 
@@ -223,7 +217,7 @@ enum VegaLiteChartLoader {
     static func frameSize(code: String, source: Source, config: RenderConfiguration) -> CGSize? {
         guard let spec = try? VegaLiteSpec.parse(code),
               let chart = try? VegaLiteChart.prepare(
-                  spec, files: [:], named: source.namedData, deadline: VegaLiteDeadline(), missingFilesAreEmpty: true
+                  spec, files: [:], deadline: VegaLiteDeadline(), missingFilesAreEmpty: true
               ) else { return nil }
         return DocumentRenderPipeline.layoutGraphical(
             renderer: VegaLiteRenderer(part: .still),
@@ -252,31 +246,47 @@ enum VegaLiteChartLoader {
 
     private static var loading: [NSString: (id: UUID, task: Task<VegaLiteBlockOutcome, Never>)] = [:]
 
-    /// Reads and prepares every chart and ` ```csv src= ` table of a note in
-    /// the background, a few at a time in document order, so a block the
-    /// reader reaches later draws from the cache at once instead of showing
-    /// its loading frame. Files are read once each (`readFile`). A block the
-    /// reader reaches first loads at once (`load`), not behind this queue, and
-    /// the queue's turn for it then joins that load. `progress` hears how many
-    /// blocks are ready of how many, first with none. Returns when every block
-    /// is ready or the task is cancelled.
+    /// The blocks of `segments` a note reads ahead, in document order, layout
+    /// cells included: its Vega-Lite charts, and the table and map files it
+    /// embeds.
+    static func prefetchBlocks(in segments: [FlatSegment]) -> [FlatSegment] {
+        segments.flatMap { segment -> [FlatSegment] in
+            switch segment {
+            case .vegaLiteChart(_, _, .vegaLite), .dataTable(.file), .geoJSONMap(.file):
+                [segment]
+            case .layout(let layout):
+                prefetchBlocks(in: layout.cells.flatMap(\.segments))
+            default:
+                []
+            }
+        }
+    }
+
+    /// Reads and prepares every chart, table file and map file of a note
+    /// (`prefetchBlocks`) in the background, a few at a time in document order,
+    /// so a block the reader reaches later draws from the cache at once instead
+    /// of showing its loading frame. Files are read once each (`readFile`). A
+    /// block the reader reaches first loads at once (`load`), not behind this
+    /// queue, and the queue's turn for it then joins that load. `progress`
+    /// hears how many blocks are ready of how many, first with none. Returns
+    /// when every block is ready or the task is cancelled.
     static func prefetch(
-        document: String,
-        source: Source,
+        blocks: [FlatSegment],
+        access: MarkdownResourceAccess,
         progress: @escaping @MainActor (_ ready: Int, _ total: Int) -> Void = { _, _ in }
     ) async {
-        let named = namedData(in: document)
-        let chartSource = Source(
-            resourceAccess: source.resourceAccess, sourceDirectory: source.sourceDirectory, namedData: named
-        )
         let queue = PrefetchQueue()
-        for fence in closedFences(in: document) {
-            let language = fence.info.language
-            if language == "vega-lite" {
-                let code = fence.body
-                queue.jobs.append { _ = await load(code: code, source: chartSource) }
-            } else if VegaLiteSubset.namedDataFenceLanguages.contains(language), let url = fence.info["src"] {
-                queue.jobs.append { _ = await loadTable(url, language: language, source: source) }
+        for block in blocks {
+            switch block {
+            case .vegaLiteChart(let code, let sourceDirectory, .vegaLite):
+                let source = Source(resourceAccess: access, sourceDirectory: sourceDirectory)
+                queue.jobs.append { _ = await load(code: code, source: source) }
+            case .dataTable(.file(let embed)):
+                queue.jobs.append { _ = await loadTable(embed, access: access) }
+            case .geoJSONMap(.file(let embed)):
+                queue.jobs.append { _ = await loadMap(embed, access: access) }
+            default:
+                continue
             }
         }
         guard !queue.jobs.isEmpty else { return }
@@ -318,15 +328,16 @@ enum VegaLiteChartLoader {
 
     // MARK: - Export preparation
 
-    /// One block's outcome, or one table's rows, kept for the export that asked
-    /// for it. The cache holds neither when a read named no version (bytes that
-    /// could change unseen) or could not be read at all, and an export cannot
-    /// wait for a load: it draws the document in the same turn as its
-    /// preparation, so a block it cannot read must show its card, never
-    /// "Loading chart…".
+    /// One block's outcome, or one embedded table's rows or map's text, kept
+    /// for the export that asked for it. The cache holds none of them when a
+    /// read named no version (bytes that could change unseen) or could not be
+    /// read at all, and an export cannot wait for a load: it draws the document
+    /// in the same turn as its preparation, so a block it cannot read must show
+    /// its card, never "Loading chart…".
     private enum Prepared {
         case block(VegaLiteBlockOutcome)
         case table(Result<VegaLiteTable, VegaLiteFailure>)
+        case map(Result<String, VegaLiteFailure>)
     }
 
     /// How long a prepared outcome stands. An export draws its document once,
@@ -352,11 +363,9 @@ enum VegaLiteChartLoader {
         return outcome
     }
 
-    private static func tableKey(_ url: String, language: String, source: Source) -> NSString? {
-        guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory) else {
-            return nil
-        }
-        return "prepared-table\u{1}\(fileKey(reference, source: source))|\(language)" as NSString
+    private static func preparedKey(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> NSString? {
+        guard let reference = fileReference(embed) else { return nil }
+        return "prepared-\(embed.kind.rawValue)\u{1}\(fileKey(reference, source: fileSource(access)))" as NSString
     }
 
     /// The block as an image or PDF export draws it, which is in the same turn
@@ -369,19 +378,34 @@ enum VegaLiteChartLoader {
         return outcome
     }
 
-    /// A ` ```csv src=FILE ` table's rows as an image or PDF export draws it:
+    /// An embedded table's rows as an image or PDF export draws it:
     /// `prepareForExport`'s table twin, kept the same way.
-    static func prepareTableForExport(url: String, language: String, source: Source) async -> Result<VegaLiteTable, VegaLiteFailure> {
-        let result = await loadTable(url, language: language, source: source)
-        if let key = tableKey(url, language: language, source: source) { remember(.table(result), for: key) }
+    static func prepareTableForExport(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<VegaLiteTable, VegaLiteFailure> {
+        let result = await loadTable(embed, access: access)
+        if let key = preparedKey(embed, access: access) { remember(.table(result), for: key) }
         return result
     }
 
     /// Why a prepared table has no rows, for the block to show that card
     /// instead of "Loading table…".
-    static func preparedTableFailure(url: String, language: String, source: Source) -> VegaLiteFailure? {
-        guard let key = tableKey(url, language: language, source: source),
+    static func preparedTableFailure(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> VegaLiteFailure? {
+        guard let key = preparedKey(embed, access: access),
               case .table(.failure(let failure)) = preparedValue(key) else { return nil }
+        return failure
+    }
+
+    /// An embedded map's text as an image or PDF export draws it, kept the
+    /// same way.
+    static func prepareMapForExport(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<String, VegaLiteFailure> {
+        let result = await loadMap(embed, access: access)
+        if let key = preparedKey(embed, access: access) { remember(.map(result), for: key) }
+        return result
+    }
+
+    /// Why a prepared map has no text, for the block to show that card.
+    static func preparedMapFailure(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> VegaLiteFailure? {
+        guard let key = preparedKey(embed, access: access),
+              case .map(.failure(let failure)) = preparedValue(key) else { return nil }
         return failure
     }
 
@@ -509,14 +533,13 @@ enum VegaLiteChartLoader {
         }
         let versions = files.versions, tables = files.tables, tokens = files.tokens
 
-        let named = source.namedData
         let preparation = Task.detached(priority: .userInitiated) { () -> Result<VegaLiteChartDocument, VegaLiteFailure> in
             let deadline = VegaLiteDeadline(isCancelled: { Task.isCancelled })
             do throws(VegaLiteFailure) {
-                let chart = try VegaLiteChart.prepare(spec, files: [:], tables: tables, named: named, deadline: deadline)
-                let identity = identity(code: code, files: tokens, named: named)
+                let chart = try VegaLiteChart.prepare(spec, files: [:], tables: tables, deadline: deadline)
+                let identity = identity(code: code, files: tokens)
                 let inputs = chart.filterParams.isEmpty
-                    ? nil : VegaLiteChartDocument.Inputs(spec: spec, tables: tables, named: named, baseIdentity: identity)
+                    ? nil : VegaLiteChartDocument.Inputs(spec: spec, tables: tables, baseIdentity: identity)
                 return .success(VegaLiteChartDocument(source: code, drawing: .native(chart), identity: identity, inputs: inputs))
             } catch {
                 return .failure(error)
@@ -555,9 +578,8 @@ enum VegaLiteChartLoader {
         if let failure = files.failure {
             return (.fallback(VegaLiteFallback(title: title, failure: failure, source: code)), files.versions)
         }
-        let named = source.namedData
         let spec: Result<String, VegaLiteFailure> = await Task.detached(priority: .userInitiated) {
-            do throws(VegaLiteFailure) { return .success(try input.spec(tables: files.tables, named: named)) } catch { return .failure(error) }
+            do throws(VegaLiteFailure) { return .success(try input.spec(tables: files.tables)) } catch { return .failure(error) }
         }.value
         let result: Result<VegaScene, VegaEngine.Failure>
         switch spec {
@@ -568,7 +590,7 @@ enum VegaLiteChartLoader {
         case .success(var scene):
             scene.title = title
             let document = VegaLiteChartDocument(
-                source: code, drawing: .scene(scene), identity: identity(code: code, files: files.tokens, named: named), inputs: nil
+                source: code, drawing: .scene(scene), identity: identity(code: code, files: files.tokens), inputs: nil
             )
             return (.chart(document), files.versions)
         case .failure(let failure):
@@ -610,44 +632,17 @@ enum VegaLiteChartLoader {
     }
 
     /// `files` names what each `data.url` read: its version, or its bytes' digest.
-    nonisolated private static func identity(code: String, files: [String: String], named: VegaLiteNamedData) -> String {
+    nonisolated private static func identity(code: String, files: [String: String]) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(code.utf8))
         for url in files.keys.sorted() {
             hasher.update(data: Data(url.utf8))
             if let token = files[url] { hasher.update(data: Data(token.utf8)) }
         }
-        if !named.isEmpty { hasher.update(data: Data(digest(named).utf8)) }
         return "vega-lite:" + hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A stable key for the message's named data, in name order.
-    nonisolated static func digest(_ named: VegaLiteNamedData) -> String {
-        var hasher = SHA256()
-        for name in named.sources.keys.sorted() {
-            guard let source = named.sources[name] else { continue }
-            hasher.update(data: Data(name.utf8))
-            hasher.update(data: Data(source.language.utf8))
-            hasher.update(data: Data(source.text.utf8))
-        }
-        for name in named.duplicates.sorted() { hasher.update(data: Data(name.utf8)) }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    // MARK: Named inline data
-
-    /// The named inline data of a message: a ` ```csv id=NAME ` (or `tsv`) fence at the top level
-    /// makes its text the data any block in the same message reads with `"data": {"name": "NAME"}`.
-    /// A fence still streaming is not data yet, one indented into a list is not read, and a name two
-    /// fences share is ambiguous, so neither is read.
-    nonisolated static func namedData(in document: String) -> VegaLiteNamedData {
-        var data = VegaLiteNamedData()
-        for fence in closedFences(in: document) {
-            guard VegaLiteSubset.namedDataFenceLanguages.contains(fence.info.language), let name = fence.info["id"] else { continue }
-            data.add(VegaLiteNamedSource(language: fence.info.language, text: fence.body), name: name)
-        }
-        return data
-    }
+    // MARK: Document scope
 
     /// The fields a document's ` ```vega-lite ` blocks link on
     /// (`VegaLiteLinking.Columns`): what a table row or map feature tap
@@ -655,7 +650,7 @@ enum VegaLiteChartLoader {
     /// of one document asks for it.
     static func linkedColumns(in document: String) -> VegaLiteLinking.Columns {
         if let linkedColumnsCache, linkedColumnsCache.document == document { return linkedColumnsCache.columns }
-        let columns = VegaLiteLinking.Columns(specs: closedFences(in: document).filter { $0.info.language == "vega-lite" }.map(\.body))
+        let columns = VegaLiteLinking.Columns(specs: closedFences(in: document).filter { $0.language == "vega-lite" }.map(\.body))
         linkedColumnsCache = (document, columns)
         return columns
     }
@@ -677,8 +672,8 @@ enum VegaLiteChartLoader {
 
     /// The top-level fences of a Markdown document whose closing fence has
     /// arrived, with their bodies. A fence still streaming is not read yet.
-    nonisolated private static func closedFences(in document: String) -> [(info: MarkdownFenceInfo, body: String)] {
-        var fences: [(info: MarkdownFenceInfo, body: String)] = []
+    nonisolated private static func closedFences(in document: String) -> [(language: String, body: String)] {
+        var fences: [(language: String, body: String)] = []
         let lines = document.components(separatedBy: "\n")
         var index = 0
         while index < lines.count {
@@ -688,7 +683,7 @@ enum VegaLiteChartLoader {
             let bodyStart = index
             while index < lines.count, !opener.closes(lines[index]) { index += 1 }
             guard index < lines.count else { break }
-            fences.append((opener.info, lines[bodyStart ..< index].joined(separator: "\n")))
+            fences.append((opener.language, lines[bodyStart ..< index].joined(separator: "\n")))
             index += 1
         }
         return fences
@@ -698,7 +693,7 @@ enum VegaLiteChartLoader {
     private struct FenceOpener {
         let character: Character
         let count: Int
-        let info: MarkdownFenceInfo
+        let language: String
 
         init?(line: String) {
             var rest = Substring(line)
@@ -713,7 +708,7 @@ enum VegaLiteChartLoader {
             guard character == "~" || !info.contains("`") else { return nil }
             self.character = character
             self.count = count
-            self.info = MarkdownFenceInfo(info)
+            language = MarkdownFence.language(info)
         }
 
         /// Whether `line` closes this fence: the same character, at least as many, and nothing else.
@@ -838,21 +833,34 @@ enum VegaLiteChartLoader {
             + ["\(reference.kind)", reference.path]).joined(separator: "|")
     }
 
-    // MARK: Table files
+    // MARK: Embedded files
 
-    /// What a ` ```csv src=FILE ` (or `tsv`) table reads: the file as the
-    /// fence's language, the same read a chart of that file makes.
-    private static func tableRequest(_ url: String, language: String) -> VegaLiteChart.DataRequest {
-        VegaLiteChart.DataRequest(url: url, type: language, format: VegaLiteSpec.DataFormat(type: language))
+    /// The file an embed reads. Its path was resolved when the document was
+    /// read (`MarkdownWikiLinkRewriter`), so it is never joined to a folder again.
+    private static func fileReference(_ embed: MarkdownDataEmbed) -> (kind: ResourceReferenceKind, path: String)? {
+        MarkdownWikiLinkRewriter.resolveFileReference(embed.filePath, sourceDirectory: nil)
     }
 
-    /// A ` ```csv src=FILE ` table's rows, every cell as text: through the
-    /// same shared read and parse as the charts beside it (`readFile`), so a
-    /// table and a chart of one file read it once per version, and a file
+    private static func fileSource(_ access: MarkdownResourceAccess) -> Source {
+        Source(resourceAccess: access, sourceDirectory: nil)
+    }
+
+    // MARK: Table files
+
+    /// What an embedded table reads: the file as its kind (`csv`, `tsv`), the
+    /// same read a chart of that file makes.
+    private static func tableRequest(_ embed: MarkdownDataEmbed) -> VegaLiteChart.DataRequest {
+        let type = embed.kind.rawValue
+        return VegaLiteChart.DataRequest(url: embed.filePath, type: type, format: VegaLiteSpec.DataFormat(type: type))
+    }
+
+    /// An embedded table's rows (`![[laps.csv]]`), every cell as text: through
+    /// the same shared read and parse as the charts beside it (`readFile`), so
+    /// a table and a chart of one file read it once per version, and a file
     /// already read is asked for holding that version (`304`). The failure is
     /// the reason a chart's card would give.
-    static func loadTable(_ url: String, language: String, source: Source) async -> Result<VegaLiteTable, VegaLiteFailure> {
-        switch await readFile(tableRequest(url, language: language), source: source, holding: nil) {
+    static func loadTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<VegaLiteTable, VegaLiteFailure> {
+        switch await readFile(tableRequest(embed), source: fileSource(access), holding: nil) {
         case .success(let file): .success(file.table)
         case .failure(let failure): .failure(failure.failure)
         }
@@ -861,15 +869,110 @@ enum VegaLiteChartLoader {
     /// The table's rows at the version last read, if they are cached: what a
     /// static reader shows at once, before it asks for the file again. An
     /// export's prepared rows answer when no version is cached yet.
-    static func cachedTable(_ url: String, language: String, source: Source) -> VegaLiteTable? {
-        if let reference = MarkdownWikiLinkRewriter.resolveFileReference(url, sourceDirectory: source.sourceDirectory),
-           let answer = answers[fileKey(reference, source: source)],
-           let table = cachedTable(answer.version, tableRequest(url, language: language))?.table {
+    static func cachedTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> VegaLiteTable? {
+        if let reference = fileReference(embed),
+           let answer = answers[fileKey(reference, source: fileSource(access))],
+           let table = cachedTable(answer.version, tableRequest(embed))?.table {
             return table
         }
-        guard let key = tableKey(url, language: language, source: source),
+        guard let key = preparedKey(embed, access: access),
               case .table(.success(let table)) = preparedValue(key) else { return nil }
         return table
+    }
+
+    // MARK: Map files
+
+    private final class MapEntry: @unchecked Sendable {
+        let text: String
+        init(_ text: String) {
+            self.text = text
+        }
+    }
+
+    /// Map files' text by version, bounded by their bytes.
+    private final class MapCache: @unchecked Sendable {
+        let store: NSCache<NSString, MapEntry> = {
+            let cache = NSCache<NSString, MapEntry>()
+            cache.totalCostLimit = 16 * 1024 * 1024
+            cache.name = "org.oppi.VegaLiteChartLoader.maps"
+            return cache
+        }()
+    }
+
+    private static let maps = MapCache()
+
+    private static var mapReads: [String: (id: UUID, task: Task<Result<(text: String, version: FileVersion?), FetchFailure>, Never>)] = [:]
+
+    /// An embedded map's text (`![[route.geojson]]`): read like a chart's data
+    /// file, holding the version last read so an unchanged file answers `304`,
+    /// and refused over the JSON budget. Reads of one file join.
+    static func loadMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<String, VegaLiteFailure> {
+        let source = fileSource(access)
+        guard let reference = fileReference(embed) else {
+            return .failure(.outside("reads `\(embed.filePath)`; data must be a file in the workspace"))
+        }
+        let file = fileKey(reference, source: source)
+        let held = answers[file].flatMap { maps.store.object(forKey: $0.version.cacheKey as NSString) != nil ? $0.version : nil }
+        let result: Result<(text: String, version: FileVersion?), FetchFailure>
+        if let running = mapReads[file] {
+            result = await running.task.value
+        } else {
+            let id = UUID()
+            let task = Task { await fetchMap(embed, reference: reference, source: source, holding: held) }
+            mapReads[file] = (id, task)
+            result = await task.value
+            if mapReads[file]?.id == id { mapReads[file] = nil }
+        }
+        switch result {
+        case .success(let read):
+            if answers.count >= 256 { answers.removeAll(keepingCapacity: true) }
+            answers[file] = read.version.map { Answer(version: $0, at: .now, confirmedHeld: $0 == held) }
+            return .success(read.text)
+        case .failure(let failure):
+            if failure.isGone { answers[file] = nil }
+            return .failure(failure.failure)
+        }
+    }
+
+    /// The map's text at the version last read, if it is cached; else what an
+    /// export prepared.
+    static func cachedMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> String? {
+        if let reference = fileReference(embed),
+           let answer = answers[fileKey(reference, source: fileSource(access))],
+           let entry = maps.store.object(forKey: answer.version.cacheKey as NSString) {
+            return entry.text
+        }
+        guard let key = preparedKey(embed, access: access),
+              case .map(.success(let text)) = preparedValue(key) else { return nil }
+        return text
+    }
+
+    private static func fetchMap(
+        _ embed: MarkdownDataEmbed,
+        reference: (kind: ResourceReferenceKind, path: String),
+        source: Source,
+        holding held: FileVersion?
+    ) async -> Result<(text: String, version: FileVersion?), FetchFailure> {
+        switch await fetch(embed.filePath, reference: reference, source: source, holding: held) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(.notModified(let current)):
+            if let entry = maps.store.object(forKey: current.cacheKey as NSString) { return .success((entry.text, current)) }
+            // Its text was evicted while the request ran: read the bytes.
+            return await fetchMap(embed, reference: reference, source: source, holding: nil)
+        case .success(.modified(let data, let version)):
+            guard data.count <= VegaLiteBudget.jsonBytes else {
+                return .failure(FetchFailure(failure: .tooLarge(VegaLiteReason.fileTooLarge.text([
+                    "file": VegaLiteTable.fileName(embed.filePath),
+                    "size": VegaLiteBudget.describeBytes(data.count),
+                    "cap": VegaLiteBudget.describeBytes(VegaLiteBudget.jsonBytes),
+                    "type": "JSON",
+                ]))))
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            if let version { maps.store.setObject(MapEntry(text), forKey: version.cacheKey as NSString, cost: data.count) }
+            return .success((text, version))
+        }
     }
 
     private static func cachedTable(_ version: FileVersion, _ request: VegaLiteChart.DataRequest) -> DataFile? {

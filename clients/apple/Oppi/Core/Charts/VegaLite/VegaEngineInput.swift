@@ -5,10 +5,11 @@ import Foundation
 /// (`VegaLiteChartLoader`), so the engine never reads a file or the network.
 ///
 /// A `data` object anywhere in the spec (a layer, a concat or facet view, a
-/// `lookup`'s `from`) is rewritten: a `url` becomes its file's rows, a `name`
-/// the message's ` ```csv id=NAME ` fence unless the spec's own `datasets`
-/// holds it. CSV and TSV rows go to Vega as CSV text, so Vega types their
-/// columns exactly as it types a file it loads; JSON rows go as values.
+/// `lookup`'s `from`) is rewritten: a `url` becomes its file's rows. A `name`
+/// reads only the spec's own `datasets`; one they do not hold has no data, so
+/// the block says it needs a `url` or `values`. CSV and TSV rows go to Vega as
+/// CSV text, so Vega types their columns exactly as it types a file it loads;
+/// JSON rows go as values.
 ///
 /// Rows a spec makes count too: a `sequence` generator toward the row cap,
 /// and the transforms that emit rows by a parameter (`density` steps,
@@ -45,7 +46,7 @@ struct VegaEngineInput {
 
     /// The spec with its data inline, as JSON text; `tables` holds each
     /// request's rows, keyed by its `url`.
-    func spec(tables: [String: VegaLiteTable], named: VegaLiteNamedData) throws(VegaLiteFailure) -> String {
+    func spec(tables: [String: VegaLiteTable]) throws(VegaLiteFailure) -> String {
         let datasets = root["datasets"] as? [String: Any] ?? [:]
         var rows = datasets.values.reduce(0) { $0 + Self.rowCount($1) }
         var failure: VegaLiteFailure?
@@ -66,17 +67,9 @@ struct VegaEngineInput {
                 }
                 return ["values": Self.csv(table), "format": parse.merging(["type": "csv"]) { $1 }]
             }
-            if let name = data["name"] as? String, datasets[name] == nil {
-                if named.duplicates.contains(name) {
-                    failure = .invalid(VegaLiteReason.namedDataDuplicate.text(["name": name]))
-                    return data
-                }
-                guard let fence = named.sources[name] else {
-                    failure = .invalid(VegaLiteReason.namedDataMissing.text(["name": name]))
-                    return data
-                }
-                rows += Self.rowCount(fence.text) - 1
-                return ["values": fence.text, "format": parse.merging(["type": fence.language]) { $1 }]
+            if data["values"] == nil, let name = data["name"] as? String, datasets[name] == nil {
+                failure = .invalid(VegaLiteReason.dataNeedsSource.text())
+                return data
             }
             if let values = data["values"] { rows += Self.rowCount(values) }
             if let sequence = data["sequence"] as? [String: Any] { rows += Self.sequenceCount(sequence) }

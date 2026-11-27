@@ -1,10 +1,11 @@
 import UIKit
 
-/// A ` ```csv ` or ` ```tsv ` block of the view grammar, in chat and the reader:
-/// a table grid (`DelimitedTableRenderView`) whose rows come from the fence's
-/// body, or with `src=FILE` from that file beside the document.
+/// A table of the view grammar, in chat and the reader: a table grid
+/// (`DelimitedTableRenderView`) whose rows come from a ` ```csv ` or
+/// ` ```tsv ` fence's body, or from a CSV or TSV file the document embeds
+/// (`![[laps.csv]]`).
 ///
-/// `src=` reads through the chart loader's shared, version-cached reads
+/// A file reads through the chart loader's shared, version-cached reads
 /// (`VegaLiteChartLoader.loadTable`), so a table and the charts of the same
 /// file read it once, and a file that cannot be shown gets a chart's card.
 ///
@@ -59,12 +60,16 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private var store: VegaLiteSelectionStore?
 
     private struct Block: Equatable {
-        let code: String
-        let fence: MarkdownFenceInfo
+        let data: MarkdownDataBlock
         let identity: MarkdownResourceAccess.Identity
-        let sourceDirectory: String?
         /// The document's chart categories: with the id-like columns, what a row tap shares.
         let categories: Set<String>
+
+        /// The file's name, for a table read from one.
+        var fileName: String? {
+            guard case .file(let embed) = data else { return nil }
+            return VegaLiteTable.fileName(embed.filePath)
+        }
     }
 
     private var block: Block?
@@ -125,33 +130,33 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         codeBlockView.apply(language: language, code: code, palette: palette, isOpen: isOpen)
     }
 
-    /// The fence is closed: show its table. `categories` are the fields the
-    /// document's charts use as categories (`VegaLiteChartLoader.linkedColumns`).
+    /// The fence is closed, or the block reads a file: show its table.
+    /// `categories` are the fields the document's charts use as categories
+    /// (`VegaLiteChartLoader.linkedColumns`).
     func applyAsTable(
-        code: String,
-        fence: MarkdownFenceInfo,
-        source: VegaLiteChartLoader.Source,
+        _ data: MarkdownDataBlock,
+        access: MarkdownResourceAccess,
         categories: Set<String>,
         palette: ThemePalette
     ) {
-        let next = Block(
-            code: code, fence: fence, identity: source.resourceAccess.identity,
-            sourceDirectory: source.sourceDirectory, categories: categories
-        )
+        let next = Block(data: data, identity: access.identity, categories: categories)
         if next == block, self.palette?.uiCache === palette.uiCache, gridView != nil || cardView != nil || loadTask != nil { return }
         reset()
         block = next
         self.palette = palette
         codeBlockView.isHidden = true
         stack.isHidden = false
-        let language = fence.language
-        guard let url = fence["src"] else {
-            show(Self.inlineTable(code, language: language))
+        let embed: MarkdownDataEmbed
+        switch data {
+        case .fence(let kind, let code):
+            show(Self.inlineTable(code, language: kind.rawValue))
             return
+        case .file(let file):
+            embed = file
         }
-        if let cached = VegaLiteChartLoader.cachedTable(url, language: language, source: source) {
+        if let cached = VegaLiteChartLoader.cachedTable(embed, access: access) {
             show(.success(cached))
-        } else if let failure = VegaLiteChartLoader.preparedTableFailure(url: url, language: language, source: source) {
+        } else if let failure = VegaLiteChartLoader.preparedTableFailure(embed, access: access) {
             // An export prepared this table and could not read it: its draw
             // cannot wait, so the block shows the card now.
             show(.failure(failure))
@@ -161,7 +166,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         // A cached table is asked for again holding its version: an unchanged
         // file answers 304 and nothing redraws.
         loadTask = Task { [weak self] in
-            let result = await VegaLiteChartLoader.loadTable(url, language: language, source: source)
+            let result = await VegaLiteChartLoader.loadTable(embed, access: access)
             guard !Task.isCancelled, let self, self.block == next else { return }
             self.loadTask = nil
             if case .success(let table) = result, table == self.shownTable { return }
@@ -225,10 +230,10 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         case .failure(let failure):
             rows = nil
             shownTable = nil
-            let name = block.fence["src"].map(VegaLiteTable.fileName)
+            let code = if case .fence(_, let code) = block.data { code } else { "" }
             let card = VegaLiteFallbackCardView(
-                fallback: VegaLiteFallback(title: name, failure: failure, source: block.fence["src"] == nil ? block.code : ""),
-                subject: .table, language: block.fence.language, palette: palette
+                fallback: VegaLiteFallback(title: block.fileName, failure: failure, source: code),
+                subject: .table, language: block.data.kind.rawValue, palette: palette
             )
             stack.addArrangedSubview(card)
             cardView = card
@@ -237,7 +242,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             shownTable = table
             let shown = table.count > Self.maxRows ? VegaLiteTable(fields: table.fields, rows: Array(table.rows.prefix(Self.maxRows))) : table
             let plan = DelimitedTableViewerPlan(
-                kind: block.fence.language == "tsv" ? .tsv : .csv, source: "", table: Self.grid(shown, totalRows: table.count)
+                kind: block.data.kind == .tsv ? .tsv : .csv, source: "", table: Self.grid(shown, totalRows: table.count)
             )
             let grid = DelimitedTableRenderView(plan: plan, palette: palette)
             grid.sitsInScrollingPage = true
@@ -276,7 +281,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         configuration.imagePadding = 6
         configuration.buttonSize = .small
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
-        let name = block?.fence["src"].map(VegaLiteTable.fileName) ?? "table.\(block?.fence.language ?? "csv")"
+        let name = block?.fileName ?? "table.\(block?.data.kind.rawValue ?? "csv")"
         let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self, weak grid] _ in
             guard let self, let grid else { return }
             // TSV, so a comma inside a cell stays one cell.

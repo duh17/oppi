@@ -681,7 +681,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
 
         let cycleStart = MarkdownStreamingPerf.timestampNs()
         currentConfig = config
-        startChartPrefetch(config)
         let shouldResolveFileLines = !config.isStreaming
             && (config.reviewCommentSourceContext?.filePath != nil || config.lineAnchor != nil)
         if shouldRenderLargeCompletedSnapshotAsync(config: config, shouldResolveFileLines: shouldResolveFileLines) {
@@ -707,6 +706,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         renderedSegmentLineRanges = build.sourceLineRanges
         headingPlacement.segments = build.headingSegments
         renderedSegmentIDs = build.identities
+        startChartPrefetch(config, segments: build.segments)
         #if DEBUG
         debugSegmentBuildNs = MarkdownStreamingPerf.timestampNs() - segmentBuildStart
         #endif
@@ -728,18 +728,20 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         viewportOwner.scheduleFollowTail()
     }
 
-    /// Reads and prepares the note's charts and file tables in the background
-    /// (`VegaLiteChartLoader.prefetch`): the reader lays out only the first
-    /// screens, and a block it reaches later then draws from the cache at once.
-    /// A reader that cannot scroll (an inline tool row) shows only its top.
-    private func startChartPrefetch(_ config: AssistantMarkdownContentView.Configuration) {
+    /// Reads and prepares the note's charts and embedded table and map files
+    /// in the background (`VegaLiteChartLoader.prefetch`): the reader lays out
+    /// only the first screens, and a block it reaches later then draws from the
+    /// cache at once. A reader that cannot scroll (an inline tool row) shows
+    /// only its top.
+    private func startChartPrefetch(_ config: AssistantMarkdownContentView.Configuration, segments: [FlatSegment]) {
         guard !config.isStreaming, collectionView.isScrollEnabled else {
             blockPrefetch.cancel()
             return
         }
         blockPrefetch.start(
             document: config.content,
-            source: VegaLiteChartLoader.Source(resourceAccess: config.resourceAccess, sourceDirectory: config.sourceDirectory),
+            segments: segments,
+            access: config.resourceAccess,
             palette: themeID.palette
         )
     }
@@ -821,6 +823,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
             #endif
             self.collectionView.backgroundView = nil
             self.renderedSegments = segments
+            self.startChartPrefetch(config, segments: segments)
             self.untrimmedSegments = nil
             self.renderedSegmentLineRanges = build.build.sourceLineRanges
             self.headingPlacement.segments = build.build.headingSegments
@@ -2448,6 +2451,7 @@ extension NativeFullScreenMarkdownBody {
             case .geoJSONMap: "geojson"
             case .vegaLiteChart: "vega-lite"
             case .dataTable: "data-table"
+            case .layout: "layout"
             case .latexBlock: "latex"
             }
         }

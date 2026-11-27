@@ -306,7 +306,7 @@ struct StreamingMarkdownAppendTests {
             return trailingCodeBlockText(items.last ?? [])
         case .taskList(let items):
             return trailingCodeBlockText(items.last?.content ?? [])
-        case .heading, .paragraph, .blockQuote, .thematicBreak, .table, .htmlBlock, .math:
+        case .heading, .paragraph, .blockQuote, .thematicBreak, .table, .htmlBlock, .math, .divFence:
             return nil
         }
     }

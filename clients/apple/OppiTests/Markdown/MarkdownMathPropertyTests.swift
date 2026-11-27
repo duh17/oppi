@@ -201,7 +201,7 @@ struct MarkdownMathPropertyTests {
             case .unorderedList(let items), .orderedList(_, let items): items.flatMap(formulas(in:))
             case .taskList(let items): items.flatMap { formulas(in: $0.content) }
             case .table(let headers, let rows, _): (headers + rows.flatMap { $0 }).flatMap(formulas(in:))
-            case .codeBlock, .thematicBreak, .htmlBlock: []
+            case .codeBlock, .thematicBreak, .htmlBlock, .divFence: []
             }
         }
     }
@@ -213,7 +213,7 @@ struct MarkdownMathPropertyTests {
             case .emphasis(let children), .strong(let children), .strikethrough(let children), .styled(_, let children),
                  .link(let children, _):
                 formulas(in: children)
-            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .softBreak, .hardBreak, .html: []
+            case .text, .code, .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .softBreak, .hardBreak, .html: []
             }
         }
     }

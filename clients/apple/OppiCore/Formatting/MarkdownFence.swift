@@ -22,33 +22,12 @@ enum MarkdownFence {
         guard let fence = opening(line), fence.byte == byte, fence.count >= count else { return false }
         return fence.rest.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }
     }
-}
 
-/// A fence's info string read as the view grammar writes it: the language,
-/// then space-separated `key=value` attributes (` ```csv src=laps.csv `).
-/// GitHub and other viewers read only the language, so a document with
-/// attributes still reads as text there. Every fence that takes attributes
-/// (`csv`/`tsv` `id=` and `src=`) reads them here.
-struct MarkdownFenceInfo: Equatable, Hashable, Sendable {
-    /// The first token, lowercased; empty when the info string is.
-    let language: String
-    /// `key=value` tokens after the language. A token without `=` or with an
-    /// empty value is not an attribute; the first of two equal keys wins.
-    let attributes: [String: String]
-
-    init(_ info: String) {
-        let tokens = info.split(whereSeparator: \.isWhitespace)
-        language = tokens.first.map { $0.lowercased() } ?? ""
-        var attributes: [String: String] = [:]
-        for token in tokens.dropFirst() {
-            guard let equals = token.firstIndex(of: "="), equals != token.startIndex else { continue }
-            let value = token[token.index(after: equals)...]
-            guard !value.isEmpty else { continue }
-            let key = String(token[..<equals])
-            if attributes[key] == nil { attributes[key] = String(value) }
-        }
-        self.attributes = attributes
+    /// The language a fence's info string names: its first word, lowercased;
+    /// empty when there is none. Anything after it (` ```csv title=x `) is
+    /// not read: a block's data comes from its body or a file the document
+    /// embeds (`![[laps.csv]]`), never from words on its fence.
+    static func language(_ info: some StringProtocol) -> String {
+        info.split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() } ?? ""
     }
-
-    subscript(key: String) -> String? { attributes[key] }
 }

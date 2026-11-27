@@ -58,10 +58,10 @@ struct VegaLitePerfBench {
     /// 1,000 rides' average power: a histogram of 20 bins.
     private static let histogram = (
         spec: #"""
-        {"title": "Ride power", "data": {"name": "rides"}, "mark": "bar",
+        {"title": "Ride power", "data": {"url": "rides.csv"}, "mark": "bar",
          "encoding": {"x": {"field": "watts", "bin": {"maxbins": 20}, "title": "W"}, "y": {"aggregate": "count", "title": "rides"}}}
         """#,
-        named: VegaLiteSpecParser.named("rides", header: "watts", rows: (0 ..< 1000).map { i in
+        files: VegaLiteSpecParser.file("rides.csv", header: "watts", rows: (0 ..< 1000).map { i in
             String(format: "%.0f", 140 + 160 * pow(Double((i * 7919) % 1000) / 1000, 1.6))
         })
     )
@@ -69,12 +69,12 @@ struct VegaLitePerfBench {
     /// A 4 × 3 facet: weekly distance by sport (rows) and intensity (columns), 50 weeks each.
     private static let facet = (
         spec: #"""
-        {"title": "Weekly km", "data": {"name": "weeks"},
+        {"title": "Weekly km", "data": {"url": "weeks.csv"},
          "facet": {"row": {"field": "sport"}, "column": {"field": "zone"}},
          "spec": {"height": 60, "mark": "line",
                   "encoding": {"x": {"field": "week", "type": "quantitative", "title": null}, "y": {"field": "km", "type": "quantitative"}}}}
         """#,
-        named: VegaLiteSpecParser.named("weeks", header: "week,sport,zone,km", rows: (0 ..< 600).map { i in
+        files: VegaLiteSpecParser.file("weeks.csv", header: "week,sport,zone,km", rows: (0 ..< 600).map { i in
             let sport = ["Ride", "Run", "Swim", "Strength"][i % 4], zone = ["easy", "tempo", "hard"][(i / 4) % 3]
             return "\(i / 12),\(sport),\(zone),\(10 + (i * 37) % 50)"
         })
@@ -83,12 +83,12 @@ struct VegaLitePerfBench {
     /// 2,000 days of HRV and its loess trend over the raw points.
     private static let loess = (
         spec: #"""
-        {"title": "HRV trend", "data": {"name": "hrv"}, "layer": [
+        {"title": "HRV trend", "data": {"url": "hrv.csv"}, "layer": [
           {"mark": {"type": "point", "opacity": 0.3}, "encoding": {"x": {"field": "day", "type": "quantitative"}, "y": {"field": "hrv", "type": "quantitative", "scale": {"zero": false}}}},
           {"transform": [{"loess": "hrv", "on": "day", "bandwidth": 0.2}], "mark": "line",
            "encoding": {"x": {"field": "day", "type": "quantitative"}, "y": {"field": "hrv", "type": "quantitative"}}}]}
         """#,
-        named: VegaLiteSpecParser.named("hrv", header: "day,hrv", rows: (0 ..< 2000).map { day in
+        files: VegaLiteSpecParser.file("hrv.csv", header: "day,hrv", rows: (0 ..< 2000).map { day in
             String(format: "%d,%.1f", day, 60 + 8 * sin(Double(day) / 40) + Double((day * 7919) % 13) - 6)
         })
     )
@@ -112,7 +112,7 @@ struct VegaLitePerfBench {
     @Test("Pipeline — 1,000-row histogram")
     func pipelineHistogram() {
         RendererTestSupport.benchParseAndRender(
-            parser: VegaLiteSpecParser(named: Self.histogram.named), renderer: renderer, input: Self.histogram.spec,
+            parser: VegaLiteSpecParser(files: Self.histogram.files), renderer: renderer, input: Self.histogram.spec,
             config: config, prefix: "vegalite", label: "histogram_1000", totalBudgetUs: 10000
         )
     }
@@ -120,7 +120,7 @@ struct VegaLitePerfBench {
     @Test("Pipeline — 4 × 3 facet")
     func pipelineFacet() {
         RendererTestSupport.benchParseAndRender(
-            parser: VegaLiteSpecParser(named: Self.facet.named), renderer: renderer, input: Self.facet.spec,
+            parser: VegaLiteSpecParser(files: Self.facet.files), renderer: renderer, input: Self.facet.spec,
             config: config, prefix: "vegalite", label: "facet_4x3", totalBudgetUs: 20000
         )
     }
@@ -128,27 +128,25 @@ struct VegaLitePerfBench {
     @Test("Pipeline — loess over 2,000 points")
     func pipelineLoess() {
         RendererTestSupport.benchParseAndRender(
-            parser: VegaLiteSpecParser(named: Self.loess.named), renderer: renderer, input: Self.loess.spec,
+            parser: VegaLiteSpecParser(files: Self.loess.files), renderer: renderer, input: Self.loess.spec,
             // 2,000 local fits of 400 neighbours, three robustness passes: ~55 ms in a Debug simulator build.
             config: config, prefix: "vegalite", label: "loess_2000", totalBudgetUs: 120_000
         )
     }
 }
 
-/// A spec parsed and prepared, as a block's chart, reading `named` data fences.
+/// A spec parsed and prepared, as a block's chart, reading `files` by `data.url`.
 private struct VegaLiteSpecParser: DocumentParser {
-    var named = VegaLiteNamedData()
+    var files: [String: Data] = [:]
 
-    /// A ```csv id=`name` fence of `rows` under `header`.
-    static func named(_ name: String, header: String, rows: [String]) -> VegaLiteNamedData {
-        var data = VegaLiteNamedData()
-        data.add(VegaLiteNamedSource(language: "csv", text: ([header] + rows).joined(separator: "\n")), name: name)
-        return data
+    /// A CSV file of `rows` under `header`, as a spec's `data.url` reads it.
+    static func file(_ url: String, header: String, rows: [String]) -> [String: Data] {
+        [url: Data(([header] + rows).joined(separator: "\n").utf8)]
     }
 
     func parse(_ source: String) -> VegaLiteDrawing {
         do {
-            return .native(try VegaLiteChart.prepare(try VegaLiteSpec.parse(source), files: [:], named: named, deadline: VegaLiteDeadline()))
+            return .native(try VegaLiteChart.prepare(try VegaLiteSpec.parse(source), files: files, deadline: VegaLiteDeadline()))
         } catch {
             Issue.record("the bench chart did not prepare: \(error)")
             return .native(VegaLiteChart(layers: [], independentScales: []))

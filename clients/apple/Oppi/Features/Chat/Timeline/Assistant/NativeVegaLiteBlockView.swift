@@ -216,7 +216,6 @@ final class NativeVegaLiteBlockView: UIView {
     ) {
         let sameBlock = self.code == code && self.source?.resourceAccess.identity == source.resourceAccess.identity
             && self.source?.sourceDirectory == source.sourceDirectory
-            && self.source?.namedData == source.namedData
         if sameBlock, self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
            document != nil || cardView != nil || loadTask != nil {
             return
@@ -624,12 +623,12 @@ struct VegaLiteInlinePresentation: Equatable {
 
 /// The card a block shows instead of a chart: its title, one line on why,
 /// its spec, and — when the chat can stage a comment — a way to hand the
-/// failure back to the agent that wrote the block. A ` ```csv src= ` table
-/// whose file cannot be shown says the same of its table.
+/// failure back to the agent that wrote the block. An embedded table or map
+/// whose file cannot be shown says the same of its table or map.
 @MainActor
 final class VegaLiteFallbackCardView: UIView {
     /// What the block would have shown.
-    enum Subject { case chart, table }
+    enum Subject { case chart, table, map }
 
     init(
         fallback: VegaLiteFallback,
@@ -719,8 +718,10 @@ final class VegaLiteFallbackCardView: UIView {
         case (.tooLarge, _): (String(localized: "Too large to draw here"), "exclamationmark.triangle")
         case (.invalid, .chart): (String(localized: "Can't draw this chart"), "exclamationmark.triangle")
         case (.invalid, .table): (String(localized: "Can't read this table"), "exclamationmark.triangle")
+        case (.invalid, .map): (String(localized: "Can't read this map"), "exclamationmark.triangle")
         case (.unavailable, .chart): (String(localized: "Can't read the chart's data"), "exclamationmark.triangle")
         case (.unavailable, .table): (String(localized: "Can't read the table's file"), "exclamationmark.triangle")
+        case (.unavailable, .map): (String(localized: "Can't read the map's file"), "exclamationmark.triangle")
         case (.busy, _): (String(localized: "Not drawn yet"), "hourglass")
         }
     }
@@ -731,8 +732,10 @@ final class VegaLiteFallbackCardView: UIView {
         switch (failure, subject) {
         case (.outside, .chart): return String(localized: "This chart \(reason).")
         case (.outside, .table): return String(localized: "This table \(reason).")
+        case (.outside, .map): return String(localized: "This map \(reason).")
         case (.tooLarge, .chart): return String(localized: "The chart's data is over this device's budget: \(reason).")
         case (.tooLarge, .table): return String(localized: "The table's file is over this device's budget: \(reason).")
+        case (.tooLarge, .map): return String(localized: "The map's file is over this device's budget: \(reason).")
         case (.invalid, _), (.unavailable, _), (.busy, _): return reason.prefix(1).uppercased() + reason.dropFirst() + "."
         }
     }

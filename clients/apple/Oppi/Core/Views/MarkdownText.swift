@@ -176,172 +176,6 @@ final class MarkdownSegmentCache: @unchecked Sendable {
     }
 }
 
-// MARK: - Shared Workspace File URL Helpers
-
-enum WorkspaceFileURL {
-    /// Build the client-local workspace-file identity URL
-    /// `{base}/workspaces/{workspaceID}/raw/{path}`. It is a cache and routing
-    /// key, never requested: the server has no such route, and bytes come from
-    /// `/files/current`.
-    ///
-    /// `worktreeId` uses the same query name as `APIClient` workspace fetches.
-    /// Nil, blank, and `main` omit the query so main-checkout URLs keep their
-    /// historical identity.
-    static func make(baseURL: URL, workspaceID: String, filePath: String, worktreeId: String? = nil) -> URL? {
-        guard !workspaceID.isEmpty else { return nil }
-        let normalizedPath = filePath.hasPrefix("/") ? String(filePath.dropFirst()) : filePath
-        guard !normalizedPath.isEmpty else { return nil }
-
-        let url = baseURL
-            .appendingPathComponent("workspaces")
-            .appendingPathComponent(workspaceID)
-            .appendingPathComponent("raw")
-            .appendingPathComponent(normalizedPath)
-        guard let queryItem = worktreeQueryItem(worktreeId) else { return url }
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return url
-        }
-        components.queryItems = [queryItem]
-        return components.url ?? url
-    }
-
-    /// Parse the workspace-file identity URL `{base}/workspaces/{workspaceID}/raw/{path}`.
-    /// Also accepts legacy `/files/` URLs from older transcript renders.
-    static func parse(_ url: URL) -> (workspaceID: String, filePath: String, worktreeId: String?)? {
-        let components = url.pathComponents
-
-        guard let workspaceIndex = components.firstIndex(of: "workspaces"),
-              components.count > workspaceIndex + 1 else {
-            return nil
-        }
-
-        let workspaceID = components[workspaceIndex + 1]
-        guard !workspaceID.isEmpty else { return nil }
-
-        let routeSearchStart = workspaceIndex + 2
-        guard routeSearchStart < components.count,
-              let routeIndex = components[routeSearchStart..<components.count].firstIndex(where: { $0 == "raw" || $0 == "files" }),
-              components.count > routeIndex + 1 else {
-            return nil
-        }
-
-        let filePath = components[(routeIndex + 1)...].joined(separator: "/")
-        guard !filePath.isEmpty else { return nil }
-
-        return (workspaceID: workspaceID, filePath: filePath, worktreeId: worktreeId(from: url))
-    }
-
-    /// Same query name as `APIClient.workspaceWorktreeQueryItems`. Nil, blank,
-    /// and `main` omit the item so cache identity matches the implicit checkout.
-    private static func worktreeQueryItem(_ worktreeId: String?) -> URLQueryItem? {
-        let trimmed = worktreeId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty, trimmed != "main" else { return nil }
-        return URLQueryItem(name: "worktreeId", value: trimmed)
-    }
-
-    private static func worktreeId(from url: URL) -> String? {
-        let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?
-            .first(where: { $0.name == "worktreeId" })?
-            .value
-        return worktreeQueryItem(value)?.value
-    }
-}
-
-enum SessionFileURL {
-    private static let scheme = "oppi-session-file"
-
-    /// Build a client-local URL that encodes a session-scoped file fetch.
-    static func make(workspaceID: String, sessionID: String, filePath: String) -> URL? {
-        guard !workspaceID.isEmpty, !sessionID.isEmpty, !filePath.isEmpty else { return nil }
-
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = "session-file"
-        components.path = "/\(workspaceID)/\(sessionID)"
-        components.queryItems = [
-            URLQueryItem(name: "path", value: filePath),
-        ]
-        return components.url
-    }
-
-    /// Parse a client-local `oppi-session-file://...` URL.
-    static func parse(_ url: URL) -> (workspaceID: String, sessionID: String, filePath: String)? {
-        guard url.scheme == scheme else { return nil }
-        let components = url.pathComponents.filter { $0 != "/" }
-        guard components.count >= 2 else { return nil }
-        let workspaceID = components[0]
-        let sessionID = components[1]
-        guard !workspaceID.isEmpty, !sessionID.isEmpty,
-              let query = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let filePath = query.queryItems?.first(where: { $0.name == "path" })?.value,
-              !filePath.isEmpty else {
-            return nil
-        }
-        return (workspaceID: workspaceID, sessionID: sessionID, filePath: filePath)
-    }
-}
-
-/// Client-local identity URL for an owner-host image. It is never requested
-/// directly: the bytes come from an authenticated full-byte GET on the
-/// host-origin current-file read. Distinct from workspace/session file URLs so
-/// sandbox remapping can reuse the AV host-file route instead of pretending
-/// the image is a workspace path.
-///
-/// Cache identity includes server and route context so `/tmp/a.png` from
-/// two servers or two sessions cannot share NativeMarkdownImageView's cache.
-enum HostFileURL {
-    private static let scheme = "oppi-host-file"
-
-    static func make(
-        filePath: String,
-        serverID: String? = nil,
-        serverBaseURL: URL? = nil,
-        workspaceID: String? = nil,
-        sessionID: String? = nil,
-        worktreeId: String? = nil
-    ) -> URL? {
-        let path = filePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !path.isEmpty else { return nil }
-
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = "host-file"
-        var items = [URLQueryItem(name: "path", value: path)]
-        if let server = scopedQueryValue(serverID) ?? scopedQueryValue(serverBaseURL?.absoluteString) {
-            items.append(URLQueryItem(name: "server", value: server))
-        }
-        if let workspaceID = scopedQueryValue(workspaceID) {
-            items.append(URLQueryItem(name: "workspaceID", value: workspaceID))
-        }
-        if let sessionID = scopedQueryValue(sessionID) {
-            items.append(URLQueryItem(name: "sessionID", value: sessionID))
-        }
-        if let worktreeId = scopedQueryValue(worktreeId), worktreeId != "main" {
-            items.append(URLQueryItem(name: "worktreeId", value: worktreeId))
-        }
-        components.queryItems = items
-        return components.url
-    }
-
-    static func parse(_ url: URL) -> String? {
-        guard url.scheme == scheme,
-              url.host == "host-file",
-              let query = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let path = query.queryItems?.first(where: { $0.name == "path" })?.value
-        else {
-            return nil
-        }
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func scopedQueryValue(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
-    }
-}
-
 /// Segment types for the flat renderer.
 ///
 /// Built once from `[MarkdownBlock]` via `build(from:)`, then cached in `@State`.
@@ -365,15 +199,19 @@ enum FlatSegment: Sendable {
     /// A mermaid diagram code block. The applier decides whether to render
     /// the diagram or show as a code block based on streaming state.
     case mermaidDiagram(code: String)
-    /// A GeoJSON/TopoJSON fence. Closed fences render a map; open fences stay code.
-    /// Its points and vertices link with the document's other blocks (`VegaLiteLinking`).
-    case geoJSONMap(code: String, kind: GeoJSONViewerPlan.Kind)
-    /// A ` ```csv ` or ` ```tsv ` fence of the view grammar: one with `src=`
-    /// (its rows come from that file, relative to `sourceDirectory`, else the
-    /// workspace root) or one sharing a column with a chart of the document
-    /// (`VegaLiteLinking.headerShares`). Closed, it draws as a linked table
-    /// grid; a plain data fence stays code.
-    case dataTable(code: String, fence: MarkdownFenceInfo, sourceDirectory: String?)
+    /// A map: a ` ```geojson ` or ` ```topojson ` fence (closed, it draws the
+    /// map; open, it stays code), or such a file embedded with
+    /// `![[route.geojson]]`. Its points and vertices link with the document's
+    /// other blocks (`VegaLiteLinking`).
+    case geoJSONMap(MarkdownDataBlock)
+    /// A table grid: a ` ```csv ` or ` ```tsv ` fence sharing a column with a
+    /// chart of the document (`VegaLiteLinking.headerShares`; a plain data
+    /// fence stays code), or such a file embedded with `![[laps.csv]]`. It
+    /// links with the document's other blocks by column name.
+    case dataTable(MarkdownDataBlock)
+    /// A top-level `::: {layout-ncol=N}` div: its blocks as cells in N equal
+    /// columns (`MarkdownLayoutRowView`).
+    case layout(Layout)
     /// A chart fence: Vega-Lite, or a Mermaid chart kind (pie, xychart,
     /// quadrantChart) that draws through its Vega-Lite translation. Closed
     /// fences draw the chart; its `data.url`s resolve against
@@ -382,6 +220,18 @@ enum FlatSegment: Sendable {
     /// A LaTeX math code block. Rendered as a formula when the fence is
     /// closed, or as a syntax-highlighted code block while streaming.
     case latexBlock(code: String)
+
+    /// A layout div's cells, in order: row by row, `columns` to a row.
+    struct Layout: Sendable {
+        let columns: Int
+        let cells: [Cell]
+
+        /// One cell: the segments of its blocks, each with its source lines.
+        struct Cell: Sendable {
+            let segments: [FlatSegment]
+            let sourceLineRanges: [ClosedRange<Int>?]
+        }
+    }
 
     /// Convert CommonMark blocks into renderable segments.
     ///
@@ -469,7 +319,6 @@ enum FlatSegment: Sendable {
         mergeAdjacentTextSegments: Bool,
         splitsAtHeadings: Bool = false
     ) -> BuildResult {
-        let palette = themeID.palette
         let rewritten = MarkdownWikiLinkRewriter.rewrite(
             blocks: blocks,
             serverID: serverID,
@@ -479,6 +328,72 @@ enum FlatSegment: Sendable {
             linksHeadings: splitsAtHeadings
         )
         let (blocks, sourceLineRanges) = MarkdownTaskListSplit.split(rewritten, lineRanges: sourceLineRanges)
+        let scope = BuildScope(
+            palette: themeID.palette,
+            serverID: serverID,
+            workspaceID: workspaceID,
+            sessionID: sessionID,
+            serverBaseURL: serverBaseURL,
+            sourceDirectory: sourceDirectory,
+            worktreeId: worktreeId,
+            chartFields: ChartFields(blocks)
+        )
+        return build(
+            blocks,
+            lineRanges: sourceLineRanges,
+            scope: scope,
+            mergeAdjacentTextSegments: mergeAdjacentTextSegments,
+            splitsAtHeadings: splitsAtHeadings
+        )
+    }
+
+    /// What every block of one document builds against.
+    private struct BuildScope {
+        let palette: ThemePalette
+        let serverID: String?
+        let workspaceID: String?
+        let sessionID: String?
+        let serverBaseURL: URL?
+        let sourceDirectory: String?
+        let worktreeId: String?
+        let chartFields: ChartFields
+    }
+
+    /// The fields a document's charts encode, read the first time a plain
+    /// csv fence asks: a fence sharing one draws as a linked table. The whole
+    /// document's, so a fence in a layout cell links with a chart beside it.
+    private final class ChartFields {
+        private let blocks: [MarkdownBlock]
+        private lazy var encoded: Set<String> = VegaLiteLinking.columns(specs: blocks.compactMap { block in
+            guard case .codeBlock(let info?, let spec) = block, MarkdownFence.language(info) == "vega-lite" else { return nil }
+            return spec
+        }).encoded
+
+        init(_ blocks: [MarkdownBlock]) {
+            self.blocks = blocks
+        }
+
+        func linkTable(_ code: String, language: String) -> Bool {
+            VegaLiteLinking.headerShares(code, language: language, with: encoded)
+        }
+    }
+
+    /// The segments of `blocks`, rewritten and split already: the document's,
+    /// and each layout cell's.
+    private static func build(
+        _ blocks: [MarkdownBlock],
+        lineRanges sourceLineRanges: [ClosedRange<Int>?]?,
+        scope: BuildScope,
+        mergeAdjacentTextSegments: Bool,
+        splitsAtHeadings: Bool
+    ) -> BuildResult {
+        let palette = scope.palette
+        let serverID = scope.serverID
+        let workspaceID = scope.workspaceID
+        let sessionID = scope.sessionID
+        let serverBaseURL = scope.serverBaseURL
+        let sourceDirectory = scope.sourceDirectory
+        let worktreeId = scope.worktreeId
         var result: [Self] = []
         result.reserveCapacity(blocks.count)
         var resultLineRanges: [ClosedRange<Int>?] = []
@@ -533,37 +448,21 @@ enum FlatSegment: Sendable {
             hasPendingText = true
         }
 
-        // The fields the document's charts encode: a csv fence sharing one is a
-        // linked table. Read once, the first time a plain csv fence asks.
-        var chartFields: Set<String>?
-        func linksToCharts(_ code: String, language: String) -> Bool {
-            let encoded = chartFields ?? VegaLiteLinking.columns(specs: blocks.compactMap { block in
-                guard case .codeBlock(let info?, let spec) = block, MarkdownFenceInfo(info).language == "vega-lite" else { return nil }
-                return spec
-            }).encoded
-            chartFields = encoded
-            return VegaLiteLinking.headerShares(code, language: language, with: encoded)
-        }
-
         func appendCodeSegment(language: String?, code: String, lineRange: ClosedRange<Int>?) {
             if let lang = language {
-                let fence = MarkdownFenceInfo(lang)
-                switch fence.language {
-                case "geojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .geojson), lineRange: lineRange)
-                    return
-                case "topojson":
-                    appendSegment(.geoJSONMap(code: code, kind: .topojson), lineRange: lineRange)
-                    return
-                case let table where VegaLiteSubset.sourceFenceLanguages.contains(table)
-                    && (fence["src"] != nil || linksToCharts(code, language: table)):
-                    appendSegment(.dataTable(code: code, fence: fence, sourceDirectory: sourceDirectory), lineRange: lineRange)
-                    return
-                case "vega-lite":
+                let fenceLanguage = MarkdownFence.language(lang)
+                if let kind = MarkdownDataKind(rawValue: fenceLanguage) {
+                    if !kind.isTable {
+                        appendSegment(.geoJSONMap(.fence(kind, code: code)), lineRange: lineRange)
+                        return
+                    }
+                    if scope.chartFields.linkTable(code, language: fenceLanguage) {
+                        appendSegment(.dataTable(.fence(kind, code: code)), lineRange: lineRange)
+                        return
+                    }
+                } else if fenceLanguage == "vega-lite" {
                     appendSegment(.vegaLiteChart(code: code, sourceDirectory: sourceDirectory), lineRange: lineRange)
                     return
-                default:
-                    break
                 }
             }
             if let lang = language, SyntaxLanguage.detect(lang) == .mermaid {
@@ -756,13 +655,57 @@ enum FlatSegment: Sendable {
             flushListTextLines()
         }
 
-        for (blockIndex, block) in blocks.enumerated() {
+        // Divs open at the top level whose blocks flow on as plain blocks; a
+        // layout div inside one is plain too.
+        var plainDivs = 0
+        var blockIndex = 0
+        while blockIndex < blocks.count {
+            let block = blocks[blockIndex]
             let lineRange = sourceLineRange(at: blockIndex)
+            blockIndex += 1
 
             switch block {
             case .codeBlock(let language, let code):
                 flushPendingText()
                 appendCodeSegment(language: language, code: code, lineRange: lineRange)
+
+            case .divFence(let fence):
+                // Fence lines never draw. A top-level `layout-ncol` div becomes
+                // one row of cells; any other div's blocks flow on as if its
+                // fences were not there.
+                guard fence.isOpening else {
+                    plainDivs = max(0, plainDivs - 1)
+                    continue
+                }
+                guard plainDivs == 0, let columns = fence.layoutColumns else {
+                    plainDivs += 1
+                    continue
+                }
+                let opener = blockIndex - 1
+                let close = Self.closingFence(of: opener, in: blocks)
+                blockIndex = min(close + 1, blocks.count)
+                let cells = Self.layoutCells(blocks, from: opener + 1, to: close).map { cell in
+                    build(
+                        cell.map { blocks[$0] },
+                        lineRanges: sourceLineRanges.map { _ in cell.map { sourceLineRange(at: $0) } },
+                        scope: scope,
+                        mergeAdjacentTextSegments: true,
+                        splitsAtHeadings: false
+                    )
+                }.filter { !$0.segments.isEmpty }
+                flushPendingText()
+                // A heading in a cell scrolls to its row.
+                let headings = blocks[(opener + 1) ..< close].count { if case .heading = $0 { true } else { false } }
+                let opensSegment = splitsAtHeadings || !mergeAdjacentTextSegments
+                headingSegments += Array(repeating: opensSegment && !cells.isEmpty ? result.count : nil, count: headings)
+                guard !cells.isEmpty else { continue }
+                appendSegment(
+                    .layout(Layout(
+                        columns: columns,
+                        cells: cells.map { Layout.Cell(segments: $0.segments, sourceLineRanges: $0.sourceLineRanges) }
+                    )),
+                    lineRange: mergedLineRange(lineRange, sourceLineRange(at: min(close, blocks.count - 1)))
+                )
 
             case .table(let headers, let rows, let alignments):
                 flushPendingText()
@@ -908,6 +851,50 @@ enum FlatSegment: Sendable {
         )
     }
 
+    /// The index of the fence that closes the div `opener` opens, or
+    /// `blocks.count` when none does: an unclosed div runs to the end, as an
+    /// unclosed code fence does.
+    private static func closingFence(of opener: Int, in blocks: [MarkdownBlock]) -> Int {
+        var depth = 0
+        for index in opener ..< blocks.count {
+            guard case .divFence(let fence) = blocks[index] else { continue }
+            depth += fence.isOpening ? 1 : -1
+            if depth == 0 { return index }
+        }
+        return blocks.count
+    }
+
+    /// A layout div's cells, as indexes into `blocks`, Quarto's way: each block
+    /// is a cell, a heading joins the block after it, and a div inside is one
+    /// cell of its blocks, its own fences hidden.
+    private static func layoutCells(_ blocks: [MarkdownBlock], from start: Int, to end: Int) -> [[Int]] {
+        var cells: [[Int]] = []
+        var headings: [Int] = []
+        var index = start
+        while index < end {
+            switch blocks[index] {
+            case .divFence(let fence) where fence.isOpening:
+                let close = min(closingFence(of: index, in: blocks), end)
+                cells.append(headings + (index + 1 ..< close).filter {
+                    if case .divFence = blocks[$0] { false } else { true }
+                })
+                headings = []
+                index = close + 1
+            case .divFence:
+                index += 1
+            case .heading:
+                headings.append(index)
+                index += 1
+            default:
+                cells.append(headings + [index])
+                headings = []
+                index += 1
+            }
+        }
+        if !headings.isEmpty { cells.append(headings) }
+        return cells
+    }
+
     private static func containsStandaloneListBlock(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .codeBlock, .table, .thematicBreak, .math:
@@ -920,7 +907,7 @@ enum FlatSegment: Sendable {
             children.contains(where: containsStandaloneListBlock)
         case .taskList(let items):
             items.flatMap(\.content).contains(where: containsStandaloneListBlock)
-        case .heading, .htmlBlock:
+        case .heading, .htmlBlock, .divFence:
             false
         }
     }
@@ -936,7 +923,7 @@ enum FlatSegment: Sendable {
     private static func inlinesContainMediaEmbed(_ inlines: [MarkdownInline]) -> Bool {
         inlines.contains { inline in
             switch inline {
-            case .videoEmbed, .audioEmbed, .usdzEmbed:
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed:
                 return true
             case .math(let math):
                 return math.isDisplay
@@ -1071,6 +1058,10 @@ enum FlatSegment: Sendable {
                 flushPendingInlines()
                 segments.append(.usdz(embed))
                 promotedAnyImage = true
+            } else if case .dataEmbed(let embed) = inline {
+                flushPendingInlines()
+                segments.append(embed.kind.isTable ? .dataTable(.file(embed)) : .geoJSONMap(.file(embed)))
+                promotedAnyImage = true
             } else if case .image(let alt, let source, let size) = inline,
                let imageURL = resolveImageURL(
                    source: source,
@@ -1121,7 +1112,7 @@ enum FlatSegment: Sendable {
                 if !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return true
                 }
-            case .image, .videoEmbed, .audioEmbed, .usdzEmbed, .math:
+            case .image, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .math:
                 return true
             case .emphasis(let children),
                  .strong(let children),
@@ -1414,7 +1405,7 @@ enum FlatSegment: Sendable {
             container.uiKit.font = AppFont.messageBody
             return AttributedString(math.source, attributes: container)
 
-        case .codeBlock, .table, .thematicBreak:
+        case .codeBlock, .table, .thematicBreak, .divFence:
             return AttributedString()
         }
     }

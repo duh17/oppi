@@ -133,6 +133,8 @@ private enum Canonical {
                 return [[.open("pre", href: nil), .text(code), .close("pre")]]
             case .math(let math, _):
                 return [[.text(math.source)]]
+            case .divFence(let fence):
+                return [[.text(fence.markup)]]
             }
         }
     }
@@ -157,7 +159,7 @@ private enum Canonical {
             case .html(let raw): return [.text(raw)]
             case .image(let alt, _, _): return [.text(alt)]
             case .math(let math): return [.text(math.source)]
-            case .videoEmbed, .audioEmbed, .usdzEmbed: return []
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed: return []
             }
         }
     }

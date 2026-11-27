@@ -661,10 +661,19 @@ final class AssistantMarkdownSegmentSource {
         var segments = segments
         if let preferences = config.readerPreferences,
            preferences != FullScreenReaderContentFamily.markdown.defaultPreferences {
-            segments = segments.map { segment in
-                guard case .text(let text) = segment else { return segment }
-                return .text(applyReaderPreferences(to: text, preferences: preferences))
+            func restyled(_ segment: FlatSegment) -> FlatSegment {
+                switch segment {
+                case .text(let text):
+                    return .text(applyReaderPreferences(to: text, preferences: preferences))
+                case .layout(let layout):
+                    return .layout(FlatSegment.Layout(columns: layout.columns, cells: layout.cells.map { cell in
+                        FlatSegment.Layout.Cell(segments: cell.segments.map(restyled), sourceLineRanges: cell.sourceLineRanges)
+                    }))
+                default:
+                    return segment
+                }
             }
+            segments = segments.map(restyled)
         }
         // Book typography has the last word on a chapter's text: it owns the
         // font, ink and paragraph metrics of every run it sees.

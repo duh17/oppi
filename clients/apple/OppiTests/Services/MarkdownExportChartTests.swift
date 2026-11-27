@@ -3,8 +3,8 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// An image or PDF export of a Markdown document draws its charts, its `src=`
-/// tables and its maps: the export loads every one of them through the
+/// An image or PDF export of a Markdown document draws its charts, its embedded
+/// table files and its maps: the export loads every one of them through the
 /// document's own reads before it captures, so a block shows its chart (or its
 /// card) rather than "Loading chart…", and a map is a still instead of an empty
 /// box an offscreen `MKMapView` captures as.
@@ -80,8 +80,7 @@ struct MarkdownExportChartTests {
 
     private static let documentPath = "docs/report.md"
 
-    /// The chart scope the export resolves for this document: its own directory,
-    /// and no named inline data.
+    /// The chart scope the export resolves for this document: its own directory.
     private static func source(_ access: MarkdownResourceAccess) -> VegaLiteChartLoader.Source {
         VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "docs")
     }

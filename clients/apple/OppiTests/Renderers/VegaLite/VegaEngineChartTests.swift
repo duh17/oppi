@@ -37,22 +37,26 @@ struct VegaEngineChartTests {
         return "[" + rows.joined(separator: ", ") + "]"
     }()
 
-    private static func source(named: VegaLiteNamedData = VegaLiteNamedData()) -> VegaLiteChartLoader.Source {
+    /// Ride distances, for the histogram.
+    nonisolated private static let ridesCSV = "km\n" + (0 ..< 40).map { "\(20 + ($0 * 17) % 60).5" }.joined(separator: "\n")
+
+    private static func source() -> VegaLiteChartLoader.Source {
         let access = MarkdownResourceAccess(
             identity: .init(serverID: "tests", workspaceID: "ws", serverBaseURL: URL(string: "https://oppi.invalid")),
             fetchWorkspaceFile: { _, path, _ in
                 switch path {
                 case "training/weekly.csv": return .modified(Data(weeklyCSV.utf8), version: nil)
                 case "training/days.csv": return .modified(Data("day,km\n2025-09-01,10\n2025-10-01,12\n2025-11-01,9\n".utf8), version: nil)
+                case "training/rides.csv": return .modified(Data(ridesCSV.utf8), version: nil)
                 default: throw CocoaError(.fileNoSuchFile)
                 }
             }
         )
-        return VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: nil, namedData: named)
+        return VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: nil)
     }
 
-    private static func load(_ spec: String, named: VegaLiteNamedData = VegaLiteNamedData()) async -> VegaLiteBlockOutcome {
-        await VegaLiteChartLoader.load(code: spec, source: source(named: named))
+    private static func load(_ spec: String) async -> VegaLiteBlockOutcome {
+        await VegaLiteChartLoader.load(code: spec, source: source())
     }
 
     private static func scene(_ outcome: VegaLiteBlockOutcome) -> VegaScene? {
@@ -90,7 +94,7 @@ struct VegaEngineChartTests {
             case .histogram:
                 // `sample` (every row here) is outside the subset.
                 #"""
-                {"title": "Ride distance", "data": {"name": "rides"}, "transform": [{"sample": 1000}], "mark": "bar",
+                {"title": "Ride distance", "data": {"url": "training/rides.csv"}, "transform": [{"sample": 1000}], "mark": "bar",
                  "encoding": {"x": {"bin": {"maxbins": 12}, "field": "km", "type": "quantitative", "title": "km"},
                               "y": {"aggregate": "count", "type": "quantitative", "title": "rides"}}}
                 """#
@@ -117,20 +121,12 @@ struct VegaEngineChartTests {
                 """#
             }
         }
-
-        /// Ride distances in a ```csv id=rides fence, for the histogram.
-        var named: VegaLiteNamedData {
-            var data = VegaLiteNamedData()
-            let rows = (0 ..< 40).map { "\(20 + ($0 * 17) % 60).5" }
-            data.add(VegaLiteNamedSource(language: "csv", text: "km\n" + rows.joined(separator: "\n")), name: "rides")
-            return data
-        }
     }
 
     @Test("a chart outside the subset draws through Vega, never the card", arguments: TrialChart.allCases)
     func trialChartsDraw(_ chart: TrialChart) async throws {
         #expect(throws: VegaLiteSpec.Issue.self, "the native renderer does not draw it") { try VegaLiteSpec.parse(chart.spec) }
-        let outcome = await Self.load(chart.spec, named: chart.named)
+        let outcome = await Self.load(chart.spec)
         let scene = try #require(Self.scene(outcome), "drew \(outcome)")
         let laidOut = Self.layout(scene)
         #expect(laidOut.size.width > 100 && laidOut.size.height > 80)
@@ -154,7 +150,7 @@ struct VegaEngineChartTests {
 
     @Test func aHistogramReadsItsBinAndCount() async throws {
         let chart = TrialChart.histogram
-        let scene = try #require(Self.scene(await Self.load(chart.spec, named: chart.named)))
+        let scene = try #require(Self.scene(await Self.load(chart.spec)))
         let interaction = Self.layout(scene).interaction
         let target = try #require(interaction.indexes[0]?.nearest(to: CGPoint(x: 0, y: 0)))
         let lines = interaction.readoutLines(layer: 0, row: target.row)
@@ -231,8 +227,18 @@ struct VegaEngineChartTests {
         let remote = await Self.load(#"{"data": {"url": "https://example.com/a.csv"}, "mark": "bar", "encoding": {"x": {"bin": true, "field": "a"}}}"#)
         #expect(Self.failure(remote) == .outside(VegaLiteReason.notLocalFile.text(["url": "https://example.com/a.csv"])))
 
-        let missing = await Self.load(#"{"data": {"name": "laps"}, "mark": "bar", "encoding": {"x": {"bin": true, "field": "a"}}}"#)
-        #expect(Self.failure(missing) == .invalid(VegaLiteReason.namedDataMissing.text(["name": "laps"])))
+        // A name only the spec's own `datasets` could hold: there is no other data to read,
+        // natively or through the engine (`datasets` itself is outside the subset).
+        let named = await Self.load(#"{"data": {"name": "laps"}, "mark": "bar", "encoding": {"x": {"bin": true, "field": "a"}}}"#)
+        #expect(Self.failure(named) == .invalid(VegaLiteReason.dataNeedsSource.text()))
+        let elsewhere = await Self.load(
+            #"{"datasets": {"rides": [{"a": 1}]}, "data": {"name": "laps"}, "mark": "bar", "encoding": {"x": {"bin": true, "field": "a"}}}"#
+        )
+        #expect(Self.failure(elsewhere) == .invalid(VegaLiteReason.dataNeedsSource.text()))
+        let held = await Self.load(
+            #"{"datasets": {"laps": [{"a": 1}, {"a": 4}]}, "data": {"name": "laps"}, "mark": "bar", "encoding": {"x": {"bin": true, "field": "a"}, "y": {"aggregate": "count"}}}"#
+        )
+        #expect(Self.scene(held) != nil, "a name its own datasets hold draws: \(held)")
     }
 
     @Test func moreRowsThanTheEngineTakesShowTheCard() async {

@@ -96,6 +96,12 @@ final class FullScreenMarkdownSegmentCell: UICollectionViewCell, UITextViewDeleg
 
     func yieldArrangedSegmentViews() -> [UIView] {
         let views = stackView.arrangedSubviews
+        // A layout row is not parked: its cells' blocks are not this stack's
+        // views, so the rewiring `installArrangedSegmentViews` does (text
+        // delegates, image display, playback) would miss them. `clear()` takes
+        // the row down and the next apply builds it again, its charts, tables
+        // and maps drawing from the loader's caches.
+        guard !views.contains(where: { $0 is MarkdownLayoutRowView }) else { return [] }
         for view in views {
             stackView.removeArrangedSubview(view)
             view.removeFromSuperview()

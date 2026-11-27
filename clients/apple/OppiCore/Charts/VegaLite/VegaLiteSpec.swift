@@ -181,8 +181,6 @@ struct VegaLiteSpec: Equatable, Sendable {
     enum DataSource: Equatable, Sendable {
         case url(String, DataFormat)
         case values([OrderedJSON])
-        /// A ` ```csv id=NAME ` fence in the same document, resolved when the chart prepares.
-        case named(String)
         /// Rows already typed, built in memory (a Mermaid chart's): never read from JSON.
         case table(VegaLiteTable)
     }
@@ -676,10 +674,6 @@ private struct SpecParser {
             }
             return .values(values)
         }
-        if case .string(let name)? = json["name"], !name.trimmingCharacters(in: .whitespaces).isEmpty {
-            return .named(name)
-        }
-        if json["name"] != nil { throw .invalid("data `name` must be text") }
         if json["sequence"] != nil || json["graticule"] != nil || json["sphere"] != nil {
             throw .outside("uses a data generator")
         }
