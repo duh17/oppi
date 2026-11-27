@@ -548,20 +548,19 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
 
     // MARK: - Composer modals
 
-    /// Model and thinking chosen from the composer's row. Regular width keeps
-    /// "+", model, and thinking in the row without focus, as Quick Session
-    /// does, with thinking as a pop-up menu; compact width shows the row with
-    /// the keyboard and thinking as a popover. Both keep the option ids.
+    /// Model and thinking chosen from the composer's row. At every width the
+    /// row ("+", model, thinking) hides while the chat is at rest and shows with
+    /// focus; regular width draws thinking as a pop-up menu, compact width as a
+    /// popover. Both keep the option ids.
     func testModelAndThinkingSelectionFromTheComposer() {
         launch()
         let modelPill = app.buttons["session.toolbar.model"]
-        if usesSheets {
-            focusComposer()
-            XCTAssertTrue(modelPill.waitUntilExists(timeout: 10), "A focused composer shows the model pill")
-        } else {
-            XCTAssertTrue(modelPill.waitUntilExists(timeout: 10), "Regular width keeps the model picker in the row without focus")
+        XCTAssertTrue(app.textViews["chat.input"].waitUntilExists(timeout: 10), "The chat composer did not appear")
+        XCTAssertFalse(modelPill.exists, "A chat at rest shows no model picker")
+        focusComposer()
+        XCTAssertTrue(modelPill.waitUntilExists(timeout: 10), "A focused composer shows the model pill")
+        if !usesSheets {
             XCTAssertTrue(app.buttons["chat.attach"].exists, "The + shares the row with the pickers")
-            XCTAssertFalse(app.keyboards.firstMatch.exists, "The row shows without the keyboard")
         }
         modelPill.tap()
         let models = app.navigationBars["Models"]

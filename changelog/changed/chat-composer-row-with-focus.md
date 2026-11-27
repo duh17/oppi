@@ -1,0 +1,1 @@
+- **Client:** On iPad, as on iPhone, a chat's composer shows its row of "+", model and thinking only while you type (or with an attachment staged); a chat at rest shows just the input. Quick Session keeps the row up.

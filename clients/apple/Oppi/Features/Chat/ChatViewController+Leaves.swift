@@ -368,9 +368,9 @@ extension ChatViewController: ChatComposerSource {
             fileSuggestions: chatState.fileSuggestions,
             modelCatalog: chatState.cachedModels,
             appliesOuterPadding: true,
-            // With pop-up pickers (regular width) the row stays up, as in Quick
-            // Session; compact width shows it with the keyboard.
-            alwaysShowActionRow: pickers == .popUp,
+            // The row ("+", model, thinking) shows with focus at every width, as on
+            // iPhone; a chat at rest shows only the input. Quick Session keeps it up.
+            alwaysShowActionRow: false,
             allowsExpansion: ask == nil,
             allowsAttachments: true,
             attachmentButtonPlacement: .leading,
