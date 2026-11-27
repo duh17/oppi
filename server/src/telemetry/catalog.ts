@@ -194,6 +194,10 @@ const TAGS = {
       "no_audio",
       // server.ws_auth_renew
       "renewed",
+      // app.rex_reconnect
+      "resumed",
+      "attached",
+      "gave_up",
     ],
     description: "Event-specific domain outcome; each event narrows it.",
   },
@@ -473,6 +477,12 @@ const TAGS = {
     description: "Tool row measurement pass (`width.<name>`, `viewport.<name>`).",
   },
   language: { kind: "name", description: "Syntax-highlight language." },
+  rex_route: {
+    kind: "enum",
+    values: ["ssh", "tailscale"],
+    description:
+      "How a Rex terminal reached Rex: the SSH bridge on the host, or Rex's own Tailscale serving.",
+  },
   terminal_mode: {
     kind: "enum",
     values: ["shell", "herdr", "tmux", "rex"],
@@ -902,6 +912,17 @@ const EVENTS = {
       },
       close_code: {},
     },
+  },
+  "app.rex_reconnect": {
+    description:
+      "Did a Rex terminal whose connection dropped come back by itself, after how many tries, and how long from the drop (waits while it was off screen included)? resumed: Rex continued the client; attached: it attached again as a new client; gave_up: the terminal said it was disconnected.",
+    group: "connection",
+    fields: { duration_ms: "ms", attempts: "count" },
+    tags: {
+      result: { required: true, values: ["resumed", "attached", "gave_up"] },
+      rex_route: { required: true },
+    },
+    spansBackground: true,
   },
   "app.app_event_stream_decode_error": {
     description: "Did a global app-event stream frame fail to decode?",

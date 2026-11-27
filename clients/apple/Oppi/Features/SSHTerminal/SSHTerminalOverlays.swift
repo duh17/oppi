@@ -260,12 +260,14 @@ final class SSHTerminalBackPill: UIView {
     }
 }
 
-/// Connecting, disconnected, and network-changed copy. Floats over the grid.
+/// Connecting, reconnecting, disconnected, and network-changed copy. Floats
+/// over the grid. Work under way shows the app's static working mark: only
+/// the chat timeline animates.
 final class SSHTerminalConnectionBannerView: UIView {
     var onReconnect: (() -> Void)?
 
     private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let working = WorkingMarkView(textStyle: .caption1)
     private let icon = UIImageView()
     private let label = UILabel()
     private let reconnect = UIButton(type: .system)
@@ -280,7 +282,7 @@ final class SSHTerminalConnectionBannerView: UIView {
         material.clipsToBounds = true
         addSubview(material)
 
-        spinner.translatesAutoresizingMaskIntoConstraints = false
+        working.translatesAutoresizingMaskIntoConstraints = false
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.image = UIImage(systemName: "xmark.circle")
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1)
@@ -300,7 +302,7 @@ final class SSHTerminalConnectionBannerView: UIView {
         reconnect.addAction(UIAction { [weak self] _ in self?.onReconnect?() }, for: .touchUpInside)
         reconnect.setContentHuggingPriority(.required, for: .horizontal)
 
-        let row = UIStackView(arrangedSubviews: [spinner, icon, label, reconnect])
+        let row = UIStackView(arrangedSubviews: [working, icon, label, reconnect])
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 6
@@ -329,9 +331,8 @@ final class SSHTerminalConnectionBannerView: UIView {
         label.text = text
         label.textColor = themeID.palette.ui.fg
         icon.tintColor = themeID.palette.ui.red
-        spinner.color = themeID.palette.ui.fg
-        spinner.isHidden = !showsProgress
-        if showsProgress { spinner.startAnimating() } else { spinner.stopAnimating() }
+        working.apply(palette: themeID.palette)
+        working.isHidden = !showsProgress
         icon.isHidden = showsProgress
         reconnect.isHidden = !showsReconnect
         reconnect.configuration?.baseForegroundColor = themeID.palette.ui.blue

@@ -128,14 +128,14 @@ struct SSHTerminalScrollHold {
         case .snapshot(_, let block), .snapshotRecords(_, let block): .pane(block)
         case .event(.data): .pane(nil)
         case .event: .free
-        case .overflow, .ended: .channel
+        case .overflow, .ended, .disconnected: .channel
         }
     }
 
     private static func size(of item: Item) -> Int {
         switch item {
         case .data(let data, _), .snapshot(let data, _), .snapshotRecords(let data, _), .event(.data(let data)): data.count
-        case .event, .overflow, .ended: 0
+        case .event, .overflow, .ended, .disconnected: 0
         }
     }
 }

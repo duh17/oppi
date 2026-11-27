@@ -24,6 +24,8 @@ final class RexFakeDataHost: Sendable {
         var sent: UInt64 = 0
         /// The count a RESUME carried, when this connection resumed a stream.
         var resumedAt: UInt64?
+        /// Half open (`silence`): nothing reaches the client.
+        var silent = false
     }
 
     /// What a RESUME continues: the stream whose last WELCOME gave `token`, if
@@ -55,6 +57,24 @@ final class RexFakeDataHost: Sendable {
             return state.sink
         }
         sink?(.exitSignal("the network went away"))
+        sink?(.closed)
+    }
+
+    /// The far end went away without a word: nothing reaches the client.
+    func silence() {
+        state.withLock { $0.silent = true }
+    }
+
+    /// Rex closes the connection with `code` and `reason`, then the bridge
+    /// ends behind the frame, as for `closePane`.
+    func close(code: UInt16, reason: String) {
+        deliver(Self.frame(0x08, Data([UInt8(code >> 8), UInt8(code & 0xFF)]) + Data(reason.utf8)))
+        let sink = state.withLock { state -> SSHPTYByteSink? in
+            state.closed = true
+            return state.sink
+        }
+        sink?(.eof)
+        sink?(.exitStatus(0))
         sink?(.closed)
     }
 
@@ -206,7 +226,7 @@ final class RexFakeDataHost: Sendable {
     private func deliver(_ frame: Data) { deliver([frame]) }
 
     private func deliver(_ frames: [Data]) {
-        let sink = state.withLock { $0.closed ? nil : $0.sink }
+        let sink = state.withLock { $0.closed || $0.silent ? nil : $0.sink }
         for frame in frames { sink?(.data(frame)) }
     }
 
@@ -299,12 +319,15 @@ final class RexFakeSession: Sendable {
     }
 
     let sessionID: String
+    /// The pings of the terminal's control connections (`connect`).
+    let keepalive: RexKeepalive
     private let state: Mutex<State>
     private let host = Mutex<RexFakeHost?>(nil)
 
     /// `panes` sit in one window, left to right, in the tiled layer.
-    init(sessionID: String, panes: [Pane]) {
+    init(sessionID: String, panes: [Pane], keepalive: RexKeepalive = .standard) {
         self.sessionID = sessionID
+        self.keepalive = keepalive
         state = Mutex(State(panes: panes, view: ""))
         let view = viewJSON(revision: 1)
         state.withLock { $0.view = view }
@@ -500,7 +523,8 @@ final class RexFakeSession: Sendable {
     /// the client (unless `resumesClients` is off), as Rex does.
     func connect(reconnectToken: String? = nil) async throws -> (RexFakeTransport, RexControl) {
         let fake = controlHost()
-        let control = try await RexLink(openStream: { _, _, sink in fake.open(sink: sink) }).connect(reconnectToken: reconnectToken)
+        let link = RexLink(openStream: { _, _, sink in fake.open(sink: sink) }, keepalive: keepalive)
+        let control = try await link.connect(reconnectToken: reconnectToken)
         return (RexFakeTransport(control: control, session: self), control)
     }
 
@@ -529,6 +553,18 @@ final class RexFakeSession: Sendable {
         controls.last?.drop()
         streams.forEach { $0.drop() }
     }
+
+    /// The network goes away without a word: the connections stay open on
+    /// the client, but nothing comes back on them, not even a pong. Rex
+    /// keeps the client and the streams.
+    func silenceConnections() {
+        let (controls, streams) = state.withLock { ($0.controlHosts, $0.served) }
+        controls.last?.silence()
+        streams.forEach { $0.silence() }
+    }
+
+    /// The latest control connection: the one the terminal reaches Rex over now.
+    var latestControlHost: RexFakeHost? { state.withLock { $0.controlHosts.last } }
 
     private func welcomeClient(_ token: String?) -> String {
         state.withLock { state in

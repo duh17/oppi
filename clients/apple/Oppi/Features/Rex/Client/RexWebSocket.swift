@@ -365,11 +365,30 @@ struct RexWebSocketCodec {
     }
 }
 
+/// This client's pings on a Rex socket. Rex pings its clients and closes one
+/// that stops answering, and asks clients to ping it on the same schedule so
+/// they notice a server that is gone too (Rex's API page, "Staying
+/// Connected"). Nothing else notices a connection whose far end went quiet
+/// without a word: a TCP keepalive to Oppi's own Tailscale node's SOCKS proxy
+/// is answered on this device, and an SSH probe says nothing about Rex.
+struct RexKeepalive: Equatable, Sendable {
+    /// How long the socket may go without a ping.
+    let interval: Duration
+    /// How long a ping may go with nothing heard back before the socket ends.
+    let timeout: Duration
+
+    /// A dead connection ends within 25 s.
+    static let standard = Self(interval: .seconds(15), timeout: .seconds(10))
+}
+
 /// A Rex WebSocket over a byte stream, with this side doing the client's
 /// framing (`RexWebSocketCodec`): the SSH bridge (`RexBridge.command`, `nc -U`
 /// to Rex's socket, on an exec stream), or a TLS stream to Rex's Tailscale
 /// serving (`RexTLSStream`). `open` returns once Rex switched protocols. The
 /// bridge's exit status says why it ended (`RexBridge.failure`).
+///
+/// With a `RexKeepalive` it pings Rex, and a ping that hears nothing back in
+/// time ends the socket with `RexClientError.lost`, as a dropped stream does.
 ///
 /// Thread-safe: the stream's events arrive on its own thread, in order.
 final class RexPipeSocket: RexSocket {
@@ -386,6 +405,9 @@ final class RexPipeSocket: RexSocket {
         var upgrade: CheckedContinuation<Void, any Error>?
         var upgraded: Result<Void, any Error>?
         var ended = false
+        /// Chunks received so far: a ping is answered when this moves.
+        var heard = 0
+        var keepalive: Task<Void, Never>?
     }
 
     private let state: Mutex<State>
@@ -403,6 +425,7 @@ final class RexPipeSocket: RexSocket {
         host: String = "localhost",
         key: String = RexWebSocketCodec.makeKey(),
         timeout: Duration = RexControl.requestTimeout,
+        keepalive: RexKeepalive? = nil,
         openStream: OpenStream,
         onEvent: @escaping @Sendable (RexSocketEvent) -> Void
     ) async throws -> RexPipeSocket {
@@ -440,7 +463,44 @@ final class RexPipeSocket: RexSocket {
             stream.close()
             throw error
         }
+        if let keepalive { socket.startKeepalive(keepalive) }
         return socket
+    }
+
+    /// Pings every `interval`; a ping that hears nothing back within
+    /// `timeout` ends the socket. Any bytes count as the answer: a pong, or
+    /// whatever Rex sent meanwhile.
+    private func startKeepalive(_ keepalive: RexKeepalive) {
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: keepalive.interval)
+                guard !Task.isCancelled, let mark = self?.ping() else { return }
+                try? await Task.sleep(for: keepalive.timeout)
+                guard !Task.isCancelled, let self else { return }
+                if state.withLock({ !$0.ended && $0.heard == mark }) {
+                    fail(RexClientError.lost("Rex stopped answering."))
+                    return
+                }
+            }
+        }
+        let ended = state.withLock { state -> Bool in
+            if !state.ended { state.keepalive = task }
+            return state.ended
+        }
+        if ended { task.cancel() }
+    }
+
+    /// Sends a ping without waiting on the stream's writability, and returns
+    /// what has been heard so far; nil once the socket is over.
+    private func ping() -> Int? {
+        let next = state.withLock { state -> (stream: SSHExecStream, heard: Int)? in
+            guard !state.ended, let stream = state.stream else { return nil }
+            return (stream, state.heard)
+        }
+        guard let next else { return nil }
+        let frame = RexWebSocketCodec.frame(.ping, payload: Data())
+        Task { try? await next.stream.send(frame) }
+        return next.heard
     }
 
     func send(_ message: RexSocketMessage) async throws {
@@ -466,6 +526,7 @@ final class RexPipeSocket: RexSocket {
         case .data(let bytes):
             let parsed = state.withLock { state -> Result<([RexSocketMessage], [Data], Bool), any Error>? in
                 guard !state.ended else { return nil }
+                state.heard &+= 1
                 let wasUpgraded = state.codec.upgraded
                 do {
                     let (messages, replies) = try state.codec.receive(bytes)
@@ -506,6 +567,8 @@ final class RexPipeSocket: RexSocket {
         let (first, opened, stream) = state.withLock { state -> (Bool, Bool, SSHExecStream?) in
             guard !state.ended else { return (false, false, nil) }
             state.ended = true
+            state.keepalive?.cancel()
+            state.keepalive = nil
             guard case .success? = state.upgraded else { return (true, false, state.stream) }
             return (true, true, state.stream)
         }

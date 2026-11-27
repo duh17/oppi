@@ -115,6 +115,10 @@ final class SSHTerminalEventQueue: Sendable {
         case snapshotRecords(Data, block: String?)
         /// The connection ended for a reason its transport names (a Rex pane).
         case ended(String)
+        /// The connection is gone for a reason its transport names, and what
+        /// it showed lives on (a Rex session that could not be reached again):
+        /// the screen stays, with Reconnect.
+        case disconnected(String)
     }
     static let defaultLimit = 4 * 1024 * 1024
     static let defaultResumeBelow = 256 * 1024
@@ -225,12 +229,13 @@ final class SSHTerminalEventQueue: Sendable {
         if accepted { continuation.yield() }
     }
 
-    /// Ends the queue with `reason` after everything queued before it.
-    func end(_ reason: String) {
+    /// Ends the queue with `reason` after everything queued before it: the
+    /// terminal is over, or with `final` false only its connection.
+    func end(_ reason: String, final: Bool = true) {
         let accepted = state.withLock { state in
             guard !state.finished else { return false }
             state.finished = true
-            state.items.append(.ended(reason))
+            state.items.append(final ? .ended(reason) : .disconnected(reason))
             return true
         }
         guard accepted else { return }
@@ -771,6 +776,7 @@ final class SSHTerminalChannel {
         // The queue ends for one reason its transport names: Rex closed this
         // pane, its session ended, or the stream it carried is over.
         case .ended(let reason): close(reason: reason, ended: true)
+        case .disconnected(let reason): close(reason: reason)
         case .overflow: close(reason: "The terminal stopped consuming remote output. The connection was closed.")
         }
     }

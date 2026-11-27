@@ -136,7 +136,7 @@ A Rex terminal stands for the whole session. It has the same keyboard, Dictate, 
 - **Swipe sideways** to move to the next or previous pane. Swipe past the last pane to open a **New Pane**.
 - **The Rex control** at the bottom right shows the pane's icon and status. Tap it for the Rex panel: **This pane** (program status), **Panes in this session**, and **Other sessions**. Touch and hold it for a quick list of panes.
 - Only the pane on screen takes this screen's size. Showing a pane never moves focus on the host.
-- If the connection drops, the terminal reconnects by itself and resumes where it left off. The panes keep running in Rex whatever this device does.
+- If the connection drops, or Rex stops answering, the terminal says **Reconnecting** and comes back by itself where it left off, at once when the network changes or you return to it. It tries for about a minute while it is on screen, then shows **Disconnected** with **Reconnect**. The panes keep running in Rex whatever this device does.
 
 Without SSH, Oppi cannot run commands on that computer: a Rex reached only over Tailscale has no Herdr button, no host colors or keybinding files, and no **Edit Host**, and paths can only be copied.
 

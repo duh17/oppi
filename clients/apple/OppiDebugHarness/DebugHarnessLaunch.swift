@@ -137,6 +137,8 @@ enum DebugHarnessLaunch {
         case "ssh-terminal-status-blocked": return SSHTerminalPreviewController(status: .blocked)
         case "ssh-terminal-status-working": return SSHTerminalPreviewController(status: .working)
         case "ssh-terminal-rex-panes": return SSHTerminalPreviewController(status: .rexPanes)
+        // A Rex terminal whose connection drops and comes back by itself.
+        case "ssh-terminal-rex-reconnect": return SSHTerminalPreviewController(status: .rexReconnect)
         case "ssh-terminal-dictation": return SSHTerminalPreviewController(status: .dictation)
         // The scroll-smoothness runs: 6,000 history rows in a plain shell, and in a
         // Rex session with and without busy neighbour panes.

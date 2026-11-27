@@ -313,6 +313,21 @@ enum RexRouteLog {
         ClientLog.info("Network", "Rex reconnect failed", metadata: ClientLog.networkErrorMetadata(error))
     }
 
+    /// A lost connection came back (`route` is the new one), or the terminal
+    /// gave up on it (`route` is the lost one), `attempts` tries after the
+    /// drop at `since`.
+    static func reconnected(
+        _ route: RexRoute, result: AppRexReconnect.Result, attempts: Int, since: ContinuousClock.Instant
+    ) {
+        let milliseconds = (ContinuousClock.now - since) / .milliseconds(1)
+        logger.info("Rex reconnect \(result.rawValue, privacy: .public) route=\(route.tag, privacy: .public) attempts=\(attempts, privacy: .public) ms=\(Int(milliseconds), privacy: .public)")
+        let tag: TelemetryTag.RexRoute = switch route {
+        case .ssh: .ssh
+        case .tailscale: .tailscale
+        }
+        Telemetry.record(AppRexReconnect(durationMs: milliseconds, attempts: attempts, result: result, rexRoute: tag))
+    }
+
     /// A pane's snapshot arrived: how long from asking for its stream.
     static func snapshot(_ route: RexRoute, milliseconds: Int, bytes: Int) {
         logger.info("Rex snapshot route=\(route.tag, privacy: .public) ms=\(milliseconds, privacy: .public) bytes=\(bytes, privacy: .public)")

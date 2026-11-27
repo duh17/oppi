@@ -43,227 +43,6 @@ enum RexClientError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Rex's control connection (`/api/control`, `rex.control.v1`) over a
-/// `RexSocket`: one hello, then JSON requests matched to their responses by
-/// id. Events go to `onEvent` when one is set, and are skipped otherwise.
-///
-/// Thread-safe: `receive` runs on the socket's thread, requests on any task.
-final class RexControl: Sendable {
-    /// The newest API revision this client reads, from the server's own API
-    /// history. Rex answers with the newest revision both sides know
-    /// (`negotiatedRevision`), down to `minimumRevision`; every change from 7
-    /// to 13 adds a method or a field, so nothing this client reads changes.
-    static let apiRevision = 13
-    /// The oldest revision this client still works with.
-    static let minimumRevision = 7
-    /// The revision that added terminal uploads (`upload_begin`).
-    static let uploadRevision = 11
-    /// No Rex request this client makes takes long; one with no answer by
-    /// then is abandoned, and a late answer is dropped.
-    static let requestTimeout: Duration = .seconds(15)
-
-    private struct State {
-        var socket: (any RexSocket)?
-        var nextID = 0
-        /// A result that arrived before its caller waited for it.
-        var early: [String: Result<Data, any Error>] = [:]
-        var waiting: [String: CheckedContinuation<Data, any Error>] = [:]
-        /// Requests given up on, and why; an answer that comes later is dropped.
-        var abandoned: [String: any Error] = [:]
-        var ended: (any Error)?
-        var onEnd: (@Sendable (any Error) -> Void)?
-        var onEvent: (@Sendable ([String: Any]) -> Void)?
-        var reconnectToken: String?
-        var resumed = false
-        var negotiatedRevision: Int?
-    }
-
-    private static let welcomeID = "welcome"
-    private let state = Mutex(State())
-    private let timeout: Duration
-
-    init(requestTimeout: Duration = RexControl.requestTimeout) {
-        timeout = requestTimeout
-    }
-
-    /// Where requests go: the socket whose events reach `receive`.
-    func attach(_ socket: any RexSocket) { state.withLock { $0.socket = socket } }
-
-    /// Closes the socket; the connection ends when it reports its end.
-    func close() { state.withLock { $0.socket }?.close() }
-
-    /// Called once when the connection ends, with why.
-    func onEnd(_ handler: @escaping @Sendable (any Error) -> Void) {
-        let ended = state.withLock { state -> (any Error)? in
-            state.onEnd = handler
-            return state.ended
-        }
-        if let ended { handler(ended) }
-    }
-
-    /// Called for every server event, as Rex framed it (`{"type":"event","seq":…,"payload":{…}}`),
-    /// on the socket's thread and in the order Rex sent them. A single pane
-    /// does not set one: the connection only receives events once it has
-    /// attached to a session or to the whole server.
-    func onEvent(_ handler: @escaping @Sendable ([String: Any]) -> Void) {
-        state.withLock { $0.onEvent = handler }
-    }
-
-    /// Says hello on the attached socket. Returns once Rex welcomed this
-    /// client, within `timeout` (the request timeout by default).
-    /// `reconnectToken`, the newest one an earlier welcome gave, asks Rex to
-    /// continue that client (`resumed`): Rex keeps a client whose connection
-    /// dropped without a close frame for a grace period, still attached to its
-    /// sessions and owning its panes. The token is a secret, never logged.
-    func open(timeout: Duration? = nil, reconnectToken: String? = nil) async throws {
-        var hello: [String: Any] = [
-            "type": "hello",
-            "api_revision": Self.apiRevision,
-            "api_min_revision": Self.minimumRevision,
-            "client": ["kind": "app", "platform": "ios", "name": "Oppi"],
-        ]
-        if let reconnectToken { hello["reconnect_token"] = reconnectToken }
-        _ = try await exchange(id: Self.welcomeID, message: try Self.json(hello), timeout: timeout ?? self.timeout)
-    }
-
-    /// The token a later hello continues this client with: the newest welcome's.
-    var reconnectToken: String? { state.withLock { $0.reconnectToken } }
-    /// Rex continued an earlier client (`open(reconnectToken:)`): its sessions,
-    /// panes, and ownership are as that client left them; only the events sent
-    /// while it was away are lost.
-    var resumed: Bool { state.withLock { $0.resumed } }
-    /// The API revision Rex chose for this connection in its welcome; nil
-    /// before the welcome, or from a Rex that does not say.
-    var negotiatedRevision: Int? { state.withLock { $0.negotiatedRevision } }
-
-    /// Calls a method and returns its result's JSON.
-    func call(_ method: String, _ payload: [String: Any]) async throws -> Data {
-        let id = state.withLock { state -> String in
-            state.nextID += 1
-            return String(state.nextID)
-        }
-        let request = try Self.json(["type": "request", "id": id, "method": method, "payload": payload])
-        return try await exchange(id: id, message: request, timeout: timeout)
-    }
-
-    /// `block.close`: ends one pane's program and takes the pane out of its
-    /// session, as the Rex screen's Close Pane does. A session that loses its
-    /// last pane stays, with no panes.
-    func closeBlock(_ blockID: String, in sessionID: String) async throws {
-        _ = try await call("block.close", ["session_id": sessionID, "block_id": blockID])
-    }
-
-    /// Feeds what the socket reports. Its end ends the connection, with its reason.
-    func receive(_ event: RexSocketEvent) {
-        switch event {
-        case .message(let message): handle(message)
-        case .ended(let error): end(error)
-        case .writable: break
-        }
-    }
-
-    private func handle(_ message: RexSocketMessage) {
-        switch message {
-        case .text(let text):
-            guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-                  let type = object["type"] as? String else { return }
-            switch type {
-            case "welcome":
-                let client = object["client"] as? [String: Any]
-                state.withLock { state in
-                    state.reconnectToken = client?["reconnect_token"] as? String
-                    state.resumed = client?["resumed"] as? Bool ?? false
-                    state.negotiatedRevision = object["api_revision"] as? Int
-                }
-                resolve(Self.welcomeID, .success(Data()))
-            case "response":
-                guard let id = object["id"] as? String else { return }
-                if let error = object["error"] as? [String: Any] {
-                    resolve(id, .failure(RexClientError.refused(
-                        code: error["code"] as? String ?? "",
-                        message: error["message"] as? String ?? "an unexplained error"
-                    )))
-                } else {
-                    let payload = object["payload"].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
-                    resolve(id, .success(payload ?? Data("{}".utf8)))
-                }
-            case "event":
-                state.withLock { $0.onEvent }?(object)
-            default:
-                break
-            }
-        case .close:
-            end(RexClientError.connectionClosed)
-        case .binary:
-            break
-        }
-    }
-
-    /// Sends `message`, then waits for the result filed under `id`, at most
-    /// `timeout`.
-    private func exchange(id: String, message: Data, timeout: Duration) async throws -> Data {
-        let socket = try state.withLock { state -> any RexSocket in
-            if let ended = state.ended { throw ended }
-            guard let socket = state.socket else { throw RexClientError.connectionClosed }
-            return socket
-        }
-        try await socket.send(.text(String(decoding: message, as: UTF8.self)))
-        let timer = Task { [weak self] in
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled else { return }
-            self?.abandon(id, RexClientError.timedOut)
-        }
-        defer { timer.cancel() }
-        return try await withCheckedThrowingContinuation { continuation in
-            let ready = state.withLock { state -> Result<Data, any Error>? in
-                if let result = state.early.removeValue(forKey: id) { return result }
-                // Kept until the late answer arrives, so `resolve` drops it.
-                if let reason = state.abandoned[id] { return .failure(reason) }
-                if let ended = state.ended { return .failure(ended) }
-                state.waiting[id] = continuation
-                return nil
-            }
-            if let ready { continuation.resume(with: ready) }
-        }
-    }
-
-    private func resolve(_ id: String, _ result: Result<Data, any Error>) {
-        let waiter = state.withLock { state -> CheckedContinuation<Data, any Error>? in
-            if let waiter = state.waiting.removeValue(forKey: id) { return waiter }
-            // Given up on: the caller already has its answer.
-            if state.abandoned.removeValue(forKey: id) == nil { state.early[id] = result }
-            return nil
-        }
-        waiter?.resume(with: result)
-    }
-
-    /// Gives up on one request, whether or not its caller is waiting yet. Its
-    /// answer, should it come, is dropped (`resolve`).
-    private func abandon(_ id: String, _ reason: any Error) {
-        let waiter = state.withLock { state -> CheckedContinuation<Data, any Error>? in
-            guard state.early[id] == nil else { return nil }
-            state.abandoned[id] = reason
-            return state.waiting.removeValue(forKey: id)
-        }
-        waiter?.resume(throwing: reason)
-    }
-
-    private func end(_ error: any Error) {
-        let (waiters, handler) = state.withLock { state -> ([CheckedContinuation<Data, any Error>], (@Sendable (any Error) -> Void)?) in
-            guard state.ended == nil else { return ([], nil) }
-            state.ended = error
-            defer { state.waiting.removeAll() }
-            return (Array(state.waiting.values), state.onEnd)
-        }
-        for waiter in waiters { waiter.resume(throwing: error) }
-        handler?(error)
-    }
-
-    private static func json(_ object: [String: Any]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: object)
-    }
-}
-
 /// How this device reaches one host's Rex, and opens its WebSockets: over the
 /// SSH bridge, an exec stream of `RexBridge.command` per socket, or over a TLS
 /// stream to Rex's Tailscale serving. Either way this side frames the
@@ -288,17 +67,23 @@ struct RexLink: Sendable {
     /// Whether this device has a route onto the tailnet (`RexTailnetPath`):
     /// plain HTTP to Rex goes nowhere without one.
     let tailnetUsable: @Sendable () -> Bool
+    /// The control socket's pings. Its end is the whole connection's, which
+    /// every owner of one already handles; a pane's stream relies on it and
+    /// on Rex's own pings.
+    let keepalive: RexKeepalive
 
     init(
         route: RexRoute = .ssh, autostart: Bool = false,
         openStream: @escaping OpenStream, openDirect: @escaping OpenDirect = RexTLSStream.open,
-        tailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() }
+        tailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() },
+        keepalive: RexKeepalive = .standard
     ) {
         self.route = route
         self.autostart = autostart
         self.openStream = openStream
         self.openDirect = openDirect
         self.tailnetUsable = tailnetUsable
+        self.keepalive = keepalive
     }
 
     /// Opens one of Rex's sockets within `timeout`; `onEvent` hears everything
@@ -309,10 +94,11 @@ struct RexLink: Sendable {
         timeout: Duration = RexControl.requestTimeout,
         onEvent: @escaping @Sendable (RexSocketEvent) -> Void
     ) async throws -> any RexSocket {
+        let keepalive = endpoint == .control ? keepalive : nil
         switch route {
         case .ssh:
             return try await RexPipeSocket.open(
-                endpoint, timeout: timeout,
+                endpoint, timeout: timeout, keepalive: keepalive,
                 openStream: { [openStream, autostart] sink in
                     try await openStream(autostart ? RexBridge.command : RexBridge.commandWithoutAutostart, inboundFlow, sink)
                 },
@@ -322,7 +108,7 @@ struct RexLink: Sendable {
             // Plain HTTP is safe only inside WireGuard; HTTPS checks its certificate.
             if url.scheme == "http", !tailnetUsable() { throw RexClientError.noTailnetRoute }
             return try await RexPipeSocket.open(
-                endpoint, host: Self.hostHeader(url), timeout: timeout,
+                endpoint, host: Self.hostHeader(url), timeout: timeout, keepalive: keepalive,
                 openStream: { [openDirect] sink in try await openDirect(url, inboundFlow, timeout, sink) },
                 onEvent: onEvent
             )
@@ -564,6 +350,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         /// Typing that waits for the connection to come back: true once it
         /// has, false when the terminal ended instead.
         var waiting: [CheckedContinuation<Bool, Never>] = []
+        /// The reconnect loop, waiting for the page to show the session in
+        /// the foreground: true once it does, false when the terminal ended.
+        var shownWaiters: [CheckedContinuation<Bool, Never>] = []
+        /// A network change or the page showing again came during a try:
+        /// the next one goes without waiting (`retryNow`).
+        var retryNow = false
 
         var layout: RexSessionLayout?
         var revision: Int?
@@ -666,8 +458,23 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// the last welcome gave (nil when there was none).
     typealias Reopen = @Sendable (_ reconnectToken: String?) async throws -> (any RexTransport, RexControl)
 
-    /// The longest wait between two tries to open Rex again.
-    static let maximumReconnectDelay: Duration = .seconds(15)
+    /// How a lost connection is opened again: tries while the page shows the
+    /// session in the foreground, the first at once, then after `firstDelay`,
+    /// doubling to `maximumDelay`. After `attempts` failed tries the terminal
+    /// gives up and says it is disconnected, with Reconnect.
+    struct ReconnectPolicy: Sendable {
+        let attempts: Int
+        let firstDelay: Duration
+        let maximumDelay: Duration
+
+        /// About a minute of waits between eight tries.
+        static let standard = Self(attempts: 8, firstDelay: .seconds(1), maximumDelay: .seconds(15))
+
+        /// The wait after the `failures`-th failed try in a row.
+        func delay(after failures: Int) -> Duration {
+            min(maximumDelay, firstDelay * (1 << min(max(failures - 1, 0), 16)))
+        }
+    }
 
     let sessionID: String
     /// The pane switcher and minimap, newest only. Ends with the connection.
@@ -678,16 +485,20 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     private var transport: any RexTransport { link.withLock { $0.transport } }
     private var control: RexControl { link.withLock { $0.control } }
     private let reopen: Reopen?
-    /// The wait before the next try to open Rex again; a network change cuts it short.
+    private let policy: ReconnectPolicy
+    /// The wait before the next try to open Rex again; a network change or
+    /// the page showing the session again cuts it short.
     private let backoff = Mutex<Task<Void, Never>?>(nil)
     private let queue: SSHTerminalEventQueue
     private let core: Mutex<State>
 
     private init(
-        transport: any RexTransport, control: RexControl, target: RexPaneTarget, queue: SSHTerminalEventQueue, reopen: Reopen?
+        transport: any RexTransport, control: RexControl, target: RexPaneTarget, queue: SSHTerminalEventQueue,
+        reopen: Reopen?, policy: ReconnectPolicy
     ) {
         link = Mutex((transport, control))
         self.reopen = reopen
+        self.policy = policy
         self.queue = queue
         sessionID = target.sessionID
         core = Mutex(State(requested: target.blockID, labels: [target.blockID: target.label]))
@@ -702,16 +513,19 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// With `reopen`, a connection that is lost comes back by itself, as Rex's
     /// own apps do (`lost`): the terminal stays up and says it is
     /// reconnecting, and Rex continues this client and each pane's stream
-    /// where they were. Without it, a lost connection ends the terminal.
+    /// where they were, by `policy`. Without it, a lost connection ends the terminal.
     static func open(
         transport: any RexTransport,
         control: RexControl,
         target: RexPaneTarget,
         queue: SSHTerminalEventQueue,
-        reopen: Reopen? = nil
+        reopen: Reopen? = nil,
+        policy: ReconnectPolicy = .standard
     ) async throws -> RexSessionConnection {
         try await withTaskCancellationHandler {
-            let connection = RexSessionConnection(transport: transport, control: control, target: target, queue: queue, reopen: reopen)
+            let connection = RexSessionConnection(
+                transport: transport, control: control, target: target, queue: queue, reopen: reopen, policy: policy
+            )
             control.onEvent { [weak connection] frame in
                 if let event = RexEvent(frame: frame) { connection?.receive(event) }
             }
@@ -818,15 +632,19 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
 
     /// The page shows this session with the app active, or stops doing so.
     /// Showing it again is the user's action: the shown pane, if another
-    /// client took it meanwhile, is taken back.
+    /// client took it meanwhile, is taken back, and a lost connection is
+    /// tried again at once (`reconnect` waits for this).
     func setOnScreen(_ onScreen: Bool) {
-        let start = core.withLock { state -> Bool in
-            guard state.onScreen != onScreen else { return false }
+        let (start, waiters, reconnecting) = core.withLock { state -> (Bool, [CheckedContinuation<Bool, Never>], Bool) in
+            guard state.onScreen != onScreen else { return (false, [], false) }
             state.onScreen = onScreen
-            guard onScreen else { return false }
+            guard onScreen else { return (false, [], false) }
             state.reclaims[state.requested] = nil
-            return startSwitching(&state)
+            defer { state.shownWaiters = [] }
+            return (startSwitching(&state), state.shownWaiters, state.reconnecting)
         }
+        for waiter in waiters { waiter.resume(returning: true) }
+        if reconnecting { retryNow() }
         if start { Task { await runLanes() } }
     }
 
@@ -1033,7 +851,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     func checkAlive() async throws {
         let (transport, control) = link.withLock { ($0.transport, $0.control) }
         if core.withLock({ $0.reconnecting }) {
-            backoff.withLock { $0 }?.cancel()
+            retryNow()
             return
         }
         do {
@@ -1091,8 +909,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     private func endLanes() -> [(any RexSocket)?] {
         core.withLock { state in
             state.ended = true
-            for waiter in state.waiting { waiter.resume(returning: false) }
-            state.waiting = []
+            Self.releaseWaiters(&state)
             state.suspended = [:]
             state.nextGeneration += 1
             for block in Array(state.lanes.keys) { state.dropLane(block) }
@@ -1478,7 +1295,10 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                     closed(block, reason: "The pane closed in Rex.")
                 case .ended(let reason):
                     laneEnded(block, generation: mine, reason: reason)
-                case .resumeRefused:
+                case .dropped(let reason):
+                    // The socket's end follows; this is when it went.
+                    laneDropped(block, generation: mine, reason: reason)
+                case .startOver:
                     // Rex did not keep the stream: a new one starts, with a snapshot.
                     let start = core.withLock { state -> Bool in
                         guard state.lanes[block]?.generation == mine else { return false }
@@ -1492,19 +1312,24 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                 }
             }
         case .ended(let error):
-            let (current, shown) = core.withLock { state in
-                (!state.ended && state.lanes[block]?.generation == mine && !state.retired.contains(mine), state.requested == block)
-            }
-            guard current else { return }
-            // The shown pane's stream dropping is the connection lost, which
-            // comes back by itself; a neighbour's only loses its lane.
-            if shown, reopen != nil {
-                lost(control, reason: error.localizedDescription)
-            } else {
-                laneEnded(block, generation: mine, reason: error.localizedDescription)
-            }
+            laneDropped(block, generation: mine, reason: error.localizedDescription)
         case .writable:
             break
+        }
+    }
+
+    /// One lane's connection went, its stream still on Rex. The shown pane's
+    /// is the connection lost, which comes back by itself and resumes the
+    /// stream; a neighbour's only loses its lane.
+    private func laneDropped(_ block: String, generation mine: Int, reason: String) {
+        let (current, shown) = core.withLock { state in
+            (!state.ended && state.lanes[block]?.generation == mine && !state.retired.contains(mine), state.requested == block)
+        }
+        guard current else { return }
+        if shown, reopen != nil {
+            lost(control, reason: reason)
+        } else {
+            laneEnded(block, generation: mine, reason: reason)
         }
     }
 
@@ -1523,18 +1348,26 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         end(reason)
     }
 
-    private func end(_ reason: String) {
+    /// Ends the terminal with `reason`. `final` false is only its connection
+    /// ending (Rex could not be reached again): the screen stays, with Reconnect.
+    private func end(_ reason: String, final: Bool = true) {
         let first = core.withLock { state -> Bool in
             guard !state.ended else { return false }
             state.ended = true
-            for waiter in state.waiting { waiter.resume(returning: false) }
-            state.waiting = []
+            Self.releaseWaiters(&state)
             return true
         }
         guard first else { return }
         backoff.withLock { $0 }?.cancel()
         updateSink.finish()
-        queue.end(reason)
+        queue.end(reason, final: final)
+    }
+
+    /// The terminal ended: nothing waits for the connection or the page any more.
+    private static func releaseWaiters(_ state: inout State) {
+        for waiter in state.waiting + state.shownWaiters { waiter.resume(returning: false) }
+        state.waiting = []
+        state.shownWaiters = []
     }
 
     // MARK: - Coming back after a lost connection
@@ -1566,31 +1399,68 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         Task { [weak self] in await self?.reconnect() }
     }
 
-    /// Opens Rex again until it answers or the terminal ends: at once, then
-    /// after 1 s, doubling to `maximumReconnectDelay`; a network change goes
-    /// at once (`checkAlive`). Each hello carries the newest reconnect token,
-    /// so Rex continues this client.
+    /// Opens Rex again by `policy`, while the page shows the session in the
+    /// foreground (a terminal off screen waits until it shows again): at once,
+    /// then after each wait; a network change or the page showing again cuts
+    /// a wait short (`checkAlive`, `setOnScreen`). Each hello carries the
+    /// newest reconnect token, so Rex continues this client. After the last
+    /// try, or a sign-in that failed (it would ask again on every try), the
+    /// terminal gives up: its screen says it is disconnected, with Reconnect.
     private func reconnect() async {
         guard let reopen else { return }
+        let lostRoute = route
+        let started = ContinuousClock.now
         var token = control.reconnectToken
         var failures = 0
-        while !core.withLock({ $0.ended }) {
+        while await pageShows() {
+            core.withLock { $0.retryNow = false }
             do {
                 let (transport, control) = try await reopen(token)
                 // A welcome replaces the token, even if the rest fails.
                 token = control.reconnectToken ?? token
-                if await relink(transport, control) { return }
+                if try await relink(transport, control) {
+                    RexRouteLog.reconnected(
+                        transport.route, result: control.resumed ? .resumed : .attached,
+                        attempts: failures + 1, since: started
+                    )
+                }
+                return
             } catch is CancellationError {
                 return
             } catch {
                 RexRouteLog.reconnectFailed(error)
+                failures += 1
+                guard failures < policy.attempts, !SSHApprovalCache.isAuthenticationFailure(error) else {
+                    RexRouteLog.reconnected(lostRoute, result: .gaveUp, attempts: failures, since: started)
+                    return end(error.localizedDescription, final: false)
+                }
             }
-            failures += 1
-            let delay = min(Self.maximumReconnectDelay, .milliseconds(500) * (1 << min(failures, 5)))
+            let delay = policy.delay(after: failures)
             let wait = Task<Void, Never> { _ = try? await Task.sleep(for: delay) }
             backoff.withLock { $0 = wait }
-            if core.withLock({ $0.ended }) { wait.cancel() }
+            if core.withLock({ $0.ended || $0.retryNow }) { wait.cancel() }
             await wait.value
+        }
+    }
+
+    /// The next try goes now: the one waiting goes at once, and one under way
+    /// is followed without a wait.
+    private func retryNow() {
+        core.withLock { $0.retryNow = true }
+        backoff.withLock { $0 }?.cancel()
+    }
+
+    /// Waits for the page to show the session in the foreground: true once it
+    /// does, false when the terminal ended.
+    private func pageShows() async -> Bool {
+        await withCheckedContinuation { continuation in
+            let now = core.withLock { state -> Bool? in
+                if state.ended { return false }
+                if state.onScreen { return true }
+                state.shownWaiters.append(continuation)
+                return nil
+            }
+            if let now { continuation.resume(returning: now) }
         }
     }
 
@@ -1599,9 +1469,9 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// panes: only the view is read, since the events sent while it was away
     /// are lost. A new client attaches again and takes the shown pane as it
     /// opens. Then the lanes open: each stream that was kept resumes, the rest
-    /// start over. False to try again; true when done, or when Rex says the
-    /// session is gone, which ends the terminal.
-    private func relink(_ transport: any RexTransport, _ control: RexControl) async -> Bool {
+    /// start over. True once carried; false when the terminal ended meanwhile,
+    /// or Rex says the session is gone, which ends it. Throws why to try again.
+    private func relink(_ transport: any RexTransport, _ control: RexControl) async throws -> Bool {
         link.withLock { $0 = (transport, control) }
         control.onEvent { [weak self] frame in
             if let event = RexEvent(frame: frame) { self?.receive(event) }
@@ -1628,10 +1498,10 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             }
         } catch RexClientError.refused(_, let message) {
             end("Rex no longer has this session: \(message)")
-            return true
+            return false
         } catch {
             transport.close()
-            return false
+            throw error
         }
         let (installed, gone, start) = core.withLock { state -> (Bool, (String, [String], Set<String>)?, Bool) in
             guard !state.ended else { return (false, nil, false) }
@@ -1647,7 +1517,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         }
         guard installed else {
             transport.close()
-            return true
+            return false
         }
         if start { Task { await runLanes() } }
         if let gone { leave(gone.0, order: gone.1, surviving: gone.2, reason: "The pane closed in Rex.") }
@@ -1671,7 +1541,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// Continues `block`'s stream on a new connection with RESUME: Rex sends
     /// what the pane wrote since, from the first byte this side has not used,
     /// with no ticket and no snapshot, so the pane's screen and history carry
-    /// on as they were. A refusal starts the stream over (`resumeRefused`).
+    /// on as they were. A refusal starts the stream over (`startOver`).
     private func resumeLane(_ block: String, parser: RexDataStream, message: RexSocketMessage) async throws {
         let flow = queue.makeFlow()
         let generation = core.withLock { state -> Int in

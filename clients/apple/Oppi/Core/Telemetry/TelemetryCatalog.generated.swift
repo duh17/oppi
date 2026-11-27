@@ -236,6 +236,9 @@ enum TelemetryTag {
         case transcribed
         case noAudio = "no_audio"
         case renewed
+        case resumed
+        case attached
+        case gaveUp = "gave_up"
     }
 
     /// Why the event happened; each event narrows it.
@@ -509,6 +512,12 @@ enum TelemetryTag {
                 self = .over200kb
             }
         }
+    }
+
+    /// How a Rex terminal reached Rex: the SSH bridge on the host, or Rex's own Tailscale serving.
+    enum RexRoute: String, Sendable, CaseIterable {
+        case ssh
+        case tailscale
     }
 
     /// What the SSH terminal runs: a plain shell, Herdr, tmux, or a Rex session.
@@ -1576,6 +1585,53 @@ struct AppAppEventStreamReconnect: TelemetryEvent {
         if let transport { values["transport"] = transport.rawValue }
         values["reason"] = reason.rawValue
         if let closeCode { values["close_code"] = TelemetryName.sanitize(closeCode) }
+        return values
+    }
+}
+
+/// Did a Rex terminal whose connection dropped come back by itself, after how many tries, and how long from the drop (waits while it was off screen included)? resumed: Rex continued the client; attached: it attached again as a new client; gave_up: the terminal said it was disconnected.
+struct AppRexReconnect: TelemetryEvent {
+    static let name = "app.rex_reconnect"
+    static let spansBackground = true
+
+    enum Result: String, Sendable, CaseIterable {
+        case resumed
+        case attached
+        case gaveUp = "gave_up"
+    }
+
+    let durationMs: Double
+    let attempts: Int
+    let result: Result
+    let rexRoute: TelemetryTag.RexRoute
+
+    init(
+        durationMs: Double,
+        attempts: Int,
+        result: Result,
+        rexRoute: TelemetryTag.RexRoute
+    ) {
+        self.durationMs = durationMs
+        self.attempts = attempts
+        self.result = result
+        self.rexRoute = rexRoute
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["duration_ms"] = durationMs
+        values["attempts"] = Double(attempts)
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["result"] = result.rawValue
+        values["rex_route"] = rexRoute.rawValue
         return values
     }
 }

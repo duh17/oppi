@@ -779,6 +779,33 @@ struct RexDataStreamTests {
             .ended(RexDataHandshake.Failure.rejected(0x01).localizedDescription),
         ])
     }
+
+    /// Rex's close codes say whether the stream goes on: 1001 (pings timed
+    /// out, or Rex shutting down) leaves it waiting for a RESUME, 1013 and a
+    /// refused RESUME start it over, and anything else ends it.
+    @Test func closeCodesSayWhetherTheStreamGoesOn() {
+        let token = Data(repeating: 0xAB, count: 16)
+        var welcome = Data([0x81]) + token + Data(repeating: 0, count: 3) + Data([0x60, 0xEA, 0, 0])
+        welcome += Data([42, 0, 0, 0, 0, 0, 0, 0])
+        func welcomed() -> RexDataStream {
+            var stream = RexDataStream()
+            _ = stream.receive(.binary(welcome))
+            return stream
+        }
+
+        var dropped = welcomed()
+        #expect(dropped.receive(.close(code: 1001, reason: "keepalive timeout")) == [.dropped("Rex closed the pane's stream: keepalive timeout.")])
+        #expect(dropped.resume() == .binary(RexDataHandshake.resume(token: token, received: 0)), "the stream can be resumed")
+        #expect(dropped.receive(.close(code: 1013, reason: "data reconnect required")) == [.startOver], "a resume Rex closes starts over")
+
+        var reconnect = welcomed()
+        #expect(reconnect.receive(.close(code: 1013, reason: "data reconnect required")) == [.startOver])
+        #expect(reconnect.resume() == nil)
+
+        var finished = welcomed()
+        #expect(finished.receive(.close(code: 1000, reason: "")) == [.ended("Rex ended the pane's stream.")])
+        #expect(finished.resume() == nil)
+    }
 }
 
 @Suite("Rex pane in the terminal engine")
@@ -1285,26 +1312,28 @@ struct RexSessionTerminalTests {
     /// screen is then not waited for.
     /// `ended` panes' programs already exited, as a pane kept open after its
     /// program ended answers `process`.
-    /// `reopen`: how the terminal opens Rex again after a lost connection;
-    /// none ends the terminal instead.
+    /// `reopen`: how the terminal opens Rex again after a lost connection, by
+    /// `policy`; none ends the terminal instead. `keepalive`: the control
+    /// connections' pings.
     func open(
         _ names: [String], first: String? = nil, reporting: [String: String] = [:], folders: [String: String] = [:],
         ended: [String: RexFakeSession.Pane.Exit] = [:],
-        holding: Set<String> = [], reopen: ((RexFakeSession) -> RexSessionConnection.Reopen)? = nil
+        holding: Set<String> = [], reopen: ((RexFakeSession) -> RexSessionConnection.Reopen)? = nil,
+        policy: RexSessionConnection.ReconnectPolicy = .standard, keepalive: RexKeepalive = .standard
     ) async throws -> Rig {
         let fake = RexFakeSession(sessionID: Self.session, panes: names.map {
             .init(
                 block: Self.block($0), label: "shell", title: "title \($0)", screen: "screen of \($0)\r\n$ ",
                 records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0]
             )
-        })
+        }, keepalive: keepalive)
         let (transport, control) = try await fake.connect()
         let queue = SSHTerminalEventQueue()
         let opening = first ?? names[0]
         let connection = try await RexSessionConnection.open(
             transport: transport, control: control,
             target: RexPaneTarget(sessionID: Self.session, blockID: Self.block(opening), label: "shell"), queue: queue,
-            reopen: reopen?(fake)
+            reopen: reopen?(fake), policy: policy
         )
         let channel = try SSHTerminalChannel(answersTerminalQueries: false)
         let model = RexSessionModel(connection: connection)
@@ -1466,6 +1495,146 @@ struct RexSessionTerminalTests {
         #expect(rig.fake.requests("session.own_block").filter { $0.payload.contains(a) }.count == 2, "the shown pane is taken again")
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.model.state.reconnecting && rig.shows("screen of a") })
         #expect(rig.channel.connected)
+        await rig.stop()
+    }
+
+    /// Tries after a lost connection go fast, so a test of the policy runs in
+    /// well under a second.
+    static let quickPolicy = RexSessionConnection.ReconnectPolicy(
+        attempts: 4, firstDelay: .milliseconds(20), maximumDelay: .milliseconds(80)
+    )
+
+    /// Counts the tries to open Rex again, and fails the first `failing` of them.
+    final class Reopens: Sendable {
+        private let count = Mutex(0)
+        let failing: Int
+        init(failing: Int) { self.failing = failing }
+        var tries: Int { count.withLock { $0 } }
+
+        func reopen(_ fake: RexFakeSession) -> RexSessionConnection.Reopen {
+            { [self] token in
+                let attempt = count.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt <= failing { throw RexClientError.timedOut }
+                return try await fake.connect(reconnectToken: token)
+            }
+        }
+    }
+
+    /// A connection whose far end goes quiet without a word (the phone left
+    /// its network, the host slept) is found out by its pings and comes back
+    /// by itself, resuming the client and the pane's stream. One that
+    /// answers its pings stays up.
+    @Test func aConnectionThatStopsAnsweringPingsIsLostAndComesBack() async throws {
+        let rig = try await open(
+            ["a"], reopen: { fake in { token in try await fake.connect(reconnectToken: token) } },
+            keepalive: RexKeepalive(interval: .milliseconds(50), timeout: .milliseconds(150))
+        )
+        let first = try #require(rig.fake.latestControlHost)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { first.pings >= 3 })
+        #expect(!rig.model.state.reconnecting && rig.fake.helloTokens.count == 1, "a connection that answers stays up")
+
+        rig.fake.silenceConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { rig.fake.helloTokens.count == 2 },
+                "the silence is found out within a ping and its timeout")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.model.state.reconnecting })
+        #expect(rig.fake.helloTokens == [nil, "token-1"], "Rex continues the client")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.fake.dataHosts.contains { $0.resumedAt != nil && $0.isWelcomed } },
+                "the pane's stream resumes")
+        #expect(rig.channel.connected)
+        await rig.stop()
+    }
+
+    /// Tries that fail are tried again after a wait that grows, and the
+    /// connection comes back on the first that works.
+    @Test func failedTriesAreRetriedUntilOneWorks() async throws {
+        let reopens = Reopens(failing: 2)
+        let rig = try await open(["a"], reopen: reopens.reopen, policy: Self.quickPolicy)
+        rig.fake.dropConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 3 && !rig.model.state.reconnecting })
+        #expect(rig.channel.connected)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.fake.dataHosts.contains { $0.resumedAt != nil && $0.isWelcomed } })
+        await rig.stop()
+    }
+
+    /// After the policy's last failed try the terminal stops trying and says
+    /// it is disconnected, why, with Reconnect: its connection ended, not the
+    /// terminal, so the screen stays.
+    @Test func aConnectionThatNeverComesBackEndsInDisconnectedAfterTheLastTry() async throws {
+        let reopens = Reopens(failing: .max)
+        let rig = try await open(["a"], reopen: reopens.reopen, policy: Self.quickPolicy)
+        rig.fake.dropConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.connected })
+        #expect(reopens.tries == Self.quickPolicy.attempts)
+        #expect(rig.channel.reason == RexClientError.timedOut.localizedDescription)
+        #expect(!rig.channel.ended, "the screen stays, with Reconnect")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reopens.tries == Self.quickPolicy.attempts, "nothing tries after giving up")
+        await rig.stop()
+    }
+
+    /// Off screen (another page, or the app in the background) a lost
+    /// connection waits; the page showing the session again tries at once,
+    /// and cuts short a wait already under way.
+    @Test func aLostConnectionIsTriedOnlyWhileShownAndAtOnceWhenShownAgain() async throws {
+        let reopens = Reopens(failing: 1)
+        let slow = RexSessionConnection.ReconnectPolicy(attempts: 4, firstDelay: .seconds(30), maximumDelay: .seconds(30))
+        let rig = try await open(["a"], reopen: reopens.reopen, policy: slow)
+        rig.connection.setOnScreen(false)
+        rig.fake.dropConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.state.reconnecting })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reopens.tries == 0, "nothing tries off screen")
+
+        rig.connection.setOnScreen(true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 1 }, "shown: a try at once")
+        rig.connection.setOnScreen(false)
+        rig.connection.setOnScreen(true)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 2 && !rig.model.state.reconnecting },
+                "shown again: the 30 s wait is cut short")
+        #expect(rig.channel.connected)
+        await rig.stop()
+    }
+
+    /// A network change while the connection is coming back tries again at
+    /// once instead of waiting out the backoff.
+    @Test func aNetworkChangeCutsTheWaitShort() async throws {
+        let reopens = Reopens(failing: 1)
+        let slow = RexSessionConnection.ReconnectPolicy(attempts: 4, firstDelay: .seconds(30), maximumDelay: .seconds(30))
+        let rig = try await open(["a"], reopen: reopens.reopen, policy: slow)
+        rig.fake.dropConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 1 })
+        await rig.channel.recheckAfterNetworkChange()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 2 && !rig.model.state.reconnecting })
+        #expect(rig.channel.connected)
+        await rig.stop()
+    }
+
+    /// Rex closing the shown pane's stream with 1001 (it timed out this
+    /// client's pings, or it is shutting down) is a lost connection, which
+    /// comes back and resumes the stream; 1013 (`data reconnect required`)
+    /// starts the stream over with a new ticket. Neither ends the terminal.
+    @Test func rexClosingAStreamToBeResumedOrStartedOverKeepsTheTerminal() async throws {
+        let rig = try await open(["a"], reopen: { fake in { token in try await fake.connect(reconnectToken: token) } })
+        let a = Self.block("a")
+        rig.fake.dataHosts[0].emit("before\r\n")
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.shows("before") })
+
+        rig.fake.dataHosts[0].close(code: 1001, reason: "keepalive timeout")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.fake.helloTokens.count == 2 && rig.fake.dataHosts.contains { $0.resumedAt != nil && $0.isWelcomed }
+        }, "1001: the connection comes back and the stream resumes")
+        #expect(rig.fake.requests("data.connect").count == 1)
+        #expect(rig.channel.connected)
+
+        let resumed = try #require(rig.fake.dataHosts.last)
+        resumed.close(code: 1013, reason: "data reconnect required")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.fake.requests("data.connect").filter { $0.string("block_id") == a }.count == 2 && rig.shows("screen of a")
+        }, "1013: a new stream, from a snapshot")
+        #expect(rig.channel.connected && rig.fake.helloTokens.count == 2, "over the same connection")
         await rig.stop()
     }
 

@@ -14,12 +14,16 @@ enum SSHTerminalScreenshotStatus: String {
     /// thousands of history rows to fling through. `rexBusy` has its two
     /// neighbour panes stream output the whole time.
     case scrollback, rexScrollback, rexBusy
+    /// The Rex session's connection drops a few seconds in, the first try to
+    /// open it again fails, and the next resumes it where it was: the
+    /// terminal's reconnecting status, then the pane carrying on.
+    case rexReconnect
     /// A shell that asked for bracketed paste and echoes what it gets, under a
     /// Dictate whose recogniser plays a script (`PreviewScriptedVoiceSession`):
     /// the live take's words reaching the shell as the person speaks.
     case dictation
 
-    var isRex: Bool { self == .rexPanes || self == .rexScrollback || self == .rexBusy }
+    var isRex: Bool { self == .rexPanes || self == .rexScrollback || self == .rexBusy || self == .rexReconnect }
     /// Prints the latest scroll gesture's measurement (`SSHTerminalPreviewReadout.scrolled`).
     var measuresScroll: Bool { self == .scrollback || self == .rexScrollback || self == .rexBusy }
 }
@@ -102,10 +106,17 @@ final class SSHTerminalPreviewController: PreviewRootController {
             let readout = readout
             SSHTerminalScrollMeter._gestureObserverForTesting = { readout.scrolled($0) }
         }
+        let readout = readout
+        var drops: (@MainActor () -> Void)?
+        if status == .rexReconnect {
+            drops = { readout.resumed() }
+        }
         // The fixture's bytes, once the terminal above is its view controller.
-        playback = Task { @MainActor [weak self] in
+        playback = Task { @MainActor [weak self, drops] in
             if status.isRex {
-                self?.consumption = await Self.playRexSession(on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil)
+                self?.consumption = await Self.playRexSession(
+                    on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil, drops: drops
+                )
             } else {
                 self?.play(on: channel)
             }
@@ -150,7 +161,7 @@ final class SSHTerminalPreviewController: PreviewRootController {
         let screen = switch status {
         case .none: herdrScreen(esc)
         case .scrollback: scrollbackScreen(esc, lines: Self.historyLines)
-        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .dictation: statusScreen(esc)
+        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .rexReconnect, .dictation: statusScreen(esc)
         }
         var bytes = Data(screen.utf8)
         bytes.append(statusReports(status))
@@ -162,7 +173,11 @@ final class SSHTerminalPreviewController: PreviewRootController {
     /// real control and data protocols run against the fake host, so a tap on
     /// the switcher menu or a minimap cell switches panes for real.
     /// Returns the task consuming the connection's events, which the caller owns.
-    static func playRexSession(on channel: SSHTerminalChannel, workload: RexScrollWorkload? = nil) async -> Task<Void, Never>? {
+    /// `drops`: the connection is lost and comes back (`rexReconnect`), and
+    /// this runs once the pane has printed after it.
+    static func playRexSession(
+        on channel: SSHTerminalChannel, workload: RexScrollWorkload? = nil, drops: (@MainActor () -> Void)? = nil
+    ) async -> Task<Void, Never>? {
         guard !channel.connected else { return nil }
         let esc = "\u{1b}["
         // Three icons for the bar's switcher: programs that report status put
@@ -176,14 +191,32 @@ final class SSHTerminalPreviewController: PreviewRootController {
         let fake = RexFakeSession(sessionID: "session:preview", panes: panes)
         guard let (transport, control) = try? await fake.connect() else { return nil }
         let queue = SSHTerminalEventQueue()
+        let tries = Mutex(0)
+        // The first try finds the host still away; the next one gets back in.
+        let reopen: RexSessionConnection.Reopen = { token in
+            let attempt = tries.withLock { tries in
+                tries += 1
+                return tries
+            }
+            try await Task.sleep(for: .milliseconds(1500))
+            if attempt == 1 { throw RexClientError.timedOut }
+            return try await fake.connect(reconnectToken: token)
+        }
         guard let connection = try? await RexSessionConnection.open(
             transport: transport, control: control,
-            target: RexPaneTarget(sessionID: fake.sessionID, blockID: panes[0].block, label: "pi"), queue: queue
+            target: RexPaneTarget(sessionID: fake.sessionID, blockID: panes[0].block, label: "pi"), queue: queue,
+            reopen: drops == nil ? nil : reopen
         ) else { return nil }
         channel.rex = RexSessionModel(connection: connection)
         channel.opened(PreviewRexHostConnection(session: connection))
         let consume = Task { await channel.consume(queue) }
-        let drive = workload?.busyNeighbours == true ? driveNeighbours(of: panes[0].block, in: fake) : nil
+        let drive: Task<Void, Never>? = if let drops {
+            dropAndResume(panes[0].block, in: fake, then: drops)
+        } else if workload?.busyNeighbours == true {
+            driveNeighbours(of: panes[0].block, in: fake)
+        } else {
+            nil
+        }
         return Task {
             await withTaskCancellationHandler { await consume.value } onCancel: {
                 consume.cancel()
@@ -203,6 +236,29 @@ final class SSHTerminalPreviewController: PreviewRootController {
 
     private static func scrollWorkload(_ status: SSHTerminalScreenshotStatus) -> RexScrollWorkload {
         RexScrollWorkload(historyLines: historyLines, busyNeighbours: status == .rexBusy)
+    }
+
+    /// The shown pane prints, the network goes away three seconds in, and once
+    /// its stream has resumed the pane prints again; then `resumed` runs.
+    private static func dropAndResume(
+        _ shown: String, in fake: RexFakeSession, then resumed: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            fake.dataHosts.first { $0.block == shown }?.emit("\r\nstep 1: reading the failing target\r\n")
+            try? await Task.sleep(for: .milliseconds(500))
+            fake.dropConnections()
+            while !Task.isCancelled {
+                if let host = fake.dataHosts.first(where: { $0.resumedAt != nil && $0.isWelcomed }) {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    host.emit("step 2: resumed where it left off\r\n")
+                    try? await Task.sleep(for: .milliseconds(500))
+                    resumed()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
     }
 
     /// Output from every pane but the shown one, as busy agents print it: about
@@ -254,7 +310,7 @@ final class SSHTerminalPreviewController: PreviewRootController {
 
     private func statusReports(_ status: SSHTerminalScreenshotStatus) -> Data {
         switch status {
-        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .dictation:
+        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .rexReconnect, .dictation:
             return Data()
         case .blocked:
             return osc("state=blocked:kind=permission:app=pi:msg=\(b64("Allow running rg in the repo?"))")
@@ -379,6 +435,7 @@ final class SSHTerminalPreviewReadout {
     private let sentLabel = UILabel()
     private let openedLabel = UILabel()
     private let scrollLabel = UILabel()
+    private let resumedMarker = UILabel()
     private var sentGroups: [String] = []
     private var gestures = 0
 
@@ -437,6 +494,23 @@ final class SSHTerminalPreviewReadout {
     func opened(_ block: String) {
         openedLabel.text = block
         openedLabel.accessibilityLabel = block
+    }
+
+    /// The Rex session came back by itself (`rexReconnect`): a marker that is
+    /// only there once it has, for a UI run to wait on.
+    func resumed() {
+        guard let host = sentLabel.superview, resumedMarker.superview == nil else { return }
+        resumedMarker.translatesAutoresizingMaskIntoConstraints = false
+        resumedMarker.font = .systemFont(ofSize: 1)
+        resumedMarker.alpha = 0.02
+        resumedMarker.isAccessibilityElement = true
+        resumedMarker.accessibilityIdentifier = "sshTerminal.preview.resumed"
+        resumedMarker.text = "resumed"
+        host.addSubview(resumedMarker)
+        NSLayoutConstraint.activate([
+            resumedMarker.leadingAnchor.constraint(equalTo: scrollLabel.leadingAnchor),
+            resumedMarker.topAnchor.constraint(equalTo: scrollLabel.bottomAnchor),
+        ])
     }
 }
 
@@ -532,6 +606,9 @@ final class RexFakeHost: Sendable {
         var seq = 0
         var closed = false
         var helloToken: String?
+        /// The connection is half open (`silence`): nothing reaches the client.
+        var silent = false
+        var pings = 0
     }
 
     private let state = Mutex(State())
@@ -568,6 +645,16 @@ final class RexFakeHost: Sendable {
         sink?(.exitSignal("the network went away"))
         sink?(.closed)
     }
+
+    /// The far end went away without a word (a phone's network left the
+    /// Wi-Fi it was on, a host that slept): the client's bytes still go out,
+    /// but nothing comes back, not even a pong.
+    func silence() {
+        state.withLock { $0.silent = true }
+    }
+
+    /// The client's pings, each answered with a pong while the host is not silent.
+    var pings: Int { state.withLock { $0.pings } }
 
     /// Every request received, in order.
     var requests: [Request] { state.withLock { $0.requests } }
@@ -668,6 +755,11 @@ final class RexFakeHost: Sendable {
                 let mask = bytes[offset..<(offset + 4)].map { $0 }
                 let payload = bytes[(offset + 4)..<(offset + 4 + length)].enumerated().map { $0.element ^ mask[$0.offset % 4] }
                 state.inbound.removeSubrange(..<(offset + 4 + length))
+                if bytes[0] & 0x0F == RexWebSocketCodec.Opcode.ping.rawValue {
+                    state.pings += 1
+                    answers.append(Data([0x80 | RexWebSocketCodec.Opcode.pong.rawValue, UInt8(payload.count)]) + payload)
+                    continue
+                }
                 guard bytes[0] & 0x0F == RexWebSocketCodec.Opcode.text.rawValue,
                       let object = try? JSONSerialization.jsonObject(with: Data(payload)) as? [String: Any] else { continue }
                 switch object["type"] as? String {
@@ -704,7 +796,7 @@ final class RexFakeHost: Sendable {
     }
 
     private func deliver(_ frames: [Data]) {
-        let sink = state.withLock { $0.closed ? nil : $0.sink }
+        let sink = state.withLock { $0.closed || $0.silent ? nil : $0.sink }
         for frame in frames { sink?(.data(frame)) }
     }
 

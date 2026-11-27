@@ -249,9 +249,15 @@ struct RexDataStream {
         case paneClosed
         /// The stream is over, and why. Nothing follows it.
         case ended(String)
-        /// Rex would not continue the stream (`resume()`); a new one starts
-        /// with a ticket and a snapshot. Nothing follows it.
-        case resumeRefused
+        /// The connection is gone but the stream waits on Rex for a resume:
+        /// Rex timed out this client's pings, or stopped its streams to shut
+        /// down (close 1001), as a connection that dropped without a word.
+        /// Nothing follows it.
+        case dropped(String)
+        /// Rex would not continue the stream (a refused `resume()`, or close
+        /// 1013, `data reconnect required`); a new one starts with a ticket
+        /// and a snapshot. Nothing follows it.
+        case startOver
     }
 
     private var terminal: RexTerminalStream?
@@ -298,7 +304,7 @@ struct RexDataStream {
                     return []
                 default:
                     over = true
-                    return [.resumeRefused]
+                    return [.startOver]
                 }
             }
             guard var stream = terminal else {
@@ -327,8 +333,22 @@ struct RexDataStream {
                 }
             }
         case .close(let code, let reason):
+            // Rex's close codes for a data connection (its API page, "When a
+            // Data Connection Closes").
+            if code == 4000 {
+                over = true
+                return [.paneClosed]
+            }
+            // A refused RESUME, or Rex asking for a new stream.
+            if resuming || code == 1013 {
+                over = true
+                return [.startOver]
+            }
+            if code == 1001 {
+                // Not `over`: the stream waits on Rex for this client to resume it.
+                return [.dropped(reason.isEmpty ? "Rex closed the pane's stream." : "Rex closed the pane's stream: \(reason).")]
+            }
             over = true
-            if code == 4000 { return [.paneClosed] }
             return [.ended(reason.isEmpty ? "Rex ended the pane's stream." : "Rex ended the pane's stream: \(reason).")]
         case .text:
             return []
