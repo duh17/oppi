@@ -225,6 +225,31 @@ final class SSHTerminalPreviewController: PreviewRootController {
         }
     }
 
+    /// The world a Rex panel over `playRexSession`'s terminal reads: the usual
+    /// preview (`RexFakeWorld.preview()`) plus that terminal's own session, its
+    /// panes under the same block ids and folders, so the panel's pane rows say
+    /// what runs where and the host's other sessions sit under them.
+    nonisolated static func rexPanelWorld() -> RexFakeWorld {
+        func pane(_ block: String, _ title: String, _ folder: String, _ command: String?, _ records: String) -> RexFakeWorld.Pane {
+            RexFakeWorld.Pane(
+                block: block, title: title, pwd: "file://mac-studio" + folder, records: records,
+                command: command, commandPwd: command == nil ? nil : folder
+            )
+        }
+        let session = RexFakeWorld.Session(
+            id: "session:preview", label: "oppi", serverLabel: "oppi",
+            windows: [RexFakeWorld.Window(
+                id: "window:preview", label: "Window 1", focused: "block:preview-pi",
+                panes: [
+                    pane("block:preview-pi", "\u{03C0} - oppi", "/Users/alex/workspace/oppi", "pi", #"[{"state":"working","app":"pi"}]"#),
+                    pane("block:preview-logs", "tail -f server.log", "/Users/alex/workspace/oppi/server/logs", "tail", "[]"),
+                    pane("block:preview-claude", "\u{2733} Fixing the build", "/Users/alex/dotfiles", "claude", #"[{"state":"idle","app":"claude"}]"#),
+                ]
+            )]
+        )
+        return RexFakeWorld(sessions: [session] + RexFakeWorld.preview().sessions)
+    }
+
     /// What a scroll-smoothness run plays: how much history the shown pane has
     /// and whether the other panes stream output meanwhile.
     struct RexScrollWorkload {
@@ -516,10 +541,17 @@ final class SSHTerminalPreviewReadout {
 
 /// A Rex pane's connection with the host's own side channels: the pane's
 /// terminal is the fake session's, and the bridge stream beside it (which the
-/// Rex panel's other sessions are read over) is the fake host that lists two
-/// sessions.
+/// Rex panel reads the session's panes and the host's other sessions over) is
+/// the fake host that lists them (`rexPanelWorld()`).
 private struct PreviewRexHostConnection: SSHTerminalConnection {
     let session: RexSessionConnection
+    /// The fake Rex beside the pane's own session, which answers every bridge.
+    private let host: RexFakeWorld
+
+    init(session: RexSessionConnection) {
+        self.session = session
+        host = SSHTerminalPreviewController.rexPanelWorld()
+    }
 
     func send(_ bytes: Data) async throws { try await session.send(bytes) }
     func resize(columns: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async throws {
@@ -528,7 +560,7 @@ private struct PreviewRexHostConnection: SSHTerminalConnection {
     func run(_ command: String, input: Data) async throws -> SSHExecResult { try await session.run(command, input: input) }
     func openStream(command: String, sink: @escaping SSHPTYByteSink) async throws -> SSHExecStream {
         guard RexBridge.isBridge(command) else { throw SSHConnectionError.notConnected }
-        return RexFakeHost.preview().open(sink: sink)
+        return host.host().open(sink: sink)
     }
     func checkAlive() async throws { try await session.checkAlive() }
     func close() { session.close() }

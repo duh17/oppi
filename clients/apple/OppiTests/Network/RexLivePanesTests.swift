@@ -48,7 +48,7 @@ struct RexLivePanesTests {
                 neighbour: { [model] delta in model.latest.neighbour(offsetBy: delta)?.name },
                 step: { [model] delta in model.step(delta) },
                 shown: { [model] in model.latest.shown },
-                newPane: { false },
+                newPane: { _ in false },
                 canCreatePane: { false },
                 target: { [model] delta in model.latest.pane(offsetBy: delta) },
                 takeAhead: { [model] block in model.takeAhead(block) }
@@ -539,7 +539,7 @@ struct RexLivePanesTests {
             neighbour: { _ in "b" },
             step: { _ in true },
             shown: { rig.model.latest.shown },
-            newPane: { false },
+            newPane: { _ in false },
             canCreatePane: { false },
             target: { _ in b },
             takeAhead: { _ in }

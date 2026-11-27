@@ -697,18 +697,19 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         return show(next)
     }
 
-    /// Opens a shell in a new split after the pane last asked for and returns
-    /// its block id, once the session's view lists it. The view that first
-    /// lists it makes it the shown pane (`State.created`), so its lane opens as
-    /// the shown pane's: taken and sized before `data.connect`. It
-    /// starts in the anchor's folder when Rex has one (`pwd`, which a shell
-    /// reports with OSC 7), else Rex's default. Display only: `focus` is false,
-    /// so the host's own focus stays where it is. Rex creates all of it or none
-    /// of it; a refusal (the anchor closed, the session full) throws.
-    func newPane() async throws -> String {
-        let anchor = core.withLock { state in
+    /// Opens a shell in a new split of `anchor` (the pane last asked for by
+    /// default) and returns its block id, once the session's view lists it. The
+    /// view that first lists it makes it the shown pane (`State.created`), so
+    /// its lane opens as the shown pane's: taken and sized before
+    /// `data.connect`. It starts in the anchor's folder when Rex has one (`pwd`,
+    /// which a shell reports with OSC 7), else Rex's default. Display only:
+    /// `focus` is false, so the host's own focus stays where it is. Rex creates
+    /// all of it or none of it; a refusal (the anchor closed, the session full)
+    /// throws.
+    func newPane(direction: RexSplitDirection = .right, anchor: String? = nil) async throws -> String {
+        let splitAnchor = core.withLock { state in
             state.splitBaseline = Set(state.layout?.panes.map(\.blockID) ?? [state.requested])
-            return state.requested
+            return anchor ?? state.requested
         }
         defer {
             // Done, shown or not: the panes the split added open as any other.
@@ -719,12 +720,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             if start { Task { await runLanes() } }
         }
         var shell: [String: Any] = ["flavor": Self.shellFlavor]
-        let pwd = try? await control.call("com.superlogical.terminal.pwd", blockCall([:], block: anchor))
+        let pwd = try? await control.call("com.superlogical.terminal.pwd", blockCall([:], block: splitAnchor))
         if let folder = pwd.flatMap({ try? JSONDecoder().decode(Pwd.self, from: $0).pwd }).flatMap(Self.folder(fromPwd:)) {
             shell["options"] = ["cwd": folder]
         }
         let answer = try await control.call("session.new_split", [
-            "session_id": sessionID, "anchor_id": anchor, "direction": "horizontal", "side": "after",
+            "session_id": sessionID, "anchor_id": splitAnchor, "direction": direction.direction, "side": "after",
             "focus": false, "layout": ["block": shell],
         ])
         struct Created: Decodable { let block_ids: [String?]? }
@@ -876,6 +877,13 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     func closePane(_ block: String) async throws {
         userActed()
         try await control.closeBlock(block, in: sessionID)
+    }
+
+    /// Types Ctrl-C into one pane, as the pause key does for the pane on screen:
+    /// a program waiting on input stops, and a shell at its prompt ignores it.
+    func interrupt(_ block: String) async throws {
+        userActed()
+        _ = try await control.call("com.superlogical.terminal.write", blockCall(["data": "\u{03}"], block: block))
     }
 
     /// Sends `files` to the pane on screen through Rex (`RexUpload`).
@@ -1754,7 +1762,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
 
     private static func name(of block: String, in state: State) -> String {
         RexSnapshot.Pane(
-            blockID: block, label: state.labels[block], title: state.titles[block], pwd: nil, records: []
+            blockID: block, label: state.labels[block], title: state.titles[block], pwd: nil, records: [], command: nil
         ).displayName
     }
 

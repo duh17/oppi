@@ -125,6 +125,33 @@ struct SSHTerminalOverviewRow: Hashable, Sendable {
     /// The row's accessibility identifier, where a test or a driver must tell
     /// rows of one kind apart; else the list's own for the kind.
     var accessibilityID: String? = nil
+    /// The pane this device shows, as against another pane of the same name:
+    /// the list draws a check on it. Only a content that knows finishes this.
+    var isCurrent = false
+    /// What the row offers besides a tap: its swipe, its long press menu, and
+    /// VoiceOver's custom actions all run these, through the content's
+    /// `perform`. Empty for a row that only opens.
+    var actions: [SSHTerminalOverviewRowAction] = []
+}
+
+/// One action a row offers besides a tap. The list draws it as the row's
+/// trailing swipe, in the row's long press menu, and as an accessibility custom
+/// action, so a finger and a driver reach one owner: the content's `perform`.
+struct SSHTerminalOverviewRowAction: Hashable, Sendable {
+    /// Stable and scoped, `<the row's identifier>.<the action>`, so a test tells
+    /// two rows' Close apart.
+    let id: String
+    let title: String
+    /// The SF Symbol of the swipe button and the menu item.
+    let symbol: String
+    /// Red in the swipe and the menu. An action that asks first is still
+    /// destructive: asking is its own step.
+    var isDestructive = false
+    /// The row's swipe offers it. The long press offers every action either way.
+    var inSwipe = false
+    /// A swipe pulled all the way runs this one without lifting, with whatever
+    /// it asks first. Only the row's first swipe action decides it.
+    var runsOnFullSwipe = false
 }
 
 struct SSHTerminalOverviewSection: Hashable, Sendable {
@@ -146,4 +173,15 @@ protocol SSHTerminalOverviewContent: AnyObject {
     var focusFailure: String? { get }
     /// The list is on screen: refresh faster.
     var watching: Bool { get set }
+    /// Runs one of a row's `actions`: the swipe, the long press, and VoiceOver's
+    /// action all come here, and the row is the one on screen when it runs.
+    /// True closes a sheet whose work is done; a change Rex will report keeps it
+    /// up, so the rows show Rex's own state.
+    func perform(_ action: SSHTerminalOverviewRowAction, on row: SSHTerminalOverviewRow) async -> Bool
+}
+
+extension SSHTerminalOverviewContent {
+    /// A content whose rows offer no actions (a Rex host's screen, Herdr's
+    /// sheet): nothing ever calls this.
+    func perform(_ action: SSHTerminalOverviewRowAction, on row: SSHTerminalOverviewRow) async -> Bool { false }
 }

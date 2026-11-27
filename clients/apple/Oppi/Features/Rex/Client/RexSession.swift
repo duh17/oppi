@@ -2,6 +2,18 @@ import CoreGraphics
 import Foundation
 import Observation
 
+/// Which way a new pane splits the one it comes in beside: to the right of it,
+/// or below it. Rex's `session.new_split` takes the direction (side by side, or
+/// one above the other) and the side (before, else after).
+enum RexSplitDirection: Hashable, Sendable {
+    case right
+    case down
+
+    /// Rex's word for the split: `horizontal` puts the new pane beside the
+    /// anchor, `vertical` under it.
+    var direction: String { self == .right ? "horizontal" : "vertical" }
+}
+
 /// A Rex session's terminal panes as the pane switcher and the minimap show them,
 /// derived from `session.view`: the strip's order (windows in view order,
 /// then each window's panes in layout order) and, per window, where each pane
@@ -262,6 +274,11 @@ final class RexSessionModel {
         try await connection.closePane(block)
     }
 
+    /// Types Ctrl-C into a pane of the session, as its own keyboard would.
+    func interrupt(_ block: String) async throws {
+        try await connection.interrupt(block)
+    }
+
     /// The session's state changed, with the pane it shows: the screen that shows
     /// this session puts that pane on the grid (`SSHTerminalGridView
     /// .presentShownPane`), so the pane that gets input is always the pane that is
@@ -299,14 +316,15 @@ final class RexSessionModel {
         return stepped
     }
 
-    /// Opens a new pane after the one last asked for and shows it: the
-    /// connection makes it the shown pane in the lock that applies the view
-    /// listing it, as a switch would. Returns the new pane's name. It throws
-    /// when Rex refuses or does not answer, and then the shown pane is unchanged.
-    func newPane() async throws -> String {
+    /// Opens a new pane in a split of `anchor` (the shown pane by default) and
+    /// shows it: the connection makes it the shown pane in the lock that applies
+    /// the view listing it, as a switch would. Returns the new pane's name. It
+    /// throws when Rex refuses or does not answer, and then the shown pane is
+    /// unchanged.
+    func newPane(direction: RexSplitDirection = .right, anchor: String? = nil) async throws -> String {
         // The connection shows it as the view lists it, so its stream opens
         // as the shown pane's; the window moves with it.
-        let block = try await connection.newPane()
+        let block = try await connection.newPane(direction: direction, anchor: anchor)
         guard latest.shown == block else {
             throw RexClientError.unreadable("a view without the new pane")
         }

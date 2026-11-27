@@ -138,11 +138,13 @@ struct TextPrompt {
     /// `.URL` also turns off autocorrection and capitals, for a name like `rex.tail1234.ts.net`.
     var keyboardType: UIKeyboardType = .default
 
-    /// Presents the prompt over `screen`. `onSubmit` gets the field's text, as typed.
+    /// Presents the prompt over `screen`. `onSubmit` gets the field's text, as typed;
+    /// `onCancel` runs when the person cancels, so a caller waiting on an answer
+    /// never waits forever.
     /// - Returns: the controller, so a screen can refuse to stack a second one.
     @MainActor
     @discardableResult
-    func present(from screen: UIViewController, onSubmit: @escaping (String) -> Void) -> UIAlertController {
+    func present(from screen: UIViewController, onSubmit: @escaping (String) -> Void, onCancel: (() -> Void)? = nil) -> UIAlertController {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = placeholder
@@ -159,7 +161,7 @@ struct TextPrompt {
         }
         submit.accessibilityIdentifier = actionIdentifier
         alert.addAction(submit)
-        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel))
+        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in onCancel?() })
         alert.preferredAction = submit
         Router.topPresenter(from: screen).present(alert, animated: true)
         return alert

@@ -22,6 +22,10 @@ final class RexFakeWorld: Sendable {
         var pwd: String?
         /// The OSC 7501 records `program_status` answers, as Rex's JSON.
         var records = "[]"
+        /// What runs in front of the pane's shell (`process`), and where: a
+        /// shell with nothing in front of it says neither, as an idle one does.
+        var command: String? = nil
+        var commandPwd: String? = nil
     }
 
     struct Window: Sendable {
@@ -115,6 +119,13 @@ final class RexFakeWorld: Sendable {
             return .result(pane(request)?.pwd.map { #"{"pwd":\#(Self.quoted($0))}"# } ?? "{}")
         case "com.superlogical.terminal.program_status":
             return .result(#"{"records":\#(pane(request)?.records ?? "[]")}"#)
+        case "com.superlogical.terminal.process":
+            // The shell the terminal started (pid 1, the child) is in front
+            // until a program replaces it: then it is pid 2.
+            let shell = #""child":{"pid":1,"name":"zsh"},"foreground":{"pid":1,"name":"zsh"}"#
+            guard let running = pane(request)?.command else { return .result(#"{"last_exit":null,\#(shell)}"#) }
+            let cwd = pane(request)?.commandPwd.map { #","cwd":\#(Self.quoted($0))"# } ?? ""
+            return .result(#"{"last_exit":null,"child":{"pid":1,"name":"zsh"},"foreground":{"pid":2,"name":\#(Self.quoted(running))\#(cwd)}}"#)
         case "session.create":
             return create(request)
         case "session.new_split":
@@ -127,6 +138,9 @@ final class RexFakeWorld: Sendable {
             return destroy(request)
         case "block.close":
             return closeBlock(request)
+        case "com.superlogical.terminal.write":
+            // Typed into the pane: nothing to say back but that it was queued.
+            return .result(#"{"bytes_written":1}"#)
         case "session.disown_block", "session.own_block":
             return .result(#"{"blocks":[]}"#)
         default:

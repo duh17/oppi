@@ -179,6 +179,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// before the pop finishes would otherwise leave a second time.
     private var leftOnEnd = false
     private var presentingOverview = false
+    /// The Rex panel on screen, held weakly (the list holds it): what its rows
+    /// act on, and where a change that starts here (New Session) says why it
+    /// could not run.
+    private weak var rexPanel: SSHTerminalRexPanelContent?
     private var presentingStatusDetail = false
     private var reduceMotion = UIAccessibility.isReduceMotionEnabled
     private var lastThemeID: ThemeID?
@@ -1296,24 +1300,25 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             neighbour: { [weak self] delta in self?.channel.rex?.latest.neighbour(offsetBy: delta)?.name },
             step: { [weak self] delta in self?.channel.rex?.step(delta) ?? false },
             shown: { [weak self] in self?.channel.rex?.latest.shown },
-            newPane: { [weak self] in self?.openNewPane() ?? false },
+            newPane: { [weak self] direction in self?.openNewPane(direction: direction) ?? false },
             canCreatePane: { [weak self] in self?.newPaneTask == nil },
             target: { [weak self] delta in self?.channel.rex?.latest.pane(offsetBy: delta) },
             takeAhead: { [weak self] block in self?.channel.rex?.takeAhead(block) }
         )
     }
 
-    /// Starts opening a new pane after the shown one, unless one is already
-    /// opening. The grid's cover (`SSHTerminalPaneTransition`) waits for the
-    /// answer: the new pane is shown through the session like any switch, or
-    /// the cover slides away to the pane the terminal was on and a notice says
-    /// why. Nothing is ever left stuck: a request that never answers ends at
-    /// Rex's request timeout, and the cover's own creation timeout covers the rest.
-    private func openNewPane() -> Bool {
+    /// Starts opening a new pane split from the shown one `direction` (beside
+    /// it by default), unless one is already opening. The grid's cover
+    /// (`SSHTerminalPaneTransition`) waits for the answer: the new pane is shown
+    /// through the session like any switch, or the cover slides away to the
+    /// pane the terminal was on and a notice says why. Nothing is ever left
+    /// stuck: a request that never answers ends at Rex's request timeout, and
+    /// the cover's own creation timeout covers the rest.
+    private func openNewPane(direction: RexSplitDirection = .right, anchor: String? = nil) -> Bool {
         guard let rex = channel.rex, newPaneTask == nil else { return false }
         newPaneTask = Task { [weak self] in
             let created: Result<String, any Error>
-            do { created = .success(try await rex.newPane()) } catch { created = .failure(error) }
+            do { created = .success(try await rex.newPane(direction: direction, anchor: anchor)) } catch { created = .failure(error) }
             // A terminal swapped out meanwhile cancelled this; its cover is gone.
             guard let self, !Task.isCancelled else { return }
             newPaneTask = nil
@@ -1875,9 +1880,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     }
 
     /// The Rex panel: this pane's status, the session's panes, and the other
-    /// sessions, in one sheet (`SSHTerminalRexPanelContent`). Switching a pane
-    /// and a new pane go through the owners a swipe uses; another session's pane
-    /// opens on this device (`openRexPane`).
+    /// sessions, in one sheet (`SSHTerminalRexPanelContent`). Switching a pane,
+    /// a new pane, and a new session go through the owners a swipe uses; another
+    /// session's pane opens on this device (`openRexPane`); a row's swipe, menu,
+    /// and VoiceOver actions come to `performRexPanel`.
     private func showRexPanel() {
         guard !presentingOverview, let model = channel.rex else { return }
         presentingOverview = true
@@ -1897,19 +1903,25 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 if !own.isEmpty { return own }
                 let state = model?.state
                 return SSHTerminalRexPanelContent.statusRows(from: state?.panes.first { $0.blockID == state?.shown }?.records ?? [])
+            },
+            perform: { [weak self] action, target in
+                guard let self else { return false }
+                return try await performRexPanel(action, on: target, sessionID: sessionID)
             }
         )
+        rexPanel = content
         Router.present(
             SSHTerminalOverviewViewController(
                 content: content,
                 isSheet: true,
                 refresh: { await monitor.resync() },
-                activate: { [weak self] focus in self?.activateRexPanel(focus, sessionID: sessionID) ?? false }
+                activate: { [weak self] focus in await self?.activateRexPanel(focus, sessionID: sessionID) ?? false }
             ),
             presentation: .sheet.detents([.medium(), .large()]).inNavigation(),
             from: self,
             onDismiss: { [weak self] in
                 self?.presentingOverview = false
+                self?.rexPanel = nil
                 monitor.watching = false
                 self?.sheetClosed()
             }
@@ -1917,14 +1929,156 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     }
 
     /// A tapped row of the Rex panel: a pane of this session is shown, New Pane
-    /// opens one, and a pane of another session opens on this device.
-    private func activateRexPanel(_ focus: SSHTerminalOverviewFocus, sessionID: String) -> Bool {
+    /// opens one, New Session makes one, and a pane of another session opens on
+    /// this device.
+    private func activateRexPanel(_ focus: SSHTerminalOverviewFocus, sessionID: String) async -> Bool {
         if focus == SSHTerminalRexPanelContent.newPaneFocus { return gridView?.createPane() ?? false }
+        if focus == SSHTerminalRexPanelContent.newSessionFocus { return await createRexSession() }
         if focus.scope == sessionID || focus.scope == nil {
             showPane(focus.id)
             return true
         }
         return rex.open(focus)
+    }
+
+    /// New Session in the Rex panel: Rex makes a session with a shell, and it
+    /// opens on that shell in a terminal of its own, as the Rex screen's New
+    /// Session does.
+    private func createRexSession() async -> Bool {
+        do {
+            let pane = try await rex.createSession()
+            rex.openPane?(pane)
+            return true
+        } catch {
+            rexPanel?.report(String(localized: "Could not create a session. \(error.localizedDescription)"))
+            return false
+        }
+    }
+
+    /// One action of the Rex panel's rows (`SSHTerminalRexPanelAction`): what it
+    /// asks first (an alert over the panel), then Rex's own call. Rex reports
+    /// every change itself, so the rows follow it and never the tap. True closes
+    /// the panel: the work moved the person somewhere else, to the pane or
+    /// session it opened.
+    private func performRexPanel(
+        _ action: SSHTerminalRexPanelAction, on target: SSHTerminalRexPanelTarget, sessionID: String
+    ) async throws -> Bool {
+        // A pane row is one of this terminal's session; a session row names
+        // another, and closes or renames that one.
+        let session = target.sessionID ?? sessionID
+        switch action {
+        case .closePane, .closeOtherPanes, .interrupt, .splitRight, .splitDown:
+            guard let block = target.blockID else { return false }
+            return try await actOnRexPane(action, block, in: sessionID)
+        case .closeSession:
+            let other = rex.snapshot?.sessions.first { $0.sessionID == session }
+            let panes = other?.windows.flatMap(\.panes) ?? []
+            let question = SSHTerminalRexPanelClose.session(
+                name: other?.displayName ?? String(localized: "Session"), panes: panes.count,
+                programs: panes.map(\.displayName)
+            )
+            if let question { guard await askRexPanel(question, action: action.title) else { return false } }
+            try await rex.destroy(session: session)
+            return false
+        case .renameSession:
+            let other = rex.snapshot?.sessions.first { $0.sessionID == session }
+            guard let label = await askRexPanelName(
+                title: String(localized: "Rename Session"),
+                message: String(localized: "Leave it empty to use the name Rex chose."),
+                text: other?.label ?? "", field: "sshTerminal.rexPanel.renameSession"
+            ) else { return false }
+            try await rex.setLabel(label.trimmingCharacters(in: .whitespacesAndNewlines), ofSession: session)
+            return false
+        case .closeOtherSessions:
+            let others = (rex.snapshot?.sessions ?? []).filter { $0.sessionID != session }
+            guard let question = SSHTerminalRexPanelClose.otherSessions(others.map(\.displayName)) else { return false }
+            guard await askRexPanel(question, action: action.title) else { return false }
+            for other in others { try await rex.destroy(session: other.sessionID) }
+            return false
+        }
+    }
+
+    /// What a Rex panel action does on one pane of this terminal's session:
+    /// close it or its siblings, interrupt its program, or split it.
+    private func actOnRexPane(
+        _ action: SSHTerminalRexPanelAction, _ blockID: String, in sessionID: String
+    ) async throws -> Bool {
+        let pane = channel.rex?.latest.panes.first { $0.blockID == blockID }
+        let reported = rex.snapshot?.pane(session: sessionID, block: blockID)
+        switch action {
+        case .closePane:
+            let question = SSHTerminalRexPanelClose.pane(
+                name: pane?.name ?? String(localized: "Pane"),
+                command: reported?.command,
+                reports: pane.map { !$0.records.isEmpty } ?? reported.map { !$0.records.isEmpty } ?? false,
+                folder: reported?.folderPath
+            )
+            if let question { guard await askRexPanel(question, action: action.title) else { return false } }
+            try await changeRexPane(blockID, in: sessionID) { model in try await model.closePane(blockID) }
+            return false
+        case .closeOtherPanes:
+            let others = (channel.rex?.latest.panes ?? []).filter { $0.blockID != blockID }
+            guard let question = SSHTerminalRexPanelClose.otherPanes(panes: others.count),
+                  await askRexPanel(question, action: action.title) else { return false }
+            for other in others {
+                try await changeRexPane(other.blockID, in: sessionID) { model in try await model.closePane(other.blockID) }
+            }
+            return false
+        case .interrupt:
+            try await changeRexPane(blockID, in: sessionID) { model in try await model.interrupt(blockID) }
+            return false
+        case .splitRight:
+            return openNewPane(direction: .right, anchor: blockID)
+        case .splitDown:
+            return openNewPane(direction: .down, anchor: blockID)
+        case .closeSession, .renameSession, .closeOtherSessions:
+            // A session row's actions never come here (they name a session).
+            return false
+        }
+    }
+
+    /// Runs a change on one pane through the connection that shows this session
+    /// (`RexSessionModel`), the one streaming the pane: Rex's own events then
+    /// reach the screen and the panel's rows alike, as they do for a pane whose
+    /// program ends. A panel whose session has gone changes nothing.
+    private func changeRexPane(
+        _ blockID: String, in sessionID: String, _ change: (RexSessionModel) async throws -> Void
+    ) async throws {
+        guard let model = channel.rex, model.sessionID == sessionID else { return }
+        try await change(model)
+    }
+
+    /// Asks before a Rex panel action that ends running work, over the panel.
+    private func askRexPanel(_ close: SSHTerminalRexPanelClose, action: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            var resumed = false
+            func answer(_ yes: Bool) {
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: yes)
+            }
+            Confirmation(
+                title: close.title, message: close.message, actionTitle: action, style: .alert,
+                actionIdentifier: "sshTerminal.rexPanel.close.confirm"
+            ).present(from: self, anchor: nil, onConfirm: { answer(true) }, onCancel: { answer(false) })
+        }
+    }
+
+    /// The name the person types for a session; nil when they cancel.
+    private func askRexPanelName(title: String, message: String, text: String, field: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            var resumed = false
+            func answer(_ name: String?) {
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: name)
+            }
+            TextPrompt(
+                title: title, message: message, placeholder: String(localized: "Name"), text: text,
+                actionTitle: String(localized: "Rename"),
+                fieldIdentifier: field + ".field", actionIdentifier: field + ".confirm"
+            ).present(from: self, onSubmit: { answer($0) }, onCancel: { answer(nil) })
+        }
     }
 
     private func openRexPane(_ pane: RexPaneTarget) {

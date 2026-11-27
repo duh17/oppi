@@ -94,11 +94,11 @@ struct SSHTerminalPaneStepping {
     var step: (Int) -> Bool
     /// The pane last asked for: the one whose snapshot ends a switch.
     var shown: () -> String?
-    /// Opens a new pane after the shown one and shows it, without moving the
-    /// host's focus. The one owner of the swipe past the last pane, the
-    /// grid's New Pane action, and the switcher's New Pane item. False when
-    /// one is already being opened.
-    var newPane: () -> Bool
+    /// Opens a new pane split from the shown one `direction` and shows it,
+    /// without moving the host's focus. The one owner of the swipe past the
+    /// last pane, the grid's New Pane action, and the switcher's New Pane
+    /// item. False when one is already being opened.
+    var newPane: (RexSplitDirection) -> Bool
     /// Whether a new pane can be opened now (none is being opened): while one
     /// is, the swipe past the last pane rubber-bands like the first pane's edge
     /// instead of offering a card that would spring back.

@@ -16,6 +16,22 @@ struct RexSnapshot: Equatable, Sendable {
         /// `file://host/path` URL.
         let pwd: String?
         let records: [SSHTerminalPaneRecord]
+        /// The program running in front of the pane's own shell, as Rex's
+        /// `process` reports it (`name`, `argv0`, or the script it runs). Nil
+        /// for an idle shell, and for a Rex that did not say.
+        let command: String?
+
+        init(
+            blockID: String, label: String?, title: String?, pwd: String?,
+            records: [SSHTerminalPaneRecord], command: String? = nil
+        ) {
+            self.blockID = blockID
+            self.label = label
+            self.title = title
+            self.pwd = pwd
+            self.records = records
+            self.command = command
+        }
 
         var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
 
@@ -221,6 +237,9 @@ struct RexMirror {
         var title: String?
         var pwd: String?
         var records: [SSHTerminalPaneRecord] = []
+        /// What Rex said runs in front of the pane's shell (`process`). No event
+        /// carries one, so a read is never older than it.
+        var command: String?
         /// The three block calls have answered once, whatever they said.
         var loaded = false
         /// Fields an event set since the calls were sent; their answers are older.
@@ -380,6 +399,7 @@ struct RexMirror {
         if !details.touched.contains(.title) { details.title = reply.title }
         if !details.touched.contains(.pwd) { details.pwd = reply.pwd }
         if !details.touched.contains(.records) { details.records = reply.records }
+        details.command = reply.command
         details.loaded = true
         sessions[id]?.details[block] = details
     }
@@ -396,7 +416,7 @@ struct RexMirror {
                             let details = session.details[block.id]
                             return RexSnapshot.Pane(
                                 blockID: block.id, label: block.label, title: details?.title,
-                                pwd: details?.pwd, records: details?.records ?? []
+                                pwd: details?.pwd, records: details?.records ?? [], command: details?.command
                             )
                         }
                     )
@@ -510,12 +530,42 @@ indirect enum RexLayout: Decodable, Equatable, Sendable {
     }
 }
 
-/// A terminal block's title, folder, and status records, as the three block
-/// calls answered; a call that failed leaves its field out.
+/// A terminal block's title, folder, status records, and the program in front
+/// of its shell, as the block calls answered; a call that failed leaves its
+/// field out.
 struct RexBlockDetails: Sendable {
     var title: String?
     var pwd: String?
     var records: [SSHTerminalPaneRecord] = []
+    var command: String?
+}
+
+/// `com.superlogical.terminal.process`, of which a pane row reads one thing:
+/// what runs in front of the shell the terminal started.
+struct RexPaneProcess: Decodable, Sendable {
+    struct Running: Decodable, Sendable {
+        let pid: Int?
+        let name: String?
+        let argv0: String?
+        /// For an interpreter, the script it runs; Rex says to label a process
+        /// with the first of these that is present.
+        let script: String?
+    }
+
+    let foreground: Running?
+    /// The process the terminal started, usually a login shell.
+    let child: Running?
+
+    /// The program in front of the pane's own shell, labelled as Rex says to
+    /// (its script, then `argv0`, then the executable's name). Nil while
+    /// nothing is in front of the shell: the pane is an idle shell.
+    func foregroundProgram() -> String? {
+        guard let foreground, foreground.pid != child?.pid else { return nil }
+        let label = foreground.script.map { ($0 as NSString).lastPathComponent }
+            ?? foreground.argv0 ?? foreground.name
+        let text = SSHTerminalDisplayText.sanitized(label ?? "", limit: SSHTerminalDisplayText.titleLimit)
+        return text.isEmpty ? nil : text
+    }
 }
 
 /// Where the SSH event loop leaves parsed events for the main actor: they pile
@@ -1121,15 +1171,16 @@ final class RexMonitor {
         }
     }
 
-    /// A terminal block's title, folder, and status records. A call that
-    /// fails (the block closed, an older Rex) leaves its field out.
+    /// A terminal block's title, folder, status records, and the program in
+    /// front of its shell. A call that fails (the block closed, an older Rex)
+    /// leaves its field out.
     nonisolated private static func details(of block: String, in session: String, _ control: RexControl) async -> RexBlockDetails {
         func call(_ method: String) async -> Data? {
             try? await control.call("com.superlogical.terminal." + method, [
                 "session_id": session, "block_id": block, "args": [String: Any](),
             ])
         }
-        async let title = call("title"), pwd = call("pwd"), status = call("program_status")
+        async let title = call("title"), pwd = call("pwd"), status = call("program_status"), process = call("process")
         struct Title: Decodable { let title: String? }
         struct Pwd: Decodable { let pwd: String? }
         struct Status: Decodable {
@@ -1139,7 +1190,8 @@ final class RexMonitor {
         return RexBlockDetails(
             title: await title.flatMap { try? decoder.decode(Title.self, from: $0).title },
             pwd: await pwd.flatMap { try? decoder.decode(Pwd.self, from: $0).pwd },
-            records: await status.flatMap { try? decoder.decode(Status.self, from: $0).records } ?? []
+            records: await status.flatMap { try? decoder.decode(Status.self, from: $0).records } ?? [],
+            command: await process.flatMap { try? decoder.decode(RexPaneProcess.self, from: $0).foregroundProgram() }
         )
     }
 

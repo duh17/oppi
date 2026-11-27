@@ -6,6 +6,10 @@ import UIKit
 /// this list draws them the same way for every multiplexer. Selecting a row
 /// acts on it: Herdr focuses it on the host, Rex opens the pane on this device.
 /// It is the terminal's sheet, or the body of a Rex host's sessions screen.
+///
+/// A row that offers more than a tap (`SSHTerminalOverviewRow.actions`) gets it
+/// as a trailing swipe, a long press menu, and accessibility custom actions,
+/// all running the content's `perform`: one owner for every way to ask.
 final class SSHTerminalOverviewViewController: UIViewController, UICollectionViewDelegate {
     private let source: any SSHTerminalOverviewContent
     /// A sheet has Done and closes once a tap has acted.
@@ -13,7 +17,17 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
     private let reload: () async -> Void
     /// True when the tap acted; false leaves the list up with `focusFailure`.
     private let activate: (SSHTerminalOverviewFocus) async -> Bool
-    private let collectionView: UICollectionView
+    /// The rows' list: a row that offers actions swipes to them (the provider
+    /// reads the row from the snapshot), so it is made after `super.init`.
+    private lazy var collectionView: UICollectionView = {
+        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+        config.headerMode = .none
+        config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+            guard let row = self?.dataSource?.itemIdentifier(for: indexPath) else { return nil }
+            return self?.swipeConfiguration(for: row)
+        }
+        return UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+    }()
     private var dataSource: UICollectionViewDiffableDataSource<String, SSHTerminalOverviewRow>?
     private var isVisible = false
     private var themeID: ThemeID { AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID() }
@@ -28,9 +42,6 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
         self.isSheet = isSheet
         self.reload = refresh
         self.activate = activate
-        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        config.headerMode = .none
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -146,9 +157,16 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
             content.textProperties.font = Self.font(focused: focused)
             content.secondaryTextProperties.color = palette.ui.comment
             cell.accessories = cell.statusAccessories(for: status, themeID: themeID)
+            // The pane this device shows: a check after the status, so two panes
+            // of the same name are told apart by more than weight.
+            if row.isCurrent { cell.accessories.append(.checkmark(displayed: .always)) }
             cell.accessibilityIdentifier = row.accessibilityID ?? "\(prefix).item"
+            // What a row says besides its name (its program, where it works, its
+            // place) is read after the name, where the subtitle draws.
+            cell.accessibilityLabel = subtitle?.isEmpty == false ? "\(row.title), \(subtitle ?? "")" : row.title
             cell.accessibilityTraits = row.focus == nil ? [] : .button
-            cell.accessibilityValue = [status.label, focused ? "Focused" : nil].compactMap { $0 }.joined(separator: ", ")
+            cell.accessibilityValue = [status.label, focused ? "Focused" : nil, row.isCurrent ? "Current" : nil]
+                .compactMap { $0 }.joined(separator: ", ")
             cell.indentationLevel = 1
         case .section(let symbol):
             content.image = UIImage(systemName: symbol)
@@ -167,6 +185,12 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
             cell.indentationLevel = 1
         }
         cell.contentConfiguration = content
+        cell.accessibilityCustomActions = row.actions.map { action in
+            UIAccessibilityCustomAction(name: action.title) { [weak self] _ in
+                self?.run(action, on: row)
+                return true
+            }
+        }
     }
 
     /// The multiplexer's focused workspace and pane read bold: focus is where
@@ -202,6 +226,64 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
         Task {
             let focused = await activate(focus)
             if focused, isSheet, isVisible { Router.finish(self) } else { applySnapshot() }
+        }
+    }
+
+    // MARK: - A row's own actions
+
+    /// The trailing swipe a row offers: its actions that say so, the first of
+    /// which a long swipe runs (through `run`, so an action that asks first
+    /// still asks). A row with none of them swipes to nothing.
+    private func swipeConfiguration(for row: SSHTerminalOverviewRow) -> UISwipeActionsConfiguration? {
+        let swipe = row.actions.filter(\.inSwipe)
+        guard !swipe.isEmpty else { return nil }
+        let configuration = UISwipeActionsConfiguration(actions: swipe.map { action in
+            let contextual = UIContextualAction(
+                style: action.isDestructive ? .destructive : .normal,
+                title: action.title
+            ) { [weak self] _, _, completion in
+                // UIKit calls this on the main thread. The row stays where Rex
+                // has it: a close that worked redraws the row from Rex's own
+                // state, never from the tap.
+                nonisolated(unsafe) let completion = completion
+                MainActor.assumeIsolated {
+                    self?.run(action, on: row)
+                    completion(false)
+                }
+            }
+            contextual.image = UIImage(systemName: action.symbol)
+            contextual.accessibilityLabel = action.title
+            return contextual
+        })
+        configuration.performsFirstActionWithFullSwipe = swipe[0].runsOnFullSwipe
+        return configuration
+    }
+
+    /// The long press: every action the row offers, in the order it offers them.
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let row = dataSource?.itemIdentifier(for: indexPath), !row.actions.isEmpty else { return nil }
+        return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+            UIMenu(children: row.actions.map { action in
+                UIAction(
+                    title: action.title,
+                    image: UIImage(systemName: action.symbol),
+                    attributes: action.isDestructive ? .destructive : []
+                ) { _ in self?.run(action, on: row) }
+            })
+        })
+    }
+
+    /// Runs one action, from the swipe, the menu, or VoiceOver: one owner for
+    /// all three. A change Rex reports itself keeps the list up; an action whose
+    /// work is done closes a sheet, as a tap does.
+    private func run(_ action: SSHTerminalOverviewRowAction, on row: SSHTerminalOverviewRow) {
+        Task {
+            let done = await source.perform(action, on: row)
+            if done, isSheet, isVisible { Router.finish(self) } else { applySnapshot() }
         }
     }
 }

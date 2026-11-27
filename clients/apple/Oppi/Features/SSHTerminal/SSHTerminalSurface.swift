@@ -1318,7 +1318,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             switch release {
             case .commit(let step) where paneStepping?.step(step) == true:
                 paneTransition.endDrag(committing: step, velocityX: velocity.x)
-            case .newPane where paneStepping?.newPane() == true:
+            case .newPane where paneStepping?.newPane(.right) == true:
                 paneTransition.endDragCreatingPane(velocityX: velocity.x)
             case .commit, .newPane, .springBack:
                 paneTransition.endDrag(committing: nil, velocityX: velocity.x)
@@ -1346,11 +1346,11 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// Opens a new pane after the shown one with VoiceOver's action or the
     /// switcher's menu item: no finger, so the old screen slides off by itself
     /// and the New Pane card waits. The same owner as a swipe past the last
-    /// pane (`SSHTerminalPaneStepping.newPane`). False while a switch runs or
-    /// another pane is being opened.
+    /// pane (`SSHTerminalPaneStepping.newPane`), which splits the shown pane
+    /// `direction`; false while a switch runs or another pane is being opened.
     @discardableResult
-    func createPane() -> Bool {
-        guard paneTransition.phase == .idle, let stepping = paneStepping, stepping.newPane() else { return false }
+    func createPane(direction: RexSplitDirection = .right) -> Bool {
+        guard paneTransition.phase == .idle, let stepping = paneStepping, stepping.newPane(direction) else { return false }
         paneTransition.slideToNewPane()
         return true
     }

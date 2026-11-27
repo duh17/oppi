@@ -28,6 +28,17 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         app.descendants(matching: .any)[identifier]
     }
 
+    /// A row's menu item: a long press draws it as a button, a swipe's menu as a
+    /// menu item, and the two report differently.
+    private func menuItem(_ title: String, timeout: TimeInterval = 5) -> XCUIElement {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for candidate in [app.buttons[title], app.menuItems[title]] where candidate.exists { return candidate }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        return app.buttons[title]
+    }
+
     private func attachScreenshot(_ name: String) {
         let shot = app.screenshot()
         let attachment = XCTAttachment(uprightScreenshot: shot)
@@ -334,6 +345,110 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         dotfiles.tap()
         let opened = app.staticTexts["sshTerminal.preview.opened"]
         XCTAssertTrue(waitFor(opened.label == "block:01a18a7e-911a-721b-a50b-14dfc0cc62cc"), "Opening a session opens the pane Rex types into there: \(opened.label)")
+        assertRunning()
+    }
+
+    /// The Rex panel's rows act on Rex: a pane row names its program, folder,
+    /// and place; a long press offers what a row can do; swiping one closes it,
+    /// asking first only where a program would stop; another session is renamed
+    /// from its own row, and the panel's rows follow Rex.
+    func testRexPanelRowsCloseSplitRenameAndSwitch() {
+        launch(screen: "ssh-terminal-rex-panes")
+        let switcher = app.buttons["sshTerminal.bar.rexPanes"]
+        XCTAssertTrue(switcher.waitUntilExists(timeout: 15), "The pane switcher did not appear")
+        switcher.tap()
+        XCTAssertTrue(element("sshTerminal.rexPanel.panes").waitUntilExists(timeout: 5), "A tap must open the Rex panel")
+
+        // The rows tell themselves apart: place, program, and folder, with the
+        // pane on screen checked.
+        let pi = element("sshTerminal.rexPanel.pane.block:preview-pi")
+        XCTAssertTrue(pi.waitUntilExists(timeout: 5), "The panel does not list the pane on screen")
+        XCTAssertTrue(pi.label.hasPrefix("\u{03C0} - oppi"), "The row says the pane's own name: \(pi.label)")
+        XCTAssertTrue(pi.label.contains("Pane 1 of 3"), "The row says its place in the strip: \(pi.label)")
+        XCTAssertTrue(pi.label.contains("~/workspace/oppi"), "The row says where the pane works: \(pi.label)")
+        XCTAssertTrue((pi.value as? String)?.contains("Current") == true, "The pane on screen is checked: \(String(describing: pi.value))")
+        attachScreenshot("rex-panel-rows")
+
+        // A long press offers what the row can do.
+        pi.press(forDuration: 1.0)
+        let interrupt = menuItem("Interrupt")
+        XCTAssertTrue(interrupt.waitUntilExists(timeout: 5), "A long press must offer the row's actions")
+        XCTAssertTrue(menuItem("New Pane to the Right").exists)
+        XCTAssertTrue(menuItem("New Pane Below").exists)
+        XCTAssertTrue(menuItem("Close Other Panes").exists)
+        XCTAssertTrue(menuItem("Close Pane").exists)
+        attachScreenshot("rex-panel-menu")
+        // A pane split beside the one on screen becomes the pane shown, and the
+        // panel closes for it.
+        menuItem("New Pane to the Right").tap()
+        let created = element("sshTerminal.rexPanel.pane.block:created-1")
+        XCTAssertTrue(
+            waitFor((switcher.value as? String)?.hasPrefix("new shell") == true, timeout: 10),
+            "The split's pane is shown: \(switcher.value ?? "nil")"
+        )
+
+        // A fresh pane runs only its shell: its swipe closes it without asking.
+        switcher.tap()
+        XCTAssertTrue(element("sshTerminal.rexPanel.panes").waitUntilExists(timeout: 5))
+        XCTAssertTrue(created.waitUntilExists(timeout: 5), "The panel does not list the pane the split made")
+        created.swipeLeft()
+        let close = app.buttons["Close Pane"]
+        XCTAssertTrue(close.waitUntilExists(timeout: 5), "A swipe must offer Close Pane")
+        attachScreenshot("rex-panel-swipe")
+        close.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists, "An idle shell closes without a question")
+        XCTAssertTrue(waitFor(!created.exists, timeout: 10), "The closed pane leaves the panel from Rex's own report")
+
+        // A pane running a program asks first, and names it.
+        pi.swipeLeft()
+        XCTAssertTrue(app.buttons["Close Pane"].waitUntilExists(timeout: 5))
+        app.buttons["Close Pane"].tap()
+        let confirm = app.alerts["Close Pane \u{201C}\u{03C0} - oppi\u{201D}?"]
+        XCTAssertTrue(confirm.waitUntilExists(timeout: 5), "Close Pane must ask first when a program would stop")
+        XCTAssertTrue(confirm.staticTexts["pi is running in ~/workspace/oppi. Closing the pane ends it."].exists, "The question names what stops")
+        attachScreenshot("rex-panel-close-confirm")
+        confirm.buttons["Cancel"].tap()
+        XCTAssertTrue(confirm.waitUntilGone(timeout: 5))
+        XCTAssertTrue(pi.exists, "Cancel leaves the pane")
+
+        // Another session is renamed from its own row, and the row follows Rex.
+        let sessions = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sshTerminal.rexPanel.session."))
+        scroll { sessions.count == 2 }
+        XCTAssertTrue(waitFor(sessions.count == 2, timeout: 10), "The panel does not list the host's other sessions")
+        let dotfiles = sessions.containing(NSPredicate(format: "label CONTAINS %@", "dotfiles")).element(boundBy: 0)
+        XCTAssertTrue(dotfiles.exists, "The dotfiles session is not in the panel")
+        // By its own id from here: the row is asked for by name below, and the
+        // name is the thing that changes.
+        let dotfilesID = dotfiles.identifier
+        func row() -> XCUIElement { app.cells[dotfilesID] }
+        func rename(to name: String) {
+            row().swipeLeft()
+            XCTAssertTrue(app.buttons["Rename"].waitUntilExists(timeout: 5), "A session's swipe offers Rename")
+            menuItem("Rename").tap()
+            let field = app.textFields["sshTerminal.rexPanel.renameSession.field"]
+            XCTAssertTrue(field.waitUntilExists(timeout: 5), "Rename must ask for a name")
+            field.tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count + 4) + name)
+            app.alerts["Rename Session"].buttons["sshTerminal.rexPanel.renameSession.confirm"].firstMatch.tap()
+        }
+        rename(to: "config")
+        XCTAssertTrue(waitFor(row().label.hasPrefix("config")), "The row must take the new name from Rex: \(row().label)")
+        attachScreenshot("rex-panel-renamed")
+
+        // The session gets its own name back: this launch is shared with the
+        // tests that follow, and they look for dotfiles.
+        rename(to: "dotfiles")
+        XCTAssertTrue(waitFor(row().label.hasPrefix("dotfiles")), "The session must get its name back: \(row().label)")
+
+        // A tap on a pane row shows that pane.
+        let logs = element("sshTerminal.rexPanel.pane.block:preview-logs")
+        XCTAssertTrue(logs.waitUntilExists(timeout: 5))
+        logs.tap()
+        XCTAssertTrue(
+            waitFor((switcher.value as? String)?.hasPrefix("tail -f server.log, 2 of 3") == true),
+            "The panel must show the pane it was asked for: \(switcher.value ?? "nil")"
+        )
+        XCTAssertFalse(element("sshTerminal.rexPanel.panes").exists, "Picking a pane closes the panel")
         assertRunning()
     }
 
