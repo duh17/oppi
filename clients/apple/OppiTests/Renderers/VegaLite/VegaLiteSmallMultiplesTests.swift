@@ -90,6 +90,47 @@ struct VegaLiteSmallMultiplesTests {
         #expect(Set(rules.compactMap { point in interaction.plots.firstIndex { $0.insetBy(dx: -1, dy: -1).contains(point) } }) == [0, 1, 2])
     }
 
+    /// A dashboard note's shape: a facet whose spec declares the scrub param
+    /// (so every panel's layer carries it), and a plain chart linked on `t`.
+    private static let hourly: String = (0 ..< 24).flatMap { hour in
+        ["https handshake", "ws ping rtt"].flatMap { metric in
+            ["iPhone", "iPad"].map { device in
+                #"{"t": "2026-11-26T\#(String(format: "%02d", hour)):00:00Z", "metric": "\#(metric)", "device": "\#(device)", "p50": \#(40 + (hour * 7) % 30)}"#
+            }
+        }
+    }.joined(separator: ",")
+
+    @MainActor
+    @Test func anotherChartsScrubClearsAFacetsRepeatedScrubParamOnce() throws {
+        let param = #""params": [{"name": "t", "select": {"type": "point", "encodings": ["x"], "on": "pointermove", "nearest": true}}]"#
+        let line = #""mark": {"type": "line", "interpolate": "monotone"}, "encoding": {"x": {"field": "t", "type": "temporal", "title": null}, "y": {"field": "p50", "type": "quantitative", "title": null}, "color": {"field": "device", "type": "nominal", "title": null}}"#
+        let faceted = layout(try chart(#"""
+        {"data": {"values": [\#(Self.hourly)]}, "height": 85,
+         "facet": {"field": "metric", "type": "nominal", "title": null, "sort": ["https handshake", "ws ping rtt"]}, "columns": 2,
+         "spec": {\#(param), \#(line)}, "resolve": {"scale": {"y": "independent"}}}
+        """#))
+        let plain = layout(try chart(#"{"data": {"values": [\#(Self.hourly)]}, \#(param), \#(line)}"#))
+        #expect(faceted.interaction.scrubSites.map(\.param.name) == ["t", "t"])
+
+        let store = VegaLiteSelectionStore()
+        let facetView = VegaLiteChartInteractionView(mode: .inline)
+        let plainView = VegaLiteChartInteractionView(mode: .inline)
+        for (view, laidOut) in [(facetView, faceted), (plainView, plain)] {
+            view.configure(layout: laidOut, contentRect: CGRect(origin: .zero, size: laidOut.size), palette: ThemeID.dark.palette)
+            view.attach(to: store)
+        }
+        let panel = faceted.interaction.plots[1]
+        facetView.scrub(at: CGPoint(x: panel.midX, y: panel.midY))
+        #expect(facetView.selections["t"] != nil)
+
+        // The other chart's scrub replaces the facet's own: its one `t` selection clears.
+        let plot = plain.interaction.plot
+        plainView.scrub(at: CGPoint(x: plot.minX + plot.width / 4, y: plot.midY))
+        #expect(store.scrub?.source == ObjectIdentifier(plainView))
+        #expect(facetView.selections["t"] == nil)
+        #expect(facetView.summary != nil, "The facet follows the other chart's cursor")
+    }
+
     @Test func legendChipsHideASeriesInEveryPanel() throws {
         let spec = #"{"data": {"values": [\#(Self.days)]}, "mark": "bar", "encoding": {"x": {"field": "day", "type": "ordinal"}, "y": {"field": "km", "type": "quantitative"}, "color": {"field": "kind", "type": "nominal"}, "facet": {"field": "sport", "columns": 2}}}"#
         var faceted = try chart(spec)

@@ -210,8 +210,10 @@ final class VegaLiteChartInteractionView: UIView, VegaLiteSelectionObserver {
         case .scrub:
             guard let interaction = layout?.interaction, store?.scrub?.source != ObjectIdentifier(self) else { return }
             // One cursor per document: another block's scrub replaces this chart's own.
-            let ownScrub = interaction.scrubSites.filter { selections[$0.param.name] != nil }
-            if !ownScrub.isEmpty { set(Dictionary(uniqueKeysWithValues: ownScrub.map { ($0.param.name, VegaLiteSelection?.none) })) }
+            // A facet or concat repeats a param in each panel (one site each),
+            // but the chart holds one selection per name: clear each name once.
+            let ownScrub = Set(interaction.scrubSites.map(\.param.name)).filter { selections[$0] != nil }
+            if !ownScrub.isEmpty { set(Dictionary(uniqueKeysWithValues: ownScrub.map { ($0, VegaLiteSelection?.none) })) }
             if let fields = store?.scrub?.fields, let target = interaction.follow(fields) {
                 readout = target
                 following = true

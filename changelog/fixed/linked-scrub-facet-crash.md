@@ -1,0 +1,1 @@
+- **Client:** Scrubbing linked charts in a note no longer crashes the app after a faceted chart (small multiples sharing the scrubbed column) was scrubbed first.

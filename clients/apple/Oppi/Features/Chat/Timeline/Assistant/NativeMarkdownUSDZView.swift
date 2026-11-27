@@ -15,6 +15,10 @@ enum MarkdownInlineUSDZLayout {
 ///
 /// Chat scroll wins until Interact. Done restores scroll. Expand presents a
 /// separate `FullScreenUSDZViewController` for the same downloaded file.
+/// Interact holds the enclosing scroll view still only while this card is in
+/// a window: Expand (full screen takes the gestures) and leaving the window
+/// (parked, recycled, its screen covered) end it, so the lock cannot outlive
+/// the Done button that clears it.
 @MainActor
 final class NativeMarkdownUSDZView: UIView {
     private let statusLabel = UILabel()
@@ -136,6 +140,11 @@ final class NativeMarkdownUSDZView: UIView {
                 )
             }
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, isInteracting { setInteracting(false) }
     }
 
     override var intrinsicContentSize: CGSize {
@@ -315,6 +324,7 @@ final class NativeMarkdownUSDZView: UIView {
     private func expand() {
         guard renderingMode != .export else { return }
         guard let embed = currentEmbed else { return }
+        if isInteracting { setInteracting(false) }
         FullScreenUSDZPresenter.present(
             from: self,
             embed: embed,

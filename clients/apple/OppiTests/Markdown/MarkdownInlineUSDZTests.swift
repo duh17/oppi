@@ -217,6 +217,63 @@ struct MarkdownInlineUSDZTests {
         _ = try await waitForFailure(afterCalls: 2)
     }
 
+    @Test("Interact's scroll lock ends when the card expands or leaves the screen")
+    @MainActor
+    func interactScrollLockEndsOnExpandAndRemoval() async throws {
+        let embed = try makeEmbed("![[models/scene.usdz]]")
+        let controller = UIViewController()
+        let window = makeAppRootWindow(makeTestAppRoot())
+        window.rootViewController = controller
+        defer { hideTestWindow(window) }
+        let scroll = UIScrollView(frame: controller.view.bounds)
+        scroll.contentSize = CGSize(width: 390, height: 4000)
+        controller.view.addSubview(scroll)
+        // Below the viewport: the card's chrome works, and RealityKit never loads it.
+        let card = NativeMarkdownUSDZView()
+        card.translatesAutoresizingMaskIntoConstraints = true
+        card.frame = CGRect(x: 0, y: 2000, width: 300, height: 300)
+        scroll.addSubview(card)
+        let key = "scroll-lock-\(UUID().uuidString)"
+        card.apply(
+            embed: embed,
+            fileProvider: { _ in
+                try await USDZLocalFileStore.shared.store(key: key, pathExtension: "usdz", data: Data("model".utf8))
+            },
+            renderingMode: .live,
+            preferredDisplayWidth: 300
+        )
+        defer { card.prepareForRemoval() }
+
+        func button(_ identifier: String) throws -> UIButton {
+            func find(_ view: UIView) -> UIButton? {
+                if let button = view as? UIButton, button.accessibilityIdentifier == identifier { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return try #require(find(card))
+        }
+        let interact = try button("markdown-usdz-interact")
+        for _ in 0..<200 where interact.superview?.isHidden != false {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(interact.superview?.isHidden == false, "The scene installed its chrome")
+
+        interact.sendActions(for: .touchUpInside)
+        #expect(!scroll.isScrollEnabled, "Interact holds the chat still")
+        // Full screen takes the gestures; the card goes back to scrolling with the chat.
+        try button("markdown-usdz-expand").sendActions(for: .touchUpInside)
+        #expect(scroll.isScrollEnabled)
+        #expect(card.debugIsInteractingForTesting == false)
+        #expect(!interact.isHidden)
+        controller.presentedViewController?.dismiss(animated: false)
+
+        interact.sendActions(for: .touchUpInside)
+        #expect(!scroll.isScrollEnabled)
+        // Parked or recycled while interacting: the lock goes with it.
+        card.removeFromSuperview()
+        #expect(scroll.isScrollEnabled)
+        #expect(card.debugIsInteractingForTesting == false)
+    }
+
     private struct TestFailure: Error, CustomStringConvertible {
         let description: String
         init(_ description: String) { self.description = description }
