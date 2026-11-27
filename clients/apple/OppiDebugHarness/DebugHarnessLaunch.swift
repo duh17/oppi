@@ -118,6 +118,9 @@ enum DebugHarnessLaunch {
         // One tool call whose long arguments stream in, for its full-screen reader.
         case "tool-args-stream": return ToolArgsStreamPreviewController(root: root)
         case "markdown-tables": return MarkdownTablesPreviewController(root: root)
+        // A linked csv table's card: hugging its columns, or filling the message
+        // and scrolling when they do not fit.
+        case "data-tables": return DataTablePreviewController(root: root)
         case "markdown-math": return MarkdownMathPreviewController(root: root)
         case "ask-answer": return AskAnswerPreviewController(root: root)
         // The files, terminal, and audio family: the motion captures, the

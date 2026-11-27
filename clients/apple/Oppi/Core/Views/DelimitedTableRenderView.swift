@@ -72,6 +72,17 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// What the columns need: their measured widths, and room for the one-line
+    /// caption or "Empty table" a card with no caption would wrap or clip. The
+    /// card hugs it while the space it is given allows, else it fills that space
+    /// and the grid scrolls sideways (`NativeDataTableBlockView.cardWidth`).
+    var contentWidth: CGFloat {
+        let columns = layout.columnWidths.reduce(0, +)
+        let caption = plan.truncationSummary != nil ? summaryLabel : emptyLabel
+        guard !caption.isHidden else { return columns }
+        return max(columns, ceil(caption.intrinsicContentSize.width) + 24)
+    }
+
     /// The displayed table as copied text.
     func copyText(_ format: TableCopyFormat) -> String { plan.table.copyText(format) }
 

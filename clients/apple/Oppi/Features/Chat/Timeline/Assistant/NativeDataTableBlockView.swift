@@ -23,6 +23,11 @@ import UIKit
 /// the block never changes size while a chart is scrubbed. A column of plain
 /// numbers shows each with as many decimals as the column's longest
 /// (`alignedDecimals`).
+///
+/// The card hugs its columns, left aligned as a Markdown table does, while they
+/// fit the space the block is given; columns that do not fit fill it and scroll
+/// sideways (`cardWidth(content:available:)`), so no background ever shows past
+/// the last column.
 @MainActor
 final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private let codeBlockView = NativeCodeBlockView()
@@ -40,6 +45,11 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         return stack
     }()
     private var gridView: DelimitedTableRenderView?
+    /// Holds the grid at its own width: the stack fills every arranged subview,
+    /// so the card cannot hug inside it (`updateGridWidth()`).
+    private let gridHolder = UIView()
+    /// The grid's width: its columns' width, up to the block's.
+    private var gridWidth: NSLayoutConstraint?
     /// Under a grid taller than `maxGridHeight`: opens the whole table full screen.
     private var allRowsButton: UIButton?
     private var cardView: VegaLiteFallbackCardView?
@@ -183,8 +193,11 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     }
 
     private func removeBody() {
+        gridWidth?.isActive = false
+        gridWidth = nil
         gridView?.removeFromSuperview()
         gridView = nil
+        gridHolder.removeFromSuperview()
         allRowsButton?.removeFromSuperview()
         allRowsButton = nil
         cardView?.removeFromSuperview()
@@ -232,10 +245,20 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             grid.clipsToBounds = true
             rows = VegaLiteLinkedRows(table: shown)
             grid.onActivateRow = { [weak self] row in self?.activate(row: row) }
-            stack.addArrangedSubview(grid)
+            grid.translatesAutoresizingMaskIntoConstraints = false
+            gridHolder.addSubview(grid)
+            let width = grid.widthAnchor.constraint(equalToConstant: Self.cardWidth(content: grid.contentWidth, available: bounds.width))
+            gridWidth = width
+            NSLayoutConstraint.activate([
+                grid.topAnchor.constraint(equalTo: gridHolder.topAnchor),
+                grid.leadingAnchor.constraint(equalTo: gridHolder.leadingAnchor),
+                grid.bottomAnchor.constraint(equalTo: gridHolder.bottomAnchor),
+                width,
+            ])
+            stack.addArrangedSubview(gridHolder)
             gridView = grid
             let fitted = grid.systemLayoutSizeFitting(
-                CGSize(width: max(bounds.width, 1), height: 0),
+                CGSize(width: max(width.constant, 1), height: 0),
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
             ).height
             setBodyHeight(min(fitted, Self.maxGridHeight), for: grid)
@@ -333,6 +356,29 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             }
         }
         return digits > 0 && (!sawPoint || places > 0) ? places : nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateGridWidth()
+    }
+
+    /// The grid's columns are measured once (`DelimitedTableRenderView`), so the
+    /// card's width follows the width the block is given.
+    private func updateGridWidth() {
+        guard let grid = gridView, let gridWidth else { return }
+        let width = Self.cardWidth(content: grid.contentWidth, available: bounds.width)
+        guard abs(gridWidth.constant - width) > 0.5 else { return }
+        gridWidth.constant = width
+    }
+
+    /// The card hugs its columns while they fit the space available, and fills
+    /// it (scrolling sideways) when they do not. Widths are not known before the
+    /// block is laid out, so neither side is known yet: keep the content's.
+    static func cardWidth(content: CGFloat, available: CGFloat) -> CGFloat {
+        guard available > 0 else { return max(0, content) }
+        guard content > 0 else { return available }
+        return min(content, available)
     }
 
     private func setBodyHeight(_ height: CGFloat, for view: UIView) {

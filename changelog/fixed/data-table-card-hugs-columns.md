@@ -1,0 +1,1 @@
+- **Client:** A data table in a chat message or a note no longer draws a card wider than its columns. While the columns fit, the card ends at the last one, as a Markdown table does, so the header band, the row stripes and a linked row's highlight all stop there instead of leaving an empty panel beside them; a table too wide for the screen still fills it and scrolls sideways.
