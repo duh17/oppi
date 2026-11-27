@@ -31,16 +31,23 @@ final class ServerExtensionsListUITests: XCTestCase, PreviewUITestCase {
         // Built-in plugins keep their state; the one the runtime needs says it is always on.
         XCTAssertEqual(app.buttons["extensions.row.oppi-control"].label, "oppi-control, Oppi, Enabled, always on")
         XCTAssertEqual(app.buttons["extensions.row.oppi-sql-explorer"].label, "oppi-sql-explorer, Oppi, Disabled")
-        let workflow = app.buttons["extensions.row.workflow"]
-        XCTAssertTrue(workflow.exists, "An extension row is one button")
-        XCTAssertEqual(workflow.label, "workflow, ~/.pi/agent/extensions, Enabled")
-        XCTAssertEqual(app.buttons["extensions.row.review-helper"].label, "review-helper, Pi user settings, Error")
+        // A notice sits above every row, so its absence is only readable from the top of the list.
         XCTAssertFalse(app.descendants(matching: .any)["extensions.cachedWarning"].exists)
         attachScreenshot("extensions-list")
-        // The Disabled section is last, below the fold.
-        app.collectionViews["extensions.list"].swipeUp()
+        // The sections run below the fold from here on, in this order: Needs Attention, then
+        // Enabled (sorted by name, so the fixture's plugins push the workflow row down), then
+        // Disabled last.
+        let list = app.collectionViews["extensions.list"]
+        let review = app.buttons["extensions.row.review-helper"]
+        scroll(list, to: review)
+        XCTAssertEqual(review.label, "review-helper, Pi user settings, Error")
+        let workflow = app.buttons["extensions.row.workflow"]
+        scroll(list, to: workflow)
+        XCTAssertTrue(workflow.exists, "An extension row is one button")
+        XCTAssertEqual(workflow.label, "workflow, ~/.pi/agent/extensions, Enabled")
         let simplify = app.buttons["extensions.row.simplify"]
-        XCTAssertTrue(simplify.waitUntilExists(timeout: 5))
+        scroll(list, to: simplify)
+        XCTAssertTrue(simplify.exists)
         XCTAssertEqual(simplify.label, "simplify, ~/.pi/agent/extensions, Disabled")
     }
 
@@ -74,9 +81,11 @@ final class ServerExtensionsListUITests: XCTestCase, PreviewUITestCase {
         let warning = app.descendants(matching: .any)["extensions.cachedWarning"]
         XCTAssertTrue(warning.waitUntilExists(timeout: 10), "A failed sync over a cached catalog warns")
         XCTAssertTrue(warning.label.contains("Showing cached settings for mac-studio"))
-        hold()
-        XCTAssertTrue(app.buttons["extensions.row.workflow"].exists, "The cached rows stay")
         attachScreenshot("extensions-cached-offline")
+        let workflow = app.buttons["extensions.row.workflow"]
+        scroll(app.collectionViews["extensions.list"], to: workflow)
+        hold()
+        XCTAssertTrue(workflow.exists, "The cached rows stay")
     }
 
     func testUnavailableCatalogShowsRetry() {
@@ -136,6 +145,13 @@ final class ServerExtensionsListUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(app.staticTexts["extensions.noPi"].waitUntilExists(timeout: 10))
         XCTAssertTrue(app.buttons["extensions.row.oppi-ask"].exists, "Built-in extensions still list")
         attachScreenshot("extensions-no-pi")
+    }
+
+    /// A list builds only the rows on screen: swipes until `row` is built and hittable. The
+    /// caller names the row it asserts, so a row the fixture lost fails with that row's message.
+    private func scroll(_ list: XCUIElement, to row: XCUIElement) {
+        XCTAssertTrue(list.waitUntilExists(timeout: 10), "The list did not appear")
+        for _ in 0..<6 where !(row.exists && row.isHittable) { list.swipeUp(velocity: .slow) }
     }
 }
 
