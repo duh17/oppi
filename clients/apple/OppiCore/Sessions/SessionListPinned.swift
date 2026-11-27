@@ -1,0 +1,110 @@
+import Foundation
+
+/// What a session list's Pinned section lists (All Sessions, a workspace's list), and which
+/// sessions it takes out of the list's usual sections (Your Turn, Working, the stopped days,
+/// older history).
+///
+/// Pinned lists its sessions in pin order, whatever their status: each row shows its own
+/// status. A session is listed once. While Pinned lists a session, its own row leaves its
+/// usual section, and a pinned session that roots a thread takes the thread with it: the
+/// strip and the child rows list under its pinned row. A pin Pinned does not list now (past
+/// the fold while the fold is closed) leaves its session in its usual section, so a pin never
+/// puts a session out of sight.
+///
+/// All Sessions lists every session pin it can name; a workspace's list only those whose
+/// session runs in that workspace, in any worktree. A deleted session's pin is listed in no
+/// session list: there is no session to show, and the Pinned screen keeps the pin as Not
+/// found, where Remove Pin clears it, so no pin goes without the person asking. A session
+/// the list's recent days no longer hold (it stopped before them) is listed as Stopped once
+/// its record is read: getting back to it is what its pin is for.
+enum SessionListPinned {
+    enum Scope: Equatable, Sendable {
+        case allSessions
+        case workspace(String)
+    }
+
+    /// Pins listed before the fold row. One pin more is listed without a fold: its row is
+    /// no taller than the fold row that would stand for it.
+    static let leadingCount = 5
+
+    /// One pin's row: the pin, and its session's entry with the thread the session roots.
+    struct Row: Equatable, Sendable {
+        let pinId: String
+        let entry: SessionListEntry
+    }
+
+    struct Plan: Equatable, Sendable {
+        /// Listed first, in pin order.
+        let leading: [Row]
+        /// The pins after the fold row, in pin order, listed while it is open; empty when
+        /// there is no fold.
+        let folded: [Row]
+        let isFoldOpen: Bool
+        /// Sessions whose own rows Pinned lists, and the members of the threads they root:
+        /// the list's usual sections leave them out.
+        let claimed: Set<String>
+
+        /// The rows Pinned lists now.
+        var listed: [Row] { isFoldOpen ? leading + folded : leading }
+    }
+
+    /// The session `pin` lists in a list of `scope`: a session pin whose session `lookup`
+    /// knows, in the list's workspace for a workspace's list. Nil for any other pin, and for
+    /// a session the server says is gone.
+    static func session(for pin: Pin, scope: Scope, lookup: (String) -> Session?) -> Session? {
+        guard case .session(let id) = pin.target,
+              pin.status != .missing, pin.status != .workspaceMissing,
+              let session = lookup(id) else { return nil }
+        switch scope {
+        case .allSessions:
+            return session
+        case .workspace(let workspaceId):
+            return session.workspaceId == workspaceId ? session : nil
+        }
+    }
+
+    /// The section for `pinned`, the list's pinned sessions in the order it shows them.
+    /// `loaded` holds every session the list has loaded, across workspaces, so a pinned
+    /// session's thread keeps its members wherever they run. While editing, every pin is
+    /// listed as one row with no thread strip, so each moves as one row.
+    static func plan(
+        pinned: [(pinId: String, session: Session)],
+        loaded: [Session],
+        isFoldOpen: Bool,
+        isEditing: Bool
+    ) -> Plan {
+        // A pinned session the list read on its own (older than its recent days) roots a thread too.
+        var pool = loaded
+        var known = Set(loaded.map(\.id))
+        for pin in pinned where known.insert(pin.session.id).inserted {
+            pool.append(pin.session)
+        }
+        var threadByRoot: [String: SessionThreadRollup] = [:]
+        for rollup in SessionThreadGrouping.rollups(from: pool) where !rollup.descendants.isEmpty {
+            threadByRoot[rollup.root.id] = rollup
+        }
+
+        let rows = pinned.map { pin in
+            Row(pinId: pin.pinId, entry: SessionListEntry(
+                session: pin.session,
+                thread: isEditing ? nil : threadByRoot[pin.session.id],
+                outsideRoot: nil
+            ))
+        }
+        let folds = !isEditing && rows.count > leadingCount + 1
+        let plan = Plan(
+            leading: folds ? Array(rows.prefix(leadingCount)) : rows,
+            folded: folds ? Array(rows.dropFirst(leadingCount)) : [],
+            isFoldOpen: folds && isFoldOpen,
+            claimed: []
+        )
+        var claimed: Set<String> = []
+        for row in plan.listed {
+            claimed.insert(row.entry.session.id)
+            if let thread = threadByRoot[row.entry.session.id] {
+                claimed.formUnion(thread.members.map(\.id))
+            }
+        }
+        return Plan(leading: plan.leading, folded: plan.folded, isFoldOpen: plan.isFoldOpen, claimed: claimed)
+    }
+}

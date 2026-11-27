@@ -69,8 +69,11 @@ final class WorkspaceDetailViewController: UIViewController {
             guard case .local(let local, _) = row else { return }
             Task { await self?.importAndResumeLocal(local) }
         }
+        list.togglePinnedFold = { [weak self] in self?.state.showsAllPins.toggle() }
         return list
     }()
+    /// This workspace's pinned sessions, first in the list; made with the content.
+    var pinsSection: SessionListPinsSection?
     private let search = ScreenSearchController(prompt: String(localized: "Search sessions"))
     let titleButton = WorkspaceTitleButton()
     /// "Creating session..." or "Resuming session..." over the list.
@@ -139,7 +142,11 @@ final class WorkspaceDetailViewController: UIViewController {
     )
 
     lazy var rowActions = SessionListRowActions(
-        open: { [weak self] session in self?.openSession(session) },
+        open: { [weak self] session in
+            // Pinned's Edit mode opens nothing, as a tap selects nothing then.
+            guard self?.pinsSection?.isEditing != true else { return }
+            self?.openSession(session)
+        },
         toggleThread: { [weak self] rootSession in self?.toggleThread(rootSession) },
         toggleStoppedMembers: { [weak self] fold in self?.state.threadStoppedFolds[fold.rootId] = !fold.isOpen },
         stop: { [weak self] session in
@@ -229,6 +236,7 @@ final class WorkspaceDetailViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
+        pinsSection?.retryUnreadSessions()
         // The server switch runs again each time the unlocked screen shows,
         // as the hosted gate's `.task(id:)` did.
         if !ScopedLockService.shared.isLocked(lockTarget) {
@@ -252,6 +260,8 @@ final class WorkspaceDetailViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         recordCoverageBeforeGoingQuiet()
+        // Leaving keeps what Pinned's Edit changed, as Done would.
+        pinsSection?.finishEditing()
         isOnScreen = false
         hasAppeared = false
         isWaitingToAllowSearchHiding = false
@@ -390,6 +400,8 @@ final class WorkspaceDetailViewController: UIViewController {
     /// like a torn-down SwiftUI view, its state.
     private func tearDownContent() {
         endContent()
+        pinsSection?.finishEditing()
+        pinsSection = nil
         search.uninstall(from: self)
         state = ContentState()
         searchStore = SessionSearchStore()
@@ -436,6 +448,18 @@ final class WorkspaceDetailViewController: UIViewController {
     /// SwiftUI `onAppear`, then `.task(id: workspace.id)` and the polling task.
     private func beginContent(_ connection: ServerConnection) {
         contentIsLive = true
+        if pinsSection == nil {
+            let section = SessionListPinsSection(
+                serverId: serverId, scope: .workspace(workspaceId), presenter: self, hooks: .init(
+                    connection: { [weak self] in self?.connection },
+                    open: { [weak self] session in self?.rowActions.open(session) },
+                    setEditing: { [weak self] editing in self?.list.setEditing(editing) },
+                    changed: { [weak self] in self?.setNeedsUpdateProperties() }
+                )
+            )
+            pinsSection = section
+            list.pins = section
+        }
         handleViewAppear(connection)
         workspaceTask?.cancel()
         workspaceTask = Task { [weak self] in
@@ -662,6 +686,8 @@ extension WorkspaceDetailViewController {
     /// What the hosted screen kept in `@State`, fresh for each mount.
     struct ContentState {
         var isCreating = false
+        /// Pinned's fold of the pins past its first few is open.
+        var showsAllPins = false
         var expandedStoppedGroupIDs: Set<String> = []
         var collapsedStoppedGroupIDs: Set<String> = []
         /// Thread roots whose child rows are listed (the strip's chevron points down).
@@ -705,6 +731,8 @@ extension WorkspaceDetailViewController {
     }
 
     struct ViewData {
+        /// Pinned's rows (`SessionListPinned`); nil while searching or with no pins here.
+        let pinned: SessionListPinned.Plan?
         let yourTurn: [SessionListEntry]
         let working: [SessionListEntry]
         let stopped: [SessionListEntry]
@@ -724,6 +752,7 @@ extension WorkspaceDetailViewController {
         case status
         case results
         case localResults
+        case pinned
         case yourTurn
         case working
         case stopped(String)
@@ -732,15 +761,17 @@ extension WorkspaceDetailViewController {
     }
 
     /// Session rows by session id, local rows by file path, one fixed id per
-    /// state row. Stopped and older-history rows have their own ids, so a
-    /// session that stops leaves Working and arrives in its group instead of
-    /// moving between them.
+    /// state row. Stopped, older-history, and pinned rows have their own ids,
+    /// so a session that stops leaves Working and arrives in its group instead
+    /// of moving between them.
     enum Item: Hashable {
         case searching
         case noMatches
         case empty
         case session(String)
         case stoppedSession(String)
+        case pinnedSession(String)
+        case pinnedFold
         case archiveSession(String)
         case local(String)
         case archiveLocal(String)

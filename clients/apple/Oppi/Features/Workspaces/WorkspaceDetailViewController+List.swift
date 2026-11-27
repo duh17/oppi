@@ -21,6 +21,7 @@ extension WorkspaceDetailViewController {
                 workspaceId: workspaceId
             )
             return ViewData(
+                pinned: nil,
                 yourTurn: [],
                 working: [],
                 stopped: [],
@@ -31,11 +32,17 @@ extension WorkspaceDetailViewController {
         }
 
         // Same sections, order, and recent stopped days as All Sessions; older history follows as server sections.
+        // Pinned lists this workspace's pinned sessions first (`SessionListPinned`), in any worktree, and the
+        // usual sections leave them out.
+        let pinned = pinsSection?.plan(
+            loaded: detail.connection.sessionStore.listProjectionSessions, isFoldOpen: state.showsAllPins
+        )
+        let claimed = pinned?.claimed ?? []
         let attention = { (session: Session) in
             SessionListAttentionCounts(askCount: detail.connection.sessionListAskCount(for: session.id))
         }
         let split = SessionInboxGrouping.split(
-            items: entries(for: sessions, connection: detail.connection),
+            items: entries(for: sessions.filter { !claimed.contains($0.id) }, connection: detail.connection),
             session: \.representative,
             attention: { attention($0.session) },
             sectionKind: { $0.sectionKind(attention: attention) },
@@ -48,6 +55,7 @@ extension WorkspaceDetailViewController {
             workspaceId: workspaceId
         )
         return ViewData(
+            pinned: pinned,
             yourTurn: split.yourTurn,
             working: split.working,
             stopped: split.stopped,
@@ -73,9 +81,9 @@ extension WorkspaceDetailViewController {
     }
 
     /// An older-history bucket threads only within itself, so a thread never claims recent
-    /// sessions that already have their own rows above.
-    private func archiveEntries(for bucket: WorkspaceSessionArchiveBucket) -> [SessionListEntry] {
-        let sessions = state.archiveStoppedSessionsByBucketID[bucket.id] ?? []
+    /// sessions that already have their own rows above, and leaves out what Pinned lists.
+    private func archiveEntries(for bucket: WorkspaceSessionArchiveBucket, leaving claimed: Set<String>) -> [SessionListEntry] {
+        let sessions = (state.archiveStoppedSessionsByBucketID[bucket.id] ?? []).filter { !claimed.contains($0.id) }
         return SessionListEntries.threads(listed: sessions, loaded: sessions)
     }
 
@@ -180,6 +188,14 @@ extension WorkspaceDetailViewController {
                 }
             }
         } else {
+            if let pinned = data.pinned {
+                next.appendPinned(
+                    pinned, isEditing: pinsSection?.isEditing == true, to: .pinned,
+                    item: Item.pinnedSession, foldItem: .pinnedFold,
+                    expand: { openingThreads($0, connection: connection) },
+                    content: { rowContent(for: $0, connection: connection) }
+                )
+            }
             if !data.yourTurn.isEmpty {
                 appendSessions(data.yourTurn, to: .yourTurn, title: SessionInboxSectionTitle.yourTurn)
             }
@@ -225,7 +241,7 @@ extension WorkspaceDetailViewController {
                 } else {
                     append(
                         WorkspaceStoppedSessionGrouping.archiveItems(
-                            entries: archiveEntries(for: bucket),
+                            entries: archiveEntries(for: bucket, leaving: data.pinned?.claimed ?? []),
                             localSessions: state.archiveLocalSessionsByBucketID[bucket.id] ?? []
                         ),
                         to: section,

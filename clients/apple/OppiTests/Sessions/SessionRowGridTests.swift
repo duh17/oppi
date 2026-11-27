@@ -139,7 +139,7 @@ struct SessionRowGridTests {
         #expect(rows.map(\.id) == items, "Not the rows this test measures")
 
         let strip = try #require(try frames(SessionThreadStripView.self, ofItem: 0, in: list).first)
-        let fold = try #require(try frames(SessionThreadStoppedFoldControl.self, ofItem: 3, in: list).first)
+        let fold = try #require(try frames(SessionListFoldControl.self, ofItem: 3, in: list).first)
         let rootRow = try #require(try frames(SessionRowView.self, ofItem: 0, in: list).first)
         let childRow = try #require(try frames(SessionRowView.self, ofItem: 1, in: list).first)
         let rootLabels = try labels(ofItem: 0, in: list)
@@ -172,7 +172,7 @@ struct SessionRowGridTests {
         let rootTitle = try #require(try labels(ofItem: 0, in: list).first { $0.text == rows[0].session.displayTitle })
         let child = try #require(try frames(SessionRowView.self, ofItem: 1, in: list).first)
         let grandchild = try #require(try frames(SessionRowView.self, ofItem: 2, in: list).first)
-        let fold = try #require(try frames(SessionThreadStoppedFoldControl.self, ofItem: 3, in: list).first)
+        let fold = try #require(try frames(SessionListFoldControl.self, ofItem: 3, in: list).first)
         // The root row's own step from its leading edge to its title: the one step every level takes.
         let column = rootTitle.frame.minX - rootRow.minX
 

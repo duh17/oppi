@@ -142,7 +142,7 @@ extension WorkspaceDetailViewController {
 
     func confirmDelete(_ session: Session) {
         let id = session.id
-        let sourceView = list.cell(forFirstOf: [.session(id), .stoppedSession(id), .archiveSession(id)])
+        let sourceView = list.cell(forFirstOf: [.pinnedSession(id), .session(id), .stoppedSession(id), .archiveSession(id)])
         Confirmation.deleteSession(session).present(from: self, anchor: sourceView) { [weak self] in
             Task { await self?.deleteSession(session) }
         }

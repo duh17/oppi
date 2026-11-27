@@ -47,6 +47,12 @@ final class SessionInboxViewController: UIViewController {
     private var threadStoppedFolds: [String: Bool] = [:] {
         didSet { setNeedsUpdateProperties() }
     }
+    /// The window server's Pinned section; a new one when the window's server changes.
+    private var pinsSection: SessionListPinsSection?
+    /// Pinned's fold of the pins past its first few is open.
+    private var showsAllPins = false {
+        didSet { setNeedsUpdateProperties() }
+    }
     /// A thread link's root row to bring into view in the first snapshot that holds it. A finger on
     /// the list, another server, or the sessions finishing loading without it ends it.
     private var pendingThreadScroll: String?
@@ -77,7 +83,7 @@ final class SessionInboxViewController: UIViewController {
     /// The listed sessions' context and routing, by session id.
     private var itemsById: [String: InboxItem] = [:]
     /// The sessions in the order the list shows them: the search's matches
-    /// while searching, else Your Turn then Working.
+    /// while searching, else Pinned's, Your Turn, then Working.
     private var liveSessionIds: [String] = []
     private var lastThemeID: ThemeID?
 
@@ -94,7 +100,8 @@ final class SessionInboxViewController: UIViewController {
 
     private lazy var rowActions = SessionListRowActions(
         open: { [weak self] session in
-            guard let self, let item = item(for: session) else { return }
+            // Pinned's Edit mode opens nothing, as a tap selects nothing then.
+            guard let self, pinsSection?.isEditing != true, let item = item(for: session) else { return }
             open(item)
         },
         toggleThread: { [weak self] rootSession in
@@ -171,6 +178,7 @@ final class SessionInboxViewController: UIViewController {
         ])
         list.refreshControl.addAction(UIAction { [weak self] _ in self?.pullToRefresh() }, for: .valueChanged)
         list.onUserScroll = { [weak self] in self?.pendingThreadScroll = nil }
+        list.togglePinnedFold = { [weak self] in self?.showsAllPins.toggle() }
 
         titleLabel.text = String(localized: "All Sessions")
         titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
@@ -208,6 +216,7 @@ final class SessionInboxViewController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         isOnScreen = true
+        pinsSection?.retryUnreadSessions()
         // Like SwiftUI `.task(id:)`, the refresh starts again each time the
         // screen shows. The vertical bar edge is known only in the window.
         startServerTask(for: root.windowServerId)
@@ -226,6 +235,8 @@ final class SessionInboxViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         recordCoverageBeforeGoingQuiet()
+        // Leaving keeps what Pinned's Edit changed, as Done would.
+        pinsSection?.finishEditing()
         isOnScreen = false
         serverTask?.cancel()
         serverTask = nil
@@ -334,6 +345,7 @@ final class SessionInboxViewController: UIViewController {
             }
             for item in searchItems { itemsById[item.session.id] = item }
             return ViewData(
+                pinned: nil,
                 yourTurn: [],
                 working: [],
                 stoppedGroups: [],
@@ -344,9 +356,16 @@ final class SessionInboxViewController: UIViewController {
             )
         }
 
-        // All Sessions lists every loaded session, so every thread root is here.
+        // All Sessions lists every loaded session, so every thread root is here. Pinned lists its
+        // sessions first (`SessionListPinned`), and the usual sections leave them out.
         let sessions = items.map(\.session)
-        let entries = SessionListEntries.threads(listed: sessions, loaded: sessions)
+        let pinned = pinnedSection(serverId: state.activeServerId)?.plan(loaded: sessions, isFoldOpen: showsAllPins)
+        for row in pinned?.listed ?? [] where itemsById[row.entry.session.id] == nil {
+            // A pinned session older than the list's recent days, read on its own.
+            itemsById[row.entry.session.id] = inboxItem(for: row.entry.session, state: state)
+        }
+        let claimed = pinned?.claimed ?? []
+        let entries = SessionListEntries.threads(listed: sessions.filter { !claimed.contains($0.id) }, loaded: sessions)
         let connection = state.connection
         let attention = { (session: Session) in
             SessionListAttentionCounts(askCount: connection?.sessionListAskCount(for: session.id) ?? 0)
@@ -361,14 +380,35 @@ final class SessionInboxViewController: UIViewController {
             yourTurnOrder: { $0.yourTurnOrder(attention: attention) }
         )
         return ViewData(
+            pinned: pinned,
             yourTurn: grouped.yourTurn,
             working: grouped.working,
             stoppedGroups: grouped.stoppedGroups,
             searchMatches: [],
             itemsById: itemsById,
             isSearching: false,
-            isEmpty: grouped.isEmpty
+            isEmpty: grouped.isEmpty && (pinned?.listed.isEmpty ?? true)
         )
+    }
+
+    /// The Pinned section of the window's server (`SessionListPinsSection`); nil without one.
+    /// Another server makes a new section, and an Edit in progress goes with the old one.
+    private func pinnedSection(serverId: String?) -> SessionListPinsSection? {
+        guard let serverId else {
+            pinsSection = nil
+            return nil
+        }
+        if let pinsSection, pinsSection.serverId == serverId { return pinsSection }
+        list.setEditing(false)
+        let section = SessionListPinsSection(serverId: serverId, scope: .allSessions, presenter: self, hooks: .init(
+            connection: { [weak self] in self?.root.windowConnection },
+            open: { [weak self] session in self?.rowActions.open(session) },
+            setEditing: { [weak self] editing in self?.list.setEditing(editing) },
+            changed: { [weak self] in self?.setNeedsUpdateProperties() }
+        ))
+        pinsSection = section
+        list.pins = section
+        return section
     }
 
     private func sessionItems(serverId: String?, connection: ServerConnection?) -> [InboxItem] {
@@ -508,7 +548,7 @@ final class SessionInboxViewController: UIViewController {
     /// the scroll ends even when the root never appeared.
     private func scrollToPendingThreadRoot(_ state: InboxState) {
         guard let rootId = pendingThreadScroll else { return }
-        let scrolled = list.scrollToTop(ofFirstOf: [.session(rootId), .stoppedSession(rootId)])
+        let scrolled = list.scrollToTop(ofFirstOf: [.pinnedSession(rootId), .session(rootId), .stoppedSession(rootId)])
         let store = state.connection?.sessionStore
         let step = SessionThreadLinkScroll.step(
             rootIsListed: scrolled,
@@ -588,6 +628,7 @@ final class SessionInboxViewController: UIViewController {
         collapsedStoppedGroupIDs = reset.collapsedStoppedGroupIDs
         expandedThreadRoots = []
         threadStoppedFolds = [:]
+        showsAllPins = false
         pendingThreadScroll = nil
         // Another server's sessions replace the list; they are not edits of
         // this one. Emptying it makes this pass's snapshot apply without
@@ -651,7 +692,9 @@ final class SessionInboxViewController: UIViewController {
     private func applySnapshot(_ state: InboxState) {
         let data = viewData(state)
         itemsById = data.itemsById
-        liveSessionIds = (state.hasSearchQuery ? data.searchMatches : data.yourTurn + data.working).map(\.session.id)
+        let pinnedEntries = data.pinned?.listed.map(\.entry) ?? []
+        liveSessionIds = (state.hasSearchQuery ? data.searchMatches : pinnedEntries + data.yourTurn + data.working)
+            .map(\.session.id)
         // A thread link's root that sits in a collapsed stopped day would stay out of sight.
         if let rootId = pendingThreadScroll,
            let group = data.stoppedGroups.first(where: { $0.items.contains { $0.id == rootId } }),
@@ -659,7 +702,7 @@ final class SessionInboxViewController: UIViewController {
             toggleStoppedDayExpansion(group.id, day: group.day)
         }
         var next = List.Snapshot()
-        func appendSessions(_ entries: [SessionListEntry], to section: Section, item: (String) -> Item) {
+        func expand(_ entries: [SessionListEntry]) -> [SessionListEntry] {
             let attention: (Session) -> SessionListAttentionCounts = {
                 SessionListAttentionCounts(askCount: state.connection?.sessionListAskCount(for: $0.id) ?? 0)
             }
@@ -669,7 +712,10 @@ final class SessionInboxViewController: UIViewController {
                 entries, expandedRoots: expandedThreadRoots, stoppedFolds: threadStoppedFolds, attention: attention
             )
             if expanded.folds != threadStoppedFolds { threadStoppedFolds = expanded.folds }
-            next.append(sessions: expanded.rows, to: section, item: item) { rowContent(for: $0, data: data) }
+            return expanded.rows
+        }
+        func appendSessions(_ entries: [SessionListEntry], to section: Section, item: (String) -> Item) {
+            next.append(sessions: expand(entries), to: section, item: item) { rowContent(for: $0, data: data) }
         }
 
         if state.showsVersionNotice, let server = state.selectedServer {
@@ -701,6 +747,13 @@ final class SessionInboxViewController: UIViewController {
                 appendSessions(data.searchMatches, to: .results, item: Item.session)
             }
         } else {
+            if let pinned = data.pinned {
+                next.appendPinned(
+                    pinned, isEditing: pinsSection?.isEditing == true, to: .pinned,
+                    item: Item.pinnedSession, foldItem: .pinnedFold, expand: expand,
+                    content: { rowContent(for: $0, data: data) }
+                )
+            }
             if !data.yourTurn.isEmpty {
                 next.appendSection(.yourTurn, header: .title(SessionInboxSectionTitle.yourTurn))
                 appendSessions(data.yourTurn, to: .yourTurn, item: Item.session)
@@ -923,7 +976,7 @@ final class SessionInboxViewController: UIViewController {
 
     private func confirmDelete(_ pending: PendingDelete) {
         let id = pending.session.id
-        let sourceView = list.cell(forFirstOf: [.session(id), .stoppedSession(id)])
+        let sourceView = list.cell(forFirstOf: [.pinnedSession(id), .session(id), .stoppedSession(id)])
         Confirmation.deleteSession(pending.session).present(from: self, anchor: sourceView) { [weak self] in
             Task { await self?.delete(pending) }
         }
@@ -1147,6 +1200,8 @@ private extension SessionInboxViewController {
     }
 
     struct ViewData {
+        /// Pinned's rows (`SessionListPinned`); nil while searching or with no pins here.
+        let pinned: SessionListPinned.Plan?
         let yourTurn: [SessionListEntry]
         let working: [SessionListEntry]
         let stoppedGroups: [SessionInboxStoppedDayGroup<SessionListEntry>]
@@ -1187,6 +1242,7 @@ private extension SessionInboxViewController {
         case cachedWarning
         case status
         case results
+        case pinned
         case yourTurn
         case working
         case stopped(String)
@@ -1195,7 +1251,8 @@ private extension SessionInboxViewController {
 
     /// Session rows by session id; one fixed id per state row. A stopped row
     /// has its own id, so a session that stops leaves Working and arrives in
-    /// its day group instead of moving between them.
+    /// its day group instead of moving between them; so does a pinned row
+    /// (and its thread's rows), and Pinned's fold row.
     enum Item: Hashable {
         case prompt
         case pushDiscovery
@@ -1205,6 +1262,8 @@ private extension SessionInboxViewController {
         case empty
         case session(String)
         case stoppedSession(String)
+        case pinnedSession(String)
+        case pinnedFold
     }
 
     /// A row that is not a session.

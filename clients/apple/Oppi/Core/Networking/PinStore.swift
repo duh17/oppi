@@ -4,8 +4,8 @@ import OSLog
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Pins")
 
 /// One server's pins (`GET /pins` plus `pins_changed`). Each `ServerConnection`
-/// owns one; the Pinned screen, the File Browser's Pinned section, and the
-/// pane launcher read it.
+/// owns one; the Pinned screen, the File Browser's and the session lists'
+/// Pinned sections, and the pane launcher read it.
 ///
 /// Every change is a `PUT /pins` of the whole order from the revision this
 /// store holds. When another device changed the list first, the server

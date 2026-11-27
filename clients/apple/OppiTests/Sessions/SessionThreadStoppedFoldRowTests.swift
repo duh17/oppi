@@ -63,9 +63,9 @@ struct SessionThreadStoppedFoldRowTests {
     }
 
     private func control(at item: Int, in list: SessionListCollection<Int, Int, Int, Int>) throws
-        -> SessionThreadStoppedFoldControl {
+        -> SessionListFoldControl {
         let cell = try #require(list.collectionView.cellForItem(at: IndexPath(item: item, section: 0)))
-        return try #require(cell.firstSubview(ofType: SessionThreadStoppedFoldControl.self))
+        return try #require(cell.firstSubview(ofType: SessionListFoldControl.self))
     }
 
     @Test func touchAndAccessibilityActivationRunTheSameOwnerAction() throws {

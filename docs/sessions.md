@@ -8,6 +8,7 @@ A session is one conversation with an agent, in a workspace: a folder on your se
 
 **All Sessions** lists every session on the active server:
 
+- **Pinned**: the sessions you [pinned](#pins), in your order, one line each with its status. A pinned session is listed only here, and its thread stays in its thread strip until you open it there. With more than six pins, all but the first five fold behind **N More**. **Edit** reorders and removes pins.
 - **Your Turn**: sessions waiting on you for an answer, an approval, a sign-in, or a result you have not opened. Blocked sessions come first.
 - **Working**: busy sessions, and sessions that a background job or a subagent will wake.
 - Stopped sessions follow, grouped by day.
@@ -20,7 +21,7 @@ A session is one conversation with an agent, in a workspace: a folder on your se
 | **Done** | Green until you open the session on this device; then it reads **Idle** |
 | **Stopped** | Grey |
 
-Swipe a row, or touch and hold it, to pin, stop, resume, lock, or delete the session. A workspace's own list has the same rows. It adds the worktree picker and the host's Pi sessions, which you can import.
+Swipe a row, or touch and hold it, to pin, stop, resume, lock, or delete the session. A workspace's own list has the same rows, and its **Pinned** lists only that workspace's sessions, from any worktree. It adds the worktree picker and the host's Pi sessions, which you can import.
 
 **Settings → Session Rows** chooses the details a row shows (model, time, context usage, cost, files touched, compactions), the icon size, and with **Agent Summary** whether the thread strip shows.
 
@@ -87,7 +88,7 @@ File links in a reply open in [viewers](viewers.md), where text files can also b
 
 Pin anything you open often: sessions, folders, files, web pages, and extension panels. **Pin** is in a session row's swipe and hold menus, a chat's **…** menu (**Pin Session**), a file or folder's hold menu, and an iPad pane's menu. Touch and hold a link in a chat or a reader for **Pin** on what it names: a page, a file, a folder, or a session.
 
-**Pinned** in the sidebar shows them: sessions as cards with live status, everything else as tiles with a preview. Touch and hold a pin for **Unpin** and **Rename…**. Pins are kept on the server, so every paired device shows the same ones.
+**Pinned** in the sidebar shows them: sessions as cards with live status, everything else as tiles with a preview. Touch and hold a pin for **Unpin** and **Rename…**. Pinned sessions also lead All Sessions and their workspace's list. A deleted session's pin shows only on the **Pinned** screen, as **Not found**, where you can remove it. Pins are kept on the server, so every paired device shows the same ones.
 
 ## Voice
 

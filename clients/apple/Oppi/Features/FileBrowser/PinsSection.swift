@@ -1,7 +1,8 @@
 import UIKit
 
 // Pins in a list: the File Browser's Pinned section at the top of the Home
-// and workspace roots (`FileBrowserPinsSection`), and the Pinned screen
+// and workspace roots (`FileBrowserPinsSection`), the session lists' Pinned
+// section (`SessionListPinsSection`), and the Pinned screen
 // (`PinnedViewController`). A pin is a saved place the app can already open;
 // opening one goes through the same routes and scoped locks as browsing to it.
 
@@ -108,6 +109,16 @@ class PinsSection {
     /// The section's header and rows, or nil when it shows nothing: on a
     /// server without pins, or with no pins here.
     func content() -> Content? {
+        guard let connection = hooks.connection(), let shown = shownPins() else { return nil }
+        let header = Header(isCollapsed: hooks.isCollapsed() && !isEditing, isEditing: isEditing, count: shown.count)
+        let rows = header.isCollapsed ? [] : shown.map { row(for: $0, connection: connection) }
+        return Content(header: header, rows: rows)
+    }
+
+    /// The pins the section shows, in its order (Edit mode's while editing),
+    /// or nil when it shows nothing: on a server without pins, or with no
+    /// pins here. A list that draws its pins as rows of its own reads this.
+    func shownPins() -> [Pin]? {
         guard let connection = hooks.connection(), connection.pinsAvailable else { return nil }
         // A screen that appeared before its server was ready has not read the list yet.
         if connection.pins.list == nil, !requestedFirstRead {
@@ -119,10 +130,7 @@ class PinsSection {
             let byId = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             shown = editingGroups.joined().compactMap { byId[$0] }
         }
-        guard !shown.isEmpty || isEditing else { return nil }
-        let header = Header(isCollapsed: hooks.isCollapsed() && !isEditing, isEditing: isEditing, count: shown.count)
-        let rows = header.isCollapsed ? [] : shown.map { row(for: $0, connection: connection) }
-        return Content(header: header, rows: rows)
+        return !shown.isEmpty || isEditing ? shown : nil
     }
 
     private func row(for pin: Pin, connection: ServerConnection) -> Row {
@@ -442,8 +450,8 @@ class PinsSection {
     private func toggleEditing() {
         if isEditing {
             finishEditing()
-        } else if let content = content() {
-            beginEditing(groups: [content.rows.map(\.id)])
+        } else if let shown = shownPins() {
+            beginEditing(groups: [shown.map(\.id)])
         }
     }
 

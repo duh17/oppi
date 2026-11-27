@@ -51,17 +51,32 @@ struct SessionRowIdentity: Equatable {
 
 /// Unified session row used in every session list and the Session Rows preview.
 ///
-/// Three-line layout:
+/// Three-line layout (`Layout.full`):
 /// ```
 /// ◉ Title                                      [time]
 /// model summary [compactions] [worktree] question prompt
 /// ▬ 25% · $27.45 · [doc] 4  [status pill]
 /// ```
 ///
+/// A pinned session's row in a list's Pinned section is one line
+/// (`Layout.pinned`), so pins stay a short list of quick jumps:
+/// ```
+/// ◉ Title [lock]                     [mark] Status
+/// ```
+/// The status sits where the time would, with the blocked badge or, while the
+/// session works, the app's static working mark (`WorkingMarkView`). Nothing
+/// in it moves: no time ticks and the icon plays no burst.
+///
 /// A list row is one accessibility element whose label joins the visible
 /// facts (`combinesAccessibility`); the preview keeps each fact its own
 /// element so its checks can find them.
 final class SessionRowView: UIView {
+    /// How much the row shows: every detail, or one line for a pinned session.
+    enum Layout: Equatable, Sendable {
+        case full
+        case pinned
+    }
+
     struct Content: Equatable {
         let presentation: SessionRowPresentation
         var lockBadge: ScopedLockState = .none
@@ -84,6 +99,7 @@ final class SessionRowView: UIView {
     var textTrailingAnchor: NSLayoutXAxisAnchor { column.trailingAnchor }
 
     private let combinesAccessibility: Bool
+    private let layout: Layout
     private var content: Content?
     private var display = SessionRowDisplay.standard
     private var style = SessionRowStyle.for(ThemeRuntimeState.currentThemeID())
@@ -132,6 +148,8 @@ final class SessionRowView: UIView {
 
     private let statusCluster = UIStackView()
     private let blockedBadge = UIImageView()
+    /// A pinned row's working mark; the full row says "Working" in words alone.
+    private let workingMark: WorkingMarkView?
     private let statusLabel = UILabel()
 
     private var topPadding: NSLayoutConstraint?
@@ -144,8 +162,10 @@ final class SessionRowView: UIView {
     private var lastApplied: (display: SessionRowDisplay, themeID: ThemeID, iconAssetCache: IconAssetCache?)?
     private var clock: Timer?
 
-    init(combinesAccessibility: Bool) {
+    init(combinesAccessibility: Bool, layout: Layout = .full) {
         self.combinesAccessibility = combinesAccessibility
+        self.layout = layout
+        workingMark = layout == .pinned ? WorkingMarkView(textStyle: .caption2) : nil
         super.init(frame: .zero)
         isAccessibilityElement = combinesAccessibility
         buildHierarchy()
@@ -179,7 +199,9 @@ final class SessionRowView: UIView {
             agentIcon: session.launch?.agentIcon,
             iconAssetCache: iconAssetCache
         )
-        announceAttention(needsAttention: status.needsAttention, sessionId: session.id)
+        if layout == .full {
+            announceAttention(needsAttention: status.needsAttention, sessionId: session.id)
+        }
         attentionDot.isHidden = !status.needsAttention
         attentionDot.backgroundColor = style.tint(status)
 
@@ -197,6 +219,12 @@ final class SessionRowView: UIView {
         durableLabel.attributedText = SessionRowText.symbol("infinity", style: .caption2, weight: .semibold, color: colors.comment)
         durableLabel.accessibilityIdentifier = "session.durableMarker.\(session.id)"
         applyCallBadge(content.callBadge, sessionId: session.id)
+        guard layout == .full else {
+            // One line: the status where the time would be, and nothing that ticks.
+            applyStatus(status)
+            setNeedsLayout()
+            return
+        }
         timeLabel.setHiddenIfChanged(!display.showsTime)
         timeLabel.textColor = colors.comment
         updateTime()
@@ -352,6 +380,10 @@ final class SessionRowView: UIView {
             blockedBadge.tintColor = tint
             blockedBadge.accessibilityIdentifier = content.map { "session.attentionBadge.\($0.presentation.session.id)" }
         }
+        if let workingMark {
+            workingMark.setHiddenIfChanged(status != .working)
+            workingMark.apply(palette: style.themeID.palette)
+        }
         statusLabel.text = status.label
         statusLabel.font = UIFont.scaled(.caption2, status.needsAttention ? .semibold : .medium)
         statusLabel.textColor = tint
@@ -406,6 +438,8 @@ final class SessionRowView: UIView {
     /// arrangement changed, and with it the row's height.
     @discardableResult
     private func arrangeDetailRows() -> Bool {
+        // A pinned row is one line: its status sits in the title row.
+        guard layout == .full else { return false }
         let first: [UIView] = [contextCluster, firstSpacer, mirrorIndicator]
         let second: [UIView] = [metricsCluster, secondSpacer, statusCluster]
         let firstHidden = content?.hidesDetails == true
@@ -439,6 +473,8 @@ final class SessionRowView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        // A pinned row has no time and plays no burst.
+        guard layout == .full else { return }
         if window == nil {
             clock?.invalidate()
             clock = nil
@@ -583,10 +619,12 @@ final class SessionRowView: UIView {
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         let titleSpacer = SessionRowSpacer(minWidth: 4)
         titleRow.axis = .horizontal
-        titleRow.alignment = .firstBaseline
+        titleRow.alignment = layout == .full ? .firstBaseline : .center
         titleRow.spacing = 8
         callLabel.isHidden = true
-        [titleLabel, lockLabel, durableLabel, callLabel, titleSpacer, timeLabel].forEach(titleRow.addArrangedSubview)
+        // A pinned row's status sits where the time would.
+        let titleTrailing: UIView = layout == .full ? timeLabel : statusCluster
+        [titleLabel, lockLabel, durableLabel, callLabel, titleSpacer, titleTrailing].forEach(titleRow.addArrangedSubview)
 
         snippetLabel.numberOfLines = 2
         snippetLabel.adjustsFontForContentSizeCategory = true
@@ -634,6 +672,7 @@ final class SessionRowView: UIView {
         statusCluster.alignment = .center
         statusCluster.spacing = Self.detailSpacing
         statusCluster.addArrangedSubview(blockedBadge)
+        if let workingMark { statusCluster.addArrangedSubview(workingMark) }
         statusCluster.addArrangedSubview(statusLabel)
 
         for view in [contextCluster, metricsCluster, statusCluster, mirrorIndicator] as [UIView] {
@@ -650,15 +689,34 @@ final class SessionRowView: UIView {
         column.axis = .vertical
         column.alignment = .fill
         column.translatesAutoresizingMaskIntoConstraints = false
-        [titleRow, snippetLabel, firstRow, secondRow].forEach(column.addArrangedSubview)
+        let lines: [UIView] = layout == .full ? [titleRow, snippetLabel, firstRow, secondRow] : [titleRow]
+        lines.forEach(column.addArrangedSubview)
         addSubview(column)
 
-        let top = column.topAnchor.constraint(equalTo: topAnchor, constant: 2)
-        let bottom = bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: 2)
-        let iconTop = iconContainer.topAnchor.constraint(equalTo: topAnchor, constant: 3)
-        topPadding = top
-        bottomPadding = bottom
-        self.iconTop = iconTop
+        // The full row hangs its lines from the top beside the icon; a pinned
+        // row's one line centers on it, and the row is as tall as the taller.
+        let vertical: [NSLayoutConstraint]
+        if layout == .full {
+            let top = column.topAnchor.constraint(equalTo: topAnchor, constant: 2)
+            let bottom = bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: 2)
+            let iconTop = iconContainer.topAnchor.constraint(equalTo: topAnchor, constant: 3)
+            topPadding = top
+            bottomPadding = bottom
+            self.iconTop = iconTop
+            vertical = [iconTop, bottomAnchor.constraint(greaterThanOrEqualTo: iconContainer.bottomAnchor), top, bottom]
+        } else {
+            let hug = heightAnchor.constraint(equalToConstant: 0)
+            hug.priority = .defaultLow
+            vertical = [
+                hug,
+                iconContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
+                column.centerYAnchor.constraint(equalTo: centerYAnchor),
+                iconContainer.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+                bottomAnchor.constraint(greaterThanOrEqualTo: iconContainer.bottomAnchor),
+                column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+                bottomAnchor.constraint(greaterThanOrEqualTo: column.bottomAnchor),
+            ]
+        }
         // The circle's column and the text past it: `applyIdentity` moves these
         // when the person changes the size while this row is on screen.
         let columnWidth = iconContainer.widthAnchor.constraint(equalToConstant: identity.columnWidth)
@@ -669,12 +727,10 @@ final class SessionRowView: UIView {
         iconColumnHeight = columnHeight
         iconWidth = side
         iconHeight = height
-        NSLayoutConstraint.activate([
+        NSLayoutConstraint.activate(vertical + [
             iconContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
-            iconTop,
             columnWidth,
             columnHeight,
-            bottomAnchor.constraint(greaterThanOrEqualTo: iconContainer.bottomAnchor),
             side,
             height,
             icon.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
@@ -685,8 +741,6 @@ final class SessionRowView: UIView {
             attentionDot.topAnchor.constraint(equalTo: iconContainer.topAnchor, constant: -3),
             column.leadingAnchor.constraint(equalTo: iconContainer.trailingAnchor, constant: SessionRowIdentity.spacing),
             column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.trailingInset),
-            top,
-            bottom,
             providerIcon.widthAnchor.constraint(equalToConstant: 11),
             providerIcon.heightAnchor.constraint(equalToConstant: 11),
             worktreeIcon.widthAnchor.constraint(equalToConstant: 16),

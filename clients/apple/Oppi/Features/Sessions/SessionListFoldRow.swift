@@ -1,28 +1,64 @@
 import UIKit
 
-// MARK: - Stopped fold row
+// MARK: - Fold row
 
-/// The last row of an open thread: "N Stopped" with a chevron, folding the
-/// thread's stopped members open and closed (`SessionThreadStoppedFold`).
-/// A stopped member is history, so it stays behind this row until asked for;
-/// the live members list above it.
+/// What a session list's fold row says: an open thread's "N Stopped", which folds
+/// its stopped members (`SessionThreadStoppedFold`), or Pinned's "N More", which
+/// folds the pins past the first few (`SessionListPinned`). The folded rows list
+/// after the fold row while it is open.
+struct SessionListFoldRow: Equatable {
+    let title: String
+    let isOpen: Bool
+    /// Indent level: one title column in for each, as a thread's child rows.
+    let depth: Int
+    let accessibilityIdentifier: String
+    /// What activating it does, open and closed.
+    let openHint: String
+    let closedHint: String
+
+    /// The last row of an open thread. A stopped member is history, so it stays
+    /// behind this row until asked for; the live members list above it.
+    static func stoppedMembers(_ fold: SessionThreadStoppedFold, depth: Int) -> Self {
+        Self(
+            title: String(localized: "\(fold.count) Stopped"),
+            isOpen: fold.isOpen,
+            depth: depth,
+            accessibilityIdentifier: "thread.stopped.\(fold.rootId)",
+            openHint: String(localized: "Hides the thread's stopped sessions"),
+            closedHint: String(localized: "Shows the thread's stopped sessions")
+        )
+    }
+
+    /// Pinned's row after its first pins, standing for the `count` pins past
+    /// them; it starts on the pinned rows' title column.
+    static func pinned(count: Int, isOpen: Bool) -> Self {
+        Self(
+            title: String(localized: "\(count) More"),
+            isOpen: isOpen,
+            depth: 1,
+            accessibilityIdentifier: "workspace.sessionList.pinned.more",
+            openHint: String(localized: "Hides the other pinned sessions"),
+            closedHint: String(localized: "Shows the other pinned sessions")
+        )
+    }
+}
+
+/// A fold row: the row's words and a chevron, folding its rows open and closed.
 ///
-/// The row sits on the thread's grid, not a card of its own: it starts on the
-/// root row's title column and ends on its trailing text column, one title
-/// column in for its depth, as an open thread's child rows do.
+/// The row sits on the list's grid, not a card of its own: it starts one title
+/// column in for its depth and ends on the rows' trailing text column, as an
+/// open thread's child rows do.
 ///
 /// The whole row is one button. A touch and accessibility activation reach the
-/// same list action, `SessionListRowActions.toggleStoppedMembers`, and the
-/// list owner keeps the open or closed choice. The list never selects this row.
-struct SessionThreadStoppedFoldConfiguration: UIContentConfiguration {
-    let fold: SessionThreadStoppedFold
-    /// Indent level, level with the thread's member rows.
-    let depth: Int
+/// same list action, `toggle`, and the list owner keeps the open or closed
+/// choice. The list never selects this row.
+struct SessionListFoldConfiguration: UIContentConfiguration {
+    let row: SessionListFoldRow
     let themeID: ThemeID
-    let actions: SessionListRowActions
+    let toggle: @MainActor () -> Void
 
     func makeContentView() -> any UIView & UIContentView {
-        SessionThreadStoppedFoldContentView(configuration: self)
+        SessionListFoldContentView(configuration: self)
     }
 
     func updated(for state: any UIConfigurationState) -> Self {
@@ -30,28 +66,27 @@ struct SessionThreadStoppedFoldConfiguration: UIContentConfiguration {
     }
 }
 
-final class SessionThreadStoppedFoldContentView: UIView, UIContentView {
-    private let control = SessionThreadStoppedFoldControl()
+final class SessionListFoldContentView: UIView, UIContentView {
+    private let control = SessionListFoldControl()
     private let chevron = UIImageView()
     private let titleLabel = UILabel()
-    private var applied: SessionThreadStoppedFoldConfiguration
+    private var applied: SessionListFoldConfiguration
     private var leadingConstraint: NSLayoutConstraint?
     private var identityObserver: NSObjectProtocol?
 
     var configuration: UIContentConfiguration {
         get { applied }
         set {
-            guard let configuration = newValue as? SessionThreadStoppedFoldConfiguration else { return }
+            guard let configuration = newValue as? SessionListFoldConfiguration else { return }
             apply(configuration)
         }
     }
 
-    init(configuration: SessionThreadStoppedFoldConfiguration) {
+    init(configuration: SessionListFoldConfiguration) {
         applied = configuration
         super.init(frame: .zero)
         control.onActivate = { [weak self] in
-            guard let self else { return }
-            applied.actions.toggleStoppedMembers(applied.fold)
+            self?.applied.toggle()
         }
         chevron.setContentHuggingPriority(.required, for: .horizontal)
         chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -104,9 +139,9 @@ final class SessionThreadStoppedFoldContentView: UIView, UIContentView {
         }
     }
 
-    /// The fold starts where the thread's member rows at its depth do.
+    /// The fold starts where a row at its depth does.
     private func applyIndent() {
-        leadingConstraint?.constant = SessionRowIdentity.current.indent(forDepth: applied.depth)
+        leadingConstraint?.constant = SessionRowIdentity.current.indent(forDepth: applied.row.depth)
         setNeedsLayout()
     }
 
@@ -114,33 +149,30 @@ final class SessionThreadStoppedFoldContentView: UIView, UIContentView {
     required init?(coder: NSCoder) { nil }
 
     /// Everything the row shows or announces is set here, so a reused cell keeps nothing of
-    /// its last thread: identifier, label, value, hint, and indent.
-    private func apply(_ configuration: SessionThreadStoppedFoldConfiguration) {
+    /// its last fold: identifier, label, value, hint, and indent.
+    private func apply(_ configuration: SessionListFoldConfiguration) {
         applied = configuration
-        let fold = configuration.fold
+        let row = configuration.row
         let colors = SessionRowStyle.for(configuration.themeID).colors
         applyIndent()
         control.backgroundColor = colors.bgHighlight.withAlphaComponent(0.45)
         chevron.image = UIImage.scaledSymbol(
-            fold.isOpen ? "chevron.down" : "chevron.right", style: .caption1, weight: .semibold
+            row.isOpen ? "chevron.down" : "chevron.right", style: .caption1, weight: .semibold
         )
         chevron.tintColor = colors.comment
-        let title = String(localized: "\(fold.count) Stopped")
-        titleLabel.text = title
+        titleLabel.text = row.title
         titleLabel.textColor = colors.comment
 
-        control.accessibilityIdentifier = "thread.stopped.\(fold.rootId)"
-        control.accessibilityLabel = title
-        control.accessibilityValue = fold.isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")
-        control.accessibilityHint = fold.isOpen
-            ? String(localized: "Hides the thread's stopped sessions")
-            : String(localized: "Shows the thread's stopped sessions")
+        control.accessibilityIdentifier = row.accessibilityIdentifier
+        control.accessibilityLabel = row.title
+        control.accessibilityValue = row.isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")
+        control.accessibilityHint = row.isOpen ? row.openHint : row.closedHint
         accessibilityElements = [control]
     }
 }
 
 /// The row's button: a touch inside it and accessibility activation both run `onActivate`.
-final class SessionThreadStoppedFoldControl: UIControl {
+final class SessionListFoldControl: UIControl {
     var onActivate: (() -> Void)?
 
     override init(frame: CGRect) {

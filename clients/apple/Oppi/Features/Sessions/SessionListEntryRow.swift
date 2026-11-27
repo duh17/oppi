@@ -66,8 +66,8 @@ extension Confirmation {
 }
 
 /// One session-list entry, drawn the same in All Sessions and workspace lists:
-/// the session row, then its Thread strip or a link to the thread it belongs
-/// to. The collection owns the row-body tap (selection), the trailing swipes,
+/// the session row (one line for a pinned session, `SessionRowView.Layout`),
+/// then its Thread strip or a link to the thread it belongs to. The collection owns the row-body tap (selection), the trailing swipes,
 /// and the long-press menu (`SessionListRowMenus`). The row keeps its
 /// accessibility activation. The strip folds the thread open and closed, and the
 /// link opens the thread's root chat; each is a control of its own, so a swipe
@@ -92,7 +92,7 @@ struct SessionListEntryConfiguration: UIContentConfiguration {
 
 final class SessionListEntryContentView: UIView, UIContentView {
     private let stack = UIStackView()
-    private let rowView = SessionRowView(combinesAccessibility: true)
+    private let rowView: SessionRowView
     /// One Thread control and the slot that carries it. Made on first use: most rows have neither.
     private struct ThreadControl<Control: UIControl> {
         let control: Control
@@ -120,6 +120,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
 
     init(configuration: SessionListEntryConfiguration) {
         applied = configuration
+        rowView = SessionRowView(combinesAccessibility: true, layout: configuration.row.layout)
         super.init(frame: .zero)
         rowView.accessibilityTraits = .button
         rowView.onActivate = { [weak self] in
@@ -143,10 +144,11 @@ final class SessionListEntryContentView: UIView, UIContentView {
         // tall proposed size would otherwise stretch them.
         let hug = heightAnchor.constraint(equalToConstant: 0)
         hug.priority = .defaultLow
+        let inset = configuration.row.layout == .full ? Self.verticalInset : Self.pinnedVerticalInset
         NSLayoutConstraint.activate([
             hug,
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalInset),
-            bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: Self.verticalInset),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: inset),
+            bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: inset),
             leading,
             stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
         ])
@@ -195,6 +197,14 @@ final class SessionListEntryContentView: UIView, UIContentView {
     }
 
     static let verticalInset: CGFloat = 15
+    /// A pinned row's one line keeps a standard row's height at the smallest icon.
+    static let pinnedVerticalInset: CGFloat = 4
+
+    /// A cell keeps this view only for a row of the same layout: the row view is
+    /// built for one.
+    func supports(_ configuration: any UIContentConfiguration) -> Bool {
+        (configuration as? SessionListEntryConfiguration)?.row.layout == applied.row.layout
+    }
 
     /// The separator starts under the title, past the identity icon.
     override func didMoveToSuperview() {
