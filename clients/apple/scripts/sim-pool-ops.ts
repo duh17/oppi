@@ -144,7 +144,10 @@ export type PoolConfig = {
   maxSlot: number;
   /** Days a shut-down, unclaimed pool simulator may sit unused before retirement deletes it; 0 disables it. */
   retireDays: number;
-  /** GiB a shut-down pool simulator's data may hold before its caches are cleared; 0 disables the cap. */
+  /**
+   * GiB a shut-down pool simulator's data may hold before its caches are cleared; 0 disables the cap.
+   * 24 leaves room for a busy slot, which holds 13-16 GiB without the caches clearing frees.
+   */
   deviceCapGb: number;
 };
 
@@ -586,7 +589,10 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     maxBooted: parsePositiveInt(env.OPPI_SIM_POOL_MAX_BOOTED ?? "6", "OPPI_SIM_POOL_MAX_BOOTED", 0),
     maxSlot,
     retireDays: parseNonNegativeNumber(env.OPPI_SIM_POOL_RETIRE_DAYS ?? "14", "OPPI_SIM_POOL_RETIRE_DAYS"),
-    deviceCapGb: parseNonNegativeNumber(env.OPPI_SIM_POOL_DEVICE_CAP_GB ?? "12", "OPPI_SIM_POOL_DEVICE_CAP_GB"),
+    // Above what a busy slot holds once its caches are cleared (13-16 GiB, most of it uuidtext,
+    // which retirement keeps), so the cap catches runaway growth instead of the slots that run
+    // most: a slot deleted here pays its first boot again, serialized under sim-first-boot.
+    deviceCapGb: parseNonNegativeNumber(env.OPPI_SIM_POOL_DEVICE_CAP_GB ?? "24", "OPPI_SIM_POOL_DEVICE_CAP_GB"),
   };
 }
 
@@ -3093,9 +3099,10 @@ delete', drops the slot's state file so the next run creates the device again
 has no lastUsedAt and is left alone.
 
 In the same pass, a shut-down, unclaimed pool simulator holding more than
-OPPI_SIM_POOL_DEVICE_CAP_GB (12 GiB; 0 turns the cap off) first loses its
+OPPI_SIM_POOL_DEVICE_CAP_GB (24 GiB; 0 turns the cap off) first loses its
 symbolication cache and data/var/db/diagnostics, then is measured again and
-deleted if it is still over. data/var/db/uuidtext is left alone.
+deleted if it is still over. data/var/db/uuidtext is left alone, so a busy
+slot rests at 13-16 GiB and only runaway growth trips the cap.
 
 Every pool shutdown (reap, shutdown-idle, release, boot capacity) also deletes
 that simulator's data/Library/Caches/com.apple.coresymbolicationd, which grows

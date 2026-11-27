@@ -928,9 +928,7 @@ export async function reapOnce(config: PoolConfig, session: CommandSession): Pro
     });
     failed ||= outcome === "failed";
   }
-  if (config.idleMinutes > 0) {
-    failed = (await reapClaims(session, config, devices)).failed || failed;
-  }
+  failed = (await reapClaims(session, config, devices)).failed || failed;
   // Retirement is part of the reaper, and shares its device list: a simulator the
   // idle pass just shut down is caught by the next pass (or `sim-pool.sh retire`).
   failed = (await retireOnce(session, config, devices)).failed || failed;

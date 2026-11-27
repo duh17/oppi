@@ -505,9 +505,9 @@ describe("sim-pool checkout targeting", () => {
     expect([raised.slotStart, raised.count, raised.maxSlot]).toEqual([71, 2, 80]);
   });
 
-  test("retirement defaults to 14 days and 12 GiB, fractions count, 0 turns each off", () => {
+  test("retirement defaults to 14 days and 24 GiB, fractions count, 0 turns each off", () => {
     const plain = loadConfig({}, process.cwd(), scriptDir);
-    expect([plain.retireDays, plain.deviceCapGb]).toEqual([14, 12]);
+    expect([plain.retireDays, plain.deviceCapGb]).toEqual([14, 24]);
     const fractional = loadConfig({ OPPI_SIM_POOL_RETIRE_DAYS: "0.0001" }, process.cwd(), scriptDir);
     expect(fractional.retireDays).toBeCloseTo(0.0001);
     const off = loadConfig(
