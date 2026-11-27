@@ -377,33 +377,26 @@ enum TimelineScrollCoordinator {
             scrollController.updateNearBottom(distanceFromBottom <= nearBottomThreshold)
         }
 
-        let visibleRect = CGRect(
-            x: collectionView.contentOffset.x,
-            y: collectionView.contentOffset.y,
-            width: collectionView.bounds.width,
-            height: collectionView.bounds.height
-        )
-        let firstVisible = collectionView.indexPathsForVisibleItems
-            .compactMap { indexPath -> (indexPath: IndexPath, attributes: UICollectionViewLayoutAttributes)? in
-                guard indexPath.item < currentIDs.count else { return nil }
-                let id = currentIDs[indexPath.item]
-                guard id != ChatTimelineController.loadMoreID,
-                      id != ChatTimelineController.workingIndicatorID,
-                      let attributes = collectionView.layoutAttributesForItem(at: indexPath),
-                      attributes.frame.intersects(visibleRect) else {
-                    return nil
-                }
-                return (indexPath, attributes)
+        // The row the detached pin keeps (`firstReadRow`), so a restore of
+        // this position and the layout's pin never disagree about which row
+        // holds still.
+        let firstRead = collectionView.firstReadRow { indexPath in
+            guard indexPath.item < currentIDs.count else { return nil }
+            let id = currentIDs[indexPath.item]
+            guard id != ChatTimelineController.loadMoreID,
+                  id != ChatTimelineController.workingIndicatorID else {
+                return nil
             }
-            .min { lhs, rhs in lhs.attributes.frame.minY < rhs.attributes.frame.minY }
+            return id
+        }
 
-        guard let firstVisible else {
+        guard let firstRead else {
             scrollController.updateViewportAnchor(itemID: nil, relativeY: nil)
             return distanceFromBottom
         }
 
-        let renderedID = currentIDs[firstVisible.indexPath.item]
-        let relativeY = firstVisible.attributes.frame.minY - collectionView.contentOffset.y
+        let renderedID = firstRead.itemID
+        let relativeY = firstRead.attributes.frame.minY - collectionView.contentOffset.y
         let fullTimelineID = fullTimelineIDForRenderedID?(renderedID) ?? renderedID
         scrollController.updateViewportAnchor(itemID: fullTimelineID, relativeY: relativeY)
 

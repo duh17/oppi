@@ -210,32 +210,7 @@ final class AnchoredCollectionView: UICollectionView {
             return
         }
 
-        // Pin the first row the reader sees: below the top chrome, not one
-        // realized under the translucent bar. A row hidden there can still
-        // resize (late output, markdown re-layout), and pinning it pushed the
-        // row an outline jump had just landed on down by that growth.
-        let insets = adjustedContentInset
-        let readingRect = CGRect(
-            x: contentOffset.x,
-            y: contentOffset.y + insets.top,
-            width: bounds.width,
-            height: max(bounds.height - insets.top - insets.bottom, 1)
-        )
-        let visibleRect = CGRect(origin: contentOffset, size: bounds.size)
-        let rows = indexPathsForVisibleItems
-            .compactMap { indexPath -> (indexPath: IndexPath, attributes: UICollectionViewLayoutAttributes, itemID: String)? in
-                guard let attributes = layoutAttributesForItem(at: indexPath),
-                      attributes.frame.intersects(visibleRect),
-                      let itemID = stableItemID(at: indexPath) else {
-                    return nil
-                }
-                return (indexPath, attributes, itemID)
-            }
-        let readRows = rows.filter { $0.attributes.frame.intersects(readingRect) }
-        let candidate = (readRows.isEmpty ? rows : readRows)
-            .min { $0.attributes.frame.minY < $1.attributes.frame.minY }
-
-        guard let candidate else {
+        guard let candidate = firstReadRow(itemID: stableItemID(at:)) else {
             detachedAnchorIP = nil
             detachedAnchorItemID = nil
             return
@@ -679,5 +654,42 @@ final class AnchoredCollectionView: UICollectionView {
         isApplyingAnchorCorrection = true
         contentOffset.y = targetOffsetY
         isApplyingAnchorCorrection = false
+    }
+}
+
+extension UICollectionView {
+    /// The first row the reader sees: the topmost timeline row in the band
+    /// between the top chrome and the footer, not one realized under the
+    /// translucent bar; the topmost visible row when none is in that band.
+    /// A row hidden under the bar can still resize (late output, markdown
+    /// re-layout), and pinning it pushed the row an outline jump had just
+    /// landed on down by that growth. The detached pin
+    /// (`AnchoredCollectionView.captureDetachedAnchor`) and the saved reading
+    /// position (`TimelineScrollCoordinator.updateScrollState`) both take this
+    /// row, so a position restored while the chat is resized (a file pane
+    /// over it) is the one its layout keeps when the width comes back.
+    func firstReadRow(
+        itemID: (IndexPath) -> String?
+    ) -> (indexPath: IndexPath, attributes: UICollectionViewLayoutAttributes, itemID: String)? {
+        let insets = adjustedContentInset
+        let readingRect = CGRect(
+            x: contentOffset.x,
+            y: contentOffset.y + insets.top,
+            width: bounds.width,
+            height: max(bounds.height - insets.top - insets.bottom, 1)
+        )
+        let visibleRect = CGRect(origin: contentOffset, size: bounds.size)
+        let rows = indexPathsForVisibleItems
+            .compactMap { indexPath -> (indexPath: IndexPath, attributes: UICollectionViewLayoutAttributes, itemID: String)? in
+                guard let attributes = layoutAttributesForItem(at: indexPath),
+                      attributes.frame.intersects(visibleRect),
+                      let id = itemID(indexPath) else {
+                    return nil
+                }
+                return (indexPath, attributes, id)
+            }
+        let readRows = rows.filter { $0.attributes.frame.intersects(readingRect) }
+        return (readRows.isEmpty ? rows : readRows)
+            .min { $0.attributes.frame.minY < $1.attributes.frame.minY }
     }
 }

@@ -413,6 +413,11 @@ final class ChatScrollController: NSObject {
     /// Navigation restoration remains armed until the user explicitly moves,
     /// allowing a later authoritative history refresh to restore the same
     /// stable context again instead of reverting to the tail.
+    /// Without one, the chat's live position decides (`reentryIntent`): a
+    /// reload under a chat the reader is already in (a dropped stream's
+    /// reconnect reloads the timeline; a durable snapshot replaces it) keeps a
+    /// detached reader's row, even while a panel covers the chat, and only a
+    /// reader at the tail lands on the new bottom.
     /// `availableFullTimelineItemIDs` must be the full timeline order, not the
     /// currently rendered suffix window.
     func initialPlacement(
@@ -422,7 +427,7 @@ final class ChatScrollController: NSObject {
         guard needsInitialScroll else { return nil }
         guard !availableFullTimelineItemIDs.isEmpty || bottomItemID != nil else { return nil }
 
-        switch navigationRestoration {
+        switch reentryIntent?.restoration {
         case .liveTail:
             needsInitialScroll = false
             return prepareBottomPlacement(bottomItemID: bottomItemID)
