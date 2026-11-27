@@ -169,7 +169,10 @@ enum SessionRowPresentationBuilder {
         SessionRowPresentation(
             session: session,
             pendingAskCount: pendingAskCount,
-            attentionText: attentionText(for: pendingAsk) ?? attentionText(forPendingAskCount: pendingAskCount),
+            attentionText: attentionText(for: pendingAsk) ?? attentionText(
+                forPendingAskCount: pendingAskCount,
+                status: SessionStatusKind.resolve(session: session, pendingAskCount: pendingAskCount, seenAt: seenAt)
+            ),
             workspaceContext: normalizedWorkspaceContext(workspaceContext),
             modelSummaries: modelSummaries(for: session, catalogModels: catalogModels),
             seenAt: seenAt,
@@ -192,8 +195,15 @@ enum SessionRowPresentationBuilder {
         return "question: \(truncated)"
     }
 
-    static func attentionText(forPendingAskCount pendingAskCount: Int) -> String? {
-        pendingAskCount > 0 ? "question pending" : nil
+    /// What a waiting session's row says under its name: the same kind of wait its status
+    /// badge names, so an approval never reads as a question.
+    static func attentionText(forPendingAskCount pendingAskCount: Int, status: SessionStatusKind) -> String? {
+        guard pendingAskCount > 0 else { return nil }
+        switch status {
+        case .needsApproval: return "approval pending"
+        case .signIn: return "sign-in pending"
+        default: return "question pending"
+        }
     }
 
     static func modelSummaries(

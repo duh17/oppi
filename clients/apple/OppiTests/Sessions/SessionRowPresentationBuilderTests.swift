@@ -61,6 +61,21 @@ struct SessionRowPresentationBuilderTests {
         #expect(presentation.attentionText == "question: Which branch should I use?")
     }
 
+    /// The line under a waiting session's name names the same wait as its status badge.
+    @Test(arguments: [
+        (ProgramStatusKind.permission, SessionStatusKind.needsApproval, "approval pending"),
+        (.question, .question, "question pending"),
+        (.auth, .signIn, "sign-in pending"),
+    ])
+    func pendingRequestTextMatchesTheStatusBadge(kind: ProgramStatusKind, status: SessionStatusKind, text: String) {
+        var session = makeSession(id: "root", status: .busy)
+        session.programStatus = ProgramStatus(state: .blocked, kind: kind, since: Date())
+        let presentation = SessionRowPresentationBuilder.make(session: session, pendingAskCount: 1)
+
+        #expect(presentation.statusKind == status)
+        #expect(presentation.attentionText == text)
+    }
+
     @Test func workspaceContextIsTrimmedAndCarriedToRowPresentation() {
         let session = makeSession(id: "root", status: .ready)
         let presentation = SessionRowPresentationBuilder.make(

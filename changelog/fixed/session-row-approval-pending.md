@@ -1,0 +1,1 @@
+- **Client:** A session waiting for an approval says "approval pending" under its name, and one waiting for a sign-in says "sign-in pending", to match its status; only a question says "question pending".
