@@ -616,7 +616,11 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
                 ticks = (0 ... max(count, 0)).map { .number(bins.start + Double($0) * bins.step) }
                 step = bins.step
             } else {
-                ticks = scale.ticks(count: count).map { .number($0) }
+                // Time ticks no closer than the data's spacing or the unit the label writes,
+                // so a `%d` axis over daily rows labels each day once.
+                let format = plan.axis.format ?? resolved.timeUnit?.defaultFormat
+                let minimum = [resolved.timeGrain, format.flatMap(VegaLiteTimeFormat.finestUnit)].compactMap { $0 }.max()
+                ticks = scale.ticks(count: count, minimum: minimum).map { .number($0) }
             }
         case .band(let band):
             ticks = plan.axis.values ?? band.domain

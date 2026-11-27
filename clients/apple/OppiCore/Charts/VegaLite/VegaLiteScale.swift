@@ -53,7 +53,8 @@ struct VegaLiteContinuousScale: Equatable, Sendable {
     var lowerDomain: Double { min(domain.0, domain.1) }
     var upperDomain: Double { max(domain.0, domain.1) }
 
-    func ticks(count: Int) -> [Double] {
+    /// About `count` ticks; a time scale's never closer than `minimum`.
+    func ticks(count: Int, minimum: VegaLiteTimeTicks.Unit? = nil) -> [Double] {
         let lo = lowerDomain, hi = upperDomain
         switch kind {
         case .linear, .sqrt:
@@ -61,7 +62,7 @@ struct VegaLiteContinuousScale: Equatable, Sendable {
         case .log:
             return Self.logTicks(lo, hi, count: count)
         case .time, .utc:
-            return VegaLiteTimeTicks.ticks(lo, hi, count: count, utc: kind == .utc).map(\.value)
+            return VegaLiteTimeTicks.ticks(lo, hi, count: count, utc: kind == .utc, minimum: minimum).map(\.value)
         }
     }
 
@@ -147,7 +148,12 @@ struct VegaLiteContinuousScale: Equatable, Sendable {
 /// d3-time's tick intervals: the coarsest interval that still gives about
 /// `count` ticks, aligned to calendar boundaries.
 enum VegaLiteTimeTicks {
-    private enum Unit { case second, minute, hour, day, week, month, year }
+    /// Calendar units, finest first.
+    enum Unit: Int, Comparable, Sendable {
+        case second, minute, hour, day, week, month, year
+
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
 
     private static let intervals: [(Unit, Int, Double)] = [
         (.second, 1, 1e3), (.second, 5, 5e3), (.second, 15, 15e3), (.second, 30, 30e3),
@@ -161,17 +167,21 @@ enum VegaLiteTimeTicks {
         let value: Double
     }
 
-    static func ticks(_ start: Double, _ stop: Double, count: Int, utc: Bool) -> [Tick] {
+    /// `minimum` keeps ticks at least a unit apart: d3 would tick a week of
+    /// daily rows every 12 hours on a wide axis, putting ticks between the
+    /// rows and, under a `%d` format, writing every day twice.
+    static func ticks(_ start: Double, _ stop: Double, count: Int, utc: Bool, minimum: Unit? = nil) -> [Tick] {
         guard start.isFinite, stop.isFinite, stop > start else { return start.isFinite ? [Tick(value: start)] : [] }
         let target = (stop - start) / Double(max(1, count))
-        var choice = intervals[intervals.count - 1]
+        let candidates = minimum.map { minimum in intervals.filter { $0.0 >= minimum } } ?? intervals
+        var choice = candidates[candidates.count - 1]
         var yearStep = 1
-        if let index = intervals.firstIndex(where: { $0.2 >= target }) {
+        if let index = candidates.firstIndex(where: { $0.2 >= target }) {
             if index > 0 {
-                let below = intervals[index - 1]
-                choice = target / below.2 < intervals[index].2 / target ? below : intervals[index]
+                let below = candidates[index - 1]
+                choice = target / below.2 < candidates[index].2 / target ? below : candidates[index]
             } else {
-                choice = intervals[index]
+                choice = candidates[index]
             }
         } else {
             let years = target / 3.1536e10
@@ -191,6 +201,39 @@ enum VegaLiteTimeTicks {
             guardCount += 1
         }
         return ticks
+    }
+
+    /// The coarsest unit every instant in `milliseconds` falls on (midnight:
+    /// `.day`, the 1st at midnight: `.month`), the spacing the data can have;
+    /// nil when one falls between seconds, or there is none. Weeks are skipped:
+    /// days are finer and always hold.
+    static func grain(of milliseconds: some Sequence<Double>, utc: Bool) -> Unit? {
+        let calendar = VegaLiteTimeFormat.calendar(utc: utc)
+        var grain: Unit?
+        var seen = Set<Double>()
+        for ms in milliseconds where ms.isFinite && seen.insert(ms).inserted {
+            guard ms.truncatingRemainder(dividingBy: 1000) == 0 else { return nil }
+            let unit: Unit
+            if ms.truncatingRemainder(dividingBy: 60_000) != 0 {
+                // A zone is offset by whole minutes: a second off the minute is off it everywhere.
+                return .second
+            } else {
+                let date = Date(timeIntervalSince1970: ms / 1000)
+                let local = ms + Double(calendar.timeZone.secondsFromGMT(for: date)) * 1000
+                if local.truncatingRemainder(dividingBy: 3_600_000) != 0 {
+                    unit = .minute
+                } else if local.truncatingRemainder(dividingBy: 86_400_000) != 0 {
+                    unit = .hour
+                } else if let grain, grain <= .day {
+                    unit = .day
+                } else {
+                    let c = calendar.dateComponents([.month, .day], from: date)
+                    unit = c.day != 1 ? .day : (c.month != 1 ? .month : .year)
+                }
+            }
+            grain = min(grain ?? unit, unit)
+        }
+        return grain
     }
 
     private static func component(_ unit: Unit) -> Calendar.Component {

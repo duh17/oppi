@@ -44,6 +44,8 @@ struct VegaLiteScales {
         let timeUnit: VegaLiteTimeUnit?
         /// Layer indexes drawn with this scale.
         let layers: [Int]
+        /// A time scale's data spacing (`VegaLiteTimeTicks.grain`): its axis ticks no finer.
+        var timeGrain: VegaLiteTimeTicks.Unit?
     }
 
     private(set) var resolved: [Key: Resolved] = [:]
@@ -147,8 +149,13 @@ struct VegaLiteScales {
                 stacked: layerIndexes.contains { stacks[$0]?.measure == key.channel },
                 categoryColors: chart.categoryColors
             )
+            var timeGrain: VegaLiteTimeTicks.Unit?
+            if case .continuous(let continuous) = scale, continuous.kind == .time || continuous.kind == .utc {
+                timeGrain = VegaLiteTimeTicks.grain(of: values.lazy.compactMap(\.finiteNumber), utc: continuous.kind == .utc)
+            }
             resolved[key] = Resolved(
-                scale: scale, type: type, defs: defs, isTime: isTime, isUTC: isUTC, timeUnit: unit, layers: layerIndexes
+                scale: scale, type: type, defs: defs, isTime: isTime, isUTC: isUTC, timeUnit: unit, layers: layerIndexes,
+                timeGrain: timeGrain
             )
         }
         // A grouped mark nests an offset band inside each position band: Vega-Lite
@@ -200,7 +207,7 @@ struct VegaLiteScales {
             }
             moved.resolved[key] = Resolved(
                 scale: scale, type: entry.type, defs: entry.defs, isTime: entry.isTime, isUTC: entry.isUTC,
-                timeUnit: entry.timeUnit, layers: entry.layers
+                timeUnit: entry.timeUnit, layers: entry.layers, timeGrain: entry.timeGrain
             )
         }
         return moved

@@ -152,7 +152,11 @@ final class NativeVegaLiteBlockView: UIView {
             guard let self else { return }
             let before = self.document.map(self.drawn)?.identity
             self.highlight = highlight
-            if let document = self.document, self.drawn(document).identity != before, self.imageView.image != nil {
+            // Also while a raster is out: it is of the chart before this highlight,
+            // and its result is dropped, so without a new one the block would wait
+            // on "Drawing chart…" for good (a tap elsewhere, or joining a document
+            // that has a highlight, while this chart draws).
+            if let document = self.document, self.drawn(document).identity != before {
                 self.renderForCurrentWidth()
             }
         }

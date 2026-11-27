@@ -168,6 +168,60 @@ struct VegaLiteLinkingTests {
         #expect(first.chart.summary == nil)
     }
 
+    /// Two charts of a note over one file, read ahead together. A tap in a
+    /// third chart highlights the iPhone rows while one draws off the main
+    /// thread, and the other joins the note (a reader's cell coming on screen)
+    /// while it draws: both still finish, never left on "Drawing chart…".
+    @MainActor
+    @Test(.timeLimit(.minutes(1)))
+    func aHighlightArrivingWhileChartsDrawStillLetsThemDraw() async throws {
+        let file = TestServedFile(Data("""
+        day,device,metric,value
+        2026-11-20,iPhone,foreground s,1200
+        2026-11-20,iPad,foreground s,600
+        2026-11-21,iPhone,foreground s,1300
+        2026-11-21,iPad,background s,700
+
+        """.utf8))
+        let access = MarkdownResourceAccess(
+            identity: .init(serverID: "server-1", workspaceID: UUID().uuidString),
+            fetchWorkspaceFile: { _, path, held in try file.read(at: path, holding: held) }
+        )
+        let source = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "dashboards")
+        let bars = #"{"data": {"url": "data/daily.csv"}, "mark": "bar", "encoding": {"x": {"field": "day", "type": "ordinal"}, "y": {"field": "value", "type": "quantitative", "aggregate": "sum"}, "color": {"field": "device", "type": "nominal"}}}"#
+        let panels = #"{"data": {"url": "data/daily.csv"}, "facet": {"field": "metric", "type": "nominal"}, "columns": 2, "spec": {"mark": "line", "encoding": {"x": {"field": "day", "type": "temporal"}, "y": {"field": "value", "type": "quantitative"}, "color": {"field": "device", "type": "nominal"}}}}"#
+        let note = "```vega-lite\n\(bars)\n```\n\n```vega-lite\n\(panels)\n```\n"
+        // A block asks for its chart while the note reads ahead: it joins that preparation.
+        let joined = Task { @MainActor in await VegaLiteChartLoader.load(code: bars, source: source) }
+        await VegaLiteChartLoader.prefetch(document: note, source: source)
+        guard case .chart = await joined.value else {
+            Issue.record("the chart prepared")
+            return
+        }
+
+        let scope = AssistantMarkdownContentView()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 744, height: 1133))
+        defer { hideTestWindow(window) }
+        window.addSubview(scope)
+        scope.frame = window.bounds
+        window.makeKeyAndVisible()
+        func isDrawn(_ block: NativeVegaLiteBlockView) -> Bool { block.accessibilityIdentifier == "vegaLite.chart.open" }
+
+        let onScreen = NativeVegaLiteBlockView()
+        scope.addSubview(onScreen)
+        onScreen.applyAsChart(code: bars, source: source, palette: ThemeID.dark.palette, availableWidth: 700, drawsSynchronously: true)
+        try #require(!isDrawn(onScreen), "its raster is still being drawn")
+        scope.vegaLiteSelections.toggleHighlight(["device": .value(.string("iPhone"))], from: scope)
+
+        let arriving = NativeVegaLiteBlockView()
+        arriving.applyAsChart(code: panels, source: source, palette: ThemeID.dark.palette, availableWidth: 700, drawsSynchronously: true)
+        try #require(!isDrawn(arriving), "its raster is still being drawn")
+        scope.addSubview(arriving)
+
+        let drew = await waitForMainActorCondition(timeout: .seconds(10)) { isDrawn(onScreen) && isDrawn(arriving) }
+        #expect(drew, "both charts drew: \(isDrawn(onScreen)), \(isDrawn(arriving))")
+    }
+
     // MARK: Maps
 
     private static let geojson = #"""

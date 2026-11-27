@@ -302,6 +302,35 @@ enum VegaLiteTimeFormat {
         return out
     }
 
+    /// The finest calendar unit `specifier` writes (`%d`: `.day`, `%b %Y`:
+    /// `.month`): ticks closer than that would repeat a label. Nil when it
+    /// writes no unit, or below a second.
+    static func finestUnit(_ specifier: String) -> VegaLiteTimeTicks.Unit? {
+        var finest: VegaLiteTimeTicks.Unit?
+        var chars = specifier.makeIterator()
+        while let char = chars.next() {
+            guard char == "%", var directive = chars.next() else { continue }
+            if directive == "-" || directive == "_" || directive == "0" {
+                guard let next = chars.next() else { break }
+                directive = next
+            }
+            let unit: VegaLiteTimeTicks.Unit
+            switch directive {
+            case "L", "f", "Q": return nil
+            case "S", "s": unit = .second
+            case "M": unit = .minute
+            case "H", "I": unit = .hour
+            case "a", "A", "d", "e", "j", "u", "w": unit = .day
+            case "U", "W", "V": unit = .week
+            case "b", "B", "h", "m", "q": unit = .month
+            case "y", "Y": unit = .year
+            default: continue
+            }
+            finest = min(finest ?? unit, unit)
+        }
+        return finest
+    }
+
     /// Vega's multi-format for time axis ticks: the coarsest unit the instant
     /// sits on decides the label.
     static func multiFormat(_ milliseconds: Double, utc: Bool) -> String {

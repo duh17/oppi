@@ -129,6 +129,53 @@ struct VegaLiteDashboardReadabilityTests {
         #expect(!labels.contains { $0.contains("2022") || $0.contains("2032") })
     }
 
+    /// A week of daily rows on a phone-wide axis: d3 alone ticks every 12 hours.
+    private static func daily(format: String?) -> String {
+        let axis = format.map { #", "axis": {"format": "\#($0)"}"# } ?? ""
+        let values = (20 ... 25).map { #"{"day": "2026-11-\#($0)", "value": \#($0 * 100)}"# }.joined(separator: ",")
+        return #"""
+        {"data": {"values": [\#(values)]}, "mark": {"type": "line", "point": true},
+         "encoding": {"x": {"field": "day", "type": "temporal", "title": null\#(axis)}, "y": {"field": "value", "type": "quantitative"}}}
+        """#
+    }
+
+    /// The x axis's labels, left to right: the text centred under the plot.
+    private func xLabels(_ drawn: VegaLiteLayout) -> [String] {
+        let plot = drawn.interaction.plot
+        return drawn.items.compactMap { item -> (CGFloat, String)? in
+            if case .text(let text, _) = item, text.align == .center, text.origin.y > plot.maxY { return (text.origin.x, text.string) }
+            return nil
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    @Test func dailyRowsTickOncePerDayUnderADayFormat() throws {
+        let labels = xLabels(layout(try chart(Self.daily(format: "%d"))))
+        #expect(labels == ["20", "21", "22", "23", "24", "25"], "each day labelled once: \(labels)")
+    }
+
+    @Test func dailyRowsTickNoFinerThanADayWithoutAFormat() throws {
+        let drawn = layout(try chart(Self.daily(format: nil)), width: 700)
+        let plot = drawn.interaction.plot
+        // The x grid: a vertical line the plot's height per tick (the first shares its x with the y axis).
+        let ticks = Set(drawn.items.compactMap { item -> CGFloat? in
+            if case .segment(let a, let b, _, _, _, _) = item, a.x == b.x, abs(a.y - plot.minY) < 0.5, abs(b.y - plot.maxY) < 0.5 { return a.x }
+            return nil
+        })
+        #expect(ticks.count == 6, "a tick on each of the six days, none between: \(ticks.sorted())")
+    }
+
+    @Test func aMonthFormatTicksMonthsOverSixHourlyRows() throws {
+        // Rows every six hours for 45 days, a month label: the format's unit decides.
+        let values = (0 ..< 4 * 45).map { #"{"t": \#(Double($0) * 21_600_000 + 1_767_225_600_000), "v": 1}"# }.joined(separator: ",")
+        let spec = #"""
+        {"data": {"values": [\#(values)]}, "mark": "line",
+         "encoding": {"x": {"field": "t", "type": "temporal", "title": null, "axis": {"format": "%b"}}, "y": {"field": "v", "type": "quantitative"}}}
+        """#
+        let labels = xLabels(layout(try chart(spec), width: 700))
+        #expect(!labels.isEmpty)
+        #expect(labels.count == Set(labels).count, "no month written twice: \(labels)")
+    }
+
     // MARK: Inline height
 
     @Test func aNoteShowsAChartAtItsOwnHeightUpToTwoScreens() {

@@ -1,0 +1,1 @@
+- **Client:** A chart's time axis ticks no closer than its rows or its label's unit: a week of daily rows under a `"format": "%d"` axis labels each day once ("20 21 22") instead of twice ("20 20 21 21"), and rows at midnight never get a "12 PM" tick between them.
