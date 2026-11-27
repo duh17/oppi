@@ -40,14 +40,16 @@ enum VegaLiteFailure: Error, Equatable, Sendable {
     case outside(String)
     /// Over a load, row, mark, or time budget.
     case tooLarge(String)
-    /// A data file could not be read.
-    case unavailable(String)
+    /// A data file could not be read. `isFinal` when the server answered for
+    /// the file itself (it is not there, or it is refused), so reading it
+    /// again gets the same answer.
+    case unavailable(String, isFinal: Bool = false)
     /// The chart engine is still running a chart that went over its budget.
     case busy(String)
 
     var reason: String {
         switch self {
-        case .invalid(let text), .outside(let text), .tooLarge(let text), .unavailable(let text), .busy(let text): text
+        case .invalid(let text), .outside(let text), .tooLarge(let text), .unavailable(let text, _), .busy(let text): text
         }
     }
 }

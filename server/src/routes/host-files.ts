@@ -174,12 +174,13 @@ export function createHostFileRoutes(
 
   /**
    * `refusesCredential` for a file read, plus the names that are credentials
-   * only outside a checkout (`hasHomeCredentialName`): a workspace read, or a
-   * host path into a workspace's mount or worktree, reads `tokens.json`.
+   * only outside a checkout (`hasHomeCredentialName`): a file in a workspace's
+   * mount or worktree reads `tokens.json` through any origin. Where the file
+   * is decides, never the origin: a host workspace resolves `~` and absolute
+   * paths, so a workspace read can name any file in the home.
    */
-  function refusesCredentialFile(origin: CurrentFileOrigin, file: ResolvedCurrentFile): boolean {
+  function refusesCredentialFile(file: ResolvedCurrentFile): boolean {
     if (refusesCredential(file.realPath, file.lexicalPath)) return true;
-    if (origin.kind === "workspace") return false;
     if (!hasHomeCredentialName(file.realPath) && !hasHomeCredentialName(file.lexicalPath)) {
       return false;
     }
@@ -448,7 +449,7 @@ export function createHostFileRoutes(
       case "ok":
         // Every origin and every companion route (sidecars, media info) comes
         // through here, so no read of a credential reaches its bytes.
-        if (refusesCredentialFile(request.origin, resolved.file)) {
+        if (refusesCredentialFile(resolved.file)) {
           helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
           return { status: 403 };
         }

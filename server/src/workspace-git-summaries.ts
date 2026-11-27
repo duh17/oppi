@@ -9,9 +9,11 @@
  *
  * So the catalog answers with the newest summary held for each folder and looks again in the
  * background. A look that finds another summary announces it (`workspace_git_changed`), and
- * clients read that workspace's summary again. Only a folder with no summary yet is waited for.
- * `read` (the per-workspace route) probes now and keeps what it finds, so the catalog never
- * answers with a summary older than one a client already holds.
+ * clients read that workspace's summary again. Only a folder's first probe is waited for: one that
+ * failed (a timeout on a busy machine is the usual case) leaves the folder without a summary, and
+ * the catalog answers without it while the background looks keep trying, rather than waiting out
+ * the timeout again on every load. `read` (the per-workspace route) probes now and keeps what it
+ * finds, so the catalog never answers with a summary older than one a client already holds.
  */
 import { gitTrustForWorkspace } from "./git-safe.js";
 import { getWorkspaceGitSummary } from "./git-status.js";
@@ -35,8 +37,9 @@ const GIT_STATUS_OFF: WorkspaceGitSummary = {
 };
 
 interface HeldSummary {
-  summary: WorkspaceGitSummary;
-  /** Start order of the probe that read it: an older probe never replaces a newer one's. */
+  /** Undefined while every probe of the folder has failed. */
+  summary: WorkspaceGitSummary | undefined;
+  /** Start order of the probe that read it: an older probe never replaces a newer one's summary. */
   probe: number;
 }
 
@@ -51,9 +54,9 @@ export class WorkspaceGitSummaries {
   constructor(private readonly announce: (workspaceId: string) => void) {}
 
   /**
-   * One summary per workspace, in order: the held one, or the first probe's when none is held
-   * yet. Undefined where no probe has succeeded (clients keep what they show). Every folder is
-   * looked at again, unless a look there is still running.
+   * One summary per workspace, in order: the held one, or the first probe's when the folder has
+   * had none yet. Undefined where no probe has succeeded (clients keep what they show). Every
+   * folder is looked at again, unless a look there is still running.
    */
   async catalog(workspaces: readonly Workspace[]): Promise<Array<WorkspaceGitSummary | undefined>> {
     const keys = workspaces.map((workspace) =>
@@ -123,10 +126,19 @@ export class WorkspaceGitSummaries {
       gitTrustForWorkspace(workspace),
     );
     const held = this.held.get(key);
-    // A failed probe is not a clean tree: the held summary stays.
-    if (!summary || (held && held.probe > probe)) return { summary, changed: false };
+    if (!summary) {
+      // A failed probe is not a clean tree: a held summary stays. It still ends the folder's
+      // first probe, so later catalogs answer without waiting for it.
+      if (!held) this.held.set(key, { summary: undefined, probe });
+      return { summary, changed: false };
+    }
+    if (held?.summary && held.probe > probe) return { summary, changed: false };
     this.held.set(key, { summary, probe });
-    return { summary, changed: held !== undefined && !sameSummary(held.summary, summary) };
+    // The first summary of a folder the catalog answered without is a change too.
+    return {
+      summary,
+      changed: held !== undefined && (!held.summary || !sameSummary(held.summary, summary)),
+    };
   }
 
   private async inLookSlot<T>(work: () => Promise<T>): Promise<T> {

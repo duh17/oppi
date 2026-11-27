@@ -143,6 +143,7 @@ describe("GET /workspaces/:wid/git/diff", () => {
         storage: {
           getWorkspace: (workspaceId: string) =>
             workspaceId === "w1" ? makeWorkspace(repoDir) : undefined,
+          getDataDir: () => repoDir,
         },
       } as unknown as RouteContext;
 
@@ -197,6 +198,7 @@ describe("GET /workspaces/:wid/git/diff", () => {
         storage: {
           getWorkspace: (workspaceId: string) =>
             workspaceId === "w1" ? makeWorkspace(repoDir) : undefined,
+          getDataDir: () => repoDir,
         },
       } as unknown as RouteContext;
 

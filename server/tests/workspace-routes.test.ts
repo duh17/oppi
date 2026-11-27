@@ -103,6 +103,67 @@ exec ${JSON.stringify(realGit)} "$@"
   chmodSync(join(bin, "git"), 0o755);
 }
 
+/** A repository whose README is committed, then changed: one changed file. */
+function repoWithChangedReadme(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  git(root, ["init", "--initial-branch=main"]);
+  git(root, ["config", "user.email", "oppi-test@example.invalid"]);
+  git(root, ["config", "user.name", "Oppi Test"]);
+  writeFileSync(join(root, "README.md"), "initial\n");
+  git(root, ["add", "README.md"]);
+  git(root, ["commit", "-m", "initial"]);
+  writeFileSync(join(root, "README.md"), "changed\n");
+  return root;
+}
+
+/** The catalog routes of one workspace in `root`, and what they announce. */
+function catalogRoutes(root: string) {
+  const workspace: Workspace = {
+    id: "ws-1",
+    name: "Default",
+    hostMount: root,
+    systemPromptMode: "append",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  const emitWorkspaceGitChanged = vi.fn();
+  const ctx = {
+    storage: {
+      listWorkspaces: vi.fn(() => [workspace]),
+      listWorkspaceSessionSummarySnapshots: vi.fn(() => []),
+      getWorkspace: vi.fn(() => workspace),
+    },
+    sessionRuntimes: {
+      getActiveSessionIds: vi.fn(() => new Set<string>()),
+      getActiveSession: vi.fn(() => undefined),
+    },
+    appEvents: { emitWorkspaceGitChanged },
+  } as unknown as RouteContext;
+  const dispatch = createWorkspaceRoutes(ctx, createRouteHelpers());
+  const read = async (path: string, query = ""): Promise<unknown> => {
+    const res = makeResponse();
+    await dispatch({
+      method: "GET",
+      path,
+      url: new URL(`http://localhost${path}${query}`),
+      req: {} as never,
+      res: res as never,
+    });
+    return JSON.parse(res.body);
+  };
+  const catalogGitSummary = async (): Promise<unknown> => {
+    const body = (await read("/workspaces", "?includeGitSummary=true")) as {
+      summaries: Array<{ gitSummary?: unknown }>;
+    };
+    return body.summaries[0].gitSummary;
+  };
+  return { read, catalogGitSummary, emitWorkspaceGitChanged };
+}
+
+function gitSummary(changedCount: number) {
+  return { isGitRepo: true, changedCount, ahead: null, behind: null };
+}
+
 function makeRouteSession(id: string, overrides: Partial<Session> = {}): Session {
   return {
     id,
@@ -242,71 +303,19 @@ describe("workspaces module", () => {
   });
 
   it("answers the catalog with the newest held Git summary, then announces what git status finds", async () => {
-    const root = mkdtempSync(join(tmpdir(), "oppi-workspace-catalog-held-"));
+    const root = repoWithChangedReadme("oppi-workspace-catalog-held-");
     try {
-      git(root, ["init", "--initial-branch=main"]);
-      git(root, ["config", "user.email", "oppi-test@example.invalid"]);
-      git(root, ["config", "user.name", "Oppi Test"]);
-      writeFileSync(join(root, "README.md"), "initial\n");
-      git(root, ["add", "README.md"]);
-      git(root, ["commit", "-m", "initial"]);
-      writeFileSync(join(root, "README.md"), "changed\n");
-
-      const workspace: Workspace = {
-        id: "ws-1",
-        name: "Default",
-        hostMount: root,
-        systemPromptMode: "append",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      const emitWorkspaceGitChanged = vi.fn();
-      const ctx = {
-        storage: {
-          listWorkspaces: vi.fn(() => [workspace]),
-          listWorkspaceSessionSummarySnapshots: vi.fn(() => []),
-          getWorkspace: vi.fn(() => workspace),
-        },
-        sessionRuntimes: {
-          getActiveSessionIds: vi.fn(() => new Set<string>()),
-          getActiveSession: vi.fn(() => undefined),
-        },
-        appEvents: { emitWorkspaceGitChanged },
-      } as unknown as RouteContext;
-      const dispatch = createWorkspaceRoutes(ctx, createRouteHelpers());
-      const read = async (path: string, query = ""): Promise<unknown> => {
-        const res = makeResponse();
-        await dispatch({
-          method: "GET",
-          path,
-          url: new URL(`http://localhost${path}${query}`),
-          req: {} as never,
-          res: res as never,
-        });
-        return JSON.parse(res.body);
-      };
-      const catalogGitSummary = async (): Promise<unknown> => {
-        const body = (await read("/workspaces", "?includeGitSummary=true")) as {
-          summaries: Array<{ gitSummary?: unknown }>;
-        };
-        return body.summaries[0].gitSummary;
-      };
-      const summary = (changedCount: number) => ({
-        isGitRepo: true,
-        changedCount,
-        ahead: null,
-        behind: null,
-      });
+      const { read, catalogGitSummary, emitWorkspaceGitChanged } = catalogRoutes(root);
 
       // The first catalog has no summary to hold yet, so it waits for git status.
-      expect(await catalogGitSummary()).toEqual(summary(1));
+      expect(await catalogGitSummary()).toEqual(gitSummary(1));
       // A client reads one workspace's summary after a session's edit.
       writeFileSync(join(root, "NOTES.md"), "session edit\n");
-      expect(await read("/workspaces/ws-1/git/summary")).toEqual(summary(2));
+      expect(await read("/workspaces/ws-1/git/summary")).toEqual(gitSummary(2));
 
       writeFileSync(join(root, "OTHER.md"), "edit outside Oppi\n");
       // The held summary, which is the client's read, answers: git status now would count 3.
-      expect(await catalogGitSummary()).toEqual(summary(2));
+      expect(await catalogGitSummary()).toEqual(gitSummary(2));
       expect(emitWorkspaceGitChanged).not.toHaveBeenCalled();
 
       // The catalog's own look at the folder finds the edit and tells clients.
@@ -314,7 +323,31 @@ describe("workspaces module", () => {
         timeout: 10_000,
       });
       expect(emitWorkspaceGitChanged).toHaveBeenCalledTimes(1);
-      expect(await catalogGitSummary()).toEqual(summary(3));
+      expect(await catalogGitSummary()).toEqual(gitSummary(3));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("waits for a workspace's Git summary only on its first probe, then looks in the background", async () => {
+    const root = repoWithChangedReadme("oppi-workspace-catalog-failed-");
+    try {
+      const { catalogGitSummary, emitWorkspaceGitChanged } = catalogRoutes(root);
+      // git status fails on this folder, as it times out on a busy machine.
+      const index = join(root, ".git", "index");
+      const intact = readFileSync(index);
+      writeFileSync(index, "not an index");
+      expect(await catalogGitSummary()).toBeUndefined();
+
+      // The folder could be read now, but the catalog no longer waits for it: it
+      // answers without the counts and looks again in the background.
+      writeFileSync(index, intact);
+      expect(await catalogGitSummary()).toBeUndefined();
+      // The look that finds the first summary tells clients.
+      await vi.waitFor(() => expect(emitWorkspaceGitChanged).toHaveBeenCalledWith("ws-1"), {
+        timeout: 10_000,
+      });
+      expect(await catalogGitSummary()).toEqual(gitSummary(1));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

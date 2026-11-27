@@ -21,7 +21,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
@@ -29,10 +29,15 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Record every handle `sendFileBytes` opens so a test can prove it was closed
-// (a closed FileHandle reports fd -1). Opens pass through unchanged.
+// (a closed FileHandle reports fd -1). Opens pass through unchanged. A test
+// may also change a file between its open and a read (`beforeRead`), as a
+// writer racing the read does.
 const openedHandles = vi.hoisted(
   () => [] as { path: string; handle: FileHandle; bytesRead: number }[],
 );
+const readHooks = vi.hoisted(() => ({
+  beforeRead: undefined as ((path: string) => void) | undefined,
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -42,6 +47,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const entry = { path: String(args[0]), handle, bytesRead: 0 };
       const read = handle.read.bind(handle) as (...readArgs: unknown[]) => Promise<unknown>;
       (handle as { read: unknown }).read = async (...readArgs: unknown[]) => {
+        readHooks.beforeRead?.(entry.path);
         const result = (await read(...readArgs)) as { bytesRead: number };
         entry.bytesRead += result.bytesRead;
         return result;
@@ -814,6 +820,133 @@ describe("resumable, verified downloads", () => {
   });
 });
 
+/**
+ * A file an agent or a script rewrites in place while a read of it is on the
+ * wire, on a kept-alive connection: the response framing must hold, or the
+ * bytes it got wrong are read as the next response on the connection, which
+ * then answers a different request with garbage.
+ */
+describe("a file rewritten under a read on a kept-alive connection", () => {
+  interface WireResponse {
+    status: number;
+    contentLength: number;
+    body: string;
+    complete: boolean;
+  }
+
+  /**
+   * Serves `/racy` with `sendFileBytes` and `/control` as eight fixed bytes,
+   * takes a GET of each pipelined on one connection (the second asks to close
+   * it), and returns every byte the server sent until the connection closed.
+   */
+  async function pipelinedGets(racy: string): Promise<Buffer> {
+    const sending: Promise<number>[] = [];
+    const server = createServer((req, res) => {
+      if (req.url !== "/racy") {
+        res.writeHead(200, { "Content-Length": "8" });
+        res.end("control\n");
+        return;
+      }
+      sending.push(
+        statServableFile(racy).then((checked) => {
+          if (checked.kind !== "ok") throw new Error(`fixture not servable: ${checked.kind}`);
+          return sendFileBytes(req, res, "GET", checked.file, { rangeLogTag: "test" });
+        }),
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    try {
+      const socket = connect(port, "127.0.0.1");
+      const received: Buffer[] = [];
+      socket.on("data", (chunk: Buffer) => received.push(chunk));
+      // A connection the server drops mid-response may also reset.
+      socket.on("error", () => {});
+      const closed = once(socket, "close");
+      socket.write(
+        "GET /racy HTTP/1.1\r\nHost: localhost\r\n\r\n" +
+          "GET /control HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+      );
+      await closed;
+      // Every read handle is closed, whatever became of its response.
+      expect(await Promise.all(sending)).toEqual([200]);
+      return Buffer.concat(received);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  /** The responses in `raw`, framed as an HTTP/1.1 client frames them: by `Content-Length`. */
+  function framed(raw: Buffer): WireResponse[] {
+    const responses: WireResponse[] = [];
+    let offset = 0;
+    while (offset < raw.length) {
+      const headEnd = raw.indexOf("\r\n\r\n", offset);
+      const [statusLine = "", ...lines] = raw
+        .subarray(offset, headEnd < 0 ? raw.length : headEnd)
+        .toString("latin1")
+        .split("\r\n");
+      const status = /^HTTP\/1\.1 (\d{3}) /.exec(statusLine);
+      if (headEnd < 0 || !status) {
+        throw new Error(
+          `response ${responses.length + 1} starts ${JSON.stringify(statusLine.slice(0, 80))}`,
+        );
+      }
+      const contentLength = Number(
+        lines.find((line) => /^content-length:/i.test(line))?.split(":")[1] ?? Number.NaN,
+      );
+      const body = raw.subarray(headEnd + 4, headEnd + 4 + contentLength);
+      responses.push({
+        status: Number(status[1]),
+        contentLength,
+        body: body.toString("latin1"),
+        complete: body.length === contentLength,
+      });
+      offset = headEnd + 4 + contentLength;
+    }
+    return responses;
+  }
+
+  /** Runs `change` on the file once, at the first read of it after its open. */
+  function onFirstRead(file: string, change: () => void): void {
+    let changed = false;
+    readHooks.beforeRead = (path) => {
+      if (path !== file || changed) return;
+      changed = true;
+      change();
+    };
+  }
+
+  afterEach(() => {
+    readHooks.beforeRead = undefined;
+  });
+
+  it("answers a file empty at the open with no body, whatever a writer adds after", async () => {
+    const racy = join(tempRoot("oppi-framing-empty-"), "weekly.csv");
+    writeFileSync(racy, "");
+    onFirstRead(racy, () => appendFileSync(racy, "week,km\n".repeat(500)));
+
+    expect(framed(await pipelinedGets(racy))).toEqual([
+      { status: 200, contentLength: 0, body: "", complete: true },
+      { status: 200, contentLength: 8, body: "control\n", complete: true },
+    ]);
+  });
+
+  it("closes the connection when a file shrinks under the read, before the next response", async () => {
+    const racy = join(tempRoot("oppi-framing-shrink-"), "weekly.csv");
+    writeFileSync(racy, "1234567890".repeat(10));
+    onFirstRead(racy, () => truncateSync(racy, 10));
+
+    // The client sees a read that failed and asks again; the other request on
+    // the connection is never answered with the rest of this one's body.
+    expect(framed(await pipelinedGets(racy))).toEqual([
+      { status: 200, contentLength: 100, body: "1234567890", complete: false },
+    ]);
+  });
+});
+
 describe("GET /files/current for books", () => {
   it("serves EPUB as application/epub+zip under its own cap", async () => {
     const fixture = seed();
@@ -1273,6 +1406,10 @@ describe("credential reads", () => {
     writeFileSync(join(dataDir, "config.json"), '{"token":"sk_live"}\n');
     mkdirSync(join(dataDir, "ssh"));
     writeFileSync(join(dataDir, "ssh", "id_ed25519"), "PRIVATE KEY\n");
+    mkdirSync(join(dataDir, "backups"));
+    writeFileSync(join(dataDir, "backups", "config-pre-migration.json"), '{"token":"sk_live"}\n');
+    mkdirSync(join(dataDir, "runtime-backups"));
+    writeFileSync(join(dataDir, "runtime-backups", "server-runtime.tgz"), "config.json sk_live\n");
     return fixture;
   }
 
@@ -1294,9 +1431,11 @@ describe("credential reads", () => {
       "~/notes/pace.csv",
       // A key store nested anywhere.
       "~/code/deploy/.ssh/config",
-      // Oppi's own auth tokens and keys.
+      // Oppi's own auth tokens and keys, and the backups that can hold copies.
       join(dataDir, "config.json"),
       join(dataDir, "ssh", "id_ed25519"),
+      join(dataDir, "backups", "config-pre-migration.json"),
+      join(dataDir, "runtime-backups", "server-runtime.tgz"),
     ];
     for (const path of names) {
       for (const method of ["GET", "HEAD"]) {
@@ -1358,6 +1497,28 @@ describe("credential reads", () => {
     );
     expect(template.statusCode).toBe(200);
     expect(template.text()).toBe("TOKEN=\n");
+  });
+
+  it("refuses a home credential that a host workspace or its session names by absolute path", async () => {
+    const fixture = seedCredentials();
+    const { home } = fixture;
+    mkdirSync(join(home, ".claude"));
+    writeFileSync(join(home, ".claude", ".credentials.json"), '{"oauth":"sk_live"}\n');
+    mkdirSync(join(home, ".config", "foo"), { recursive: true });
+    writeFileSync(join(home, ".config", "foo", "tokens.json"), '{"t":"sk_live"}\n');
+
+    for (const path of [
+      join(home, ".claude", ".credentials.json"),
+      join(home, ".config", "foo", "tokens.json"),
+    ]) {
+      for (const origin of [
+        { origin: "workspace", workspaceId: "ws-host" },
+        { origin: "session", sessionId: "host-session" },
+      ]) {
+        const res = await request(fixture, "GET", `/files/current?${query({ ...origin, path })}`);
+        expectRefused(res, `${origin.origin} ${path}`);
+      }
+    }
   });
 
   it("refuses a checkout's env and key files through the workspace and its sessions", async () => {

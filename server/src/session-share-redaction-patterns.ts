@@ -82,8 +82,9 @@ const PHONE_SEPARATOR = String.raw`[\s.\-]`;
 const NANP_GROUP = String.raw`[2-9]\d{2}`;
 
 // A phone number in a written format, and nothing else. Every alternative needs
-// an explicit +country code or written separators: a bare digit run is an epoch
-// stamp, an id or a hash ("1795672563513"), not a phone. Matching group by group
+// an explicit +country code, written separators, or a `tel:` link in front: a
+// bare digit run is an epoch stamp, an id or a hash ("1795672563513"), not a
+// phone, unless a link says it is one ("tel:2065550100"). Matching group by group
 // on the written separators keeps a number out of a longer digit run, a decimal
 // ("275.7272727272727"), a UUID and an ISO timestamp. The +country form needs 7
 // digits, so an added decimal in a diff ("+2.5", "+1.5.0") stays put.
@@ -99,6 +100,7 @@ const PHONE_REDACTION_REGEX = new RegExp(
     String.raw`|0\d{2,4}${PHONE_SEPARATOR}\d{3,4}${PHONE_SEPARATOR}\d{4}`, // 020 7946 0958
     String.raw`|0\d{4}[ \-]\d{6}`, // 07911 123456
     String.raw`|${NANP_GROUP}[ \-]\d{4}`, // 555-0100
+    String.raw`|(?<=\b[Tt][Ee][Ll]:)\d{7,15}`, // tel:2065550100, the scheme kept
     String.raw`)`,
     String.raw`(?!\w|\.\d)`, // no match ending mid-run or in front of a decimal tail
   ].join(""),

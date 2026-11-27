@@ -1,11 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+
+import { CREDENTIAL_READ_REFUSAL, isCredentialPath, protectedRoots } from "../file-edit-owner.js";
 import { serveGitBlob } from "../git-blobs.js";
 import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
 import { gitTrustForWorkspace } from "../git-safe.js";
 import { getGitStatus } from "../git-status.js";
 import { isRecord } from "../json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
+import { canonicalRealPath, expandHome } from "../path-utils.js";
 import { resolveInitialChatModel } from "../session-model-selection.js";
 import { isPiTuiTaskRecordSession } from "../pi-tui-session-classification.js";
 import { SettingValidationError, validateSetting } from "../settings/registry.js";
@@ -653,6 +658,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     }
 
     const filePath = url.searchParams.get("path") ?? "";
+    if (refusedAsCredential(res, workspace.hostMount, filePath)) return;
 
     try {
       const diff = await getCommitFileDiff(
@@ -684,18 +690,37 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     }
     const checkout = await workspaceCheckoutFromQuery(workspace, wsId, url, res);
     if (!checkout) return;
+    const path = url.searchParams.get("path") ?? "";
+    if (refusedAsCredential(res, checkout.path, path)) return;
 
     try {
       await serveGitBlob(req, res, {
         trust: gitTrustForWorkspace(workspace),
         cwd: checkout.path,
         revision: url.searchParams.get("rev") ?? "",
-        path: url.searchParams.get("path") ?? "",
+        path,
       });
     } catch (error) {
       if (answerStatusError(helpers, res, error)) return;
       throw error;
     }
+  }
+
+  /**
+   * Answers a Git read of a credential (`isCredentialPath`) with the refusal every file read
+   * gives, and says whether it did. The review diff shows a working-tree file whole, and a
+   * commit's diff or blob shows its bytes, so a tracked `.env` or key is refused here too: by the
+   * name asked for, and by where a link in the working tree leads.
+   */
+  function refusedAsCredential(res: ServerResponse, checkout: string, path: string): boolean {
+    const roots = protectedRoots({ dataDir: ctx.storage.getDataDir(), agentDir: getAgentDir });
+    const lexical = resolve(expandHome(checkout), path.trim());
+    const names = [lexical, canonicalRealPath(lexical)];
+    if (roots && !names.some((name) => name !== null && isCredentialPath(name, roots))) {
+      return false;
+    }
+    helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
+    return true;
   }
 
   function sessionWithinWorkspace(
@@ -719,13 +744,15 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
 
     const checkout = await workspaceCheckoutFromQuery(workspace, wsId, url, res);
     if (!checkout) return;
+    const path = url.searchParams.get("path") ?? "";
+    if (refusedAsCredential(res, checkout.path, path)) return;
 
     try {
       const diff = await buildWorkspaceReviewDiff({
         workspaceId: wsId,
         workspaceRoot: checkout.path,
         trust: gitTrustForWorkspace(workspace),
-        path: url.searchParams.get("path") ?? "",
+        path,
       });
       helpers.compressedJson(req, res, diff);
     } catch (error) {

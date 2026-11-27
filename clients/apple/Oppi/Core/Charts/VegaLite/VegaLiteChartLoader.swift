@@ -486,14 +486,18 @@ enum VegaLiteChartLoader {
 
     /// Why a data file was not read; `isGone` when the server answered that it
     /// is not there (or not readable from here) rather than failing to answer,
-    /// `isAbsent` when that answer is the file's absence (`404`, `403`), which is
-    /// the one a second reading may still find, and `isFinal` when asking again
-    /// would be answered the same way.
+    /// and `isAbsent` when that answer is the file's absence (`404`, `403`),
+    /// which is the one a second reading may still find.
     private struct FetchFailure: Error {
         let failure: VegaLiteFailure
         var isGone = false
         var isAbsent = false
-        var isFinal = false
+
+        /// Asking again would be answered the same way: only a read that
+        /// failed without the server answering for the file may pass.
+        var isFinal: Bool {
+            if case .unavailable(_, isFinal: false) = failure { false } else { true }
+        }
     }
 
     private static func prepareAndStore(code: String, source: Source) async -> VegaLiteBlockOutcome {
@@ -1071,7 +1075,9 @@ enum VegaLiteChartLoader {
     /// before it asks once more. The card stands meanwhile, so a file that is
     /// really gone shows no loading state, and a writer that was still going has
     /// finished by then; the settled file then replaces the card where it is,
-    /// without the note being opened again. One wait, never a loop.
+    /// without the note being opened again. One wait, never a loop, and none
+    /// for a card whose failure is final (`VegaLiteFailure.unavailable`'s
+    /// `isFinal`: a 404 or a refusal).
     static let settleDelay: Duration = .seconds(2)
 
     /// A data file's bytes. A read that a file being rewritten got in the way of
@@ -1129,28 +1135,30 @@ enum VegaLiteChartLoader {
             switch reference.kind {
             case .workspaceFile:
                 guard let fetch = access.fetchWorkspaceFile, let workspaceID = access.identity.workspaceID else {
-                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here"), isFinal: true))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here", isFinal: true)))
                 }
                 return .success(try await fetch(workspaceID, reference.path, held))
             case .hostFile:
                 guard let fetch = access.fetchHostFile else {
-                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here"), isFinal: true))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here", isFinal: true)))
                 }
                 return .success(try await fetch(reference.path, held))
             }
         } catch is CancellationError {
-            return .failure(FetchFailure(failure: .unavailable("cancelled"), isFinal: true))
+            return .failure(FetchFailure(failure: .unavailable("cancelled", isFinal: true)))
         } catch {
             // A key, token, or env file: the card says why instead of "could not be read".
             if let refusal = APIError.credentialFileRefusal(error) {
-                return .failure(FetchFailure(failure: .unavailable(refusal), isGone: true, isFinal: true))
+                return .failure(FetchFailure(failure: .unavailable(refusal, isFinal: true), isGone: true))
             }
             let absent = WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error)
             return .failure(FetchFailure(
-                failure: .unavailable(VegaLiteReason.fileUnreadable.text(["file": name])),
+                failure: .unavailable(
+                    VegaLiteReason.fileUnreadable.text(["file": name]),
+                    isFinal: absent || isFinalStatus(error)
+                ),
                 isGone: absent,
-                isAbsent: absent,
-                isFinal: absent || isFinalStatus(error)
+                isAbsent: absent
             ))
         }
     }

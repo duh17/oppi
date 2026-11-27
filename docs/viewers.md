@@ -149,6 +149,6 @@ A text file in the server account's home folder, outside every workspace, is edi
 - **`~/Library`,** except iCloud Drive.
 - Files with a second hard link, and files that are symlinks.
 
-Credentials do not open for reading either, even through a symlink: a file, chart, table, image, or session diff that points at one shows "Oppi doesn't show credential files" instead, and so does a credential folder in the file browser. That covers Oppi's own keys and tokens in its data directory and Pi's `models.json` and `mcp.json`, which can hold API keys. Inside a workspace checkout, `secrets.*`, `*tokens.json`, and `credentials` files are ordinary repository files and open.
+Credentials do not open for reading either, even through a symlink: a file, chart, table, image, session diff, or Git change or commit diff that points at one shows "Oppi doesn't show credential files" instead, and so does a credential folder in the file browser. That covers Oppi's own keys and tokens in its data directory, and any backup there, and Pi's `models.json` and `mcp.json`, which can hold API keys. Inside a workspace checkout, `secrets.*`, `*tokens.json`, and `credentials` files are ordinary repository files and open.
 
 The list cannot name every file some program runs. To make every home file read-only, run `oppi config set fileEditing.hostFiles false` and restart. The server logs every save with its path and device, never file contents.

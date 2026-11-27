@@ -1,0 +1,1 @@
+- **Server:** **Share Session**'s phone redaction no longer turns timestamps, decimals, and ids in a shared transcript into `[REDACTED_PHONE]`. It redacts numbers written as phone numbers, such as `(206) 555-0100`, `+44 20 7946 0958`, and a `tel:` link, and leaves other runs of digits alone.

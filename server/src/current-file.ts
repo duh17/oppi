@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { constants } from "node:fs";
 import { access, open, opendir, realpath, stat, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
-import type { Transform } from "node:stream";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants as zlibConstants, createBrotliCompress, createGzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -198,16 +198,18 @@ function makeCompressor(encoding: "br" | "gzip"): Transform {
  *   first and which is then answered as a 200. A range from a later offset,
  *   and everything not text-like, goes uncompressed.
  *
- * A whole read sends exactly as many bytes as its `Content-Length` names, so a
- * client can always take the body. An agent or a script rewriting a file in
+ * A response's body is exactly as long as its `Content-Length`, or the
+ * connection closes before it ends: on a kept-alive connection any difference
+ * reads as part of the next response. An agent or a script rewriting a file in
  * place (truncate, then write) can change it between that open and the bytes on
- * the wire, and reading to end of file would then send more than it announced,
- * whose extra bytes read as the next response. The stream stops at the size the
- * open saw, so a file that grew under the read is answered with a prefix of its
- * new bytes under the tag of the version it was opened as: no later read
- * matches that tag, so the next read replaces what the client kept. A file that
- * shrank ends short; a client that must read the file whole asks again, or asks
- * for exact bytes under one version instead (`sendExactFileBytes`).
+ * the wire. The stream stops at the size the open saw, so a file that grew under
+ * the read is answered with a prefix of its new bytes under the tag of the
+ * version it was opened as: no later read matches that tag, so the next read
+ * replaces what the client kept. A file empty at the open is answered with no
+ * body and never read. One that shrank under an uncompressed read closes the
+ * connection short of its length, which the client sees as a failed read and
+ * asks again; a client that must read the file whole can ask for exact bytes
+ * under one version instead (`sendExactFileBytes`).
  */
 export async function sendFileBytes(
   req: IncomingMessage | undefined,
@@ -288,32 +290,33 @@ export async function sendFileBytes(
         }
       : { ...commonHeaders, "Content-Length": size.toString() };
 
-  if (method.toUpperCase() === "HEAD") {
+  // An empty file has no bytes to send: a stream would read to end of file,
+  // and send what a writer put there since the open behind `Content-Length: 0`.
+  if (method.toUpperCase() === "HEAD" || size === 0) {
     await handle.close();
     res.writeHead(status, headers);
     res.end();
     return status;
   }
 
-  // An empty file has no readable range; createReadStream on a handle still
-  // ends cleanly. A whole read stops at the size this open announced, so a
-  // file that grew under the read cannot send more than its Content-Length
-  // (the note above `sendFileBytes`). A client abort (players cancel most
-  // Range GETs) must still close the handle: `pipe` only unpipes on abort,
-  // leaving the handle for GC, and Node's DEP0137 GC close crashes the server.
-  // `pipeline` destroys the source on abort, and the explicit close covers
-  // every path. Headers are already sent, so failures here are contained: no
-  // 500 body, no rejection escaping to the void'd HTTP handler.
+  // A read stops at the size this open announced, so a file that grew under
+  // the read cannot send more than its Content-Length, and one that shrank
+  // fails the transfer before the response ends (the note above
+  // `sendFileBytes`). A client abort (players cancel most Range GETs) must
+  // still close the handle: `pipe` only unpipes on abort, leaving the handle
+  // for GC, and Node's DEP0137 GC close crashes the server. `pipeline` destroys
+  // the source on abort, and the explicit close covers every path. Headers are
+  // already sent, so failures here are contained: no 500 body, no rejection
+  // escaping to the void'd HTTP handler.
   // `start` always: the digest read may have run first through this handle.
-  const stream = handle.createReadStream(
-    byteRange ?? (size > 0 ? { start: 0, end: size - 1 } : { start: 0 }),
-  );
+  const span = byteRange ?? { start: 0, end: size - 1 };
+  const stream = handle.createReadStream(span);
   res.writeHead(status, headers);
   try {
     if (encoding) {
       await pipeline(stream, makeCompressor(encoding), res);
     } else {
-      await pipeline(stream, res);
+      await pipeline(stream, exactLength(span.end - span.start + 1), res);
     }
   } catch {
     if (!res.destroyed) res.destroy();
@@ -321,6 +324,25 @@ export async function sendFileBytes(
     await handle.close().catch(() => {});
   }
   return status;
+}
+
+/**
+ * Passes the body through and fails the transfer when it ends short of
+ * `length`. The failure destroys the response before it ends, which closes
+ * the connection; ending it short would hand the connection to the next
+ * response, whose bytes the client would read as the rest of this body.
+ */
+function exactLength(length: number): Transform {
+  let sent = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      sent += chunk.length;
+      done(null, chunk);
+    },
+    flush(done) {
+      done(sent < length ? new Error(`file ended ${length - sent} bytes short`) : null);
+    },
+  });
 }
 
 /**

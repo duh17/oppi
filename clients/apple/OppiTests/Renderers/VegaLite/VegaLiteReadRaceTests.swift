@@ -143,18 +143,49 @@ struct VegaLiteReadRaceTests {
     }
 
     /// A file the server says is not there is not a race: its card shows at
-    /// once, with no second read.
+    /// once, with no second read, then or after the wait.
     @Test func aMissingFileShowsItsCardWithoutAskingAgain() async throws {
         let file = RewrittenFile(missing: true)
         let source = source(reading: file)
         let embed = try #require(tableEmbed(source), "the note embeds its table file")
+        let table = mounted(embed, access: source.resourceAccess)
+        defer { hideTestWindow(table.window) }
 
-        let result = await VegaLiteChartLoader.loadTable(embed, access: source.resourceAccess)
-        guard case .failure(.unavailable) = result else {
-            Issue.record("expected the missing-file card, got \(result)")
-            return
-        }
+        let card = await waitForMainActorCondition(timeout: .seconds(10)) { !cards(table.block).isEmpty }
+        #expect(card, "the block shows the missing-file card")
         #expect(file.reads == 1, "a 404 is the answer, not a race")
+        try await Task.sleep(for: VegaLiteChartLoader.settleDelay + .milliseconds(500))
+        #expect(file.reads == 1, "the card stands without another read")
+    }
+
+    /// A block reused for the same spec from another workspace while its card
+    /// waits to ask again (a chat list's cell, a reader's segment) shows only
+    /// that workspace's data: the first workspace's settled file never draws in
+    /// it, and is not asked for again.
+    @Test func aReusedChartBlockNeverDrawsTheWorkspaceItLeft() async throws {
+        let left = RewrittenFile(failingFirst: 3)
+        let other = RewrittenFile(missing: true)
+        let block = NativeVegaLiteBlockView()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        defer { hideTestWindow(window) }
+        window.addSubview(block)
+        block.frame = CGRect(x: 0, y: 0, width: 390, height: 400)
+        window.makeKeyAndVisible()
+
+        block.applyAsChart(code: spec, source: source(reading: left), palette: ThemeID.dark.palette, availableWidth: 390)
+        let card = await waitForMainActorCondition(timeout: .seconds(10)) { !cards(block).isEmpty }
+        #expect(card, "every read of the first workspace's file failed, so the block shows its card")
+        #expect(left.reads == 3)
+
+        block.applyAsChart(code: spec, source: source(reading: other), palette: ThemeID.dark.palette, availableWidth: 390)
+        let reused = await waitForMainActorCondition(timeout: .seconds(10)) { other.reads == 1 && !cards(block).isEmpty }
+        #expect(reused, "the reused block shows the other workspace's missing-file card")
+
+        // Past the first card's wait, when it would have asked its file again.
+        try await Task.sleep(for: VegaLiteChartLoader.settleDelay + .seconds(1))
+        #expect(left.reads == 3, "the workspace the block left is not asked again")
+        #expect(block.accessibilityIdentifier != "vegaLite.chart.open", "no chart of the first workspace's file")
+        #expect(!cards(block).isEmpty)
     }
 }
 

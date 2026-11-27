@@ -944,6 +944,15 @@ describe("share phone redaction", () => {
     );
   });
 
+  it("redacts the bare number a tel: link names, keeping the link", () => {
+    const result = __shareSessionTestUtils.defaultRedactHtmlForShare(
+      '<a href="tel:2065550100">Call</a> or TEL:18005550199',
+      phonePolicy,
+    );
+
+    expect(result.html).toBe('<a href="tel:[REDACTED_PHONE]">Call</a> or TEL:[REDACTED_PHONE]');
+  });
+
   // Numbers sharing digit shapes with phones: epoch stamps, decimals, ids,
   // versions, ports, times and coordinates.
   const otherNumbers: Array<[string, string]> = [

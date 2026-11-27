@@ -133,7 +133,7 @@ struct VegaLiteChartLoaderTests {
             Issue.record("expected the refusal card, got \(String(describing: outcome))")
             return
         }
-        #expect(fallback.failure == .unavailable("Oppi doesn't show credential files"))
+        #expect(fallback.failure == .unavailable("Oppi doesn't show credential files", isFinal: true))
     }
 
     @Test func dataReadWithoutAVersionIsNeverCached() async throws {
@@ -258,7 +258,7 @@ struct VegaLiteNoteFolderEmbedTests {
 
         switch await VegaLiteChartLoader.loadTable(embed, access: access) {
         case .success: Issue.record("expected the card")
-        case .failure(let failure): #expect(failure == .unavailable("x.csv could not be read"))
+        case .failure(let failure): #expect(failure == .unavailable("x.csv could not be read", isFinal: true))
         }
         #expect(reads.paths == ["data/x.csv", "notes/sub/data/x.csv"], "the root, then the note once: no third read")
     }

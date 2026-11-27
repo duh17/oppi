@@ -108,7 +108,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         palette: ThemePalette,
         stillWidth: CGFloat? = nil
     ) {
-        if let file, file.embed == embed, file.identity == access.identity, isShowingMap || placeholder != nil || loadTask != nil {
+        if shows(embed, access: access), isShowingMap || placeholder != nil || loadTask != nil {
             self.categories = categories
             return
         }
@@ -132,8 +132,10 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         }
         loadTask = Task { [weak self] in
             let result = await VegaLiteChartLoader.loadMap(embed, access: access)
-            guard !Task.isCancelled, let self, self.file?.embed == embed else { return }
-            self.loadTask = nil
+            guard !Task.isCancelled, let self, self.shows(embed, access: access) else { return }
+            // Held through the settle wait too, so a block reused for another
+            // file (`forgetFile`) cancels the whole load.
+            defer { if !Task.isCancelled { self.loadTask = nil } }
             switch result {
             case .success(let text):
                 if text != self.currentCode || placeholder != nil { draw(text) }
@@ -142,15 +144,22 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             case .failure(let failure):
                 self.showCard(failure, embed: embed, palette: palette)
                 // A card for a file a write got in the way of gives way to the
-                // settled map; one that stays unreadable keeps it.
-                guard case .unavailable = failure else { return }
+                // settled map; one that stays unreadable keeps it, and one the
+                // server answered for (not there, refused) is not asked again.
+                guard case .unavailable(_, isFinal: false) = failure else { return }
                 try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
-                guard !Task.isCancelled, self.file?.embed == embed else { return }
+                guard !Task.isCancelled, self.shows(embed, access: access) else { return }
                 guard case .success(let settled) = await VegaLiteChartLoader.loadMap(embed, access: access),
-                      !Task.isCancelled, self.file?.embed == embed else { return }
+                      !Task.isCancelled, self.shows(embed, access: access) else { return }
                 if settled != self.currentCode || placeholder != nil { draw(settled) }
             }
         }
+    }
+
+    /// Whether the block holds this embedded file read through this identity: a
+    /// reused block can hold the same embed from another workspace.
+    private func shows(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> Bool {
+        file?.embed == embed && file?.identity == access.identity
     }
 
     private func forgetFile() {

@@ -153,12 +153,15 @@ const AGENT_DIR_CREDENTIALS = new Set(["models.json", "mcp.json"]);
 
 /**
  * Oppi's own secrets in its data directory, by top-level name: the config
- * (auth tokens) and its backups, the identity, ssh, TLS, and iroh keys, and
- * the server's environment file. The rest of the directory (worktrees,
- * sandbox mounts, Skills, prompts) reads like any other file.
+ * (auth tokens) and its copies, the identity, ssh, TLS, and iroh keys, the
+ * server's environment file, and anything named a backup (`backups`, which
+ * migrations fill with copies of the config, and an archive folder such as
+ * `runtime-backups`), since a backup can hold any of them. The rest of the
+ * directory (worktrees, sandbox mounts, Skills, prompts) reads like any other
+ * file.
  */
 const DATA_DIR_CREDENTIALS =
-  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|env|backups|ssh|tls|iroh)$/;
+  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|env|ssh|tls|iroh|.*backup.*)$/;
 
 /**
  * Directories and files under the home that never edit as host files besides

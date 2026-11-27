@@ -198,9 +198,7 @@ final class NativeVegaLiteBlockView: UIView {
         availableWidth: CGFloat? = nil,
         drawsSynchronously: Bool = false
     ) {
-        let sameBlock = self.code == code && self.source?.resourceAccess.identity == source.resourceAccess.identity
-            && self.source?.sourceDirectory == source.sourceDirectory
-        if sameBlock, self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
+        if shows(code: code, source: source), self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
            document != nil || cardView != nil || loadTask != nil {
             return
         }
@@ -229,20 +227,30 @@ final class NativeVegaLiteBlockView: UIView {
         showStatus(String(localized: "Loading chart…"))
         loadTask = Task { [weak self] in
             let outcome = await VegaLiteChartLoader.load(code: code, source: source)
-            guard !Task.isCancelled, let self, self.code == code else { return }
-            self.loadTask = nil
+            guard !Task.isCancelled, let self, self.shows(code: code, source: source) else { return }
+            // Held through the settle wait too, so a block reused for other
+            // content (`reset`) cancels the whole load.
+            defer { if !Task.isCancelled { self.loadTask = nil } }
             self.show(outcome)
             // A card for a file a write got in the way of gives way to the
-            // settled chart; one that stays unreadable keeps it.
-            guard case .fallback(let fallback) = outcome, case .unavailable = fallback.failure else { return }
+            // settled chart; one that stays unreadable keeps it, and one the
+            // server answered for (not there, refused) is not asked again.
+            guard case .fallback(let fallback) = outcome, case .unavailable(_, isFinal: false) = fallback.failure else { return }
             try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
-            guard !Task.isCancelled, self.code == code else { return }
+            guard !Task.isCancelled, self.shows(code: code, source: source) else { return }
             let settled = await VegaLiteChartLoader.load(code: code, source: source)
-            guard case .chart = settled, !Task.isCancelled, self.code == code else { return }
+            guard case .chart = settled, !Task.isCancelled, self.shows(code: code, source: source) else { return }
             self.cardView?.removeFromSuperview()
             self.cardView = nil
             self.show(settled)
         }
+    }
+
+    /// Whether the block holds this spec read from this source: a reused block
+    /// can hold the same spec from another workspace or folder.
+    private func shows(code: String, source: VegaLiteChartLoader.Source) -> Bool {
+        self.code == code && self.source?.resourceAccess.identity == source.resourceAccess.identity
+            && self.source?.sourceDirectory == source.sourceDirectory
     }
 
     /// A cached chart's data files may have changed since it was drawn: ask
