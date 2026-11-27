@@ -145,6 +145,13 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         appIconView.accessibilityLabel = InstalledAppIcon.displayName
         appIconView.accessibilityTraits = [.image, .header]
         appIconView.accessibilityIdentifier = "workspace.sidebar.appIcon"
+        // The long press is the touch half of a quiet easter egg; the hint is how
+        // VoiceOver (whose activation the mark answers the same way) hears of it.
+        appIconView.accessibilityHint = String(localized: "Shows the living π's elves at work in 3D")
+        appIconView.onOpenScene = { [weak self] in
+            guard let self else { return }
+            LivingPiSceneViewController.present(from: self)
+        }
         appIconView.translatesAutoresizingMaskIntoConstraints = false
 
         // Sliders read as arranging the sidebar: not the gear App Settings

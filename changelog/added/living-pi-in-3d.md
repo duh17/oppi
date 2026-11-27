@@ -1,0 +1,1 @@
+- **Client:** Long-pressing the π at the top of the sidebar opens the living mark as a small 3D scene drawn from the app icon: its glass blocks with their gems, frost and pixel glyphs, the elf building the gap's staircase, the fairy and the whale, animated on a loop, with Done to close it.

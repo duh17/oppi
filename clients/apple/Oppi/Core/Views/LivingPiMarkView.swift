@@ -13,6 +13,10 @@ import UIKit
 /// rest after it. Core Animation plays the motion; there is no
 /// per-frame work in the app.
 ///
+/// Long-pressing the mark opens the 3D scene it is a flat drawing of
+/// (`LivingPiSceneViewController`); VoiceOver's activation runs the same
+/// action.
+///
 /// It runs only while it is in a window, shown, its scene is in the
 /// foreground, Low Power Mode and Reduce Motion are off, and UIKit animations
 /// are on (UI tests turn them off). Otherwise it holds still. Stopping drops
@@ -37,6 +41,12 @@ final class LivingPiMarkView: UIView {
     var inkColor: UIColor = .label {
         didSet { applyColors() }
     }
+
+    /// The mark's long press: the owner opens the 3D scene the mark is a flat
+    /// drawing of. VoiceOver's activation runs the same action
+    /// (`accessibilityActivate`), so the mark is not a gesture only the touch
+    /// screen can perform.
+    var onOpenScene: (() -> Void)?
 
     /// A new seed each launch, so the show differs every time.
     private var planner = LivingPiPlanner(seed: .random(in: .min ... .max))
@@ -65,6 +75,7 @@ final class LivingPiMarkView: UIView {
             self.layer.addSublayer(layer)
         }
         applyColors()
+        addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:))))
         let center = NotificationCenter.default
         motionObservers = MotionPolicy.observe { [weak self] in self?.updateRunning() }
         center.addObserver(self, selector: #selector(sceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
@@ -214,6 +225,21 @@ final class LivingPiMarkView: UIView {
         guard let own = window?.windowScene, ObjectIdentifier(own) == scene else { return }
         sceneIsInBackground = inBackground
         updateRunning()
+    }
+
+    // MARK: The scene
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onOpenScene?()
+    }
+
+    /// The touch action, for VoiceOver and Switch Control: one owner
+    /// (`onOpenScene`) answers both.
+    override func accessibilityActivate() -> Bool {
+        guard let onOpenScene else { return false }
+        onOpenScene()
+        return true
     }
 
     // MARK: Animation
