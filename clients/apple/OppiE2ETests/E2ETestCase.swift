@@ -1263,6 +1263,30 @@ class E2ETestCase: XCTestCase {
         return false
     }
 
+    /// Waits until `condition`, read from the screen or the server, holds.
+    /// A drop animates into place over run-loop turns, so a claim read once
+    /// right after the drag can see the rows still on their way.
+    func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return condition()
+    }
+
+    /// Drags a row by its Edit-mode reorder control, the handle at its trailing
+    /// edge, down onto `target`'s lower half: a reorder drop above a row's middle
+    /// leaves the dragged row where it was. Held and slow, the way a finger moves
+    /// one; the drop lands on the target's handle column, which stays inside the
+    /// list.
+    func dragByReorderControl(_ row: XCUIElement, below target: XCUIElement) {
+        let offset = CGVector(dx: -22, dy: 0)
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(offset)
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.85)).withOffset(offset)
+        start.press(forDuration: 0.6, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
+    }
+
     func waitForElementToExist(
         _ element: XCUIElement,
         timeout: TimeInterval,

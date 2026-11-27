@@ -114,18 +114,7 @@ final class PinnedScreenE2ETests: E2ETestCase {
         beat(0.8)
         tap(app.buttons["chat.toolbar.back"], named: "chat Back", timeout: 5)
         beat()
-        if !pinnedRowIsHittable {
-            let drawer = app.buttons["workspace.sidebar.open"]
-            if drawer.waitForExistence(timeout: 3) {
-                tap(drawer, named: "workspace drawer")
-            } else {
-                revealSplitSidebarIfNeeded(in: app)
-            }
-            beat()
-        }
-        tap(app.buttons["workspace.pinned.open"], named: "Pinned", timeout: 10)
-        let pinned = app.collectionViews["pinned.list"]
-        XCTAssertTrue(pinned.waitForExistence(timeout: 10), "the Pinned screen")
+        let pinned = openPinnedScreen()
         for id in [working, done, failed] {
             XCTAssertTrue(pinned.buttons["session.nav.\(id)"].waitForExistence(timeout: 10), "pinned session \(id) shows as its session row")
         }
@@ -140,7 +129,77 @@ final class PinnedScreenE2ETests: E2ETestCase {
         beat(2)
     }
 
+    /// Edit's reorder control moves a session card, and Done saves the order. A
+    /// list with a drag delegate starts a drag from that control that nothing
+    /// drops, so Edit leaves the cards' drag out until Done; with the delegate
+    /// set it lifted the card and put it back where it was.
+    func testEditMovesAPinnedSessionWithItsReorderControl() throws {
+        let working = try XCTUnwrap(sessionIds["working"])
+        let done = try XCTUnwrap(sessionIds["done"])
+        // Pinned for this case only, in this order, after the fixture's own session pin.
+        try pinSessions([working, done])
+
+        let pinned = openPinnedScreen()
+        let workingCard = pinned.cells.containing(.button, identifier: "session.nav.\(working)").firstMatch
+        let doneCard = pinned.cells.containing(.button, identifier: "session.nav.\(done)").firstMatch
+        XCTAssertTrue(workingCard.waitUntilExists(timeout: 10), "the working session's card")
+        XCTAssertTrue(doneCard.waitUntilExists(timeout: 10), "the finished session's card")
+        XCTAssertEqual(pinnedSessions([working, done]), [working, done], "the cards start in the saved order")
+        XCTAssertLessThan(workingCard.frame.minY, doneCard.frame.minY, "the working session's card is above")
+
+        tap(app.buttons["pinned.edit"], named: "Pinned's Edit", timeout: 5)
+        XCTAssertTrue(waitUntil(timeout: 5) { app.buttons["pinned.edit"].label == "Done" }, "Edit turns into Done")
+        dragByReorderControl(workingCard, below: doneCard)
+        XCTAssertTrue(
+            waitUntil { workingCard.frame.minY > doneCard.frame.minY },
+            "the working session's card moves below the finished one: \(workingCard.frame) \(doneCard.frame)"
+        )
+        XCTAssertEqual(pinnedSessions([working, done]), [working, done], "nothing is saved before Done")
+        try saveLabScreenshot(name: "pinned-screen-edited")
+
+        tap(app.buttons["pinned.edit"], named: "Pinned's Done", timeout: 5)
+        XCTAssertTrue(
+            waitUntil { self.pinnedSessions([working, done]) == [done, working] },
+            "Done saves the new order: \(pinnedSessions([working, done]))"
+        )
+    }
+
     // MARK: Helpers
+
+    /// Pinned from the sidebar (the iPhone's drawer, or the split sidebar that
+    /// already shows it), awaited as the screen's list.
+    @discardableResult
+    private func openPinnedScreen() -> XCUIElement {
+        if !pinnedRowIsHittable {
+            let drawer = app.buttons["workspace.sidebar.open"]
+            if drawer.waitForExistence(timeout: 3) {
+                tap(drawer, named: "workspace drawer")
+            } else {
+                revealSplitSidebarIfNeeded(in: app)
+            }
+            beat()
+        }
+        tap(app.buttons["workspace.pinned.open"], named: "Pinned", timeout: 10)
+        let pinned = app.collectionViews["pinned.list"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 10), "the Pinned screen")
+        return pinned
+    }
+
+    /// Pins each session in `ids`, in that order, as the API does.
+    private func pinSessions(_ ids: [String]) throws {
+        for id in ids {
+            _ = try e2eLabAPIJSON(method: "POST", path: "/pins", body: ["target": ["kind": "session", "id": id]])
+        }
+    }
+
+    /// The session pins among `ids`, in the order the server keeps them.
+    private func pinnedSessions(_ ids: [String]) -> [String] {
+        let pins = (try? e2eLabAPIJSON(method: "GET", path: "/pins")["pins"] as? [[String: Any]]) ?? []
+        return pins.compactMap { pin -> String? in
+            guard let target = pin["target"] as? [String: Any], target["kind"] as? String == "session" else { return nil }
+            return (target["id"] as? String).flatMap { ids.contains($0) ? $0 : nil }
+        }
+    }
 
     private var pinnedRowIsHittable: Bool {
         let row = app.buttons["workspace.pinned.open"]

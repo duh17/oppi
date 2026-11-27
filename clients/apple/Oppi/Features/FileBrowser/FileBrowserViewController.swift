@@ -159,7 +159,7 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             navigation: { [weak self] in self?.navigation },
             currentFolder: { [weak self] in self?.currentDirectoryPath ?? "" },
             openFolderHere: { [weak self] path in self?.activate(.directory(path)) },
-            setEditing: { [weak self] editing in self?.collectionView.isEditing = editing },
+            setEditing: { [weak self] editing in self?.setEditing(editing) },
             changed: { [weak self] in self?.setNeedsUpdateProperties() }
         ))
     } : nil
@@ -1142,6 +1142,15 @@ final class FileBrowserViewController: UIViewController, UICollectionViewDelegat
             }
             return layoutSection
         }
+    }
+
+    /// Pinned's Edit mode. A pin's reorder control moves pins only while the
+    /// list has no drag delegate: with one, the control starts a drag that
+    /// nothing drops. So Edit leaves out the rows' drag to a pane, which no row
+    /// offers while editing, and Done brings it back.
+    private func setEditing(_ editing: Bool) {
+        collectionView.isEditing = editing
+        collectionView.dragDelegate = editing ? nil : self
     }
 
     private func installDataSource() {

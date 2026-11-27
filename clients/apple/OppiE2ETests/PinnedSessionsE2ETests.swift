@@ -228,15 +228,6 @@ final class PinnedSessionsE2ETests: E2ETestCase {
         }
     }
 
-    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        }
-        return condition()
-    }
-
     /// Lets a recorded run show each state before the next interaction.
     private func beat(_ seconds: TimeInterval = 1.5) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))

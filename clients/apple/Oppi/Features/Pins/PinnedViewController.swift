@@ -180,7 +180,7 @@ final class PinnedViewController: UIViewController {
             return nil
         }
         if let pinsSection, pinsSection.serverId == serverId { return pinsSection }
-        collectionView.isEditing = false
+        setEditing(false)
         let root = root
         let section = PinsSection(serverId: serverId, identifierPrefix: "pinned", presenter: self, hooks: .init(
             // The section is the window server's; a new server makes a new section.
@@ -191,7 +191,7 @@ final class PinnedViewController: UIViewController {
             // The screen has no collapsed state: its sections always show.
             isCollapsed: { false },
             setCollapsed: { _ in },
-            setEditing: { [weak self] editing in self?.collectionView.isEditing = editing },
+            setEditing: { [weak self] editing in self?.setEditing(editing) },
             changed: { [weak self] in self?.setNeedsUpdateProperties() }
         ))
         pinsSection = section
@@ -318,6 +318,15 @@ final class PinnedViewController: UIViewController {
     }
 
     // MARK: Editing
+
+    /// Pinned's Edit mode. A session card's reorder control moves cards only
+    /// while the list has no drag delegate: with one, the control starts a drag
+    /// that nothing drops. So Edit leaves out the cards' drag to a pane, which
+    /// no card offers while editing, and Done brings it back.
+    private func setEditing(_ editing: Bool) {
+        collectionView.isEditing = editing
+        collectionView.dragDelegate = editing ? nil : self
+    }
 
     private func toggleEditing() {
         guard let section = pinsSection else { return }
