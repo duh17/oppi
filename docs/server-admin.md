@@ -119,7 +119,7 @@ Only Oppi's relay reaches App Store and TestFlight builds, because a relay needs
 
 ## Attachment uploads
 
-Attachments have no fixed size limit. The server refuses an upload only when it would leave less than 2 GB or 5% of the upload volume free. To set a cap, in bytes:
+Attachments have no fixed size limit. An upload of up to 64 MB only has to leave 1 GB free on the upload volume; a larger one has to leave 2 GB or 5% of the volume free, whichever is larger. To set a cap, in bytes:
 
 ```bash
 oppi config set uploadStore.maxFileBytes 10737418240   # 10 GB per file

@@ -1,0 +1,1 @@
+- **Server:** A screenshot, photo, or other attachment of up to 64 MB uploads even when the server's upload volume is nearly full, because it only has to leave 1 GB free. A larger upload still keeps back 2 GB or 5% of the volume.

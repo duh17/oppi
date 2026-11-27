@@ -128,7 +128,7 @@ describe("upload size limits", () => {
     expect(statSync(completed.blobPath ?? "").size).toBe(sizeBytes);
   });
 
-  it("refuses an upload that would leave less than the free-space reserve", async () => {
+  it("refuses a large upload that would leave less than the volume reserve", async () => {
     root = mkdtempSync(join(tmpdir(), "oppi-upload-limits-disk-"));
     // Reserve on a 100 GiB volume is 5 GiB (5% beats the 2 GiB floor); 6 GiB free.
     volume.current = { totalBytes: 100 * GIB, availableBytes: 6 * GIB };
@@ -147,9 +147,76 @@ describe("upload size limits", () => {
       status: 507,
       message:
         "Not enough free disk space on the server for this 1.5 GB upload: 6.0 GB free, " +
-        "and uploads always leave 5.0 GB free.",
+        "and uploads must leave 5.0 GB free.",
     });
     await expect(create(GIB)).resolves.toMatchObject({ status: "created" });
+  });
+
+  it("takes a chat image when a big volume is nearly full", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-limits-small-image-"));
+    // 5% of this volume is 25 GiB, which refused a 574 KB screenshot with 2.6 GiB free.
+    volume.current = { totalBytes: 500 * GIB, availableBytes: Math.floor(2.6 * GIB) };
+    const config = storeConfig(root);
+
+    const record = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      name: "IMG_0042.HEIC",
+      mimeType: "image/heic",
+      sizeBytes: 574 * 1024,
+      purpose: "chat_attachment",
+    });
+
+    expect(record).toMatchObject({ status: "created", declaredSizeBytes: 574 * 1024 });
+  });
+
+  it("refuses a small upload that would leave less than 1 GiB", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-limits-small-floor-"));
+    const config = storeConfig(root);
+    const create = (sizeBytes: number) =>
+      createUploadRecord({
+        config,
+        workspaceId: "ws-1",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes,
+        purpose: "chat_attachment",
+      });
+
+    volume.current = { totalBytes: 500 * GIB, availableBytes: GIB + 1000 };
+    await expect(create(2000)).rejects.toMatchObject({
+      status: 507,
+      message:
+        "Not enough free disk space on the server for this 2.0 KB upload: 1.0 GB free, " +
+        "and uploads must leave 1.0 GB free.",
+    });
+    // The statfs mock floors to whole blocks, so leave a real margin over the floor here.
+    volume.current = { totalBytes: 500 * GIB, availableBytes: GIB + 100 * 1024 };
+    await expect(create(2000)).resolves.toMatchObject({ status: "created" });
+  });
+
+  it("holds the 1 GiB floor up to 64 MiB and the volume reserve above it", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-limits-boundary-"));
+    // 5% of this volume is 5 GiB, more than is free, so only a small upload fits.
+    volume.current = { totalBytes: 100 * GIB, availableBytes: 2 * GIB };
+    const config = storeConfig(root);
+    const create = (sizeBytes: number) =>
+      createUploadRecord({
+        config,
+        workspaceId: "ws-1",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes,
+        purpose: "chat_attachment",
+      });
+
+    await expect(create(64 * MIB)).resolves.toMatchObject({ status: "created" });
+    await expect(create(64 * MIB + 1)).rejects.toMatchObject({
+      status: 507,
+      message:
+        "Not enough free disk space on the server for this 64.0 MB upload: 2.0 GB free, " +
+        "and uploads must leave 5.0 GB free.",
+    });
   });
 
   it("keeps a 2 GiB floor on a small volume", async () => {
@@ -250,7 +317,11 @@ describe("upload size limits", () => {
       uploadId: record.id,
       req: requestFrom(body.stream),
     });
-    expect(resent).toMatchObject({ status: "complete", sizeBytes: 10 * MIB, sha256: body.digest() });
+    expect(resent).toMatchObject({
+      status: "complete",
+      sizeBytes: 10 * MIB,
+      sha256: body.digest(),
+    });
   });
 
   it("removes a created upload nothing wrote to for an hour, and crash-leftover partial files", async () => {

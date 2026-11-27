@@ -68,16 +68,26 @@ const ORPHAN_BLOB_GC_GRACE_MS = 5 * 60 * 1000;
  */
 const UPLOAD_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
+const MIB = 1024 * 1024;
 const GIB = 1024 * 1024 * 1024;
+
+/** At or under this, an upload is a chat image, a screenshot, or a small file. */
+const SMALL_UPLOAD_MAX_BYTES = 64 * MIB;
+/** A small upload can never fill a volume by itself, so it only has to leave a hard floor. */
+const SMALL_UPLOAD_RESERVE_BYTES = 1 * GIB;
 
 export class UploadStoreError extends HttpStatusError {}
 
 /**
- * Free space an upload must leave on the upload store's volume: 2 GiB or 5% of the
- * volume, whichever is larger. Uploads have no fixed size limit; this keeps a large one
- * from filling the disk the server, its sessions, and the system need.
+ * Free space an upload must leave on the upload store's volume.
+ *
+ * Uploads have no fixed size limit, so a large one (a video) has to keep back 2 GiB or 5% of
+ * the volume, whichever is larger, rather than fill the disk the server, its sessions, and the
+ * system need. A small upload cannot do that damage, and the 5% reserve blocked a 574 KB
+ * screenshot on a large volume that was 2.6 GB from full, so it only owes the 1 GiB floor.
  */
-export function uploadDiskReserveBytes(volumeBytes: number): number {
+export function uploadDiskReserveBytes(volumeBytes: number, uploadBytes: number): number {
+  if (uploadBytes <= SMALL_UPLOAD_MAX_BYTES) return SMALL_UPLOAD_RESERVE_BYTES;
   return Math.max(2 * GIB, Math.ceil(volumeBytes * 0.05));
 }
 
@@ -88,16 +98,16 @@ function formatBytes(bytes: number): string {
   return `${bytes} bytes`;
 }
 
-/** 507 when writing `sizeBytes` would leave less than the reserve free on the store's volume. */
+/** 507 when writing `sizeBytes` would leave less than this upload's reserve free on the volume. */
 async function assertDiskSpaceFor(rootPath: string, sizeBytes: number): Promise<void> {
   const volume = await statfs(rootPath);
   const availableBytes = volume.bavail * volume.bsize;
-  const reserveBytes = uploadDiskReserveBytes(volume.blocks * volume.bsize);
+  const reserveBytes = uploadDiskReserveBytes(volume.blocks * volume.bsize, sizeBytes);
   if (sizeBytes <= availableBytes - reserveBytes) return;
   throw new UploadStoreError(
     507,
     `Not enough free disk space on the server for this ${formatBytes(sizeBytes)} upload: ` +
-      `${formatBytes(availableBytes)} free, and uploads always leave ${formatBytes(reserveBytes)} free.`,
+      `${formatBytes(availableBytes)} free, and uploads must leave ${formatBytes(reserveBytes)} free.`,
   );
 }
 

@@ -224,7 +224,7 @@ struct PendingAttachmentUploaderTests {
         )
         defer { TestURLProtocol.handler = nil }
         let message = "Not enough free disk space on the server for this 1.2 GB upload: 3.0 GB free, "
-            + "and uploads always leave 2.0 GB free."
+            + "and uploads must leave 2.0 GB free."
         var requestCount = 0
         TestURLProtocol.handler = { _ in
             requestCount += 1
