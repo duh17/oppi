@@ -460,15 +460,18 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
 
     /// How a lost connection is opened again: tries while the page shows the
     /// session in the foreground, the first at once, then after `firstDelay`,
-    /// doubling to `maximumDelay`. After `attempts` failed tries the terminal
-    /// gives up and says it is disconnected, with Reconnect.
+    /// doubling to `maximumDelay`. Tries give up on the clock, after `limit`,
+    /// rather than after a count: a network that keeps changing starts one at
+    /// once each time (`retryNow`), and a count would end the terminal in
+    /// seconds where the terminal says it tries for about a minute.
     struct ReconnectPolicy: Sendable {
-        let attempts: Int
+        /// How long the tries go on for, however many of them there are.
+        let limit: Duration
         let firstDelay: Duration
         let maximumDelay: Duration
 
-        /// About a minute of waits between eight tries.
-        static let standard = Self(attempts: 8, firstDelay: .seconds(1), maximumDelay: .seconds(15))
+        /// About a minute of tries and waits between them.
+        static let standard = Self(limit: .seconds(60), firstDelay: .seconds(1), maximumDelay: .seconds(15))
 
         /// The wait after the `failures`-th failed try in a row.
         func delay(after failures: Int) -> Duration {
@@ -1411,9 +1414,10 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// foreground (a terminal off screen waits until it shows again): at once,
     /// then after each wait; a network change or the page showing again cuts
     /// a wait short (`checkAlive`, `setOnScreen`). Each hello carries the
-    /// newest reconnect token, so Rex continues this client. After the last
-    /// try, or a sign-in that failed (it would ask again on every try), the
-    /// terminal gives up: its screen says it is disconnected, with Reconnect.
+    /// newest reconnect token, so Rex continues this client. Once the tries
+    /// have gone on for the policy's minute, or a sign-in failed (it would ask
+    /// again on every try), the terminal gives up: its screen says it is
+    /// disconnected, with Reconnect.
     private func reconnect() async {
         guard let reopen else { return }
         let lostRoute = route
@@ -1438,7 +1442,8 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             } catch {
                 RexRouteLog.reconnectFailed(error)
                 failures += 1
-                guard failures < policy.attempts, !SSHApprovalCache.isAuthenticationFailure(error) else {
+                let spent = ContinuousClock.now - started
+                guard spent < policy.limit, !SSHApprovalCache.isAuthenticationFailure(error) else {
                     RexRouteLog.reconnected(lostRoute, result: .gaveUp, attempts: failures, since: started)
                     return end(error.localizedDescription, final: false)
                 }

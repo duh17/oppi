@@ -315,15 +315,6 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(element("sshTerminal.rexPanel.thisPane").waitUntilExists(timeout: 5), "A tap must open the Rex panel")
         XCTAssertTrue(element("sshTerminal.rexPanel.panes").exists)
         attachScreenshot("rex-panel")
-        // The sheet opens half height: the rest of the list is below its fold.
-        scroll { element("sshTerminal.rexPanel.newPane").exists && element("sshTerminal.rexPanel.otherSessions").exists }
-        XCTAssertTrue(element("sshTerminal.rexPanel.otherSessions").exists)
-        XCTAssertTrue(element("sshTerminal.rexPanel.newPane").exists)
-        // The host's other sessions arrive after the panel opens.
-        let others = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sshTerminal.rexPanel.session."))
-        scroll { others.count == 2 }
-        XCTAssertTrue(waitFor(others.count == 2, timeout: 10), "The panel must list the host's two other sessions")
-        attachScreenshot("rex-panel-sessions")
 
         // A pane of this session is shown from the panel, and the panel closes.
         let logs = element("sshTerminal.rexPanel.pane.block:preview-logs")
@@ -335,11 +326,17 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         )
         XCTAssertFalse(element("sshTerminal.rexPanel.panes").exists, "Picking a pane closes the panel")
 
-        // Another session's pane opens through the panel.
+        // The host's sessions arrive after the panel opens: this terminal's,
+        // and the two the host keeps beside it. The sheet opens half height, so
+        // they are below its fold; the swipe only ever goes up, which leaves
+        // the sheet up rather than dragging it away.
         switcher.tap()
         XCTAssertTrue(element("sshTerminal.rexPanel.thisPane").waitUntilExists(timeout: 5))
-        scroll { others.count == 2 }
-        XCTAssertTrue(waitFor(others.count == 2, timeout: 10))
+        let others = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sshTerminal.rexPanel.session."))
+        scroll { others.count == 3 }
+        XCTAssertTrue(waitFor(others.count == 3, timeout: 10), "The panel must list the host's sessions, this one included")
+        XCTAssertTrue(element("sshTerminal.rexPanel.otherSessions").exists)
+        attachScreenshot("rex-panel-sessions")
         let dotfiles = others.containing(NSPredicate(format: "label CONTAINS %@", "dotfiles")).element(boundBy: 0)
         XCTAssertTrue(dotfiles.exists, "The dotfiles session is not in the panel")
         dotfiles.tap()
@@ -387,7 +384,9 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
             "The split's pane is shown: \(switcher.value ?? "nil")"
         )
 
-        // A fresh pane runs only its shell: its swipe closes it without asking.
+        // A pane the panel's own Rex read has not described yet asks first,
+        // since what runs there is not known: a split's pane is the terminal's
+        // until Rex reports it.
         switcher.tap()
         XCTAssertTrue(element("sshTerminal.rexPanel.panes").waitUntilExists(timeout: 5))
         XCTAssertTrue(created.waitUntilExists(timeout: 5), "The panel does not list the pane the split made")
@@ -396,7 +395,12 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(close.waitUntilExists(timeout: 5), "A swipe must offer Close Pane")
         attachScreenshot("rex-panel-swipe")
         close.tap()
-        XCTAssertFalse(app.alerts.firstMatch.exists, "An idle shell closes without a question")
+        let unread = app.alerts.firstMatch
+        XCTAssertTrue(unread.waitUntilExists(timeout: 5), "A pane Rex has not described must ask first")
+        XCTAssertTrue(unread.staticTexts["What runs here has not been read yet. Closing the pane ends it."].exists,
+                      "The question says why")
+        attachScreenshot("rex-panel-unread-confirm")
+        unread.buttons["Close Pane"].firstMatch.tap()
         XCTAssertTrue(waitFor(!created.exists, timeout: 10), "The closed pane leaves the panel from Rex's own report")
 
         // A pane running a program asks first, and names it.
@@ -413,8 +417,8 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
 
         // Another session is renamed from its own row, and the row follows Rex.
         let sessions = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sshTerminal.rexPanel.session."))
-        scroll { sessions.count == 2 }
-        XCTAssertTrue(waitFor(sessions.count == 2, timeout: 10), "The panel does not list the host's other sessions")
+        scroll { sessions.count == 3 }
+        XCTAssertTrue(waitFor(sessions.count == 3, timeout: 10), "The panel does not list the host's sessions")
         let dotfiles = sessions.containing(NSPredicate(format: "label CONTAINS %@", "dotfiles")).element(boundBy: 0)
         XCTAssertTrue(dotfiles.exists, "The dotfiles session is not in the panel")
         // By its own id from here: the row is asked for by name below, and the
@@ -440,15 +444,17 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         rename(to: "dotfiles")
         XCTAssertTrue(waitFor(row().label.hasPrefix("dotfiles")), "The session must get its name back: \(row().label)")
 
-        // A tap on a pane row shows that pane.
-        let logs = element("sshTerminal.rexPanel.pane.block:preview-logs")
-        XCTAssertTrue(logs.waitUntilExists(timeout: 5))
-        logs.tap()
+        // A tap on this terminal's own session row opens its opening pane, and
+        // the row is where the scroll above has already arrived.
+        let mine = element("sshTerminal.rexPanel.session.session:preview")
+        XCTAssertTrue(mine.waitUntilExists(timeout: 5), "The panel does not list this terminal's own session")
+        XCTAssertTrue((mine.value as? String)?.contains("Current") == true, "This session's row is the one checked: \(String(describing: mine.value))")
+        mine.tap()
         XCTAssertTrue(
-            waitFor((switcher.value as? String)?.hasPrefix("tail -f server.log, 2 of 3") == true),
-            "The panel must show the pane it was asked for: \(switcher.value ?? "nil")"
+            waitFor((switcher.value as? String)?.hasPrefix("\u{03C0} - oppi, 1 of 3") == true),
+            "The panel must show the pane the session opens on: \(switcher.value ?? "nil")"
         )
-        XCTAssertFalse(element("sshTerminal.rexPanel.panes").exists, "Picking a pane closes the panel")
+        XCTAssertFalse(element("sshTerminal.rexPanel.panes").exists, "Picking a row closes the panel")
         assertRunning()
     }
 

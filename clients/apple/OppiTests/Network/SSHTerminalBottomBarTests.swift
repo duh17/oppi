@@ -605,7 +605,7 @@ struct SSHTerminalRexControlTests {
         )
     }
 
-    @Test func thePanelHasThisPaneThePanesOfTheSessionAndTheOtherSessions() throws {
+    @Test func thePanelHasThisPaneThePanesOfTheSessionAndTheSessions() throws {
         let sections = rows()
         #expect(sections.map(\.id) == ["thisPane", "panes", "otherSessions"])
 
@@ -624,17 +624,20 @@ struct SSHTerminalRexControlTests {
         #expect(panes.rows[2].accessibilityID == "sshTerminal.rexPanel.pane.b")
         #expect(panes.rows[3].focus == SSHTerminalRexPanelContent.newPaneFocus)
 
-        // The other sessions, not this one, each with its panes and how many need you,
-        // and New Session under them.
-        let others = try #require(sections.first { $0.id == "otherSessions" })
+        // The host's sessions, this terminal's own first and checked, each with
+        // its panes and how many need you, and New Session under them.
+        let sessions = try #require(sections.first { $0.id == "otherSessions" })
         // A session with a blank name is called Session, as on every Rex list.
-        #expect(others.rows.map(\.title) == ["Other sessions", "dotfiles", "Session", "New Session"])
-        #expect(others.rows[1].kind == .item(subtitle: "2 panes \u{00B7} 1 needs you", focused: false, status: .known(.question)))
-        #expect(others.rows[2].kind == .item(subtitle: "1 pane", focused: false, status: .known(.idle)))
+        #expect(sessions.rows.map(\.title) == ["Sessions", "oppi", "dotfiles", "Session", "New Session"])
+        #expect(sessions.rows[1].isCurrent && !sessions.rows[2].isCurrent, "the session this terminal is in carries the check")
+        #expect(sessions.rows[1].kind == .item(subtitle: "2 panes \u{00B7} 1 needs you", focused: false, status: .known(.needsApproval)))
+        #expect(sessions.rows[2].kind == .item(subtitle: "2 panes \u{00B7} 1 needs you", focused: false, status: .known(.question)))
+        #expect(sessions.rows[3].kind == .item(subtitle: "1 pane", focused: false, status: .known(.idle)))
         // A tap opens the pane Rex types into there, else the first.
-        #expect(others.rows[1].focus == .init(scope: "s2", id: "d2", isGroup: false))
-        #expect(others.rows[2].focus == .init(scope: "s3", id: "e", isGroup: false))
-        #expect(others.rows[3].focus == SSHTerminalRexPanelContent.newSessionFocus)
+        #expect(sessions.rows[1].focus == .init(scope: "s1", id: "a", isGroup: false))
+        #expect(sessions.rows[2].focus == .init(scope: "s2", id: "d2", isGroup: false))
+        #expect(sessions.rows[3].focus == .init(scope: "s3", id: "e", isGroup: false))
+        #expect(sessions.rows[4].focus == SSHTerminalRexPanelContent.newSessionFocus)
     }
 
     @Test func eachSectionOfThePanelCanBeTurnedOff() {
@@ -652,10 +655,10 @@ struct SSHTerminalRexControlTests {
             settings: .init(), sessionID: "s1", state: state, snapshot: nil, statusRows: []
         )
         #expect(try #require(loading.first { $0.id == "thisPane" }).rows.map(\.title) == ["This pane", "No program status reported."])
-        #expect(try #require(loading.first { $0.id == "otherSessions" }).rows.map(\.title) == ["Other sessions", "Loading\u{2026}"])
+        #expect(try #require(loading.first { $0.id == "otherSessions" }).rows.map(\.title) == ["Sessions", "Loading\u{2026}"])
         let alone = RexSnapshot(sessions: [session("s1", "oppi", panes: [pane("a")])])
         #expect(try #require(rows(snapshot: alone).first { $0.id == "otherSessions" }).rows.map(\.title)
-            == ["Other sessions", "No other sessions.", "New Session"])
+            == ["Sessions", "oppi", "No other sessions.", "New Session"])
     }
 
     @Test func theBadgeCountsPanesThatNeedYouExceptTheOneOnScreen() {
@@ -712,14 +715,55 @@ struct SSHTerminalRexControlTests {
 
         let other = try #require(sections.first { $0.id == "otherSessions" }?.rows.first { $0.id == "session|s2" })
         #expect(other.actions.map(\.id) == [
-            "sshTerminal.rexPanel.session.s2.renameSession",
-            "sshTerminal.rexPanel.session.s2.closeOtherSessions",
             "sshTerminal.rexPanel.session.s2.closeSession",
+            "sshTerminal.rexPanel.session.s2.renameSession",
         ])
-        #expect(other.actions.filter(\.inSwipe).map(\.title) == ["Rename", "Close Session"])
+        // Close comes first, so a long swipe closes another session, as on a pane row.
+        #expect(other.actions.filter(\.inSwipe).map(\.title) == ["Close Session", "Rename"])
+        #expect(other.actions.first?.runsOnFullSwipe == true)
+        #expect(!other.actions.contains { $0.title == "Close Other Sessions" }, "another session's row never destroys this one")
+
+        // This terminal's own session offers closing the others, where it means
+        // what it says; its swipe is Rename, which never runs on a long swipe.
+        let mine = try #require(sections.first { $0.id == "otherSessions" }?.rows.first { $0.id == "session|s1" })
+        #expect(mine.actions.map(\.id) == [
+            "sshTerminal.rexPanel.session.s1.renameSession",
+            "sshTerminal.rexPanel.session.s1.closeOtherSessions",
+        ])
+        #expect(mine.actions.filter(\.inSwipe).map(\.title) == ["Rename"])
+        #expect(mine.actions.first?.runsOnFullSwipe == false)
 
         // The rows that only open, and the two that make something, offer no actions.
         #expect(sections.flatMap(\.rows).filter { $0.kind == .placeholder || $0.kind == .action(symbol: "plus") }.allSatisfy { $0.actions.isEmpty })
+    }
+
+    /// A session whose last pane closed keeps its row but has no pane to open,
+    /// so the row has no focus: its actions act on the session the row itself
+    /// names, never on the session this terminal is in.
+    @Test func aSessionWithNoPanesActsOnItsOwnSession() async throws {
+        let empty = RexSnapshot.Session(sessionID: "s4", label: "empty", activeWindowID: "s4.w", windows: [])
+        let snapshot = RexSnapshot(sessions: [empty, session("s1", "oppi", panes: [pane("a")])])
+        let sections = SSHTerminalRexPanelContent.sections(
+            settings: .init(), sessionID: "s1", state: nil, snapshot: snapshot, statusRows: []
+        )
+        let row = try #require(sections.first { $0.id == "otherSessions" }?.rows.first { $0.id == "session|s4" })
+        #expect(row.focus == nil, "a session with no panes has nowhere to go")
+        let target = try #require(SSHTerminalRexPanelTarget(row: row))
+        #expect(target.sessionID == "s4" && target.blockID == nil, "the row's own session, not this terminal's")
+        #expect(row.actions.contains { $0.title == "Close Session" } && row.actions.contains { $0.title == "Rename" })
+
+        // A row that names no session acts on nothing, and keeps the panel quiet.
+        var asked = 0
+        let content = SSHTerminalRexPanelContent(
+            monitor: RexMonitor(), settings: .init(), sessionID: "s1",
+            sessionState: { nil }, statusRows: { [] },
+            perform: { _, _ in asked += 1; return false }
+        )
+        let heading = try #require(rows().first { $0.id == "panes" }?.rows.first)
+        #expect(SSHTerminalRexPanelTarget(row: heading) == nil)
+        let close = SSHTerminalRexPanelAction.closeSession.id(row: "sshTerminal.rexPanel.panes.heading")
+        #expect(await content.perform(.init(id: close, title: "Close Session", symbol: "xmark.circle"), on: heading) == false)
+        #expect(asked == 0, "an action with no session to act on asks nothing of Rex")
     }
 
     /// One row's action reaches one owner, with the row it was pressed on: the
@@ -828,28 +872,57 @@ struct SSHTerminalRexControlTests {
     }
 
     /// Closing a pane asks first only when a program would stop, and names it.
-    /// A program that reports status asks even when Rex did not name it.
+    /// A program that reports status asks even when Rex did not name it, and a
+    /// pane Rex has not described yet asks too.
     @Test func closingAPaneAsksOnlyWhenAProgramWouldStop() {
-        #expect(SSHTerminalRexPanelClose.pane(name: "~/.c/dotfiles", command: nil, reports: false, folder: nil) == nil)
-        #expect(SSHTerminalRexPanelClose.pane(name: "sh", command: "vim", reports: false, folder: nil) == .init(
+        func reported(
+            _ command: String?, _ records: [SSHTerminalPaneRecord] = [], pwd: String? = nil
+        ) -> RexSnapshot.Pane {
+            RexSnapshot.Pane(blockID: "b", label: nil, title: "sh", pwd: pwd, records: records, command: command)
+        }
+        #expect(SSHTerminalRexPanelClose.pane(name: "~/.c/dotfiles", reported: reported(nil), reports: false) == nil)
+        #expect(SSHTerminalRexPanelClose.pane(name: "sh", reported: reported("vim"), reports: false) == .init(
             title: "Close Pane \u{201C}sh\u{201D}?", message: "vim is running here. Closing the pane ends it."
         ))
-        #expect(SSHTerminalRexPanelClose.pane(name: "\u{03C0} - oppi", command: "pi", reports: true, folder: "~/workspace/oppi") == .init(
+        #expect(SSHTerminalRexPanelClose.pane(
+            name: "\u{03C0} - oppi", reported: reported("pi", [record(.working)], pwd: "file://studio/Users/alex/workspace/oppi"),
+            reports: true
+        ) == .init(
             title: "Close Pane \u{201C}\u{03C0} - oppi\u{201D}?",
             message: "pi is running in ~/workspace/oppi. Closing the pane ends it."
         ))
-        #expect(SSHTerminalRexPanelClose.pane(name: "claude", command: nil, reports: true, folder: nil)?.message
+        #expect(SSHTerminalRexPanelClose.pane(name: "claude", reported: reported(nil, [record(.working)]), reports: false)?.message
             == "claude is running here. Closing the pane ends it.")
+        // Details that have not loaded ask: closing it would end whatever is
+        // starting there without a word.
+        #expect(SSHTerminalRexPanelClose.pane(name: "shell", reported: nil, reports: false) == .init(
+            title: "Close Pane \u{201C}shell\u{201D}?",
+            message: "What runs here has not been read yet. Closing the pane ends it."
+        ))
     }
 
-    /// Closing a session asks first only when it has more than one pane, and
-    /// names the programs that end.
-    @Test func closingASessionAsksOnlyWhenMoreThanOnePaneWouldStop() {
-        #expect(SSHTerminalRexPanelClose.session(name: "dotfiles", panes: 0, programs: []) == nil)
-        #expect(SSHTerminalRexPanelClose.session(name: "dotfiles", panes: 1, programs: ["zsh"]) == nil)
-        #expect(SSHTerminalRexPanelClose.session(name: "oppi", panes: 2, programs: ["claude", "pi"]) == .init(
-            title: "Close Session \u{201C}oppi\u{201D}?", message: "Programs that end: claude, pi."
-        ))
+    /// Closing a session asks on the pane's own rule: only when one of its panes
+    /// runs a program, which it names.
+    @Test func closingASessionAsksOnlyWhenAPaneWouldStopAProgram() {
+        func running(_ title: String, command: String? = nil, reports: Bool = false) -> RexSnapshot.Pane {
+            RexSnapshot.Pane(
+                blockID: title, label: nil, title: title, pwd: nil,
+                records: reports ? [record(.working)] : [], command: command
+            )
+        }
+        #expect(SSHTerminalRexPanelClose.session(name: "dotfiles", panes: []) == nil)
+        #expect(SSHTerminalRexPanelClose.session(name: "dotfiles", panes: [running("~/.c/dotfiles"), running("zsh")]) == nil,
+                "idle shells close on the spot")
+        // One pane running a program asks, as closing that pane does.
+        #expect(SSHTerminalRexPanelClose.session(name: "oppi", panes: [running("shell", command: "vim")])?.message
+            == "Programs that end: vim.")
+        #expect(SSHTerminalRexPanelClose.session(
+            name: "oppi", panes: [running("claude", command: "claude"), running("pi", reports: true)]
+        ) == .init(title: "Close Session \u{201C}oppi\u{201D}?", message: "Programs that end: claude, pi."))
+        // A session Rex has not described yet asks: what runs there is unknown.
+        #expect(SSHTerminalRexPanelClose.session(name: "oppi", panes: nil)?.message
+            == "What runs in it has not been read yet. Closing the session ends it.")
+
         // Closing more than one always asks, and says how many.
         #expect(SSHTerminalRexPanelClose.otherPanes(panes: 0) == nil)
         #expect(SSHTerminalRexPanelClose.otherPanes(panes: 1)?.message == "The other pane's program ends.")

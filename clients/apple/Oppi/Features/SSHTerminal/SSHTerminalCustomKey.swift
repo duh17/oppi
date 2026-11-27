@@ -175,7 +175,7 @@ struct SSHTerminalRexPanelSettings: Equatable, Codable, Sendable {
     var showsThisPane = true
     /// Panes in this session: switch, and open a new one.
     var showsPanes = true
-    /// Other sessions on the host: open one.
+    /// The host's sessions, this terminal's own included: open one.
     var showsOtherSessions = true
     /// The pane icon carries the program's status (a dot, the OSC 9;4 ring) and
     /// the number of other panes that need you.

@@ -128,6 +128,11 @@ struct SSHTerminalOverviewRow: Hashable, Sendable {
     /// The pane this device shows, as against another pane of the same name:
     /// the list draws a check on it. Only a content that knows finishes this.
     var isCurrent = false
+    /// The session this row's actions act on, where its content names sessions
+    /// and panes; nil for a row whose actions name none. Not `focus`: that is
+    /// where a tap goes, and a session with no panes has nowhere to go, so an
+    /// action that read it would fall back to the session the person is in.
+    var targetSessionID: String? = nil
     /// What the row offers besides a tap: its swipe, its long press menu, and
     /// VoiceOver's custom actions all run these, through the content's
     /// `perform`. Empty for a row that only opens.

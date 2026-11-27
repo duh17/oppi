@@ -1498,10 +1498,10 @@ struct RexSessionTerminalTests {
         await rig.stop()
     }
 
-    /// Tries after a lost connection go fast, so a test of the policy runs in
-    /// well under a second.
+    /// Tries after a lost connection go fast, and give up inside a second, so a
+    /// test of the policy runs in well under that.
     static let quickPolicy = RexSessionConnection.ReconnectPolicy(
-        attempts: 4, firstDelay: .milliseconds(20), maximumDelay: .milliseconds(80)
+        limit: .milliseconds(600), firstDelay: .milliseconds(20), maximumDelay: .milliseconds(80)
     )
 
     /// Counts the tries to open Rex again, and fails the first `failing` of them.
@@ -1559,7 +1559,7 @@ struct RexSessionTerminalTests {
         await rig.stop()
     }
 
-    /// After the policy's last failed try the terminal stops trying and says
+    /// After the policy's minute of tries the terminal stops trying and says
     /// it is disconnected, why, with Reconnect: its connection ended, not the
     /// terminal, so the screen stays.
     @Test func aConnectionThatNeverComesBackEndsInDisconnectedAfterTheLastTry() async throws {
@@ -1567,11 +1567,41 @@ struct RexSessionTerminalTests {
         let rig = try await open(["a"], reopen: reopens.reopen, policy: Self.quickPolicy)
         rig.fake.dropConnections()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.connected })
-        #expect(reopens.tries == Self.quickPolicy.attempts)
+        let tries = reopens.tries
+        #expect(tries >= 3, "it tries until the limit, not until a count: \(tries) tries")
         #expect(rig.channel.reason == RexClientError.timedOut.localizedDescription)
         #expect(!rig.channel.ended, "the screen stays, with Reconnect")
         try await Task.sleep(for: .milliseconds(300))
-        #expect(reopens.tries == Self.quickPolicy.attempts, "nothing tries after giving up")
+        #expect(reopens.tries == tries, "nothing tries after giving up")
+        await rig.stop()
+    }
+
+    /// A network that keeps flipping starts a try at once each time, as many of
+    /// them as the minute holds. The limit is the clock, so those tries cannot
+    /// use it up in seconds and leave the terminal showing Disconnected.
+    @Test func aNetworkThatKeepsChangingDoesNotUseUpTheTriesInSeconds() async throws {
+        let reopens = Reopens(failing: .max)
+        let policy = RexSessionConnection.ReconnectPolicy(
+            limit: .seconds(2), firstDelay: .seconds(30), maximumDelay: .seconds(30)
+        )
+        let rig = try await open(["a"], reopen: reopens.reopen, policy: policy)
+        rig.fake.dropConnections()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 1 })
+        // Ten changes inside the limit: ten tries at once, past the eight a
+        // count allowed, and the terminal is still trying after all of them.
+        for change in 1...10 {
+            await rig.channel.recheckAfterNetworkChange()
+            #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries > change },
+                    "change \(change) starts a try at once")
+        }
+        #expect(reopens.tries > 8, "more tries than a count would have allowed: \(reopens.tries)")
+        #expect(rig.channel.connected && rig.model.state.reconnecting, "the terminal keeps trying inside its minute")
+
+        // Past the limit the terminal gives up, on the try a change starts.
+        try await Task.sleep(for: .milliseconds(2100))
+        await rig.channel.recheckAfterNetworkChange()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.connected })
+        #expect(!rig.channel.ended, "the screen stays, with Reconnect")
         await rig.stop()
     }
 
@@ -1580,7 +1610,7 @@ struct RexSessionTerminalTests {
     /// and cuts short a wait already under way.
     @Test func aLostConnectionIsTriedOnlyWhileShownAndAtOnceWhenShownAgain() async throws {
         let reopens = Reopens(failing: 1)
-        let slow = RexSessionConnection.ReconnectPolicy(attempts: 4, firstDelay: .seconds(30), maximumDelay: .seconds(30))
+        let slow = RexSessionConnection.ReconnectPolicy(limit: .seconds(60), firstDelay: .seconds(30), maximumDelay: .seconds(30))
         let rig = try await open(["a"], reopen: reopens.reopen, policy: slow)
         rig.connection.setOnScreen(false)
         rig.fake.dropConnections()
@@ -1602,7 +1632,7 @@ struct RexSessionTerminalTests {
     /// once instead of waiting out the backoff.
     @Test func aNetworkChangeCutsTheWaitShort() async throws {
         let reopens = Reopens(failing: 1)
-        let slow = RexSessionConnection.ReconnectPolicy(attempts: 4, firstDelay: .seconds(30), maximumDelay: .seconds(30))
+        let slow = RexSessionConnection.ReconnectPolicy(limit: .seconds(60), firstDelay: .seconds(30), maximumDelay: .seconds(30))
         let rig = try await open(["a"], reopen: reopens.reopen, policy: slow)
         rig.fake.dropConnections()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { reopens.tries == 1 })

@@ -14,7 +14,7 @@ import UIKit
 ///
 /// A Rex pane draws one Rex control, the pane switcher's pill, and its panel
 /// replaces the program-status symbol and Rex Sessions. A **Rex Panel** section
-/// says which of the panel's sections show (This pane, Panes, Other sessions)
+/// says which of the panel's sections show (This pane, Panes, Sessions)
 /// and whether the pill's icon carries the program's status; it is left out of a
 /// terminal that Run on Connect started in Herdr, which has no Rex.
 ///
@@ -34,7 +34,7 @@ final class SSHTerminalBarSettingsViewController: BarCustomizeViewController<
             switch self {
             case .thisPane: String(localized: "This Pane")
             case .panes: String(localized: "Panes in This Session")
-            case .otherSessions: String(localized: "Other Sessions")
+            case .otherSessions: String(localized: "Sessions")
             case .statusOnIcon: String(localized: "Status on the Icon")
             }
         }

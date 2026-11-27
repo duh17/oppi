@@ -183,6 +183,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// act on, and where a change that starts here (New Session) says why it
     /// could not run.
     private weak var rexPanel: SSHTerminalRexPanelContent?
+    /// Answers a Rex panel question that its alert will never answer: the alert
+    /// goes with this screen (a pop, a tear-down) without running a button, and
+    /// a continuation nobody resumes would wait for good. Cleared once answered.
+    private var pendingRexPanelAnswer: (() -> Void)?
     private var presentingStatusDetail = false
     private var reduceMotion = UIAccessibility.isReduceMotionEnabled
     private var lastThemeID: ThemeID?
@@ -334,6 +338,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         let leavingTop = navigationController.map { $0.topViewController !== self } ?? false
         guard leavingTop || isBeingDismissed else { return }
         isLeaving = true
+        // An alert goes with the screen that presented it, without running
+        // either of its buttons: answer what was waiting on it, or the action
+        // that asked never ends.
+        pendingRexPanelAnswer?()
         // The keyboard going down and the pop move this screen's layout
         // through sizes the shell must not get. Return sends the real size.
         resizeHoldTask?.cancel()
@@ -1922,6 +1930,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             onDismiss: { [weak self] in
                 self?.presentingOverview = false
                 self?.rexPanel = nil
+                // A question still up goes with its panel, unasked.
+                self?.pendingRexPanelAnswer?()
                 monitor.watching = false
                 self?.sheetClosed()
             }
@@ -1963,34 +1973,34 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private func performRexPanel(
         _ action: SSHTerminalRexPanelAction, on target: SSHTerminalRexPanelTarget, sessionID: String
     ) async throws -> Bool {
-        // A pane row is one of this terminal's session; a session row names
-        // another, and closes or renames that one.
-        let session = target.sessionID ?? sessionID
         switch action {
         case .closePane, .closeOtherPanes, .interrupt, .splitRight, .splitDown:
-            guard let block = target.blockID else { return false }
+            // A pane row is one of this terminal's session, and says so: a row
+            // that named another session acts on nothing here.
+            guard target.sessionID == sessionID, let block = target.blockID else { return false }
             return try await actOnRexPane(action, block, in: sessionID)
         case .closeSession:
-            let other = rex.snapshot?.sessions.first { $0.sessionID == session }
-            let panes = other?.windows.flatMap(\.panes) ?? []
+            let other = rex.snapshot?.sessions.first { $0.sessionID == target.sessionID }
             let question = SSHTerminalRexPanelClose.session(
-                name: other?.displayName ?? String(localized: "Session"), panes: panes.count,
-                programs: panes.map(\.displayName)
+                name: other?.displayName ?? String(localized: "Session"),
+                panes: other.map { $0.windows.flatMap(\.panes) }
             )
             if let question { guard await askRexPanel(question, action: action.title) else { return false } }
-            try await rex.destroy(session: session)
+            try await rex.destroy(session: target.sessionID)
             return false
         case .renameSession:
-            let other = rex.snapshot?.sessions.first { $0.sessionID == session }
+            let other = rex.snapshot?.sessions.first { $0.sessionID == target.sessionID }
             guard let label = await askRexPanelName(
                 title: String(localized: "Rename Session"),
                 message: String(localized: "Leave it empty to use the name Rex chose."),
                 text: other?.label ?? "", field: "sshTerminal.rexPanel.renameSession"
             ) else { return false }
-            try await rex.setLabel(label.trimmingCharacters(in: .whitespacesAndNewlines), ofSession: session)
+            try await rex.setLabel(label.trimmingCharacters(in: .whitespacesAndNewlines), ofSession: target.sessionID)
             return false
         case .closeOtherSessions:
-            let others = (rex.snapshot?.sessions ?? []).filter { $0.sessionID != session }
+            // Offered on this terminal's own session only, so the session that
+            // stays is the one the person is in.
+            let others = (rex.snapshot?.sessions ?? []).filter { $0.sessionID != target.sessionID }
             guard let question = SSHTerminalRexPanelClose.otherSessions(others.map(\.displayName)) else { return false }
             guard await askRexPanel(question, action: action.title) else { return false }
             for other in others { try await rex.destroy(session: other.sessionID) }
@@ -2009,9 +2019,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         case .closePane:
             let question = SSHTerminalRexPanelClose.pane(
                 name: pane?.name ?? String(localized: "Pane"),
-                command: reported?.command,
-                reports: pane.map { !$0.records.isEmpty } ?? reported.map { !$0.records.isEmpty } ?? false,
-                folder: reported?.folderPath
+                reported: reported,
+                reports: pane.map { !$0.records.isEmpty } ?? false
             )
             if let question { guard await askRexPanel(question, action: action.title) else { return false } }
             try await changeRexPane(blockID, in: sessionID) { model in try await model.closePane(blockID) }
@@ -2051,12 +2060,16 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// Asks before a Rex panel action that ends running work, over the panel.
     private func askRexPanel(_ close: SSHTerminalRexPanelClose, action: String) async -> Bool {
         await withCheckedContinuation { continuation in
-            var resumed = false
-            func answer(_ yes: Bool) {
-                guard !resumed else { return }
-                resumed = true
+            var answered = false
+            // Weak: the escape hatch below is held by this screen, and an alert
+            // handler that held the screen would keep it alive with it.
+            let answer: (Bool) -> Void = { [weak self] yes in
+                guard !answered else { return }
+                answered = true
+                self?.pendingRexPanelAnswer = nil
                 continuation.resume(returning: yes)
             }
+            pendingRexPanelAnswer = { answer(false) }
             Confirmation(
                 title: close.title, message: close.message, actionTitle: action, style: .alert,
                 actionIdentifier: "sshTerminal.rexPanel.close.confirm"
@@ -2067,12 +2080,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// The name the person types for a session; nil when they cancel.
     private func askRexPanelName(title: String, message: String, text: String, field: String) async -> String? {
         await withCheckedContinuation { continuation in
-            var resumed = false
-            func answer(_ name: String?) {
-                guard !resumed else { return }
-                resumed = true
+            var answered = false
+            let answer: (String?) -> Void = { [weak self] name in
+                guard !answered else { return }
+                answered = true
+                self?.pendingRexPanelAnswer = nil
                 continuation.resume(returning: name)
             }
+            pendingRexPanelAnswer = { answer(nil) }
             TextPrompt(
                 title: title, message: message, placeholder: String(localized: "Name"), text: text,
                 actionTitle: String(localized: "Rename"),

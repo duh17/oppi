@@ -123,6 +123,7 @@ final class SSHTerminalOverviewViewController: UIViewController, UICollectionVie
         content.text = row.title
         cell.accessories = []
         cell.accessibilityIdentifier = nil
+        cell.accessibilityLabel = nil
         cell.accessibilityValue = nil
         cell.accessibilityTraits = []
         cell.indentationLevel = 0

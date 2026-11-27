@@ -13,9 +13,10 @@ import Observation
 ///    its place in the strip, the pane on screen checked; one tap shows it, and
 ///    its swipe, menu, and VoiceOver actions interrupt its program, split it,
 ///    close the others, or close it.
-/// 3. **Other sessions**: each with its pane count and the panes that need
-///    you, one tap opens it, New Session makes one, and a row's swipe or menu
-///    renames or closes it.
+/// 3. **Sessions**: each with its pane count and the panes that need you, the
+///    one this terminal is in first and checked, one tap opens it, New Session
+///    makes one, and a row's swipe or menu renames or closes it. Closing the
+///    others is offered on this terminal's own session only.
 ///
 /// Every row's actions run through `perform`, which asks a `close` first where
 /// a program would stop (`SSHTerminalRexPanelClose`). `SSHTerminalRexPanelSettings`
@@ -92,10 +93,13 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
     /// One of a row's actions: the swipe, the long press, and VoiceOver's
     /// action all reach here, and each says what it wants to act on.
     func perform(_ action: SSHTerminalOverviewRowAction, on row: SSHTerminalOverviewRow) async -> Bool {
-        guard let kind = SSHTerminalRexPanelAction(actionID: action.id) else { return false }
+        // The row names what its action acts on, and a row that names nothing
+        // acts on nothing: never on a session read from somewhere else.
+        guard let kind = SSHTerminalRexPanelAction(actionID: action.id),
+              let target = SSHTerminalRexPanelTarget(row: row) else { return false }
         failure = nil
         do {
-            return try await performAction(kind, SSHTerminalRexPanelTarget(row: row))
+            return try await performAction(kind, target)
         } catch {
             failure = kind.failure(localizedDescription: error.localizedDescription)
             return false
@@ -166,6 +170,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
                     focus: .init(scope: sessionID, id: pane.blockID, isGroup: false),
                     accessibilityID: identifier,
                     isCurrent: pane.blockID == state.shown,
+                    targetSessionID: sessionID,
                     actions: SSHTerminalRexPanelAction.paneActions(identifier: identifier)
                 ))
             }
@@ -177,11 +182,15 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
         }
 
         if settings.showsOtherSessions {
-            var rows = [heading("otherSessions", String(localized: "Other sessions"), symbol: "square.stack")]
+            var rows = [heading("otherSessions", String(localized: "Sessions"), symbol: "square.stack")]
             if let snapshot {
+                // This terminal's own session first, checked, then the host's
+                // others: a tap opens any of them, and closing the rest is only
+                // offered on the row of the session this terminal is in.
                 let others = snapshot.sessions.filter { $0.sessionID != sessionID }
+                if let current { rows.append(sessionRow(current, isCurrent: true)) }
                 for session in others {
-                    rows.append(sessionRow(session))
+                    rows.append(sessionRow(session, isCurrent: false))
                 }
                 if others.isEmpty {
                     rows.append(.init(
@@ -223,8 +232,9 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
 
     /// A session as one row: its name, how many panes it has and how many of
     /// them need you, and its headline status. A tap opens its opening pane
-    /// (`RexSnapshot.Session.openingPane`).
-    private static func sessionRow(_ session: RexSnapshot.Session) -> SSHTerminalOverviewRow {
+    /// (`RexSnapshot.Session.openingPane`), which a session with no panes has
+    /// none of; its actions still act on it, through `targetSessionID`.
+    private static func sessionRow(_ session: RexSnapshot.Session, isCurrent: Bool) -> SSHTerminalOverviewRow {
         let panes = session.windows.flatMap(\.panes)
         let identifier = "\(identifierPrefix).session.\(session.sessionID)"
         return .init(
@@ -235,7 +245,9 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
             ),
             focus: session.openingPane.map { .init(scope: session.sessionID, id: $0.blockID, isGroup: false) },
             accessibilityID: identifier,
-            actions: SSHTerminalRexPanelAction.sessionActions(identifier: identifier)
+            isCurrent: isCurrent,
+            targetSessionID: session.sessionID,
+            actions: SSHTerminalRexPanelAction.sessionActions(identifier: identifier, isCurrent: isCurrent)
         )
     }
 }
@@ -246,20 +258,25 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
 /// the row is in, the pane (a pane row's own, a session row's opening pane,
 /// which it does not act on), and the row's id.
 struct SSHTerminalRexPanelTarget: Equatable, Sendable {
-    let sessionID: String?
+    /// Never unknown: a row whose action names no session has no action.
+    let sessionID: String
     let blockID: String?
     let row: String
 
-    init(sessionID: String?, blockID: String?, row: String) {
+    init(sessionID: String, blockID: String?, row: String) {
         self.sessionID = sessionID
         self.blockID = blockID
         self.row = row
     }
 
-    /// The target a row names. A session row's focus is the pane a tap opens
-    /// there, so every action on it reads the session, not that pane.
-    init(row: SSHTerminalOverviewRow) {
-        self.init(sessionID: row.focus?.scope, blockID: row.focus?.id, row: row.id)
+    /// The target a row names, from what the row itself says
+    /// (`targetSessionID`): a session row's own session, a pane row's, which is
+    /// this terminal's. Never from `focus`, which is where a tap goes: a
+    /// session whose last pane closed has no focus, and taking its id from
+    /// there would close or rename the session this terminal is in.
+    init?(row: SSHTerminalOverviewRow) {
+        guard let sessionID = row.targetSessionID else { return nil }
+        self.init(sessionID: sessionID, blockID: row.focus?.id, row: row.id)
     }
 }
 
@@ -358,13 +375,20 @@ enum SSHTerminalRexPanelAction: String, Hashable, Sendable {
         ]
     }
 
-    /// The actions one other-session row offers: rename, close every other
-    /// session, and close this one last, as a pane row does.
-    static func sessionActions(identifier: String) -> [SSHTerminalOverviewRowAction] {
-        [
-            rowAction(.renameSession, identifier: identifier, inSwipe: true),
-            rowAction(.closeOtherSessions, identifier: identifier),
+    /// The actions one session row offers, Close first in the swipe so a long
+    /// swipe closes it, as on a pane row. Closing the host's other sessions is
+    /// only on this terminal's own session, where it means what it says; on
+    /// another session's row it would leave that one and destroy this one.
+    static func sessionActions(identifier: String, isCurrent: Bool) -> [SSHTerminalOverviewRowAction] {
+        if isCurrent {
+            return [
+                rowAction(.renameSession, identifier: identifier, inSwipe: true),
+                rowAction(.closeOtherSessions, identifier: identifier),
+            ]
+        }
+        return [
             rowAction(.closeSession, identifier: identifier, inSwipe: true, runsOnFullSwipe: true),
+            rowAction(.renameSession, identifier: identifier, inSwipe: true),
         ]
     }
 
@@ -389,27 +413,42 @@ struct SSHTerminalRexPanelClose: Equatable, Sendable {
 
     /// Closing a pane asks when its program is more than an idle shell: what
     /// runs in front of the shell (`command`, Rex's `process`), or the program
-    /// that reports status there when Rex did not say. The name and folder are
-    /// the pane's, as the row shows them.
-    static func pane(name: String, command: String?, reports: Bool, folder: String?) -> Self? {
-        guard let program = command ?? (reports ? name : nil) else { return nil }
+    /// that reports status there when Rex did not say. A pane Rex has not
+    /// described yet asks too, since closing it would end whatever is starting
+    /// there without a word. The name and folder are the pane's, as the row
+    /// shows them.
+    static func pane(name: String, reported: RexSnapshot.Pane?, reports: Bool) -> Self? {
+        let title = String(localized: "Close Pane \u{201C}\(name)\u{201D}?")
+        guard let reported else {
+            return .init(
+                title: title,
+                message: String(localized: "What runs here has not been read yet. Closing the pane ends it.")
+            )
+        }
+        guard let program = reported.command ?? (reports || !reported.records.isEmpty ? name : nil) else { return nil }
         return .init(
-            title: String(localized: "Close Pane \u{201C}\(name)\u{201D}?"),
-            message: folder.map { String(localized: "\(program) is running in \($0). Closing the pane ends it.") }
+            title: title,
+            message: reported.folderPath.map { String(localized: "\(program) is running in \($0). Closing the pane ends it.") }
                 ?? String(localized: "\(program) is running here. Closing the pane ends it.")
         )
     }
 
-    /// Closing a session asks when it has more than one pane: a session with no
-    /// pane, or one, has nothing it would end beyond the one program its own
-    /// close already covers.
-    static func session(name: String, panes: Int, programs: [String]) -> Self? {
-        guard panes > 1 else { return nil }
-        let list = programs.isEmpty ? String(localized: "every pane's program") : programs.joined(separator: ", ")
-        return .init(
-            title: String(localized: "Close Session \u{201C}\(name)\u{201D}?"),
-            message: String(localized: "Programs that end: \(list).")
-        )
+    /// Closing a session asks on the pane's own rule: it names the programs of
+    /// the panes that run one (a `command`, or a status report), so a session
+    /// of idle shells closes on the spot and one pane running Claude Code asks
+    /// first, as closing that pane does. A session Rex has not described yet
+    /// (`panes` nil) asks: what runs there is unknown.
+    static func session(name: String, panes: [RexSnapshot.Pane]?) -> Self? {
+        let title = String(localized: "Close Session \u{201C}\(name)\u{201D}?")
+        guard let panes else {
+            return .init(
+                title: title,
+                message: String(localized: "What runs in it has not been read yet. Closing the session ends it.")
+            )
+        }
+        let programs = panes.compactMap { $0.command ?? ($0.records.isEmpty ? nil : $0.displayName) }
+        guard !programs.isEmpty else { return nil }
+        return .init(title: title, message: String(localized: "Programs that end: \(programs.joined(separator: ", "))."))
     }
 
     /// Closing every other pane of a session always asks: it ends more than one.
