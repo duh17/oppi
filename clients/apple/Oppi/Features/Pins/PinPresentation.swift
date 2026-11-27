@@ -163,6 +163,21 @@ extension WorkspaceLinkedFileNavTarget {
     }
 }
 
+extension ResourceReference {
+    /// The home path a `~/…` link names, as a pin stores it; nil for another
+    /// kind of link, or an absolute host path, which a pin cannot name. The
+    /// lookup answers with the file's real path (`/Users/…`), so the link is
+    /// the only place the `~/` form survives; `found` says the lookup found
+    /// the file the link names, or the `.md` the link left out.
+    func pinnedHomePath(found: String) -> String? {
+        guard kind == .hostFile, let path = fileCandidatePath, path.hasPrefix("~/") else { return nil }
+        let foundName = (found as NSString).lastPathComponent
+        let named = (path as NSString).lastPathComponent
+        if foundName == named { return path }
+        return foundName == named + ".md" ? path + ".md" : nil
+    }
+}
+
 /// Names a list resolves for a pin's row: its workspace's and its session's.
 struct PinNames {
     var workspace: String?

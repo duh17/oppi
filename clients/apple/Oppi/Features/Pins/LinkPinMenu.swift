@@ -13,6 +13,24 @@ import UIKit
 
 @MainActor
 enum LinkPinMenu {
+    /// Whether `request`'s menu offers a Pin at all: every place the pane
+    /// items open, a page an `oppi://browser` link names (which no pane item
+    /// opens), and a session's own link. The read that fills the item in can
+    /// still answer with nothing, so this only spares the other kinds a menu
+    /// they would never fill.
+    static func offers(_ request: AppOpenRequest) -> Bool {
+        switch request {
+        case .session(let open): return PaneRoute.session(open.sessionId).isPinnable
+        case .thread(let open): return PaneRoute.thread(open.sessionId).isPinnable
+        case .pane(let link, _): return link.route.isPinnable
+        case .resourceReference(let reference):
+            // A host path written `/…` names no place a pin saves.
+            if reference.kind == .hostFile, reference.fileCandidatePath?.hasPrefix("/") == true { return false }
+            return AppOpener.opensInPane(request)
+        default: return AppOpener.opensInPane(request)
+        }
+    }
+
     /// The item for `request`'s menu, resolved when the menu opens: one Pin or
     /// Unpin, or nothing where a pin cannot name the place (a server that keeps
     /// no pins, a file it cannot read, a `file://` link to another machine).
@@ -29,7 +47,7 @@ enum LinkPinMenu {
 
     /// Pin or Unpin for the place `request` names, on the server that keeps
     /// its pins; nil where there is nothing a pin can save.
-    static func item(for request: AppOpenRequest, in view: UIView?) async -> UIMenuElement? {
+    static func toggle(for request: AppOpenRequest, in view: UIView?) async -> PinMenu.Toggle? {
         guard let view, let root = AppRootEnvironment.near(view),
               let place = await place(for: request, opener: root.opener),
               let (pins, api) = PaneEntries.pins(place.serverId, coordinator: root.coordinator) else { return nil }
@@ -37,7 +55,12 @@ enum LinkPinMenu {
             route: place.route,
             identifiers: ("link.menu.pin", "link.menu.unpin"),
             pins: pins, api: api, view: view
-        ).action
+        )
+    }
+
+    /// `request`'s Pin or Unpin as the menu item it is.
+    static func item(for request: AppOpenRequest, in view: UIView?) async -> UIMenuElement? {
+        await toggle(for: request, in: view)?.action
     }
 
     /// The place a pin saves for `request`, as a pin stores it, on the server
@@ -58,8 +81,22 @@ enum LinkPinMenu {
         switch request {
         case .webLink(let url):
             return opener.windowServerId.map { (.browser(url), $0) }
+        case .session(let open):
+            return (open.serverId ?? opener.windowServerId).map { (.session(open.sessionId), $0) }
+        case .thread(let open):
+            return (open.serverId ?? opener.windowServerId).map { (.thread(open.sessionId), $0) }
         case .pane(let link, let sourceServerID):
             return (link.server ?? sourceServerID ?? opener.windowServerId).map { (link.route, $0) }
+        case .resourceReference(let reference):
+            guard AppOpener.opensInPane(request),
+                  let content = await opener.paneContent(for: request) else { return nil }
+            // A home link's `~/…` is the form a pin stores; the lookup answers
+            // with an absolute real path, which a pin cannot name.
+            if case .linkedFile(let file) = content.route, case .hostFile(let path, _) = file.kind,
+               let home = reference.pinnedHomePath(found: path) {
+                return (.file(.host, path: home, line: nil), file.serverId)
+            }
+            return content.pinPlace
         default:
             guard AppOpener.opensInPane(request) else { return nil }
             return await opener.paneContent(for: request)?.pinPlace

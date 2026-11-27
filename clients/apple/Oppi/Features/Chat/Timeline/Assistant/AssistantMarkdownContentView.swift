@@ -608,7 +608,7 @@ enum MarkdownLinkInteractionSupport {
                 items.append(section)
             }
         }
-        if offersPin(request) {
+        if LinkPinMenu.offers(request) {
             items.append(LinkPinMenu.element(for: request, in: textView))
         }
         return items
@@ -623,14 +623,6 @@ enum MarkdownLinkInteractionSupport {
     ) -> UIMenu {
         let items = linkItems(for: request, textView: textView)
         return items.isEmpty ? menu : UIMenu(children: items + menu.children)
-    }
-
-    /// Whether a link's menu asks for a Pin: every place the pane items open,
-    /// and a page an `oppi://browser` link names, which no pane item opens.
-    private static func offersPin(_ request: AppOpenRequest) -> Bool {
-        if AppOpener.opensInPane(request) { return true }
-        if case .pane(let link, _) = request { return link.route.isPinnable }
-        return false
     }
 }
 

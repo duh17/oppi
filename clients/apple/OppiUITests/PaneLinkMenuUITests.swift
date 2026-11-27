@@ -5,7 +5,9 @@ import XCTest
 /// row's long-press menu opens the file in a new pane or in another pane,
 /// and Undo takes either back. The iPad mini is the wide window; on the
 /// phone the same menu has no pane items, and Pin, which no pane needs, is
-/// on both (`testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus`).
+/// on both (`testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus`, and a file
+/// link's Pin on the iPad mini in
+/// `testOnAnIPadAFileLinkPinsFromItsMenuAndPinnedListsIt`).
 @MainActor
 final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -330,6 +332,39 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         attachScreenCapture("page-link-menu")
         pin.tap()
         XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
+    }
+
+    /// The owner's ask on the iPad mini: a file link's hold menu holds Pin
+    /// beside Open Here and the two New Pane items, and Pin puts the file in
+    /// Pinned.
+    func testOnAnIPadAFileLinkPinsFromItsMenuAndPinnedListsIt() throws {
+        try openChat(environment: ["PANE_RESTORE_PINS": "1"])
+        pressableLink("Route.md").press(forDuration: 1.2)
+        for item in ["pane.open.here", "pane.open.newPane.right", "pane.open.newPane.below"] {
+            XCTAssertTrue(app.buttons[item].waitUntilExists(timeout: 10), "The menu offers \(item)")
+        }
+        let pin = app.buttons["link.menu.pin"]
+        XCTAssertTrue(pin.waitUntilExists(timeout: 10), "The file's menu offers Pin")
+        hold()
+        attachScreenCapture("ipad-link-menu-pin")
+        pin.tap()
+        XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
+
+        // Pinned lists the file the menu saved.
+        let back = app.buttons["chat.toolbar.back"]
+        XCTAssertTrue(back.waitUntilExists(timeout: 5), "The chat has Back")
+        back.tap()
+        let pinnedRow = app.buttons["workspace.pinned.open"]
+        XCTAssertTrue(pinnedRow.waitUntilExists(timeout: 10), "The sidebar offers Pinned")
+        pinnedRow.tap()
+        let list = app.collectionViews["pinned.list"]
+        XCTAssertTrue(list.waitUntilExists(timeout: 10), "Pinned opened")
+        let filePin = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.' AND identifier CONTAINS 'Route.md'"))
+            .firstMatch
+        XCTAssertTrue(filePin.waitUntilExists(timeout: 10), "Pinned lists the file the link pinned")
+        hold(for: 3)
+        attachScreenCapture("ipad-pinned-file-link")
     }
 
     /// A link in the chat's replies, scrolled into reach so it can be held.

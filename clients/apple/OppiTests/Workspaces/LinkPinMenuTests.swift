@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import Oppi
@@ -35,6 +36,120 @@ struct LinkPinMenuTests {
     }
 
     private nonisolated static let noPins = #"{"revision":0,"pins":[]}"#
+
+    /// A session a link names (`oppi://session/…`).
+    private nonisolated static let sessionId = "sess-route-notes"
+
+    /// That session, already pinned, as a row's Pin saves it.
+    private nonisolated static var sessionPin: String {
+        #"{"revision":1,"pins":[{"id":"pin_Session00001","target":{"kind":"session","id":"\#(sessionId)"},"createdAt":1,"status":"ok"}]}"#
+    }
+
+    /// A home file a `[[~/…]]` link names, and the real path the server's
+    /// lookup answers with.
+    private nonisolated static let homeLink = "~/notes/todo.md"
+    private nonisolated static let homeRealPath = "/Users/someone/notes/todo.md"
+
+    // MARK: Link kinds
+
+    /// The owner's ask: every link kind a pin names gets a Pin in its own
+    /// long-press menu, added where the menu is built for chat and readers
+    /// alike; a link that names no place a pin saves gets no item at all.
+    @Test func everyLinkKindThatAPinNamesOffersPin() async throws {
+        let fixture = try await Window(regular: false, pins: Self.noPins)
+        defer { fixture.end() }
+        let requests: [(String, AppOpenRequest)] = [
+            ("a web page", .webLink(Self.webURL)),
+            ("a workspace file", .resourceReference(Self.wikiLink("Route.md", serverId: fixture.serverId))),
+            ("a folder", .resourceReference(Self.wikiLink("Sources", serverId: fixture.serverId))),
+            ("a file:// link", Self.fileLinkRequest()),
+            ("a home file", Self.homeLinkRequest(serverId: fixture.serverId)),
+            ("a session link", .session(SessionOpen(sessionId: Self.sessionId, origin: .link))),
+            ("a thread link", .thread(SessionOpen(sessionId: Self.sessionId, origin: .link))),
+            ("an oppi:// file link", .pane(PaneLink(server: nil, route: .file(.workspace(id: Self.workspaceId, worktree: nil), path: "Route.md", line: 4)), sourceServerID: fixture.serverId)),
+            ("an oppi://browser link", .pane(PaneLink(server: nil, route: .browser(Self.webURL)), sourceServerID: fixture.serverId)),
+        ]
+        for (name, request) in requests {
+            #expect(LinkPinMenu.offers(request), "\(name) offers Pin")
+            let items = MarkdownLinkInteractionSupport.linkItems(for: request, textView: fixture.textView)
+            #expect(items.contains { $0 is UIDeferredMenuElement }, "\(name)'s menu holds the Pin")
+        }
+        let others: [(String, AppOpenRequest)] = [
+            ("a workspace's Git", .pane(PaneLink(server: nil, route: .git(workspace: Self.workspaceId, worktree: nil)), sourceServerID: fixture.serverId)),
+            ("an absolute host path", .resourceReference(ResourceReference(
+                target: "/tmp/elsewhere.md", sourceServerID: fixture.serverId, workspaceID: nil,
+                sourceSessionID: nil, fileCandidatePath: "/tmp/elsewhere.md", kind: .hostFile,
+                lineAnchor: nil, visibleLabel: "elsewhere.md"
+            ))),
+            ("a mailto: link", .system(try #require(URL(string: "mailto:someone@example.invalid")))),
+        ]
+        for (name, request) in others {
+            #expect(!LinkPinMenu.offers(request), "\(name) has no pin to offer")
+            let items = MarkdownLinkInteractionSupport.linkItems(for: request, textView: fixture.textView)
+            #expect(!items.contains { $0 is UIDeferredMenuElement }, "\(name)'s menu shows no dead Pin")
+        }
+    }
+
+    /// A session's `oppi://session/…` link pins the session on the server the
+    /// link opens on: the route a session row's Pin saves, so one pin.
+    @Test func aSessionLinkPinsTheSession() async throws {
+        let fixture = try await Window(regular: false, pins: Self.noPins)
+        defer { fixture.end() }
+        let request = AppOpenRequest.session(SessionOpen(sessionId: Self.sessionId, origin: .link))
+        let place = try #require(await LinkPinMenu.place(for: request, opener: fixture.root.opener))
+        #expect(place.route == .session(Self.sessionId))
+        #expect(place.serverId == fixture.serverId)
+
+        let toggle = try #require(await LinkPinMenu.toggle(for: request, in: fixture.textView))
+        #expect(toggle.title == "Pin")
+        #expect(toggle.identifier == "link.menu.pin")
+        toggle.run()
+        #expect(await fixture.addedTarget() == .session(Self.sessionId))
+    }
+
+    /// A pinned session's link reads Unpin, and choosing it takes that pin out
+    /// of the list the server keeps, as the row's Unpin does.
+    @Test func aPinnedSessionLinkUnpinsThatSession() async throws {
+        let fixture = try await Window(regular: false, pins: Self.sessionPin)
+        defer { fixture.end() }
+        let request = AppOpenRequest.session(SessionOpen(sessionId: Self.sessionId, origin: .link))
+        let toggle = try #require(await LinkPinMenu.toggle(for: request, in: fixture.textView))
+        #expect(toggle.title == "Unpin")
+        #expect(toggle.identifier == "link.menu.unpin")
+        toggle.run()
+        #expect(await fixture.savedPinIds() == [], "Unpin saved the list without the session")
+    }
+
+    /// A home file link written `~/…` pins the file as the File Browser names
+    /// it: the lookup's absolute answer is not what a pin stores.
+    @Test func aHomeFileLinkPinsTheHomePathTheFileBrowserNames() async throws {
+        let fixture = try await Window(regular: false, pins: Self.noPins)
+        defer { fixture.end() }
+        let request = Self.homeLinkRequest(serverId: fixture.serverId)
+        let place = try #require(await LinkPinMenu.place(for: request, opener: fixture.root.opener))
+        #expect(place.route == .file(.host, path: Self.homeLink, line: nil))
+        #expect(place.serverId == fixture.serverId)
+
+        let toggle = try #require(await LinkPinMenu.toggle(for: request, in: fixture.textView))
+        toggle.run()
+        #expect(await fixture.addedTarget() == .file(.host, path: Self.homeLink, line: nil))
+    }
+
+    /// The `.md` a home link leaves out comes from the file the lookup found,
+    /// and another file is no pin for that link; a path written `/…` has none.
+    @Test func aHomeLinksPathIsTheFileTheLookupFound() {
+        let bare = ResourceReference(
+            target: "~/notes/todo", sourceServerID: "s", workspaceID: nil, sourceSessionID: nil,
+            fileCandidatePath: "~/notes/todo", kind: .hostFile, lineAnchor: nil, visibleLabel: "todo"
+        )
+        #expect(bare.pinnedHomePath(found: Self.homeRealPath) == Self.homeLink)
+        #expect(bare.pinnedHomePath(found: "/Users/someone/notes/other.md") == nil)
+        let absolute = ResourceReference(
+            target: Self.homeRealPath, sourceServerID: "s", workspaceID: nil, sourceSessionID: nil,
+            fileCandidatePath: Self.homeRealPath, kind: .hostFile, lineAnchor: nil, visibleLabel: "todo.md"
+        )
+        #expect(absolute.pinnedHomePath(found: Self.homeRealPath) == nil)
+    }
 
     // MARK: Targets and devices
 
@@ -161,6 +276,27 @@ struct LinkPinMenuTests {
         )
     }
 
+    /// A `file://` link inside the workspace, as a reply writes one.
+    private nonisolated static func fileLinkRequest() -> AppOpenRequest {
+        let url = URL(filePath: "/Users/someone/Projects/route/Route.md")
+        return .fileLink(FileLinkPayload(workspaceID: workspaceId, filePath: url.path, originalURL: url))
+    }
+
+    /// A `[[~/notes/todo.md]]` link: a home file, written the way a pin stores
+    /// one.
+    private nonisolated static func homeLinkRequest(serverId: String) -> AppOpenRequest {
+        .resourceReference(ResourceReference(
+            target: homeLink, sourceServerID: serverId, workspaceID: nil, sourceSessionID: nil,
+            fileCandidatePath: homeLink, kind: .hostFile, lineAnchor: nil, visibleLabel: "todo.md"
+        ))
+    }
+
+    /// One write the stub server answered: its method and its body.
+    private struct Write {
+        let method: String
+        let body: Data
+    }
+
     /// The workspace shell over a server that keeps pins, with a text view in
     /// the routed stack where a chat's reply would be: the pane items on a wide
     /// window are read from the panes that hold it.
@@ -172,10 +308,13 @@ struct LinkPinMenuTests {
         let window: UIWindow
         let controller: WorkspaceShellController
         let textView: UITextView
+        /// Every write to `/pins` the menu's own action sent.
+        let writes: OSAllocatedUnfairLock<[Write]>
 
         init(regular: Bool, pins: String) async throws {
+            let writes = OSAllocatedUnfairLock(initialState: [Write]())
             let scope = TestURLProtocol.routeScope { request in
-                try LinkPinMenuTests.answer(request, pins: pins)
+                try LinkPinMenuTests.answer(request, pins: pins, writes: writes)
             }
             let client = makeTestURLProtocolClient()
             let serverId = "sha256:link-pin-\(UUID().uuidString)"
@@ -190,6 +329,7 @@ struct LinkPinMenuTests {
             self.root = root
             self.serverId = serverId
             self.scope = scope
+            self.writes = writes
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
             window.frame = CGRect(origin: .zero, size: regular ? CGSize(width: 1133, height: 744) : CGSize(width: 390, height: 844))
@@ -223,25 +363,96 @@ struct LinkPinMenuTests {
             window.layoutIfNeeded()
         }
 
+        /// The target of the Pin the menu's own action saved, once the server
+        /// has it.
+        func addedTarget() async -> PaneRoute? {
+            let arrived = await waitForMainActorCondition(timeout: .seconds(5)) {
+                writes.withLock { $0.contains { $0.method == "POST" } }
+            }
+            guard arrived, let body = writes.withLock({ $0.first { $0.method == "POST" }?.body }),
+                  let added = try? JSONDecoder().decode(Added.self, from: body) else { return nil }
+            return added.target
+        }
+
+        /// The pins the menu's Unpin left, in the order it saved them.
+        func savedPinIds() async -> [String]? {
+            let arrived = await waitForMainActorCondition(timeout: .seconds(5)) {
+                writes.withLock { $0.contains { $0.method == "PUT" } }
+            }
+            guard arrived, let body = writes.withLock({ $0.first { $0.method == "PUT" }?.body }),
+                  let saved = try? JSONDecoder().decode(Saved.self, from: body) else { return nil }
+            return saved.pins.map(\.id)
+        }
+
+        private struct Added: Decodable { let target: PaneRoute }
+        private struct Saved: Decodable {
+            struct Entry: Decodable { let id: String }
+            let pins: [Entry]
+        }
+
         private static func first<T: UIViewController>(_ type: T.Type, in controller: UIViewController) -> T? {
             (controller as? T) ?? controller.children.lazy.compactMap { first(type, in: $0) }.first
         }
     }
 
-    /// The server's side: the pins it keeps and the two listings a wiki link
-    /// reads; everything else is a 404.
-    private nonisolated static func answer(_ request: URLRequest, pins: String) throws -> (Data, HTTPURLResponse) {
+    /// The server's side: the pins it keeps, the two listings a wiki link
+    /// reads, and a home file's own read; every write to `/pins` is recorded
+    /// and answered with the list it would leave, and everything else is a 404.
+    private nonisolated static func answer(
+        _ request: URLRequest,
+        pins: String,
+        writes: OSAllocatedUnfairLock<[Write]>
+    ) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
+        let method = request.httpMethod ?? "GET"
+        func response(_ body: String, status: Int = 200, headers: [String: String] = [:]) throws -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), try #require(HTTPURLResponse(
+                url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"].merging(headers) { $1 }
+            )))
+        }
+        if url.path == "/pins", method != "GET" {
+            let body = Self.body(request)
+            writes.withLock { $0.append(Write(method: method, body: body)) }
+            // A Pin answers the list with the route it saved; an Unpin the list
+            // it kept.
+            guard method == "POST",
+                  let json = try? JSONSerialization.jsonObject(with: body),
+                  let added = json as? [String: Any],
+                  let target = added["target"] else {
+                return try response(#"{"revision":1,"pins":[]}"#)
+            }
+            let saved: [String: Any] = ["revision": 1, "pins": [
+                ["id": "pin_Saved00001", "target": target, "createdAt": 1, "status": "ok"],
+            ], "pinId": "pin_Saved00001"]
+            return try response(String(decoding: try JSONSerialization.data(withJSONObject: saved), as: UTF8.self))
+        }
+        // A home file's read answers with the real path a pin cannot name.
+        if url.path == "/files/current", method == "HEAD" {
+            return try response("", headers: ["X-Oppi-Resolved-Path": homeRealPath])
+        }
         let body: String? = switch url.path {
         case "/pins": pins
         case "/workspaces/\(workspaceId)/contents", "/workspaces/\(workspaceId)/contents/": rootListing
         case "/workspaces/\(workspaceId)/contents/Sources", "/workspaces/\(workspaceId)/contents/Sources/": sourcesListing
         default: nil
         }
-        let response = try #require(HTTPURLResponse(
-            url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"]
-        ))
-        return (Data((body ?? #"{"error":"Not found"}"#).utf8), response)
+        return try response(body ?? #"{"error":"Not found"}"#, status: body == nil ? 404 : 200)
+    }
+
+    /// A request's body: URLSession hands it over as a stream.
+    private nonisolated static func body(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
