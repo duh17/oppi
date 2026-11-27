@@ -189,14 +189,21 @@ private final class ReturnRig {
         }
     }
 
-    /// What a failed `waitForSessionListRead` needs to explain itself: whether the
-    /// read never came, or came and left the store syncing.
+    /// What a failed `waitForSessionListRead` needs to explain itself: whether the read
+    /// never came, or came and left the store syncing. The repair reads the catalog before
+    /// the session list and the session leg waits behind it, so the catalog's own reads,
+    /// failure and refresh are named too: a leg that reaches no request here, with nothing
+    /// running and nothing failed, is the one a failure has to rule out first.
     var sessionReadDiagnosis: String {
         "session reads \(reads.count(path: "/sessions/recent")), "
+            + "workspace reads \(reads.count(path: "/workspaces")), "
+            + "skills reads \(reads.count(path: "/skills")), "
             + "syncing \(connection.sessionStore.isSyncing), "
             + "lastSyncFailed \(connection.sessionStore.lastSyncFailed), "
+            + "workspaceSyncFailed \(connection.workspaceStore.lastSyncFailed), "
             + "stream \(connection.appEventStreamTransportState), "
-            + "listRefreshRunning \(connection.sessionListRefreshTask != nil)"
+            + "listRefreshRunning \(connection.sessionListRefreshTask != nil), "
+            + "catalogRefreshRunning \(connection.workspaceCatalogRefreshTask != nil)"
     }
 }
 

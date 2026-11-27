@@ -30,20 +30,44 @@ func waitForTestCondition(
     )
 }
 
+/// How many turns of the wait below `timeout` buys on an idle machine, where one turn
+/// costs one `poll`. Microseconds, because a `Duration` in attoseconds overflows.
+private func mainActorTurns(in timeout: Duration, per poll: Duration) -> Int {
+    func microseconds(_ duration: Duration) -> Int64 {
+        duration.components.seconds * 1_000_000 + duration.components.attoseconds / 1_000_000_000_000
+    }
+    return max(1, Int(microseconds(timeout) / max(1, microseconds(poll))))
+}
+
+/// No wait for the main actor outlives this, so a condition that never holds still fails
+/// the test, well inside Swift Testing's ten-minute limit.
+private let noProgressCeiling: Duration = .seconds(60)
+
+/// Waits for a condition on the main actor. The budget is progress, not seconds: the loop
+/// counts the main-actor turns it takes, the unit the run loop delivers the app's work in.
+/// A gate machine running four shards starves this process for seconds at a time, and a
+/// wall-clock deadline expired in those seconds before the app's next turn — then the state
+/// the test waited for arrived, and the test had already failed. Turns cannot pass while
+/// the process is not running, so the same starvation only makes the wait take longer.
+/// `timeout` still sizes what the caller asked for: that many turns is about `timeout` on
+/// an idle machine, and a regression fails there, never later than `noProgressCeiling`.
 @MainActor
 func waitForMainActorCondition(
     timeout: Duration = .seconds(1),
     poll: Duration = .milliseconds(20),
     _ predicate: () -> Bool
 ) async -> Bool {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
+    let started = ContinuousClock.now
 
-    while ContinuousClock.now < deadline {
+    for _ in 0..<mainActorTurns(in: timeout, per: poll) {
         if predicate() {
             return true
         }
         await Task.yield()
         try? await Task.sleep(for: poll)
+        if ContinuousClock.now - started >= noProgressCeiling {
+            break
+        }
     }
 
     return predicate()
