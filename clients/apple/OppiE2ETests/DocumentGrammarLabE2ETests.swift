@@ -50,7 +50,11 @@ final class DocumentGrammarLabE2ETests: E2ETestCase {
         XCTAssertTrue(pace.waitForExistence(timeout: 20), "The pace chart did not draw")
         // Let the reader settle its heights before anything is measured.
         RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let layoutRow = app.descendants(matching: .any)["markdown.layout"].firstMatch
+        // A layout row is scoped to the document segment that draws it, so more than one
+        // layout in a note keeps its own identifier.
+        let layoutRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier MATCHES %@", #"markdown\.layout\.[0-9]+"#))
+            .firstMatch
         XCTAssertTrue(layoutRow.exists, "The layout div draws as a row")
         // Two columns of at least 280 points and their 12-point gap, or one stacked.
         if layoutRow.frame.width >= 572 {

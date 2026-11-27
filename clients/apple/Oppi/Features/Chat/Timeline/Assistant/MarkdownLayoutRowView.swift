@@ -29,6 +29,9 @@ final class MarkdownLayoutRowView: UIView {
         return stack
     }()
 
+    /// The document segment this row draws: a document may hold more than one
+    /// layout, so the row's and its cells' identifiers are scoped to it.
+    private let segmentIndex: Int
     private let makeApplier: (UIStackView) -> AssistantMarkdownSegmentApplier
     private var cells: [Cell] = []
     private var columns = 1
@@ -39,11 +42,12 @@ final class MarkdownLayoutRowView: UIView {
 
     /// `makeApplier` builds a cell's applier over the stack it draws into,
     /// configured as the document's own.
-    init(makeApplier: @escaping (UIStackView) -> AssistantMarkdownSegmentApplier) {
+    init(segmentIndex: Int, makeApplier: @escaping (UIStackView) -> AssistantMarkdownSegmentApplier) {
+        self.segmentIndex = segmentIndex
         self.makeApplier = makeApplier
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        accessibilityIdentifier = "markdown.layout"
+        accessibilityIdentifier = Self.identifier(segmentIndex: segmentIndex)
         addSubview(rows)
         NSLayoutConstraint.activate([
             rows.topAnchor.constraint(equalTo: topAnchor),
@@ -55,6 +59,16 @@ final class MarkdownLayoutRowView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// One layout row of the document, by the segment that draws it.
+    static func identifier(segmentIndex: Int) -> String {
+        "markdown.layout.\(segmentIndex)"
+    }
+
+    /// One cell of the layout row at `segmentIndex`, by the cell it draws in it.
+    static func cellIdentifier(segmentIndex: Int, cellIndex: Int) -> String {
+        "markdown.layout.\(segmentIndex).cell.\(cellIndex)"
+    }
 
     /// Applies the layout's cells at `width` (the width the row will be laid
     /// out at, when the host knows it). Each cell's applier diffs its own
@@ -73,7 +87,10 @@ final class MarkdownLayoutRowView: UIView {
             let stack = UIStackView()
             stack.axis = .vertical
             stack.alignment = .fill
-            stack.accessibilityIdentifier = "markdown.layout.cell"
+            stack.accessibilityIdentifier = Self.cellIdentifier(
+                segmentIndex: segmentIndex,
+                cellIndex: cells.count
+            )
             cells.append(Cell(stack: stack, applier: makeApplier(stack)))
             cellsChanged = true
         }

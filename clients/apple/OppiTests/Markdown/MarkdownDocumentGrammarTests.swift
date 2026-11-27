@@ -11,6 +11,10 @@ import UIKit
 struct MarkdownDocumentGrammarTests {
     private static let lapsChart = #"{"data": {"url": "laps.csv"}, "mark": "bar", "encoding": {"x": {"field": "lap", "type": "ordinal"}, "y": {"field": "hr", "type": "quantitative"}}}"#
 
+    /// A workspace mount as the server spells it, and a document inside it.
+    private var mount: String { "~/workspace/oppi" }
+    private var mountedNote: String { (mount as NSString).expandingTildeInPath + "/dev/architecture.md" }
+
     private func segments(_ markdown: String, sourceDirectory: String? = nil) -> [FlatSegment] {
         FlatSegment.build(
             from: parseCommonMark(markdown),
@@ -35,6 +39,21 @@ struct MarkdownDocumentGrammarTests {
     private func layout(_ segment: FlatSegment?) -> FlatSegment.Layout? {
         if case .layout(let layout)? = segment { return layout }
         return nil
+    }
+
+    /// A chat Markdown document opened from `path`, with the resource access a timeline
+    /// row builds: the workspace's mount is part of the source identity.
+    private func document(
+        _ markdown: String,
+        at path: String
+    ) -> AssistantMarkdownContentView.Configuration {
+        AssistantMarkdownContentView.Configuration.make(
+            content: markdown,
+            isStreaming: false,
+            themeID: .dark,
+            resourceAccess: MarkdownResourceAccess(identity: .init(workspaceID: "ws", hostMount: mount)),
+            sourceFilePath: path
+        )
     }
 
     // MARK: Embeds
@@ -115,6 +134,57 @@ struct MarkdownDocumentGrammarTests {
         let built = segments("![[data/laps.csv]]\n\n![[./data/laps.csv]]", sourceDirectory: "notes")
         #expect(built.compactMap { embed($0)?.filePath } == ["data/laps.csv", "notes/data/laps.csv"])
         #expect(built.compactMap { embed($0)?.reference.kind } == [.workspaceFile, .workspaceFile])
+    }
+
+    @Test func anAbsoluteDocumentInTheWorkspaceKeepsItsRootRelativeLinks() throws {
+        // A tool row hands Markdown the path its session read, which is often absolute.
+        // Inside the workspace mount that is still a workspace document, so its folder is
+        // workspace-relative and `dev/testing/README.md` reads from the root rather than
+        // from `dev/dev/testing/README.md`.
+        let config = document(
+            "![[data/laps.csv]]\n\n![[./laps.csv]]\n\nSee [[dev/testing/README.md]].",
+            at: mountedNote
+        )
+        #expect(config.sourceDirectory == "dev")
+        let built = segments(config.content, sourceDirectory: config.sourceDirectory)
+        #expect(built.compactMap { embed($0)?.filePath } == ["data/laps.csv", "dev/laps.csv"])
+        #expect(built.compactMap { embed($0)?.reference.kind } == [.workspaceFile, .workspaceFile])
+
+        let rewritten = MarkdownWikiLinkRewriter.rewrite(
+            blocks: parseCommonMark("See [[dev/testing/README.md]]."),
+            workspaceID: "ws",
+            sourceDirectory: config.sourceDirectory
+        )
+        let reference = try #require(rewritten.compactMap { block -> ResourceReference? in
+            guard case .paragraph(let inlines) = block else { return nil }
+            for inline in inlines {
+                if case .link(_, let destination) = inline, let destination,
+                   let url = URL(string: destination) { return ResourceReferenceURL.parse(url) }
+            }
+            return nil
+        }.first)
+        #expect(reference.kind == .workspaceFile)
+        #expect(reference.fileCandidatePath == "dev/testing/README.md")
+    }
+
+    @Test func aNoteUnderAServerHomeMountKeepsItsRootRelativeLinks() {
+        // On a device the mount's `~` is its own sandbox home, so an absolute path the server
+        // reports matches nothing: the mount's tail is what finds the workspace in it.
+        let config = document("![[data/laps.csv]]", at: "/Users/alex/workspace/oppi/dev/architecture.md")
+        #expect(config.sourceDirectory == "dev")
+        let built = segments(config.content, sourceDirectory: config.sourceDirectory)
+        #expect(built.compactMap { embed($0)?.filePath } == ["data/laps.csv"])
+        #expect(built.compactMap { embed($0)?.reference.kind } == [.workspaceFile])
+    }
+
+    @Test func aDocumentOutsideEveryWorkspaceReadsBesideItself() {
+        // The same row opened on a note no workspace mounts: there is no root to read
+        // from, so its absolute folder stays the base of every relative embed.
+        let config = document("![[data/laps.csv]]", at: "/tmp/host-note/health.md")
+        #expect(config.sourceDirectory == "/tmp/host-note")
+        let built = segments(config.content, sourceDirectory: config.sourceDirectory)
+        #expect(built.compactMap { embed($0)?.filePath } == ["/tmp/host-note/data/laps.csv"])
+        #expect(built.compactMap { embed($0)?.reference.kind } == [.hostFile])
     }
 
     @Test func aLinkARemoteFileAndAnEmbedInACellOrHeadingDrawNoData() {
@@ -303,6 +373,35 @@ struct MarkdownDocumentGrammarTests {
         #expect(after.tailBlocks == [.paragraph([.text("After. More.")])])
         #expect(after.prefixBlocks.count == 1 + 1 + 3 + 1, "the closed div froze whole: \(after.prefixBlocks)")
     }
+
+    @Test func anUnclosedLayoutDivPastItsCapStopsHoldingItsBlocksOpen() {
+        // Keeping an unclosed div's blocks open re-parses every one of them on every
+        // tick, so a reply that never closes its div would cost the square of its
+        // length. Past the cap the div keeps the cells it drew and later blocks flow
+        // below it; every block is still in the document, in order.
+        let limit = CommonMarkStreamingParser.openDivBlockLimit
+        var parser = CommonMarkStreamingParser()
+        let intro: [MarkdownBlock] = [.paragraph([.text("Intro.")])]
+        var text = "Intro.\n\n::: {layout-ncol=2}"
+        for index in 1 ... limit - 1 {
+            text += "\n\nBlock \(index)."
+            let parsed = parser.parse(text)
+            #expect(parsed.prefixBlocks == intro, "the open div still holds its blocks at \(index): \(parsed.prefixBlocks)")
+            #expect(parsed.tailBlocks.count == 1 + index, "the whole div is one open tail: \(parsed.tailBlocks)")
+        }
+
+        // The tick that trips the cap reports the tail it parsed; the freeze it started
+        // holds from the next tick, which then keeps one block ahead of the last.
+        for index in limit ... limit + 4 {
+            text += "\n\nBlock \(index)."
+            let parsed = parser.parse(text)
+            #expect(parsed.blocks == parseCommonMark(text), "no block is lost past the cap: \(parsed.blocks)")
+            if index > limit {
+                #expect(parsed.tailBlocks.count <= 2, "the div no longer re-parses whole: \(parsed.tailBlocks)")
+                #expect(parsed.prefixBlocks.count >= parsed.blocks.count - 2, "the div's blocks are frozen")
+            }
+        }
+    }
 }
 
 /// The columns a layout row lays its cells in.
@@ -339,7 +438,8 @@ struct MarkdownLayoutRowTests {
             window.layoutIfNeeded()
             let row = try #require(Self.first(MarkdownLayoutRowView.self, in: view))
             return Self.all(UIStackView.self, in: row)
-                .filter { $0.accessibilityIdentifier == "markdown.layout.cell" }
+                .filter { $0.accessibilityIdentifier?.hasPrefix("markdown.layout.") == true
+                    && $0.accessibilityIdentifier?.contains(".cell.") == true }
                 .map { $0.convert($0.bounds, to: row) }
         }
         let wide = try cellFrames(width: 700)

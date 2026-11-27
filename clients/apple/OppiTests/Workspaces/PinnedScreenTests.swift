@@ -708,6 +708,64 @@ struct PinnedScreenTests {
         _ = await shell.scope.settle()
     }
 
+    /// A pinned worker lists at its own pin, always: its pinned lead's open thread does not
+    /// list it again as a child row, and the lead's strip still counts the crew.
+    @Test func aPinnedWorkerListsOnceBesideItsPinnedLead() async throws {
+        let pins = #"{"revision":2,"pins":[\#(Self.session("pin_Lead00000001", "sess-lead", "ok")),\#(Self.session("pin_Worker00002", "sess-worker", "ok"))]}"#
+        let shell = try await Self.makeShell(size: CGSize(width: 402, height: 1_400), regular: false, pins: pins)
+        defer { shell.end() }
+        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
+        connection.sessionStore.upsert(makeTestSession(id: "sess-lead", name: "Build 60 lead", status: .busy))
+        var worker = makeTestSession(id: "sess-worker", name: "Worker", status: .busy)
+        worker.parentSessionId = "sess-lead"
+        connection.sessionStore.upsert(worker)
+
+        var list: UICollectionView?
+        #expect(await shell.settles {
+            list = shell.sessionList(of: SessionInboxViewController.self)
+            guard let rows = list.map({ shell.sessionRows(of: $0) }) else { return false }
+            return Set(rows.map(\.id)) == ["sess-lead", "sess-worker", "sess-review", "sess-release"]
+                && rows.count == 4
+                && rows.filter { $0.id == "sess-worker" }.map(\.layout) == [.pinned]
+        }, "The worker lists at its own pin: \(list.map { shell.sessionRows(of: $0) } ?? [])")
+        let inbox = try #require(list)
+
+        // Opening the lead's thread adds no second row for the worker.
+        let strip = try #require(shell.descendants(of: inbox).compactMap { $0 as? UIControl }
+            .first { $0.accessibilityIdentifier == "thread.nav.sess-lead" })
+        strip.sendActions(for: .touchUpInside)
+        #expect(await shell.settles {
+            let rows = shell.sessionRows(of: inbox)
+            return rows.count == 4
+                && rows.filter { $0.id == "sess-worker" }.map(\.layout) == [.pinned]
+                && rows.filter { $0.id == "sess-lead" }.count == 1
+        }, "one row each, opened: \(shell.sessionRows(of: inbox))")
+        _ = await shell.scope.settle()
+    }
+
+    /// A workspace whose only session is pinned in another worktree lists Pinned, and no empty
+    /// state under it: a pinned row is a row, so the list is not empty.
+    @Test func aWorkspaceWhoseOnlySessionIsPinnedShowsNoEmptyState() async throws {
+        let shell = try await Self.makeShell(size: CGSize(width: 402, height: 874), regular: false)
+        defer { shell.end() }
+        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
+        let workspace = makeTestWorkspace(id: "ws-oppi", name: "oppi")
+        connection.workspaceStore.upsert(workspace, serverId: shell.serverId)
+        var review = makeTestSession(id: "sess-review", workspaceId: "ws-oppi", name: "Review the pins change", status: .ready)
+        review.worktreeId = "wt_feature-aQRrdvpH"
+        connection.sessionStore.upsert(review)
+        shell.root.navigation.open(.place(.sessions(WorkspaceNavTarget(serverId: shell.serverId, workspace: workspace))))
+
+        var list: UICollectionView?
+        #expect(await shell.settles {
+            list = shell.sessionList(of: WorkspaceDetailViewController.self)
+            return list.map { shell.sessionRows(of: $0).map(\.id) } == ["sess-review"]
+        }, "The workspace's other-worktree pin lists in Pinned")
+        let open = try #require(list)
+        #expect(open.numberOfSections == 1, "Pinned is the list's only section, with no empty state under it")
+        _ = await shell.scope.settle()
+    }
+
     private static func actions(in menu: UIMenu) -> [UIAction] {
         menu.children.flatMap { element -> [UIAction] in
             if let action = element as? UIAction { return [action] }

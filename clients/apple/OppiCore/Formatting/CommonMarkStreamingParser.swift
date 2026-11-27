@@ -34,7 +34,8 @@ struct CommonMarkStreamingParseResult: Equatable, Sendable {
 /// tick reparses only the open tail from the first unfrozen block, while the
 /// frozen UTF-8 prefix still belongs to this content. The blocks of a
 /// top-level `layout-ncol` div stay open together until its closing fence and
-/// a block after it arrive (`firstOpenBlock`). The parser also owns the
+/// a block after it arrive (`firstOpenBlock`), or until the div holds
+/// `openDivBlockLimit` blocks with no close in sight. The parser also owns the
 /// single "was this tick an append?" verdict for the streaming path: an append
 /// is proved from the last bytes of the previous content, never from the whole
 /// document, so a tick costs O(appended bytes). Anything else is a replacement:
@@ -358,11 +359,22 @@ struct CommonMarkStreamingParser: Sendable {
         )
     }
 
+    /// How many blocks an open layout div may hold and still keep them open.
+    ///
+    /// A layout row is built from all of its div's blocks at once (`FlatSegment`),
+    /// so they freeze together and only a closed div can be laid out. A reply that
+    /// opens one and never closes it would otherwise re-parse every block after it
+    /// on every tick, and the pass cost would grow with the square of the reply.
+    /// Past this many blocks the row keeps the cells it already drew and the blocks
+    /// that follow flow below it, all of them still in the document.
+    static let openDivBlockLimit = 24
+
     /// The first of `blocks` a tick keeps open: the last one, or an earlier
     /// top-level `layout-ncol` opener whose div has not closed. A layout row is
     /// built from all of its div's blocks at once (`FlatSegment`), so none of
     /// them freezes on its own. A div inside another div lays out plainly, so
-    /// only the outermost open div decides.
+    /// only the outermost open div decides. An unclosed div gives up its blocks
+    /// past `openDivBlockLimit`.
     static func firstOpenBlock(_ blocks: [MarkdownBlock]) -> Int {
         var open: [(index: Int, isLayout: Bool)] = []
         for (index, block) in blocks.enumerated() {
@@ -373,7 +385,11 @@ struct CommonMarkStreamingParser: Sendable {
                 open.removeLast()
             }
         }
-        if let outermost = open.first, outermost.isLayout { return outermost.index }
+        if let outermost = open.first,
+           outermost.isLayout,
+           blocks.count - outermost.index <= openDivBlockLimit {
+            return outermost.index
+        }
         return max(0, blocks.count - 1)
     }
 

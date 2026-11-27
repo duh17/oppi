@@ -376,11 +376,7 @@ final class NativeMutableFullScreenMarkdownBody: UIView, UIScrollViewDelegate {
     private func currentReaderSegmentIDs() -> [MarkdownReaderSegmentID] {
         // Match applyMutableContent() so mixed relative-image paragraphs split
         // the same way as the live stack and the immutable reader.
-        let sourceDirectory: String? = {
-            guard let sourceFilePath else { return nil }
-            let dir = (sourceFilePath as NSString).deletingLastPathComponent
-            return dir.isEmpty || dir == "." ? nil : dir
-        }()
+        let sourceDirectory: String? = resourceAccess.identity.documentFolder(fromFilePath: sourceFilePath)
         let identity = resourceAccess.identity
         let build = FlatSegment.buildWithSourceLineRanges(
             from: parseCommonMarkLocated(latestContent),

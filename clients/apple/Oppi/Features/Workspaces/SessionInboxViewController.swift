@@ -395,6 +395,9 @@ final class SessionInboxViewController: UIViewController {
     /// Another server makes a new section, and an Edit in progress goes with the old one.
     private func pinnedSection(serverId: String?) -> SessionListPinsSection? {
         guard let serverId else {
+            // The window lost its server mid-Edit: the list keeps Edit mode's drags for a
+            // section that is gone unless it leaves Edit with it.
+            if pinsSection != nil { list.setEditing(false) }
             pinsSection = nil
             return nil
         }

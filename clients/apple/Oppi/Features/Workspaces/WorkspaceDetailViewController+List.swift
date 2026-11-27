@@ -61,7 +61,9 @@ extension WorkspaceDetailViewController {
             stopped: split.stopped,
             localFiltered: localFiltered,
             searchMatches: [],
-            isEmpty: sessions.isEmpty
+            // Same rule as All Sessions: a workspace whose only sessions are pinned still
+            // lists Pinned, so it is not empty.
+            isEmpty: sessions.isEmpty && (pinned?.listed.isEmpty ?? true)
         )
     }
 

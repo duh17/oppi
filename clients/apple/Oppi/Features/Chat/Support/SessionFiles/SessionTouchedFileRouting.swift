@@ -75,6 +75,9 @@ enum SessionFileFullScreenContentBuilder {
         filePath: String,
         workspaceID: String?,
         serverBaseURL: URL?,
+        /// The workspace's mount, when the caller knows it: a file spelled absolutely
+        /// inside it still reads from the workspace root.
+        hostMount: String? = nil,
         readSessionFile: ((_ path: String, _ held: FileVersion?) async throws -> FileRead)?,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
@@ -90,7 +93,8 @@ enum SessionFileFullScreenContentBuilder {
                 identity: MarkdownResourceAccess.Identity(
                     workspaceID: workspaceID,
                     sessionID: sessionID,
-                    serverBaseURL: serverBaseURL
+                    serverBaseURL: serverBaseURL,
+                    hostMount: hostMount
                 ),
                 fetchWorkspaceFile: readSessionFile.map { read in
                     { _, path, held in try await read(path, held) }
@@ -231,6 +235,7 @@ struct SessionTouchedFileOrigin: Equatable {
             filePath: filePath,
             workspaceID: workspaceId,
             serverBaseURL: api.baseURL,
+            hostMount: hostMount,
             readSessionFile: { path, held in try await origin.read(api: api, path: path, holding: held) },
             makeMarkdownVideoSource: { embed in
                 try await origin.mediaSource(

@@ -804,7 +804,7 @@ final class AssistantMarkdownSegmentApplier {
             // Weak: this applier holds the row. Only it applies the row (the
             // reader rebuilds a row rather than parking it), so it is there
             // whenever the row makes a cell; the plain applier only fills the type.
-            let row = MarkdownLayoutRowView { [weak self] stack in
+            let row = MarkdownLayoutRowView(segmentIndex: index) { [weak self] stack in
                 guard let self else { return AssistantMarkdownSegmentApplier(stackView: stack, textViewDelegate: nil) }
                 return self.makeCellApplier(stack)
             }

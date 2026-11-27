@@ -260,10 +260,16 @@ final class SessionListCollection<
         ) {
             appendSection(section, header: .pinned(isEditing: isEditing))
             pinnedSection = section
+            // A session with a pinned row of its own lists once, at that row: a pinned
+            // worker is not listed again as a child of its pinned lead (`threadRows`).
+            let ownRows = plan.ownRowSessionIds
             func appendRows(_ rows: [SessionListPinned.Row]) {
                 for row in rows {
                     pinIds[item(row.entry.id)] = row.pinId
-                    append(expand([row.entry]), to: section, item: { item($0.id) }, cell: { entry in
+                    let entries = SessionListPinned.threadRows(
+                        expand([row.entry]), rootID: row.entry.id, listed: ownRows
+                    )
+                    append(entries, to: section, item: { item($0.id) }, cell: { entry in
                         guard entry.id == row.entry.id else { return Cell.entry(entry, content: content) }
                         return content(entry).map { pinned in
                             var pinned = pinned

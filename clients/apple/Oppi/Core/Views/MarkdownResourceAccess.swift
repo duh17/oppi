@@ -22,6 +22,8 @@ import Foundation
 ///
 /// - a cached row can exist before the client or the workspace catalog is ready
 ///   (`serverBaseURL` and `workspaceID` unset);
+/// - a session reports the path it read, often an absolute one, so `hostMount` is
+///   what tells a document inside the workspace from a document on the host;
 /// - a control session has a session and server but no workspace;
 /// - a plain file or an export has no server context (``empty``).
 ///
@@ -66,6 +68,10 @@ struct MarkdownResourceAccess {
         /// Sandbox origin keeps guest `/workspace/...` children on the session origin.
         let workspaceRuntime: WorkspaceRuntime?
         let serverBaseURL: URL?
+        /// The folder the workspace is mounted at on the server host. A session reports
+        /// the path it read, often an absolute one, so this is what tells a document
+        /// inside the workspace from a document on the host (`documentFolder`).
+        let hostMount: String?
         /// Reader-only: links inside the document keep the exact source-session file route
         /// instead of being reclassified against the active workspace.
         let routesFileReferencesThroughSession: Bool
@@ -77,6 +83,7 @@ struct MarkdownResourceAccess {
             sessionID: String? = nil,
             workspaceRuntime: WorkspaceRuntime? = nil,
             serverBaseURL: URL? = nil,
+            hostMount: String? = nil,
             routesFileReferencesThroughSession: Bool = false
         ) {
             self.serverID = serverID
@@ -85,7 +92,26 @@ struct MarkdownResourceAccess {
             self.sessionID = sessionID
             self.workspaceRuntime = workspaceRuntime
             self.serverBaseURL = serverBaseURL
+            self.hostMount = hostMount
             self.routesFileReferencesThroughSession = routesFileReferencesThroughSession
+        }
+
+        /// The folder a document at `filePath` reads its relative links and images from.
+        ///
+        /// A document inside the workspace mount is a workspace file however it is
+        /// spelled, so its folder is workspace-relative and `[[dev/x.md]]` still reads
+        /// from the root. A document outside every mount — a host file, `~/...` — has no
+        /// root to read from, so it keeps its own absolute folder and every relative
+        /// path in it reads beside the note.
+        func documentFolder(fromFilePath filePath: String?) -> String? {
+            guard let expanded = filePath?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !expanded.isEmpty else { return nil }
+            // A mount the server spells from its own home (`~/workspace/oppi`) is the common
+            // case, and the path a session reports is absolute: only the server can expand
+            // that `~`, so the mount's tail decides (`workspaceRelativePath(serverHomeMount:)`).
+            let document = expanded.workspaceRelativePath(serverHomeMount: hostMount) ?? expanded
+            let folder = (document as NSString).deletingLastPathComponent
+            return folder.isEmpty || folder == "." ? nil : folder
         }
     }
 

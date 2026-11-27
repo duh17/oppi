@@ -431,7 +431,8 @@ final class SessionContentAccess {
             workspaceID: workspaceID,
             worktreeId: source.worktreeId,
             sessionID: sessionID,
-            serverBaseURL: client?.baseURL
+            serverBaseURL: client?.baseURL,
+            hostMount: boundWorkspaceHostMount(workspaceID: workspaceID, serverID: serverID)
         )
         guard includesInlineMedia else {
             return MarkdownResourceAccess(
@@ -498,6 +499,18 @@ final class SessionContentAccess {
                 .first(where: { $0.id == workspaceID })?.runtime
         }
         return workspaceStore.workspaces.first(where: { $0.id == workspaceID })?.runtime
+    }
+
+    /// The folder the row's own workspace is mounted at, looked up the same way as
+    /// ``boundWorkspaceRuntime(workspaceID:serverID:)``. A row's document may be spelled
+    /// absolutely, and this is what keeps its relative links reading from the root.
+    private func boundWorkspaceHostMount(workspaceID: String?, serverID: String?) -> String? {
+        guard let workspaceID else { return nil }
+        if let serverID {
+            return workspaceStore.workspacesByServer[serverID]?
+                .first(where: { $0.id == workspaceID })?.hostMount
+        }
+        return workspaceStore.workspaces.first(where: { $0.id == workspaceID })?.hostMount
     }
 
     // MARK: - Routing helpers

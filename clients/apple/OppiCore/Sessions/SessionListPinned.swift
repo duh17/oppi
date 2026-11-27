@@ -46,6 +46,16 @@ enum SessionListPinned {
 
         /// The rows Pinned lists now.
         var listed: [Row] { isFoldOpen ? leading + folded : leading }
+
+        /// The sessions Pinned lists as rows of their own.
+        var ownRowSessionIds: Set<String> { Set(listed.map(\.entry.session.id)) }
+    }
+
+    /// A listed pin's thread as its rows: the pin's own row, then the members of its thread
+    /// that have no pinned row of their own — a pinned worker lists once, at its own pin, and
+    /// the lead's strip still counts it. `listed` is `Plan.ownRowSessionIds`.
+    static func threadRows(_ entries: [SessionListEntry], rootID: String, listed: Set<String>) -> [SessionListEntry] {
+        entries.filter { $0.id == rootID || !listed.contains($0.id) }
     }
 
     /// The session `pin` lists in a list of `scope`: a session pin whose session `lookup`

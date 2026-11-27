@@ -48,6 +48,27 @@ extension String {
         return relative.isEmpty ? nil : relative
     }
 
+    /// A path inside a workspace whose `hostMount` the server spells from its own home
+    /// (`~/workspace/oppi`), which ``workspaceRelativePath(hostMount:)`` cannot resolve.
+    ///
+    /// A device expands `~` against its own sandbox home, so the absolute path the server
+    /// reports for a file in `~/workspace/oppi/dev` matches nothing. The mount's tail — the
+    /// components after `~/` — is where the workspace starts in that path, and the rest is
+    /// the workspace-relative path. An absolute mount resolves the strict way, first.
+    func workspaceRelativePath(serverHomeMount: String?) -> String? {
+        if let relative = workspaceRelativePath(hostMount: serverHomeMount) { return relative }
+        guard let mount = serverHomeMount?.trimmingCharacters(in: .whitespacesAndNewlines),
+              mount.hasPrefix("~/"),
+              !hasPrefix("~") else { return nil }
+        let tail = mount.dropFirst(2).split(separator: "/").map(Self.init)
+        let parts = replacingOccurrences(of: "\\", with: "/").split(separator: "/").map(Self.init)
+        guard !tail.isEmpty, parts.count > tail.count else { return nil }
+        guard let start = parts.indices.dropLast(tail.count).first(where: { index in
+            Array(parts[index ..< index + tail.count]) == tail
+        }) else { return nil }
+        return parts[(start + tail.count)...].joined(separator: "/")
+    }
+
     var lastPathComponentForDisplay: String {
         let normalized = normalizedDisplayPath
         guard !normalized.isEmpty else { return normalized }

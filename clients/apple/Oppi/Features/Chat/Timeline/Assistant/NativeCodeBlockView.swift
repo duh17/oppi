@@ -876,8 +876,9 @@ extension NativeCodeBlockView {
 #endif
 
 extension NativeCodeBlockView: UITextViewDelegate {
-    /// Code holds no links of its own; one UIKit finds anyway opens through Oppi, as in any
-    /// row without a chat's context.
+    /// The architecture guard (`timeline-text-link-interception`,
+    /// `dev/architecture-client.md`) requires every timeline text view to answer a link tap
+    /// through Oppi rather than UIKit's default, even code, which draws no links of its own.
     func textView(
         _ textView: UITextView,
         primaryActionFor textItem: UITextItem,

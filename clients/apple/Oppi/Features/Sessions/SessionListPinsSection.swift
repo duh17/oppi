@@ -36,6 +36,9 @@ final class SessionListPinsSection: PinsSection {
         var read: [String: Session] = [:]
         /// Read or being read; a failed read leaves when the list appears again.
         var asked: Set<String> = []
+        /// Reads still running: appearing again asks again for a failed read, never for
+        /// one that is already on its way.
+        var reading: Set<String> = []
 
         func session(_ id: String) -> Session? {
             loaded[id] ?? read[id]
@@ -84,7 +87,7 @@ final class SessionListPinsSection: PinsSection {
 
     /// The list appears again: a session whose read failed is asked again.
     func retryUnreadSessions() {
-        sessions.asked = Set(sessions.read.keys)
+        sessions.asked = Set(sessions.read.keys).union(sessions.reading)
     }
 
     /// Reads, once each, every pinned session the list does not hold, so its
@@ -94,9 +97,19 @@ final class SessionListPinsSection: PinsSection {
         guard let connection = connection(), connection.pinsAvailable, let api = connection.apiClient else { return }
         for pin in connection.pins.pins {
             guard case .session(let id) = pin.target, pin.status != .missing,
-                  sessions.session(id) == nil, sessions.asked.insert(id).inserted else { continue }
+                  sessions.session(id) == nil, !sessions.asked.contains(id) else { continue }
+            // A pin this list's scope cannot show is not read: a workspace list reads a
+            // session pin only when this device does not already place it elsewhere.
+            if let placed = connection.sessionStore.session(id: id),
+               SessionListPinned.session(for: pin, scope: scope, lookup: { _ in placed }) == nil {
+                continue
+            }
+            sessions.asked.insert(id)
+            sessions.reading.insert(id)
             Task { [weak self, sessions] in
-                guard let record = try? await api.getSessionRecord(sessionId: id) else { return }
+                let record = try? await api.getSessionRecord(sessionId: id)
+                sessions.reading.remove(id)
+                guard let record else { return }
                 sessions.read[id] = record
                 self?.changed()
             }

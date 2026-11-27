@@ -129,4 +129,28 @@ struct StringPathTests {
         let path = "/tmp/screenshot.png"
         #expect(path.workspaceRelativePath(hostMount: "~/workspace/oppi") == nil)
     }
+
+    /// A mount the server spells from its own home cannot be expanded on the device, so the
+    /// mount's tail is where the workspace starts in the absolute path it reports.
+    @Test func serverHomeMountRelativizesAServerAbsolutePath() {
+        let path = "/Users/alex/workspace/oppi/dev/architecture.md"
+        #expect(path.workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == "dev/architecture.md")
+        #expect(path.workspaceRelativePath(serverHomeMount: "/Users/alex/workspace/oppi") == "dev/architecture.md",
+                "an absolute mount resolves the strict way first")
+    }
+
+    @Test func serverHomeMountKeepsAMountSpelledPath() {
+        let path = (NSString(string: "~/workspace/oppi/docs/a.md").expandingTildeInPath)
+        #expect(path.workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == "docs/a.md")
+    }
+
+    /// Whole components only: a sibling folder, a path outside, and a relative path are no match.
+    @Test func serverHomeMountRejectsWhatIsNotInsideIt() {
+        #expect("/Users/alex/workspace/oppi-other/a.md".workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == nil)
+        #expect("/tmp/notes/a.md".workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == nil)
+        #expect("workspace/oppi/a.md".workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == "workspace/oppi/a.md",
+                "a relative path is already workspace-relative")
+        #expect("/Users/alex/workspace/oppi".workspaceRelativePath(serverHomeMount: "~/workspace/oppi") == nil,
+                "the mount itself names no file")
+    }
 }

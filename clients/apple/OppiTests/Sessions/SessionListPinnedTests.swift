@@ -122,6 +122,18 @@ struct SessionListPinnedTests {
         #expect(usual.working.first?.thread?.members.map(\.id) == ["lead", "worker"])
     }
 
+    /// A listed pin's thread keeps its own row and drops the members that list at their own
+    /// pins: a pinned worker is one row, and its lead's strip still counts it.
+    @Test func aPinnedThreadLeavesTheMembersWithPinnedRowsOfTheirOwnOut() {
+        let entries = ["lead", "worker", "reviewer"].map { id in
+            SessionListEntry(session: session(id), thread: nil, outsideRoot: nil)
+        }
+        let rows = SessionListPinned.threadRows(entries, rootID: "lead", listed: ["lead", "worker"])
+        #expect(rows.map(\.id) == ["lead", "reviewer"])
+        #expect(SessionListPinned.threadRows(entries, rootID: "lead", listed: ["lead"]).map(\.id)
+            == ["lead", "worker", "reviewer"], "with no pinned worker, the thread lists every member")
+    }
+
     @Test func aWorkspaceListShowsOnlyItsOwnSessionPins() {
         let loaded = [
             session("build", workspace: "oppi"),

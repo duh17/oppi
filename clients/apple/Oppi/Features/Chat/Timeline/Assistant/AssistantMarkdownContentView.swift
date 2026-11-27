@@ -61,9 +61,7 @@ final class AssistantMarkdownContentView: UIView {
         /// Directory containing the source file, derived from `sourceFilePath`.
         /// e.g. "docs/readme.md" → "docs", "readme.md" → nil
         var sourceDirectory: String? {
-            guard let sourceFilePath else { return nil }
-            let dir = (sourceFilePath as NSString).deletingLastPathComponent
-            return dir.isEmpty || dir == "." ? nil : dir
+            resourceAccess.identity.documentFolder(fromFilePath: sourceFilePath)
         }
         /// Runway completion generation. It changes only to make an existing
         /// content view consume a newly prepared identity-keyed artifact.
