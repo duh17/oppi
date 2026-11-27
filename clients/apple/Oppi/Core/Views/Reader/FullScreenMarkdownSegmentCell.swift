@@ -127,6 +127,11 @@ final class FullScreenMarkdownSegmentCell: UICollectionViewCell, UITextViewDeleg
             if let videoView = view as? NativeMarkdownVideoView {
                 videoView.setPlaybackVisible(true)
             }
+            if let usdzView = view as? NativeMarkdownUSDZView {
+                // The reader keeps a parked 3D card and installs it again
+                // without re-applying it; this is that card's return.
+                usdzView.resumeLoadingIfNeeded()
+            }
         }
         stackView.invalidateIntrinsicContentSize()
         contentView.invalidateIntrinsicContentSize()

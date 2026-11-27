@@ -289,6 +289,169 @@ struct MarkdownInlineUSDZTests {
         #expect(MarkdownInlineUSDZLayout.reservedHeight(forWidth: 320) == 320)
     }
 
+    /// The reader's park releases a cell's views and then tears its applier
+    /// down (`prepareForRemoval`, which cancels the card's download). Installing
+    /// the parked views again is the card's return, and the card must end up
+    /// with its scene: before the fix it stayed on "Loading 3D scene" for good.
+    @Test("a 3D card the reader parks mid-load gets its scene when it is installed again")
+    @MainActor
+    func parked3DCardLoadsWhenItReturns() async throws {
+        let provider = GatedUSDZProvider()
+        let segment = try #require(
+            build("![[models/scene.usdz]]", baseURL: testUnwrap(URL(string: "https://server.example.com")))
+                .segments
+                .first { if case .usdz = $0 { return true } else { return false } }
+        )
+        let config = AssistantMarkdownContentView.Configuration.make(
+            content: "![[models/scene.usdz]]",
+            isStreaming: false,
+            themeID: .dark,
+            resourceAccess: MarkdownResourceAccess(
+                identity: .init(
+                    serverID: "server-a",
+                    workspaceID: "workspace-a",
+                    sessionID: "session-a",
+                    serverBaseURL: testUnwrap(URL(string: "https://server.example.com"))
+                ),
+                makeMarkdownUSDZFile: { embed in try await provider.provide(embed) }
+            ),
+            renderingMode: .staticReader
+        )
+        let delegate = TextViewDelegateStub()
+        let cell = FullScreenMarkdownSegmentCell(
+            frame: CGRect(x: 0, y: 0, width: 300, height: 300)
+        )
+        cell.contentView.bounds.size.width = 300
+        cell.bindReaderChrome(
+            lineAnchorModeEnabled: false,
+            textViewDelegate: delegate,
+            doubleTapActivation: nil
+        )
+        cell.apply(
+            segment: segment,
+            config: config,
+            sourceLineRange: nil,
+            lineAnchorModeEnabled: false,
+            palette: ThemeID.dark.palette,
+            textViewDelegate: delegate,
+            doubleTapActivation: nil,
+            canonicalWidth: 300
+        )
+        let card = try #require(timelineFirstView(ofType: NativeMarkdownUSDZView.self, in: cell))
+        try await waitForCondition("the card starts its download") { provider.requestCount == 1 }
+
+        // The reader's park: the views leave the cell and the applier tears down.
+        let parked = cell.yieldArrangedSegmentViews()
+        cell.resetApplierAfterYield()
+        #expect(!card.debugHasSceneForTesting, "a card parked mid-load has no scene yet")
+        provider.open()
+
+        // The reader installs the same views when the card comes back.
+        cell.installArrangedSegmentViews(parked)
+        try await waitForCondition(
+            "the returning card installs its scene",
+            timeout: .seconds(2)
+        ) { card.debugHasSceneForTesting }
+    }
+
+    private final class TextViewDelegateStub: NSObject, UITextViewDelegate {}
+
+    /// One restart per return, counted where the reader's own parking and
+    /// runway cannot add requests of their own.
+    @Test("a returning 3D card restarts its download exactly once")
+    @MainActor
+    func returning3DCardRestartsOnce() async throws {
+        let embed = try makeEmbed("![[models/scene.usdz]]")
+        let provider = GatedUSDZProvider()
+        let card = NativeMarkdownUSDZView()
+        card.apply(
+            embed: embed,
+            fileProvider: { embed in try await provider.provide(embed) },
+            renderingMode: .live,
+            preferredDisplayWidth: 300
+        )
+        try await waitForCondition("the card starts its download") { provider.requestCount == 1 }
+
+        card.prepareForRemoval()
+        card.resumeLoadingIfNeeded()
+        card.resumeLoadingIfNeeded()
+        try await waitForCondition("the returning card asks for the file again") {
+            provider.requestCount == 2
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(provider.requestCount == 2, "a second return with no park in between asks for nothing")
+        card.prepareForRemoval()
+    }
+
+    @Test("a 3D card that failed does not retry itself when it comes back")
+    @MainActor
+    func failed3DCardDoesNotRetryOnReturn() async throws {
+        let embed = try makeEmbed("![[models/scene.usdz]]")
+        let calls = FetchCounter()
+        let card = NativeMarkdownUSDZView()
+        card.apply(
+            embed: embed,
+            fileProvider: { _ in
+                calls.count += 1
+                throw CocoaError(.fileNoSuchFile)
+            },
+            renderingMode: .live,
+            preferredDisplayWidth: 300
+        )
+        try await waitForCondition("the card fails") { calls.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+
+        // The failure keeps its own Retry button; a return must not spend
+        // another download on a model that cannot load.
+        card.prepareForRemoval()
+        card.resumeLoadingIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(calls.count == 1, "a failed card waits for Retry instead of retrying on return")
+    }
+
+    /// Serves a 3D model through a continuation so the test decides when each
+    /// download finishes. Main-actor only, like the card's own task.
+    @MainActor
+    private final class GatedUSDZProvider {
+        private(set) var requestCount = 0
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private let key = "usdz-reload-\(UUID().uuidString)"
+
+        func provide(_ embed: MarkdownUSDZEmbed) async throws -> USDZLocalFileStore.Handle {
+            requestCount += 1
+            if !isOpen {
+                await withCheckedContinuation { waiters.append($0) }
+            }
+            return try await USDZLocalFileStore.shared.store(
+                key: key,
+                pathExtension: "usdz",
+                data: Data("model".utf8)
+            )
+        }
+
+        func open() {
+            isOpen = true
+            let pending = waiters
+            waiters = []
+            for waiter in pending { waiter.resume() }
+        }
+    }
+
+    @MainActor
+    private func waitForCondition(
+        _ description: String,
+        timeout: Duration = .seconds(3),
+        _ condition: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("timed out waiting for \(description)")
+    }
+
     private func makeEmbed(_ markdown: String) throws -> MarkdownUSDZEmbed {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))
         let embed = usdzEmbeds(in: build(markdown, baseURL: baseURL).segments).first

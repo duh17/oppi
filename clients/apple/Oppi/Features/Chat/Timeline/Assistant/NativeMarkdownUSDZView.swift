@@ -35,6 +35,23 @@ final class NativeMarkdownUSDZView: UIView {
     private var currentIdentity: String?
     private var currentHandle: USDZLocalFileStore.Handle?
     private var fileProvider: MarkdownUSDZFileProvider?
+    /// How the last scene request ended. A card that comes back on screen needs
+    /// to tell a download cut short (restart it) from one that failed (the
+    /// Retry button owns that, so an automatic restart cannot loop).
+    private enum SceneRequest {
+        case none
+        case loading
+        case loaded
+        case failed
+    }
+    private var sceneRequest: SceneRequest = .none
+    /// The card lost its download or its scene in `prepareForRemoval` and has
+    /// not been on screen since: the reader keeps the view and installs it
+    /// again without re-applying. See `resumeLoadingIfNeeded()`.
+    private var needsReloadOnReturn = false
+    /// The width the current request was sized for, so that restart keeps the
+    /// geometry the reader parked the card at.
+    private var appliedWidth: CGFloat = MarkdownInlineUSDZLayout.fallbackWidth
     private var renderingMode: ContentRenderingMode = .live
     private var isInteracting = false
     private var disabledScrollView: UIScrollView?
@@ -43,6 +60,8 @@ final class NativeMarkdownUSDZView: UIView {
     private(set) var isStaticFallback = false
 #if DEBUG
     var debugIsInteractingForTesting: Bool { isInteracting }
+    /// Whether a handle arrived and the card holds a scene, not just chrome.
+    var debugHasSceneForTesting: Bool { sceneRequest == .loaded }
 #endif
     var onPreparedGeometry: ((CGFloat) -> Void)?
 
@@ -59,6 +78,9 @@ final class NativeMarkdownUSDZView: UIView {
     }
 
     func prepareForRemoval() {
+        // A load in flight here is cancelled below and an installed scene is
+        // removed, so the card owes one restart if the reader puts it back.
+        needsReloadOnReturn = sceneRequest == .loading || sceneRequest == .loaded
         resolutionTask?.cancel()
         resolutionTask = nil
         currentIdentity = nil
@@ -84,6 +106,7 @@ final class NativeMarkdownUSDZView: UIView {
             String(describing: renderingMode),
         ].joined(separator: "|")
         let nextHeight = MarkdownInlineUSDZLayout.reservedHeight(forWidth: width)
+        appliedWidth = width
 
         if identity == currentIdentity {
             applyReservedHeight(nextHeight)
@@ -103,6 +126,8 @@ final class NativeMarkdownUSDZView: UIView {
 
         if renderingMode == .export {
             isStaticFallback = true
+            sceneRequest = .none
+            needsReloadOnReturn = false
             showFallback(
                 title: String(localized: "3D scene"),
                 detail: embed.displayLabel,
@@ -142,9 +167,33 @@ final class NativeMarkdownUSDZView: UIView {
         }
     }
 
+    /// The card is back on screen: the reader installed its parked views again,
+    /// or the view re-entered a window. A parked card keeps its cell's frame but
+    /// `prepareForRemoval` cancelled its download and removed its scene, so the
+    /// first return asks for the file once more. A failure stays where the Retry
+    /// button can be tapped, so this never retries in a loop.
+    func resumeLoadingIfNeeded() {
+        guard needsReloadOnReturn else { return }
+        needsReloadOnReturn = false
+        guard let embed = currentEmbed else { return }
+        // A returning card is re-applied at the identity it already holds, and
+        // that match alone would leave it without a scene.
+        currentIdentity = nil
+        apply(
+            embed: embed,
+            fileProvider: fileProvider,
+            renderingMode: renderingMode,
+            preferredDisplayWidth: appliedWidth
+        )
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil, isInteracting { setInteracting(false) }
+        if window == nil {
+            if isInteracting { setInteracting(false) }
+            return
+        }
+        resumeLoadingIfNeeded()
     }
 
     override var intrinsicContentSize: CGSize {
@@ -256,6 +305,8 @@ final class NativeMarkdownUSDZView: UIView {
     }
 
     private func showLoading(embed: MarkdownUSDZEmbed) {
+        sceneRequest = .loading
+        needsReloadOnReturn = false
         statusLabel.text = String(localized: "Loading 3D scene")
         statusLabel.isHidden = false
         retryButton.isHidden = true
@@ -265,6 +316,9 @@ final class NativeMarkdownUSDZView: UIView {
     }
 
     private func showFallback(title: String, detail: String, actionable: Bool) {
+        // A model that cannot render keeps its failure card across a park: the
+        // Retry button, not the return, asks for it again.
+        if !isStaticFallback { sceneRequest = .failed }
         restoreScrollIfNeeded()
         isInteracting = false
         removeScene()
@@ -277,6 +331,7 @@ final class NativeMarkdownUSDZView: UIView {
     }
 
     private func installScene(handle: USDZLocalFileStore.Handle) {
+        sceneRequest = .loaded
         statusLabel.isHidden = true
         retryButton.isHidden = true
         openButton.isHidden = true
