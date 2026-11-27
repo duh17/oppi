@@ -126,6 +126,13 @@ export class SessionRuntimes implements AgentRuntimeTransport {
     return this.oppi.getServerDurableTracePage(sessionId, options);
   }
 
+  getServerDurableToolOutput(
+    sessionId: string,
+    toolCallId: string,
+  ): Promise<{ text: string; isError: boolean } | null> {
+    return this.oppi.getServerDurableToolOutput(sessionId, toolCallId);
+  }
+
   getServerDurableTraceOutline(sessionId: string): Promise<TraceOutlineResult | null> {
     return this.oppi.getServerDurableTraceOutline(sessionId);
   }

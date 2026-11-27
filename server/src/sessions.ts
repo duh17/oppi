@@ -667,6 +667,18 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     );
   }
 
+  /** Tool call `toolCallId`'s stored result; null without a durable conversation or that result. */
+  async getServerDurableToolOutput(
+    sessionId: string,
+    toolCallId: string,
+  ): Promise<{ text: string; isError: boolean } | null> {
+    return this.withDurableConversation(sessionId, (harness, conversationId) =>
+      import("./durable-history.js").then(({ readDurableToolOutput }) =>
+        readDurableToolOutput(harness, conversationId, toolCallId),
+      ),
+    );
+  }
+
   async getServerDurableTraceOutline(sessionId: string): Promise<TraceOutlineResult | null> {
     return this.withDurableConversation(sessionId, (harness, conversationId) =>
       import("./durable-history.js").then(({ readDurableTraceOutline }) =>

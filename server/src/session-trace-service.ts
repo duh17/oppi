@@ -109,6 +109,7 @@ export interface SessionTraceServiceDeps {
     getServerDurableTrace?: SessionRuntimes["getServerDurableTrace"];
     getServerDurableTracePage?: SessionRuntimes["getServerDurableTracePage"];
     getServerDurableTraceOutline?: SessionRuntimes["getServerDurableTraceOutline"];
+    getServerDurableToolOutput?: SessionRuntimes["getServerDurableToolOutput"];
   };
   ensureSessionContextWindow: (session: Session) => Session;
   getMcpServerNames?: (session: Session) => readonly string[];
@@ -292,6 +293,13 @@ export class SessionTraceService {
     session: Session,
     toolCallId: string,
   ): Promise<SessionToolOutputResult | null> {
+    // A durable session has no Pi log: its results live in the durable store.
+    const durable = await this.deps.sessionRuntimes.getServerDurableToolOutput?.(
+      session.id,
+      toolCallId,
+    );
+    if (durable) return { toolCallId, output: durable.text, isError: durable.isError };
+
     const jsonlPaths = await this.collectExistingSessionJsonlPaths(session);
 
     for (const jsonlPath of jsonlPaths) {

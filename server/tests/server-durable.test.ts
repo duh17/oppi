@@ -1511,6 +1511,68 @@ describe("server durable managed runtime", () => {
     expect(restartedPage!.trace.filter(isFailureCard)).toHaveLength(1);
   }, 20_000);
 
+  it("serves a completed tool call's full stored result through the tool-output route", async () => {
+    const f = await fixture([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("read", { path: "long.txt" }, { id: "read-long" }),
+          fauxToolCall("read", { path: "missing.txt" }, { id: "read-missing" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    // Longer than the 4 KB preview a trace page sends, so the phone must fetch the rest.
+    const lines = Array.from({ length: 200 }, (_, index) => `line ${index} ${"x".repeat(40)}`);
+    writeFileSync(join(f.dir, "long.txt"), `${lines.join("\n")}\n`);
+    await f.manager.startSession(f.session.id, f.workspace);
+    const observed = observe(f.manager, f.session.id);
+    const ended = observed.next((message) => message.type === "agent_end");
+    await f.manager.sendPrompt(f.session.id, "read both");
+    await ended;
+    observed.unsubscribe();
+    expect(f.storage.getSession(f.session.id)!.piSessionFile).toBeFalsy();
+
+    const trace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const traced = (id: string) =>
+      trace.find((event) => event.type === "toolResult" && event.toolCallId === id)!;
+    expect(traced("read-long").output).toContain(lines.at(-1));
+    expect(traced("read-missing").isError).toBe(true);
+
+    const dispatch = createSessionRoutes(
+      {
+        storage: f.storage,
+        sessions: f.manager,
+        sessionRuntimes: f.manager,
+        ensureSessionContextWindow: (session: Session) => session,
+      } as unknown as RouteContext,
+      createRouteHelpers(),
+    );
+    async function get(toolCallId: string) {
+      const path = `/workspaces/${f.workspace.id}/sessions/${f.session.id}/tool-output/${toolCallId}`;
+      const res = makeResponse();
+      expect(
+        await dispatch({
+          method: "GET",
+          path,
+          url: new URL(path, "http://localhost"),
+          req: makeRequest(),
+          res: res as never,
+        }),
+      ).toBe(true);
+      return { status: res.statusCode, body: res.statusCode === 200 ? JSON.parse(res.body) : null };
+    }
+    expect(await get("read-long")).toEqual({
+      status: 200,
+      body: { toolCallId: "read-long", output: traced("read-long").output, isError: false },
+    });
+    expect(await get("read-missing")).toEqual({
+      status: 200,
+      body: { toolCallId: "read-missing", output: traced("read-missing").output, isError: true },
+    });
+    expect((await get("no-such-call")).status).toBe(404);
+  });
+
   it("keeps the session when the reopened store fails again while it re-attaches", async () => {
     const opening = vi.spyOn(SessionHost.prototype, "open");
     const f = await fixture([fauxAssistantMessage("FIRST"), fauxAssistantMessage("SECOND")]);

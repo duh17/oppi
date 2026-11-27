@@ -12,6 +12,7 @@ import type { Message, NestedToolCalls as PiNestedToolCalls } from "@earendil-wo
 import { performance } from "node:perf_hooks";
 import {
   buildSessionContext,
+  extractText,
   type SessionEntry,
   type LiveEntryRendererSet,
   type TraceEvent,
@@ -325,6 +326,32 @@ export async function readDurableSessionEntries(
   id: ConversationId,
 ): Promise<SessionEntry[]> {
   return projectEntries(harness, await allEntries(harness, id));
+}
+
+/**
+ * The stored result of tool call `toolCallId`, as `findToolOutput` reads it from a Pi log: the
+ * full text of the result the client is sent (`clientToolResult`) and its error flag. Null when
+ * no result names that call. Reads newest-first a page at a time and stops at the match.
+ */
+export async function readDurableToolOutput(
+  harness: Harness,
+  id: ConversationId,
+  toolCallId: string,
+): Promise<{ text: string; isError: boolean } | null> {
+  const conversation = await harness.conversation(id, context);
+  if (!conversation) return null;
+  let cursor;
+  do {
+    const page = await conversation.entries({}, 500, cursor, context);
+    for (const entry of page.items) {
+      const message = entry.model?.[0];
+      if (message?.role !== "toolResult" || message.toolCallId !== toolCallId) continue;
+      const result = clientToolResult(message, entry.data);
+      return { text: extractText(result.content), isError: result.isError === true };
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return null;
 }
 
 /** Read-only history on the process-owned Harness; never resumes scheduling. */
