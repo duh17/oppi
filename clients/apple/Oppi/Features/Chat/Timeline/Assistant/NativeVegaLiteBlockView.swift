@@ -51,20 +51,8 @@ final class NativeVegaLiteBlockView: UIView {
     private let interactionView = VegaLiteChartInteractionView(mode: .inline)
     /// Over the foot of a chart taller than its cap: a fade and a way to see it all.
     private let clipFade = CAGradientLayer()
-    private lazy var openFullScreenButton: UIButton = {
-        var configuration = UIButton.Configuration.gray()
-        configuration.title = String(localized: "Open full screen")
-        configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
-        configuration.imagePadding = 6
-        configuration.buttonSize = .small
-        configuration.cornerStyle = .capsule
-        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
-            _ = self?.openFullScreen()
-        })
-        button.accessibilityIdentifier = "vegaLite.chart.openFullScreen"
-        button.isHidden = true
-        return button
-    }()
+    /// Made the first time the chart is clipped (`showClip`); most charts never are.
+    private var openFullScreenButton: UIButton?
     /// How tall the block may stand (`VegaLiteInlinePresentation`).
     private var maxHeight = VegaLiteInlinePresentation.noteMaxHeight
     /// Selections when no enclosing document shares its own.
@@ -117,8 +105,6 @@ final class NativeVegaLiteBlockView: UIView {
         chartView.addSubview(interactionView)
         clipFade.isHidden = true
         chartView.layer.addSublayer(clipFade)
-        openFullScreenButton.translatesAutoresizingMaskIntoConstraints = false
-        chartView.addSubview(openFullScreenButton)
         chartView.isHidden = true
         addSubview(chartView)
         let height = heightAnchor.constraint(equalToConstant: Self.loadingHeight)
@@ -138,8 +124,6 @@ final class NativeVegaLiteBlockView: UIView {
             statusLabel.leadingAnchor.constraint(equalTo: chartView.leadingAnchor, constant: 14),
             statusLabel.trailingAnchor.constraint(equalTo: chartView.trailingAnchor, constant: -14),
             statusLabel.centerYAnchor.constraint(equalTo: chartView.centerYAnchor),
-            openFullScreenButton.centerXAnchor.constraint(equalTo: chartView.centerXAnchor),
-            openFullScreenButton.bottomAnchor.constraint(equalTo: chartView.bottomAnchor, constant: -10),
         ])
         interactionView.onOpenFullScreen = { [weak self] in _ = self?.openFullScreen() }
         interactionView.onFilterSelectionsChange = { [weak self] selections in self?.refilter(selections) }
@@ -297,7 +281,7 @@ final class NativeVegaLiteBlockView: UIView {
         preparationWidth = nil
         reservedHeight = Self.loadingHeight
         imageView.image = nil
-        openFullScreenButton.isHidden = true
+        openFullScreenButton?.isHidden = true
         clipFade.isHidden = true
         cardView?.removeFromSuperview()
         cardView = nil
@@ -336,16 +320,44 @@ final class NativeVegaLiteBlockView: UIView {
 
     /// The fade and Open full screen over a clipped chart's foot.
     private func showClip(_ presentation: VegaLiteInlinePresentation) {
-        openFullScreenButton.isHidden = !presentation.isClipped
         clipFade.isHidden = !presentation.isClipped
-        guard presentation.isClipped, let palette else { return }
+        guard presentation.isClipped else {
+            openFullScreenButton?.isHidden = true
+            return
+        }
+        let button = openFullScreenButton ?? makeOpenFullScreenButton()
+        button.isHidden = false
+        guard let palette else { return }
         let fade: CGFloat = 72
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         clipFade.frame = CGRect(x: 0, y: presentation.height - fade, width: bounds.width, height: fade)
         clipFade.colors = [palette.ui.bgHighlight.withAlphaComponent(0).cgColor, palette.ui.bgHighlight.cgColor]
         CATransaction.commit()
-        chartView.bringSubviewToFront(openFullScreenButton)
+        chartView.bringSubviewToFront(button)
+    }
+
+    /// Open full screen, centred on the chart's foot; a tap and an accessibility
+    /// activation both run `openFullScreen`.
+    private func makeOpenFullScreenButton() -> UIButton {
+        var configuration = UIButton.Configuration.gray()
+        configuration.title = String(localized: "Open full screen")
+        configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
+        configuration.imagePadding = 6
+        configuration.buttonSize = .small
+        configuration.cornerStyle = .capsule
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            _ = self?.openFullScreen()
+        })
+        button.accessibilityIdentifier = "vegaLite.chart.openFullScreen"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        chartView.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: chartView.centerXAnchor),
+            button.bottomAnchor.constraint(equalTo: chartView.bottomAnchor, constant: -10),
+        ])
+        openFullScreenButton = button
+        return button
     }
 
     private func show(_ outcome: VegaLiteBlockOutcome) {

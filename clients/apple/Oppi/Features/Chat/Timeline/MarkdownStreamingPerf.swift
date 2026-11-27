@@ -102,12 +102,17 @@ enum MarkdownStreamingPerf {
     /// This captures the full main-thread cost: CommonMark parse + FlatSegment
     /// build + UIKit view manipulation (segment applier). The `surface` tag
     /// lets us compare full-screen (no collection view) vs inline (cell height
-    /// invalidation) vs tool (fixed viewport) costs.
+    /// invalidation) vs tool (fixed viewport) costs. `change` says whether the
+    /// cycle grew the open block in place or built views, and `tail` what block
+    /// the markdown ends in (`tail(of:)`): an append costs what the new text
+    /// costs, a block build what the block does.
     static func recordFullCycle(
         totalNs: UInt64,
         segmentCount: Int,
         isStreaming: Bool,
-        surface: Surface
+        surface: Surface,
+        change: TelemetryTag.Change,
+        tail: TelemetryTag.Tail
     ) {
         signposter.emitEvent(
             "markdown.fullCycle",
@@ -122,7 +127,9 @@ enum MarkdownStreamingPerf {
                 AppMarkdownStreaming(
                     durationMs: Double(totalMs),
                     segments: segmentCount,
-                    surface: surface.rawValue
+                    surface: surface.rawValue,
+                    change: change,
+                    tail: tail
                 )
             )
         }
@@ -140,6 +147,20 @@ enum MarkdownStreamingPerf {
                 "surface": surface.rawValue,
             ]
         )
+    }
+
+    /// The block markdown ends in, as `app.markdown_streaming` tags it: a fenced
+    /// block (code, a chart, a diagram, a map, data, math, a layout row), a
+    /// table, or prose, which media and rules come from.
+    static func tail(of segments: [FlatSegment]) -> TelemetryTag.Tail {
+        switch segments.last {
+        case .table:
+            .table
+        case .codeBlock, .mermaidDiagram, .vegaLiteChart, .geoJSONMap, .dataTable, .latexBlock, .layout:
+            .fence
+        case .text, .thematicBreak, .image, .video, .audio, .usdz, nil:
+            .text
+        }
     }
 
     // MARK: - Helpers

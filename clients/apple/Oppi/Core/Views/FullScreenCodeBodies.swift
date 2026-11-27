@@ -717,11 +717,16 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
 
         if let surface = config.perfSurface {
             let elapsed = MarkdownStreamingPerf.timestampNs() - cycleStart
+            // A snapshot builds the reader's views again (the visible ones were
+            // parked, and the layout above dropped them): a block build, never
+            // an append.
             MarkdownStreamingPerf.recordFullCycle(
                 totalNs: elapsed,
                 segmentCount: renderedSegments.count,
                 isStreaming: config.isStreaming,
-                surface: surface
+                surface: surface,
+                change: .block,
+                tail: MarkdownStreamingPerf.tail(of: renderedSegments)
             )
         }
 
@@ -848,7 +853,9 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
                     totalNs: MarkdownStreamingPerf.timestampNs() - cycleStart,
                     segmentCount: segments.count,
                     isStreaming: false,
-                    surface: surface
+                    surface: surface,
+                    change: .block,
+                    tail: MarkdownStreamingPerf.tail(of: segments)
                 )
             }
 

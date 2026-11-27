@@ -375,7 +375,7 @@ final class AssistantMarkdownContentView: UIView {
                 sourceLineRanges: []
             )
         }
-        segmentApplier.apply(
+        let change = segmentApplier.apply(
             segments: build.segments,
             config: config,
             sourceLineRanges: build.sourceLineRanges,
@@ -406,7 +406,9 @@ final class AssistantMarkdownContentView: UIView {
                 totalNs: elapsed,
                 segmentCount: build.segments.count,
                 isStreaming: config.isStreaming,
-                surface: surface
+                surface: surface,
+                change: change,
+                tail: MarkdownStreamingPerf.tail(of: build.segments)
             )
         }
     }

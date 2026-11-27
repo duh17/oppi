@@ -499,6 +499,18 @@ const TAGS = {
     values: ["history", "wheel", "keys"],
     description: "Where a terminal scroll went: local history, mouse-wheel reports, or arrow keys.",
   },
+  change: {
+    kind: "enum",
+    values: ["append", "block"],
+    description:
+      "What a streaming markdown cycle did: grew the open block's view in place (`append`), or built views because a block opened or closed (`block`).",
+  },
+  tail: {
+    kind: "enum",
+    values: ["text", "table", "fence"],
+    description:
+      "The block streamed markdown ends in: prose (`text`), a table, or a fenced block such as code, a chart, a diagram or math (`fence`).",
+  },
   surface: {
     kind: "name",
     description:
@@ -972,7 +984,8 @@ const EVENTS = {
     description: "How long did one streaming markdown parse, build, and apply cycle take?",
     group: "rendering",
     fields: { duration_ms: "ms", segments: "count" },
-    tags: { surface: { required: true } },
+    // `change` and `tail` are optional only because builds before them send neither.
+    tags: { surface: { required: true }, change: {}, tail: {} },
     emit: [{ field: "duration_ms", min: 1 }],
     slo: [{ field: "duration_ms", over: 8.3, perMinute: 0.5, label: "Slow markdown cycles" }],
   },

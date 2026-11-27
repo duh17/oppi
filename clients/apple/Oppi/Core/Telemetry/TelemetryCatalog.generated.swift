@@ -541,6 +541,19 @@ enum TelemetryTag {
         case keys
     }
 
+    /// What a streaming markdown cycle did: grew the open block's view in place (`append`), or built views because a block opened or closed (`block`).
+    enum Change: String, Sendable, CaseIterable {
+        case append
+        case block
+    }
+
+    /// The block streamed markdown ends in: prose (`text`), a table, or a fenced block such as code, a chart, a diagram or math (`fence`).
+    enum Tail: String, Sendable, CaseIterable {
+        case text
+        case table
+        case fence
+    }
+
     /// Whether any agent session was running on the device.
     enum Agents: String, Sendable, CaseIterable {
         case running
@@ -1871,15 +1884,21 @@ struct AppMarkdownStreaming: TelemetryEvent {
     let durationMs: Double
     let segments: Int
     let surface: String
+    let change: TelemetryTag.Change?
+    let tail: TelemetryTag.Tail?
 
     init(
         durationMs: Double,
         segments: Int,
-        surface: String
+        surface: String,
+        change: TelemetryTag.Change? = nil,
+        tail: TelemetryTag.Tail? = nil
     ) {
         self.durationMs = durationMs
         self.segments = segments
         self.surface = surface
+        self.change = change
+        self.tail = tail
     }
 
     var fieldValues: [String: Double] {
@@ -1897,6 +1916,8 @@ struct AppMarkdownStreaming: TelemetryEvent {
     var tagValues: [String: String] {
         var values: [String: String] = [:]
         values["surface"] = TelemetryName.sanitize(surface)
+        if let change { values["change"] = change.rawValue }
+        if let tail { values["tail"] = tail.rawValue }
         return values
     }
 }

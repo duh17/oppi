@@ -50,11 +50,6 @@
       "owner": "WB1 commit graph",
       "reason": "The commit graph is a whole feature inside the bar and moves out later."
     },
-    "clients/apple/Oppi/Features/Chat/Timeline/Assistant/AssistantMarkdownBlockViews.swift": {
-      "budget": 1800,
-      "owner": "client markdown",
-      "reason": "Two independent block views in one file; a move-only split, not urgent."
-    },
     "clients/apple/Oppi/Features/Chat/Timeline/Assistant/AssistantMarkdownSegmentApplier.swift": {
       "budget": 1700,
       "owner": "client markdown",

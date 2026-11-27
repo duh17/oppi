@@ -91,6 +91,12 @@ struct TelemetryEventsUploadContractTests {
                 ),
                 ts: baseTs + 10, sessionId: session
             ),
+            TelemetryEventPayload(
+                AppMarkdownStreaming(
+                    durationMs: 6, segments: 4, surface: "inline.assistant", change: .append, tail: .fence
+                ),
+                ts: baseTs + 11
+            ),
         ]
         return TelemetryEventUploadRequest(
             generatedAt: baseTs + 20,

@@ -259,6 +259,8 @@ final class AssistantMarkdownSegmentApplier {
     /// The first open segment of the last apply: blocks frozen since then were
     /// still open when their views were last given content.
     private var renderedOpenSegmentStart = 0
+    /// Whether the last streaming apply ended inside an open fence.
+    private var renderedOpenFence = false
     /// Scope-sensitive inputs embedded into links and rendered prefix views.
     private var renderedBuildContext: SegmentRenderContext?
     /// References to text views in the stack for in-place content updates.
@@ -474,8 +476,14 @@ final class AssistantMarkdownSegmentApplier {
         latexViews.removeAll()
         renderedSegmentSignatures = []
         renderedBuildContext = nil
+        renderedOpenFence = false
     }
 
+    /// Shows `segments`, and says what that took: `.append` when it only gave the
+    /// views it had their new content, `.block` when it built views or the open
+    /// fence closed, which changes its block's form (a chart draws, code
+    /// highlights) even when the segments look the same.
+    @discardableResult
     func apply(
         segments: [FlatSegment],
         config: AssistantMarkdownContentView.Configuration,
@@ -484,12 +492,14 @@ final class AssistantMarkdownSegmentApplier {
         replacesFrozenSegments: Bool = false,
         openSegmentStart: Int? = nil,
         streamingTextEdit: StreamingTextEdit? = nil
-    ) {
+    ) -> TelemetryTag.Change {
         // Without a streaming source, only the last segment is open. A segment
         // that was open at the last apply may have changed as it froze.
         let currentOpenStart = openSegmentStart ?? max(0, segments.count - 1)
         let openSegmentStart = min(currentOpenStart, renderedOpenSegmentStart)
         renderedOpenSegmentStart = currentOpenStart
+        let closesFence = renderedOpenFence && !hasUnclosedCodeFence
+        renderedOpenFence = config.isStreaming && hasUnclosedCodeFence
         self.sourceLineRanges = sourceLineRanges
         if !config.isStreaming {
             chunkSettleAnimator.cancelAndSnap()
@@ -506,7 +516,7 @@ final class AssistantMarkdownSegmentApplier {
                 config: config,
                 hasUnclosedCodeFence: hasUnclosedCodeFence
             )
-            return
+            return .block
         }
 
         if signatures == renderedSegmentSignatures {
@@ -519,6 +529,7 @@ final class AssistantMarkdownSegmentApplier {
                 hasUnclosedCodeFence: hasUnclosedCodeFence,
                 streamingTextEdit: streamingTextEdit
             )
+            return closesFence ? .block : .append
         } else if config.isStreaming {
             // Streaming structural change: find the common prefix of segment
             // signatures and reuse existing views. Only rebuild the tail that
@@ -540,6 +551,7 @@ final class AssistantMarkdownSegmentApplier {
                 hasUnclosedCodeFence: hasUnclosedCodeFence
             )
         }
+        return .block
     }
 
     private func rebuild(

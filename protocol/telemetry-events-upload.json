@@ -175,6 +175,19 @@
         "timeline_activity" : "scroll"
       },
       "ts" : 1793000000010
+    },
+    {
+      "fields" : {
+        "duration_ms" : 6,
+        "segments" : 4
+      },
+      "name" : "app.markdown_streaming",
+      "tags" : {
+        "change" : "append",
+        "surface" : "inline.assistant",
+        "tail" : "fence"
+      },
+      "ts" : 1793000000011
     }
   ],
   "generatedAt" : 1793000000020
