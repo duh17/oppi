@@ -166,3 +166,111 @@ struct VegaLiteChartLoaderTests {
         #expect(file.bodyReads == 1)
     }
 }
+
+/// A workspace note's bare wiki embed reads from the workspace root, as Obsidian reads a vault
+/// link, while a `data.url` in the same note reads from the note's folder. The loader asks for
+/// the note's folder once when the root has no such file, so the two forms an agent writes
+/// alike draw the same file.
+@MainActor
+@Suite("Vega-Lite embed beside the note")
+struct VegaLiteNoteFolderEmbedTests {
+    /// The workspace paths one access was asked for, in order.
+    private final class Reads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var served: [String] = []
+        var paths: [String] { lock.withLock { served } }
+        func note(_ path: String) { lock.withLock { served.append(path) } }
+    }
+
+    private func access(serving files: [String: Data], reads: Reads) -> MarkdownResourceAccess {
+        MarkdownResourceAccess(
+            identity: .init(serverID: "server-1", workspaceID: UUID().uuidString),
+            fetchWorkspaceFile: { _, path, held in
+                reads.note(path)
+                guard let data = files[path] else { throw APIError.server(status: 404, message: "File not found") }
+                return testFileRead(data, at: path, holding: held)
+            }
+        )
+    }
+
+    /// The file `note` embeds, as the reader builds it from `note`'s folder.
+    private func embed(in note: String, sourceDirectory: String?) -> MarkdownDataEmbed? {
+        let blocks = FlatSegment.build(
+            from: parseCommonMark(note),
+            themeID: .dark,
+            workspaceID: "w1",
+            sourceDirectory: sourceDirectory
+        )
+        for block in blocks {
+            switch block {
+            case .dataTable(.file(let embed)), .geoJSONMap(.file(let embed)): return embed
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    @Test func aBareEmbedTheRootHasNoFileForDrawsTheFileBesideTheNote() async throws {
+        let laps = Data("lap,pace\n1,4.9\n2,4.7\n".utf8)
+        let embed = try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: "notes/sub"))
+        #expect(embed.noteFolderPath == "notes/sub/data/x.csv", "the note's folder is the other reading")
+        let reads = Reads()
+        let access = access(serving: ["notes/sub/data/x.csv": laps], reads: reads)
+
+        switch await VegaLiteChartLoader.loadTable(embed, access: access) {
+        case .success(let table): #expect(table.count == 2)
+        case .failure(let failure): Issue.record("expected rows, got \(failure)")
+        }
+        #expect(reads.paths == ["data/x.csv", "notes/sub/data/x.csv"], "the root first, then the note once")
+    }
+
+    @Test func aBareMapEmbedTheRootHasNoFileForDrawsTheFileBesideTheNote() async throws {
+        let route = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
+        let embed = try #require(embed(in: "![[route.geojson]]\n", sourceDirectory: "notes/sub"))
+        let reads = Reads()
+        let access = access(serving: ["notes/sub/route.geojson": route], reads: reads)
+
+        switch await VegaLiteChartLoader.loadMap(embed, access: access) {
+        case .success(let text): #expect(text.contains("FeatureCollection"))
+        case .failure(let failure): Issue.record("expected the map's text, got \(failure)")
+        }
+        #expect(reads.paths == ["route.geojson", "notes/sub/route.geojson"])
+    }
+
+    @Test func aRootFileWinsWhenTheNoteHasACopyToo() async throws {
+        let root = Data("lap,pace\n1,4.9\n2,4.7\n".utf8)
+        let beside = Data("lap,pace\n1,4.9\n2,4.7\n3,4.5\n".utf8)
+        let embed = try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: "notes/sub"))
+        let reads = Reads()
+        let access = access(serving: ["data/x.csv": root, "notes/sub/data/x.csv": beside], reads: reads)
+
+        switch await VegaLiteChartLoader.loadTable(embed, access: access) {
+        case .success(let table): #expect(table.count == 2, "the root's rows, not the note's three")
+        case .failure(let failure): Issue.record("expected rows, got \(failure)")
+        }
+        #expect(reads.paths == ["data/x.csv"], "the note's copy is not read at all")
+    }
+
+    @Test func aFileInNeitherPlaceShowsTheCardAfterTwoReads() async throws {
+        let embed = try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: "notes/sub"))
+        let reads = Reads()
+        let access = access(serving: [:], reads: reads)
+
+        switch await VegaLiteChartLoader.loadTable(embed, access: access) {
+        case .success: Issue.record("expected the card")
+        case .failure(let failure): #expect(failure == .unavailable("x.csv could not be read"))
+        }
+        #expect(reads.paths == ["data/x.csv", "notes/sub/data/x.csv"], "the root, then the note once: no third read")
+    }
+
+    @Test func onlyABareWikiPathInAWorkspaceNoteHasASecondReading() throws {
+        // `./` names the note's folder, so there is no second reading to try.
+        #expect(try #require(embed(in: "![[./data/x.csv]]\n", sourceDirectory: "notes/sub")).noteFolderPath == nil)
+        // A Markdown embed already reads from the note's folder.
+        #expect(try #require(embed(in: "![](data/x.csv)\n", sourceDirectory: "notes/sub")).noteFolderPath == nil)
+        // A host note reads every relative path from its own folder.
+        #expect(try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: "~/notes")).noteFolderPath == nil)
+        // A note at the workspace root has one reading.
+        #expect(try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: nil)).noteFolderPath == nil)
+    }
+}

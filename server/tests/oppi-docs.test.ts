@@ -144,6 +144,10 @@ describe("Mobile Output Guide document grammar", () => {
     const embeds = lines.find((line) => line.includes("![[path]]"));
     expect(embeds).toContain("CSV/TSV tables");
     expect(embeds).toContain("GeoJSON/TopoJSON maps");
+    // One rule for both readings agents mix up: a file beside the note, in an embed and a data.url.
+    expect(embeds).toContain("`./data/x.csv`");
+    expect(embeds).toContain("data.url");
+    expect(embeds).toContain("`~/…`");
     expect(guide).toContain("::: {layout-ncol=2}");
     for (const removed of ["src=", "id=", "select=", '"name"'])
       expect(guide, `the guide teaches ${removed}`).not.toContain(removed);

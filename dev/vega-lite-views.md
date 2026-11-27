@@ -26,8 +26,8 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 
 ## Data
 
-- Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`.
-- A read that a file being rewritten got in the way of (no bytes, a short body, no answer) is asked again at `VegaLiteChartLoader.retryDelays`, so a block draws the settled file instead of a card; a 404, a refusal, and bytes over a budget are answered at once. The host names a version for exactly the bytes it sends (`sendFileBytes` stops a whole read at the size it announced).
+- Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`. A wiki path in a workspace note reads from the root unless it starts `./` or `../`, a note outside every workspace reads from its own folder, and `data.url` reads from the document's folder, so a file beside a note is written `./data/x.csv` in both; `~/…` and `/…` name a host file. `check-view.ts` warns on the bare wiki form in a note.
+- A read that a file being rewritten got in the way of (no bytes, a short body, no answer) is asked again at `VegaLiteChartLoader.retryDelays`, so a block draws the settled file instead of a card; a 404, a refusal, and bytes over a budget are answered at once. A bare wiki embed the workspace root has no file for is then read once from the note's folder (`MarkdownDataEmbed.noteFolderPath`), so a table draws the file the chart beside it reads. The host names a version for exactly the bytes it sends (`sendFileBytes` stops a whole read at the size it announced).
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 - A fence is read by its language alone (`MarkdownFence.language`).
@@ -69,13 +69,13 @@ bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from
 bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
 ```
 
-It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (wiki embeds from `--root`, else the git checkout), lists layouts, and warns on fence words.
+It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`.
 
 ::: {layout-ncol=2}
-![[runs/miles.csv]]
+![[./runs/miles.csv]]
 
 ```vega-lite
-{"title": "Mile splits", "data": {"url": "runs/miles.csv"}, "mark": "bar",
+{"title": "Mile splits", "data": {"url": "./runs/miles.csv"}, "mark": "bar",
  "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
 ```
 :::

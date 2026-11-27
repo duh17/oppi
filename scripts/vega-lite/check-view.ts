@@ -12,7 +12,7 @@
  * Paths resolve like the app resolves them. A `data.url`, a Markdown embed `![](laps.csv)` and a
  * wiki embed starting `./` or `../` read from the document's folder, or `--root` (the workspace
  * root, for chat Markdown and stdin); any other wiki embed `![[laps.csv]]` reads from `--root`,
- * else the document's git checkout. Files are only measured: size, row count, and valid JSON.
+ * else the document's git checkout, and from the note's folder when the root has no such file. Files are only measured: size, row count, and valid JSON.
  *
  * Verdicts per block:
  *   ok      — the app draws it natively (warnings name styling it ignores)
@@ -34,7 +34,10 @@
  *
  * Embedded files: `![[laps.csv]]` or `![](route.geojson)` shows a csv or tsv file as a table and a
  * geojson or topojson file as a map. Each is checked like a `data.url` (missing, too large, off
- * the device, a map that is not JSON) and reported as a block.
+ * the device, a map that is not JSON) and reported as a block. A bare wiki path in a note reads
+ * from the workspace root, while a chart's `data.url` reads from the note's folder, so a wiki
+ * embed is read from the note's folder when the root has no such file, and `pathWarnings` names
+ * every bare wiki embed or link a note should write as `./…`.
  *
  * Linked blocks: blocks link through shared column names (`links.ts`), which it lists as groups
  * and warns about when one column holds numbers in one block and text in another. An embedded
@@ -269,6 +272,14 @@ export function unknownFenceWords(info: string): string[] {
 const unknownWordsWarning = (words: string[]): string =>
   `unknown fence ${words.length === 1 ? "word" : "words"} ${words.map((word) => `\`${word}\``).join(", ")}: the app reads only the language and ignores ${words.length === 1 ? "it" : "them"}`;
 
+/** A bare wiki path a note writes: it reads from the workspace root, not the note's folder. */
+export interface PathWarning {
+  line: number;
+  /** As written: `![[data/x.csv]]` for an embed, `[[data/x.csv]]` for a link. */
+  written: string;
+  message: string;
+}
+
 /** A file a document embeds to show it in place: `![[laps.csv]]`, `![](route.geojson)`. */
 export interface Embed {
   line: number;
@@ -311,6 +322,45 @@ export function dataEmbeds(text: string, subset: Subset): Embed[] {
   }
   return embeds;
 }
+
+/**
+ * The wiki embeds and links of a document that read from the workspace root: a path written bare
+ * (`data/x.csv`), so not `/…`, `~/…`, `./…`, `../…`, `#heading` or a URL. Outside code fences and
+ * code spans, as `dataEmbeds` reads them.
+ */
+export function bareWikiPaths(text: string): { line: number; path: string; written: string }[] {
+  const paths: { line: number; path: string; written: string }[] = [];
+  const lines = text.split("\n");
+  let fence: string | undefined;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (fence) {
+      if (closesFence(fence, line)) fence = undefined;
+      continue;
+    }
+    fence = codeFenceOpening(line);
+    if (fence) continue;
+    const prose = line.replace(/(`+)[^`]*?\1/g, "");
+    for (const match of prose.matchAll(/(!?)\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) {
+      const target = (match[2] ?? "").trim();
+      const path = target.replace(/[#?].*$/, "").trim();
+      if (!readsFromWorkspaceRoot(path)) continue;
+      paths.push({ line: index + 1, path, written: `${match[1] ?? ""}[[${target}]]` });
+    }
+  }
+  return paths;
+}
+
+/** Whether a wiki path reads from the workspace root (`data/x.csv`) rather than a folder it names. */
+const readsFromWorkspaceRoot = (path: string): boolean =>
+  path !== "" &&
+  !path.startsWith("#") &&
+  !path.startsWith("/") &&
+  !path.startsWith("~/") &&
+  !path.startsWith("./") &&
+  !path.startsWith("../") &&
+  // `~user` is no local path, and `file:`, `oppi:` and `https:` are not wiki paths at all.
+  !/^[~a-z][^/]*:/i.test(path);
 
 /** A `layout-ncol` div: where it opens, its columns, and its cells (both 0 when it does not lay out). */
 export interface LayoutResult {
@@ -571,6 +621,8 @@ function checkEmbed(
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
+  /** Whether the path was read from the workspace root, then the note's folder (`bareWikiPaths`). */
+  readsTwoPlaces = false,
 ): BlockResult {
   const result: BlockResult = {
     line: embed.line,
@@ -588,8 +640,14 @@ function checkEmbed(
     result.errors.push(reason(subset, "notLocalFile", { url: embed.target }));
     return finish(result);
   }
+  // A bare wiki embed is read from the workspace root, then once from the note's folder.
   const file = checkFile(embed.target, isMap ? "json" : "csv", subset, files, resolvePath);
-  if (file.error) result.errors.push(file.error);
+  if (file.error)
+    result.errors.push(
+      readsTwoPlaces
+        ? `${file.error}: not beside this note, nor at the workspace root`
+        : file.error,
+    );
   if (file.card) result.card.push(file.card);
   if (isMap && !file.error && !file.card) {
     try {
@@ -1132,24 +1190,44 @@ export function checkView(
   return checkViewWithLinks(text, subset, files, resolvePath, resolveWikiPath).blocks;
 }
 
-/** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks, and its layouts. */
+/** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks, its layouts, and the wiki paths a note writes bare. */
 export function checkViewWithLinks(
   text: string,
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
   resolveWikiPath: (path: string) => string = resolvePath,
-): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[] } {
+): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[]; pathWarnings: PathWarning[] } {
   const all = fencedBlocks(text);
   const blocks = all.filter((block) =>
     ["vega-lite", "vegalite", "vl"].includes(block.lang),
   );
-  // An embed's path as the app reads it: a wiki one from the workspace root, unless it starts `./` or `../`.
-  const embeds = dataEmbeds(text, subset).map((embed) => ({
-    embed,
-    resolve: (path: string): string =>
-      embed.wiki && !/^\.\.?\//.test(path) ? resolveWikiPath(path) : resolvePath(path),
-  }));
+  // An embed's path as the app reads it: a wiki one from the workspace root, unless it starts `./` or `../`;
+  // a bare wiki one the root has no such file for is read from the note's folder, as the app reads it.
+  const embeds = dataEmbeds(text, subset).map((embed) => {
+    const bareWiki = embed.wiki && !/^\.\.?\//.test(embed.target);
+    const fromNote = resolvePath(embed.target);
+    const readsTwoPlaces = bareWiki && fromNote !== resolveWikiPath(embed.target);
+    return {
+      embed,
+      readsTwoPlaces,
+      resolve: (path: string): string => {
+        const first = bareWiki ? resolveWikiPath(path) : resolvePath(path);
+        return !readsTwoPlaces || files.size(first) !== undefined ? first : resolvePath(path);
+      },
+    };
+  });
+  // A note outside the workspace root reads a bare wiki path from two places: the app tries the
+  // note's folder after the root, so the checker names the ambiguity and reads both.
+  const pathWarnings: PathWarning[] = [];
+  for (const bare of bareWikiPaths(text)) {
+    if (resolvePath(bare.path) === resolveWikiPath(bare.path)) continue;
+    pathWarnings.push({
+      line: bare.line,
+      written: bare.written,
+      message: `${bare.written} reads from the workspace root, not this note's folder: write \`./${bare.path}\``,
+    });
+  }
   const readFile = (url: string, resolve: (path: string) => string): string | undefined => {
     if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:")) return undefined;
     const path = resolve(url);
@@ -1172,13 +1250,13 @@ export function checkViewWithLinks(
   const results = [
     ...blocks.map((block) => checkBlock(block, subset, files, resolvePath)),
     ...all.flatMap((block) => checkDataBlock(block, subset, linked) ?? []),
-    ...embeds.map(({ embed, resolve }) => checkEmbed(embed, subset, files, resolve)),
+    ...embeds.map(({ embed, resolve, readsTwoPlaces }) => checkEmbed(embed, subset, files, resolve, readsTwoPlaces)),
   ].sort((a, b) => a.line - b.line);
   for (const warning of report.warnings)
     results
       .find((item) => item.line === warning.line)
       ?.warnings.push(`[link] ${warning.message}`);
-  return { blocks: results, links: report.groups, layouts: layoutDivs(text) };
+  return { blocks: results, links: report.groups, layouts: layoutDivs(text), pathWarnings };
 }
 
 export const diskProbe: FileProbe = {
@@ -1225,7 +1303,7 @@ function main(args: string[]): number {
         : path.startsWith("~/")
           ? join(process.env.HOME ?? "", path.slice(2))
           : resolve(dir, path);
-  const { blocks: results, links, layouts } = checkViewWithLinks(
+  const { blocks: results, links, layouts, pathWarnings } = checkViewWithLinks(
     text,
     loadSubset(),
     diskProbe,
@@ -1234,7 +1312,7 @@ function main(args: string[]): number {
   );
   if (json) {
     console.log(
-      JSON.stringify({ file: target, blocks: results, links, layouts }, null, 1),
+      JSON.stringify({ file: target, blocks: results, links, layouts, pathWarnings }, null, 1),
     );
   } else {
     const count = (verdict: Verdict): number =>
@@ -1268,6 +1346,9 @@ function main(args: string[]): number {
       );
       for (const message of layout.warnings) console.log(`      · ${message}`);
     }
+    // A bare wiki path reads from the workspace root, not the note's folder the writer may mean.
+    if (pathWarnings.length > 0) console.log("  paths:");
+    for (const warning of pathWarnings) console.log(`    L${warning.line}: ${warning.message}`);
   }
   return results.every(
     (result) => result.verdict === "ok" || result.verdict === "vega",

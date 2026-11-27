@@ -446,7 +446,12 @@ enum MarkdownWikiLinkRewriter {
                     visibleLabel: visibleLabel,
                     context: context
                 ),
-                kind: kind
+                kind: kind,
+                // A wiki path reads from the workspace root; the note's folder is the
+                // other place the writer may mean, tried by the loader after a miss.
+                noteFolderPath: dialect == .wiki
+                    ? workspaceNoteFolderReading(classified.parsed.path, sourceDirectory: context.sourceDirectory)
+                    : nil
             ))
         }
         switch fileKind.previewCategory {
@@ -853,6 +858,25 @@ enum MarkdownWikiLinkRewriter {
     /// `path` with Windows separators as `/`.
     private static func slashSeparated(_ path: String) -> String {
         contains("\\", in: path) ? path.replacingOccurrences(of: "\\", with: "/") : path
+    }
+
+    /// The note's folder reading of a bare wiki path written in a workspace note:
+    /// `data/x.csv` in `notes/sub/` is also `notes/sub/data/x.csv`. Nil when the path
+    /// names its own place (`./`, `../`, `/`, `~`, `file:`), when the note has no
+    /// workspace folder, or when joining it leaves the workspace.
+    static func workspaceNoteFolderReading(_ path: String, sourceDirectory: String?) -> String? {
+        guard let sourceDirectory, !isHostDirectory(sourceDirectory) else { return nil }
+        let normalizedPath = slashSeparated(path)
+        guard !normalizedPath.hasPrefix("./"),
+              !normalizedPath.hasPrefix("../"),
+              !normalizedPath.hasPrefix("/"),
+              !normalizedPath.hasPrefix("~"),
+              !normalizedPath.lowercased().hasPrefix("file:") else { return nil }
+        let source = slashSeparated(sourceDirectory).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty,
+              let joined = normalizeWorkspacePath(source + "/" + normalizedPath),
+              joined != normalizeWorkspacePath(normalizedPath) else { return nil }
+        return joined
     }
 
     private static func normalizeWorkspacePath(_ path: String) -> String? {

@@ -372,7 +372,7 @@ enum VegaLiteChartLoader {
 
     private static func preparedKey(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> NSString? {
         guard let reference = fileReference(embed) else { return nil }
-        return "prepared-\(embed.kind.rawValue)\u{1}\(fileKey(reference, source: fileSource(access)))" as NSString
+        return "prepared-\(embed.kind.rawValue)\u{1}\(fileKey(reference, source: fileSource(access), noteFolder: embed.noteFolderPath))" as NSString
     }
 
     /// The block as an image or PDF export draws it, which is in the same turn
@@ -486,10 +486,13 @@ enum VegaLiteChartLoader {
 
     /// Why a data file was not read; `isGone` when the server answered that it
     /// is not there (or not readable from here) rather than failing to answer,
-    /// `isFinal` when asking again would be answered the same way.
+    /// `isAbsent` when that answer is the file's absence (`404`, `403`), which is
+    /// the one a second reading may still find, and `isFinal` when asking again
+    /// would be answered the same way.
     private struct FetchFailure: Error {
         let failure: VegaLiteFailure
         var isGone = false
+        var isAbsent = false
         var isFinal = false
     }
 
@@ -800,16 +803,19 @@ enum VegaLiteChartLoader {
 
     /// One data file for a chart. `held` is the version a cached chart drew
     /// (revalidation); a load holds the newest version whose rows are cached,
-    /// so an unchanged file answers `304` and is not parsed again.
+    /// so an unchanged file answers `304` and is not parsed again. `noteFolder` is
+    /// an embed's other reading (`MarkdownDataEmbed.noteFolderPath`), tried once by
+    /// `fetch` when the workspace root has no such file.
     private static func readFile(
         _ request: VegaLiteChart.DataRequest,
         source: Source,
-        holding explicit: FileVersion?
+        holding explicit: FileVersion?,
+        noteFolder: String? = nil
     ) async -> Result<DataFile, FetchFailure> {
         guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(request.url, sourceDirectory: source.sourceDirectory) else {
             return .failure(FetchFailure(failure: .outside("reads `\(request.url)`; data must be a file in the workspace")))
         }
-        let file = fileKey(reference, source: source)
+        let file = fileKey(reference, source: source, noteFolder: noteFolder)
         func cachedFile(_ version: FileVersion) -> DataFile? { cachedTable(version, request) }
         if let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
             // A newer version than the one held, or this version just confirmed.
@@ -819,7 +825,15 @@ enum VegaLiteChartLoader {
         let key = ReadKey(file: file, held: held, request: request)
         if let running = inFlight[key] { return await running.task.value }
         let id = UUID()
-        let task = Task { await fetchFile(request, reference: reference, source: source, holding: held) }
+        let task = Task {
+            await fetchFile(
+                request,
+                reference: reference,
+                source: source,
+                holding: held,
+                noteFolder: noteFolder.map { (kind: reference.kind, path: $0) }
+            )
+        }
         inFlight[key] = (id, task)
         let result = await task.value
         if inFlight[key]?.id == id { inFlight[key] = nil }
@@ -835,11 +849,17 @@ enum VegaLiteChartLoader {
         return result
     }
 
-    /// Names one file on one host for `answers`.
-    private static func fileKey(_ reference: (kind: ResourceReferenceKind, path: String), source: Source) -> String {
+    /// Names one file on one host for `answers`: where it is read from, and, for an
+    /// embed, the note's folder a miss reads next, so two notes' reads never answer
+    /// each other.
+    private static func fileKey(
+        _ reference: (kind: ResourceReferenceKind, path: String),
+        source: Source,
+        noteFolder: String? = nil
+    ) -> String {
         let identity = source.resourceAccess.identity
         return ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
-            + ["\(reference.kind)", reference.path]).joined(separator: "|")
+            + ["\(reference.kind)", reference.path] + (noteFolder.map { ["->\($0)"] } ?? [])).joined(separator: "|")
     }
 
     // MARK: Embedded files
@@ -869,7 +889,9 @@ enum VegaLiteChartLoader {
     /// already read is asked for holding that version (`304`). The failure is
     /// the reason a chart's card would give.
     static func loadTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<VegaLiteTable, VegaLiteFailure> {
-        switch await readFile(tableRequest(embed), source: fileSource(access), holding: nil) {
+        switch await readFile(
+            tableRequest(embed), source: fileSource(access), holding: nil, noteFolder: embed.noteFolderPath
+        ) {
         case .success(let file): .success(file.table)
         case .failure(let failure): .failure(failure.failure)
         }
@@ -880,7 +902,7 @@ enum VegaLiteChartLoader {
     /// export's prepared rows answer when no version is cached yet.
     static func cachedTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> VegaLiteTable? {
         if let reference = fileReference(embed),
-           let answer = answers[fileKey(reference, source: fileSource(access))],
+           let answer = answers[fileKey(reference, source: fileSource(access), noteFolder: embed.noteFolderPath)],
            let table = cachedTable(answer.version, tableRequest(embed))?.table {
             return table
         }
@@ -920,7 +942,7 @@ enum VegaLiteChartLoader {
         guard let reference = fileReference(embed) else {
             return .failure(.outside("reads `\(embed.filePath)`; data must be a file in the workspace"))
         }
-        let file = fileKey(reference, source: source)
+        let file = fileKey(reference, source: source, noteFolder: embed.noteFolderPath)
         let held = answers[file].flatMap { maps.store.object(forKey: $0.version.cacheKey as NSString) != nil ? $0.version : nil }
         let result: Result<(text: String, version: FileVersion?), FetchFailure>
         if let running = mapReads[file] {
@@ -947,7 +969,7 @@ enum VegaLiteChartLoader {
     /// export prepared.
     static func cachedMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> String? {
         if let reference = fileReference(embed),
-           let answer = answers[fileKey(reference, source: fileSource(access))],
+           let answer = answers[fileKey(reference, source: fileSource(access), noteFolder: embed.noteFolderPath)],
            let entry = maps.store.object(forKey: answer.version.cacheKey as NSString) {
             return entry.text
         }
@@ -962,7 +984,8 @@ enum VegaLiteChartLoader {
         source: Source,
         holding held: FileVersion?
     ) async -> Result<(text: String, version: FileVersion?), FetchFailure> {
-        switch await fetch(embed.filePath, reference: reference, source: source, holding: held) {
+        let noteFolder = embed.noteFolderPath.map { (kind: reference.kind, path: $0) }
+        switch await fetch(embed.filePath, reference: reference, source: source, holding: held, noteFolder: noteFolder) {
         case .failure(let failure):
             return .failure(failure)
         case .success(.notModified(let current)):
@@ -995,10 +1018,11 @@ enum VegaLiteChartLoader {
         _ request: VegaLiteChart.DataRequest,
         reference: (kind: ResourceReferenceKind, path: String),
         source: Source,
-        holding held: FileVersion?
+        holding held: FileVersion?,
+        noteFolder: (kind: ResourceReferenceKind, path: String)? = nil
     ) async -> Result<DataFile, FetchFailure> {
         let read: FileRead
-        switch await fetch(request.url, reference: reference, source: source, holding: held) {
+        switch await fetch(request.url, reference: reference, source: source, holding: held, noteFolder: noteFolder) {
         case .success(let value): read = value
         case .failure(let failure): return .failure(failure)
         }
@@ -1008,7 +1032,9 @@ enum VegaLiteChartLoader {
         case .notModified(let current):
             if let file = cachedTable(current, request) { return .success(file) }
             // Its rows were evicted while the request ran: read the bytes.
-            return await fetchFile(request, reference: reference, source: source, holding: nil)
+            return await fetchFile(
+                request, reference: reference, source: source, holding: nil, noteFolder: noteFolder
+            )
         case .modified(let body, let named):
             data = body
             version = named
@@ -1055,11 +1081,17 @@ enum VegaLiteChartLoader {
     /// truncate and write reads as no bytes at all. Everything else is answered
     /// once: a file the server says is not there, a refusal, bytes over a
     /// budget, or a cancelled read give the same answer again.
+    ///
+    /// `noteFolder` is read once more, only when the server says the workspace root
+    /// has no such file: an agent writes a file beside a note the same way in an
+    /// embed (`![[data/x.csv]]`, which reads from the root) and in a chart's
+    /// `data.url` (which reads from the note), and both should draw it.
     private static func fetch(
         _ url: String,
         reference: (kind: ResourceReferenceKind, path: String),
         source: Source,
-        holding held: FileVersion?
+        holding held: FileVersion?,
+        noteFolder: (kind: ResourceReferenceKind, path: String)? = nil
     ) async -> Result<FileRead, FetchFailure> {
         var read = await readOnce(url, reference: reference, source: source, holding: held)
         for delay in retryDelays {
@@ -1067,6 +1099,9 @@ enum VegaLiteChartLoader {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { break }
             read = await readOnce(url, reference: reference, source: source, holding: held)
+        }
+        if case .failure(let failure) = read, failure.isAbsent, let noteFolder, !Task.isCancelled {
+            read = await readOnce(url, reference: noteFolder, source: source, holding: nil)
         }
         return read
     }
@@ -1114,6 +1149,7 @@ enum VegaLiteChartLoader {
             return .failure(FetchFailure(
                 failure: .unavailable(VegaLiteReason.fileUnreadable.text(["file": name])),
                 isGone: absent,
+                isAbsent: absent,
                 isFinal: absent || isFinalStatus(error)
             ))
         }

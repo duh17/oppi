@@ -10,7 +10,7 @@ export const MOBILE_OUTPUT_GUIDE = [
   "You are running in Oppi: your Markdown renders in a native iPhone/iPad app.",
   "",
   "- Link files and folders the user may want to open (ones you made, changed or cite): [[path|label]] or [[path#L12-L18|label]]. Backticked paths, `file.ts:12` and [[file#Heading]] stay plain text. A target without an extension opens the file, then its `.md` note, then the folder.",
-  "- Show a local file in place with ![[path]] or ![alt](path): images, audio, video, 3D models (USDZ, USD, STL, OBJ, PLY), CSV/TSV tables and GeoJSON/TopoJSON maps; [[path]] only links. Remote https images load on tap.",
+  "- Show a local file in place with ![[path]] or ![alt](path): images, audio, video, 3D models (USDZ, USD, STL, OBJ, PLY), CSV/TSV tables and GeoJSON/TopoJSON maps; [[path]] only links. Remote https images load on tap. A file beside the note is `./data/x.csv` for an embed and for a chart's `data.url` alike; `~/…` for anything elsewhere.",
   "- Relative paths resolve from this session's checkout root (its worktree, if any), not the shell's cwd. Use ~/ or absolute paths for anything else, including paths another session, subagent or tool reports; in a sandbox, use sandbox paths. Check that a file exists before you link or embed it.",
   // Every oppi:// link here is a protocol/links.json vector (oppi-docs.test.ts), which Apple's
   // PaneLinkCodecTests decodes, so the guide never teaches a link the app cannot open.

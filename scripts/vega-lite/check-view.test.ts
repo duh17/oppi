@@ -488,8 +488,37 @@ describe("check-view embedded files and linked blocks", () => {
       (path) => path,
     );
     expect(results.map((result) => result.verdict)).toEqual(["ok", "ok", "ok", "ok"]);
-    const missing = checkView("![[laps.csv]]\n", subset, probe({ "notes/laps.csv": laps }), (path) => `notes/${path}`, (path) => path);
-    expect(missing[0]?.errors).toEqual([reason(subset, "fileUnreadable", { file: "laps.csv" })]);
+  });
+
+  test("a bare wiki embed the workspace root has no file for is read once beside the note, as the app reads it", () => {
+    const beside = (path: string): string => `notes/sub/${path}`;
+    const found = checkView("![[data/x.csv]]\n", subset, probe({ "notes/sub/data/x.csv": laps }), beside, (path) => path);
+    expect(found[0]?.verdict).toBe("ok");
+    // The note's copy is the one read, so a note-folder file over the cap is the app's card.
+    const card = checkView(
+      "![[data/x.csv]]\n",
+      subset,
+      probe({ "notes/sub/data/x.csv": subset.limits.csvBytes + 1 }),
+      beside,
+      (path) => path,
+    );
+    expect(card[0]?.verdict).toBe("card");
+    // A root file wins when both exist, as it does in the app.
+    const rootWins = checkView(
+      "![[data/x.csv]]\n",
+      subset,
+      probe({ "data/x.csv": laps, "notes/sub/data/x.csv": subset.limits.csvBytes + 1 }),
+      beside,
+      (path) => path,
+    );
+    expect(rootWins[0]?.verdict).toBe("ok");
+  });
+
+  test("an embed missing under both readings says so", () => {
+    const missing = checkView("![[laps.csv]]\n", subset, probe({}), (path) => `notes/${path}`, (path) => path);
+    expect(missing[0]?.errors).toEqual([
+      `${reason(subset, "fileUnreadable", { file: "laps.csv" })}: not beside this note, nor at the workspace root`,
+    ]);
   });
 
   test("embeds in code are code, and other files embed without being checked here", () => {
@@ -497,6 +526,35 @@ describe("check-view embedded files and linked blocks", () => {
       "```md\n![[laps.csv]]\n```\n\nSee `![[laps.csv]]` and ![[photo.png]] and ![](clip.mp4).\n",
     );
     expect(results).toEqual([]);
+  });
+});
+
+describe("check-view bare wiki paths in a note", () => {
+  const note = (path: string): string => `notes/sub/${path.replace(/^\.\//, "")}`;
+  const paths = (text: string, inNote = true) =>
+    checkViewWithLinks(
+      text,
+      subset,
+      probe({ "notes/sub/data/x.csv": laps, "data/x.csv": laps }),
+      inNote ? note : (path) => path,
+      (path) => path,
+    ).pathWarnings;
+
+  test("a bare wiki embed or link in a note warns and suggests the ./ form; a rooted note has nothing to say", () => {
+    expect(paths("![[data/x.csv]]\n\n[[data/x.csv|laps]]\n").map((warning) => warning.message)).toEqual([
+      "![[data/x.csv]] reads from the workspace root, not this note's folder: write `./data/x.csv`",
+      "[[data/x.csv]] reads from the workspace root, not this note's folder: write `./data/x.csv`",
+    ]);
+    // The note is the workspace root: the two readings agree, so the bare form is unambiguous.
+    expect(paths("![[data/x.csv]]\n", false)).toEqual([]);
+  });
+
+  test("a path that names where it reads from never warns: ./, ../, /, ~/, a scheme, a heading, code", () => {
+    expect(
+      paths(
+        "![[./data/x.csv]]\n\n![[../x.csv]]\n\n![[/tmp/x.csv]]\n\n![[~/notes/x.csv]]\n\n[[#Setup]]\n\n[[https://x.dev/x.csv]]\n\n`![[data/x.csv]]`\n\n```md\n![[data/x.csv]]\n```\n",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -663,11 +721,13 @@ describe("check-view on the guidance doc's example", () => {
   );
 
   test("the example in dev/vega-lite-views.md lays its table file beside the chart that reads it", () => {
-    const { blocks, links, layouts } = checkViewWithLinks(
+    // The example writes one file beside the note, `./runs/miles.csv`, for the table and the chart.
+    const fromNote = (path: string): string => path.replace(/^\.\//, "");
+    const { blocks, links, layouts, pathWarnings } = checkViewWithLinks(
       doc,
       subset,
       probe({ "runs/miles.csv": "mile,pace\n1,4.9\n2,4.7\n" }),
-      (path) => path,
+      fromNote,
     );
     expect(blocks.map((result) => [result.fence, result.verdict])).toEqual([
       ["csv", "ok"],
@@ -675,5 +735,6 @@ describe("check-view on the guidance doc's example", () => {
     ]);
     expect(links).toEqual([{ column: "mile", members: ["miles.csv", '"Mile splits"'] }]);
     expect(layouts).toEqual([{ line: expect.any(Number), columns: 2, cells: 2, warnings: [] }]);
+    expect(pathWarnings).toEqual([]);
   });
 });

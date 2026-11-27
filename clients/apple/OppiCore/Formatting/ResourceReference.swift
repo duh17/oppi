@@ -307,6 +307,18 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
 struct MarkdownDataEmbed: Hashable, Sendable {
     let reference: ResourceReference
     let kind: MarkdownDataKind
+    /// The same file read from the note's own folder, for a bare wiki path in a
+    /// workspace note (`![[data/x.csv]]` beside a note in `notes/` is also
+    /// `notes/data/x.csv`): the loader asks for it once when the workspace root has
+    /// no such file. Nil when the path names its own place, or for a note outside a
+    /// workspace, whose paths already read from its folder.
+    let noteFolderPath: String?
+
+    init(reference: ResourceReference, kind: MarkdownDataKind, noteFolderPath: String? = nil) {
+        self.reference = reference
+        self.kind = kind
+        self.noteFolderPath = noteFolderPath
+    }
 
     var displayLabel: String {
         let label = reference.visibleLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
