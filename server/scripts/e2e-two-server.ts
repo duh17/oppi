@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 const root = resolve(import.meta.dir, "../..");
 const serverDir = join(root, "server");
 const e2eScript = join(root, "clients/apple/scripts/e2e.sh");
+const e2eFirewallPreflight = join(root, "clients/apple/scripts/e2e-firewall-preflight.sh");
 const dataDir = await mkdtemp(join(tmpdir(), "oppi-e2e-second-"));
 // /tmp, like e2e.sh's run dir: the UI test runner reads it by the path in its environment.
 const fixtureDir = await mkdtemp("/tmp/oppi-e2e-two-server-");
@@ -67,6 +68,14 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.e
     child.once("exit", (code) => code === 0 ? ok(stdout.trim()) : fail(Error(`${command} exited ${code}: ${stderr}`)));
   });
 }
+/** e2e.sh runs this preflight for its own server; this wrapper's second server needs it for its invite host. */
+function firewallBlocksPairing(host: string): Promise<boolean> {
+  return new Promise((ok, fail) => {
+    const child = spawn(e2eFirewallPreflight, ["--host", host], { stdio: "inherit" });
+    child.once("error", fail);
+    child.once("exit", (code) => ok(code !== 0));
+  });
+}
 async function stopSecond(): Promise<void> {
   const child = second;
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
@@ -77,7 +86,9 @@ async function stopSecond(): Promise<void> {
   });
 }
 let serverEnv: NodeJS.ProcessEnv = process.env;
-let secondHost = "127.0.0.1";
+// E2E_APP_HOST names a LAN or tailnet host for the second server's invite; e2e.sh is pinned to
+// 127.0.0.1 for the first one.
+const secondHost = process.env.E2E_APP_HOST || "127.0.0.1";
 let mintQueue: Promise<unknown> = Promise.resolve();
 /** One signed invite for the second server. Each issue replaces the outstanding one, so mints run one at a time. */
 function mintInvite(): Promise<string> {
@@ -142,6 +153,9 @@ for (const [signal, code] of [["SIGTERM", 143], ["SIGINT", 130]] as const) {
   });
 }
 try {
+  // Both servers here come from this checkout's `node`, and the firewall's rule is per resolved
+  // binary path: a node it blocks has to fail now, not as a pairing timeout after the build.
+  if (await firewallBlocksPairing(secondHost)) throw Error("The firewall blocks the node these E2E servers run on; see the fix above.");
   await run("npm", ["run", "build"]);
   // After the slow build, so the port is free when the server binds it moments later.
   const secondPort = await freePort();
@@ -198,7 +212,6 @@ try {
     ...env, NODE_TLS_REJECT_UNAUTHORIZED: "0", E2E_BASE_URL: `https://127.0.0.1:${secondPort}`, E2E_ACCESS_TOKEN: access,
     E2E_WORKSPACE_DIR: workspaceDir,
   });
-  secondHost = process.env.E2E_APP_HOST || "127.0.0.1";
   await new Promise<void>((ok, fail) => control.once("error", fail).listen(0, "127.0.0.1", ok));
   const address = control.address();
   if (!address || typeof address === "string") throw Error("Missing control port");

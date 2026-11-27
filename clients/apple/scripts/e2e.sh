@@ -340,6 +340,14 @@ detect_e2e_app_host() {
 }
 E2E_APP_HOST="${E2E_APP_HOST:-$(detect_e2e_app_host)}"
 echo "[e2e] App invite host: $E2E_APP_HOST"
+# The application firewall allows incoming connections per resolved binary path, so a Homebrew node
+# upgrade silently cuts the LAN invite host off: loopback pairing still succeeds and every UI test
+# then spends its ~23 s timeout on the LAN address. Only a native server listens from this checkout's
+# node (Docker publishes through Docker's own proxy), and only a non-loopback invite host crosses
+# the filtered interface (e2e-two-server.ts pins 127.0.0.1 for its first server).
+if $NATIVE_MODE; then
+    "$IOS_DIR/scripts/e2e-firewall-preflight.sh" --host "$E2E_APP_HOST" || exit 1
+fi
 # Pairing files live in a per-run directory handed to the UI test runner as
 # TEST_RUNNER_OPPI_E2E_RUN_DIR, so concurrent runs from other sessions never
 # read each other's server or device token.
