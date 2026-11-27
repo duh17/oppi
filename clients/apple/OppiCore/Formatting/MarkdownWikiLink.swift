@@ -10,10 +10,12 @@ import Foundation
 /// The raw target stays unresolved. A workspace-relative file candidate travels
 /// beside it so tap-time resolution can compare that candidate with exact Oppi
 /// session matches. Only relative-path rules apply to the wiki file candidate:
-/// `./` or `../` resolve against the source markdown file's directory, and an
-/// extensionless path keeps its own name (see `WikiLinkFileCandidatePolicy`,
-/// which decides at tap time whether it is a file, its `.md` note, or a
-/// folder).
+/// `./` or `../` resolve against the source markdown file's directory — and so
+/// does any relative path in a note that has no workspace root, a host file or
+/// `~/...` — while every other wiki path reads from the workspace or worktree
+/// root. An extensionless path keeps its own name (see
+/// `WikiLinkFileCandidatePolicy`, which decides at tap time whether it is a
+/// file, its `.md` note, or a folder).
 ///
 /// Standard Markdown `[label](path)` destinations reuse the same unresolved
 /// resource-reference URLs. Those paths do not gain `.md`. When a source
@@ -75,25 +77,18 @@ enum MarkdownWikiLinkRewriter {
         guard !isRFC3986NetworkPath(trimmedTarget) else { return nil }
         guard let parsed = parseWikiTarget(target) else { return nil }
 
-        var path = slashSeparated(parsed.path)
-        let resolveFromSource = path.hasPrefix("./") || path.hasPrefix("../")
-        if resolveFromSource,
-           let sourceDirectory,
-           !sourceDirectory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            // Join before host/workspace classification so /tmp/index.md
-            // containing [[./topic]] stays a host file, not tmp/topic.md.
-            path = sourceDirectory + "/" + path
-        }
-
-        if let hostPath = resolvedHostPath(path) {
-            return ClassifiedWikiTarget(parsed: parsed, kind: .hostFile, path: hostPath)
-        }
-
-        guard !path.hasPrefix("/"), !path.hasPrefix("~") else { return nil }
-        guard !contains("?", in: path), !contains(":", in: path) else { return nil }
-
-        guard let normalized = normalizeWorkspacePath(path) else { return nil }
-        return ClassifiedWikiTarget(parsed: parsed, kind: .workspaceFile, path: normalized)
+        // A wiki path reads from the workspace or worktree root, as Obsidian reads a
+        // vault-root link, and only `./` or `../` reads from the note's folder. A note
+        // with no root (a host file, `~/...`) has nothing else to read from, so every
+        // relative path in it reads from its own folder.
+        let path = slashSeparated(parsed.path)
+        let readsFromNote = path.hasPrefix("./") || path.hasPrefix("../") || isHostDirectory(sourceDirectory)
+        return locatedTarget(
+            parsed,
+            path: path,
+            sourceDirectory: sourceDirectory,
+            joiningSourceDirectory: readsFromNote
+        )
     }
 
     /// Accept absolute POSIX paths, bare `~` / `~/...`, and local `file://` URLs.
@@ -712,8 +707,7 @@ enum MarkdownWikiLinkRewriter {
     }
 
     /// Markdown file links always join against the source directory when it is
-    /// known. Wiki links stay workspace-root-relative unless they start with
-    /// `./` or `../`. Neither query strings nor `.md` suffixing apply here.
+    /// known.
     private static func classifyMarkdownLinkTarget(
         _ destination: String,
         sourceDirectory: String?
@@ -724,15 +718,36 @@ enum MarkdownWikiLinkRewriter {
               let parsed = parseMarkdownLinkTarget(destination) else {
             return nil
         }
+        return locatedTarget(
+            parsed,
+            path: parsed.path,
+            sourceDirectory: sourceDirectory,
+            joiningSourceDirectory: true
+        )
+    }
 
-        var path = slashSeparated(parsed.path)
+    /// Where one parsed target points, from a document in `sourceDirectory`: a host
+    /// file when the joined path names one (`/`, `~/`, `file://`, a host folder), else
+    /// a workspace path normalized inside the root. Every file a document links or
+    /// shows — a chart's `data.url` included — is classified here, so a note and the
+    /// tables, maps, pictures and players it embeds read from the same place.
+    private static func locatedTarget(
+        _ parsed: ParsedWikiTarget,
+        path rawPath: String,
+        sourceDirectory: String?,
+        joiningSourceDirectory: Bool
+    ) -> ClassifiedWikiTarget? {
+        var path = slashSeparated(rawPath)
         let trimmedSource = sourceDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasSourceDirectory = trimmedSource?.isEmpty == false
-        let isExplicitHostForm = path.hasPrefix("/")
+        let namesAHostLocation = path.hasPrefix("/")
             || path.hasPrefix("~")
             || path.lowercased().hasPrefix("file:")
-
-        if hasSourceDirectory, !isExplicitHostForm, let trimmedSource {
+        if joiningSourceDirectory,
+           !namesAHostLocation,
+           let trimmedSource,
+           !trimmedSource.isEmpty {
+            // Join before host/workspace classification so /tmp/index.md
+            // containing [[./topic]] stays a host file, not tmp/topic.md.
             path = trimmedSource + "/" + path
         }
 
@@ -742,8 +757,16 @@ enum MarkdownWikiLinkRewriter {
 
         guard !path.hasPrefix("/"), !path.hasPrefix("~") else { return nil }
         guard !contains("?", in: path), !contains(":", in: path) else { return nil }
+
         guard let normalized = normalizeWorkspacePath(path) else { return nil }
         return ClassifiedWikiTarget(parsed: parsed, kind: .workspaceFile, path: normalized)
+    }
+
+    /// Whether a document's folder is a place on the server's host rather than inside
+    /// a workspace. Such a note has no root to read a relative path from.
+    private static func isHostDirectory(_ sourceDirectory: String?) -> Bool {
+        guard let sourceDirectory else { return false }
+        return resolvedHostPath(sourceDirectory) != nil
     }
 
     private static func parseMarkdownLinkTarget(_ rawTarget: String) -> ParsedWikiTarget? {

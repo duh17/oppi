@@ -60,6 +60,63 @@ struct MarkdownDocumentGrammarTests {
         #expect(built.compactMap { embed($0)?.reference.kind } == [.workspaceFile, .workspaceFile, .workspaceFile, .hostFile])
     }
 
+    @Test func aNoteOnTheHostShowsTheFilesBesideIt() throws {
+        // Outside every checkout there is no workspace root to read from, so `data/laps.csv`
+        // reads from the note's folder, as its chart `data.url`s do. Every embed a note shows
+        // is classified once, so its pictures, players, models, tables and maps follow.
+        let note = "/Users/alex/notebook/dashboards/health"
+        let built = segments(
+            "![[data/laps.csv]]\n\n![[data/route.geojson]]\n\n![[data/photo.png]]\n\n![[data/clip.mp4]]\n\n![[data/model.usdz]]",
+            sourceDirectory: note
+        )
+        #expect(built.compactMap { embed($0)?.filePath } == ["\(note)/data/laps.csv", "\(note)/data/route.geojson"])
+        #expect(built.compactMap { embed($0)?.reference.kind } == [.hostFile, .hostFile])
+        let image = try #require(built.compactMap { segment -> URL? in
+            if case .image(_, let url, _) = segment { url } else { nil }
+        }.first)
+        #expect(HostFileURL.parse(image) == "\(note)/data/photo.png")
+        let video = try #require(built.compactMap { segment -> MarkdownVideoEmbed? in
+            if case .video(let embed) = segment { embed } else { nil }
+        }.first)
+        #expect(video.filePath == "\(note)/data/clip.mp4")
+        let model = try #require(built.compactMap { segment -> MarkdownUSDZEmbed? in
+            if case .usdz(let embed) = segment { embed } else { nil }
+        }.first)
+        #expect(model.filePath == "\(note)/data/model.usdz")
+    }
+
+    @Test func aWikiLinkInANoteOnTheHostOpensTheFileBesideIt() throws {
+        // Links go through the same classification as the embeds, so a host note's
+        // `[[data/laps.csv]]` opens the file beside the note rather than a workspace path.
+        let note = "/Users/alex/notebook/dashboards/health"
+        let rewritten = MarkdownWikiLinkRewriter.rewrite(
+            blocks: parseCommonMark("See [[data/laps.csv]]."),
+            workspaceID: "ws",
+            sourceDirectory: note
+        )
+        guard case .paragraph(let inlines) = try #require(rewritten.first),
+              case .link(_, let destination) = try #require(inlines.first(where: { inline in
+                  if case .link = inline { true } else { false }
+              })) else {
+            Issue.record("Expected a file link, got \(rewritten)")
+            return
+        }
+        let rawDestination = try #require(destination)
+        let url = try #require(URL(string: rawDestination))
+        let reference = try #require(ResourceReferenceURL.parse(url))
+        #expect(reference.kind == .hostFile)
+        #expect(reference.fileCandidatePath == "\(note)/data/laps.csv")
+    }
+
+    @Test func aWikiEmbedInAWorkspaceReadsFromTheRootUnlessItStartsFromTheNote() {
+        // A note in a workspace keeps the Obsidian rule: `![[data/laps.csv]]` reads from
+        // the workspace or worktree root, and only `![[./data/laps.csv]]` reads from the
+        // note's own folder.
+        let built = segments("![[data/laps.csv]]\n\n![[./data/laps.csv]]", sourceDirectory: "notes")
+        #expect(built.compactMap { embed($0)?.filePath } == ["data/laps.csv", "notes/data/laps.csv"])
+        #expect(built.compactMap { embed($0)?.reference.kind } == [.workspaceFile, .workspaceFile])
+    }
+
     @Test func aLinkARemoteFileAndAnEmbedInACellOrHeadingDrawNoData() {
         let built = segments(
             "[[laps.csv]]\n\n![](https://example.com/laps.csv)\n\n![[https://example.com/route.geojson]]\n\n| File |\n| --- |\n| ![[laps.csv]] |\n\n# ![[laps.csv]]"

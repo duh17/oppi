@@ -14,7 +14,7 @@ A reply links to files with wiki links or Markdown links. Tap one to open the fi
 | `[[~/notes/todo.md]]`, `[[/tmp/debug.log]]`, `file://` | A file on the server's host |
 | `![[image.png]]`, `![alt](clip.mp4)`, `![[laps.csv]]` | An inline [embed](extensions/attachments.md#markdown-embeds): an image, audio, video, 3D model, table, or map in place |
 
-- Relative paths resolve from the workspace root, or from the Markdown file that holds the link when it starts with `./` or `../`.
+- Relative paths resolve from the workspace root, or from the Markdown file that holds the link when it starts with `./` or `../`. A note outside every workspace, such as a file on the server's host, has no root: its relative paths, embeds included, resolve from its own folder, so `![[data/laps.csv]]` beside `data/` shows that file.
 - When several files match, Oppi shows a chooser. A worktree that lacks the file tries the main checkout.
 - A file type without a viewer, such as a `.zip` or `.docx`, opens as a card with **Share**, **Save to Files**, and **Quick Look**.
 
