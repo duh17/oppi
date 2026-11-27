@@ -31,8 +31,9 @@ private final class DataTablePreviewContent: UIViewController {
     private let scrollView = UIScrollView()
     private let markdown = AssistantMarkdownContentView()
     private let message: String
-    /// Draws the `linked` page's highlight band once its table is on screen.
-    private let highlights: Bool
+    /// A category already shared when the page opens, as a scrubbed chart would:
+    /// draws the highlight band once its table is on screen.
+    private let highlight: VegaLiteLinkFields?
     /// Stands in for the chart a row tap shares from.
     private let highlightedBy = NSObject()
     private var appliedWidth: CGFloat = 0
@@ -40,9 +41,9 @@ private final class DataTablePreviewContent: UIViewController {
     private static let margin: CGFloat = 16
 
     init(page: String?) {
-        let (text, highlights) = Self.message(page: page)
+        let (text, highlight) = Self.message(page: page)
         message = text
-        self.highlights = highlights
+        self.highlight = highlight
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -82,20 +83,21 @@ private final class DataTablePreviewContent: UIViewController {
             isStreaming: false,
             themeID: ThemeRuntimeState.currentThemeID()
         ))
-        guard highlights else { return }
+        guard let highlight else { return }
         // A tapped chart category, as the chart would share it: the table marks
         // the rows holding it, and neither changes size.
         view.layoutIfNeeded()
-        markdown.vegaLiteSelections.toggleHighlight(["phase": .value(.string("Peak"))], from: highlightedBy)
+        markdown.vegaLiteSelections.toggleHighlight(highlight, from: highlightedBy)
         view.layoutIfNeeded()
         scrollView.accessibilityIdentifier = "dataTable.highlighted"
     }
 
-    private static func message(page: String?) -> (text: String, highlights: Bool) {
+    private static func message(page: String?) -> (text: String, highlight: VegaLiteLinkFields?) {
         switch page {
-        case "wide": return (wide, false)
-        case "linked": return (linked, true)
-        default: return (narrow, false)
+        case "wide": return (wide, nil)
+        case "linked": return (linked, ["phase": .value(.string("Peak"))])
+        case "tools": return (tools, ["tool": .value(.string("web_fetch"))])
+        default: return (narrow, nil)
         }
     }
 
@@ -201,5 +203,56 @@ private final class DataTablePreviewContent: UIViewController {
                   "color": {"field": "phase", "type": "nominal"}}}
     ```
     """
+
+    /// The tool report a health dashboard draws (`routing-tools.csv`): a linked
+    /// ` ```csv ` table with a chart over its tool column, and a Markdown table of
+    /// the same numbers below it. `web_fetch` starts highlighted, so sorting moves
+    /// a marked row.
+    private struct ToolRow {
+        let tool: String
+        let calls: Int
+        let errors: Int
+        let errPct: String
+        let duration: Int
+    }
+
+    private static let toolRows = [
+        ToolRow(tool: "bash", calls: 53936, errors: 1370, errPct: "2.5", duration: 682),
+        ToolRow(tool: "read", calls: 8216, errors: 196, errPct: "2.4", duration: 54),
+        ToolRow(tool: "edit", calls: 6013, errors: 86, errPct: "1.4", duration: 13),
+        ToolRow(tool: "background_job", calls: 2583, errors: 50, errPct: "1.9", duration: 9),
+        ToolRow(tool: "codemode", calls: 1195, errors: 26, errPct: "2.2", duration: 1262),
+        ToolRow(tool: "web_fetch", calls: 350, errors: 20, errPct: "5.7", duration: 3553),
+        ToolRow(tool: "notebook_todo", calls: 138, errors: 15, errPct: "10.9", duration: 216),
+    ]
+
+    private static var tools: String {
+        let rows = toolRows.map { "\($0.tool),\($0.calls),\($0.errors),\($0.errPct),\($0.duration)" }
+        let chartRows = toolRows.map {
+            #"{"tool": "\#($0.tool)", "calls": \#($0.calls), "err_pct": \#($0.errPct)}"#
+        }.joined(separator: ",")
+        let markdownRows = toolRows.prefix(4).map { "| \($0.tool) | \($0.calls) | \($0.errPct) |" }
+        return """
+        ## Tool health
+
+        ```csv
+        tool,calls,errors,err_pct,duration_avg_ms
+        \(rows.joined(separator: "\n"))
+        ```
+
+        ```vega-lite
+        {"title": "Calls by tool", "height": 100, "data": {"values": [\(chartRows)]},
+         "mark": {"type": "bar", "cornerRadiusEnd": 3},
+         "encoding": {"x": {"field": "tool", "type": "nominal", "title": null},
+                      "y": {"field": "calls", "type": "quantitative", "title": "calls"}}}
+        ```
+
+        The same numbers as a table:
+
+        | tool | calls | err_pct |
+        | --- | :---: | ---: |
+        \(markdownRows.joined(separator: "\n"))
+        """
+    }
 }
 #endif

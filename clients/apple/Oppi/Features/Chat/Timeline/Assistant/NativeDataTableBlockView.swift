@@ -21,9 +21,11 @@ import UIKit
 /// (`DelimitedTableRenderView.sitsInScrollingPage`); a longer table shows how
 /// many rows it has and opens whole full screen, and a linked row past its
 /// first rows still scrolls into the grid. A highlight changes colours only, so
-/// the block never changes size while a chart is scrubbed. A column of plain
-/// numbers shows each with as many decimals as the column's longest
-/// (`alignedDecimals`).
+/// the block never changes size while a chart is scrubbed. A tap on a header
+/// sorts the whole table by that column (`DelimitedTableRenderView.sortColumn`),
+/// so the rows on screen are the first of the sorted set and "All N rows" opens
+/// it in the same order. A column of plain numbers shows each with as many
+/// decimals as the column's longest (`alignedDecimals`).
 ///
 /// The card hugs its columns, left aligned as a Markdown table does, while they
 /// fit the space the block is given; columns that do not fit fill it and scroll
@@ -250,6 +252,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             grid.clipsToBounds = true
             rows = VegaLiteLinkedRows(table: shown)
             grid.onActivateRow = { [weak self] row in self?.activate(row: row) }
+            // A sorted header widens its column: the card follows it.
+            grid.onSortChange = { [weak self] in self?.invalidateHost() }
             grid.translatesAutoresizingMaskIntoConstraints = false
             gridHolder.addSubview(grid)
             let width = grid.widthAnchor.constraint(equalToConstant: Self.cardWidth(content: grid.contentWidth, available: bounds.width))

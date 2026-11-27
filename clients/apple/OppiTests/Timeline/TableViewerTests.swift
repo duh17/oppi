@@ -119,4 +119,102 @@ struct TableViewerTests {
         #expect(view.copyText(.tsv) == "alpha\tbeta\tgamma\nr1\tv1\tw1\nr2\tv2\tw2")
         #expect(view.copyText(.markdown) == "| alpha | beta | gamma |\n| --- | --- | --- |\n| r1 | v1 | w1 |\n| r2 | v2 | w2 |")
     }
+
+    // MARK: Sorting
+
+    /// A table of the kind a tool report draws: a name, a count, a percentage.
+    private func makeCountGrid() throws -> (view: DelimitedTableRenderView, grid: UICollectionView, window: UIWindow) {
+        let csv = "tool,calls,err_pct\nbuild,1702,0.5\nlint,9,99.95\ntest,120,0.0"
+        let plan = try #require(DelimitedTableViewerPlan.opening(path: "tools.csv", text: csv))
+        let view = DelimitedTableRenderView(plan: plan, palette: palette)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 520, height: 400))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        view.layoutIfNeeded()
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+        return (view, grid, window)
+    }
+
+    /// Three columns, so column 0 of body `row` (from 1) sits at `row * 3`.
+    private func toolCell(_ grid: UICollectionView, row: Int) throws -> UICollectionViewCell {
+        try #require(grid.cellForItem(at: IndexPath(item: row * 3, section: 0)))
+    }
+
+    @Test func tappingTheCallsHeaderSortsByItLargestFirst() throws {
+        let (view, grid, window) = try makeCountGrid()
+        defer { window.isHidden = true }
+
+        let header = try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))
+        #expect(header.accessibilityIdentifier == "dataTable.header.1")
+        #expect(header.accessibilityTraits.contains(.button))
+        #expect(header.accessibilityValue == nil)
+
+        // The selection the collection view makes for a tap on a header cell.
+        #expect(view.collectionView(grid, shouldSelectItemAt: IndexPath(item: 1, section: 0)))
+        view.collectionView(grid, didSelectItemAt: IndexPath(item: 1, section: 0))
+        grid.layoutIfNeeded()
+
+        #expect(try toolCell(grid, row: 1).accessibilityLabel == "tool, row 1, build", "1702 first")
+        #expect(try toolCell(grid, row: 2).accessibilityLabel == "tool, row 2, test")
+        #expect(try toolCell(grid, row: 3).accessibilityLabel == "tool, row 3, lint")
+
+        let sorted = try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))
+        #expect(sorted.accessibilityValue == "Sorted descending")
+        // The header reads its column's name; the drawn text carries the glyph.
+        #expect(sorted.accessibilityLabel == "calls")
+        let drawn = sorted.contentView.subviews.compactMap { ($0 as? UILabel)?.text }.first
+        #expect(drawn == "calls ▼", "The drawn header carries the glyph")
+
+        // A second tap turns it around, a third restores the table's own order.
+        view.collectionView(grid, didSelectItemAt: IndexPath(item: 1, section: 0))
+        grid.layoutIfNeeded()
+        #expect(try toolCell(grid, row: 1).accessibilityLabel == "tool, row 1, lint", "9 first ascending")
+        view.collectionView(grid, didSelectItemAt: IndexPath(item: 1, section: 0))
+        grid.layoutIfNeeded()
+        #expect(try toolCell(grid, row: 1).accessibilityLabel == "tool, row 1, build")
+        #expect((try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))).accessibilityLabel == "calls")
+        #expect((try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))).contentView.subviews.compactMap { ($0 as? UILabel)?.text }.first == "calls")
+    }
+
+    @Test func aHeaderActivationSortsAndSaysSo() throws {
+        let (view, grid, window) = try makeCountGrid()
+        defer { window.isHidden = true }
+
+        let header = try #require(grid.cellForItem(at: IndexPath(item: 2, section: 0)))
+        #expect(header.accessibilityActivate(), "A VoiceOver activation runs the same action as a tap")
+        grid.layoutIfNeeded()
+
+        #expect(view.sort == TableSort(column: 2, direction: .descending, kind: .number))
+        #expect(try toolCell(grid, row: 1).accessibilityLabel == "tool, row 1, lint", "99.95% first")
+        #expect((try #require(grid.cellForItem(at: IndexPath(item: 2, section: 0)))).accessibilityValue == "Sorted descending")
+    }
+
+    @Test func aLinkedRowsHighlightFollowsItThroughASort() throws {
+        let (view, grid, window) = try makeCountGrid()
+        defer { window.isHidden = true }
+        view.onActivateRow = { _ in }
+        view.setHighlightedRows([0]) // build
+
+        _ = view.sortColumn(1) // descending: build stays first
+        _ = view.sortColumn(1) // ascending: build last
+        grid.layoutIfNeeded()
+
+        let moved = try toolCell(grid, row: 3)
+        #expect(moved.accessibilityLabel == "tool, row 3, build")
+        #expect(moved.accessibilityTraits.contains(.selected), "The highlight moved with its row")
+        #expect(moved.accessibilityIdentifier == "dataTable.row.0.0", "The row keeps the table's own index")
+        let first = try toolCell(grid, row: 1)
+        #expect(!first.accessibilityTraits.contains(.selected))
+    }
+
+    @Test func copyTakesTheOrderOnScreen() throws {
+        let (view, _, window) = try makeCountGrid()
+        defer { window.isHidden = true }
+
+        #expect(view.copyText(.tsv).hasPrefix("tool\tcalls\terr_pct\nbuild\t1702\t0.5"))
+        _ = view.sortColumn(1)
+        #expect(view.copyText(.tsv) == "tool\tcalls\terr_pct\nbuild\t1702\t0.5\ntest\t120\t0.0\nlint\t9\t99.95")
+    }
 }

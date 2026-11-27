@@ -791,6 +791,13 @@ extension NativeCodeBlockView: UITextViewDelegate {
 /// the viewport (`MarkdownTableColumnLayout.plan`); a table that cannot fit
 /// scrolls sideways. `TableChrome` adds the trailing fade with its column chip
 /// and the bar under folded rows.
+///
+/// A tap on a header sorts by that column (`sortColumn`): the header shows which
+/// column and which way, every row sorts, and a folded table draws the first of
+/// the sorted set. The table's own order and text never change: copy, View Full
+/// Screen, and the rows bar take the order on screen. A header is a button — a
+/// grid cell element, or a transparent button over the header line when the text
+/// view draws it — so a tap and a VoiceOver activation run the same sort.
 final class NativeTableBlockView: UIView {
     private var reviewCommentSelectionRouter: ReviewCommentSelectionRouter?
     private var reviewCommentSourceContext: ReviewCommentSourceContext?
@@ -858,6 +865,12 @@ final class NativeTableBlockView: UIView {
     /// the frame and enables horizontal scrolling.
     private var tableLabelWidthConstraint: NSLayoutConstraint?
 
+    /// Clip-mode headers as buttons. The text view draws the header row and is
+    /// one accessibility element, so a transparent button over each column's box
+    /// is the header: a tap on it, and a VoiceOver activation, sort the table.
+    private let clipHeaderBar = UIView()
+    private var clipHeaderButtons: [UIButton] = []
+
     /// Card width constraint — shrinks to content or expands to parent width,
     /// whichever is smaller.
     private var cardWidthConstraint: NSLayoutConstraint?
@@ -878,10 +891,18 @@ final class NativeTableBlockView: UIView {
 
     /// Stored for long-press copy — rebuilt as markdown table text.
     private var currentHeaders: [[MarkdownInline]] = []
-    /// The rows drawn: `fullRows`, or its first `rowFoldLimit` rows when folded.
+    /// `currentHeaders` as the table draws them: the sorted column's name carries
+    /// its glyph. Copy and the viewer take the bare names.
+    private var currentDrawnHeaders: [[MarkdownInline]] = []
+    /// The rows drawn: `fullRows` in the sorted order, or its first `rowFoldLimit`
+    /// rows when folded.
     private var currentRows: [[[MarkdownInline]]] = []
     /// Every row, drawn or not: what copy and the full-screen viewer take.
     private var fullRows: [[[MarkdownInline]]] = []
+    /// The column the rows are drawn in, and which way; nil draws the table's own
+    /// order. A header tap sets it (`sortColumn`), and a block given another
+    /// table drops it.
+    private(set) var sort: TableSort?
     static let chatFoldRowLimit = 20
     /// Rows past this many fold behind "Show N more rows"; nil never folds.
     var rowFoldLimit: Int?
@@ -985,6 +1006,7 @@ final class NativeTableBlockView: UIView {
         cardView.addSubview(scrollView)
         scrollView.addSubview(tableLabel)
         scrollView.addSubview(gridView)
+        scrollView.addSubview(clipHeaderBar)
 
         tableLabel.delegate = self
         tableLabel.copyTextProvider = { TableSelectionText.text(in: $0, range: $1) }
@@ -993,6 +1015,7 @@ final class NativeTableBlockView: UIView {
         gridView.onOpenLink = { [weak self] url, view in
             self?.openLink(url, from: view)
         }
+        gridView.onHeaderTap = { [weak self] column in _ = self?.sortColumn(column) }
         cardView.addInteraction(tableMenu)
 
         let labelWidthConstraint = tableLabel.widthAnchor.constraint(equalToConstant: 0)
@@ -1050,7 +1073,56 @@ final class NativeTableBlockView: UIView {
             super.layoutSubviews()
         }
         updateCardWidth()
+        layoutClipHeaderBar()
         updateOverflowCue()
+    }
+
+    /// Places the clip-mode header buttons over the header row, which is drawn in
+    /// the text view: one button per column, at the column's own box.
+    private func layoutClipHeaderBar() {
+        guard !isWrapMode, let clipText, !clipText.columnBoxes.isEmpty,
+              let width = tableLabelWidthConstraint?.constant, width > 0
+        else {
+            clipHeaderBar.isHidden = true
+            return
+        }
+        let top = tableLabel.textContainerInset.top
+        let height = clipText.headerHeight
+        guard height > 0 else {
+            clipHeaderBar.isHidden = true
+            return
+        }
+        clipHeaderBar.isHidden = false
+        clipHeaderBar.frame = CGRect(x: 0, y: 0, width: width, height: top + height)
+        updateClipHeaderButtons(count: clipText.columnBoxes.count)
+        for (column, box) in clipText.columnBoxes.enumerated() {
+            let button = clipHeaderButtons[column]
+            button.frame = CGRect(x: box.lowerBound, y: top, width: box.upperBound - box.lowerBound, height: height)
+            applyClipHeaderButton(button, column: column)
+        }
+    }
+
+    private func updateClipHeaderButtons(count: Int) {
+        while clipHeaderButtons.count > count {
+            clipHeaderButtons.removeLast().removeFromSuperview()
+        }
+        while clipHeaderButtons.count < count {
+            let column = clipHeaderButtons.count
+            let button = TableHeaderButton(type: .custom)
+            button.isAccessibilityElement = true
+            button.accessibilityIdentifier = "markdown.table.header.\(column)"
+            // The same owner action for a tap and for an accessibility activation.
+            button.onActivate = { [weak self] in _ = self?.sortColumn(column) }
+            button.addAction(UIAction { [weak self] _ in _ = self?.sortColumn(column) }, for: .touchUpInside)
+            clipHeaderBar.addSubview(button)
+            clipHeaderButtons.append(button)
+        }
+    }
+
+    private func applyClipHeaderButton(_ button: UIButton, column: Int) {
+        let name = column < currentHeaders.count ? plainText(from: currentHeaders[column]) : ""
+        button.accessibilityLabel = name.isEmpty ? String(localized: "Column \(column + 1)") : name
+        button.accessibilityValue = sort?.column == column ? sort?.stateDescription : nil
     }
 
     private func updateOverflowCue() {
@@ -1215,9 +1287,16 @@ final class NativeTableBlockView: UIView {
         alignments source: [MarkdownTableAlignment?] = [],
         palette: ThemePalette
     ) {
+        // A block handed another table draws it in the table's own order. A
+        // streamed table keeps its header row, so its sort stands.
+        if renderedMode != nil, headers != currentHeaders || source != sourceAlignments {
+            sort = nil
+        }
         fullRows = allRows
-        let rows = rowFoldLimit.map { allRows.count > $0 ? Array(allRows.prefix($0)) : allRows } ?? allRows
+        let rows = Self.displayedRows(allRows, sort: sort, foldLimit: rowFoldLimit)
+        let drawnHeaders = Self.drawnHeaders(headers, sort: sort)
         let headerChanged = renderedMode == nil || headers != currentHeaders || source != sourceAlignments
+            || drawnHeaders != currentDrawnHeaders
         sourceAlignments = source
         let unchangedRows = Self.commonPrefixCount(currentRows, rows)
         let contentChanged = headerChanged
@@ -1246,10 +1325,10 @@ final class NativeTableBlockView: UIView {
                 ? ReaderReadingColumn(proseFontSize: fonts.body.pointSize).proseWidth
                 : nil
             measuredRowWidths = []
-            measuredHeaderWidths = Self.naturalCellWidths(headers, isHeader: true, fonts: fonts)
+            measuredHeaderWidths = Self.naturalCellWidths(drawnHeaders, isHeader: true, fonts: fonts)
             clipText = nil
         } else if headerChanged {
-            measuredHeaderWidths = Self.naturalCellWidths(headers, isHeader: true, fonts: fonts)
+            measuredHeaderWidths = Self.naturalCellWidths(drawnHeaders, isHeader: true, fonts: fonts)
         }
         let measuredRows = min(unchangedRows, measuredRowWidths.count)
         measuredRowWidths.removeSubrange(measuredRows...)
@@ -1258,6 +1337,7 @@ final class NativeTableBlockView: UIView {
         }
 
         currentHeaders = headers
+        currentDrawnHeaders = drawnHeaders
         currentRows = rows
         currentPalette = palette
         let columnCount = Self.columnCount(headers: headers, rows: rows)
@@ -1307,6 +1387,52 @@ final class NativeTableBlockView: UIView {
         let plan = planning.plan(width: bounds.width, hint: availableWidthHint, displayScale: traitCollection.displayScale)
         if plan != planning.rendered { render(plan, palette: palette, force: true, keptRows: nil) }
         if updateChrome(palette: palette) { notifyHeightMayHaveChanged() }
+    }
+
+    /// Sorts by a column, the way a tap on its header does: largest first for
+    /// numbers and dates and A→Z for text, then the other way, then the table's
+    /// own order. Every row sorts, so a folded table shows the first of the
+    /// sorted set; the table itself never moves, and copy or the viewer take the
+    /// order on screen.
+    @discardableResult
+    func sortColumn(_ column: Int) -> Bool {
+        guard let palette = currentPalette, !fullRows.isEmpty else { return false }
+        let columns = Self.columnCount(headers: currentHeaders, rows: fullRows)
+        guard column >= 0, column < columns else { return false }
+        let kind = TableSort.kind(of: (0 ..< fullRows.count).map { row in
+            column < fullRows[row].count ? plainText(from: fullRows[row][column]) : ""
+        })
+        sort = TableSort.afterTap(sort, column: column, kind: kind)
+        // Draws the rows in their new order, with the header's glyph; the table's
+        // own data stays as it came.
+        apply(headers: currentHeaders, rows: fullRows, alignments: sourceAlignments, palette: palette)
+        return true
+    }
+
+    /// The rows drawn: the whole table in the sorted order, then folded to
+    /// `foldLimit`, so a folded table sorts every row and shows the first ones.
+    private static func displayedRows(
+        _ rows: [[[MarkdownInline]]],
+        sort: TableSort?,
+        foldLimit: Int?
+    ) -> [[[MarkdownInline]]] {
+        let ordered: [[[MarkdownInline]]] = if let sort {
+            sort.order(rowCount: rows.count) { row in
+                sort.column < rows[row].count ? plainText(from: rows[row][sort.column]) : ""
+            }.map { rows[$0] }
+        } else {
+            rows
+        }
+        guard let foldLimit, ordered.count > foldLimit else { return ordered }
+        return Array(ordered.prefix(foldLimit))
+    }
+
+    /// The header row as drawn: the sorted column's name followed by its glyph.
+    private static func drawnHeaders(_ headers: [[MarkdownInline]], sort: TableSort?) -> [[MarkdownInline]] {
+        guard let sort, sort.column < headers.count else { return headers }
+        var drawn = headers
+        drawn[sort.column] = headers[sort.column] + [.text(" " + sort.glyph)]
+        return drawn
     }
 
     /// Shows the rows bar while rows are folded. Returns whether the bar
@@ -1404,7 +1530,7 @@ final class NativeTableBlockView: UIView {
             storage.endEditing()
         } else {
             let text = MarkdownTableClipText(
-                headers: currentHeaders,
+                headers: currentDrawnHeaders,
                 columnWidths: columnWidths,
                 alignments: alignments,
                 palette: palette,
@@ -1475,7 +1601,7 @@ final class NativeTableBlockView: UIView {
         clipTextHeight = 0
 
         let layout = MarkdownTableGridLayout(
-            headers: currentHeaders,
+            headers: currentDrawnHeaders,
             rows: currentRows,
             columnWidths: columnWidths,
             alignments: alignments,
@@ -1483,6 +1609,8 @@ final class NativeTableBlockView: UIView {
             scale: scale
         )
         gridView.linkTextColor = style.link
+        gridView.headerTitles = currentHeaders.map { plainText(from: $0) }
+        gridView.sortState = sort
         gridView.setLayout(layout)
         gridViewWidthConstraint?.constant = layout.contentWidth
         onGridChange?()
@@ -1748,6 +1876,20 @@ extension NativeTableBlockView: UITextViewDelegate {
 
 // MARK: - Full-screen viewer and copy
 
+/// A clip-mode table's header, over its drawn column: a shut button with the
+/// column's name, whose activation sorts the table the way a tap does.
+private final class TableHeaderButton: UIButton {
+    /// The owner action, run by a tap and by an accessibility activation alike.
+    /// A plain button answers an activation of an untitled control with false.
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return super.accessibilityActivate() }
+        onActivate()
+        return true
+    }
+}
+
 extension NativeTableBlockView: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
@@ -1779,11 +1921,11 @@ extension NativeTableBlockView: UIScrollViewDelegate {
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(.markdownTable(document), from: self)
     }
 
-    /// The whole table, every row, and where its links resolve.
+    /// The whole table, every row, in the order on screen, and where its links resolve.
     var document: MarkdownTableDocument {
         MarkdownTableDocument(
             headers: currentHeaders,
-            rows: fullRows,
+            rows: Self.displayedRows(fullRows, sort: sort, foldLimit: nil),
             alignments: sourceAlignments,
             serverID: resourceReferenceServerID,
             workspaceID: resourceReferenceWorkspaceID

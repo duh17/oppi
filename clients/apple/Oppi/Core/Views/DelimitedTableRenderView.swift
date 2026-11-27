@@ -3,7 +3,10 @@ import UIKit
 /// Read-only CSV/TSV grid. Cells are clipped to the parser bounds; source bytes stay elsewhere.
 ///
 /// The grid lays out only the cells in view and pins the header row while it
-/// scrolls. In the full-screen viewer a tap opens a cell's whole text.
+/// scrolls. A tap on a header sorts by that column (`sortColumn`) and draws the
+/// sorted order over the table's own: a linked row stays highlighted where it
+/// moved, and copy takes the order on screen. In the full-screen viewer a tap on
+/// a body cell opens its whole text.
 final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, ReaderBody {
     private let plan: DelimitedTableViewerPlan
     private let themeID: ThemeID
@@ -25,6 +28,15 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     /// Body rows (from 0) drawn highlighted: the rows another block shares (`VegaLiteLinking`).
     private(set) var highlightedRows: Set<Int> = []
+
+    /// The column the grid is sorted by and which way, from a header tap; nil
+    /// draws the table's own order. The rows themselves never move.
+    private(set) var sort: TableSort?
+    /// `rowOrder[position]` is the body row drawn at `position`.
+    private var rowOrder: [Int]
+    /// The grid drew again (a header tap changed the sort): the host's card width
+    /// and height may have changed with it.
+    var onSortChange: (() -> Void)?
 
     /// The owner's action for a body row (a linked ` ```csv ` table): a tap
     /// on any of the row's cells and an accessibility activation of one both
@@ -61,6 +73,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         self.plan = plan
         self.themeID = ThemeRuntimeState.currentThemeID()
         self.palette = palette ?? ThemeRuntimeState.currentPalette()
+        rowOrder = Array(0 ..< plan.table.rows.count)
         collectionView = GridCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
         configure()
@@ -84,7 +97,34 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     /// The displayed table as copied text.
-    func copyText(_ format: TableCopyFormat) -> String { plan.table.copyText(format) }
+    func copyText(_ format: TableCopyFormat) -> String { drawnTable.copyText(format) }
+
+    /// The table as the reader sees it: every row, in the drawn order, so a
+    /// sorted grid copies and opens sorted.
+    private var drawnTable: DelimitedTable {
+        guard sort != nil else { return plan.table }
+        return plan.table.reordered(rowOrder)
+    }
+
+    /// Sorts by `column`'s header: descending, ascending, then the table's own
+    /// order. The whole table sorts, not the rows on screen: a capped grid shows
+    /// the first rows of the sorted set.
+    @discardableResult
+    func sortColumn(_ column: Int) -> Bool {
+        let rows = plan.table.rows
+        guard column >= 0, column < plan.table.columnCount else { return false }
+        let kind = TableSort.kind(of: rows.map { column < $0.count ? $0[column] : "" })
+        sort = TableSort.afterTap(sort, column: column, kind: kind)
+        rowOrder = sort?.order(rowCount: rows.count) { row in
+            column < rows[row].count ? rows[row][column] : ""
+        } ?? Array(0 ..< rows.count)
+        // The sorted header shows its glyph past its name, which the column's
+        // width has to hold.
+        reloadMetrics()
+        collectionView.reloadData()
+        onSortChange?()
+        return true
+    }
 
     /// Copy as TSV or Markdown, for the viewer's Copy button. `didCopy` gets the
     /// text; the viewer puts it on the pasteboard and flashes its confirmation.
@@ -102,12 +142,13 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     /// Highlights `rows`, redrawing only the cells on screen: a highlight
-    /// changes a cell's colour, never the grid's size.
+    /// changes a cell's colour, never the grid's size. `rows` are the table's own
+    /// rows, which a sort may have drawn elsewhere.
     func setHighlightedRows(_ rows: Set<Int>) {
         guard rows != highlightedRows else { return }
         highlightedRows = rows
-        for case let cell as DelimitedTableCell in collectionView.visibleCells where cell.row > 0 {
-            mark(cell, highlighted: rows.contains(cell.row - 1))
+        for case let cell as DelimitedTableCell in collectionView.visibleCells where cell.dataRow != nil {
+            mark(cell, highlighted: rows.contains(cell.dataRow ?? -1))
         }
     }
 
@@ -120,9 +161,11 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     /// Scrolls the grid, not its host, so body `row` shows below the pinned
-    /// header; nothing moves when it already shows.
+    /// header; nothing moves when it already shows. `row` is the table's own row,
+    /// which a sort may have drawn elsewhere.
     func reveal(row: Int) {
-        let rowTop = layout.headerHeight + CGFloat(row) * layout.rowHeight
+        guard let position = rowOrder.firstIndex(of: row) else { return }
+        let rowTop = layout.headerHeight + CGFloat(position) * layout.rowHeight
         let offset = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let visible = collectionView.bounds.height - collectionView.adjustedContentInset.top - layout.headerHeight
         guard visible > layout.rowHeight else { return }
@@ -276,18 +319,28 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         let headerFont = cellFont(isHeader: true)
         for (rowIndex, row) in sampleRows.enumerated() {
             for (index, cell) in row.enumerated() where index < columns {
-                let width = (cell as NSString).size(withAttributes: [.font: rowIndex == 0 ? headerFont : font]).width + 20
+                let text = rowIndex == 0 ? cell + sortGlyph(column: index) : cell
+                let width = (text as NSString).size(withAttributes: [.font: rowIndex == 0 ? headerFont : font]).width + 20
                 widths[index] = min(maxWidth, max(widths[index], ceil(width)))
             }
         }
         return widths
     }
 
+    /// The mark after a sorted header's name: its glyph, or nothing.
+    private func sortGlyph(column: Int) -> String {
+        guard let sort, sort.column == column else { return "" }
+        return " " + sort.glyph
+    }
+
     private struct CellContent {
         let text: String
         let isHeader: Bool
         let header: String
+        /// The drawn row: 0 is the header, body rows from 1.
         let row: Int
+        /// The table's own body row the cell shows, which a sort may have moved.
+        let dataRow: Int?
     }
 
     private func cellContent(at item: Int) -> CellContent {
@@ -296,11 +349,12 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         let column = item % columns
         let header = plan.table.headers.indices.contains(column) ? plan.table.headers[column] : ""
         if row == 0 {
-            return CellContent(text: header, isHeader: true, header: header, row: 0)
+            return CellContent(text: header + sortGlyph(column: column), isHeader: true, header: header, row: 0, dataRow: nil)
         }
-        let body = plan.table.rows[row - 1]
+        let dataRow = row - 1 < rowOrder.count ? rowOrder[row - 1] : row - 1
+        let body = plan.table.rows[dataRow]
         let text = body.indices.contains(column) ? body[column] : ""
-        return CellContent(text: text, isHeader: false, header: header, row: row)
+        return CellContent(text: text, isHeader: false, header: header, row: row, dataRow: dataRow)
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -322,6 +376,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         cell.apply(
             text: item.text,
             row: item.row,
+            dataRow: item.dataRow,
             alignment: column < alignments.count ? alignments[column] : .leading,
             palette: palette,
             font: cellFont(isHeader: item.isHeader)
@@ -331,16 +386,22 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         cell.accessibilityValue = nil
         cell.onActivate = nil
         if item.isHeader {
+            // Every header sorts its column: a tap and an accessibility
+            // activation run the same owner action.
             cell.accessibilityLabel = title
-            cell.accessibilityTraits = .header
-        } else {
+            cell.accessibilityTraits = [.header, .button]
+            cell.accessibilityIdentifier = "dataTable.header.\(column)"
+            if let sort, sort.column == column {
+                cell.accessibilityValue = sort.stateDescription
+            }
+            cell.onActivate = { [weak self] in self?.sortColumn(column) ?? false }
+        } else if let dataRow = item.dataRow {
             cell.accessibilityLabel = "\(title), row \(item.row), \(item.text)"
             cell.accessibilityTraits = allowsCellDetail ? .button : .staticText
-            mark(cell, highlighted: highlightedRows.contains(item.row - 1))
+            mark(cell, highlighted: highlightedRows.contains(dataRow))
             if onActivateRow != nil {
-                let row = item.row - 1
-                cell.accessibilityIdentifier = "dataTable.row.\(row).\(column)"
-                cell.onActivate = { [weak self] in self?.activate(row: row) ?? false }
+                cell.accessibilityIdentifier = "dataTable.row.\(dataRow).\(column)"
+                cell.onActivate = { [weak self] in self?.activate(row: dataRow) ?? false }
             }
         }
         return cell
@@ -361,16 +422,21 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         let item = cellContent(at: indexPath.item)
-        if onActivateRow != nil { return !item.isHeader }
+        if item.isHeader || onActivateRow != nil { return true }
         guard allowsCellDetail else { return false }
         return !item.text.isEmpty
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
+        let column = indexPath.item % max(plan.table.columnCount, 1)
         let item = cellContent(at: indexPath.item)
+        if item.isHeader {
+            _ = sortColumn(column)
+            return
+        }
         if onActivateRow != nil {
-            _ = activate(row: item.row - 1)
+            _ = activate(row: item.dataRow ?? item.row - 1)
             return
         }
         guard allowsCellDetail else { return }
@@ -406,7 +472,9 @@ private final class DelimitedTableCell: UICollectionViewCell {
     private let divider = UIView()
     /// The grid row this cell shows; 0 is the header.
     private(set) var row = 0
-    /// A linked row's owner action, for accessibility activation.
+    /// The table's own body row it shows, which a sort may have drawn elsewhere.
+    private(set) var dataRow: Int?
+    /// A row's or a header's owner action, for accessibility activation.
     var onActivate: (() -> Bool)?
 
     override init(frame: CGRect) {
@@ -436,8 +504,16 @@ private final class DelimitedTableCell: UICollectionViewCell {
 
     /// Drawn as the Markdown table's grid: a filled header in the header ink
     /// with a hairline under it, full-contrast cells, and every other row banded.
-    func apply(text: String, row: Int, alignment: MarkdownTableColumnAlignment, palette: ThemePalette, font: UIFont) {
+    func apply(
+        text: String,
+        row: Int,
+        dataRow: Int?,
+        alignment: MarkdownTableColumnAlignment,
+        palette: ThemePalette,
+        font: UIFont
+    ) {
         self.row = row
+        self.dataRow = dataRow
         let isHeader = row == 0
         label.text = text
         label.font = font

@@ -92,6 +92,9 @@ private final class MarkdownTableAccessibilityCell: UIAccessibilityElement, UIAc
     let column: Int
     var links: [(text: String, url: URL)] = []
     var onOpenLink: ((URL) -> Void)?
+    /// A header's owner action, for an accessibility activation: the block sorts
+    /// by its column.
+    var onActivate: (() -> Void)?
 
     init(container: Any, row: Int, column: Int) {
         self.row = row
@@ -103,6 +106,10 @@ private final class MarkdownTableAccessibilityCell: UIAccessibilityElement, UIAc
     func accessibilityColumnRange() -> NSRange { NSRange(location: column, length: 1) }
 
     override func accessibilityActivate() -> Bool {
+        if let onActivate {
+            onActivate()
+            return true
+        }
         guard links.count == 1, let onOpenLink else { return false }
         onOpenLink(links[0].url)
         return true
@@ -148,16 +155,36 @@ final class MarkdownTableGridView: UIView {
     var cellAccessibilityActions: [UIAccessibilityCustomAction] = [] {
         didSet { accessibilityCells = nil }
     }
+    /// A tap on the header row: the block sorts by that column. Every header is a
+    /// button for a finger and for VoiceOver alike, and the sorted one says so.
+    var onHeaderTap: ((Int) -> Void)? {
+        didSet {
+            headerTap.isEnabled = onHeaderTap != nil
+            accessibilityCells = nil
+        }
+    }
+    /// The sort the header row was drawn with: which column's button is pressed
+    /// and what it says.
+    var sortState: TableSort? {
+        didSet { accessibilityCells = nil }
+    }
+    /// The columns' names, which the header buttons read: the drawn header row
+    /// carries the sort glyph.
+    var headerTitles: [String] = [] {
+        didSet { accessibilityCells = nil }
+    }
 
     private(set) var activeCell: (row: Int, column: Int)?
     private(set) var activeTextView: BaselineSafeTextView?
     private var accessibilityCells: [MarkdownTableAccessibilityCell]?
+    private lazy var headerTap = UITapGestureRecognizer(target: self, action: #selector(handleHeaderTap(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isOpaque = false
         clipsToBounds = true
+        addGestureRecognizer(headerTap)
     }
 
     @available(*, unavailable)
@@ -254,7 +281,8 @@ final class MarkdownTableGridView: UIView {
               event?.type == .touches,
               !isInScrollInProgress,
               let layout,
-              let cell = layout.cell(at: point)
+              let cell = layout.cell(at: point),
+              cell.row > 0
         else { return hit }
         activateCell(row: cell.row, column: cell.column)
         // The mounted text view now covers the point.
@@ -318,6 +346,30 @@ final class MarkdownTableGridView: UIView {
         activeCell = nil
     }
 
+    // MARK: Header taps
+
+    /// The column a point on the header row names; nil above the header and in a
+    /// body cell.
+    func headerColumn(at point: CGPoint) -> Int? {
+        guard let cell = layout?.cell(at: point), cell.row == 0 else { return nil }
+        return cell.column
+    }
+
+    @objc private func handleHeaderTap(_ recognizer: UITapGestureRecognizer) {
+        guard let column = headerColumn(at: recognizer.location(in: self)) else { return }
+        onHeaderTap?(column)
+    }
+
+    /// A tap that does not land on the header row is the cells' (a link, a
+    /// selection): the grid takes it only there. Asked as the grid is any view
+    /// a recognizer sits on (`GridCollectionView` overrides it too).
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === headerTap else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        return headerColumn(at: gestureRecognizer.location(in: self)) != nil
+    }
+
     // MARK: Accessibility
 
     override var isAccessibilityElement: Bool {
@@ -347,6 +399,17 @@ final class MarkdownTableGridView: UIView {
                 element.accessibilityLabel = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
                 element.accessibilityFrameInContainerSpace = layout.cellFrame(row: row, column: column)
                 var traits: UIAccessibilityTraits = row == 0 ? .header : .staticText
+                if row == 0, onHeaderTap != nil {
+                    // A header sorts its column: a tap and an accessibility
+                    // activation run the same owner action.
+                    traits.insert(.button)
+                    element.accessibilityLabel = column < headerTitles.count ? headerTitles[column] : element.accessibilityLabel
+                    element.accessibilityIdentifier = "markdown.table.header.\(column)"
+                    if let sortState, sortState.column == column {
+                        element.accessibilityValue = sortState.stateDescription
+                    }
+                    element.onActivate = { [weak self] in self?.onHeaderTap?(column) }
+                }
                 var links: [(text: String, url: URL)] = []
                 text.enumerateAttribute(
                     .link,

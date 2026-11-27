@@ -17,6 +17,9 @@ final class MarkdownTableClipText {
 
     /// Natural single-line width of each column; they set the tab stops.
     let columnWidths: [CGFloat]
+    /// Where each column is drawn, left to right, in the text's own coordinates:
+    /// a header button sits over its column's box.
+    private(set) var columnBoxes: [ClosedRange<CGFloat>] = []
     /// A trailing column's cells end at its right edge (a right tab stop), a
     /// centered column's center on its middle (a center tab stop).
     let alignments: [MarkdownTableColumnAlignment]
@@ -83,7 +86,9 @@ final class MarkdownTableClipText {
         let buffer: CGFloat = 1
         var tabStops: [NSTextTab] = []
         var position = leadPadWidth
+        var boxes: [ClosedRange<CGFloat>] = []
         for (index, width) in columnWidths.enumerated() {
+            boxes.append(position ... (position + width))
             position += width + buffer
             switch index < alignments.count ? alignments[index] : .leading {
             case .leading: break
@@ -93,6 +98,7 @@ final class MarkdownTableClipText {
             tabStops.append(NSTextTab(textAlignment: .left, location: position))
             if index < columnWidths.count - 1 { position += sepWidth }
         }
+        columnBoxes = boxes
         paragraph.lineBreakMode = .byClipping
         paragraph.lineSpacing = 5
         paragraph.tabStops = tabStops
@@ -115,8 +121,19 @@ final class MarkdownTableClipText {
 
     /// Size of the laid-out text. Lays out only what changed since the last call.
     var measuredSize: CGSize {
-        layoutManager.ensureLayout(for: container)
+        ensureLayout()
         return layoutManager.usedRect(for: container).size
+    }
+
+    /// Height of the header line: the row a header button covers.
+    var headerHeight: CGFloat {
+        ensureLayout()
+        guard storage.length > 0 else { return 0 }
+        return layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).height
+    }
+
+    private func ensureLayout() {
+        layoutManager.ensureLayout(for: container)
     }
 
     /// Keeps the header and the first `keptRows` body rows and swaps the rest

@@ -50,9 +50,10 @@ The bar also holds **Edit**, **Find**, **Outline**, **Copy**, **Share**, the sou
 ### Tables
 
 - Columns follow the delimiter row's colons (`:---`, `:---:`, `---:`). A column of only numbers is right-aligned.
+- Tap a column header to sort by it: largest first for a column of numbers or dates, A→Z for text, then the other way, then the table's own order. The sorted header shows ▲ or ▼. Numbers sort by value (`1,702 ms`, `99.95%`), dates and times chronologically, and empty cells come last, either way. Markdown and Org tables sort this way here, as do CSV and TSV tables: a ` ```csv ` or ` ```tsv ` block, an [embedded](extensions/attachments.md#markdown-embeds) `![[laps.csv]]`, a query result, and a `.csv` file's viewer.
 - A table wider than the screen wraps its longer columns when that stays readable, and otherwise scrolls sideways.
-- In chat, a table over 20 rows shows its first 20 and a **Show N more rows** bar.
-- Touch and hold a table for **View Full Screen**, **Copy as Markdown**, and **Copy as TSV**.
+- In chat, a table over 20 rows shows its first 20 and a **Show N more rows** bar. A sort covers every row, and the bar opens them sorted.
+- Touch and hold a table for **View Full Screen**, **Copy as Markdown**, and **Copy as TSV**. Copy and View Full Screen take the order on screen; a sort never changes the file or the message.
 
 ### Math
 

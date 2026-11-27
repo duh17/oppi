@@ -24,6 +24,23 @@ struct DelimitedTable: Equatable, Sendable {
         return 1 + rows.count
     }
 
+    /// The same table with its rows in `order`, a permutation of the row indices:
+    /// what a grid sorted by a column copies and opens. An order that is no
+    /// permutation answers the table as it is.
+    func reordered(_ order: [Int]) -> DelimitedTable {
+        guard order.count == rows.count, order.allSatisfy({ rows.indices.contains($0) }) else { return self }
+        return DelimitedTable(
+            headers: headers,
+            rows: order.map { rows[$0] },
+            columnCount: columnCount,
+            totalRowCount: totalRowCount,
+            totalColumnCount: totalColumnCount,
+            truncatedRows: truncatedRows,
+            truncatedColumns: truncatedColumns,
+            truncatedCells: truncatedCells
+        )
+    }
+
     static func parse(
         _ text: String,
         separator: Character,
