@@ -197,14 +197,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             _ = manager.voiceSpectrum
             _ = manager.transcriptPresentationRevision
             _ = manager.currentComposerCaptureFailure
-            ComposerShared.discardFailedTake(
-                manager: manager,
-                owner: .expandedComposer,
-                setText: { [weak self] value in self?.setComposerText(value) },
-                getTextBeforeRecording: { [weak self] in self?.live.textBeforeRecording },
-                setTextBeforeRecording: { [weak self] value in self?.setPrefix(value) },
-                setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value }
-            )
             if let prefix = live.textBeforeRecording,
                ComposerShared.ownsVoiceInput(manager, owner: .expandedComposer) {
                 let next = prefix + manager.currentTranscript

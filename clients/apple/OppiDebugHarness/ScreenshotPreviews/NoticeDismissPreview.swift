@@ -19,7 +19,7 @@ final class NoticeDismissDictationPreviewController: UIViewController {
 
     init() {
         composer = PreviewComposerController(values: .init(
-            text: "Earlier draft that was kept",
+            text: "Draft with the dictated words that were kept",
             voiceInputManager: manager,
             colors: ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
         ))
@@ -46,7 +46,7 @@ final class NoticeDismissDictationPreviewController: UIViewController {
         composer.didMove(toParent: self)
         manager.debugPublishCaptureFailure(
             owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
-            message: "The microphone route changed and dictation could not keep recording. This take was discarded. Your earlier draft was kept. Retry dictation."
+            message: "The microphone route changed and dictation couldn’t keep recording. What you said so far was kept."
         )
     }
 }

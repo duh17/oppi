@@ -1353,7 +1353,6 @@ struct ComposerBarTests {
         _ = barController.view
         barController.apply()
         #expect(host.setTextCount == 0)
-        #expect(host.discardCount == 0)
         #expect(host.setSuppressCount == 0)
         #expect(host.text == "KEEP")
         #expect(host.textBeforeRecording == "KEEP")
@@ -2576,7 +2575,6 @@ private final class ComposerBarTestHost: ComposerBarHosting {
         set { content.suppressKeyboard = newValue }
     }
     var setTextCount = 0
-    var discardCount = 0
     var setSuppressCount = 0
     var consumedFocus = 0
 
@@ -2662,6 +2660,5 @@ private final class ComposerBarTestHost: ComposerBarHosting {
         onFailure: @escaping (String) -> Void
     ) {}
     func notifyFileSuggestionContext(for text: String) {}
-    func discardFailedVoiceTake() { discardCount += 1 }
     func restoreKeyboardFromSuppression() {}
 }

@@ -108,25 +108,6 @@ enum ComposerShared {
         return failure
     }
 
-    /// Both composer presentations share the same draft binding. Restore only
-    /// while its take prefix is present, then retire that prefix so later typing
-    /// or the second surface's observer cannot erase the user's edits.
-    static func discardFailedTake(
-        manager: VoiceInputManager?,
-        owner: VoiceInputOwner,
-        setText: @escaping (String) -> Void,
-        getTextBeforeRecording: @escaping () -> String?,
-        setTextBeforeRecording: @escaping (String?) -> Void,
-        setSuppressKeyboard: @escaping (Bool) -> Void
-    ) {
-        guard captureFailure(manager, owner: owner)?.discardsTake == true else { return }
-        if let prefix = getTextBeforeRecording() {
-            setText(prefix)
-            setTextBeforeRecording(nil)
-        }
-        setSuppressKeyboard(false)
-    }
-
     static func micTapAction(for state: VoiceInputManager.State) -> VoiceMicTapAction {
         switch state {
         case .idle, .error:
@@ -533,12 +514,7 @@ enum ComposerShared {
         manager: VoiceInputManager?,
         owner: VoiceInputOwner
     ) -> String {
-        // Render the rollback immediately, even before SwiftUI's onChange
-        // commits it to the shared draft binding.
-        if captureFailure(manager, owner: owner)?.discardsTake == true, let textBeforeRecording {
-            return textBeforeRecording
-        }
-        return currentComposerText(
+        currentComposerText(
             storedText: storedText,
             textBeforeRecording: ownsVoiceInput(manager, owner: owner) ? textBeforeRecording : nil,
             liveTranscript: ownsVoiceInput(manager, owner: owner) ? manager?.currentTranscript : nil
@@ -615,11 +591,12 @@ enum ComposerShared {
             try await manager.startRecording(
                 keyboardLanguage: keyboardLanguage,
                 source: owner.rawValue,
-                onCaptureFailure: { [weak manager] in
-                    guard manager?.composerStartupID == startupID, let setText else { return }
-                    setText(baseText)
+                onInterrupted: { [weak manager] heard in
+                    // A call, Siri or a failure ended the take: its words stay, as
+                    // Stop keeps them, and the next take appends.
+                    guard manager?.composerStartupID == startupID else { return }
+                    setText?(heard.isEmpty ? baseText : prefix + heard)
                     setTextBeforeRecording(nil)
-                    setSuppressKeyboard(false)
                 }
             )
             guard manager.composerStartupID == startupID else { throw CancellationError() }

@@ -47,6 +47,15 @@ enum TestCaptureFailureKind: CaseIterable, Sendable {
     }
 }
 
+/// What ends a take without the person's Stop, in
+/// `interruptedTakeStaysInTheComposerAndTheNextTakeAppends`.
+enum TestDictationInterruption: CaseIterable, Sendable {
+    /// A call, Siri or another app took the audio session.
+    case audioSession
+    /// The server's dictation connection dropped.
+    case backendDrop
+}
+
 /// Tests for VoiceInputManager state machine correctness.
 ///
 /// These tests verify the state guards that prevent overlapping operations —
@@ -366,7 +375,7 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         var failures = 0
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onCaptureFailure: { failures += 1 })
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { _ in failures += 1 })
         // The consumer pauses across both sides of a route rebuild. More than
         // eight tap buffers remain ordered in the SAME live analyzer queue.
         try session.enqueueBuffers(96)
@@ -395,19 +404,17 @@ struct VoiceInputManagerTests {
             routeResolver: VoiceInputRouteResolver(isAvailable: { _, _ in true }),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        var draft = "earlier draft"
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onCaptureFailure: {
-            draft = "earlier draft"
-        })
-        draft += " incomplete take"
+        var kept: String?
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { kept = $0 })
+        session.eventContinuation.yield(.partialTranscript("words before the stall"))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "words before the stall" })
         try session.enqueueBuffers(422)
         #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
-        #expect(draft == "earlier draft")
+        #expect(kept == "words before the stall", "Lost audio ends the take; the words heard before it stay")
         let failure = try #require(manager.captureFailure)
         #expect(failure.message.contains("Dictation couldn’t continue"))
         #expect(!failure.message.lowercased().contains("overflow"))
         #expect(!failure.message.lowercased().contains("buffer"))
-        #expect(failure.message.contains("Your earlier draft was kept"))
         #expect(await manager.stopRecording().isEmpty)
     }
 
@@ -988,9 +995,7 @@ struct VoiceInputManagerTests {
             previousHadBluetooth: true
         )
         #expect(session.rebuildAudioCaptureCallCount == 1)
-        if case .error(let message) = manager.state {
-            #expect(message.contains("discarded"))
-        } else {
+        if case .error = manager.state {} else {
             Issue.record("Dead pipeline after rebuild must fail, got \(manager.state)")
         }
         #expect(session.cancelCallCount == 1)
@@ -1033,7 +1038,7 @@ struct VoiceInputManagerTests {
         await manager._testRebuildActiveCapture(trigger: "stall")
 
         if case .error(let message) = manager.state {
-            #expect(message.contains("could not keep recording"))
+            #expect(!message.contains("Bluetooth"), "A stalled microphone is not a lost headset")
         } else {
             Issue.record("Exhausted dead-pipeline recovery must leave recording chrome: \(manager.state)")
         }
@@ -1062,7 +1067,6 @@ struct VoiceInputManagerTests {
         if case .error(let message) = manager.state {
             #expect(message.contains("Bluetooth"))
             #expect(message.contains("try"))
-            #expect(message.contains("discarded"))
         } else {
             Issue.record("Lost capture must end in an explicit error, got \(manager.state)")
         }
@@ -1078,7 +1082,7 @@ struct VoiceInputManagerTests {
         await manager.cancelRecording()
     }
 
-    @Test func routeLossDiscardsPreviewFromBothComposerPresentations() async throws {
+    @Test func routeLossNoticeBelongsToItsComposerGeneration() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1089,30 +1093,21 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
-        session.yieldEvent(.partialTranscript("discard these words"))
-        let received = await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { manager.currentTranscript == "discard these words" }
-        }
-        #expect(received)
-        let prefix = "Keep draft "
-        let preview = prefix + manager.currentTranscript
         await manager.handleLostBluetoothRoute(
             rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
             previousHadBluetooth: true
         )
         for owner: ComposerShared.VoiceInputOwner in [.inlineComposer, .expandedComposer] {
-            #expect(ComposerShared.currentComposerText(
-                storedText: preview, textBeforeRecording: prefix, manager: manager, owner: owner
-            ) == prefix, "The visible editor must discard the failed take, not just the manager transcript")
+            #expect(ComposerShared.captureFailure(manager, owner: owner) != nil,
+                    "Both presentations of the message composer show the take's notice")
         }
-        #expect(ComposerShared.captureFailure(manager, owner: .inlineComposer) != nil)
         _ = manager.beginStandaloneComposer(serverId: "different-composer", credentials: nil, connection: nil)
         #expect(ComposerShared.captureFailure(manager, owner: .inlineComposer) == nil,
                 "A failed take must not surface in a later composer's generation")
     }
 
     @Test(arguments: [false, true])
-    func sendDuringRouteLossDrainNeverSubmitsDiscardedPreview(expanded: Bool) async throws {
+    func sendDuringRouteLossDrainSubmitsTheKeptTake(expanded: Bool) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1140,8 +1135,10 @@ struct VoiceInputManagerTests {
             getFocusRequestID: { focus }, setFocusRequestID: { focus = $0 },
             playActivationHaptic: {}
         )
+        session.yieldEvent(.partialTranscript("preview words"))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "preview words" })
         // The editor has already committed a partial preview before route loss.
-        draft = "Keep original draft discarded preview words"
+        draft = (prefix ?? "") + manager.currentTranscript
         let loss = Task {
             await manager.handleLostBluetoothRoute(
                 rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
@@ -1151,9 +1148,9 @@ struct VoiceInputManagerTests {
         await cancelEntered.wait()
         #expect(manager.state == .processing)
         #expect(manager.currentComposerCaptureFailure != nil)
-        #expect(draft == "Keep original draft", "Rollback must precede hardware cancellation's suspension")
+        #expect(draft == "Keep original draft preview words",
+                "The take's words reach the draft before hardware cancellation suspends")
         #expect(prefix == nil)
-        #expect(!suppressed)
         await #expect(throws: VoiceInputError.self) {
             try await ComposerShared.startVoiceInput(
                 manager: manager, keyboardLanguage: "en-US", owner: .expandedComposer,
@@ -1176,17 +1173,11 @@ struct VoiceInputManagerTests {
             )
         }
         let submitted = draft
-        #expect(submitted == "Keep original draft")
-        // Sending clears the editor. Late failure observers must not resurrect it.
+        #expect(submitted == "Keep original draft preview words")
+        // Sending clears the editor. The end of the drain must not resurrect it.
         draft = ""
         await finishCancel.open()
         await loss.value
-        ComposerShared.discardFailedTake(
-            manager: manager, owner: owner,
-            setText: text.set,
-            getTextBeforeRecording: before.get, setTextBeforeRecording: before.set,
-            setSuppressKeyboard: keyboard.set
-        )
         #expect(draft.isEmpty)
     }
 
@@ -1303,7 +1294,7 @@ struct VoiceInputManagerTests {
     }
 
     @Test(arguments: [TestCaptureFailureKind.overflow, .analyzer, .transport])
-    func captureFailureRollsBackComposerBeforeCancellationFinishes(failureKind: TestCaptureFailureKind) async throws {
+    func captureFailureKeepsTheTakeBeforeCancellationFinishes(failureKind: TestCaptureFailureKind) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1318,18 +1309,17 @@ struct VoiceInputManagerTests {
         )
         var draft = "Keep exact draft"
         var prefix: String?
-        var suppressed = false
         var focusID = 0
-        var rollbackCount = 0
+        var commits = 0
         let text = DraftValue(get: { draft }, set: {
             draft = $0
-            if $0 == "Keep exact draft" { rollbackCount += 1 }
+            commits += 1
         })
         _ = try await ComposerShared.startVoiceInput(
             manager: manager, keyboardLanguage: "en-US", owner: .inlineComposer,
             baseText: draft, setText: text.set,
             setTextBeforeRecording: { prefix = $0 },
-            setSuppressKeyboard: { suppressed = $0 },
+            setSuppressKeyboard: { _ in },
             getFocusRequestID: { focusID }, setFocusRequestID: { focusID = $0 },
             playActivationHaptic: {}
         )
@@ -1342,10 +1332,9 @@ struct VoiceInputManagerTests {
 
         #expect(manager.captureFailure?.take == take)
         #expect(ComposerShared.captureFailure(manager, owner: .expandedComposer) != nil)
-        #expect(draft == "Keep exact draft")
+        #expect(draft == "Keep exact draft incomplete words")
         #expect(prefix == nil)
-        #expect(!suppressed)
-        #expect(rollbackCount == 1)
+        #expect(commits == 1)
         #expect(manager.state == .processing)
         #expect(await manager.stopRecording().isEmpty)
         await manager.cancelRecording()
@@ -1356,10 +1345,9 @@ struct VoiceInputManagerTests {
         #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
         #expect(session.cancelCallCount == 1)
         #expect(access.deactivateAudioSessionCallCount == 1)
-        #expect(rollbackCount == 1)
+        #expect(commits == 1, "The drain's end must not write the draft again over later edits")
         if case .error(let message) = manager.state {
             #expect(message.contains(failureKind.messageFragment))
-            #expect(message.contains("discarded"))
         } else {
             Issue.record("Fatal capture errors must remain a failed take, not idle")
         }
@@ -1371,7 +1359,7 @@ struct VoiceInputManagerTests {
     }
 
     @Test(arguments: TestCaptureFailureKind.allCases, [(false, false), (false, true), (true, false), (true, true)])
-    func failureDuringStopCannotReturnOrCommitIncompleteTranscript(
+    func failureDuringStopKeepsTheTextSoFar(
         failureKind: TestCaptureFailureKind, finalization: (Bool, Bool)
     ) async throws {
         let (composerStop, suspendFlush) = finalization
@@ -1399,11 +1387,7 @@ struct VoiceInputManagerTests {
         )
         var draft = "Keep exact draft"
         var prefix: String?
-        var rollbackCount = 0
-        let text = DraftValue(get: { draft }, set: {
-            draft = $0
-            if $0 == "Keep exact draft" { rollbackCount += 1 }
-        })
+        let text = DraftValue(get: { draft }, set: { draft = $0 })
         let prefixBinding = DraftValue(get: { prefix }, set: { prefix = $0 })
         _ = try await ComposerShared.startVoiceInput(
             manager: manager, keyboardLanguage: "en-US", owner: .inlineComposer,
@@ -1422,24 +1406,23 @@ struct VoiceInputManagerTests {
                     setText: text.set,
                     getTextBeforeRecording: prefixBinding.get, setTextBeforeRecording: prefixBinding.set
                 )
-                return ""
+                return draft
             }
             return await manager.stopRecording()
         }
         await flushFailed.wait()
         if suspendFlush {
             #expect(await waitForMainActorCondition { manager.captureFailure != nil })
-            #expect(draft == "Keep exact draft", "Rollback must not wait for analyzer finalization")
             #expect(manager.state == .processing)
             await manager.cancelRecording()
             #expect(await manager.stopRecording().isEmpty)
             #expect(access.deactivateAudioSessionCallCount == 0)
             await releaseFlush.open()
         }
-        #expect(await stop.value.isEmpty)
-        #expect(draft == "Keep exact draft")
-        #expect(prefix == nil)
-        #expect(rollbackCount == 1)
+        // A take that fails while finishing keeps what it heard, the final
+        // segment that arrived before the failure included.
+        #expect(await stop.value == (composerStop ? "Keep exact draft incomplete final" : "incomplete final"))
+        if composerStop { #expect(prefix == nil) }
         #expect(manager.currentTranscript.isEmpty)
         #expect(manager.captureFailure != nil)
         #expect(ComposerShared.captureFailure(manager, owner: .inlineComposer) != nil)
@@ -1510,15 +1493,13 @@ struct VoiceInputManagerTests {
         let didReturn = await waitForMainActorCondition { returned }
         #expect(didReturn, "Stop must return while incoming messages remain open forever")
         guard didReturn else { stop.cancel(); return }
-        #expect(await stop.value.isEmpty)
-        #expect(draft == "Keep exact draft")
-        #expect(prefix == nil)
+        #expect(await stop.value == "incomplete preview", "A failed finish keeps the text the take had")
+        #expect(draft == "Keep exact draft incomplete preview")
         #expect(manager.currentTranscript.isEmpty)
         #expect(manager.captureFailure != nil)
         if case .error(let message) = manager.state {
             #expect(message.contains("Dictation couldn’t continue"))
             #expect(!message.contains("Dictation connection lost"))
-            #expect(message.contains("discarded"))
         } else { Issue.record("Fatal Stop must leave a persistent error") }
         #expect(!manager.ownsCaptureAudioSession)
         #expect(!manager._testOperationInFlight)
@@ -1545,8 +1526,97 @@ struct VoiceInputManagerTests {
         withExtendedLifetime((incoming.continuation, retryIncoming.continuation)) {}
     }
 
+    /// The owner's bug: a phone call mid-dictation cleared every dictated word. Whatever
+    /// ends the take (a call, the connection dropping), the composer keeps the words the
+    /// person saw, those still settling included. The end of the interruption starts
+    /// nothing, and the next take appends to the kept words. Leaving the app ends nothing.
+    @Test(arguments: TestDictationInterruption.allCases)
+    func interruptedTakeStaysInTheComposerAndTheNextTakeAppends(_ interruption: TestDictationInterruption) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let systemEvents = NotificationCenter()
+        var takes: [MockVoiceSession] = []
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in
+            let take = MockVoiceSession()
+            // A starved run can reach the stall watch; its rebuild keeps the take going.
+            take.rebuildAudioCaptureError = nil
+            takes.append(take)
+            return take
+        }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            systemEvents: systemEvents
+        )
+        // The chat's composer owner, fed its draft the way the chat feeds it.
+        var content = ComposerBarContent.testDefault()
+        content.text = "Typed first"
+        content.voiceInputManager = manager
+        let screen = ComposerOwnerTestScreen(content: content)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window); window.rootViewController = nil }
+        screen.view.layoutIfNeeded()
+        screen.composer.updatePropertiesIfNeeded()
+        let views = captureFailureSubviews(screen.view)
+        let mic = try #require(views.first { $0.accessibilityIdentifier == "chat.voiceInput" } as? UIControl)
+        let editor = try #require(views.first { $0.accessibilityIdentifier == "chat.input" } as? UITextView)
+
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
+        let first = try #require(takes.first)
+        first.yieldEvent(.appendFinalTranscript("hello there"))
+        // Still settling, but already on screen.
+        first.yieldEvent(.partialTranscript(" general"))
+        #expect(await waitForMainActorCondition { editor.text == "Typed first hello there general" })
+        // Background audio keeps a take recording with the phone locked or another
+        // app in front: he dictates while driving.
+        systemEvents.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { manager.isRecording })
+
+        switch interruption {
+        case .audioSession:
+            systemEvents.post(
+                name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+            )
+        case .backendDrop:
+            first.finishEvents(throwing: VoiceInputError.internalError("Dictation connection lost"))
+        }
+        #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession }, "The take must stop")
+        #expect(screen.content.text == "Typed first hello there general")
+        #expect(screen.content.textBeforeRecording == nil)
+        #expect(await waitForMainActorCondition { editor.text == "Typed first hello there general" })
+
+        // The interruption's end, even one that allows resuming, starts nothing.
+        systemEvents.post(
+            name: AVAudioSession.interruptionNotification, object: nil,
+            userInfo: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue,
+                AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue,
+            ]
+        )
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { !manager.ownsCaptureAudioSession })
+        #expect(takes.count == 1)
+
+        // The mic dictates on after the kept words.
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
+        #expect(takes.count == 2)
+        let second = try #require(takes.last)
+        second.yieldEvent(.appendFinalTranscript("and more"))
+        #expect(await waitForMainActorCondition { editor.text == "Typed first hello there general and more" })
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
+        #expect(screen.content.text == "Typed first hello there general and more")
+    }
+
     @Test(arguments: [false, true], ["route", "overflow", "overflow_stop", "analyzer", "transport_stop"])
-    func mountedComposerShowsPersistentCaptureFailureAndRollsBackEditor(expanded: Bool, failureKind: String) async throws {
+    func mountedComposerKeepsTheFailedTakeAndShowsItsNotice(expanded: Bool, failureKind: String) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1557,8 +1627,6 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         let draft = CaptureFailureTestDraft()
-        let text = DraftValue(get: { draft.text }, set: { draft.text = $0 })
-        let prefix = DraftValue(get: { draft.prefix }, set: { draft.prefix = $0 })
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
@@ -1602,13 +1670,15 @@ struct VoiceInputManagerTests {
         window.makeKeyAndVisible()
         defer { hideTestWindow(window); window.rootViewController = nil }
         hostView.layoutIfNeeded()
-        try await manager.startRecording(
-            keyboardLanguage: "en-US",
-            source: expanded ? "expanded_mic_tap" : "inline_mic_tap"
-        )
-        session.yieldEvent(.partialTranscript("discard these words"))
+        // The composer's own mic, so the take and its end belong to the composer.
+        let mic = try #require(captureFailureSubviews(hostView).first {
+            $0.accessibilityIdentifier == (expanded ? "expanded.voiceInput" : "chat.voiceInput")
+        } as? UIControl)
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
+        session.yieldEvent(.partialTranscript("keep these words"))
         let previewed = await waitForTestCondition(timeoutMs: 1000) {
-            await MainActor.run { draft.text.contains("discard these words") }
+            await MainActor.run { draft.text.contains("keep these words") }
         }
         #expect(previewed)
         switch failureKind {
@@ -1616,29 +1686,27 @@ struct VoiceInputManagerTests {
             session.finishEvents(throwing: AudioEngineHelper.captureOverflowError)
         case "overflow_stop":
             session.stopHandler = { session.finishEvents(throwing: AudioEngineHelper.captureOverflowError) }
-            #expect(await manager.stopRecording().isEmpty)
+            mic.sendActions(for: .touchUpInside)
         case "analyzer":
             session.finishEvents(throwing: TestVoiceError("Analyzer failed"))
         case "transport_stop":
             session.stopHandler = { session.finishEvents(throwing: URLError(.networkConnectionLost)) }
-            #expect(await manager.stopRecording().isEmpty)
+            mic.sendActions(for: .touchUpInside)
         default:
             await manager.handleLostBluetoothRoute(
                 rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                 previousHadBluetooth: true
             )
         }
-        let restored = await waitForTestCondition(timeoutMs: 1000) {
-            await MainActor.run { draft.text == "Keep draft " && draft.prefix == nil }
+        let kept = await waitForTestCondition(timeoutMs: 1000) {
+            await MainActor.run { draft.text == "Keep draft keep these words" && draft.prefix == nil }
         }
-        #expect(restored, "The mounted composer's observer must commit draft rollback")
+        #expect(kept, "The mounted composer keeps the failed take's words: \(draft.text)")
         hostView.layoutIfNeeded()
         let editors = captureFailureSubviews(hostView).compactMap { $0 as? UITextView }
-        #expect(editors.contains { $0.text == "Keep draft " }, "Visible UIKit editor must match the retained draft")
+        #expect(editors.contains { $0.text == "Keep draft keep these words" }, "Visible UIKit editor must match the kept draft")
         let owner: ComposerShared.VoiceInputOwner = expanded ? .expandedComposer : .inlineComposer
         let failure = try #require(ComposerShared.captureFailure(manager, owner: owner))
-        #expect(failure.message.contains("discarded"))
-        #expect(failure.message.contains("earlier draft was kept"))
         // Every kind ends in the same captureFailure state, so the view tree proves each one
         // shows the notice. Pixels (OCR) are checked once per presentation: that the notice
         // really paints, and stays legible at a large text size, does not depend on the kind.
@@ -1658,10 +1726,10 @@ struct VoiceInputManagerTests {
         let noticeViews = captureFailureSubviews(notice)
         let noticeLabels = noticeViews.compactMap { ($0 as? UILabel)?.text }
         #expect(noticeLabels.contains("Dictation stopped"))
-        #expect(noticeLabels.contains { $0.contains("take was discarded") && $0.contains("earlier draft was kept") },
-                "Visible failure must explain transcript disposition")
-        #expect(noticeViews.contains { ($0 as? UIButton)?.accessibilityLabel == "Retry dictation" },
-                "Recovery action must be present")
+        #expect(noticeLabels.contains(failure.message), "Visible failure must say why and what happened to the words")
+        let retryButton = try #require(noticeViews.compactMap { $0 as? UIButton }.first {
+            $0.accessibilityLabel == "Retry dictation"
+        }, "Recovery action must be present")
         if failureKind == "route" {
             let screenshot = UIGraphicsImageRenderer(bounds: hostView.bounds).image { _ in
                 hostView.drawHierarchy(in: hostView.bounds, afterScreenUpdates: true)
@@ -1675,30 +1743,24 @@ struct VoiceInputManagerTests {
             try VNImageRequestHandler(cgImage: image).perform([recognize])
             let visibleText = (recognize.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
             #expect(visibleText.contains("Dictation stopped"), "Failure title must actually render: \(visibleText)")
-            #expect(visibleText.contains("take was discarded"), "Visible failure must explain transcript disposition")
-            #expect(visibleText.contains("earlier draft was kept"))
+            #expect(visibleText.contains("was kept"), "Visible failure must say the words were kept")
             #expect(visibleText.contains("Retry dictation"), "Recovery action must actually render")
         }
         #expect(ComposerShared.captureFailure(manager, owner: .askCard) == nil)
-        // Later typing must not be rolled back by the other presentation.
-        draft.text = "Keep draft and new typing"
-        ComposerShared.discardFailedTake(
-            manager: manager, owner: .expandedComposer,
-            setText: text.set,
-            getTextBeforeRecording: prefix.get, setTextBeforeRecording: prefix.set,
-            setSuppressKeyboard: { _ in }
-        )
-        #expect(draft.text == "Keep draft and new typing")
-        #expect(ComposerShared.captureFailure(manager, owner: .expandedComposer) == failure)
-        // Rollback is synchronous; capture cancellation is not. OCR/layout can
+        // Keeping the words is synchronous; capture cancellation is not. OCR/layout can
         // keep MainActor busy, so wait for the drain rather than retrying merely
-        // because the earlier draft and error notice have already rendered.
+        // because the kept draft and error notice have already rendered.
         #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
         let retry = MockVoiceSession()
         provider.makeSessionHandler = { _, _ in retry }
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "expanded_mic_tap")
+        retryButton.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
         #expect(manager.captureFailure == nil)
-        #expect(manager.state == .recording)
+        retry.yieldEvent(.partialTranscript("and more"))
+        let appended = await waitForTestCondition(timeoutMs: 1000) {
+            await MainActor.run { draft.text == "Keep draft keep these words and more" }
+        }
+        #expect(appended, "Retry dictates after the kept words: \(draft.text)")
         await manager.cancelRecording()
     }
 
@@ -2304,7 +2366,7 @@ struct VoiceInputManagerTests {
 
         #expect(await waitForMainActorCondition {
             if case .error(let message) = manager.state {
-                return message.contains("Dictation couldn’t continue") && message.contains("This take was discarded")
+                return message.contains("Dictation couldn’t continue")
             }
             return false
         })
@@ -2312,7 +2374,6 @@ struct VoiceInputManagerTests {
         #expect(manager.currentTranscript.isEmpty)
         #expect(manager.activeEngine == nil)
         #expect(manager.captureFailure?.source == "test")
-        #expect(manager.captureFailure?.message.contains("earlier draft was kept") == true)
     }
 
     @Test func startRecordingFailureCleansUpAudioSessionAndRethrows() async {
@@ -2774,7 +2835,7 @@ struct VoiceInputManagerTests {
     }
 
     /// A final the server marked incomplete keeps its text in the draft and
-    /// shows the dictation notice, without the failed-take rollback.
+    /// shows the dictation notice.
     @Test func incompleteFinalKeepsTakeTextAndShowsNotice() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
@@ -2808,21 +2869,9 @@ struct VoiceInputManagerTests {
         #expect(manager.state == .idle)
         let notice = try #require(ComposerShared.captureFailure(manager, owner: owner))
         #expect(notice.message == VoiceInputManager.incompleteTakeMessage)
-        #expect(!notice.discardsTake)
-
-        // Neither rollback path restores the pre-take draft.
         #expect(ComposerShared.currentComposerText(
             storedText: draft, textBeforeRecording: "note: ", manager: manager, owner: owner
         ) == "note: hello wor")
-        ComposerShared.discardFailedTake(
-            manager: manager,
-            owner: owner,
-            setText: { draft = $0 },
-            getTextBeforeRecording: { "note: " },
-            setTextBeforeRecording: { _ in },
-            setSuppressKeyboard: { _ in }
-        )
-        #expect(draft == "note: hello wor")
     }
 
     /// Verifies that stopRecording returns the correct transcript even when
@@ -3335,8 +3384,8 @@ private final class BufferedAnalyzerTestSession: VoiceTranscriptionSession {
 
 @MainActor @Observable
 private final class CaptureFailureTestDraft {
-    var text = "Keep draft "
-    var prefix: String? = "Keep draft "
+    var text = "Keep draft"
+    var prefix: String?
 }
 
 @MainActor

@@ -248,8 +248,8 @@ struct NoticeDismissTimerTests {
 @MainActor
 @Suite("Dictation failure notice dismissal")
 struct DictationFailureNoticeTests {
-    /// A manager whose take just failed, with the draft rolled back as the
-    /// composer does.
+    /// A manager whose take just failed, with the take's words kept in the draft as
+    /// the composer keeps them.
     private func failedManager(_ clock: ManualNoticeClock) async throws -> (VoiceInputManager, draft: () -> String) {
         AppPreferences.Voice.setEngineMode(.onDevice)
         let session = MockVoiceSession()
@@ -261,10 +261,11 @@ struct DictationFailureNoticeTests {
             noticeEnvironment: clock.environment
         )
         var draft = "Keep exact draft"
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onCaptureFailure: {
-            draft = "Keep exact draft"
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { heard in
+            draft = "Keep exact draft " + heard
         })
-        draft += " incomplete"
+        session.yieldEvent(.partialTranscript("kept words"))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "kept words" })
         try await TestCaptureFailureKind.analyzer.finish(session)
         #expect(await waitForMainActorCondition { manager.captureFailure != nil })
         return (manager, { draft })
@@ -277,7 +278,7 @@ struct DictationFailureNoticeTests {
 
         clock.advance(by: NoticeDismiss.duration)
         #expect(await waitForMainActorCondition { manager.captureFailure == nil })
-        #expect(draft() == "Keep exact draft")
+        #expect(draft() == "Keep exact draft kept words")
     }
 
     @Test func dismissClearsTheNoticeAndLeavesRetryWorking() async throws {

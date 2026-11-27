@@ -39,13 +39,7 @@ struct AppleOnDeviceCaptureStartupTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
         manager.setEngineMode(.onDevice)
-        var draft = "earlier draft"
-        var rollbacks = 0
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onCaptureFailure: {
-            draft = "earlier draft"
-            rollbacks += 1
-        })
-        draft += " incomplete take"
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         let format = try #require(AVAudioFormat(
             commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false
         ))
@@ -74,7 +68,6 @@ struct AppleOnDeviceCaptureStartupTests {
         #expect(manager.ownsCaptureAudioSession, "Stop must retain ownership until cancellation finishes")
         #expect(access.deactivateAudioSessionCallCount == 0)
         #expect(delayed.cancelCalls == 0, "The processing error consumer must not compete with Stop")
-        #expect(draft == "earlier draft" && rollbacks == 1)
         await releaseCancellation.open()
         let didReturn = await waitForMainActorCondition { returned }
         print("Stop handoff evidence: terminal_error=\(manager.captureFailure != nil) analyzer_cancellations=\(cancellations) stop_returned=\(didReturn) capture_owned=\(manager.ownsCaptureAudioSession)")

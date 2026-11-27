@@ -45,16 +45,12 @@ struct VoiceCaptureTakeIdentity: Hashable, Sendable {
     let composerGeneration: Int
 }
 
+/// Why a take ended short: it failed, or the server said its text may be incomplete.
+/// The take's text stays with its composer either way; this is only the notice.
 struct VoiceCaptureFailure: Equatable, Sendable {
     let take: VoiceCaptureTakeIdentity
     let source: String
     let message: String
-    /// True for a take that finished with its text kept (the server said the text
-    /// may be incomplete): the notice shows, but nothing rolls the draft back.
-    var keepsTake = false
-
-    /// The take's text is withdrawn and the draft from before it is restored.
-    var discardsTake: Bool { !keepsTake }
 }
 
 /// On-device speech-to-text using `SpeechAnalyzer` (iOS 26+).
@@ -474,9 +470,7 @@ final class VoiceInputManager {
     }
     /// The failed take's notice. It auto-dismisses like every transient notice
     /// (kept under VoiceOver because it offers Retry) and the person can
-    /// dismiss it. Neither loses anything: the earlier draft was already
-    /// restored when the take failed, or, for a kept take (`keepsTake`), the
-    /// take's text is already in the draft.
+    /// dismiss it. Neither loses anything: the take's text is already in the draft.
     private(set) var captureFailure: VoiceCaptureFailure? {
         didSet {
             guard captureFailure != oldValue else { return }
@@ -519,7 +513,9 @@ final class VoiceInputManager {
         guard let take = captureFailure?.take else { return }
         captureFailureTimer.setPaused(interacting, for: take)
     }
-    @ObservationIgnored private var captureFailureHandler: (@MainActor () -> Void)?
+    /// The take's caller keeps its text here when the take ends without that caller's
+    /// Stop or Cancel (`startRecording(onInterrupted:)`). One call per take at most.
+    @ObservationIgnored private var interruptionHandler: (@MainActor (String) -> Void)?
     private struct CaptureReleaseObserver {
         let isPlaybackActive: @MainActor () -> Bool
         let restorePlaybackSession: @MainActor () -> Bool
@@ -747,7 +743,7 @@ final class VoiceInputManager {
     private var composerOwner: VoiceComposerOwner?
     private var composerGeneration = 0
     #if os(iOS)
-    @ObservationIgnored nonisolated(unsafe) private var audioRouteChangeObserver: (any NSObjectProtocol)?
+    @ObservationIgnored nonisolated(unsafe) private var systemEventObservers: [any NSObjectProtocol] = []
     #endif
 
     // MARK: - Init
@@ -756,10 +752,17 @@ final class VoiceInputManager {
     /// sessions; Chat and Quick Session never dictate at once, so they share this
     /// manager. Each take still builds a fresh analyzer — a transcriber is invalid
     /// after finalize.
-    static let shared = VoiceInputManager(screenAwakeController: ScreenAwakeController.shared)
+    static let shared = VoiceInputManager(
+        screenAwakeController: ScreenAwakeController.shared,
+        systemEvents: .default
+    )
 
     /// Extra instances (tests, previews) stay silent unless a controller is injected.
     @ObservationIgnored private let screenAwakeController: ScreenAwakeController?
+    /// Where the audio session's route changes and interruptions arrive
+    /// (`observeSystemEvents`). Extra instances hear none unless given a center, so one
+    /// test's posted event never ends another test's take.
+    @ObservationIgnored private let systemEvents: NotificationCenter?
 
     init(
         providerRegistry: VoiceProviderRegistry = .makeDefault(),
@@ -767,6 +770,7 @@ final class VoiceInputManager {
         sessionMonitor: VoiceInputSessionMonitor = VoiceInputSessionMonitor(),
         systemAccess: any VoiceInputSystemAccessing = VoiceInputSystemAccess.live,
         screenAwakeController: ScreenAwakeController? = nil,
+        systemEvents: NotificationCenter? = nil,
         noticeEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment()
     ) {
         self.providerRegistry = providerRegistry
@@ -774,20 +778,21 @@ final class VoiceInputManager {
         self.sessionMonitor = sessionMonitor
         self.systemAccess = systemAccess
         self.screenAwakeController = screenAwakeController
+        self.systemEvents = systemEvents
         captureFailureTimer = NoticeDismissTimer(environment: noticeEnvironment) { [weak self] take in
             guard self?.captureFailure?.take == take else { return }
             self?.dismissCaptureFailure()
         }
         loadPreferences()
         #if os(iOS)
-        observeAudioRouteChanges()
+        if let systemEvents { observeSystemEvents(systemEvents) }
         #endif
     }
 
     deinit {
         #if os(iOS)
-        if let audioRouteChangeObserver {
-            NotificationCenter.default.removeObserver(audioRouteChangeObserver)
+        for observer in systemEventObservers {
+            systemEvents?.removeObserver(observer)
         }
         #endif
     }
@@ -1097,16 +1102,23 @@ final class VoiceInputManager {
     /// Start recording and streaming transcription.
     /// Pass `keyboardLanguage` from the text view's `textInputMode?.primaryLanguage`
     /// to match the user's active keyboard. Falls back to device locale when nil.
+    ///
+    /// `onInterrupted` gets the take's text when the take ends without the caller's
+    /// Stop or Cancel: a call, Siri or another app took the audio session, or the
+    /// microphone, speech backend or connection failed. The text is everything
+    /// recognised so far, the words still settling included; the caller keeps it, as
+    /// it keeps Stop's. Leaving the app does not end a take: background audio keeps
+    /// it recording with the phone locked or another app in front.
     func startRecording(
         keyboardLanguage: String? = nil, source: String = "unknown",
-        onCaptureFailure: (@MainActor () -> Void)? = nil
+        onInterrupted: (@MainActor (String) -> Void)? = nil
     ) async throws {
         try validateStartAdmission()
         // A CallKit call iOS still lists after its Live Voice call ended keeps a Bluetooth
         // headset in call mode, and this take would record near-silence through it.
         liveVoiceCalls?.systemCall.endLeftoverCalls(phase: .dictationStart)
         captureFailure = nil
-        captureFailureHandler = onCaptureFailure
+        interruptionHandler = onInterrupted
         nextStartRequestID += 1
         let requestID = nextStartRequestID
         activeStartRequestID = requestID
@@ -1323,7 +1335,8 @@ final class VoiceInputManager {
     static let incompleteTakeMessage = "The end of this take may be missing."
 
     /// Stop recording. Finalizes transcription and waits for last results.
-    /// Returns the final transcript captured before session teardown.
+    /// Returns the final transcript captured before session teardown; a take that
+    /// fails while finishing returns the text it had.
     @discardableResult
     func stopRecording() async -> String {
         guard state == .recording else {
@@ -1349,13 +1362,14 @@ final class VoiceInputManager {
         await sessionMonitor.stop()
 
         // The results callback latches every fatal error synchronously, including
-        // converter flush failure inside stop(). Stop alone owns this drain; never
-        // publish incomplete text or overwrite the failed take with success.
+        // converter flush failure inside stop(). Stop alone owns this drain: it keeps
+        // the text the take had and never overwrites the failed take with success.
         if let failure = captureFailure, failure.take == stoppingTake {
+            let heard = recognizedTranscript.text
             teardownSession()
             releaseAudioSessionAfterCapture()
             state = .error(failure.message)
-            return ""
+            return heard
         }
 
         let finalizeMs = finalizeStart.elapsedMs()
@@ -1375,8 +1389,7 @@ final class VoiceInputManager {
             captureFailure = VoiceCaptureFailure(
                 take: stoppingTake,
                 source: source,
-                message: Self.incompleteTakeMessage,
-                keepsTake: true
+                message: Self.incompleteTakeMessage
             )
         }
 
@@ -1414,6 +1427,28 @@ final class VoiceInputManager {
         emitDictationCancelTelemetry()
         operationInFlight = false
         state = .idle
+    }
+
+    /// A call, Siri or another app took the audio session: the take ends as the
+    /// person's Stop would end it, and its text goes to `onInterrupted`. A take still
+    /// starting has heard nothing and is cancelled. Nothing restarts when the
+    /// interruption ends; the mic waits for the person.
+    private func interruptTake() async {
+        switch state {
+        case .recording:
+            // A Stop already finishing the take delivers its text itself.
+            guard !operationInFlight else { return }
+            ClientLog.info("VoiceInput", "Dictation interrupted; finishing the take")
+            let keep = interruptionHandler
+            interruptionHandler = nil
+            let heard = await stopRecording()
+            keep?(heard)
+        case .preparingModel:
+            ClientLog.info("VoiceInput", "Dictation interrupted while starting")
+            await cancelRecording()
+        case .idle, .processing, .error:
+            break
+        }
     }
 
     // MARK: - Startup Timings (deferred telemetry)
@@ -1567,7 +1602,7 @@ final class VoiceInputManager {
                 guard let self, self.activeStartRequestID == requestID else { return }
                 // Must run before the monitor's results task completes, for
                 // analyzer/transport errors as well as overflow. An async latch
-                // lets Stop publish incomplete text before it observes failure.
+                // would let Stop end the take as a success and hide the failure.
                 self.failCaptureForSessionError(error)
             }
         )
@@ -1590,9 +1625,20 @@ final class VoiceInputManager {
     }
 
     #if os(iOS)
-    private func observeAudioRouteChanges() {
-        guard audioRouteChangeObserver == nil else { return }
-        audioRouteChangeObserver = NotificationCenter.default.addObserver(
+    private func observeSystemEvents(_ center: NotificationCenter) {
+        systemEventObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            // A call, Siri, an alarm or another app took the audio session. Its end
+            // (`.ended`) starts nothing: the person taps the mic to go on.
+            let type = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            guard type == .began else { return }
+            Task { @MainActor in await self?.interruptTake() }
+        })
+        systemEventObservers.append(center.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
             queue: .main
@@ -1613,7 +1659,7 @@ final class VoiceInputManager {
                     routeInputChanged: routeInputChanged
                 )
             }
-        }
+        })
     }
 
     func handleLostBluetoothRoute(rawReason: UInt?, previousHadBluetooth: Bool) async {
@@ -1768,19 +1814,23 @@ final class VoiceInputManager {
         let failedTake = currentCaptureTakeIdentity()
         let failedSource = activeRecordingSource
         let failureGeneration = nextStartRequestID
+        let heard = recognizedTranscript.text
         state = .processing
         clearActiveStartIdentity()
         let message: String
         if reason == .oldDeviceUnavailable, previousHadBluetooth {
-            message = "Bluetooth microphone disconnected. This take was discarded. Your earlier draft was kept. Reconnect or use the built-in microphone, then retry."
+            message = "Bluetooth microphone disconnected. What you said so far was kept. Reconnect it or use the built-in microphone, then retry."
         } else {
-            message = "The microphone route changed and dictation could not keep recording. This take was discarded. Your earlier draft was kept. Retry dictation."
+            message = "The microphone route changed and dictation couldn’t keep recording. What you said so far was kept."
         }
         if let failedTake, let failedSource {
             captureFailure = VoiceCaptureFailure(take: failedTake, source: failedSource, message: message)
-            captureFailureHandler?()
-            captureFailureHandler = nil
         }
+        // The caller keeps the take's text before the hardware drain suspends, so a
+        // Send during the drain sends it.
+        let keep = interruptionHandler
+        interruptionHandler = nil
+        keep?(heard)
         if let activeEngine {
             try? provider(for: activeEngine).cancelPreparation()
         }
@@ -1933,7 +1983,7 @@ final class VoiceInputManager {
     // MARK: - Cleanup
 
     private func teardownSession() {
-        captureFailureHandler = nil
+        interruptionHandler = nil
         #if os(iOS)
         stopCaptureHealthWatch()
         #endif
@@ -1977,17 +2027,22 @@ final class VoiceInputManager {
         let stopOwnsDrain = state == .processing
         let wasPreparing = state == .preparingModel
         // Converter, analyzer and transport details belong in diagnostics, not
-        // the composer's retry notice. All terminal takes preserve the same draft.
-        let message = "Dictation couldn’t continue. This take was discarded. Your earlier draft was kept. Retry dictation."
+        // the composer's retry notice. Every failed take keeps the text it had.
+        let message = "Dictation couldn’t continue. What you said so far was kept."
         let failure = VoiceCaptureFailure(take: take, source: source, message: message)
+        let heard = recognizedTranscript.text
         // Retire this take before any suspension. Route recovery, another error,
         // and a late startup completion must not publish competing outcomes.
         clearActiveStartIdentity()
         state = .processing
         captureFailure = failure
-        let rollback = captureFailureHandler
-        captureFailureHandler = nil
-        rollback?()
+        // A Stop finishing the take returns its text to the caller. Otherwise the
+        // caller keeps it now, before the hardware drain suspends.
+        if !stopOwnsDrain {
+            let keep = interruptionHandler
+            interruptionHandler = nil
+            keep?(heard)
+        }
         if wasPreparing, let activeEngine {
             try? provider(for: activeEngine).cancelPreparation()
         }
@@ -2002,7 +2057,7 @@ final class VoiceInputManager {
         metadata["error_kind"] = errorKind.rawValue
         metadata["error_domain"] = (error as NSError).domain
         metadata["error_code"] = String((error as NSError).code)
-        ClientLog.error("VoiceInput", "Dictation take discarded after fatal session error", metadata: metadata)
+        ClientLog.error("VoiceInput", "Dictation take ended by a fatal session error", metadata: metadata)
 
         // Cancelling a session already finalizing is not a second drain: its
         // cancel() may be a no-op. Keep ownership until stop() actually returns.

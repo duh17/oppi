@@ -838,6 +838,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
                     keyboardLanguage: inputTextView.textInputMode?.primaryLanguage,
                     owner: .reviewCommentInline,
                     baseText: inputTextView.text ?? "",
+                    setText: { [weak self] in self?.setBodyText($0) },
                     setTextBeforeRecording: { [weak self] in self?.setRecordingPrefix($0) },
                     setSuppressKeyboard: { [weak self] in self?.setKeyboardSuppression($0) },
                     // The review card has no focus counter; the keyboard

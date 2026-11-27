@@ -87,7 +87,6 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
     private var suppressKeyboard = false
     private var focusRequestID = 0
     private var keyboardLanguage: String?
-    private var lastCaptureFailureMessage: String?
     private var lastVoiceState: VoiceInputManager.State?
     private var lastTranscriptRevision: Int?
     private var lastNotifiedText: String?
@@ -252,16 +251,10 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     // MARK: - Voice
 
-    /// The inline bar's voice take: a failed take restores the draft, an
-    /// active take hides the keyboard, and the live transcript follows the
-    /// text typed before recording.
+    /// The inline bar's voice take: an active take hides the keyboard, and the
+    /// live transcript follows the text typed before recording.
     private func observeVoice(_ manager: VoiceInputManager?) {
         guard let manager else { return }
-        let failureMessage = ComposerShared.captureFailure(manager, owner: .inlineComposer)?.message
-        if failureMessage != lastCaptureFailureMessage {
-            lastCaptureFailureMessage = failureMessage
-            discardFailedVoiceTake()
-        }
         let state = manager.state
         if state != lastVoiceState {
             lastVoiceState = state
@@ -612,17 +605,6 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             for: text,
             isBusy: current?.isBusy ?? false,
             onFileSuggestionQuery: { [weak self] in self?.source?.composerFileSuggestionQuery($0) }
-        )
-    }
-
-    func discardFailedVoiceTake() {
-        ComposerShared.discardFailedTake(
-            manager: current?.voiceInputManager,
-            owner: .inlineComposer,
-            setText: textAccess.set,
-            getTextBeforeRecording: prefixAccess.get,
-            setTextBeforeRecording: prefixAccess.set,
-            setSuppressKeyboard: suppressAccess.set
         )
     }
 

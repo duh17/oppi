@@ -155,7 +155,6 @@ protocol ComposerBarHosting: AnyObject {
         onFailure: @escaping (String) -> Void
     )
     func notifyFileSuggestionContext(for text: String)
-    func discardFailedVoiceTake()
     func restoreKeyboardFromSuppression()
     var askAutoAdvanceController: AskInlineAutoAdvanceController? { get }
     /// The bar's fitted height changed outside the host's own update (the

@@ -1,0 +1,1 @@
+- **Client:** Dictation no longer clears what you said when something interrupts it. A phone call, Siri, another app taking the microphone, a lost microphone, or a dropped connection to the speech server now stops dictation with every word heard so far kept in the message; tap the microphone to continue after them.
