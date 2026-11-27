@@ -279,7 +279,11 @@ final class SessionContentAccess {
             worktreeID: scope.worktreeId,
             path: route.path
         )
-        return try await USDZLocalFileStore.shared.store(key: key, data: data)
+        return try await USDZLocalFileStore.shared.store(
+            key: key,
+            pathExtension: (route.path as NSString).pathExtension,
+            data: data
+        )
     }
 
     func loadTimedTextSidecar(

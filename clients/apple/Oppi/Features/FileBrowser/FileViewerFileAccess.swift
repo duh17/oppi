@@ -275,7 +275,11 @@ struct FileViewerFileAccess {
             worktreeID: worktreeId,
             path: path
         )
-        return try await USDZLocalFileStore.shared.store(key: key, data: data)
+        return try await USDZLocalFileStore.shared.store(
+            key: key,
+            pathExtension: (path as NSString).pathExtension,
+            data: data
+        )
     }
 
     private func markdownMediaSource(

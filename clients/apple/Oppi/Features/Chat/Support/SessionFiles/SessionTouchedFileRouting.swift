@@ -255,7 +255,11 @@ struct SessionTouchedFileOrigin: Equatable {
                     worktreeID: nil,
                     path: embed.filePath
                 )
-                return try await USDZLocalFileStore.shared.store(key: key, data: data)
+                return try await USDZLocalFileStore.shared.store(
+                    key: key,
+                    pathExtension: (embed.filePath as NSString).pathExtension,
+                    data: data
+                )
             },
             makeTimedTextSidecar: { mediaPath, kind, _ in
                 await origin.loadTimedText(api: api, workspaceId: workspaceId, mediaPath: mediaPath, kind: kind)

@@ -66,7 +66,7 @@ Do not inline base64 media in Markdown or `details`, and do not write generated 
 
 ## Markdown embeds
 
-In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, or USDZ file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links.
+In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an existing image, audio, video, or 3D model file that Oppi can serve: a workspace or worktree file, or a file on the server's host. `[[file]]` and `[label](file)` stay links. PDFs and other types are always links.
 
 | Source | Result |
 |---|---|
@@ -80,7 +80,7 @@ In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an
 - **Video** shows a still frame and a play button. Caption files beside the video (`clip.vtt`, `clip.en.srt`, `.ass`, `.ssa`) overlay playback.
 - **Audio** (`wav`, `mp3`, `m4a`, `m4b`, `aac`, `flac`, `ogg`, `opus`, `caf`) shows a compact player. Expanding it opens the full-screen player, with lyrics from a sidecar beside the file (`song.lrc`, `.vtt`, `.srt`, `.ass`, `.ssa`), chapters from M4B metadata, playback speed, and a sleep timer.
 - **Scripts:** a WebVTT sidecar that names speakers (`<v Narrator>Night fell.</v>`) is shown as a script with the cast, for audiobooks and audio dramas.
-- **USDZ** shows a 3D model. Tap **Interact** to orbit and zoom.
+- **3D models** (`usdz`, `usd`, `usda`, `usdc`, `reality`, `stl`, `obj`, `ply`, `abc`) show in the [3D viewer](../viewers.md#3d-models). Tap **Interact** to orbit and zoom, **Expand** for full screen.
 - In a table cell or a heading, an embed shows as a file link.
 
 ## Rules

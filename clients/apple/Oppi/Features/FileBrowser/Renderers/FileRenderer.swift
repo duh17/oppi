@@ -67,7 +67,7 @@ enum FileRendererRegistry {
         case .audio: AudioFileRenderer.self
         case .video: VideoFileRenderer.self
         case .pdf: PDFFileRenderer.self
-        case .usdz: USDZFileRenderer.self
+        case .model3D: USDZFileRenderer.self
         case .book: BookFileRenderer.self
         case .binary: BinaryFileRenderer.self
         case .text: nil

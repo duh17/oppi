@@ -70,6 +70,13 @@ enum FileKindTable {
         // Documents and scenes the phone renders itself
         Row(["pdf"], .pdf),
         Row(["usdz"], .usdz),
+        Row(["usd", "usda", "usdc"], .usd),
+        // Not a `public.3d-content` type, so Share names it by its MIME type.
+        Row(["reality"], .reality, mimeType: "model/vnd.reality"),
+        Row(["stl"], .stl),
+        Row(["obj"], .obj),
+        Row(["ply"], .ply),
+        Row(["abc"], .alembic),
         Row(["epub"], .book),
 
         // Binary

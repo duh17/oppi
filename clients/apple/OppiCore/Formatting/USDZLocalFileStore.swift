@@ -1,6 +1,8 @@
 import Foundation
 
-/// Retains downloaded `.usdz` bytes on disk until every consumer releases them.
+/// Retains downloaded 3D-model bytes (`.usdz`, `.stl`, …) on disk until every
+/// consumer releases them. The file keeps the source's extension, because the
+/// loader picks RealityKit or Model I/O by it.
 ///
 /// Inline and full-screen viewers share one file. RealityKit loading stays in
 /// the platform UI layer; this store is Foundation-only.
@@ -35,7 +37,8 @@ actor USDZLocalFileStore {
         ].joined(separator: "|")
     }
 
-    func store(key: String, data: Data) throws -> Handle {
+    /// `pathExtension` is the source file's, as in `(path as NSString).pathExtension`.
+    func store(key: String, pathExtension: String, data: Data) throws -> Handle {
         if var existing = entries[key] {
             existing.retainCount += 1
             try data.write(to: existing.url, options: .atomic)
@@ -43,7 +46,8 @@ actor USDZLocalFileStore {
             return Handle(key: key, url: existing.url)
         }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("oppi-usdz-\(UUID().uuidString).usdz", isDirectory: false)
+            .appendingPathComponent("oppi-model-\(UUID().uuidString)", isDirectory: false)
+            .appendingPathExtension(pathExtension.lowercased())
         try data.write(to: url, options: .atomic)
         entries[key] = Entry(url: url, retainCount: 1)
         return Handle(key: key, url: url)

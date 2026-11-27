@@ -24,7 +24,11 @@ final class USDZFileRenderer: FileRenderer {
             worktreeID: access.worktreeId,
             path: access.revision.map { "\($0):\(file.path)" } ?? file.path
         )
-        let handle = try await USDZLocalFileStore.shared.store(key: key, data: read.data)
+        let handle = try await USDZLocalFileStore.shared.store(
+            key: key,
+            pathExtension: (file.path as NSString).pathExtension,
+            data: read.data
+        )
         guard file.isCurrent() else {
             await USDZLocalFileStore.shared.release(handle)
             return nil

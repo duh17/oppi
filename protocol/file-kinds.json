@@ -3,6 +3,6 @@
   "audio": ["aac", "caf", "flac", "m4a", "m4b", "mp3", "ogg", "opus", "wav"],
   "video": ["avi", "m4v", "mov", "mp4", "webm"],
   "pdf": ["pdf"],
-  "usdz": ["usdz"],
+  "model3d": ["abc", "obj", "ply", "reality", "stl", "usd", "usda", "usdc", "usdz"],
   "book": ["epub"]
 }

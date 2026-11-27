@@ -127,7 +127,7 @@ const TEXT_FILENAMES = new Set([
  * picks its size cap (`browseSizeLimit`). `text` covers anything unrecognised.
  */
 export type FileKindClass =
-  "image" | "pdf" | "usdz" | "book" | "audio" | "video" | "playlist" | "text";
+  "image" | "pdf" | "model3d" | "book" | "audio" | "video" | "playlist" | "text";
 
 interface FileKindRow {
   readonly kind: FileKindClass;
@@ -162,7 +162,16 @@ export const FILE_KINDS: readonly FileKindRow[] = [
   { kind: "text", contentType: "text/xml; charset=utf-8", extensions: [".xml"] },
   { kind: "text", contentType: "text/csv; charset=utf-8", extensions: [".csv"] },
   { kind: "pdf", contentType: "application/pdf", extensions: [".pdf"] },
-  { kind: "usdz", contentType: "model/vnd.usdz+zip", extensions: [".usdz"] },
+  // 3D models the phone opens natively: RealityKit's USD and Reality files and
+  // Model I/O's STL, OBJ, PLY, and Alembic. `x-` types have no IANA registration.
+  { kind: "model3d", contentType: "model/vnd.usdz+zip", extensions: [".usdz"] },
+  { kind: "model3d", contentType: "model/vnd.usda", extensions: [".usda"] },
+  { kind: "model3d", contentType: "model/x-usd", extensions: [".usd", ".usdc"] },
+  { kind: "model3d", contentType: "model/vnd.reality", extensions: [".reality"] },
+  { kind: "model3d", contentType: "model/stl", extensions: [".stl"] },
+  { kind: "model3d", contentType: "model/obj", extensions: [".obj"] },
+  { kind: "model3d", contentType: "model/x-ply", extensions: [".ply"] },
+  { kind: "model3d", contentType: "model/x-alembic", extensions: [".abc"] },
   { kind: "book", contentType: "application/epub+zip", extensions: [".epub"] },
   { kind: "text", contentType: TEXT_PLAIN, extensions: TEXT_EXTENSIONS },
 
@@ -205,10 +214,9 @@ for (const row of FILE_KINDS) {
 
 /** Kinds whose content type is one fixed string, not a `type/` prefix. */
 const FILE_KIND_BY_EXACT_CONTENT_TYPE = new Map<string, FileKindClass>(
-  FILE_KINDS.filter((row) => ["pdf", "usdz", "book", "playlist"].includes(row.kind)).map((row) => [
-    row.contentType,
-    row.kind,
-  ]),
+  FILE_KINDS.filter((row) => ["pdf", "model3d", "book", "playlist"].includes(row.kind)).map(
+    (row) => [row.contentType, row.kind],
+  ),
 );
 
 export const SEARCH_IGNORE_DIRS = new Set([

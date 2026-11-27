@@ -77,8 +77,9 @@ indirect enum MarkdownInline: Equatable, Sendable {
     /// Oppi-native `![[audio-file]]` / `![](audio-file)` embed. Produced by the
     /// wiki-link rewriter after origin and file-type checks succeed.
     case audioEmbed(MarkdownAudioEmbed)
-    /// Oppi-native `![[usdz-file]]` / `![](usdz-file)` embed. Produced by the
-    /// wiki-link rewriter after origin and file-type checks succeed.
+    /// Oppi-native `![[model.usdz]]` / `![](model.stl)` 3D-model embed (any
+    /// `FilePreviewCategory.model3D` file). Produced by the wiki-link rewriter
+    /// after origin and file-type checks succeed.
     case usdzEmbed(MarkdownUSDZEmbed)
     case softBreak
     case hardBreak

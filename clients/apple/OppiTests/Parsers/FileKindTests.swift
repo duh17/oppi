@@ -63,6 +63,13 @@ struct FileKindTests {
         ("counties.topojson", .topojson),
         ("IMG_0001.HEIC", .image),
         ("models/SCENE.USDZ", .usdz),
+        ("scene.usda", .usd),
+        ("scene.usdc", .usd),
+        ("Scene.reality", .reality),
+        ("parts/Bracket.STL", .stl),
+        ("mesh.obj", .obj),
+        ("scan.ply", .ply),
+        ("sim.abc", .alembic),
     ])
     func detectsDocumentKinds(path: String, kind: FileKind) {
         #expect(FileKind.detect(from: path) == kind)
@@ -185,13 +192,13 @@ struct FileKindTableTests {
             [String: [String]].self,
             from: ProtocolFixtures.data("file-kinds.json")
         )
-        let kinds: [String: FileKind] = [
-            "image": .image, "audio": .audio, "video": .video, "pdf": .pdf, "usdz": .usdz, "book": .book,
+        let categories: [String: FilePreviewCategory] = [
+            "image": .image, "audio": .audio, "video": .video, "pdf": .pdf, "model3d": .model3D, "book": .book,
         ]
-        #expect(Set(fixture.keys) == Set(kinds.keys))
+        #expect(Set(fixture.keys) == Set(categories.keys))
         for (name, extensions) in fixture {
             for ext in extensions {
-                #expect(FileKind.detect(from: "file.\(ext)") == kinds[name], "\(ext)")
+                #expect(FileKind.detect(from: "file.\(ext)").previewCategory == categories[name], "\(ext)")
             }
         }
     }

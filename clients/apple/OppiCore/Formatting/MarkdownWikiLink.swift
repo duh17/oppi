@@ -4,7 +4,7 @@ import Foundation
 /// `ResourceReference` pipeline, and classifies bang embeds after origin checks.
 ///
 /// Supported wiki syntax: `[[target]]`, `[[target|label]]`, and `![[target]]` /
-/// `![alt](path)` embeds of Oppi-backed image, audio, video, or USDZ.
+/// `![alt](path)` embeds of Oppi-backed image, audio, video, or a 3D model.
 ///
 /// The raw target stays unresolved. A workspace-relative file candidate travels
 /// beside it so tap-time resolution can compare that candidate with exact Oppi
@@ -454,7 +454,7 @@ enum MarkdownWikiLinkRewriter {
                 visibleLabel: visibleLabel,
                 context: context
             )))
-        case .usdz:
+        case .model3D:
             return .usdz(MarkdownUSDZEmbed(reference: embedReference(
                 rawTarget: trimmed,
                 classified: classified,
@@ -480,7 +480,7 @@ enum MarkdownWikiLinkRewriter {
     private static func remoteImageOrFailClosedAV(_ source: String) -> BangEmbedOutcome {
         let typePath = URL(string: source)?.path ?? source
         switch FileKind.detect(from: typePath).previewCategory {
-        case .video, .audio, .usdz:
+        case .video, .audio, .model3D:
             return .failClosed
         default:
             return .remoteImage(source: source)

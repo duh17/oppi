@@ -45,7 +45,15 @@ struct FileKind: Equatable, Sendable {
     static let audio = Self("Audio", .audio)
     static let video = Self("Video", .video)
     static let pdf = Self("PDF", .pdf)
-    static let usdz = Self("USDZ", .usdz)
+    // 3D models. RealityKit opens USD and Reality files itself; Model I/O
+    // reads STL, OBJ, PLY and Alembic for the same viewer.
+    static let usdz = Self("USDZ", .model3D)
+    static let usd = Self("USD", .model3D)
+    static let reality = Self("Reality", .model3D)
+    static let stl = Self("STL", .model3D)
+    static let obj = Self("OBJ", .model3D)
+    static let ply = Self("PLY", .model3D)
+    static let alembic = Self("Alembic", .model3D)
     /// An EPUB book: a whole archive the phone opens and reads itself.
     static let book = Self("EPUB", .book)
     static let binary = Self("Binary", .binary)
@@ -192,7 +200,8 @@ enum FilePreviewCategory: Equatable {
     case audio
     case video
     case pdf
-    case usdz
+    /// A 3D model the RealityKit viewer shows (`USDZSceneView`).
+    case model3D
     /// An EPUB book, opened by the native reader after it downloads.
     case book
     case text
@@ -205,7 +214,7 @@ enum FilePreviewCategory: Equatable {
         case .audio: .audio
         case .video: .movie
         case .pdf: .pdf
-        case .usdz: .usdz
+        case .model3D: .threeDContent
         case .book: .epub
         case .text: .text
         case .binary: .data

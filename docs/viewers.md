@@ -32,7 +32,7 @@ Reading a file is an owner action: pairing is the gate, not a path allowlist.
 
 | Content | Limit |
 |---|---|
-| Images, PDFs, USDZ | 50 MB |
+| Images, PDFs, 3D models | 50 MB |
 | Text the viewer reads whole | 100 MB |
 | Markdown, Org, HTML, CSV, and maps over 1 MB; code over 5 MB | Opens as plain text, with **Format Anyway** or **Highlight Anyway** |
 | Audio and video | Streamed, no cap |
@@ -76,6 +76,16 @@ The reader shows an Org file as a formatted document: headings with bullets, TOD
 ### Tasks
 
 When a Markdown or Org file can be saved, its tasks work in place: tap a checkbox to check it, tap an Org heading's state to choose another (a done state adds a `CLOSED:` stamp), and tap a Scheduled or Deadline date to change it. Each tap saves at once.
+
+### 3D models
+
+The 3D viewer opens the formats iOS reads natively: USD (`.usdz`, `.usd`, `.usda`, `.usdc`) and Reality files (`.reality`) through RealityKit, and STL, OBJ, PLY, and Alembic (`.abc`) through Model I/O. glTF, FBX, 3MF, and other formats open as a file card.
+
+- Every model opens centred and sized to fit the view, whatever its units. Drag to orbit, pinch to zoom, and drag with two fingers to pan. In a chat, tap **Interact** first so the chat keeps scrolling.
+- A line at the top shows the model's size and triangle count, such as `79.7 × 48 × 57.3 assumed mm · 15,744 triangles`. STL, OBJ, PLY, and Alembic have no unit, so their numbers are read as millimetres, the STL convention; USD sizes are real.
+- STL, OBJ, PLY, and Alembic draw in a neutral color: their materials and textures, and an OBJ's separate `.mtl` file, are not loaded. A `.usda` or `.usd` that references other files shows only what is in the file itself.
+- A PLY point cloud (points without faces) draws each point as a small dot and counts points instead of triangles.
+- A model's own animation, in USD or an Alembic transform, plays and loops by itself, with a pause button at the top. It stops while the model is scrolled away or the app is in the background.
 
 ### Books
 

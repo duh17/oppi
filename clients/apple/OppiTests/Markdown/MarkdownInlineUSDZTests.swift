@@ -34,6 +34,17 @@ struct MarkdownInlineUSDZTests {
         #expect(segments.allSatisfy { if case .audio = $0 { return false }; return true })
     }
 
+    @Test(
+        "every 3D model format embeds in the same viewer as USDZ",
+        arguments: ["usd", "usda", "usdc", "reality", "stl", "OBJ", "ply", "abc"]
+    )
+    func everyModelFormatEmbeds(ext: String) throws {
+        let embed = try makeEmbed("![[parts/model.\(ext)]]")
+        #expect(embed.reference.fileCandidatePath == "parts/model.\(ext)")
+        let markdown = try makeEmbed("![part](parts/model.\(ext))")
+        #expect(markdown.reference.fileCandidatePath == "parts/model.\(ext)")
+    }
+
     @Test("markdown bang USDZ embeds the same native node as wiki bang")
     func markdownBangUSDZEmbedsLikeWikiBang() throws {
         let baseURL = testUnwrap(URL(string: "https://server.example.com"))

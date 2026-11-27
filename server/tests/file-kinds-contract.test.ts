@@ -20,7 +20,7 @@ describe("file kinds contract", () => {
 
   test("the fixture lists the kinds the phone opens", () => {
     expect(Object.keys(fixture).sort()).toEqual(
-      ["audio", "book", "image", "pdf", "usdz", "video"].sort(),
+      ["audio", "book", "image", "model3d", "pdf", "video"].sort(),
     );
   });
 

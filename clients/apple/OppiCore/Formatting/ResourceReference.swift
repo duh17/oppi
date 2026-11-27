@@ -255,7 +255,8 @@ struct MarkdownAudioEmbed: Hashable, Sendable {
     }
 }
 
-/// Authenticated file reference carried by a native Markdown USDZ segment.
+/// Authenticated file reference carried by a native Markdown 3D-model segment
+/// (USDZ and every other `FilePreviewCategory.model3D` format).
 ///
 /// Remote URLs, attachment IDs, `.blend`, and `.glb` fail origin or file-type
 /// classification before an embed is constructed.

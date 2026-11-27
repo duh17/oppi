@@ -10,7 +10,8 @@ enum MarkdownInlineUSDZLayout {
     }
 }
 
-/// Native inline USDZ host for Oppi wiki-file embeds.
+/// Native inline 3D-model host for Oppi wiki-file embeds (USDZ and every other
+/// `FilePreviewCategory.model3D` format).
 ///
 /// Chat scroll wins until Interact. Done restores scroll. Expand presents a
 /// separate `FullScreenUSDZViewController` for the same downloaded file.
