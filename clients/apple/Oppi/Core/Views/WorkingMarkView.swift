@@ -3,10 +3,10 @@ import UIKit
 /// The static "agent is working" icon for every surface outside the chat
 /// timeline: the workspace sidebar, extension panels (activity
 /// rows, a widget pill, `working` surface icons), notebook calls, the
-/// terminal's program status, schedules, and a pinned session's one-line row.
-/// Only the chat timeline animates working: the focused chat's working row and
-/// its jump-to-bottom button keep `WorkingSpinnerUIView`. Other session rows
-/// say "Working" in words instead.
+/// terminal's program status, and schedules. Only the chat timeline animates
+/// working: the focused chat's working row and its jump-to-bottom button keep
+/// `WorkingSpinnerUIView`. Session rows, pinned or not, say "Working" in words
+/// instead.
 ///
 /// One SF Symbol, `play.circle.fill`, in the theme's accent blue: the icon a
 /// running activity row drew before surfaces shared a working mark. It never

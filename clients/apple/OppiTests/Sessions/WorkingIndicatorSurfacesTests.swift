@@ -90,6 +90,24 @@ struct WorkingIndicatorSurfacesTests {
         #expect(animatedViews(in: row).isEmpty, "A session row draws no animated spinner")
     }
 
+    /// A pinned row is one line whose status sits where the time would: the same blue "Working"
+    /// word, with no working icon beside it, as every other session row.
+    @Test func aPinnedRowSaysWorkingInTheWordAlone() {
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 200))
+        window.isHidden = false
+        defer { hideTestWindow(window) }
+        let row = SessionRowView(combinesAccessibility: true, layout: .pinned)
+        row.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
+        window.addSubview(row)
+        let style = SessionRowStyle.for(.dark)
+
+        apply(.working, to: row)
+        let word = descendants(of: row, UILabel.self).first { shown($0, in: row) && $0.text == "Working" }
+        #expect(word?.textColor == style.tint(.working), "the pinned row says Working in blue")
+        #expect(descendants(of: row, WorkingMarkView.self).isEmpty, "A pinned row draws no working icon")
+        #expect(animatedViews(in: row).isEmpty, "A pinned row draws no animated spinner")
+    }
+
     /// The icon is its text line's height and grows with a live text-size change, so it keeps its place
     /// beside the words at the largest sizes.
     @Test func theMarkFollowsALiveTextSizeChange() {

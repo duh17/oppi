@@ -61,11 +61,10 @@ struct SessionRowIdentity: Equatable {
 /// A pinned session's row in a list's Pinned section is one line
 /// (`Layout.pinned`), so pins stay a short list of quick jumps:
 /// ```
-/// ◉ Title [lock]                     [mark] Status
+/// ◉ Title [lock]                                  Status
 /// ```
-/// The status sits where the time would, with the blocked badge or, while the
-/// session works, the app's static working mark (`WorkingMarkView`). Nothing
-/// in it moves: no time ticks and the icon plays no burst.
+/// The status sits where the time would, with the blocked badge before its
+/// word. Nothing in it moves: no time ticks and the icon plays no burst.
 ///
 /// A list row is one accessibility element whose label joins the visible
 /// facts (`combinesAccessibility`); the preview keeps each fact its own
@@ -148,8 +147,6 @@ final class SessionRowView: UIView {
 
     private let statusCluster = UIStackView()
     private let blockedBadge = UIImageView()
-    /// A pinned row's working mark; the full row says "Working" in words alone.
-    private let workingMark: WorkingMarkView?
     private let statusLabel = UILabel()
 
     private var topPadding: NSLayoutConstraint?
@@ -165,7 +162,6 @@ final class SessionRowView: UIView {
     init(combinesAccessibility: Bool, layout: Layout = .full) {
         self.combinesAccessibility = combinesAccessibility
         self.layout = layout
-        workingMark = layout == .pinned ? WorkingMarkView(textStyle: .caption2) : nil
         super.init(frame: .zero)
         isAccessibilityElement = combinesAccessibility
         buildHierarchy()
@@ -379,10 +375,6 @@ final class SessionRowView: UIView {
             blockedBadge.image = UIImage.scaledSymbol(status.badgeSymbol, style: .caption1, weight: .regular)
             blockedBadge.tintColor = tint
             blockedBadge.accessibilityIdentifier = content.map { "session.attentionBadge.\($0.presentation.session.id)" }
-        }
-        if let workingMark {
-            workingMark.setHiddenIfChanged(status != .working)
-            workingMark.apply(palette: style.themeID.palette)
         }
         statusLabel.text = status.label
         statusLabel.font = UIFont.scaled(.caption2, status.needsAttention ? .semibold : .medium)
@@ -672,7 +664,6 @@ final class SessionRowView: UIView {
         statusCluster.alignment = .center
         statusCluster.spacing = Self.detailSpacing
         statusCluster.addArrangedSubview(blockedBadge)
-        if let workingMark { statusCluster.addArrangedSubview(workingMark) }
         statusCluster.addArrangedSubview(statusLabel)
 
         for view in [contextCluster, metricsCluster, statusCluster, mirrorIndicator] as [UIView] {
