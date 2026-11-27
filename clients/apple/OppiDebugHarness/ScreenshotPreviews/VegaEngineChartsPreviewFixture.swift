@@ -5,6 +5,11 @@ import Foundation
 /// a training review whose first chart is inside the native subset and whose
 /// other five are not (a facet, a `bin` histogram, a `boxplot`, a
 /// `regression` layer, an `hconcat`), so they draw through the Vega engine.
+/// The native renderer draws a facet, a histogram, a trend line and a concat
+/// itself now, so those four carry `{"sample": 1000}` — every row here: the
+/// subset has no case for `sample` (`VegaLiteSubset.transforms`), which is what
+/// keeps them the engine's, and a sample larger than the rows draws them as
+/// they are.
 /// Sixteen weeks of run, ride and swim activities, generated deterministically
 /// in the shape a training export has, served as workspace files.
 enum VegaEngineChartsPreviewFixture {
@@ -26,7 +31,7 @@ enum VegaEngineChartsPreviewFixture {
     ```vega-lite
     {"title": "Weekly hours by sport", "data": {"url": "training/weekly.csv"}, "columns": 1,
      "facet": {"field": "sport", "type": "nominal", "title": null},
-     "spec": {"width": 300, "height": 70, "mark": {"type": "bar", "width": 8},
+     "spec": {"width": 300, "height": 70, "transform": [{"sample": 1000}], "mark": {"type": "bar", "width": 8},
               "encoding": {"x": {"field": "week", "type": "temporal", "title": null, "axis": {"format": "%b %d"}},
                            "y": {"field": "hours", "type": "quantitative", "title": "hours"}}}}
     ```
@@ -35,7 +40,7 @@ enum VegaEngineChartsPreviewFixture {
 
     ```vega-lite
     {"title": "Ride distance", "data": {"url": "training/activities.csv"},
-     "transform": [{"filter": "datum.sport === 'Ride'"}], "mark": "bar",
+     "transform": [{"filter": "datum.sport === 'Ride'"}, {"sample": 1000}], "mark": "bar",
      "encoding": {"x": {"bin": {"maxbins": 16}, "field": "km", "type": "quantitative", "title": "km"},
                   "y": {"aggregate": "count", "type": "quantitative", "title": "rides"}}}
     ```
@@ -52,7 +57,7 @@ enum VegaEngineChartsPreviewFixture {
 
     ```vega-lite
     {"title": "Ride distance against heart rate", "data": {"url": "training/activities.csv"},
-     "transform": [{"filter": "datum.sport === 'Ride'"}],
+     "transform": [{"filter": "datum.sport === 'Ride'"}, {"sample": 1000}],
      "layer": [
       {"mark": {"type": "point", "filled": true, "opacity": 0.7},
        "encoding": {"x": {"field": "avg_hr", "type": "quantitative", "title": "bpm", "scale": {"zero": false}},
@@ -66,11 +71,11 @@ enum VegaEngineChartsPreviewFixture {
 
     ```vega-lite
     {"data": {"url": "training/weekly.csv"}, "hconcat": [
-      {"title": "Hours", "width": 130, "height": 110, "mark": "bar",
+      {"title": "Hours", "width": 130, "height": 110, "transform": [{"sample": 1000}], "mark": "bar",
        "encoding": {"x": {"field": "week", "type": "temporal", "title": null, "axis": {"format": "%b"}},
                     "y": {"field": "hours", "type": "quantitative", "title": null},
                     "color": {"field": "sport", "type": "nominal", "title": null, "legend": {"orient": "top"}}}},
-      {"title": "Kilometres", "width": 130, "height": 110, "mark": {"type": "line", "point": true},
+      {"title": "Kilometres", "width": 130, "height": 110, "transform": [{"sample": 1000}], "mark": {"type": "line", "point": true},
        "encoding": {"x": {"field": "week", "type": "temporal", "title": null, "axis": {"format": "%b"}},
                     "y": {"field": "km", "type": "quantitative", "title": null},
                     "color": {"field": "sport", "type": "nominal"}}}]}

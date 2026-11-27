@@ -3,8 +3,11 @@ import XCTest
 /// Charts outside the native Vega-Lite subset on the `markdown-math`
 /// preview's `vega-engine` page: a native chart, then a facet, a `bin`
 /// histogram, a `boxplot`, a `regression` layer and an `hconcat`, which draw
-/// through the Vega engine. Each draws as a chart, not its card, and touch
-/// and hold reads a Vega-drawn mark out. Unit tests own the scene drawing.
+/// through the Vega engine (the fixture keeps them there with a `sample`
+/// transform, which the subset lacks). Each draws as a chart, not its card, and
+/// touch and hold reads a Vega-drawn mark out in the engine's words: the
+/// histogram reads `rides: 3`, where the native renderer reads its bin instead
+/// (`110–120 km: 3`). Unit tests own the scene drawing.
 @MainActor
 final class VegaEngineChartsUITests: XCTestCase {
     private var app: XCUIApplication!
