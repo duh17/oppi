@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireHeavySlot } from "./sim-pool-build";
-import { claimVerdict, planIdleReap } from "./sim-pool-lifecycle";
+import { claimVerdict, planIdleReap, planRetire, retireRecheck, type RetireCandidate } from "./sim-pool-lifecycle";
 import {
   readSlotState,
   releaseClaimed,
@@ -43,7 +43,13 @@ afterEach(() => {
   }
 });
 
-type FakeDevice = { name: string; state: "Booted" | "Shutdown"; type?: string };
+type FakeDevice = {
+  name: string;
+  state: "Booted" | "Shutdown";
+  type?: string;
+  /** CoreSimulator's `lastUsedAt`; omitted means the device never booted. */
+  lastUsedAt?: string;
+};
 type FakeSession = { status: string; ageMinutes: number; later?: { status: string; ageMinutes: number } };
 
 /**
@@ -58,8 +64,10 @@ function fakeSimulators(devices: FakeDevice[], sessions: Record<string, FakeSess
   const bin = join(root, "bin");
   const lockDir = join(root, "locks");
   mkdirSync(bin, { recursive: true });
-  // One tab-separated row per device: udid, name, state, device type, runtime.
-  const rows = devices.map((d) => [`UDID-${d.name}`, d.name, d.state, d.type ?? DUO, IOS_27_1].join("\t"));
+  // One tab-separated row per device: udid, name, state, device type, runtime, lastUsedAt.
+  const rows = devices.map((d) =>
+    [`UDID-${d.name}`, d.name, d.state, d.type ?? DUO, IOS_27_1, d.lastUsedAt ?? ""].join("\t"),
+  );
   writeFileSync(join(root, "devices.tsv"), rows.map((row) => `${row}\n`).join(""));
   // One row per session: id, status, idle minutes, then the status and idle minutes of later calls.
   const sessionRows = Object.entries(sessions).map(([id, session]) => {
@@ -123,6 +131,16 @@ echo "** BUILD SUCCEEDED **"
         .map((row) => row.split("\t"))
         .find((columns) => columns[1] === name)?.[2];
     },
+    /** The devices `simctl delete` removed, in order. */
+    deletions(): string[] {
+      const path = join(root, "calls.log");
+      return existsSync(path)
+        ? readFileSync(path, "utf8")
+            .split("\n")
+            .filter((line) => line.startsWith("delete "))
+            .map((line) => line.slice("delete UDID-".length))
+        : [];
+    },
     shutdowns(): string[] {
       const path = join(root, "calls.log");
       return existsSync(path)
@@ -170,6 +188,15 @@ function backdate(lockDir: string, slot: number, ageMinutes: number): void {
   const state = JSON.parse(readFileSync(path, "utf8"));
   state.started_at = new Date(Date.now() - ageMinutes * MINUTE).toISOString();
   writeFileSync(path, JSON.stringify(state));
+}
+
+/** Writes `bytes` of device data where simctl measures it (`dataPathSize`) and a cache clear reaches. */
+function seedData(root: string, name: string, path: string, bytes: number): string {
+  const dir = join(root, "Library/Developer/CoreSimulator/Devices", `UDID-${name}`, "data", path);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "blob");
+  writeFileSync(file, "x".repeat(bytes));
+  return dir;
 }
 
 /** CLI success, with stderr in the failure diff. */
@@ -221,6 +248,84 @@ describe("idle reaping policy", () => {
       "keep",
     );
     expect(claimVerdict("unknown", now, idle, claimedLongAgo)).toBe("keep");
+  });
+});
+
+describe("retirement policy", () => {
+  const DAY = 86_400_000;
+  const GIB = 1024 ** 3;
+  const now = 1_000 * DAY;
+  const candidate = (slot: number, over: Partial<RetireCandidate> = {}): RetireCandidate => ({
+    slot,
+    udid: `UDID-${slot}`,
+    name: `Oppi-Pool-${slot}`,
+    state: "Shutdown",
+    lastUsedAtMs: 0,
+    dataPathSize: 0,
+    idle: true,
+    ...over,
+  });
+  const slots = (devices: RetireCandidate[]) => devices.map((device) => device.slot);
+
+  test("retires a shut-down, unclaimed device past the age, and nothing else", () => {
+    const plan = planRetire(
+      [
+        candidate(0, { lastUsedAtMs: now - 15 * DAY }),
+        candidate(1, { lastUsedAtMs: now - 13 * DAY }),
+        candidate(2, { lastUsedAtMs: now - 15 * DAY, state: "Booted" }),
+        candidate(3, { lastUsedAtMs: now - 15 * DAY, state: "Booting" }),
+        candidate(4, { lastUsedAtMs: now - 15 * DAY, idle: false }),
+        candidate(5, {}),
+      ],
+      now,
+      14 * DAY,
+      0,
+    );
+    expect(slots(plan.byAge)).toEqual([0]);
+    expect(plan.overCap).toEqual([]);
+  });
+
+  test("clears an over-cap device, and deletes an old one as it is even when it is also over", () => {
+    const plan = planRetire(
+      [
+        candidate(0, { lastUsedAtMs: now - DAY, dataPathSize: 13 * GIB }),
+        candidate(1, { lastUsedAtMs: now - 15 * DAY, dataPathSize: 30 * GIB }),
+        candidate(2, { lastUsedAtMs: now - DAY, dataPathSize: 12 * GIB }),
+        candidate(3, { lastUsedAtMs: now - DAY, dataPathSize: 13 * GIB, state: "Booted" }),
+        candidate(4, { lastUsedAtMs: now - DAY, dataPathSize: 13 * GIB, idle: false }),
+      ],
+      now,
+      14 * DAY,
+      12 * GIB,
+    );
+    expect(slots(plan.byAge)).toEqual([1]);
+    expect(slots(plan.overCap)).toEqual([0]);
+  });
+
+  test("0 turns a limit off", () => {
+    const devices = [candidate(0, { lastUsedAtMs: now - 400 * DAY, dataPathSize: 90 * GIB })];
+    expect(planRetire(devices, now, 0, 0)).toEqual({ byAge: [], overCap: [] });
+    expect(slots(planRetire(devices, now, 0, 12 * GIB).overCap)).toEqual([0]);
+  });
+
+  test("a device replaced, booted, or gone since the plan is left alone", () => {
+    const planned = { ...candidate(40), udid: "UDID-Oppi-Pool-40" };
+    const listed = (state: string, udid = "UDID-Oppi-Pool-40") => ({
+      udid,
+      name: "Oppi-Pool-40",
+      state,
+      isAvailable: true,
+      deviceTypeIdentifier: DUO,
+      runtime: IOS_27_1,
+      dataPathSize: 0,
+    });
+    expect(retireRecheck([listed("Shutdown")], planned)).toMatchObject({ device: { udid: "UDID-Oppi-Pool-40" } });
+    // The slot was deleted and recreated: another simulator under the same name.
+    expect(retireRecheck([listed("Shutdown", "UDID2-Oppi-Pool-40")], planned)).toEqual({
+      skip: "slot 40 now holds UDID2-Oppi-Pool-40",
+    });
+    expect(retireRecheck([listed("Booted")], planned)).toEqual({ skip: "it is Booted" });
+    expect(retireRecheck([], planned)).toEqual({ skip: "it is gone" });
   });
 });
 
@@ -448,6 +553,89 @@ function writeCheckout(root: string): void {
   mkdirSync(join(root, "clients", "apple", "Oppi.xcodeproj"), { recursive: true });
   writeFileSync(join(root, "clients", "apple", "Oppi.xcodeproj", "project.pbxproj"), "// fixture\n");
 }
+
+describe("sim-pool retire", () => {
+  const DAY = 86_400_000;
+  const old = new Date(Date.now() - 30 * DAY).toISOString();
+  const fresh = new Date().toISOString();
+
+  test("deletes an old shut-down unclaimed device, and leaves booted, claimed, recent, and unmanaged ones", () => {
+    const sim = fakeSimulators(
+      [
+        { name: "Oppi-Pool-40", state: "Shutdown", lastUsedAt: old },
+        { name: "Oppi-Pool-42", state: "Booted", lastUsedAt: old },
+        { name: "Oppi-Pool-43", state: "Shutdown", lastUsedAt: old },
+        { name: "Oppi-Pool-44", state: "Shutdown", lastUsedAt: fresh },
+        { name: "Alex iPhone", state: "Shutdown", lastUsedAt: old },
+      ],
+      { "worker-a": { status: "busy", ageMinutes: 0 } },
+    );
+    seedSlot(sim.lockDir, 40, 60);
+    seedSlot(sim.lockDir, 42, 60);
+    seedSlot(sim.lockDir, 43, 60, { owner: "worker-a", profile: "iphone" });
+    seedSlot(sim.lockDir, 44, 60);
+
+    const result = sim.pool(["retire"]);
+    expectOk(result);
+    expect(sim.deletions()).toEqual(["Oppi-Pool-40"]);
+    expect(sim.state("Oppi-Pool-40")).toBeUndefined();
+    // The slot is free and has no state left, so the next run creates the device again.
+    expect(slotStatus(sim.lockDir, 40)).toBeUndefined();
+    for (const name of ["Oppi-Pool-42", "Oppi-Pool-43", "Oppi-Pool-44", "Alex iPhone"]) {
+      expect(sim.state(name)).toBeDefined();
+    }
+    expect(sim.state("Oppi-Pool-42")).toBe("Booted");
+    expect(slotStatus(sim.lockDir, 42)).toBe("reusable");
+    expect(slotStatus(sim.lockDir, 43)).toBe("claimed");
+    expect(slotStatus(sim.lockDir, 44)).toBe("reusable");
+    expect(result.stderr).toMatch(/retire: deleting Oppi-Pool-40 \(UDID-Oppi-Pool-40\)/);
+    expect(result.stderr).toMatch(/retire: 1 deleted/);
+  });
+
+  test("clears the caches of a device over the size cap, and deletes it only if it stays over", () => {
+    const sim = fakeSimulators([
+      { name: "Oppi-Pool-50", state: "Shutdown", lastUsedAt: fresh },
+      { name: "Oppi-Pool-51", state: "Shutdown", lastUsedAt: fresh },
+    ]);
+    seedSlot(sim.lockDir, 50, 60);
+    seedSlot(sim.lockDir, 51, 60);
+    // Pool-50 holds its data in the two caches clearing frees, plus uuidtext clearing leaves alone.
+    const cache = seedData(sim.root, "Oppi-Pool-50", "Library/Caches/com.apple.coresymbolicationd", 120_000);
+    const diagnostics = seedData(sim.root, "Oppi-Pool-50", "var/db/diagnostics", 120_000);
+    const uuidtext = seedData(sim.root, "Oppi-Pool-50", "var/db/uuidtext", 10_000);
+    // Pool-51 holds most of it in uuidtext, so clearing its caches leaves it over.
+    seedData(sim.root, "Oppi-Pool-51", "var/db/uuidtext", 240_000);
+
+    // About 105 KiB: both are over it, and only Pool-50 drops under after its caches go.
+    const result = sim.pool(["retire"], { OPPI_SIM_POOL_DEVICE_CAP_GB: "0.0001" });
+    expectOk(result);
+    expect(sim.deletions()).toEqual(["Oppi-Pool-51"]);
+    expect(sim.state("Oppi-Pool-50")).toBe("Shutdown");
+    expect(sim.state("Oppi-Pool-51")).toBeUndefined();
+    expect(existsSync(cache)).toBe(false);
+    expect(existsSync(join(diagnostics, "blob"))).toBe(false);
+    expect(existsSync(diagnostics)).toBe(true);
+    expect(existsSync(join(uuidtext, "blob"))).toBe(true);
+    expect(slotStatus(sim.lockDir, 50)).toBe("reusable");
+    expect(slotStatus(sim.lockDir, 51)).toBeUndefined();
+    expect(result.stderr).toMatch(/Oppi-Pool-50 is .* after clearing its caches; under the cap/);
+    expect(result.stderr).toMatch(/Oppi-Pool-51 is still .* over the cap; deleting it/);
+    expect(result.stderr).toMatch(/freed \d+ bytes of diagnostics for UDID-Oppi-Pool-50/);
+  });
+
+  test("reap retires after its idle pass, and 0 for both limits turns retirement off", () => {
+    const sim = fakeSimulators([{ name: "Oppi-Pool-40", state: "Shutdown", lastUsedAt: old }]);
+    seedSlot(sim.lockDir, 40, 60);
+    const off = sim.pool(["retire"], { OPPI_SIM_POOL_RETIRE_DAYS: "0", OPPI_SIM_POOL_DEVICE_CAP_GB: "0" });
+    expectOk(off);
+    expect(off.stderr).toContain("retirement is off");
+    expect(sim.deletions()).toEqual([]);
+
+    const reaped = sim.pool(["reap"], { OPPI_SIM_POOL_IDLE_MINUTES: "30" });
+    expectOk(reaped);
+    expect(sim.deletions()).toEqual(["Oppi-Pool-40"]);
+  });
+});
 
 describe("sim-pool reap after a run", () => {
   test("a finished run shuts down idle pool simulators and keeps its own warm", () => {

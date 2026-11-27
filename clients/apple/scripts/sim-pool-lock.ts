@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -503,6 +504,21 @@ export function releaseUncertain(owned: OwnedSlot, note: string, startedAt?: str
     return;
   }
   writeState(owned, "uncertain", note, owned.claim, startedAt);
+  closeOwned(owned);
+}
+
+/**
+ * The slot's simulator is gone (retired): drop its state and the lease, so the
+ * next caller creates a fresh device under the slot name. The unlink happens
+ * while the flock is still held, so no one can acquire the slot in between. The
+ * lock file itself stays: it is the mutex, and unlinking one another process
+ * has open would let two processes hold a flock on two different files.
+ */
+export function releaseRetired(owned: OwnedSlot): void {
+  if (owned.closed || owned.fd < 0) {
+    return;
+  }
+  rmSync(owned.statePath, { force: true });
   closeOwned(owned);
 }
 

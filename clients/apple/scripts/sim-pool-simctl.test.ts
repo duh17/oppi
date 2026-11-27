@@ -64,6 +64,36 @@ describe("sim-pool-simctl", () => {
     expect(inline[2]).toBe("-resultBundlePath=/tmp/OppiTests-retry2.xcresult");
   });
 
+  test("the device list carries CoreSimulator's last use and data size for retirement", () => {
+    const devices = parseDevicesJson(`{
+      "devices": {
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+          {
+            "udid": "U1",
+            "name": "Oppi-Pool-1",
+            "state": "Shutdown",
+            "isAvailable": true,
+            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro",
+            "lastUsedAt": "2026-11-27T17:27:39Z",
+            "dataPathSize": 51023462400
+          },
+          {
+            "udid": "U2",
+            "name": "Oppi-Pool-2",
+            "state": "Shutdown",
+            "isAvailable": true,
+            "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro",
+            "dataPathSize": -1
+          }
+        ]
+      }
+    }`);
+    expect(devices[0]).toMatchObject({ lastUsedAt: "2026-11-27T17:27:39Z", dataPathSize: 51023462400 });
+    // A device that never booted has no lastUsedAt, and a bad size is no size.
+    expect(devices[1].lastUsedAt).toBeUndefined();
+    expect(devices[1].dataPathSize).toBe(0);
+  });
+
   test("matching pool device requires runtime and type", () => {
     const devices = parseDevicesJson(`{
       "devices": {

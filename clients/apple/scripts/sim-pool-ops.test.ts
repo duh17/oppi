@@ -487,6 +487,43 @@ describe("sim-pool checkout targeting", () => {
     }
   });
 
+  test("a lane range past the slot map is refused unless the cap is raised deliberately", () => {
+    expect(() =>
+      loadConfig({ OPPI_SIM_POOL_SLOT_START: "71", OPPI_SIM_POOL_COUNT: "11" }, process.cwd(), scriptDir),
+    ).toThrow("slot range 71-81 exceeds OPPI_SIM_POOL_MAX_SLOT (57)");
+    // The highest lane the map allows.
+    const top = loadConfig({ OPPI_SIM_POOL_SLOT_START: "50", OPPI_SIM_POOL_COUNT: "8" }, process.cwd(), scriptDir);
+    expect([top.slotStart, top.count, top.maxSlot]).toEqual([50, 8, 57]);
+    expect(() =>
+      loadConfig({ OPPI_SIM_POOL_SLOT_START: "50", OPPI_SIM_POOL_COUNT: "9" }, process.cwd(), scriptDir),
+    ).toThrow("slot range 50-58 exceeds OPPI_SIM_POOL_MAX_SLOT (57)");
+    const raised = loadConfig(
+      { OPPI_SIM_POOL_SLOT_START: "71", OPPI_SIM_POOL_COUNT: "2", OPPI_SIM_POOL_MAX_SLOT: "80" },
+      process.cwd(),
+      scriptDir,
+    );
+    expect([raised.slotStart, raised.count, raised.maxSlot]).toEqual([71, 2, 80]);
+  });
+
+  test("retirement defaults to 14 days and 12 GiB, fractions count, 0 turns each off", () => {
+    const plain = loadConfig({}, process.cwd(), scriptDir);
+    expect([plain.retireDays, plain.deviceCapGb]).toEqual([14, 12]);
+    const fractional = loadConfig({ OPPI_SIM_POOL_RETIRE_DAYS: "0.0001" }, process.cwd(), scriptDir);
+    expect(fractional.retireDays).toBeCloseTo(0.0001);
+    const off = loadConfig(
+      { OPPI_SIM_POOL_RETIRE_DAYS: "0", OPPI_SIM_POOL_DEVICE_CAP_GB: "0" },
+      process.cwd(),
+      scriptDir,
+    );
+    expect([off.retireDays, off.deviceCapGb]).toEqual([0, 0]);
+    expect(() => loadConfig({ OPPI_SIM_POOL_RETIRE_DAYS: "soon" }, process.cwd(), scriptDir)).toThrow(
+      "invalid OPPI_SIM_POOL_RETIRE_DAYS 'soon'",
+    );
+    expect(() => loadConfig({ OPPI_SIM_POOL_DEVICE_CAP_GB: "-1" }, process.cwd(), scriptDir)).toThrow(
+      "invalid OPPI_SIM_POOL_DEVICE_CAP_GB '-1'",
+    );
+  });
+
   test("duo device profile selects the iPhone Duo lane and yields to explicit env", () => {
     const duo = loadConfig({ OPPI_SIM_DEVICE_PROFILE: "duo" }, process.cwd(), scriptDir);
     expect(duo.deviceType).toBe("com.apple.CoreSimulator.SimDeviceType.iPhone-Duo");

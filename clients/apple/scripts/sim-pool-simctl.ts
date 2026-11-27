@@ -5,6 +5,10 @@ export type SimulatorDevice = {
   isAvailable: boolean;
   deviceTypeIdentifier: string;
   runtime: string;
+  /** CoreSimulator's last boot or shutdown (`lastUsedAt`), as ISO 8601; absent until the device is used once. */
+  lastUsedAt?: string;
+  /** Bytes in the device's `data` directory (`dataPathSize`); 0 when simctl did not report one. */
+  dataPathSize: number;
 };
 
 export type SimulatorRuntime = {
@@ -24,6 +28,8 @@ export function parseDevicesJson(raw: string): SimulatorDevice[] {
   const devices: SimulatorDevice[] = [];
   for (const [runtime, list] of Object.entries(data.devices ?? {})) {
     for (const device of list) {
+      const lastUsedAt = typeof device.lastUsedAt === "string" ? device.lastUsedAt.trim() : "";
+      const dataPathSize = Number(device.dataPathSize);
       devices.push({
         udid: String(device.udid ?? ""),
         name: String(device.name ?? ""),
@@ -31,6 +37,8 @@ export function parseDevicesJson(raw: string): SimulatorDevice[] {
         isAvailable: Boolean(device.isAvailable),
         deviceTypeIdentifier: String(device.deviceTypeIdentifier ?? ""),
         runtime,
+        ...(lastUsedAt ? { lastUsedAt } : {}),
+        dataPathSize: Number.isFinite(dataPathSize) && dataPathSize > 0 ? dataPathSize : 0,
       });
     }
   }

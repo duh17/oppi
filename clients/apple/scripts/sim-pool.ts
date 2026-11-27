@@ -7,6 +7,7 @@ import {
   commandClaim,
   commandReap,
   commandRelease,
+  commandRetire,
   commandShutdownIdle,
   commandStatus,
   ensureBootCapacity,
@@ -104,6 +105,9 @@ async function main(): Promise<void> {
         break;
       case "reap":
         process.exit(await commandReap(config, peeled.rest.slice(1)));
+        break;
+      case "retire":
+        process.exit(await commandRetire(config, peeled.rest.slice(1)));
         break;
       case "status":
         process.exit(commandStatus(config));

@@ -140,6 +140,12 @@ export type PoolConfig = {
   keepWarm: number;
   /** Booted-simulator ceiling enforced before the pool boots one; 0 disables it. */
   maxBooted: number;
+  /** Highest slot number a lane may occupy; see MAX_SLOT. */
+  maxSlot: number;
+  /** Days a shut-down, unclaimed pool simulator may sit unused before retirement deletes it; 0 disables it. */
+  retireDays: number;
+  /** GiB a shut-down pool simulator's data may hold before its caches are cleared; 0 disables the cap. */
+  deviceCapGb: number;
 };
 
 export function die(message: string): never {
@@ -156,6 +162,24 @@ function parsePositiveInt(raw: string, name: string, minimum = 1): number {
   }
   return value;
 }
+
+/** Days and GiB take fractions, so a test can retire a device that has existed for seconds. */
+function parseNonNegativeNumber(raw: string, name: string): number {
+  const value = Number(raw);
+  if (raw.trim() === "" || !Number.isFinite(value) || value < 0) {
+    die(`invalid ${name} '${raw}' (expected a non-negative number)`);
+  }
+  return value;
+}
+
+/**
+ * The last slot the map knows: 0-5 iPhone runs, 6-9 iPad, 10 Duo, 11 large iPad,
+ * 12-19 free, and 20-57 the four claim ranges. A lane above it used to be the
+ * documented trick (`OPPI_SIM_POOL_SLOT_START=71`), and each one leaves a
+ * 7-13 GiB device behind that nothing retires, so it is refused: a lane of your
+ * own takes a free slot inside 0-57, or claims a simulator.
+ */
+export const MAX_SLOT = 57;
 
 export function normalizeVideoPolicy(raw: string): VideoPolicy {
   switch (raw) {
@@ -493,6 +517,12 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     "OPPI_SIM_POOL_SLOT_START",
     0,
   );
+  const maxSlot = parsePositiveInt(env.OPPI_SIM_POOL_MAX_SLOT ?? String(MAX_SLOT), "OPPI_SIM_POOL_MAX_SLOT", 0);
+  if (slotStart + count - 1 > maxSlot) {
+    die(
+      `slot range ${slotStart}-${slotStart + count - 1} exceeds OPPI_SIM_POOL_MAX_SLOT (${maxSlot}): every slot outside the map leaves another simulator behind, so a lane of its own takes a free slot inside it (12-19) or claims one with 'sim-pool.sh claim'`,
+    );
+  }
   return {
     count,
     slotStart,
@@ -554,6 +584,9 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     idleMinutes: parsePositiveInt(env.OPPI_SIM_POOL_IDLE_MINUTES ?? "15", "OPPI_SIM_POOL_IDLE_MINUTES", 0),
     keepWarm: parsePositiveInt(env.OPPI_SIM_POOL_KEEP_WARM ?? "2", "OPPI_SIM_POOL_KEEP_WARM", 0),
     maxBooted: parsePositiveInt(env.OPPI_SIM_POOL_MAX_BOOTED ?? "6", "OPPI_SIM_POOL_MAX_BOOTED", 0),
+    maxSlot,
+    retireDays: parseNonNegativeNumber(env.OPPI_SIM_POOL_RETIRE_DAYS ?? "14", "OPPI_SIM_POOL_RETIRE_DAYS"),
+    deviceCapGb: parseNonNegativeNumber(env.OPPI_SIM_POOL_DEVICE_CAP_GB ?? "12", "OPPI_SIM_POOL_DEVICE_CAP_GB"),
   };
 }
 
@@ -2976,6 +3009,7 @@ export function usage(): never {
   sim-pool.sh claim --device-profile NAME [--owner SESSION-ID]
   sim-pool.sh release [UDID] [--owner SESSION-ID]
   sim-pool.sh reap
+  sim-pool.sh retire
   sim-pool.sh self-test
   sim-pool.sh status
   sim-pool.sh shutdown-idle
@@ -2991,7 +3025,10 @@ clients/apple, even if the script was launched from another tree.
   duo     iPhone Duo on iOS 27.1, run slot 10, claim slots 30-37
   ipad-large  iPad Pro 13-inch (M5), run slot 11, claim slots 50-57
 Explicit OPPI_SIM_DEVICE_TYPE, OPPI_SIM_RUNTIME, OPPI_SIM_POOL_SLOT_START, and
-OPPI_SIM_POOL_COUNT override the profile.
+OPPI_SIM_POOL_COUNT override the profile. A lane stays inside the slot map:
+loadConfig refuses a run range past OPPI_SIM_POOL_MAX_SLOT (57), because a
+simulator outside the map is one nothing else knows about. A lane of your own
+takes a free slot inside 12-19, or claims a simulator.
 Every command builds with DEVELOPER_DIR, defaulting to the Xcode in
 xcode-toolchain.txt (Xcode 27.1); an explicit DEVELOPER_DIR wins.
 
@@ -3042,6 +3079,23 @@ CLI, again right before each shutdown; when that fails, claims are left alone.
 reap applies that idle policy once. There is no background reaper: an idle
 simulator stays booted until the next pool command (a canceled run skips its
 pass). OPPI_SIM_POOL_IDLE_MINUTES=0 turns the reaper off.
+
+retire deletes pool simulators (Oppi-Pool-N) that no lane is likely to want
+again, and reap runs it after its idle pass, so OPPI_SIM_POOL_IDLE_MINUTES=0
+turns that off too; the retire command runs the same pass on its own. A device
+goes only when all of these hold: it is Shutdown, no lease or claim holds its
+slot (a claim outlives a shutdown, so a claimed device is never retired), and
+CoreSimulator's lastUsedAt is older than OPPI_SIM_POOL_RETIRE_DAYS (14; 0 turns
+retirement by age off; fractions count, so 0.0001 is about 9 s). Under the slot
+lease it re-lists and confirms the same UDID is still Shutdown before 'simctl
+delete', drops the slot's state file so the next run creates the device again
+(and pays its first boot), and logs the bytes freed. A device that never booted
+has no lastUsedAt and is left alone.
+
+In the same pass, a shut-down, unclaimed pool simulator holding more than
+OPPI_SIM_POOL_DEVICE_CAP_GB (12 GiB; 0 turns the cap off) first loses its
+symbolication cache and data/var/db/diagnostics, then is measured again and
+deleted if it is still over. data/var/db/uuidtext is left alone.
 
 Every pool shutdown (reap, shutdown-idle, release, boot capacity) also deletes
 that simulator's data/Library/Caches/com.apple.coresymbolicationd, which grows

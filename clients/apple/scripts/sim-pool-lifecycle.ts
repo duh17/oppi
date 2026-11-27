@@ -20,6 +20,7 @@ import {
   readSlotState,
   recordOwnedPgid,
   releaseClaimed,
+  releaseRetired,
   releaseReusable,
   releaseUncertain,
   tryAcquireSlot,
@@ -104,6 +105,85 @@ export function planIdleReap(idle: IdleSlot[], nowMs: number, idleMs: number, ke
     .sort((a, b) => b.lastUsedMs - a.lastUsedMs)
     .slice(keepWarm)
     .filter((slot) => slot.lastUsedMs + idleMs <= nowMs);
+}
+
+const DAY_MS = 86_400_000;
+const GIB = 1024 ** 3;
+
+/** The pool reports device sizes the way `du` does, in GiB. */
+function formatGib(bytes: number): string {
+  return `${(bytes / GIB).toFixed(1)} GiB`;
+}
+
+/**
+ * A pool simulator retirement may drop: Shutdown, and neither a lease nor a
+ * claim holds its slot (`idle`, from `restingSlot`). A claim outlives a
+ * shutdown by design, so device state alone does not say a slot is free.
+ */
+export type RetireCandidate = {
+  slot: number;
+  udid: string;
+  name: string;
+  state: string;
+  /** CoreSimulator's `lastUsedAt` in ms; 0 when it never booted. */
+  lastUsedAtMs: number;
+  dataPathSize: number;
+  idle: boolean;
+};
+
+export type RetirePlan = {
+  /** Past the retire age: deleted as they are. */
+  byAge: RetireCandidate[];
+  /** Over the size cap: caches cleared first, and deleted only if that is not enough. */
+  overCap: RetireCandidate[];
+};
+
+/**
+ * Which pool simulators retirement may act on now. A booted one is in use and a
+ * claimed one is owned, whatever the device state says. A device past the retire
+ * age is deleted outright; one only over the cap gets its caches cleared first.
+ * A device CoreSimulator never used has no age, so it is left alone rather than
+ * guessed at.
+ */
+export function planRetire(
+  devices: RetireCandidate[],
+  nowMs: number,
+  retireMs: number,
+  capBytes: number,
+): RetirePlan {
+  const plan: RetirePlan = { byAge: [], overCap: [] };
+  for (const device of [...devices].sort((a, b) => a.slot - b.slot)) {
+    if (device.state !== "Shutdown" || !device.idle) {
+      continue;
+    }
+    if (retireMs > 0 && device.lastUsedAtMs > 0 && nowMs - device.lastUsedAtMs >= retireMs) {
+      plan.byAge.push(device);
+    } else if (capBytes > 0 && device.dataPathSize > capBytes) {
+      plan.overCap.push(device);
+    }
+  }
+  return plan;
+}
+
+/**
+ * The device the plan saw, as the pass must find it again under the slot lease
+ * after re-listing. A different UDID under the same slot name is another
+ * simulator (someone deleted and recreated it), and a Booted one is in use
+ * again: neither may be deleted.
+ */
+export function retireRecheck(
+  devices: SimulatorDevice[],
+  planned: RetireCandidate,
+): { device: SimulatorDevice } | { skip: string } {
+  const device = devices.find((entry) => entry.udid === planned.udid);
+  if (!device) {
+    const replaced = devices.find((entry) => entry.name === planned.name);
+    return { skip: replaced ? `slot ${planned.slot} now holds ${replaced.udid}` : "it is gone" };
+  }
+  if (device.state !== "Shutdown") {
+    return { skip: `it is ${device.state}` };
+  }
+  return { device };
 }
 
 export type OwnerInfo = { status: string; lastActivityMs?: number } | "gone" | "unknown";
@@ -262,19 +342,25 @@ type ShutdownMode = {
 const SYMBOLICATION_CACHE_PATH = ["data", "Library", "Caches", "com.apple.coresymbolicationd"];
 
 /**
- * The cache dir of `udid`, or the reason it must be left alone. The UDID comes
- * from simctl output, so it must be one plain path segment (no `/`, `.`, or
- * empty value), and every component from the device dir down must be a real
- * directory: a symlink anywhere there could point the delete outside the
- * device. The Devices dir itself may be a symlink (a relocated CoreSimulator).
- * rmSync never follows symlinks inside the cache.
+ * Simulator log and crash archives: the second channel only a delete used to
+ * clear. `data/var/db/uuidtext` next to it is symbol data, and is left alone.
  */
-function symbolicationCacheDir(udid: string): { dir: string } | { skip: string } {
+const DIAGNOSTICS_PATH = ["data", "var", "db", "diagnostics"];
+
+/**
+ * A directory inside `udid`'s device, or the reason it must be left alone. The
+ * UDID comes from simctl output, so it must be one plain path segment (no `/`,
+ * `.`, or empty value), and every component from the device dir down must be a
+ * real directory: a symlink anywhere there could point the delete outside the
+ * device. The Devices dir itself may be a symlink (a relocated CoreSimulator).
+ * rmSync never follows symlinks inside the directory.
+ */
+function devicePath(udid: string, components: string[]): { dir: string } | { skip: string } {
   if (!/^[0-9A-Za-z-]+$/.test(udid)) {
     return { skip: "malformed UDID" };
   }
   let dir = join(process.env.HOME ?? homedir(), "Library", "Developer", "CoreSimulator", "Devices", udid);
-  for (const component of ["", ...SYMBOLICATION_CACHE_PATH]) {
+  for (const component of ["", ...components]) {
     dir = component ? join(dir, component) : dir;
     let stat: Stats | undefined;
     try {
@@ -298,7 +384,7 @@ function symbolicationCacheDir(udid: string): { dir: string } | { skip: string }
  * Never throws: a cache left behind is retried at the next shutdown.
  */
 function clearSymbolicationCache(label: string, udid: string): void {
-  const found = symbolicationCacheDir(udid);
+  const found = devicePath(udid, SYMBOLICATION_CACHE_PATH);
   if ("skip" in found) {
     if (found.skip) {
       log(`[sim-pool] ${label}: leaving symbolication cache for ${JSON.stringify(udid)}: ${found.skip}`);
@@ -314,6 +400,43 @@ function clearSymbolicationCache(label: string, udid: string): void {
     return;
   }
   log(`[sim-pool] ${label}: freed ${Number.isFinite(kib) ? kib * 1024 : 0} bytes of symbolication cache for ${udid}`);
+}
+
+/**
+ * Empties a pool simulator's diagnostics directory, keeping the directory
+ * itself. Callers hold the slot lease and have just seen the device Shutdown.
+ * Never throws: a partial clear is retried at the next pass.
+ */
+function clearDeviceDiagnostics(label: string, udid: string): void {
+  const found = devicePath(udid, DIAGNOSTICS_PATH);
+  if ("skip" in found) {
+    if (found.skip) {
+      log(`[sim-pool] ${label}: leaving diagnostics for ${JSON.stringify(udid)}: ${found.skip}`);
+    }
+    return;
+  }
+  let entries: string[];
+  try {
+    entries = readdirSync(found.dir);
+  } catch (error) {
+    log(`[sim-pool] ${label}: failed to list diagnostics for ${udid}: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  let freed = 0;
+  for (const name of entries) {
+    const entry = join(found.dir, name);
+    const du = spawnSync("du", ["-sk", entry], { encoding: "utf8" });
+    const kib = Number.parseInt(du.stdout ?? "", 10);
+    try {
+      // Removing an entry never follows a symlink out of the directory.
+      rmSync(entry, { recursive: true, force: true });
+    } catch (error) {
+      log(`[sim-pool] ${label}: failed to clear ${entry}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    freed += Number.isFinite(kib) ? kib * 1024 : 0;
+  }
+  log(`[sim-pool] ${label}: freed ${freed} bytes of diagnostics for ${udid}`);
 }
 
 type ShutdownOutcome = "shutdown" | "not-booted" | "skipped" | "failed";
@@ -573,11 +696,222 @@ function idlePoolSlots(lockDir: string, devices: SimulatorDevice[]): IdleSlot[] 
   return idle;
 }
 
+/** Whether retirement has anything to do: either the age limit or the size cap is set. */
+function retirementEnabled(config: PoolConfig): boolean {
+  return config.retireDays > 0 || config.deviceCapGb > 0;
+}
+
+/** Every pool device with what retirement decides on: its age, its size, and whether its slot is free. */
+function retireCandidates(lockDir: string, devices: SimulatorDevice[]): RetireCandidate[] {
+  const candidates: RetireCandidate[] = [];
+  for (const device of devices) {
+    const slot = poolSlot(device);
+    if (slot == null) {
+      continue;
+    }
+    const lastUsedAtMs = Date.parse(device.lastUsedAt ?? "");
+    candidates.push({
+      slot,
+      udid: device.udid,
+      name: device.name,
+      state: device.state,
+      lastUsedAtMs: Number.isFinite(lastUsedAtMs) ? lastUsedAtMs : 0,
+      dataPathSize: device.dataPathSize,
+      idle: restingSlot(lockDir, slot).kind === "idle",
+    });
+  }
+  return candidates;
+}
+
+type Relist = { devices: SimulatorDevice[] } | { reason: string; uncertain: boolean };
+
+/** A fresh device list under the slot lease, or why it proves nothing. */
+async function relistDevices(session: CommandSession): Promise<Relist> {
+  const result = await runXcrun(session, ["simctl", "list", "devices", "-j"]);
+  if (!result.stop.quiescent) {
+    return { reason: `listing did not prove quiescence${result.stop.note ? ` (${result.stop.note})` : ""}`, uncertain: true };
+  }
+  if (session.canceled) {
+    return { reason: "canceled", uncertain: false };
+  }
+  if (result.code !== 0) {
+    return { reason: "listing failed", uncertain: false };
+  }
+  try {
+    return { devices: parseDevicesJson(result.stdout) };
+  } catch {
+    return { reason: "listing could not be parsed", uncertain: false };
+  }
+}
+
+type RetireResult = { outcome: "retired" | "cleared" | "skipped" | "failed"; freed: number };
+
+/**
+ * Retires one planned simulator under its slot lease. Past the retire age it is
+ * deleted as it is; over the size cap it first loses its caches and is re-measured.
+ * The pass re-lists under the lease, so a device another session recreated or
+ * booted since the plan is left alone.
+ */
+async function retireCandidate(
+  session: CommandSession,
+  config: PoolConfig,
+  candidate: RetireCandidate,
+  overCap: boolean,
+): Promise<RetireResult> {
+  const label = "retire";
+  const acquired = tryAcquireSlot({ lockDir: config.lockDir, slot: candidate.slot, argv: [label] });
+  if (!acquired.ok) {
+    if (/legacy|busy|in-flight|uncertain|claimed/.test(acquired.reason)) {
+      log(`[sim-pool] ${label}: skipping ${candidate.name} (${acquired.reason})`);
+      return { outcome: "skipped", freed: 0 };
+    }
+    log(`[sim-pool] ${label}: failed to acquire slot ${candidate.slot}: ${acquired.reason}`);
+    return { outcome: "failed", freed: 0 };
+  }
+  const owned = acquired.owned;
+  // Dropping a cache is not a use: keep the previous timestamp so idle clocks run on.
+  const previousStartedAt = acquired.previous?.started_at;
+  session.onBeforeSpawn = () => {
+    beginPublishing(owned);
+  };
+  session.onSpawned = (child) => {
+    recordOwnedPgid(owned, child.pgid);
+  };
+  let settled = false;
+  const finish = (kind: "retired" | "restore" | "uncertain", note?: string): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    session.onBeforeSpawn = undefined;
+    session.onSpawned = undefined;
+    if (kind === "retired") {
+      releaseRetired(owned);
+    } else if (kind === "uncertain") {
+      releaseUncertain(owned, note ?? `${label} did not prove quiescence`, previousStartedAt);
+    } else {
+      releaseReusable(owned, previousStartedAt);
+    }
+  };
+  const leave = (reason: string): RetireResult => {
+    log(`[sim-pool] ${label}: leaving ${candidate.name} (${candidate.udid}) alone: ${reason}`);
+    finish("restore");
+    return { outcome: "skipped", freed: 0 };
+  };
+  try {
+    const recheck = await relistDevices(session);
+    if ("reason" in recheck) {
+      log(`[sim-pool] ${label}: ${recheck.reason} for ${candidate.name}`);
+      finish(recheck.uncertain ? "uncertain" : "restore", recheck.reason);
+      return { outcome: "failed", freed: 0 };
+    }
+    const confirmed = retireRecheck(recheck.devices, candidate);
+    if ("skip" in confirmed) {
+      return leave(confirmed.skip);
+    }
+    let freed = candidate.dataPathSize;
+    if (overCap) {
+      clearSymbolicationCache(label, candidate.udid);
+      clearDeviceDiagnostics(label, candidate.udid);
+      const measured = await relistDevices(session);
+      if ("reason" in measured) {
+        log(`[sim-pool] ${label}: ${measured.reason} for ${candidate.name} after clearing its caches`);
+        finish(measured.uncertain ? "uncertain" : "restore", measured.reason);
+        return { outcome: "failed", freed: 0 };
+      }
+      const again = retireRecheck(measured.devices, candidate);
+      if ("skip" in again) {
+        return leave(again.skip);
+      }
+      const size = again.device.dataPathSize;
+      if (size <= config.deviceCapGb * GIB) {
+        log(`[sim-pool] ${label}: ${candidate.name} is ${formatGib(size)} after clearing its caches; under the cap`);
+        finish("restore");
+        return { outcome: "cleared", freed: 0 };
+      }
+      freed = size;
+      log(`[sim-pool] ${label}: ${candidate.name} is still ${formatGib(size)} over the cap; deleting it`);
+    }
+    log(`[sim-pool] ${label}: deleting ${candidate.name} (${candidate.udid}), ${formatGib(freed)}`);
+    const deleted = await runXcrun(session, ["simctl", "delete", candidate.udid]);
+    if (!deleted.stop.quiescent) {
+      log(`[sim-pool] ${label}: delete did not prove quiescence for ${candidate.udid}`);
+      finish("uncertain", deleted.stop.note ?? "delete did not prove quiescence");
+      return { outcome: "failed", freed: 0 };
+    }
+    if (deleted.code !== 0) {
+      log(`[sim-pool] ${label}: failed to delete ${candidate.name} (${candidate.udid})`);
+      finish("restore");
+      return { outcome: "failed", freed: 0 };
+    }
+    finish("retired");
+    log(`[sim-pool] ${label}: freed ${formatGib(freed)}; the next run creates ${candidate.name} again`);
+    return { outcome: "retired", freed };
+  } finally {
+    if (!settled) {
+      finish(owned.pgids.length > 0 ? "uncertain" : "restore", `${label} released without completion`);
+    }
+  }
+}
+
+type RetirePass = { considered: number; retired: number; cleared: number; freedBytes: number; failed: boolean };
+
+/**
+ * One retirement pass over the devices a caller just listed: pool simulators
+ * past the retire age are deleted, then the ones over the size cap lose their
+ * caches and are deleted only if that leaves them over. Devices a lease or claim
+ * holds, booted ones, and non-pool ones are never touched. Quiet when there is
+ * nothing to consider, because every reap runs this pass.
+ */
+async function retireOnce(
+  session: CommandSession,
+  config: PoolConfig,
+  devices: SimulatorDevice[],
+): Promise<RetirePass> {
+  const pass: RetirePass = { considered: 0, retired: 0, cleared: 0, freedBytes: 0, failed: false };
+  if (!retirementEnabled(config)) {
+    return pass;
+  }
+  const plan = planRetire(
+    retireCandidates(config.lockDir, devices),
+    Date.now(),
+    config.retireDays * DAY_MS,
+    config.deviceCapGb * GIB,
+  );
+  const work = [
+    ...plan.byAge.map((candidate) => ({ candidate, overCap: false })),
+    ...plan.overCap.map((candidate) => ({ candidate, overCap: true })),
+  ];
+  pass.considered = work.length;
+  for (const { candidate, overCap } of work) {
+    if (session.canceled) {
+      break;
+    }
+    const result = await retireCandidate(session, config, candidate, overCap);
+    pass.freedBytes += result.freed;
+    if (result.outcome === "retired") {
+      pass.retired += 1;
+    } else if (result.outcome === "cleared") {
+      pass.cleared += 1;
+    }
+    pass.failed ||= result.outcome === "failed";
+  }
+  if (work.length > 0) {
+    log(
+      `[sim-pool] retire: ${pass.retired} deleted${pass.cleared > 0 ? `, ${pass.cleared} cleared` : ""}` +
+        (pass.retired > 0 ? `, ${formatGib(pass.freedBytes)} freed` : "") +
+        (pass.failed ? ", with failures" : ""),
+    );
+  }
+  return pass;
+}
+
 /**
  * One reaper pass: shut down idle pool simulators past the idle limit (except
- * the warm ones), then settle claims. Anything it cannot shut down now (a
- * failed shutdown, a lease whose processes still run) is picked up by the
- * next pool command's pass. Returns whether any shutdown failed.
+ * the warm ones), settle claims, then retire what nothing is likely to want
+ * again. Anything it cannot do now (a failed shutdown, a lease whose processes
+ * still run) is picked up by the next pool command's pass. Returns whether
+ * anything failed.
  */
 export async function reapOnce(config: PoolConfig, session: CommandSession): Promise<boolean> {
   const now = Date.now();
@@ -594,7 +928,13 @@ export async function reapOnce(config: PoolConfig, session: CommandSession): Pro
     });
     failed ||= outcome === "failed";
   }
-  return (await reapClaims(session, config, devices)).failed || failed;
+  if (config.idleMinutes > 0) {
+    failed = (await reapClaims(session, config, devices)).failed || failed;
+  }
+  // Retirement is part of the reaper, and shares its device list: a simulator the
+  // idle pass just shut down is caught by the next pass (or `sim-pool.sh retire`).
+  failed = (await retireOnce(session, config, devices)).failed || failed;
+  return failed;
 }
 
 /**
@@ -714,6 +1054,29 @@ export async function commandReap(config: PoolConfig, args: string[]): Promise<n
   try {
     const failed = await reapOnce(config, session);
     return session.canceled ? session.cancelExitCode() : failed ? 1 : 0;
+  } finally {
+    await session.dispose();
+  }
+}
+
+export async function commandRetire(config: PoolConfig, args: string[]): Promise<number> {
+  if (args.length > 0) {
+    die(`retire: unexpected argument ${args[0]}`);
+  }
+  if (!retirementEnabled(config)) {
+    log("[sim-pool] retire: OPPI_SIM_POOL_RETIRE_DAYS=0 and OPPI_SIM_POOL_DEVICE_CAP_GB=0, retirement is off");
+    return 0;
+  }
+  const session = new CommandSession();
+  session.installHandlers();
+  try {
+    const pass = await retireOnce(session, config, await listDevices(session));
+    if (pass.considered === 0) {
+      log(
+        `[sim-pool] retire: nothing to retire (unused for ${config.retireDays}d, over ${config.deviceCapGb} GiB)`,
+      );
+    }
+    return session.canceled ? session.cancelExitCode() : pass.failed ? 1 : 0;
   } finally {
     await session.dispose();
   }
@@ -954,7 +1317,7 @@ export function commandStatus(config: PoolConfig): number {
   const out = (line: string) => process.stdout.write(`${line}\n`);
   out(`Pool count: ${config.count}`);
   out(`Pool slot start: ${config.slotStart}`);
-  out(`Pool slot range: ${poolSlotRange(config)}`);
+  out(`Pool slot range: ${poolSlotRange(config)} (cap ${config.maxSlot})`);
   out(`Lock dir: ${config.lockDir}`);
   out(`Build base: ${config.buildBase}`);
   out(
@@ -963,6 +1326,11 @@ export function commandStatus(config: PoolConfig): number {
       : `Idle reaper: after ${config.idleMinutes}m, keeping ${config.keepWarm} warm`,
   );
   out(`Booted limit: ${config.maxBooted === 0 ? "off" : config.maxBooted}`);
+  out(
+    retirementEnabled(config)
+      ? `Retirement: unused ${config.retireDays}d or over ${config.deviceCapGb} GiB`
+      : "Retirement: off",
+  );
   out("");
   out("Locks:");
   mkdirSync(config.lockDir, { recursive: true });
