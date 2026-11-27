@@ -176,8 +176,16 @@ enum VegaLiteChartLoader {
         fileprivate var cacheKey: String {
             let identity = resourceAccess.identity
             let scope = [identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID, sourceDirectory]
-            return (scope.map { $0 ?? "-" } + [syntax.language]).joined(separator: "|")
+            return (scope.map { $0 ?? "-" } + [syntax.language, VegaLiteChartLoader.readsScope(identity)])
+                .joined(separator: "|")
         }
+    }
+
+    /// An export's reads leave credential files out, so neither side's outcome
+    /// or file answers stand for the other's: a chart the reader drew from a key
+    /// file is never what an export draws.
+    nonisolated private static func readsScope(_ identity: MarkdownResourceAccess.Identity) -> String {
+        identity.excludesCredentialFiles ? "export" : "reader"
     }
 
     /// A finished outcome and the versions of the data files it was prepared from.
@@ -376,7 +384,7 @@ enum VegaLiteChartLoader {
     }
 
     /// The block as an image or PDF export draws it, which is in the same turn
-    /// as the read: the outcome this document's reader already cached, else one
+    /// as the read: the outcome the export's reads already cached, else one
     /// read and prepared now. Whatever comes back is kept for
     /// `preparedLifetime`, because the export's draw cannot load anything.
     static func prepareForExport(code: String, source: Source) async -> VegaLiteBlockOutcome {
@@ -863,7 +871,8 @@ enum VegaLiteChartLoader {
     ) -> String {
         let identity = source.resourceAccess.identity
         return ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
-            + ["\(reference.kind)", reference.path] + (noteFolder.map { ["->\($0)"] } ?? [])).joined(separator: "|")
+            + [readsScope(identity), "\(reference.kind)", reference.path]
+            + (noteFolder.map { ["->\($0)"] } ?? [])).joined(separator: "|")
     }
 
     // MARK: Embedded files
@@ -1147,7 +1156,8 @@ enum VegaLiteChartLoader {
         } catch is CancellationError {
             return .failure(FetchFailure(failure: .unavailable("cancelled", isFinal: true)))
         } catch {
-            // A key, token, or env file: the card says why instead of "could not be read".
+            // An export's read of a key, token, or env file: the card says the file
+            // was left out instead of "could not be read".
             if let refusal = APIError.credentialFileRefusal(error) {
                 return .failure(FetchFailure(failure: .unavailable(refusal, isFinal: true), isGone: true))
             }

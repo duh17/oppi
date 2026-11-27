@@ -983,13 +983,10 @@ describe("workspace file browser", () => {
     expect(res.headers.get("content-type")).toBe("image/png");
   });
 
-  it("current-file route refuses .env files as credentials", async () => {
+  it("current-file route serves .env files", async () => {
     const res = await get(workspaceFileUrl(wsId, ".env"));
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({
-      error: "Oppi doesn't show credential files",
-      code: "credential_file",
-    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("SECRET=bad");
   });
 
   it("current-file route serves private keys", async () => {

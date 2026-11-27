@@ -27,6 +27,7 @@ Reading a file is an owner action: pairing is the gate, not a path allowlist.
 - On a **host workspace**, links and file reads open any path the server process can read, including `.env` files and keys.
 - A **sandbox workspace** stays inside its mount.
 - File search and `@` suggestions leave out Git-ignored files, but links and folder browsing still open them. Search is not an access control.
+- An image or PDF export of a note leaves credential files out, even through a symlink: a chart, table, or map that reads one shows **Credential file not included** in the exported page. Credentials are the ones listed under [Home files](#home-files), plus Oppi's own keys, tokens, and backups and Pi's `models.json` and `mcp.json`. Inside a workspace checkout, `secrets.*`, `*tokens.json`, and `credentials` files are ordinary repository files.
 
 ### Size limits
 
@@ -141,14 +142,12 @@ A file outside all four is read-only. A link followed from a sandbox session edi
 
 ### Home files
 
-A text file in the server account's home folder, outside every workspace, is editable too. These limits stop a tapped link from opening a secret, or a file that runs code the next time something starts. Never editable:
+A text file in the server account's home folder, outside every workspace, is editable too. These limits stop a tapped link from opening a secret, or a file that runs code the next time something starts, for editing. Never editable:
 
 - **Credentials:** folders such as `.ssh`, `.aws`, `.gnupg`, and `.kube`, and names such as `.env*` (not `.env.example`, `.env.sample`, or `.env.template`), `.netrc`, `.npmrc`, `auth.json`, `*.pem`, and `*.key` in any folder, and `secrets.*`, `*tokens.json`, and `credentials` files.
 - **Oppi and Pi:** the server's data directory and `~/.pi`.
 - **Files that run code:** shell startup files, programs on the `PATH` and their toolchains (`.local/bin`, `.cargo`, `node_modules`, `.venv`), tool settings that run commands (`.claude`, `.codex`, `.vscode`, `.config/git`), any `.git` folder, and any file with an execute bit.
 - **`~/Library`,** except iCloud Drive.
 - Files with a second hard link, and files that are symlinks.
-
-Credentials do not open for reading either, even through a symlink: a file, chart, table, image, session diff, or Git change or commit diff that points at one shows "Oppi doesn't show credential files" instead, and so does a credential folder in the file browser. That covers Oppi's own keys and tokens in its data directory, and any backup there, and Pi's `models.json` and `mcp.json`, which can hold API keys. Inside a workspace checkout, `secrets.*`, `*tokens.json`, and `credentials` files are ordinary repository files and open.
 
 The list cannot name every file some program runs. To make every home file read-only, run `oppi config set fileEditing.hostFiles false` and restart. The server logs every save with its path and device, never file contents.

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
 import { makeRouteSessions } from "./harness/route-test-helpers.js";
-import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
 import type { Session, Workspace } from "../src/types.js";
 
 interface MockResponse {
@@ -202,7 +201,7 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
     }
   });
 
-  it("refuses the diff of an env file the session edited, but not of its template", async () => {
+  it("serves the owner the diff of an env file the session edited", async () => {
     const baseDir = mkdtempSync(join(tmpdir(), "oppi-server-overall-diff-"));
     const session = makeSession("s1");
 
@@ -212,29 +211,25 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
       const workspaceDir = workspaceRootDir(baseDir, session);
       mkdirSync(workspaceDir, { recursive: true });
       writeFileSync(join(workspaceDir, ".env"), "TOKEN=new\nDB_PASSWORD=hunter2\n", "utf8");
-      writeFileSync(join(workspaceDir, ".env.example"), "TOKEN=\n", "utf8");
-      const edit = (id: string, parentId: string, path: string, oldText: string, newText: string) =>
+      const jsonl = [
+        JSON.stringify({ type: "session", id: "root", timestamp: "2026-02-11T02:00:00.000Z" }),
         JSON.stringify({
           type: "message",
-          id,
-          parentId,
+          id: "a1",
+          parentId: "root",
           timestamp: "2026-02-11T02:00:02.000Z",
           message: {
             role: "assistant",
             content: [
               {
                 type: "toolCall",
-                id: `tc-${id}`,
+                id: "tc-a1",
                 name: "edit",
-                arguments: { path, oldText, newText },
+                arguments: { path: ".env", oldText: "TOKEN=old", newText: "TOKEN=new" },
               },
             ],
           },
-        });
-      const jsonl = [
-        JSON.stringify({ type: "session", id: "root", timestamp: "2026-02-11T02:00:00.000Z" }),
-        edit("a1", "root", ".env", "TOKEN=old", "TOKEN=new"),
-        edit("a2", "a1", ".env.example", "TOKEN=x", "TOKEN="),
+        }),
       ].join("\n");
       writeFileSync(join(traceDir, "20260211_uuid.jsonl"), `${jsonl}\n`, "utf8");
 
@@ -247,28 +242,20 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
         },
       } as unknown as RouteContext;
       const routes = new RouteHandler(ctx);
-      const diff = async (path: string) => {
-        const res = makeResponse();
-        await routes.dispatch(
-          "GET",
-          "/workspaces/w1/sessions/s1/diff",
-          new URL(
-            `http://localhost/workspaces/w1/sessions/s1/diff?path=${encodeURIComponent(path)}`,
-          ),
-          {} as never,
-          res as never,
-        );
-        return res;
-      };
+      const res = makeResponse();
+      await routes.dispatch(
+        "GET",
+        "/workspaces/w1/sessions/s1/diff",
+        new URL("http://localhost/workspaces/w1/sessions/s1/diff?path=.env"),
+        {} as never,
+        res as never,
+      );
 
-      const env = await diff(".env");
-      expect(env.statusCode).toBe(403);
-      expect(JSON.parse(env.body)).toEqual(CREDENTIAL_READ_REFUSAL);
-      expect(env.body).not.toContain("hunter2");
-
-      const template = await diff(".env.example");
-      expect(template.statusCode).toBe(200);
-      expect(JSON.parse(template.body).currentText).toBe("TOKEN=\n");
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body)).toMatchObject({
+        baselineText: "TOKEN=old\nDB_PASSWORD=hunter2\n",
+        currentText: "TOKEN=new\nDB_PASSWORD=hunter2\n",
+      });
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
     }

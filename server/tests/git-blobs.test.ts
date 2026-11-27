@@ -1,11 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
 import { getCommitFileDiff } from "../src/git-commits.js";
 import { execGit, HOST_GIT_TRUST } from "../src/git-safe.js";
 import { createRouteHelpers } from "../src/routes/http.js";
@@ -220,45 +219,32 @@ describe("GET /workspaces/{id}/git/blob", () => {
 });
 
 describe("credential files in Git reads", () => {
-  it("refuses a tracked env or key file in the review diff, a commit's diff, and a blob", async () => {
+  it("serves the owner a tracked env file in the review diff, a commit's diff, and a blob", async () => {
     const dir = makeTempDir("oppi-git-credentials-");
     git(dir, ["init", "--initial-branch=main"]);
     git(dir, ["config", "user.email", "test@example.com"]);
     git(dir, ["config", "user.name", "Test User"]);
-    await mkdir(join(dir, "deploy"));
     await writeFile(join(dir, ".env"), "TOKEN=old\n");
-    await writeFile(join(dir, ".env.example"), "TOKEN=\n");
-    await writeFile(join(dir, "deploy", "server.pem"), "PRIVATE KEY\n");
-    // A link with an innocent name: the working tree's side reads the file it leads to.
-    await symlink(".env", join(dir, "settings.txt"));
     const sha = await commitAll(dir, "add config");
     await writeFile(join(dir, ".env"), "TOKEN=live\n");
-    await writeFile(join(dir, ".env.example"), "TOKEN=x\n");
 
-    for (const [route, query] of [
-      ["/workspaces/ws-1/git/diff", { path: ".env" }],
-      ["/workspaces/ws-1/git/diff", { path: "deploy/server.pem" }],
-      ["/workspaces/ws-1/git/diff", { path: "settings.txt" }],
-      [`/workspaces/ws-1/git/commits/${sha}/diff`, { path: ".env" }],
-      ["/workspaces/ws-1/git/blob", { rev: sha, path: "deploy/server.pem" }],
-      ["/workspaces/ws-1/git/blob", { rev: "HEAD", path: ".env" }],
-    ] as const) {
-      const res = await getWorkspaceRoute(dir, route, query);
-      expect(res.status, `${route} ${query.path}`).toBe(403);
-      expect(JSON.parse(res.body.toString("utf8")), `${route} ${query.path}`).toEqual(
-        CREDENTIAL_READ_REFUSAL,
-      );
-    }
-
-    // The template beside it is an ordinary file.
-    const template = await getWorkspaceRoute(dir, "/workspaces/ws-1/git/diff", {
-      path: ".env.example",
+    const review = await getWorkspaceRoute(dir, "/workspaces/ws-1/git/diff", { path: ".env" });
+    expect(review.status).toBe(200);
+    expect(JSON.parse(review.body.toString("utf8"))).toMatchObject({
+      baselineText: "TOKEN=old\n",
+      currentText: "TOKEN=live\n",
     });
-    expect(template.status).toBe(200);
-    expect(JSON.parse(template.body.toString("utf8"))).toMatchObject({
-      baselineText: "TOKEN=\n",
-      currentText: "TOKEN=x\n",
+    const commit = await getWorkspaceRoute(dir, `/workspaces/ws-1/git/commits/${sha}/diff`, {
+      path: ".env",
     });
+    expect(commit.status).toBe(200);
+    expect(commit.body.toString("utf8")).toContain("TOKEN=old");
+    const blob = await getWorkspaceRoute(dir, "/workspaces/ws-1/git/blob", {
+      rev: sha,
+      path: ".env",
+    });
+    expect(blob.status).toBe(200);
+    expect(blob.body.toString("utf8")).toBe("TOKEN=old\n");
   });
 });
 

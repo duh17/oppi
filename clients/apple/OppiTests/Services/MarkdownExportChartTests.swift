@@ -80,9 +80,10 @@ struct MarkdownExportChartTests {
 
     private static let documentPath = "docs/report.md"
 
-    /// The chart scope the export resolves for this document: its own directory.
+    /// The chart scope the export resolves for this document: the export's reads
+    /// of its own directory.
     private static func source(_ access: MarkdownResourceAccess) -> VegaLiteChartLoader.Source {
-        VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "docs")
+        VegaLiteChartLoader.Source(resourceAccess: FileShareService.exportReads(access), sourceDirectory: "docs")
     }
 
     private static var mapPlan: GeoJSONViewerPlan {
@@ -104,9 +105,13 @@ struct MarkdownExportChartTests {
         private var readsTransferringBytes = 0
         /// A read that names no version is never cached; an export still draws it.
         let withoutVersions: Bool
+        /// `runs.csv` is a credential: its owner reads it, and the server refuses
+        /// it to an export's read (`APIClient.excludesCredentialFiles`).
+        let isCredential: Bool
 
-        init(withoutVersions: Bool = false) {
+        init(withoutVersions: Bool = false, isCredential: Bool = false) {
             self.withoutVersions = withoutVersions
+            self.isCredential = isCredential
         }
 
         /// Every read's path, a revalidation's `304` included.
@@ -125,6 +130,11 @@ struct MarkdownExportChartTests {
                 ),
                 fetchWorkspaceFile: { workspaceID, path, held in
                     guard path == "docs/runs.csv" else { throw CocoaError(.fileNoSuchFile) }
+                    if reads.isCredential, APIClient.excludesCredentialFiles {
+                        throw APIError.codedServer(
+                            status: 403, message: "Credential file not included", code: "credential_file"
+                        )
+                    }
                     let data = Data(MarkdownExportChartTests.runsCSV.utf8)
                     let read = reads.withoutVersions
                         ? FileRead.modified(data, version: nil)
@@ -173,29 +183,7 @@ struct MarkdownExportChartTests {
 
     @Test func exportViewDrawsChartsAndTheMapStillInsteadOfPlaceholders() async {
         let reads = WorkspaceReads()
-        let access = reads.access
-        await MarkdownExportPreparation.prepare(
-            document: Self.document,
-            resourceAccess: access,
-            sourceFilePath: Self.documentPath,
-            width: FileShareService.markdownExportContentWidth,
-            scale: 3,
-            background: .black
-        )
-        let view = FileShareService.makeMarkdownExportView(
-            Self.document,
-            sourceFilePath: Self.documentPath,
-            resourceAccess: access
-        )
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: FileShareService.markdownExportContentWidth, height: 10_000))
-        view.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            view.topAnchor.constraint(equalTo: host.topAnchor),
-        ])
-        host.layoutIfNeeded()
+        let view = await Self.preparedExportView(Self.document, access: reads.access)
 
         // Two `vega-lite` fences, and the Mermaid pie, which draws as a chart.
         let charts = Self.descendants(of: view, NativeVegaLiteBlockView.self)
@@ -247,7 +235,81 @@ struct MarkdownExportChartTests {
         }
     }
 
+    /// A chart and a table of a credential (an agent's dashboard over a key or
+    /// env file) draw for their reader, who may read any file, but an export
+    /// leaves the file out: the server refuses the export's read, and each
+    /// exported block is the card that says so, never the rows the reader drew.
+    @Test func exportLeavesOutACredentialFileItsReaderShows() async {
+        let reads = WorkspaceReads(isCredential: true)
+        let access = reads.access
+        let document = """
+        ```vega-lite
+        \(Self.fileSpec)
+        ```
+
+        ![[docs/runs.csv]]
+        """
+        let segments = AssistantMarkdownSegmentSource().buildSegments(.make(
+            content: document,
+            isStreaming: false,
+            themeID: ThemeRuntimeState.currentThemeID(),
+            textSelectionEnabled: false,
+            resourceAccess: access,
+            sourceFilePath: Self.documentPath,
+            renderingMode: .staticReader
+        ))
+        await VegaLiteChartLoader.prefetch(blocks: VegaLiteChartLoader.prefetchBlocks(in: segments), access: access)
+        let reader = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "docs")
+        guard case .chart? = VegaLiteChartLoader.cached(code: Self.fileSpec, source: reader) else {
+            Issue.record("The reader should draw the credential's chart")
+            return
+        }
+
+        let view = await Self.preparedExportView(document, access: access)
+        let reasons = Self.descendants(of: view, UILabel.self)
+            .filter { $0.accessibilityIdentifier == "vegaLite.card.reason" }
+            .map(\.text)
+        #expect(reasons == ["Credential file not included.", "Credential file not included."])
+        #expect(
+            !Self.descendants(of: view, NativeVegaLiteBlockView.self).contains { $0.accessibilityIdentifier == "vegaLite.chart.open" },
+            "The export draws no chart from the file"
+        )
+        #expect(Self.descendants(of: view, DelimitedTableRenderView.self).isEmpty, "The export draws none of its rows")
+        guard case .chart? = VegaLiteChartLoader.cached(code: Self.fileSpec, source: reader) else {
+            Issue.record("The reader still shows the chart it drew")
+            return
+        }
+    }
+
     // MARK: Helpers
+
+    /// The view an image export of `document` captures, prepared and laid out at
+    /// the export's width, in the page that holds it (returned, so it stays laid out).
+    private static func preparedExportView(_ document: String, access: MarkdownResourceAccess) async -> UIView {
+        await MarkdownExportPreparation.prepare(
+            document: document,
+            resourceAccess: access,
+            sourceFilePath: documentPath,
+            width: FileShareService.markdownExportContentWidth,
+            scale: 3,
+            background: .black
+        )
+        let view = FileShareService.makeMarkdownExportView(
+            document,
+            sourceFilePath: documentPath,
+            resourceAccess: access
+        )
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: FileShareService.markdownExportContentWidth, height: 10_000))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            view.topAnchor.constraint(equalTo: host.topAnchor),
+        ])
+        host.layoutIfNeeded()
+        return host
+    }
 
     /// The PNG an image export shares: the image itself, or the temporary file a
     /// document named `report.md` arrives as (`report.png`).

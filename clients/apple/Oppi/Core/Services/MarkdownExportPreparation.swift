@@ -17,7 +17,9 @@ import UIKit
 /// resolves exactly what the applier will ask it for: a chart, table or map
 /// prepared here is the one the block finds (`VegaLiteChartLoader.cached`,
 /// `GeoJSONMapSnapshot.cached`), at the width it draws at (a layout cell's
-/// column, else the document's).
+/// column, else the document's). Its files are read through the export's reads
+/// (`FileShareService.exportReads`), as the export view reads them: a block
+/// whose file is a credential prepares the card that says it was left out.
 @MainActor
 enum MarkdownExportPreparation {
     /// How many map stills are drawn at once. The charts and tables are the
@@ -27,15 +29,16 @@ enum MarkdownExportPreparation {
     /// Loads and draws every chart, embedded table and map of `document`, so
     /// the export that captures it at `width` shows what the document says.
     /// `resourceAccess` is the document's own: the same files the reader reads,
-    /// and the same chart results it already cached.
+    /// read again with credential files left out.
     static func prepare(
         document: String,
-        resourceAccess: MarkdownResourceAccess,
+        resourceAccess documentAccess: MarkdownResourceAccess,
         sourceFilePath: String?,
         width: CGFloat,
         scale: CGFloat,
         background: UIColor
     ) async {
+        let resourceAccess = FileShareService.exportReads(documentAccess)
         let config = AssistantMarkdownContentView.Configuration.make(
             content: document,
             isStreaming: false,
@@ -50,8 +53,9 @@ enum MarkdownExportPreparation {
         guard !blocks.isEmpty else { return }
 
         // Charts and embedded files: the loader's own prefetch reads them a few
-        // at a time in document order and joins a preparation already running,
-        // so a block the reader loaded is not read again.
+        // at a time in document order, each file once. A block the reader
+        // loaded is read again under the export's reads, which leave a
+        // credential out where the reader shows it.
         let reads = VegaLiteChartLoader.prefetchBlocks(in: segments)
         if !reads.isEmpty {
             await VegaLiteChartLoader.prefetch(blocks: reads, access: resourceAccess)

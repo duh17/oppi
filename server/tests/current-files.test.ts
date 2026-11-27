@@ -70,7 +70,7 @@ import { listDirectoryEntries } from "../src/directory-listing.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
 import { createWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
-import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
+import { CREDENTIAL_EXCLUDED, EXCLUDE_CREDENTIALS_HEADER } from "../src/file-edit-owner.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
@@ -1382,9 +1382,12 @@ describe("checked path swapped before the bytes are served", () => {
 });
 
 /**
- * A key, token, or env file never reaches the device: a chart, table, or image
- * a reply points at one (`~/.ssh/id_ed25519`, a checkout's `.env`) is refused
- * by every name a read can give it, after symlinks, on every origin.
+ * The owner reads a key, token, or env file like any other file: a link, a
+ * chart, or the file browser opens `~/.ssh/id_ed25519` or a checkout's `.env`
+ * on every origin. An image or PDF export reads with
+ * `X-Oppi-Exclude-Credentials`, and those reads leave a credential out by every
+ * name a read can give it, after symlinks, so its bytes never land in a
+ * document that leaves the owner's devices.
  */
 describe("credential reads", () => {
   function seedCredentials() {
@@ -1394,6 +1397,8 @@ describe("credential reads", () => {
     writeFileSync(join(home, ".ssh", "id_ed25519"), "PRIVATE KEY\n");
     mkdirSync(join(home, ".aws"));
     writeFileSync(join(home, ".aws", "usage.csv"), "key,cost\nAKIA,1\n");
+    mkdirSync(join(home, ".claude"));
+    writeFileSync(join(home, ".claude", ".credentials.json"), '{"oauth":"sk_live"}\n');
     mkdirSync(join(home, "notes"));
     writeFileSync(join(home, "notes", "keys.md"), "keyboard shortcuts\n");
     symlinkSync(join(home, ".ssh", "id_ed25519"), join(home, "notes", "pace.csv"));
@@ -1413,13 +1418,40 @@ describe("credential reads", () => {
     return fixture;
   }
 
-  function expectRefused(res: MockWritableResponse, what: string) {
+  /** The header every read of an image or PDF export sends. */
+  const EXPORT = { [EXCLUDE_CREDENTIALS_HEADER]: "1" };
+
+  function expectExcluded(res: MockWritableResponse, what: string) {
     expect(res.statusCode, what).toBe(403);
-    if (res.text()) expect(JSON.parse(res.text()), what).toEqual(CREDENTIAL_READ_REFUSAL);
+    if (res.text()) expect(JSON.parse(res.text()), what).toEqual(CREDENTIAL_EXCLUDED);
     expect(res.text(), what).not.toMatch(/PRIVATE KEY|AKIA|sk_live|TOKEN=live|Host prod/);
   }
 
-  it("refuses a host read by any name, through ~, file://, `..`, encoding, and links", async () => {
+  it("serves the owner a credential through every origin, by any name", async () => {
+    const fixture = seedCredentials();
+    const { home, dataDir } = fixture;
+    const claude = join(home, ".claude", ".credentials.json");
+    const reads: Array<[Record<string, string>, string]> = [
+      [{ origin: "host", path: "~/.claude/.credentials.json" }, '{"oauth":"sk_live"}\n'],
+      // A host workspace and its sessions resolve absolute paths too.
+      [{ origin: "workspace", workspaceId: "ws-host", path: claude }, '{"oauth":"sk_live"}\n'],
+      [{ origin: "session", sessionId: "host-session", path: claude }, '{"oauth":"sk_live"}\n'],
+      [{ origin: "workspace", workspaceId: "ws-host", path: ".env" }, "TOKEN=live\n"],
+      [{ origin: "session", sessionId: "host-session", path: ".env" }, "TOKEN=live\n"],
+      [{ origin: "host", path: "~/.ssh/id_ed25519" }, "PRIVATE KEY\n"],
+      // A link with an innocent name that leads to a key.
+      [{ origin: "host", path: "~/notes/pace.csv" }, "PRIVATE KEY\n"],
+      [{ origin: "host", path: join(dataDir, "config.json") }, '{"token":"sk_live"}\n'],
+    ];
+    for (const [params, body] of reads) {
+      const what = `${params.origin} ${params.path}`;
+      const res = await request(fixture, "GET", `/files/current?${query(params)}`);
+      expect(res.statusCode, what).toBe(200);
+      expect(res.text(), what).toBe(body);
+    }
+  });
+
+  it("leaves a credential out of an export by any name: ~, file://, `..`, encoding, links", async () => {
     const fixture = seedCredentials();
     const { home, dataDir } = fixture;
     const names = [
@@ -1443,33 +1475,36 @@ describe("credential reads", () => {
           fixture,
           method,
           `/files/current?${query({ origin: "host", path })}`,
+          EXPORT,
         );
-        expectRefused(res, `${method} ${path}`);
+        expectExcluded(res, `${method} ${path}`);
       }
     }
     // A percent-encoded `..` and `/` still name the key.
-    expectRefused(
+    expectExcluded(
       await request(
         fixture,
         "GET",
         "/files/current?origin=host&path=~%2Fnotes%2F%2E%2E%2F.ssh%2Fid_ed25519",
+        EXPORT,
       ),
       "encoded traversal",
     );
     // The companion routes answer nothing about it either.
     for (const route of ["sidecars", "media-info"]) {
-      expectRefused(
+      expectExcluded(
         await request(
           fixture,
           "GET",
           `/files/current/${route}?${query({ origin: "host", path: "~/.ssh/id_ed25519" })}`,
+          EXPORT,
         ),
         route,
       );
     }
   });
 
-  it("reads the neighbours: a note about keys, an env template, and the rest of the data directory", async () => {
+  it("exports the neighbours: a note about keys, an env template, and the rest of the data directory", async () => {
     const fixture = seedCredentials();
     const plan = await request(
       fixture,
@@ -1478,6 +1513,7 @@ describe("credential reads", () => {
         origin: "host",
         path: join(fixture.dataDir, "control-conversation", "cwd", "plan.md"),
       })}`,
+      EXPORT,
     );
     expect(plan.statusCode).toBe(200);
     expect(plan.text()).toBe("control plan\n");
@@ -1486,6 +1522,7 @@ describe("credential reads", () => {
       fixture,
       "GET",
       `/files/current?${query({ origin: "host", path: "~/notes/keys.md" })}`,
+      EXPORT,
     );
     expect(keys.statusCode).toBe(200);
     expect(keys.text()).toBe("keyboard shortcuts\n");
@@ -1494,16 +1531,15 @@ describe("credential reads", () => {
       fixture,
       "GET",
       `/files/current?${query({ origin: "workspace", workspaceId: "ws-host", path: ".env.example" })}`,
+      EXPORT,
     );
     expect(template.statusCode).toBe(200);
     expect(template.text()).toBe("TOKEN=\n");
   });
 
-  it("refuses a home credential that a host workspace or its session names by absolute path", async () => {
+  it("leaves out a home credential that a host workspace or its session names by absolute path", async () => {
     const fixture = seedCredentials();
     const { home } = fixture;
-    mkdirSync(join(home, ".claude"));
-    writeFileSync(join(home, ".claude", ".credentials.json"), '{"oauth":"sk_live"}\n');
     mkdirSync(join(home, ".config", "foo"), { recursive: true });
     writeFileSync(join(home, ".config", "foo", "tokens.json"), '{"t":"sk_live"}\n');
 
@@ -1515,26 +1551,36 @@ describe("credential reads", () => {
         { origin: "workspace", workspaceId: "ws-host" },
         { origin: "session", sessionId: "host-session" },
       ]) {
-        const res = await request(fixture, "GET", `/files/current?${query({ ...origin, path })}`);
-        expectRefused(res, `${origin.origin} ${path}`);
+        const res = await request(
+          fixture,
+          "GET",
+          `/files/current?${query({ ...origin, path })}`,
+          EXPORT,
+        );
+        expectExcluded(res, `${origin.origin} ${path}`);
       }
     }
   });
 
-  it("refuses a checkout's env and key files through the workspace and its sessions", async () => {
+  it("leaves out a checkout's env and key files through the workspace and its sessions", async () => {
     const fixture = seedCredentials();
     for (const path of [".env", ".env.local", "server.pem"]) {
       for (const origin of [
         { origin: "workspace", workspaceId: "ws-host" },
         { origin: "session", sessionId: "host-session" },
       ]) {
-        const res = await request(fixture, "GET", `/files/current?${query({ ...origin, path })}`);
-        expectRefused(res, `${origin.origin} ${path}`);
+        const res = await request(
+          fixture,
+          "GET",
+          `/files/current?${query({ ...origin, path })}`,
+          EXPORT,
+        );
+        expectExcluded(res, `${origin.origin} ${path}`);
       }
     }
   });
 
-  it("reads a checkout's design tokens and secrets docs, but not a tokens file in the home folder", async () => {
+  it("exports a checkout's design tokens and secrets docs, but not a tokens file in the home folder", async () => {
     const fixture = seedCredentials();
     mkdirSync(join(fixture.hostRoot, "docs"));
     writeFileSync(join(fixture.hostRoot, "design-tokens.json"), '{"color":"#fff"}\n');
@@ -1549,21 +1595,22 @@ describe("credential reads", () => {
         // A host link into the checkout is the same repository file.
         { origin: "host", path: join(fixture.hostRoot, path) },
       ]) {
-        const res = await request(fixture, "GET", `/files/current?${query(origin)}`);
+        const res = await request(fixture, "GET", `/files/current?${query(origin)}`, EXPORT);
         expect(res.statusCode, `${origin.origin} ${path}`).toBe(200);
       }
     }
-    expectRefused(
+    expectExcluded(
       await request(
         fixture,
         "GET",
         `/files/current?${query({ origin: "host", path: "~/tokens.json" })}`,
+        EXPORT,
       ),
       "~/tokens.json",
     );
   });
 
-  it("refuses Pi's config files that can hold API keys, and still reads the rest", async () => {
+  it("leaves out Pi's config files that can hold API keys, and exports the rest", async () => {
     const seeded = seedCredentials();
     const fixture = { ...seeded, agentDir: join(seeded.home, ".pi", "agent") };
     mkdirSync(fixture.agentDir, { recursive: true });
@@ -1576,8 +1623,8 @@ describe("credential reads", () => {
     writeFileSync(join(fixture.agentDir, "SYSTEM.md"), "# Pi\n");
 
     for (const path of ["~/.pi/agent/models.json", "~/.pi/agent/mcp.json"]) {
-      expectRefused(
-        await request(fixture, "GET", `/files/current?${query({ origin: "host", path })}`),
+      expectExcluded(
+        await request(fixture, "GET", `/files/current?${query({ origin: "host", path })}`, EXPORT),
         path,
       );
     }
@@ -1585,40 +1632,27 @@ describe("credential reads", () => {
       fixture,
       "GET",
       `/files/current?${query({ origin: "host", path: "~/.pi/agent/settings.json" })}`,
+      EXPORT,
     );
     expect(settings.statusCode).toBe(200);
     const system = await request(
       fixture,
       "GET",
       `/files/current?${query({ origin: "pi", path: "SYSTEM.md" })}`,
+      EXPORT,
     );
     expect(system.text()).toBe("# Pi\n");
   });
 
-  it("lists a credential folder in its parent but does not open it", async () => {
+  it("lists a credential folder's files for the owner", async () => {
     const fixture = seedCredentials();
-    const list = async (path: string) => {
+    const names = (res: MockWritableResponse) =>
+      JSON.parse(res.text()).entries.map((entry: { name: string }) => entry.name);
+    for (const path of ["/host/contents/.ssh/", "/host/contents/notes/..%2F.ssh/"]) {
       const res = await request(fixture, "GET", path);
-      return { status: res.statusCode, body: res.text() };
-    };
-
-    const home = await list("/host/contents/");
-    expect(home.status).toBe(200);
-    expect(JSON.parse(home.body).entries.map((entry: { name: string }) => entry.name)).toEqual(
-      expect.arrayContaining([".ssh", ".aws", "notes"]),
-    );
-    for (const path of [
-      "/host/contents/.ssh/",
-      "/host/contents/.aws",
-      "/host/contents/code/deploy/.ssh/",
-      "/host/contents/notes/..%2F.ssh/",
-    ]) {
-      const res = await list(path);
-      expect(res.status, path).toBe(403);
-      expect(JSON.parse(res.body), path).toEqual(CREDENTIAL_READ_REFUSAL);
-      expect(res.body, path).not.toContain("id_ed25519");
+      expect(res.statusCode, path).toBe(200);
+      expect(names(res), path).toEqual(["id_ed25519"]);
     }
-    expect((await list("/host/contents/notes/")).status).toBe(200);
 
     mkdirSync(join(fixture.hostRoot, ".ssh"));
     writeFileSync(join(fixture.hostRoot, ".ssh", "deploy_key"), "PRIVATE KEY\n");
@@ -1645,11 +1679,8 @@ describe("credential reads", () => {
       if (!res.writableEnded) await finished;
       return res;
     };
-    const root = await workspaceList("/workspaces/ws-host/contents/");
-    expect(root.statusCode).toBe(200);
-    expect(root.text()).toContain('"name":".ssh"');
     const keyStore = await workspaceList("/workspaces/ws-host/contents/.ssh/");
-    expect(keyStore.statusCode).toBe(403);
-    expect(keyStore.text()).not.toContain("deploy_key");
+    expect(keyStore.statusCode).toBe(200);
+    expect(names(keyStore)).toEqual(["deploy_key"]);
   });
 });

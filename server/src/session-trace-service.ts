@@ -1,10 +1,7 @@
 import { resolve } from "node:path";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-
 import { openVerifiedFile, resolveCurrentFilePath } from "./current-file.js";
-import { hasHomeCredentialName, isCredentialPath, protectedRoots } from "./file-edit-owner.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import {
   collectFileMutations,
@@ -80,7 +77,6 @@ export type SessionOverallDiffResult =
   | { kind: "workspace-root-not-found" }
   | { kind: "current-file-not-found" }
   | { kind: "current-file-outside-workspace" }
-  | { kind: "current-file-credential" }
   | { kind: "current-file-not-file" }
   | { kind: "current-file-too-large"; maxSizeMegabytes: number }
   | { kind: "current-file-unreadable" };
@@ -428,7 +424,6 @@ export class SessionTraceService {
 
     const { root: workRoot, workspace } = sessionRoot;
     let resolved: string;
-    let lexical = resolve(workRoot, reqPath);
     if (workspace?.runtime === "sandbox") {
       const file = await resolveCurrentFilePath(
         { kind: "workspace", workspace, root: workRoot },
@@ -438,7 +433,6 @@ export class SessionTraceService {
       if (file.kind === "outside-root") return { kind: "current-file-outside-workspace" };
       if (file.kind === "not-found") return { kind: "current-file-not-found" };
       resolved = file.file.realPath;
-      lexical = file.file.lexicalPath;
     } else {
       let realWorkRoot: string;
       try {
@@ -456,21 +450,6 @@ export class SessionTraceService {
       if (!isPathWithinRoot(resolved, realWorkRoot)) {
         return { kind: "current-file-outside-workspace" };
       }
-    }
-    // The diff shows the whole current file, so it refuses a credential like
-    // every other read (`isCredentialPath`), by either name. A control
-    // session works outside every checkout, so home-only names count there.
-    const roots = protectedRoots({
-      dataDir: this.deps.storage.getDataDir(),
-      agentDir: getAgentDir,
-    });
-    if (
-      !roots ||
-      [resolved, lexical].some(
-        (path) => isCredentialPath(path, roots) || (!workspace && hasHomeCredentialName(path)),
-      )
-    ) {
-      return { kind: "current-file-credential" };
     }
 
     const opened = await openVerifiedFile(resolved);

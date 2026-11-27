@@ -22,9 +22,10 @@ extension FileShareService {
     }
 
     /// The view an image or PDF export captures. It reads its charts' and
-    /// tables' files through `resourceAccess` — the access the document's reader
-    /// has — but keeps no media providers: a video, audio strip or 3D scene is
-    /// the deterministic static card in an export, whatever its reader shows.
+    /// tables' files through the export's reads of `resourceAccess` — the access
+    /// the document's reader has (`exportReads`) — and keeps no media providers:
+    /// a video, audio strip or 3D scene is the deterministic static card in an
+    /// export, whatever its reader shows.
     static func makeMarkdownExportView(
         _ source: String,
         sourceFilePath: String? = nil,
@@ -53,17 +54,16 @@ extension FileShareService {
         sourceFilePath: String?,
         resourceAccess: MarkdownResourceAccess
     ) async -> UIImage {
-        let reads = exportReads(resourceAccess)
         await MarkdownExportPreparation.prepare(
             document: document,
-            resourceAccess: reads,
+            resourceAccess: resourceAccess,
             sourceFilePath: sourceFilePath,
             width: markdownExportContentWidth,
             scale: imageScale,
             background: currentBackgroundColor
         )
         return snapshotView(
-            makeMarkdownExportView(document, sourceFilePath: sourceFilePath, resourceAccess: reads),
+            makeMarkdownExportView(document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess),
             width: textLayoutWidth,
             padding: exportPadding,
             backgroundColor: currentBackgroundColor
@@ -101,17 +101,32 @@ extension FileShareService {
         return embedImageInPDF(image)
     }
 
-    /// The export's reads: the document's own files and chart results under the
-    /// same identity, with every media provider left out. A chart's `data.url`
-    /// and a `src=` table read where the document's links read, and a video,
-    /// audio strip or 3D scene stays the still card an export draws instead of
-    /// stopping to load media it cannot show.
+    /// The export's reads: the document's own files, asked for with credential
+    /// files left out (`APIClient.excludesCredentialFiles`), and every media
+    /// provider left out. A chart's `data.url` and a `src=` table read where the
+    /// document's links read, but a key, token, or env file comes back as the
+    /// server's refusal, which the block's card shows in its place; what these
+    /// reads load is cached under their own identity, so nothing the reader drew
+    /// from such a file reaches the export. A video, audio strip or 3D scene
+    /// stays the still card an export draws instead of stopping to load media
+    /// it cannot show.
     static func exportReads(_ access: MarkdownResourceAccess) -> MarkdownResourceAccess {
-        MarkdownResourceAccess(
-            identity: access.identity,
-            fetchWorkspaceFile: access.fetchWorkspaceFile,
-            fetchSessionFile: access.fetchSessionFile,
-            fetchHostFile: access.fetchHostFile
+        func leavingCredentialsOut<Read>(_ read: () async throws -> Read) async throws -> Read {
+            try await APIClient.$excludesCredentialFiles.withValue(true) { try await read() }
+        }
+        return MarkdownResourceAccess(
+            identity: access.identity.excludingCredentialFiles(),
+            fetchWorkspaceFile: access.fetchWorkspaceFile.map { fetch in
+                { workspaceID, path, held in try await leavingCredentialsOut { try await fetch(workspaceID, path, held) } }
+            },
+            fetchSessionFile: access.fetchSessionFile.map { fetch in
+                { workspaceID, sessionID, path, held in
+                    try await leavingCredentialsOut { try await fetch(workspaceID, sessionID, path, held) }
+                }
+            },
+            fetchHostFile: access.fetchHostFile.map { fetch in
+                { path, held in try await leavingCredentialsOut { try await fetch(path, held) } }
+            }
         )
     }
 

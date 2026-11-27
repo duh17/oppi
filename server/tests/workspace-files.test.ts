@@ -575,7 +575,7 @@ describe("workspace file routes", () => {
 });
 
 describe("workspace file symlink security", () => {
-  test("includes owner-visible names and omits symlink aliases from the index, and refuses a link to .env", async () => {
+  test("includes owner-visible names and omits symlink aliases from the index but reads an in-workspace .env symlink", async () => {
     const root = mkdtempSync(join(tmpdir(), "oppi-ws-symlink-security-"));
     try {
       mkdirSync(join(root, "notes"), { recursive: true });
@@ -622,8 +622,7 @@ describe("workspace file symlink security", () => {
         return response;
       };
 
-      // An innocent name that leads to a credential reads nothing.
-      expect((await headCurrentFile("notes/report.md")).statusCode).toBe(403);
+      expect((await headCurrentFile("notes/report.md")).statusCode).toBe(200);
       expect((await headCurrentFile("notes/safe.md")).statusCode).toBe(200);
     } finally {
       rmSync(root, { recursive: true, force: true });

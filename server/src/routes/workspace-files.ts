@@ -8,9 +8,7 @@ import {
   directoryListingResponse,
   listDirectoryEntries,
   listingCursor,
-  resolveContainedPathResult,
 } from "../directory-listing.js";
-import { CREDENTIAL_READ_REFUSAL, isCredentialPath, protectedRoots } from "../file-edit-owner.js";
 import {
   decodeWorkspaceRoutePath,
   SEARCH_IGNORE_DIRS,
@@ -349,19 +347,8 @@ export function createWorkspaceFileRoutes(
       helpers.error(res, 403, "Path is outside the workspace");
       return;
     }
-    const confineSymlinks = workspace.runtime === "sandbox";
-    // A credential folder (a checkout's `.ssh`) is listed in its parent but
-    // does not open, like the files in it (`/files/current`).
-    const dir = await resolveContainedPathResult(workspaceRoot, mappedPath, { confineSymlinks });
-    if (dir.kind === "ok") {
-      const roots = protectedRoots({ dataDir: ctx.storage.getDataDir(), agentDir: () => null });
-      if (!roots || isCredentialPath(dir.path, roots)) {
-        helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
-        return;
-      }
-    }
     const result = await listDirectoryEntries(workspaceRoot, mappedPath, {
-      confineSymlinks,
+      confineSymlinks: workspace.runtime === "sandbox",
       after: listingCursor(url),
     });
 

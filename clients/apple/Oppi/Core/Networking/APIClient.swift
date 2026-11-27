@@ -619,6 +619,14 @@ actor APIClient: ClientLogUploading {
         )
     }
 
+    /// Set around the reads of an image or PDF export (`FileShareService.exportReads`):
+    /// each of its requests asks the server to leave credential files out
+    /// (`X-Oppi-Exclude-Credentials: 1`), so a chart, table, or map drawn from a key,
+    /// token, or env file never lands in a document that leaves the device. The
+    /// server answers such a read with `credential_file` (`APIError.credentialFileRefusal`)
+    /// instead of its bytes; every other read serves the owner any file.
+    @TaskLocal static var excludesCredentialFiles = false
+
     /// The one bearer policy every authorized request follows: apply the token,
     /// perform, and on a 401 with a device-key session `discard` the first answer,
     /// refresh single-flight, and retry exactly once with a freshly built request.
@@ -629,16 +637,22 @@ actor APIClient: ClientLogUploading {
     ) async throws -> (Body, URLResponse) {
         var request = try makeRequest()
         var current = try await authorizedToken()
-        ServerAuthorization.apply(token: current, to: &request)
+        Self.authorize(&request, token: current)
         var (body, response) = try await perform(request)
         if authSessionBox.get() != nil, (response as? HTTPURLResponse)?.statusCode == 401 {
             discard(body)
             current = try await authorizedToken(forceRefresh: true, replacing: current)
             var retry = try makeRequest()
-            ServerAuthorization.apply(token: current, to: &retry)
+            Self.authorize(&retry, token: current)
             (body, response) = try await perform(retry)
         }
         return (body, response)
+    }
+
+    /// The bearer, and an export's request to leave credential files out (`excludesCredentialFiles`).
+    private static func authorize(_ request: inout URLRequest, token: String) {
+        ServerAuthorization.apply(token: token, to: &request)
+        if excludesCredentialFiles { request.setValue("1", forHTTPHeaderField: "X-Oppi-Exclude-Credentials") }
     }
 
     /// An attachment upload's bytes: in memory, or a file that streams from disk.

@@ -202,9 +202,9 @@ enum APIError: LocalizedError, Sendable {
         }
     }
 
-    /// The server's reason when it refused a file read because the file is a
-    /// credential (`credential_file`: a key, token, or env file), which a
-    /// card or embed shows in place of the file.
+    /// The server's reason when it left a file out of an export's read because
+    /// the file is a credential (`credential_file`: a key, token, or env file),
+    /// which the exported card shows in place of the file.
     static func credentialFileRefusal(_ error: Error) -> String? {
         guard case .codedServer(403, let message, "credential_file") = error as? APIError else { return nil }
         return message

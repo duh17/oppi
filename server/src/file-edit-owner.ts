@@ -50,9 +50,15 @@ export const FILE_EDIT_ORIGIN_HEADER = "X-Oppi-Edit-Origin";
 export const FILE_EDIT_REFUSAL_HEADER = "X-Oppi-Edit-Refusal";
 /** Request header asking a `/files/current` read to name the file's edit origin. */
 export const FILE_EDIT_RESOLVE_HEADER = "x-oppi-edit-resolve";
-/** The 403 body of a read refused because it names a credential (`isCredentialPath`). */
-export const CREDENTIAL_READ_REFUSAL = {
-  error: "Oppi doesn't show credential files",
+/**
+ * Request header of a `/files/current` read whose bytes leave the owner's devices: an image or
+ * PDF export of a document reads its charts', tables', and maps' files with it, and a credential
+ * (`isCredentialPath`) is answered `CREDENTIAL_EXCLUDED` instead of its bytes.
+ */
+export const EXCLUDE_CREDENTIALS_HEADER = "x-oppi-exclude-credentials";
+/** The 403 body answering an `EXCLUDE_CREDENTIALS_HEADER` read of a credential. */
+export const CREDENTIAL_EXCLUDED = {
+  error: "Credential file not included",
   code: "credential_file",
 } as const;
 
@@ -104,9 +110,9 @@ export interface FileEditConfinement {
 
 /**
  * The credentials part of the refusal list (`isCredentialPath`): never edited,
- * and never read through any origin either. Credential, key, and token stores
- * under the home (the set the sandbox hides, and more), matched home-relative
- * and case-folded (macOS volumes are usually case-insensitive).
+ * and left out of an export (`EXCLUDE_CREDENTIALS_HEADER`). Credential, key, and
+ * token stores under the home (the set the sandbox hides, and more), matched
+ * home-relative and case-folded (macOS volumes are usually case-insensitive).
  */
 const CREDENTIAL_HOME_PATHS = [
   ".ssh",
@@ -257,9 +263,10 @@ export interface ProtectedRoots {
 /**
  * Whether a path is a credential wherever it is: a key or env file, a key
  * store folder, a credential store under the home, or one of Oppi's or Pi's
- * own secrets. Every read refuses one on every origin, asked about the name
- * the request used and again after symlinks, so a link to a credential reads
- * nothing either. Outside every checkout, `hasHomeCredentialName` adds more.
+ * own secrets. The owner reads one like any file; it never edits as a host
+ * file, and an export's read leaves it out, asked about the name the request
+ * used and again after symlinks, so a link to a credential is left out too.
+ * Outside every checkout, `hasHomeCredentialName` adds more.
  */
 export function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean {
   if (roots.dataDir && isPathWithinRoot(absolutePath, roots.dataDir)) {

@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, resolve } from "node:path";
+import { basename, extname, isAbsolute } from "node:path";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -20,10 +20,10 @@ import {
   directoryListingResponse,
   listDirectoryEntries,
   listingCursor,
-  resolveContainedPathResult,
 } from "../directory-listing.js";
 import {
-  CREDENTIAL_READ_REFUSAL,
+  CREDENTIAL_EXCLUDED,
+  EXCLUDE_CREDENTIALS_HEADER,
   FILE_EDIT_ORIGIN_HEADER,
   FILE_EDIT_REFUSAL_HEADER,
   FILE_EDIT_RESOLVE_HEADER,
@@ -162,25 +162,20 @@ export function createHostFileRoutes(
   }
 
   /**
-   * Whether a read must refuse a file or folder as a credential
-   * (`isCredentialPath`): asked of every name given, the one the request used
-   * and the one after symlinks. A home that cannot be resolved refuses
-   * everything, since the list is measured from it.
+   * Whether a file is a credential an export leaves out (`isCredentialPath`),
+   * by the name the request used or the one after symlinks, plus the names
+   * that are credentials only outside a checkout (`hasHomeCredentialName`): a
+   * file in a workspace's mount or worktree exports `tokens.json` through any
+   * origin. Where the file is decides, never the origin: a host workspace
+   * resolves `~` and absolute paths, so a workspace read can name any file in
+   * the home. A home that cannot be resolved counts everything, since the list
+   * is measured from it.
    */
-  function refusesCredential(...paths: string[]): boolean {
+  function isCredentialFile(file: ResolvedCurrentFile): boolean {
     const roots = protectedRoots(ownerSources());
-    return !roots || paths.some((path) => isCredentialPath(path, roots));
-  }
-
-  /**
-   * `refusesCredential` for a file read, plus the names that are credentials
-   * only outside a checkout (`hasHomeCredentialName`): a file in a workspace's
-   * mount or worktree reads `tokens.json` through any origin. Where the file
-   * is decides, never the origin: a host workspace resolves `~` and absolute
-   * paths, so a workspace read can name any file in the home.
-   */
-  function refusesCredentialFile(file: ResolvedCurrentFile): boolean {
-    if (refusesCredential(file.realPath, file.lexicalPath)) return true;
+    if (!roots || [file.realPath, file.lexicalPath].some((path) => isCredentialPath(path, roots))) {
+      return true;
+    }
     if (!hasHomeCredentialName(file.realPath) && !hasHomeCredentialName(file.lexicalPath)) {
       return false;
     }
@@ -414,6 +409,7 @@ export function createHostFileRoutes(
 
   async function resolveCurrentFileRequest(
     url: URL,
+    req: IncomingMessage,
     res: ServerResponse,
   ): Promise<
     | {
@@ -429,7 +425,7 @@ export function createHostFileRoutes(
       helpers.error(res, request.status, request.message);
       return { status: request.status };
     }
-    const resolved = await resolveRequestFile(request, res);
+    const resolved = await resolveRequestFile(request, req, res);
     if ("status" in resolved) return resolved;
     return {
       file: resolved.file,
@@ -439,18 +435,22 @@ export function createHostFileRoutes(
     };
   }
 
-  /** Resolve a parsed request's file, answering the read's own error statuses. */
+  /**
+   * Resolve a parsed request's file, answering the read's own error statuses.
+   * The owner reads every file; an export's read (`EXCLUDE_CREDENTIALS_HEADER`)
+   * of a credential is refused here, where every origin and every companion
+   * route (sidecars, media info) comes through.
+   */
   async function resolveRequestFile(
     request: Extract<CurrentFileRequest, { kind: "ok" }>,
+    req: IncomingMessage,
     res: ServerResponse,
   ): Promise<{ file: ResolvedCurrentFile } | { status: number }> {
     const resolved = await resolveCurrentFilePath(request.origin, request.path);
     switch (resolved.kind) {
       case "ok":
-        // Every origin and every companion route (sidecars, media info) comes
-        // through here, so no read of a credential reaches its bytes.
-        if (refusesCredentialFile(resolved.file)) {
-          helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
+        if (req.headers[EXCLUDE_CREDENTIALS_HEADER] === "1" && isCredentialFile(resolved.file)) {
+          helpers.json(res, CREDENTIAL_EXCLUDED, 403);
           return { status: 403 };
         }
         return { file: resolved.file };
@@ -536,7 +536,7 @@ export function createHostFileRoutes(
         );
         return;
       }
-      const resolved = await resolveRequestFile(request, res);
+      const resolved = await resolveRequestFile(request, req, res);
       if ("status" in resolved) {
         status = resolved.status;
         return;
@@ -661,8 +661,12 @@ export function createHostFileRoutes(
     }
   }
 
-  async function handleCurrentFileSidecars(url: URL, res: ServerResponse): Promise<void> {
-    const resolved = await resolveCurrentFileRequest(url, res);
+  async function handleCurrentFileSidecars(
+    url: URL,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const resolved = await resolveCurrentFileRequest(url, req, res);
     if ("status" in resolved) return;
     const servable = await statServableFile(resolved.file.realPath, resolved.file.lexicalPath);
     if (servable.kind !== "ok" && servable.kind !== "too-large") {
@@ -672,12 +676,16 @@ export function createHostFileRoutes(
     helpers.json(res, await listTimedTextSidecars(resolved.file));
   }
 
-  async function handleCurrentFileMediaInfo(url: URL, res: ServerResponse): Promise<void> {
+  async function handleCurrentFileMediaInfo(
+    url: URL,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     let status = 404;
     let originKind: string | undefined;
     let durationKnown = false;
     try {
-      const resolved = await resolveCurrentFileRequest(url, res);
+      const resolved = await resolveCurrentFileRequest(url, req, res);
       if ("status" in resolved) {
         status = resolved.status;
         return;
@@ -728,20 +736,20 @@ export function createHostFileRoutes(
 
     if (path === "/files/current/sidecars") {
       if (normalizedMethod !== "GET") return false;
-      await handleCurrentFileSidecars(url, res);
+      await handleCurrentFileSidecars(url, req, res);
       return true;
     }
 
     if (path === "/files/current/media-info") {
       if (normalizedMethod !== "GET") return false;
-      await handleCurrentFileMediaInfo(url, res);
+      await handleCurrentFileMediaInfo(url, req, res);
       return true;
     }
 
     if (normalizedMethod !== "GET") return false;
 
     if (path === "/host/contents" || path === "/host/contents/") {
-      await handleListHostDirectory("", url, res, helpers, homeDir, refusesCredential);
+      await handleListHostDirectory("", url, res, helpers, homeDir);
       return true;
     }
 
@@ -754,23 +762,17 @@ export function createHostFileRoutes(
       return true;
     }
 
-    await handleListHostDirectory(requestedPath, url, res, helpers, homeDir, refusesCredential);
+    await handleListHostDirectory(requestedPath, url, res, helpers, homeDir);
     return true;
   };
 }
 
-/**
- * One page of a home folder. A credential folder (`~/.ssh`, `~/.aws`) shows
- * in its parent's listing like any folder, but does not open: listing it is
- * the same 403 as reading a file in it.
- */
 async function handleListHostDirectory(
   requestedPath: string,
   url: URL,
   res: ServerResponse,
   helpers: RouteHelpers,
   homeDir: string | undefined,
-  refusesCredential: (...paths: string[]) => boolean,
 ): Promise<void> {
   let home: string;
   try {
@@ -785,11 +787,6 @@ async function handleListHostDirectory(
   }
 
   const dirPath = requestedPath.endsWith("/") ? requestedPath.slice(0, -1) : requestedPath;
-  const dir = await resolveContainedPathResult(home, dirPath || ".");
-  if (dir.kind === "ok" && refusesCredential(dir.path, resolve(home, dirPath || "."))) {
-    helpers.json(res, CREDENTIAL_READ_REFUSAL, 403);
-    return;
-  }
   const result = await listDirectoryEntries(home, dirPath || ".", { after: listingCursor(url) });
   if (result.kind === "outside-root") {
     helpers.error(res, 403, "Path is outside the home folder");

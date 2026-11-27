@@ -34,8 +34,8 @@
       "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
-      "words": 810,
-      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens stream included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26); headroom max(15%, 100 words)."
+      "words": 840,
+      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens stream included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26) and 29 for the export-only credential refusal (2026-11-27); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/code-map.md": {
       "words": 450,

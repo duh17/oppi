@@ -613,7 +613,7 @@ final class NativeMarkdownImageView: UIView {
             } catch {
                 guard let self, !Task.isCancelled, self.currentURL == url,
                       WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error) else { return }
-                self.showErrorState(alt: alt, error: error)
+                self.showErrorState(alt: alt)
             }
         }
     }
@@ -713,7 +713,7 @@ final class NativeMarkdownImageView: UIView {
             if RemoteMarkdownImagePolicy.decision(for: url) == .blockedRemote {
                 showBlockedRemoteState(alt: alt)
             } else {
-                showErrorState(alt: alt, error: error)
+                showErrorState(alt: alt)
             }
         }
     }
@@ -1382,14 +1382,8 @@ final class NativeMarkdownImageView: UIView {
         flushSVGIfReady()
     }
 
-    /// The failed state: the alt text, or for a credential the server refused
-    /// (`~/.ssh/id_ed25519`, a `.env`) the server's reason beside it.
-    private func showErrorState(alt: String, error: Error) {
-        guard let refusal = APIError.credentialFileRefusal(error) else {
-            showMessageState(text: bracketedFallbackText(for: alt))
-            return
-        }
-        showMessageState(text: normalizedAltText(alt).map { "[\($0) — \(refusal)]" } ?? "[\(refusal)]")
+    private func showErrorState(alt: String) {
+        showMessageState(text: bracketedFallbackText(for: alt))
     }
 
     private func showBlockedRemoteState(alt: String) {

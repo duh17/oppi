@@ -75,6 +75,10 @@ struct MarkdownResourceAccess {
         /// Reader-only: links inside the document keep the exact source-session file route
         /// instead of being reclassified against the active workspace.
         let routesFileReferencesThroughSession: Bool
+        /// An image or PDF export's reads (`FileShareService.exportReads`): the server leaves
+        /// credential files out of them (`APIClient.excludesCredentialFiles`). What they read
+        /// is cached apart from the reader's, which does show those files.
+        private(set) var excludesCredentialFiles = false
 
         init(
             serverID: String? = nil,
@@ -94,6 +98,13 @@ struct MarkdownResourceAccess {
             self.serverBaseURL = serverBaseURL
             self.hostMount = hostMount
             self.routesFileReferencesThroughSession = routesFileReferencesThroughSession
+        }
+
+        /// This source as an export reads it (`excludesCredentialFiles`).
+        func excludingCredentialFiles() -> Self {
+            var identity = self
+            identity.excludesCredentialFiles = true
+            return identity
         }
 
         /// The folder a document at `filePath` reads its relative links and images from.

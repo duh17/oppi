@@ -24,7 +24,6 @@ import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { RequestPrincipal } from "../src/request-principal.js";
-import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
 import type { ServerConfig, Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
 import { EDIT_TAG, makeRawRequest, MockWritableResponse } from "./harness/route-test-helpers.js";
@@ -352,33 +351,25 @@ describe("/files/current edit origins", () => {
 
   it("refuses protected home files, the data and Pi directories, and paths outside the home", async () => {
     const fixture = seed();
-    // Credentials: no read either.
-    const credentials = [
+    const protectedFiles = [
       join(fixture.home, ".ssh", "notes.md"),
       join(fixture.home, ".aws", "config.json"),
       join(fixture.home, ".config", "gh", "hosts.yml"),
       join(fixture.notebook, ".env.md"),
       join(fixture.notebook, "auth.json"),
-      join(fixture.dataDir, "config.json"),
-    ];
-    // Read-only, but readable.
-    const protectedFiles = [
       join(fixture.notebook, ".git", "notes.md"),
-      join(fixture.dataDir, "devices.json"),
+      join(fixture.dataDir, "config.json"),
       join(fixture.agentDir, "settings.json"),
     ];
-    for (const file of [...credentials, ...protectedFiles]) {
+    for (const file of protectedFiles) {
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, "{}\n");
     }
-    for (const file of [...credentials, ...protectedFiles]) {
+    for (const file of protectedFiles) {
+      // The owner reads it; it has no editor.
       const read = await call(fixture, "GET", { origin: "host", path: file });
-      if (credentials.includes(file)) {
-        expect(read.statusCode, file).toBe(403);
-        expect(JSON.parse(read.body.toString("utf8")), file).toEqual(CREDENTIAL_READ_REFUSAL);
-      } else {
-        expect(editAnswer(read), file).toEqual({ status: 200, refusal: "protected" });
-      }
+      expect(read.body.toString("utf8"), file).toBe("{}\n");
+      expect(editAnswer(read), file).toEqual({ status: 200, refusal: "protected" });
       // A client that writes anyway is refused before the body is read.
       const write = await call(
         fixture,
@@ -411,10 +402,9 @@ describe("/files/current edit origins", () => {
     // A file link to an editable file: the link's own name never edits.
     symlinkSync(join(fixture.notebook, "tasks.org"), join(fixture.notebook, "alias.org"));
 
-    // The link's read is refused like the key store it leads into.
     expect(
-      (await call(fixture, "GET", { origin: "host", path: "~/notebook/keys/keys.md" })).statusCode,
-    ).toBe(403);
+      editAnswer(await call(fixture, "GET", { origin: "host", path: "~/notebook/keys/keys.md" })),
+    ).toEqual({ status: 200, refusal: "protected" });
     expect(
       editAnswer(
         await call(fixture, "GET", { origin: "host", path: "~/notebook/outside/elsewhere.md" }),
@@ -579,23 +569,11 @@ function hostWrite(
   );
 }
 
-/**
- * One assertion for "this home file has no editor": the read says why (a
- * credential is not read at all), a write changes nothing.
- */
-async function expectNotEditable(
-  fixture: Fixture,
-  file: string,
-  refusal: "protected" | "ineligible" | "credential",
-) {
+/** One assertion for "this home file has no editor": the read says why, a write changes nothing. */
+async function expectNotEditable(fixture: Fixture, file: string, refusal: string) {
   const before = readFileSync(file, "utf8");
-  const res = await call(fixture, "GET", { origin: "host", path: file });
-  if (refusal === "credential") {
-    expect(res.statusCode, file).toBe(403);
-    expect(JSON.parse(res.body.toString("utf8")), file).toEqual(CREDENTIAL_READ_REFUSAL);
-  } else {
-    expect(editAnswer(res), file).toEqual({ status: 200, refusal });
-  }
+  const read = editAnswer(await call(fixture, "GET", { origin: "host", path: file }));
+  expect(read, file).toEqual({ status: 200, refusal });
   const write = await hostWrite(fixture, file, "overwritten\n");
   expect(write.statusCode, file).not.toBe(200);
   expect(readFileSync(file, "utf8"), file).toBe(before);
@@ -627,32 +605,22 @@ describe("home files that run code or hold credentials", () => {
       "Library/Application Support/Code/User/settings.json",
       "Library/Application Support/Claude/claude_desktop_config.json",
       "Library/LaunchAgents/local.job.xml",
-      // Case-folded: a volume that ignores case reads these as the protected names.
-      ".Config/Fish/config.fish",
-    ].map((path) => join(fixture.home, path));
-    // Credentials by name, anywhere: neither edited nor read.
-    const credentials = [
+      // Credentials by name, anywhere.
       "notebook/.credentials.json",
       "notebook/token.json",
       "notebook/oauth-tokens.json",
       "notebook/mcp-auth.json",
       ".terraform.d/credentials.tfrc.json",
+      // Case-folded: a volume that ignores case reads these as the protected names.
       ".SSH/notes.md",
       "notebook/AUTH.JSON",
+      ".Config/Fish/config.fish",
     ].map((path) => join(fixture.home, path));
-    for (const file of [...files, ...credentials]) {
+    for (const file of files) {
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, "x = 1\n");
     }
     for (const file of files) await expectNotEditable(fixture, file, "protected");
-    for (const file of credentials) await expectNotEditable(fixture, file, "credential");
-
-    // A repository's committed env template is no credential: it reads.
-    const template = join(fixture.notebook, ".env.example");
-    writeFileSync(template, "API_KEY=\n");
-    const templateRead = await call(fixture, "GET", { origin: "host", path: template });
-    expect(templateRead.statusCode).toBe(200);
-    expect(templateRead.body.toString("utf8")).toBe("API_KEY=\n");
 
     // iCloud Drive is the owner's documents, not app state.
     const icloud = join(
