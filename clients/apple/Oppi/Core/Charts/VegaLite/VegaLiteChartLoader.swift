@@ -149,6 +149,13 @@ enum VegaLiteChartSyntax: Sendable, Equatable {
 /// it (`readFile`): concurrent reads of one file join, its rows are cached
 /// under the version, and an answer about a file stands for the charts that
 /// open with it (`answerLifetime`).
+///
+/// A read that a file being written got in the way of is asked again
+/// (`retryDelays`): an agent or a script that rewrites a note's data in place
+/// leaves it empty or half written, and the host answers such a read with no
+/// bytes, a body shorter than it announced, or a refusal to send it. A block
+/// draws the settled file instead of a card; a file the server says is not
+/// there, a refused one, and bytes over a budget are answered at once.
 @MainActor
 enum VegaLiteChartLoader {
     struct Source {
@@ -478,10 +485,12 @@ enum VegaLiteChartLoader {
     }
 
     /// Why a data file was not read; `isGone` when the server answered that it
-    /// is not there (or not readable from here) rather than failing to answer.
+    /// is not there (or not readable from here) rather than failing to answer,
+    /// `isFinal` when asking again would be answered the same way.
     private struct FetchFailure: Error {
         let failure: VegaLiteFailure
         var isGone = false
+        var isFinal = false
     }
 
     private static func prepareAndStore(code: String, source: Source) async -> VegaLiteBlockOutcome {
@@ -1027,7 +1036,53 @@ enum VegaLiteChartLoader {
         }
     }
 
+    /// How long a read a write got in the way of waits before it asks again:
+    /// the first rides out an agent's or a script's rewrite of the file, the
+    /// second one that is still going. Two waits, no polling.
+    static let retryDelays: [Duration] = [.milliseconds(250), .seconds(1)]
+
+    /// How long a block that showed a card for a file it could not read waits
+    /// before it asks once more. The card stands meanwhile, so a file that is
+    /// really gone shows no loading state, and a writer that was still going has
+    /// finished by then; the settled file then replaces the card where it is,
+    /// without the note being opened again. One wait, never a loop.
+    static let settleDelay: Duration = .seconds(2)
+
+    /// A data file's bytes. A read that a file being rewritten got in the way of
+    /// is asked again (`retryDelays`), so the block draws the settled file
+    /// instead of a card: a host serving a file that changed under it answers
+    /// with a body that contradicts its own headers, and a file caught between
+    /// truncate and write reads as no bytes at all. Everything else is answered
+    /// once: a file the server says is not there, a refusal, bytes over a
+    /// budget, or a cancelled read give the same answer again.
     private static func fetch(
+        _ url: String,
+        reference: (kind: ResourceReferenceKind, path: String),
+        source: Source,
+        holding held: FileVersion?
+    ) async -> Result<FileRead, FetchFailure> {
+        var read = await readOnce(url, reference: reference, source: source, holding: held)
+        for delay in retryDelays {
+            guard !Task.isCancelled, mayPass(read) else { break }
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { break }
+            read = await readOnce(url, reference: reference, source: source, holding: held)
+        }
+        return read
+    }
+
+    /// Whether the same read may answer with the file in a moment: it failed
+    /// while the file or the host was changing, or it answered with no bytes
+    /// (what a file caught between truncate and write hands over).
+    private static func mayPass(_ read: Result<FileRead, FetchFailure>) -> Bool {
+        switch read {
+        case .success(.modified(let data, _)): data.isEmpty
+        case .success: false
+        case .failure(let failure): !failure.isFinal
+        }
+    }
+
+    private static func readOnce(
         _ url: String,
         reference: (kind: ResourceReferenceKind, path: String),
         source: Source,
@@ -1039,26 +1094,39 @@ enum VegaLiteChartLoader {
             switch reference.kind {
             case .workspaceFile:
                 guard let fetch = access.fetchWorkspaceFile, let workspaceID = access.identity.workspaceID else {
-                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here")))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here"), isFinal: true))
                 }
                 return .success(try await fetch(workspaceID, reference.path, held))
             case .hostFile:
                 guard let fetch = access.fetchHostFile else {
-                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here")))
+                    return .failure(FetchFailure(failure: .unavailable("\(name) is not reachable from here"), isFinal: true))
                 }
                 return .success(try await fetch(reference.path, held))
             }
         } catch is CancellationError {
-            return .failure(FetchFailure(failure: .unavailable("cancelled")))
+            return .failure(FetchFailure(failure: .unavailable("cancelled"), isFinal: true))
         } catch {
             // A key, token, or env file: the card says why instead of "could not be read".
             if let refusal = APIError.credentialFileRefusal(error) {
-                return .failure(FetchFailure(failure: .unavailable(refusal), isGone: true))
+                return .failure(FetchFailure(failure: .unavailable(refusal), isGone: true, isFinal: true))
             }
+            let absent = WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error)
             return .failure(FetchFailure(
                 failure: .unavailable(VegaLiteReason.fileUnreadable.text(["file": name])),
-                isGone: WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence(error)
+                isGone: absent,
+                isFinal: absent || isFinalStatus(error)
             ))
         }
+    }
+
+    /// A status the server answers about the file itself (`404`, `403`, `413`)
+    /// stands; `408`, `429`, and a `5xx` may read the file differently in a moment.
+    private static func isFinalStatus(_ error: Error) -> Bool {
+        let status: Int? = switch error {
+        case APIError.server(let status, _), APIError.codedServer(let status, _, _): status
+        default: nil
+        }
+        guard let status, (400 ..< 500).contains(status) else { return false }
+        return status != 408 && status != 429
     }
 }

@@ -248,6 +248,16 @@ final class NativeVegaLiteBlockView: UIView {
             guard !Task.isCancelled, let self, self.code == code else { return }
             self.loadTask = nil
             self.show(outcome)
+            // A card for a file a write got in the way of gives way to the
+            // settled chart; one that stays unreadable keeps it.
+            guard case .fallback(let fallback) = outcome, case .unavailable = fallback.failure else { return }
+            try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
+            guard !Task.isCancelled, self.code == code else { return }
+            let settled = await VegaLiteChartLoader.load(code: code, source: source)
+            guard case .chart = settled, !Task.isCancelled, self.code == code else { return }
+            self.cardView?.removeFromSuperview()
+            self.cardView = nil
+            self.show(settled)
         }
     }
 

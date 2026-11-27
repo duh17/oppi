@@ -197,6 +197,17 @@ function makeCompressor(encoding: "br" | "gzip"): Transform {
  *   Brotli or gzip; that includes `Range: bytes=0-`, which a download sends
  *   first and which is then answered as a 200. A range from a later offset,
  *   and everything not text-like, goes uncompressed.
+ *
+ * A whole read sends exactly as many bytes as its `Content-Length` names, so a
+ * client can always take the body. An agent or a script rewriting a file in
+ * place (truncate, then write) can change it between that open and the bytes on
+ * the wire, and reading to end of file would then send more than it announced,
+ * whose extra bytes read as the next response. The stream stops at the size the
+ * open saw, so a file that grew under the read is answered with a prefix of its
+ * new bytes under the tag of the version it was opened as: no later read
+ * matches that tag, so the next read replaces what the client kept. A file that
+ * shrank ends short; a client that must read the file whole asks again, or asks
+ * for exact bytes under one version instead (`sendExactFileBytes`).
  */
 export async function sendFileBytes(
   req: IncomingMessage | undefined,
@@ -285,14 +296,18 @@ export async function sendFileBytes(
   }
 
   // An empty file has no readable range; createReadStream on a handle still
-  // ends cleanly. A client abort (players cancel most Range GETs) must still
-  // close the handle: `pipe` only unpipes on abort, leaving the handle for GC,
-  // and Node's DEP0137 GC close crashes the server. `pipeline` destroys the
-  // source on abort, and the explicit close covers every path. Headers are
-  // already sent, so failures here are contained: no 500 body, no rejection
-  // escaping to the void'd HTTP handler.
+  // ends cleanly. A whole read stops at the size this open announced, so a
+  // file that grew under the read cannot send more than its Content-Length
+  // (the note above `sendFileBytes`). A client abort (players cancel most
+  // Range GETs) must still close the handle: `pipe` only unpipes on abort,
+  // leaving the handle for GC, and Node's DEP0137 GC close crashes the server.
+  // `pipeline` destroys the source on abort, and the explicit close covers
+  // every path. Headers are already sent, so failures here are contained: no
+  // 500 body, no rejection escaping to the void'd HTTP handler.
   // `start` always: the digest read may have run first through this handle.
-  const stream = handle.createReadStream(byteRange ?? { start: 0 });
+  const stream = handle.createReadStream(
+    byteRange ?? (size > 0 ? { start: 0, end: size - 1 } : { start: 0 }),
+  );
   res.writeHead(status, headers);
   try {
     if (encoding) {

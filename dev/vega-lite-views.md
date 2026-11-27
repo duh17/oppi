@@ -27,6 +27,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 ## Data
 
 - Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`.
+- A read that a file being rewritten got in the way of (no bytes, a short body, no answer) is asked again at `VegaLiteChartLoader.retryDelays`, so a block draws the settled file instead of a card; a 404, a refusal, and bytes over a budget are answered at once. The host names a version for exactly the bytes it sends (`sendFileBytes` stops a whole read at the size it announced).
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 - A fence is read by its language alone (`MarkdownFence.language`).

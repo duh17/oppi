@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { once } from "node:events";
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -67,6 +68,25 @@ import { CREDENTIAL_READ_REFUSAL } from "../src/file-edit-owner.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
 import { createWorkspaceWorktree } from "../src/worktrees.js";
+
+/** A response that holds the bytes it is given until a test reads it. */
+class HeldResponse extends PassThrough {
+  statusCode = 0;
+  headers: Record<string, string> = {};
+  body = Buffer.alloc(0);
+
+  constructor() {
+    super({ highWaterMark: 512 });
+  }
+
+  writeHead(statusCode: number, headers: Record<string, string | number> = {}): this {
+    this.statusCode = statusCode;
+    this.headers = Object.fromEntries(
+      Object.entries(headers).map(([key, value]) => [key, String(value)]),
+    );
+    return this;
+  }
+}
 
 class MockWritableResponse extends PassThrough {
   statusCode = 0;
@@ -680,6 +700,45 @@ describe("resumable, verified downloads", () => {
       "if-range": restarted.headers["Last-Modified"],
     });
     expect(dated.statusCode).toBe(200);
+  });
+
+  it("sends no more bytes than it announces when the file grows under the read", async () => {
+    const fixture = seed();
+    const data = join(fixture.outside, "data.csv");
+    // Larger than the read stream's and the response's buffers, so the transfer
+    // is still running when the writer appends.
+    const settled = "day,score\n" + "1,90\n".repeat(80_000);
+    writeFileSync(data, settled);
+    const checked = await statServableFile(data);
+    if (checked.kind !== "ok") throw new Error(`fixture not servable: ${checked.kind}`);
+
+    // A response that holds what it is given: nothing reads it until the file
+    // has grown, which is what a slow client does to an agent's rewrite.
+    const res = new HeldResponse();
+    const sending = sendFileBytes(
+      { headers: {} } as IncomingMessage,
+      res as unknown as ServerResponse,
+      "GET",
+      checked.file,
+      { rangeLogTag: "test" },
+    );
+    await vi.waitFor(() => expect(res.headers["Content-Length"]).toBeDefined());
+    const declared = Number(res.headers["Content-Length"]);
+    expect(declared).toBe(Buffer.byteLength(settled));
+    expect(res.headers.ETag).toBeDefined();
+
+    appendFileSync(data, "2,88\n".repeat(40_000));
+    res.on("data", (chunk: Buffer) => {
+      res.body = Buffer.concat([res.body, chunk]);
+    });
+    res.resume();
+    expect(await sending).toBe(200);
+
+    // The body is the bytes the headers named, exactly: a file that grew under
+    // the read is answered with a prefix of its new bytes, never with more than
+    // `Content-Length`, whose extra bytes a client reads as the next response.
+    expect(res.body.length).toBe(declared);
+    expect(res.body.equals(Buffer.from(settled))).toBe(true);
   });
 
   it("sends the whole file's SHA-256 on request, computed once per version", async () => {

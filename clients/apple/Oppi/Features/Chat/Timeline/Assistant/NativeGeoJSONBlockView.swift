@@ -141,6 +141,14 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 return
             case .failure(let failure):
                 self.showCard(failure, embed: embed, palette: palette)
+                // A card for a file a write got in the way of gives way to the
+                // settled map; one that stays unreadable keeps it.
+                guard case .unavailable = failure else { return }
+                try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
+                guard !Task.isCancelled, self.file?.embed == embed else { return }
+                guard case .success(let settled) = await VegaLiteChartLoader.loadMap(embed, access: access),
+                      !Task.isCancelled, self.file?.embed == embed else { return }
+                if settled != self.currentCode || placeholder != nil { draw(settled) }
             }
         }
     }
