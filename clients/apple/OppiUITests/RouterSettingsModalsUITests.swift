@@ -332,6 +332,7 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
     /// Pause, and choosing it runs the same mutation.
     func testScheduleRowContextMenuPauses() {
         launch(page: "schedules")
+        showScheduleList()
         let row = app.buttons["schedules.row.schedule-nightly"]
         XCTAssertTrue(row.waitUntilExists(timeout: 10), "Schedules list did not load")
         // The row's spoken label names a state only when it is not active.
@@ -356,6 +357,7 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
 
     func testScheduleDetailModals() {
         launch(page: "schedules")
+        showScheduleList()
         let row = app.buttons["schedules.row.schedule-nightly"]
         XCTAssertTrue(row.waitUntilExists(timeout: 10), "Schedules list did not load")
         row.tap()
@@ -944,6 +946,17 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
 
     private func launch(page: String, writeDelay: Int = 0) {
         launchSettingsSweep(page: page, showsWrites: true, writeDelay: writeDelay)
+    }
+
+    /// Schedules opens on the Calendar (`SchedulesViewController.chosenMode`),
+    /// and the sweep's fixture answers no calendar request, so the schedule rows
+    /// these tests drive sit one segment away, in the List view.
+    private func showScheduleList() {
+        let list = app.segmentedControls["schedules.mode"].buttons["List"]
+        XCTAssertTrue(list.waitUntilExists(timeout: 10), "The Schedules view switch did not appear")
+        XCTAssertTrue(waitFor(list.isHittable, timeout: 10), "The List | Calendar switch can take a tap")
+        list.tap()
+        XCTAssertTrue(waitFor(list.isSelected, timeout: 5), "The switch must show the List")
     }
 
     /// Swipe-down from `element` to the bottom of the screen. `swipeDown()`
