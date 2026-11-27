@@ -1693,7 +1693,10 @@ const EVENTS = {
     slo: [
       { field: "cpu_total_pct", tm99: 10, label: "Server CPU %" },
       { field: "rss_mb", tm99: 800, label: "Server RSS" },
-      { field: "heap_used_mb", tm99: 200, label: "Server heap" },
+      // Level only: the heap does not grow with uptime (24 h TM99 since Nov 2:
+      // median 192 MB, p90 247 MB, over 200 MB 40% of the time), so a leak shows
+      // as heap slope over uptime, not as this line.
+      { field: "heap_used_mb", tm99: 250, label: "Server heap" },
       { field: "ws_connections", tm99: 5, label: "WS connections" },
       { field: "sessions_total", tm99: 8, label: "Active sessions" },
       // Stall gate, not the typical interval. TM99 of the interval max was 50 ms on
