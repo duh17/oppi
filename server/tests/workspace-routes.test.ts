@@ -241,6 +241,85 @@ describe("workspaces module", () => {
     }
   });
 
+  it("answers the catalog with the newest held Git summary, then announces what git status finds", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-workspace-catalog-held-"));
+    try {
+      git(root, ["init", "--initial-branch=main"]);
+      git(root, ["config", "user.email", "oppi-test@example.invalid"]);
+      git(root, ["config", "user.name", "Oppi Test"]);
+      writeFileSync(join(root, "README.md"), "initial\n");
+      git(root, ["add", "README.md"]);
+      git(root, ["commit", "-m", "initial"]);
+      writeFileSync(join(root, "README.md"), "changed\n");
+
+      const workspace: Workspace = {
+        id: "ws-1",
+        name: "Default",
+        hostMount: root,
+        systemPromptMode: "append",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const emitWorkspaceGitChanged = vi.fn();
+      const ctx = {
+        storage: {
+          listWorkspaces: vi.fn(() => [workspace]),
+          listWorkspaceSessionSummarySnapshots: vi.fn(() => []),
+          getWorkspace: vi.fn(() => workspace),
+        },
+        sessionRuntimes: {
+          getActiveSessionIds: vi.fn(() => new Set<string>()),
+          getActiveSession: vi.fn(() => undefined),
+        },
+        appEvents: { emitWorkspaceGitChanged },
+      } as unknown as RouteContext;
+      const dispatch = createWorkspaceRoutes(ctx, createRouteHelpers());
+      const read = async (path: string, query = ""): Promise<unknown> => {
+        const res = makeResponse();
+        await dispatch({
+          method: "GET",
+          path,
+          url: new URL(`http://localhost${path}${query}`),
+          req: {} as never,
+          res: res as never,
+        });
+        return JSON.parse(res.body);
+      };
+      const catalogGitSummary = async (): Promise<unknown> => {
+        const body = (await read("/workspaces", "?includeGitSummary=true")) as {
+          summaries: Array<{ gitSummary?: unknown }>;
+        };
+        return body.summaries[0].gitSummary;
+      };
+      const summary = (changedCount: number) => ({
+        isGitRepo: true,
+        changedCount,
+        ahead: null,
+        behind: null,
+      });
+
+      // The first catalog has no summary to hold yet, so it waits for git status.
+      expect(await catalogGitSummary()).toEqual(summary(1));
+      // A client reads one workspace's summary after a session's edit.
+      writeFileSync(join(root, "NOTES.md"), "session edit\n");
+      expect(await read("/workspaces/ws-1/git/summary")).toEqual(summary(2));
+
+      writeFileSync(join(root, "OTHER.md"), "edit outside Oppi\n");
+      // The held summary, which is the client's read, answers: git status now would count 3.
+      expect(await catalogGitSummary()).toEqual(summary(2));
+      expect(emitWorkspaceGitChanged).not.toHaveBeenCalled();
+
+      // The catalog's own look at the folder finds the edit and tells clients.
+      await vi.waitFor(() => expect(emitWorkspaceGitChanged).toHaveBeenCalledWith("ws-1"), {
+        timeout: 10_000,
+      });
+      expect(emitWorkspaceGitChanged).toHaveBeenCalledTimes(1);
+      expect(await catalogGitSummary()).toEqual(summary(3));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["select", { options: ["Allow once", "Deny"] }],
     ["editor", { prefill: "draft" }],

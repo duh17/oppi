@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { serveGitBlob } from "../git-blobs.js";
 import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
 import { gitTrustForWorkspace } from "../git-safe.js";
-import { getGitStatus, getWorkspaceGitSummary } from "../git-status.js";
+import { getGitStatus } from "../git-status.js";
 import { isRecord } from "../json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { resolveInitialChatModel } from "../session-model-selection.js";
@@ -29,7 +29,6 @@ import type {
   UpdateWorkspaceRequest,
   Workspace,
   GitGraphResponse,
-  WorkspaceGitSummary,
   WorkspaceListSummary,
   WorkspaceQuickActionsResponse,
   WorkspaceQuickActionSelectionResponse,
@@ -38,6 +37,7 @@ import type {
   OpenWorkspaceWorktreeRequest,
   PreviewWorkspaceWorktreeRequest,
 } from "../types.js";
+import { WorkspaceGitSummaries } from "../workspace-git-summaries.js";
 import { buildWorkspaceReviewDiff } from "../workspace-review-diff.js";
 import {
   loadWorkspaceQuickActionOptions,
@@ -51,14 +51,10 @@ import {
   type PendingUIRequestProvider,
 } from "../session-attention.js";
 
-/**
- * Git probes in flight at once while building the catalog. The response waits on its slowest
- * repository, so past a handful of probes the wall time stops dropping and more `git status`
- * processes (each threading its own index preload) only contend with each other for CPU and disk.
- */
-const GIT_SUMMARY_CONCURRENCY = 6;
-
 export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
+  const gitSummaries = new WorkspaceGitSummaries((workspaceId) =>
+    ctx.appEvents?.emitWorkspaceGitChanged(workspaceId),
+  );
   const removedDefaultModelError =
     "Workspace defaultModel is no longer supported; Pi settings own the default model. Configure defaultProvider and defaultModel in ~/.pi/agent/settings.json.";
 
@@ -89,29 +85,13 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
       return;
     }
 
-    // A pool, not fixed batches: one slow repository must not hold up the probes queued behind it.
-    const gitSummaries = new Array<WorkspaceGitSummary | undefined>(workspaces.length);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (next < workspaces.length) {
-        const index = next++;
-        const workspace = workspaces[index];
-        gitSummaries[index] =
-          workspace.gitStatusEnabled === false
-            ? { isGitRepo: false, changedCount: 0, ahead: null, behind: null }
-            : await getWorkspaceGitSummary(workspace.hostMount, gitTrustForWorkspace(workspace));
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(GIT_SUMMARY_CONCURRENCY, workspaces.length) }, worker),
-    );
-
+    const gitSummaryByIndex = await gitSummaries.catalog(workspaces);
     helpers.json(res, {
       serverNow,
       workspaces,
       summaries: summaries.map((summary, index) => ({
         ...summary,
-        ...(gitSummaries[index] ? { gitSummary: gitSummaries[index] } : {}),
+        ...(gitSummaryByIndex[index] ? { gitSummary: gitSummaryByIndex[index] } : {}),
       })),
     });
   }
@@ -570,10 +550,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
       return;
     }
 
-    const summary = await getWorkspaceGitSummary(
-      workspace.hostMount,
-      gitTrustForWorkspace(workspace),
-    );
+    const summary = await gitSummaries.read(workspace);
     if (!summary) {
       helpers.error(res, 503, "Workspace Git summary unavailable");
       return;

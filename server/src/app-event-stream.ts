@@ -123,6 +123,11 @@ export interface AppEventEmitter {
   emitStopConfirmed(session: Session, source?: string, reason?: string): void;
   /** A workspace was created, changed or deleted; clients read `GET /workspaces` again. */
   emitWorkspacesChanged(): void;
+  /**
+   * The catalog's background look found another Git summary for the workspace's own folder;
+   * clients read `GET /workspaces/{id}/git/summary` again.
+   */
+  emitWorkspaceGitChanged(workspaceId: string): void;
   /** The server's pins changed (`routes/pins.ts`); clients read `GET /pins` again. */
   emitPinsChanged(revision: number): void;
   /** A feature switch changed (`routes/server-features.ts`); clients read `/server/info` again. */
@@ -324,6 +329,15 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
 
   emitWorkspacesChanged(): void {
     this.emit({ type: "workspaces_changed", emittedAt: this.now() });
+  }
+
+  emitWorkspaceGitChanged(workspaceId: string): void {
+    this.emit({
+      type: "workspace_git_changed",
+      workspaceId,
+      emittedAt: this.now(),
+      reason: "catalog_probe",
+    });
   }
 
   emitPinsChanged(revision: number): void {
