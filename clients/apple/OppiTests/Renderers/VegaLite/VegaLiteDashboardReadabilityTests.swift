@@ -153,6 +153,22 @@ struct VegaLiteDashboardReadabilityTests {
         #expect(labels == ["20", "21", "22", "23", "24", "25"], "each day labelled once: \(labels)")
     }
 
+    /// A week of hourly rows ticks every 12 hours. Where a slot is too narrow for
+    /// both a time and its day, the axis keeps the days: eight identical "12:00"s
+    /// name no moment.
+    @Test func aNoonAndMidnightAxisKeepsTheDays() throws {
+        let start = 1_765_900_800_000.0
+        let values = (0 ..< 7 * 24).map { #"{"t": \#(Double($0) * 3_600_000 + start), "v": 1}"# }.joined(separator: ",")
+        let spec = #"""
+        {"data": {"values": [\#(values)]}, "height": 140, "mark": "line",
+         "encoding": {"x": {"field": "t", "type": "temporal", "title": null}, "y": {"field": "v", "type": "quantitative"}}}
+        """#
+        let labels = xLabels(layout(try chart(spec), width: 578))
+        #expect(!labels.isEmpty)
+        #expect(labels.contains { $0.contains { $0.isLetter } }, "a day is named: \(labels)")
+        #expect(zip(labels, labels.dropFirst()).allSatisfy { $0 != $1 }, "no label repeats its neighbour: \(labels)")
+    }
+
     @Test func dailyRowsTickNoFinerThanADayWithoutAFormat() throws {
         let drawn = layout(try chart(Self.daily(format: nil)), width: 700)
         let plot = drawn.interaction.plot

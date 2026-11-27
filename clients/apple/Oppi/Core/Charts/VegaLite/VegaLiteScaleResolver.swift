@@ -358,7 +358,8 @@ struct VegaLiteScales {
         if let explicit = spec.domain?.compactMap({ dateValue($0).finiteNumber }), explicit.count >= 2 {
             var domain = (explicit[0], explicit[explicit.count - 1])
             if spec.nice == true {
-                let niced = VegaLiteContinuousScale.niced(min(domain.0, domain.1), max(domain.0, domain.1))
+                let lo = min(domain.0, domain.1), hi = max(domain.0, domain.1)
+                let niced = kind == .log ? VegaLiteContinuousScale.nicedLog(lo, hi) : VegaLiteContinuousScale.niced(lo, hi)
                 domain = domain.0 <= domain.1 ? niced : (niced.1, niced.0)
             }
             return domain
@@ -388,8 +389,15 @@ struct VegaLiteScales {
                 hi += Self.dayMs / 2
             } else if lo == 0 { hi = 1 } else { lo -= abs(lo) * 0.1; hi += abs(hi) * 0.1 }
         }
-        if spec.nice ?? niceDefault, kind == .linear || kind == .sqrt, spec.domainMin == nil, spec.domainMax == nil {
-            (lo, hi) = VegaLiteContinuousScale.niced(lo, hi)
+        // Vega-Lite nices a quantitative position scale by default; a log one
+        // to whole decades, so its top covers the data instead of ending at the
+        // last decade below it.
+        if spec.nice ?? niceDefault, spec.domainMin == nil, spec.domainMax == nil {
+            switch kind {
+            case .linear, .sqrt: (lo, hi) = VegaLiteContinuousScale.niced(lo, hi)
+            case .log: (lo, hi) = VegaLiteContinuousScale.nicedLog(lo, hi)
+            default: break
+            }
         }
         return (lo, hi)
     }
@@ -428,11 +436,20 @@ struct VegaLiteScales {
 }
 
 extension VegaLiteScales.Scale {
+    /// The number a continuous scale places. Date text is a date only on a time
+    /// axis, which is in epoch milliseconds; on any other scale a numeric cell
+    /// is a number, so `"6412"` stays 6412 and is not read as the year 6412
+    /// (which lands 240 pt above a plot whose domain runs to 28,624).
+    static func number(_ value: VegaLiteValue, for scale: VegaLiteContinuousScale) -> Double? {
+        let isTime = scale.kind == .time || scale.kind == .utc
+        return (isTime ? VegaLiteScales.dateValue(value) : value).finiteNumber
+    }
+
     /// A position in points, or nil for a value the scale cannot place.
     func position(_ value: VegaLiteValue) -> CGFloat? {
         switch self {
         case .continuous(let scale):
-            guard let n = VegaLiteScales.dateValue(value).finiteNumber else { return nil }
+            guard let n = Self.number(value, for: scale) else { return nil }
             if scale.kind == .log, n <= 0 { return nil }
             let p = scale.map(n)
             return p.isFinite ? CGFloat(p) : nil
@@ -454,7 +471,7 @@ extension VegaLiteScales.Scale {
             }
             return nil
         case .sequentialColor(let scale, let stops, let mid):
-            guard let n = VegaLiteScales.dateValue(value).finiteNumber else { return nil }
+            guard let n = Self.number(value, for: scale) else { return nil }
             var t = scale.normalized(n)
             if let mid {
                 let lo = scale.domain.0, hi = scale.domain.1

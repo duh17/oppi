@@ -159,13 +159,17 @@ enum ChartAxisLayout {
         for index in 1..<lastIndex {
             guard let candidate = fit(index, 0, maxWidth) else { continue }
             let previous = shown[shown.count - 1]
+            // A label that reads the same as the one before it tells the reader
+            // nothing new: leave the slot to the next, which may name another day.
+            // (A noon-and-midnight axis loses its dates to its own times otherwise.)
+            if candidate.text == previous.text { continue }
             if candidate.x < previous.x + previous.width + minGap { continue }
             if candidate.x + candidate.width > middleLimit { continue }
             shown.append(candidate)
         }
         if let last {
             let previous = shown[shown.count - 1]
-            if last.x + 0.01 >= previous.x + previous.width + minGap {
+            if last.text != previous.text, last.x + 0.01 >= previous.x + previous.width + minGap {
                 shown.append(last)
             }
         }

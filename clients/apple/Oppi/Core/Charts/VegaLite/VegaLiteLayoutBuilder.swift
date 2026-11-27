@@ -370,7 +370,10 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
             y += labelLine
         }
         let size = CGSize(width: width, height: ceil(y + Axis.outerMargin))
-        let items = header + back + marks + front
+        // Vega paints its title last: a mark the data puts above the plot (an
+        // explicit domain narrower than the data) passes behind the title
+        // instead of writing over it, and the raster clips at the card.
+        let items = back + marks + front + header
         return VegaLiteLayout(
             size: size,
             items: items,
@@ -653,6 +656,10 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
             }
         } else if case .number(let n) = value, let format {
             text = VegaLiteNumberFormat.format(n, format)
+        } else if case .number(let n) = value, case .continuous(let scale) = resolved.scale, scale.kind == .log {
+            // A log axis writes each tick at its own precision: one step over the
+            // whole domain would label the decade below 1 as "0".
+            text = VegaLiteNumberFormat.format(n, VegaLiteNumberFormat.tickSpecifier(step: n))
         } else if case .number(let n) = value, let step, !resolved.type.isDiscrete {
             text = VegaLiteNumberFormat.format(n, VegaLiteNumberFormat.tickSpecifier(step: step))
         } else {

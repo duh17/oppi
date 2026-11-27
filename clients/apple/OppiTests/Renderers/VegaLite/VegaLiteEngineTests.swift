@@ -63,6 +63,59 @@ struct VegaLiteEngineTests {
         #expect(sqrt.map(25) == 5)
     }
 
+    @Test func aLogDomainNicesToWholeDecadesThatHoldTheData() {
+        // d3's log nice floors and ceils in log space, so the domain ends at the decade above the data
+        // (100,000) and labels every decade inside it; unniced, the data's top sits on the plot's edge
+        // and the axis's last label is the decade below it (10,000).
+        #expect(VegaLiteContinuousScale.nicedLog(0.3, 28_624) == (0.1, 100_000))
+        #expect(VegaLiteContinuousScale.nicedLog(1, 28_624) == (1, 100_000))
+        #expect(VegaLiteContinuousScale.nicedLog(0.0012, 0.0032) == (0.001, 0.01))
+    }
+
+    /// A log y whose top sits between decades draws every mark inside its plot.
+    @Test func aLogChartDrawsItsMarksInsideThePlot() throws {
+        // The dashboard's block over a CSV: cells are text until the spec's encodings type them, so a
+        // folded measure arrives as text ("6412", "28624") while its domain holds numbers. A text cell
+        // read as a date would put the year 6412, 240 pt above a plot that tops out at 28,624.
+        let csv = """
+        t,metric,p50,tm99,max
+        2026-11-19T12:00,http request,74,56.1,594
+        2026-11-19T13:00,http request,3,0.5,28624
+        2026-11-19T14:00,http request,0,268.2,6412
+        2026-11-19T15:00,http request,3120,12.4,3268
+        """
+        let source = #"""
+        {"title": "Latency (log)", "data": {"url": "data/latency.csv"}, "height": 140,
+         "transform": [{"filter": "datum.metric == 'http request'"}, {"fold": ["p50", "tm99", "max"], "as": ["stat", "ms"]}, {"filter": "datum.ms > 0"}],
+         "mark": {"type": "line", "interpolate": "monotone"},
+         "encoding": {"x": {"field": "t", "type": "temporal", "title": null},
+                      "y": {"field": "ms", "type": "quantitative", "scale": {"type": "log"}},
+                      "color": {"field": "stat", "type": "nominal"}}}
+        """#
+        let chart = try VegaLiteChart.prepare(
+            VegaLiteSpec.parse(source),
+            files: ["data/latency.csv": Data(csv.utf8)],
+            deadline: VegaLiteDeadline(seconds: 30)
+        )
+        let drawn = VegaLiteRenderer().layout(.native(chart), configuration: RenderConfiguration(fontSize: 14, maxWidth: 700, theme: .fallback, displayMode: .document))
+        let plot = drawn.interaction.plot(layer: 0)
+        // The top of the plot is the domain's 100,000; 28,624 sits inside it, not at its edge.
+        let outside = (drawn.interaction.indexes[0]?.targets ?? []).filter { $0.point.y < plot.minY - 0.5 || $0.point.y > plot.maxY + 0.5 }
+        #expect(outside.isEmpty, "\(outside.count) marks outside the plot: \(outside.map(\.point))")
+        // A log axis labels each decade at its own precision: the decade below 1 is 0.1, not "0".
+        let yLabels = drawn.items.compactMap { item -> (CGFloat, String)? in
+            if case .text(let text, _) = item, text.align == .right, text.origin.x < plot.minX { return (text.origin.y, text.string) }
+            return nil
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+        #expect(yLabels == ["100,000", "10,000", "1,000", "100", "10", "1", "0.1"], "y labels: \(yLabels)")
+        // Vega paints the title after the plot: a mark above the plot passes behind it.
+        guard case .text(let title, _)? = drawn.items.last else {
+            Issue.record("the title is the last thing drawn")
+            return
+        }
+        #expect(title.string == "Latency (log)", "the title paints over any mark: \(title.string)")
+    }
+
     @Test func thresholdColoursZonesByBoundary() {
         let colors = ["#565f89", "#7aa2f7", "#9ece6a"].compactMap { VegaLiteColor(css: $0)?.cgColor }
         let scale = VegaLiteScales.Scale.thresholdColor([140, 150], colors)

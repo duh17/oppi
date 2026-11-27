@@ -438,6 +438,69 @@ const cases: Case[] = [
     fields: ["km", "hrv"],
     geometry: true,
   },
+  // A log domain nices to whole decades: its top must cover the data, so marks
+  // never draw above the plot.
+  {
+    name: "log y with a max between decades",
+    spec: {
+      data,
+      mark: "point",
+      encoding: { x: km, y: { field: "watts", type: "quantitative", scale: { type: "log" } } },
+    },
+    fields: ["watts"],
+    geometry: true,
+  },
+  {
+    name: "log y below one",
+    spec: {
+      data,
+      transform: [{ calculate: "datum.watts / 100000", as: "share" }],
+      mark: "point",
+      encoding: { x: km, y: { field: "share", type: "quantitative", scale: { type: "log" } } },
+    },
+    fields: ["share"],
+    geometry: true,
+  },
+  {
+    name: "log y with nice off",
+    spec: {
+      data,
+      mark: "point",
+      encoding: { x: km, y: { field: "watts", type: "quantitative", scale: { type: "log", nice: false } } },
+    },
+    fields: ["watts"],
+    geometry: true,
+  },
+  {
+    // Narrower than the data: the points above it draw past the plot, as Vega-Lite draws them.
+    name: "log y over an explicit domain",
+    spec: {
+      data,
+      mark: "point",
+      encoding: { x: km, y: { field: "watts", type: "quantitative", scale: { type: "log", domain: [150, 250] } } },
+    },
+    fields: ["watts"],
+    geometry: true,
+  },
+  {
+    // The dashboard's shape: a fold to one measure, a filter that keeps it positive, a log y.
+    name: "log y over a folded measure",
+    spec: {
+      data,
+      transform: [
+        { fold: ["km", "watts", "hrv"], as: ["stat", "measure"] },
+        { filter: "datum.measure > 0" },
+      ],
+      mark: "point",
+      encoding: {
+        x: { field: "day", type: "quantitative" },
+        y: { field: "measure", type: "quantitative", scale: { type: "log" } },
+        color: { field: "stat", type: "nominal" },
+      },
+    },
+    fields: ["stat", "measure"],
+    geometry: true,
+  },
 ];
 
 /** One data mark item: its panel (facet value or concat view), datum fields, and box in its plot. */

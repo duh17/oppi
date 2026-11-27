@@ -143,6 +143,15 @@ struct VegaLiteContinuousScale: Equatable, Sendable {
         }
         return (start, stop)
     }
+
+    /// d3's log `nice`: widens [lo, hi] to whole powers of ten, so every decade
+    /// the axis labels lies inside the domain and the data's top keeps headroom
+    /// from the plot's top edge. A linear step here would end mid-decade
+    /// (30,000 for 28,624), which no log axis labels.
+    static func nicedLog(_ lo: Double, _ hi: Double) -> (Double, Double) {
+        guard lo.isFinite, hi.isFinite, lo > 0, hi > lo else { return (lo, hi) }
+        return (pow(10, floor(Foundation.log10(lo))), pow(10, ceil(Foundation.log10(hi))))
+    }
 }
 
 /// d3-time's tick intervals: the coarsest interval that still gives about
