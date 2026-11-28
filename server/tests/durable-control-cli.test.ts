@@ -47,6 +47,7 @@ describe("control host argv denylist", () => {
     ["stdin as a positional", ["session", "create", "--workspace", "w", "--prompt", "@-"]],
     ["status, which blocks the event loop", ["status"]],
     ["config set", ["config", "set", "port", "1"]],
+    ["stream read, which writes video to the server's stdout", ["stream", "read", "sim"]],
     ["a config file", ["config", "validate", "--config-file", "/tmp/x.json"]],
     ["an --idempotency-key=value key", ["agent", "create", "--name", "x", "--idempotency-key=k"]],
     ["a --request-id=value key", ["schedule", "run", "s1", "--request-id=r"]],

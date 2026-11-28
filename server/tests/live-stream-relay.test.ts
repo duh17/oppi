@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FlvStreamReader } from "../src/live-streams/flv-stream.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import {
   GOP_CACHE_MAX_BYTES,
@@ -7,8 +8,10 @@ import {
   MAX_BACKLOG_BYTES,
   MIN_BACKLOG_BYTES,
   type PublishSink,
+  type StreamReader,
   type ViewerSocket,
 } from "../src/live-streams/relay.js";
+import type { LiveStreamReadEndReason } from "../src/types.js";
 
 /** A viewer socket whose backlog the test sets, as a slow network would. */
 class FakeViewer implements ViewerSocket {
@@ -243,5 +246,140 @@ describe("LiveStreamRelay", () => {
     relay.endAll("off");
     expect(deskViewer.log().at(-1)).toBe("ended:off");
     expect(deskViewer.closed?.code).toBe(1000);
+  });
+});
+
+/** A local reader whose backlog the test sets; what it got, parsed back from FLV. */
+class FakeReader implements StreamReader {
+  backlog = 0;
+  readonly chunks: Buffer[] = [];
+  ended: LiveStreamReadEndReason | undefined;
+
+  write(chunks: readonly Buffer[]): void {
+    for (const chunk of chunks) this.chunks.push(Buffer.from(chunk));
+  }
+
+  end(reason: LiveStreamReadEndReason): void {
+    this.ended = reason;
+  }
+
+  /** Tags in order: `config`, then each frame as K or P and its decode time. */
+  log(): string[] {
+    const entries: string[] = [];
+    const reader = new FlvStreamReader({
+      name: "read",
+      config: () => entries.push("config"),
+      frame: (_codec, keyframe, dts) => entries.push(`${keyframe ? "K" : "P"}${dts}`),
+      end: () => {},
+    });
+    const invalid = reader.write(Buffer.concat(this.chunks));
+    if (invalid) throw new Error(invalid);
+    return entries;
+  }
+}
+
+describe("LiveStreamRelay local readers", () => {
+  /** Frame `dts` of the publish, so a reader's log names each one. */
+  function at(sink: PublishSink, keyframe: boolean, dts: number, bytes = 100): void {
+    frame(sink, keyframe, bytes, dts);
+  }
+
+  it("starts a late reader at the cached keyframe, and does not count it as a viewer", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    at(sink, true, 0);
+    at(sink, false, 33);
+    at(sink, true, 66);
+    at(sink, false, 100);
+    const reader = new FakeReader();
+    relay.read("sim", reader);
+    at(sink, false, 133);
+    expect(reader.log()).toEqual(["config", "K66", "P100", "P133"]);
+    // Devices watching stays devices: live-browser waits on it.
+    expect(relay.list()).toEqual([
+      { name: "sim", live: true, paused: false, codec: "h264", viewers: 0 },
+    ]);
+    expect(relay.readers("sim")).toBe(1);
+  });
+
+  it("waits for a publish, then ends with it; a reader that got nothing waits for the next", () => {
+    const relay = new LiveStreamRelay();
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    const reader = new FakeReader();
+    relay.read("sim", reader);
+
+    // A publish that ends before its configuration gave the reader nothing to end.
+    const empty = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
+    empty.end();
+    expect(reader.ended).toBeUndefined();
+
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
+    sink.config("h264", RECORD);
+    at(sink, false, 0); // Not decodable without its keyframe: skipped.
+    at(sink, true, 33);
+    at(sink, false, 66);
+    sink.end();
+    expect(reader.ended).toBe("ended");
+    expect(reader.log()).toEqual(["config", "K33", "P66"]);
+    expect(relay.readers("sim")).toBe(0);
+  });
+
+  it("ends a read at a new configuration, so one read is one coherent stream", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    at(sink, true, 0);
+    const reader = new FakeReader();
+    relay.read("sim", reader);
+    sink.config("h264", RECORD); // A repeated header changes nothing.
+    at(sink, false, 33);
+    sink.config("h264", Buffer.from([1, 0x64, 0, 0x28, 0xff]));
+    at(sink, true, 66);
+    expect(reader.ended).toBe("changed");
+    expect(reader.log()).toEqual(["config", "K0", "P33"]);
+  });
+
+  it("skips a slow reader to the next keyframe", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    const reader = new FakeReader();
+    relay.read("sim", reader);
+    at(sink, true, 0, 1000);
+    at(sink, false, 33, 1000);
+    // The reading program stalls with nearly a backlog cap unread.
+    reader.backlog = MIN_BACKLOG_BYTES - 500;
+    at(sink, false, 66, 1000);
+    reader.backlog = 0;
+    at(sink, false, 100, 1000);
+    at(sink, true, 133, 1000);
+    at(sink, false, 166, 1000);
+    expect(reader.log()).toEqual(["config", "K0", "P33", "K133", "P166"]);
+  });
+
+  it("ends readers when the stream is paused, removed, or the switch goes off", () => {
+    const relay = new LiveStreamRelay();
+    relay.define([
+      { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" },
+      { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
+    ]);
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
+    sink.config("h264", RECORD);
+    const paused = new FakeReader();
+    relay.read("sim", paused);
+    relay.define([
+      { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa", paused: true },
+      { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
+    ]);
+    expect(paused.ended).toBe("paused");
+
+    // Waiting readers end too: nothing will come.
+    const removed = new FakeReader();
+    const off = new FakeReader();
+    relay.read("sim", removed);
+    relay.read("desk", off);
+    relay.define([{ name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" }]);
+    expect(removed.ended).toBe("removed");
+    expect(relay.read("sim", new FakeReader())).toBeUndefined();
+    relay.endAll("off");
+    expect(off.ended).toBe("off");
   });
 });

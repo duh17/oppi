@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket, type RawData } from "ws";
 
+import { FlvStreamReader } from "../src/live-streams/flv-stream.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
@@ -445,4 +446,91 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     const listed = (await local("/media/v1/streams")).body as LiveStreamListResponse;
     expect(listed.ingest).toMatchObject({ enabled: false, listening: false });
   });
+
+  it("reads a publish as FLV on the local socket, from its last keyframe to its end", async () => {
+    const publisher = await publish(PUBLISH_STILL_LIVE);
+    const device = enroll(storage);
+    const watcher = watch(device.token);
+    await watcher.until("K10");
+
+    const read = localRead("fixture");
+    expect(await read.status).toBe(200);
+    await read.until("K");
+    // Local readers are counted apart from the devices watching.
+    const listed = (await local("/media/v1/streams")).body as LiveStreamListResponse;
+    expect(listed.streams).toMatchObject([{ name: "fixture", viewers: 1, readers: 1 }]);
+    expect(
+      ((await network("/media/v1/streams", device.token)).body as LiveStreamListResponse).streams,
+    ).toEqual([{ name: "fixture", live: true, paused: false, codec: "h264", viewers: 1 }]);
+
+    publisher.end();
+    const ended = await read.ended;
+    expect(ended.trailer).toBe("ended");
+    // Joined late: the configuration, then the cached group from its keyframe.
+    expect(ended.tags[0]).toBe("config");
+    expect(ended.tags[1]).toMatch(/^K/);
+    expect(ended.tags.filter((tag) => tag.startsWith("K"))).toHaveLength(1);
+    expect(ended.tags.length).toBeGreaterThan(2);
+  });
+
+  it("refuses a read anywhere but the owner's local socket", async () => {
+    const device = enroll(storage);
+    expect((await network("/media/v1/streams/fixture/flv", device.token)).status).toBe(404);
+    // The owner token never works over the network at all.
+    expect((await network("/media/v1/streams/fixture/flv", ownerToken)).status).toBe(401);
+    // On the local socket, an unknown stream and the switch off say so.
+    expect(await localRead("nothing").status).toBe(404);
+    expect((await local("/server/features", "PUT", { liveStreams: false })).status).toBe(200);
+    expect(await localRead("fixture").status).toBe(404);
+  });
 });
+
+/** A local read: its status, the FLV tags it got so far, and how it ended. */
+function localRead(name: string): {
+  status: Promise<number>;
+  until(prefix: string): Promise<void>;
+  ended: Promise<{ trailer: string | undefined; tags: string[] }>;
+} {
+  const tags: string[] = [];
+  const reader = new FlvStreamReader({
+    name,
+    config: () => tags.push("config"),
+    frame: (_codec, keyframe, dts) => tags.push(`${keyframe ? "K" : "P"}${dts}`),
+    end: () => {},
+  });
+  let settleStatus: (status: number) => void = () => {};
+  const status = new Promise<number>((resolve) => (settleStatus = resolve));
+  const ended = new Promise<{ trailer: string | undefined; tags: string[] }>((resolve, reject) => {
+    const req = httpRequest(
+      {
+        socketPath: server.socketPath,
+        path: `/media/v1/streams/${name}/flv`,
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      },
+      (res) => {
+        settleStatus(res.statusCode ?? 0);
+        res.on("data", (chunk: Buffer) => {
+          if (res.statusCode === 200) reader.write(chunk);
+        });
+        res.on("end", () => {
+          const trailer = res.trailers["x-oppi-read-end"];
+          resolve({ trailer, tags });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+  ended.catch(() => {});
+  return {
+    status,
+    ended,
+    async until(prefix) {
+      const deadline = Date.now() + 10_000;
+      while (!tags.some((tag) => tag.startsWith(prefix))) {
+        if (Date.now() > deadline) throw new Error(`no ${prefix} in ${tags.join(" ")}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+  };
+}

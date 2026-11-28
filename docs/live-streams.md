@@ -1,6 +1,6 @@
 # Live streams
 
-Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, or anything else that publishes RTMP. Live streams are view only.
+Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, or anything else that publishes RTMP. Live streams are view only. Programs on the Mac can [read a stream](#read-a-stream) too, to record it or take a frame.
 
 ## Turn it on
 
@@ -10,7 +10,8 @@ Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless br
 | Command | What it does |
 |---|---|
 | `oppi stream add <name>` | Adds a stream and prints its push URL and producer commands. A name is 1 to 32 lowercase letters, digits, and hyphens. |
-| `oppi stream list` | Lists streams, whether each is live, not live, or paused, how many devices watch it, and its push URL |
+| `oppi stream list` | Lists streams, whether each is live, not live, or paused, how many devices watch it, how many local programs read it, and its push URL |
+| `oppi stream read <name>` | Writes the stream to stdout as FLV ([Read a stream](#read-a-stream)) |
 | `oppi stream pause <name>` | Stops a stream, as **Stop Stream** in the app does: its publisher is disconnected and refused until you resume it, across server restarts |
 | `oppi stream resume <name>` | Takes publishes to a paused stream again |
 | `oppi stream remove <name>` | Removes a stream. Its publisher is disconnected, and devices watching it show **Stream removed**. |
@@ -27,7 +28,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | Test pattern | `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
 | A file or a URL | `ffmpeg -re -i <input> -an -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
 | The screen | A recorder that publishes RTMP, such as OBS (Settings → Stream → Custom: the server `rtmp://127.0.0.1:1935/live` and the part after `live/` as the key) or rec-rs. The recorder asks macOS for Screen Recording itself. |
-| A plugin's tool | The tool publishes through the server, adding its stream, and never sees the key ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). The example [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) plugin streams a headless browser an agent drives. |
+| A plugin's tool | The tool publishes through the server, adding its stream, and never sees the key ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). A stream a plugin adds is not saved: it goes about 10 minutes after it was last live or watched, and with a server restart. The example [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) plugin streams a headless browser an agent drives. |
 
 - Video is H.264, or HEVC over Enhanced RTMP. Audio is ignored.
 - For low delay, send a keyframe every second or two and no B-frames. With ffmpeg, encode with x264 and `-tune zerolatency`: its VideoToolbox encoders hold back 5 to 12 frames (about 170 to 400 ms) even with `-realtime 1`, where x264 takes about 5 ms.
@@ -56,10 +57,27 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 
 A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing. An image or PDF export of a reply or note shows a card with the stream's name instead.
 
+## Read a stream
+
+`oppi stream read <name>` writes a stream to stdout as FLV: the stream's last keyframe and the frames since, then each frame as it arrives, with the publisher's timestamps. Pipe it to ffmpeg or any program that reads FLV.
+
+| To | Run |
+|---|---|
+| Record | `oppi stream read sim \| ffmpeg -f flv -i - -c copy -movflags +frag_keyframe+empty_moov sim.mp4` |
+| Take one frame | `oppi stream read sim \| ffmpeg -f flv -i - -frames:v 1 -update 1 sim.png` |
+| Show it on an Apple TV | `oppi stream read sim \| tvpipe play --to "Living Room" --no-realtime -- -f flv -i pipe:0` |
+
+- It waits for a publish when the stream is not live, and exits 0 when the publish ends or the publisher changes its resolution or codec, so one read is one playable file. Run it again for the next publish.
+- It exits 1 when the stream is removed, Live Streams goes off, or the server stops.
+- A reader that falls behind skips ahead to the next keyframe, as a slow device does, so a recording can have gaps.
+- HEVC streams come out as Enhanced FLV, which needs ffmpeg 6.1 or later.
+- A read works only on the server's own Mac, through the owner's local socket; no device or network request can read a stream this way.
+
 ## Privacy and security
 
 - Only programs on the server's Mac can publish, and only with the stream's key. The key is a publishing name, not a password to Oppi: it opens nothing else and never reaches a device. Programs on the Mac can read it in the server's data directory (`live-streams.json`).
 - A producer that takes the push URL on its command line, as ffmpeg does, shows the key in the process list while it runs: any user or program on the Mac can read it with `ps`.
-- Only paired devices can watch, over the server's connection. The server's owner token cannot, so agents on the Mac cannot watch through Oppi. Revoking a device disconnects its streams.
+- Only paired devices can watch, over the server's connection. Revoking a device disconnects its streams.
+- Local programs running as you can read any stream with `oppi stream read`, and that includes agents: a session can record or look at a stream when you ask it to. A stream of the screen then reaches them without their own Screen Recording permission. To keep an agent from reading streams, refuse `oppi stream read` in a plugin's `beforeTool` hook, as a permission gate does ([Ask the user](extensions/plugins.md#ask-the-user)). Programs running as another user cannot read a stream, and nothing on the network can.
 - A paired device can stop and resume a stream, and pin it. Only the server's owner adds and removes streams, and no device ever sees a key.
-- Nothing is recorded or kept.
+- The server records and keeps nothing. A program that reads a stream keeps what it writes.

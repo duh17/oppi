@@ -1,10 +1,52 @@
+import type { ServerResponse } from "node:http";
 import { isRecord } from "../json-shape.js";
-import { LIVE_STREAMS_PATH } from "../live-streams/live-streams.js";
+import { LIVE_STREAMS_PATH, type LiveStreams } from "../live-streams/live-streams.js";
+import { isLocalRequest } from "../request-trust.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /** `/media/v1/streams/{name}/pause` and `/resume`: the name, and which. */
 const PAUSE_PATH = /^\/media\/v1\/streams\/([^/]+)\/(pause|resume)$/;
+/** `/media/v1/streams/{name}/flv`: a local read. */
+const READ_PATH = /^\/media\/v1\/streams\/([^/]+)\/flv$/;
+
+/**
+ * A local read of stream `name` as FLV: the response stays open until the relay ends the read,
+ * whose reason goes in the `X-Oppi-Read-End` trailer, or the reader goes away. A tag's pieces
+ * go out corked, as one write.
+ */
+function serveRead(streams: LiveStreams, name: string, res: ServerResponse): void {
+  res.writeHead(200, {
+    "Content-Type": "video/x-flv",
+    "Cache-Control": "no-store",
+    Trailer: "X-Oppi-Read-End",
+  });
+  res.flushHeaders();
+  const detach = streams.read(name, {
+    get backlog() {
+      return res.writableLength;
+    },
+    write(chunks) {
+      // Gone before its close event: nothing to write to.
+      if (res.destroyed) return;
+      res.cork();
+      for (const chunk of chunks) res.write(chunk);
+      res.uncork();
+    },
+    end(reason) {
+      if (res.destroyed) return;
+      res.addTrailers({ "X-Oppi-Read-End": reason });
+      res.end();
+    },
+  });
+  if (!detach) {
+    // Removed between the check and now; the trailer says so.
+    res.addTrailers({ "X-Oppi-Read-End": "removed" });
+    res.end();
+    return;
+  }
+  res.on("close", detach);
+}
 
 /**
  * Live streams (`live-streams/live-streams.ts`). `GET /media/v1/streams` lists them: a paired
@@ -17,6 +59,10 @@ const PAUSE_PATH = /^\/media\/v1\/streams\/([^/]+)\/(pause|resume)$/;
  * this Mac, and a pause only stops a publish, reversibly. Its answer is the device's view of
  * the stream, without the key. The lane on `/media/v1/streams/{name}` is a WebSocket upgrade,
  * answered in `server.ts`.
+ *
+ * `GET /media/v1/streams/{name}/flv` is a local read (`oppi stream read`): the owner's local
+ * socket only, so it is for programs running as the owner on this Mac, agents included. A
+ * request over the network, owner token or not, gets 404.
  */
 export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
   return async ({ method, path, req, res, principal }) => {
@@ -25,6 +71,23 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
     if (!streams) return false;
     const owner = principal?.kind === "owner";
     try {
+      const read = method === "GET" ? READ_PATH.exec(path) : null;
+      if (read) {
+        // The owner's local socket only: never over the network, whatever the token, so a read
+        // never leaves this Mac. Anything else gets the 404 of a route that is not there.
+        if (!owner || !isLocalRequest(req)) return false;
+        const name = read[1] ?? "";
+        if (!streams.enabled) {
+          helpers.error(res, 404, "Live Streams is off (Server Settings → Features)");
+          return true;
+        }
+        if (!streams.has(name)) {
+          helpers.error(res, 404, `No stream named ${name}`);
+          return true;
+        }
+        serveRead(streams, name, res);
+        return true;
+      }
       if (path === LIVE_STREAMS_PATH && method === "GET") {
         if (!owner && !streams.enabled) return false;
         helpers.json(res, streams.list(owner));

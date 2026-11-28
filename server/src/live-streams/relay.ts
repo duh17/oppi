@@ -23,15 +23,24 @@
  *
  * Nothing here knows who watches: the lane admits devices (`live-streams.ts`) and hands over
  * their sockets. Media frames go out with `compress: false`; video does not deflate.
+ *
+ * Readers are local programs reading one publish as FLV (`oppi stream read`), apart from viewers:
+ * `viewers` stays the devices watching. A reader waits for a publish's configuration, gets it with
+ * the cached group, and ends when that publish ends or sends a new configuration, so one read is
+ * one coherent file; the stream's removal or the switch going off ends a waiting one too. The
+ * same backlog rule as a viewer's skips a slow reader to the next keyframe. A frame's FLV tag is
+ * made once, when a reader first needs it, and shared.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type {
   LiveStreamCodec,
   LiveStreamEndReason,
+  LiveStreamReadEndReason,
   LiveStreamServerMessage,
   LiveStreamSummary,
 } from "../types.js";
-import { encodeMediaFrame } from "./media-frame.js";
+import { FLV_HEADER, flvConfigTag, flvFrameTag } from "./flv-writer.js";
+import { encodeMediaFrame, MEDIA_HEADER_BYTES } from "./media-frame.js";
 
 /** The part of a `ws` WebSocket the relay uses. */
 export interface ViewerSocket {
@@ -48,6 +57,27 @@ export const GOP_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 export const MIN_BACKLOG_BYTES = 512 * 1024;
 export const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
 
+/**
+ * The backlog rule for a viewer or a reader: whether a frame of `size` bytes goes out to one with
+ * `backlog` bytes unsent. A refusal skips it to the next keyframe.
+ */
+function admit(
+  delivery: Delivery,
+  backlog: number,
+  size: number,
+  keyframe: boolean,
+  cap: number,
+): boolean {
+  if (delivery.needsKeyframe && !keyframe) return false;
+  if (backlog <= cap) delivery.joinAllowance = 0;
+  if (backlog > 0 && backlog + size > Math.max(cap, delivery.joinAllowance)) {
+    delivery.needsKeyframe = true;
+    return false;
+  }
+  delivery.needsKeyframe = false;
+  return true;
+}
+
 function keyDigest(key: string): Buffer {
   return createHash("sha256").update(key, "utf8").digest();
 }
@@ -57,6 +87,16 @@ export interface StreamDefinition {
   key: string;
   /** Paused: publishes are refused. Absent is not paused. */
   paused?: boolean;
+}
+
+/** A local program reading a stream as FLV (`GET /media/v1/streams/{name}/flv`). */
+export interface StreamReader {
+  /** Bytes written and not yet taken by the program. */
+  readonly backlog: number;
+  /** One FLV tag, or the header, in pieces to write in order. */
+  write(chunks: readonly Buffer[]): void;
+  /** The relay is done with this reader; it calls nothing on it after. */
+  end(reason: LiveStreamReadEndReason): void;
 }
 
 /** What the ingest calls for one publish. `end` is safe to call more than once. */
@@ -76,18 +116,34 @@ export interface PublishRefusal {
 interface Frame {
   wire: Buffer;
   keyframe: boolean;
+  dts: number;
+  cts: number;
+  /** Its FLV tag, made for the first reader that takes it. */
+  flv?: Buffer[];
+  flvBytes?: number;
 }
 
-interface Viewer {
-  socket: ViewerSocket;
+/** Where a viewer or reader is in the stream, for the backlog rule (`admit`). */
+interface Delivery {
   /** Frames are skipped until a keyframe: at join without a cached group, and after a drop. */
   needsKeyframe: boolean;
-  /** The join burst a new viewer may still be draining; 0 once its backlog fell under the cap. */
+  /** The join burst it may still be draining; 0 once its backlog fell under the cap. */
   joinAllowance: number;
+}
+
+interface Viewer extends Delivery {
+  socket: ViewerSocket;
+}
+
+interface Reader extends Delivery {
+  sink: StreamReader;
+  /** It has the FLV header and a configuration: the next publish end or new one ends it. */
+  started: boolean;
 }
 
 class Channel {
   readonly viewers = new Set<Viewer>();
+  readonly readers = new Set<Reader>();
   keyDigest: Buffer;
   publisher: { disconnect: () => void } | undefined;
   codec: LiveStreamCodec | undefined;
@@ -189,6 +245,11 @@ export class LiveStreamRelay {
     return this.channels.has(name);
   }
 
+  /** Local programs reading stream `name` now; 0 for a stream that is not defined. */
+  readers(name: string): number {
+    return this.channels.get(name)?.readers.size ?? 0;
+  }
+
   list(): LiveStreamSummary[] {
     return [...this.channels.values()].map((channel) => ({
       name: channel.name,
@@ -207,6 +268,11 @@ export class LiveStreamRelay {
       this.endChannel(channel, reason);
     }
     if (wasLive) this.changed();
+  }
+
+  /** Every reader ends with `reason` (the server is stopping); viewers and publishers stay. */
+  endReaders(reason: LiveStreamReadEndReason): void {
+    for (const channel of this.channels.values()) this.endReadersOf(channel, reason, true);
   }
 
   /**
@@ -246,6 +312,7 @@ export class LiveStreamRelay {
         if (!current()) return;
         channel.publisher = undefined;
         channel.clearMedia();
+        this.endReadersOf(channel, "ended", false);
         for (const viewer of channel.viewers) {
           this.sendJson(viewer.socket, { type: "state", live: false, paused: channel.paused });
         }
@@ -282,9 +349,71 @@ export class LiveStreamRelay {
     };
   }
 
+  /**
+   * Adds a local reader of stream `name`. With a configuration at hand it starts at once: the FLV
+   * header, the configuration, and the cached group; otherwise it waits for one. Returns the call
+   * that removes it (the program went away), or undefined for a stream that is not defined.
+   */
+  read(name: string, sink: StreamReader): (() => void) | undefined {
+    const channel = this.channels.get(name);
+    if (!channel) return undefined;
+    const reader: Reader = { sink, started: false, needsKeyframe: true, joinAllowance: 0 };
+    channel.readers.add(reader);
+    if (channel.codec && channel.record) {
+      this.startReader(reader, channel.codec, channel.record);
+      if (channel.gopValid) {
+        for (const frame of channel.gop) {
+          const tag = this.flvTag(channel.codec, frame);
+          sink.write(tag);
+          reader.joinAllowance += frame.flvBytes ?? 0;
+        }
+        reader.needsKeyframe = false;
+      }
+    }
+    return () => {
+      channel.readers.delete(reader);
+    };
+  }
+
+  private startReader(reader: Reader, codec: LiveStreamCodec, record: Buffer): void {
+    reader.started = true;
+    reader.needsKeyframe = true;
+    reader.sink.write([FLV_HEADER]);
+    reader.sink.write(flvConfigTag(codec, record));
+  }
+
+  /**
+   * Ends a channel's started readers with `reason`; `all` ends the waiting ones too, for a reason
+   * no later publish can undo.
+   */
+  private endReadersOf(channel: Channel, reason: LiveStreamReadEndReason, all: boolean): void {
+    for (const reader of channel.readers) {
+      if (!all && !reader.started) continue;
+      channel.readers.delete(reader);
+      reader.sink.end(reason);
+    }
+  }
+
+  private flvTag(codec: LiveStreamCodec, frame: Frame): Buffer[] {
+    if (!frame.flv) {
+      frame.flv = flvFrameTag(
+        codec,
+        frame.keyframe,
+        frame.dts,
+        frame.cts,
+        frame.wire.subarray(MEDIA_HEADER_BYTES),
+      );
+      frame.flvBytes = frame.flv.reduce((total, piece) => total + piece.length, 0);
+    }
+    return frame.flv;
+  }
+
   private onConfig(channel: Channel, codec: LiveStreamCodec, record: Buffer): void {
     // Some publishers repeat their sequence header; only a change resets viewers.
     if (channel.codec === codec && channel.record?.equals(record)) return;
+    // A started read ends here, so it stays one coherent file; a waiting one starts.
+    this.endReadersOf(channel, "changed", false);
+    for (const reader of channel.readers) this.startReader(reader, codec, record);
     channel.codec = codec;
     channel.record = Buffer.from(record);
     channel.config = {
@@ -301,6 +430,8 @@ export class LiveStreamRelay {
         record,
       ),
       keyframe: false,
+      dts: 0,
+      cts: 0,
     };
     channel.clearGop();
     for (const viewer of channel.viewers) {
@@ -334,6 +465,8 @@ export class LiveStreamRelay {
         data,
       ),
       keyframe,
+      dts,
+      cts,
     };
     channel.countBytes(now, frame.wire.length);
 
@@ -348,21 +481,20 @@ export class LiveStreamRelay {
     if (channel.gopBytes > GOP_CACHE_MAX_BYTES) channel.clearGop();
 
     const cap = channel.backlogCap();
-    for (const viewer of channel.viewers) this.deliver(viewer, frame, cap);
-  }
-
-  private deliver(viewer: Viewer, frame: Frame, cap: number): void {
-    const socket = viewer.socket;
-    if (socket.readyState !== OPEN) return;
-    if (viewer.needsKeyframe && !frame.keyframe) return;
-    const backlog = socket.bufferedAmount;
-    if (backlog <= cap) viewer.joinAllowance = 0;
-    if (backlog > 0 && backlog + frame.wire.length > Math.max(cap, viewer.joinAllowance)) {
-      viewer.needsKeyframe = true;
-      return;
+    for (const viewer of channel.viewers) {
+      const socket = viewer.socket;
+      if (socket.readyState !== OPEN) continue;
+      if (admit(viewer, socket.bufferedAmount, frame.wire.length, frame.keyframe, cap)) {
+        this.sendFrame(socket, frame.wire);
+      }
     }
-    viewer.needsKeyframe = false;
-    this.sendFrame(socket, frame.wire);
+    for (const reader of channel.readers) {
+      if (!reader.started || (reader.needsKeyframe && !frame.keyframe)) continue;
+      const tag = this.flvTag(codec, frame);
+      if (admit(reader, reader.sink.backlog, frame.flvBytes ?? 0, frame.keyframe, cap)) {
+        reader.sink.write(tag);
+      }
+    }
   }
 
   /**
@@ -377,6 +509,7 @@ export class LiveStreamRelay {
       // viewers hear one change, not two.
       channel.publisher = undefined;
       channel.clearMedia();
+      this.endReadersOf(channel, "paused", false);
       publisher.disconnect();
     }
     for (const viewer of channel.viewers) {
@@ -389,6 +522,7 @@ export class LiveStreamRelay {
     channel.publisher?.disconnect();
     channel.publisher = undefined;
     channel.clearMedia();
+    this.endReadersOf(channel, reason, true);
     for (const viewer of channel.viewers) {
       this.sendJson(viewer.socket, { type: "ended", reason });
       if (viewer.socket.readyState === OPEN) viewer.socket.close(1000, reason);

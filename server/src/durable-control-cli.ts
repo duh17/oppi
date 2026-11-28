@@ -30,6 +30,7 @@ import { getOppiDocsPath } from "./oppi-docs.js";
  *   as a valid image, and its upload's card names the file and its size.
  * - `--config-file`, and `config set`, which edits the config file directly with no request to gate
  * - `status`: it shells out synchronously (`execFileSync`), which would stall the server's event loop
+ * - `stream read`: it writes video to the process's stdout, which here is the server's own
  * - `--idempotency-key=…`, `--request-id=…`, `--turn-id=…`: the CLI does not split on `=`, so that
  *   form is an unknown flag, which the runner refuses. The host cannot tell it from
  *   a script's own replay key without guessing where the verb is, so it is refused outright; the
@@ -76,6 +77,8 @@ export function refuseControlArgv(argv: readonly string[]): string | undefined {
     return `--${hostFlag} reads this host's files or stdin and is not available to the control agent. Pass the content inline (for example --definition-json).`;
   if (parsed.command === "config" && parsed.positional[0] === "set")
     return "config set edits the server's config file directly and is not available to the control agent.";
+  if (parsed.command === "stream" && parsed.positional[0] === "read")
+    return "stream read writes video to this host's stdout and is not available to the control agent. Run it in a shell: oppi stream read <name> | ffmpeg …";
   return undefined;
 }
 

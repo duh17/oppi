@@ -6,15 +6,17 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 | Fact | Owner |
 | --- | --- |
-| Stream names, publish keys, paused flags (`<dataDir>/live-streams.json`, 0600) | `server/src/live-streams/store.ts`; `LiveStreams.publish` adds the stream a plugin names |
+| Stream names, publish keys, paused flags (`<dataDir>/live-streams.json`, 0600) | `server/src/live-streams/store.ts` |
+| Plugin streams (in memory only, gone 10 min after last live or watched) | `LiveStreams.publish`, `sweepPluginStreams` |
 | Listener lifecycle, lists, add, remove, pause, `live_streams_changed` | `live-streams/live-streams.ts` (`LiveStreams`, composed in `server.ts`) |
 | Handshake, chunk stream, AMF0 commands, publish key check, refusal log | `live-streams/rtmp-ingest.ts`, `amf0.ts` |
 | FLV video tags: legacy AVC and HEVC (id 12), Enhanced RTMP `avc1`/`hvc1` | `live-streams/flv-video.ts` |
 | A plugin's FLV publish (`oppiHost().liveStreams(env)`) | `LiveStreams.publish`, `live-streams/flv-stream.ts` |
-| Decoder configuration, keyframe group cache, per-viewer drops, control frames | `live-streams/relay.ts` |
+| Decoder configuration, keyframe group cache, per-viewer and per-reader drops, control frames | `live-streams/relay.ts` |
+| A local read as FLV (`GET /media/v1/streams/{name}/flv`, `oppi stream read`) | `live-streams/flv-writer.ts`, `LiveStreamRelay.read`, `routes/live-streams.ts` |
 | The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
 | `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}`, `POST …/{name}/pause|resume` | `routes/live-streams.ts` |
-| `oppi stream add|list|pause|resume|remove` | `cli/commands/stream.ts` |
+| `oppi stream add|list|read|pause|resume|remove` | `cli/commands/stream.ts`; `localApiStream` in `cli/local-api-client.ts` |
 | Stream pins (`PinRoute` `stream`) | `storage/pins-store.ts`, `routes/pins.ts` |
 
 ## Invariants
@@ -28,6 +30,7 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 - `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
 - Paused outlasts a restart. A paused stream keeps its viewers (`hello` and `state` carry `paused`); its key gets `NetStream.Publish.Denied`. Refusals log at most once a minute per stream and reason (`RefusalLog`).
 - Devices may pause and resume, never add, remove, or read a key: owner routes only.
+- A read is served on the owner's local socket only (`isLocalRequest`), never over TCP. Readers are not `viewers`, which live-browser's wait-for-a-device reads. A read ends at its publish's end, a new configuration, pause, removal, switch-off, or server stop (`X-Oppi-Read-End` trailer); `stop()` ends reads first, because the local server waits for open responses.
 
 ## Apple client
 
@@ -42,4 +45,4 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 ## Tests
 
-Server: `live-stream-relay.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (real Chromium and ffmpeg; no gate lane).
+Server: `live-stream-relay.test.ts`, `live-stream-flv-writer.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (real Chromium and ffmpeg; no gate lane).

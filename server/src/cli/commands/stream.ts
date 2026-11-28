@@ -7,7 +7,7 @@ import type {
   LiveStreamPauseResponse,
 } from "../../types.js";
 import { createLocalApiCommandContext } from "../command-support.js";
-import type { LocalApiConnection } from "../local-api-client.js";
+import { localApiStream, type LocalApiConnection } from "../local-api-client.js";
 import { apiStatus } from "../resources.js";
 import {
   captureHumanCliOutput,
@@ -18,7 +18,49 @@ import {
 } from "../output.js";
 
 const USAGE =
-  "Usage: oppi stream add <name> | list | pause <name> | resume <name> | remove <name> [--json]";
+  "Usage: oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> [--json]";
+
+/** Why the server ended a read, as its trailer names it; the first three are a whole read. */
+const READ_ENDS: Readonly<Record<string, string | undefined>> = {
+  ended: undefined,
+  changed: undefined,
+  paused: undefined,
+  removed: "the stream was removed",
+  off: "Live Streams went off",
+  closed: "the server stopped",
+};
+
+/**
+ * `oppi stream read`: the stream's FLV to stdout as it comes. Exits 0 when the publish ends; 1
+ * when the server ends the read otherwise or the connection drops. A reader that closes stdout
+ * (ffmpeg after one frame) ends the read quietly.
+ */
+async function readStream(connection: LocalApiConnection, name: string): Promise<void> {
+  const response = await localApiStream(
+    connection,
+    `/media/v1/streams/${encodeURIComponent(name)}/flv`,
+  );
+  const stdoutClosed = await new Promise<boolean>((resolve) => {
+    const stdoutError = (): void => {
+      response.destroy();
+      resolve(true);
+    };
+    process.stdout.once("error", stdoutError);
+    response.on("error", () => resolve(false));
+    response.on("end", () => {
+      process.stdout.off("error", stdoutError);
+      resolve(false);
+    });
+    response.pipe(process.stdout, { end: false });
+  });
+  if (stdoutClosed) return;
+  const reason = response.trailers["x-oppi-read-end"];
+  if (!response.complete || reason === undefined || !(reason in READ_ENDS)) {
+    throw new Error(`The read of ${name} ended early: the connection to the server dropped`);
+  }
+  const failure = READ_ENDS[reason];
+  if (failure) throw new Error(`The read of ${name} ended: ${failure}`);
+}
 
 /**
  * Producer commands for a publish URL, each tuned for low latency: the encoder must not hold
@@ -58,7 +100,8 @@ function streamLine(stream: LiveStreamOwnerSummary): string {
       ? c.green(`live${stream.codec ? ` ${stream.codec}` : ""}`)
       : c.dim("not live");
   const viewers = stream.viewers === 1 ? "1 viewer" : `${stream.viewers} viewers`;
-  return `  ${c.bold(stream.name)}  ${state}  ${viewers}\n    ${stream.url}`;
+  const readers = stream.readers === 1 ? "1 reader" : `${stream.readers} readers`;
+  return `  ${c.bold(stream.name)}  ${state}  ${viewers}  ${readers}\n    ${stream.url}`;
 }
 
 /**
@@ -108,6 +151,14 @@ export async function cmdStream(
           writeHumanLine("  A file or URL (x264, zero latency):");
           writeHumanLine(`    ${commands.anyInput}`);
         });
+        return;
+      }
+      case "read": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        if (json)
+          throw new Error("oppi stream read writes FLV video to stdout; it takes no --json");
+        await readStream(connection, name);
         return;
       }
       case "pause":

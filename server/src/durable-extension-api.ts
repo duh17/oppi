@@ -260,8 +260,9 @@ export type OppiMcpHost = Pick<
 export interface OppiLiveStreams {
   /**
    * Starts publishing to stream `name`, adding the stream when the server has none of that name.
-   * An added stream stays, like one `oppi stream add` made, so a link to it keeps working between
-   * publishes. Rejects, with a reason to show the model, when Live Streams is off (Server Settings
+   * An added stream is kept in memory, not saved: it stays between publishes, so a link to it keeps
+   * working, and goes about 10 minutes after it was last live or watched, or with a server restart.
+   * A stream `oppi stream add` made stays until it is removed. Rejects, with a reason to show the model, when Live Streams is off (Server Settings
    * → Features), `name` is not a stream name (1–32 lowercase letters, digits and hyphens), the
    * server keeps 32 streams already, or the stream will not take this publish (another program
    * publishes to it, or it is stopped).
@@ -282,7 +283,7 @@ export interface OppiLiveStreamPublisher {
    * end the publish (`invalid`); after it ends, writes are ignored.
    */
   write(chunk: Uint8Array): void;
-  /** Ends the publish: devices show Not live, and the stream stays. Safe to call more than once. */
+  /** Ends the publish: devices show Not live. Safe to call more than once. */
   end(): void;
   /**
    * Settles once the publish has ended: by `end()`, a write that was not FLV, or the server, when

@@ -32,7 +32,8 @@
           "codec": "h264",
           "viewers": 1,
           "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
-          "createdAt": 1764300000000
+          "createdAt": 1764300000000,
+          "readers": 1
         }
       ],
       "ingest": {
@@ -48,7 +49,8 @@
         "paused": false,
         "viewers": 0,
         "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
-        "createdAt": 1764300000000
+        "createdAt": 1764300000000,
+        "readers": 0
       },
       "ingest": {
         "enabled": false,

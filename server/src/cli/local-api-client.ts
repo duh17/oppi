@@ -60,6 +60,74 @@ export async function localApiRequest<T>(
   path: string,
   options: LocalApiRequestOptions = {},
 ): Promise<T> {
+  const response = await sendLocalApiRequest(storage, path, options);
+  const body = await readText(response);
+  throwIfAborted(options.signal);
+  const statusCode = response.statusCode ?? 0;
+
+  let payload: unknown;
+  try {
+    payload = parseJsonPayload(body);
+  } catch (error) {
+    if (statusCode >= 200 && statusCode < 300) {
+      throw error;
+    }
+    payload = {};
+  }
+  if (statusCode < 200 || statusCode >= 300) throw localApiError(statusCode, payload);
+  return payload as T;
+}
+
+/**
+ * A request whose answer is a byte stream, not JSON (`oppi stream read`): resolves with the
+ * response once a 2xx status arrives, for the caller to read as it comes. Any other status is
+ * thrown as `localApiRequest` throws it. The interceptor sees it as it sees any request.
+ */
+export async function localApiStream(
+  storage: LocalApiConnection,
+  path: string,
+  options: LocalApiRequestOptions = {},
+): Promise<IncomingMessage> {
+  const response = await sendLocalApiRequest(storage, path, options);
+  const statusCode = response.statusCode ?? 0;
+  if (statusCode >= 200 && statusCode < 300) return response;
+  const body = await readText(response);
+  let payload: unknown = {};
+  try {
+    payload = parseJsonPayload(body);
+  } catch {
+    // Not JSON: the status says enough.
+  }
+  throw localApiError(statusCode, payload);
+}
+
+function readText(response: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let text = "";
+    response.setEncoding("utf-8");
+    response.on("data", (chunk) => {
+      text += String(chunk);
+    });
+    response.on("end", () => resolve(text));
+    response.on("error", reject);
+  });
+}
+
+function localApiError(statusCode: number, payload: unknown): LocalApiError {
+  const message =
+    isRecord(payload) && typeof payload.error === "string" ? payload.error : `HTTP ${statusCode}`;
+  const error = new Error(message) as LocalApiError;
+  error.status = statusCode;
+  Object.assign(error, validatedApiErrorFields(payload));
+  return error;
+}
+
+/** Runs the interceptor, then sends the request; resolves with the response once it starts. */
+async function sendLocalApiRequest(
+  storage: LocalApiConnection,
+  path: string,
+  options: LocalApiRequestOptions,
+): Promise<IncomingMessage> {
   throwIfAborted(options.signal);
   const interceptor = localApiInterceptor.getStore();
   if (interceptor) {
@@ -97,57 +165,22 @@ export async function localApiRequest<T>(
       : {}),
   };
 
-  const response = await new Promise<{ statusCode: number; body: string }>((resolve, reject) => {
-    const requestOptions = {
-      method: options.method ?? "GET",
-      headers,
-      agent: false as const,
-      ...(options.signal ? { signal: options.signal } : {}),
-    };
-    const handleResponse = (res: IncomingMessage): void => {
-      let responseBody = "";
-      res.setEncoding("utf-8");
-      res.on("data", (chunk) => {
-        responseBody += String(chunk);
-      });
-      res.on("end", () => resolve({ statusCode: res.statusCode ?? 0, body: responseBody }));
-    };
-
+  return new Promise<IncomingMessage>((resolve, reject) => {
     const req = httpRequest(
       {
-        ...requestOptions,
+        method: options.method ?? "GET",
+        headers,
+        agent: false as const,
+        ...(options.signal ? { signal: options.signal } : {}),
         socketPath,
         path,
       },
-      handleResponse,
+      resolve,
     );
     req.on("error", reject);
     if (body !== undefined) req.write(body);
     req.end();
   });
-
-  throwIfAborted(options.signal);
-
-  let payload: unknown;
-  try {
-    payload = parseJsonPayload(response.body);
-  } catch (error) {
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      throw error;
-    }
-    payload = {};
-  }
-  if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message =
-      isRecord(payload) && typeof payload.error === "string"
-        ? payload.error
-        : `HTTP ${response.statusCode}`;
-    const error = new Error(message) as LocalApiError;
-    error.status = response.statusCode;
-    Object.assign(error, validatedApiErrorFields(payload));
-    throw error;
-  }
-  return payload as T;
 }
 
 export function throwIfAborted(signal: AbortSignal | undefined): void {

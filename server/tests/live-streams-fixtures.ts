@@ -101,6 +101,7 @@ export function buildLiveStreamsFixture() {
         viewers: 1,
         url: URL,
         createdAt: CREATED_AT,
+        readers: 1,
       },
     ],
     ingest: { enabled: true, listening: true, port: 1935 },
@@ -113,6 +114,7 @@ export function buildLiveStreamsFixture() {
       viewers: 0,
       url: URL,
       createdAt: CREATED_AT,
+      readers: 0,
     },
     ingest: { enabled: false, listening: false, port: 1935 },
   };

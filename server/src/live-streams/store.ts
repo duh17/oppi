@@ -3,6 +3,9 @@
  * `<dataDir>/live-streams.json` (0600). Only the owner adds and removes streams (`oppi stream
  * add|remove`, through the local socket); the owner and paired devices pause and resume them. A
  * damaged file is never rewritten from nothing: reads fail until it is repaired.
+ *
+ * Streams a plugin adds are not here: `LiveStreams` holds them in memory (`newLiveStream`), and
+ * they count toward the names and the cap of every add.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
@@ -24,6 +27,31 @@ export interface StoredLiveStream {
 }
 
 export class LiveStreamStoreError extends HttpStatusError {}
+
+/** A new stream named `name` beside `existing`, with a fresh key; throws when it may not be. */
+export function newLiveStream(
+  name: string,
+  existing: readonly { name: string }[],
+): StoredLiveStream {
+  if (!LIVE_STREAM_NAME_PATTERN.test(name)) {
+    throw new LiveStreamStoreError(
+      400,
+      "A stream name is 1–32 lowercase letters, digits and hyphens, starting with a letter or digit",
+    );
+  }
+  if (existing.some((stream) => stream.name === name)) {
+    throw new LiveStreamStoreError(409, `Stream ${name} already exists`);
+  }
+  if (existing.length >= MAX_LIVE_STREAMS) {
+    throw new LiveStreamStoreError(400, `A server keeps at most ${MAX_LIVE_STREAMS} streams`);
+  }
+  return {
+    name,
+    key: `${name}-${randomBytes(16).toString("base64url")}`,
+    createdAt: Date.now(),
+    paused: false,
+  };
+}
 
 export class LiveStreamStore {
   private readonly path: string;
@@ -65,26 +93,10 @@ export class LiveStreamStore {
     }
   }
 
-  add(name: string): StoredLiveStream {
-    if (!LIVE_STREAM_NAME_PATTERN.test(name)) {
-      throw new LiveStreamStoreError(
-        400,
-        "A stream name is 1–32 lowercase letters, digits and hyphens, starting with a letter or digit",
-      );
-    }
+  /** Adds stream `name`; `others` are the streams kept elsewhere, which its name and the cap count. */
+  add(name: string, others: readonly { name: string }[] = []): StoredLiveStream {
     const streams = this.list();
-    if (streams.some((stream) => stream.name === name)) {
-      throw new LiveStreamStoreError(409, `Stream ${name} already exists`);
-    }
-    if (streams.length >= MAX_LIVE_STREAMS) {
-      throw new LiveStreamStoreError(400, `A server keeps at most ${MAX_LIVE_STREAMS} streams`);
-    }
-    const stream: StoredLiveStream = {
-      name,
-      key: `${name}-${randomBytes(16).toString("base64url")}`,
-      createdAt: Date.now(),
-      paused: false,
-    };
+    const stream = newLiveStream(name, [...streams, ...others]);
     this.persist([...streams, stream]);
     return stream;
   }

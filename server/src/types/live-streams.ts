@@ -34,7 +34,17 @@ export interface LiveStreamOwnerSummary extends LiveStreamSummary {
   /** `rtmp://127.0.0.1:<port>/live/<key>`. */
   url: string;
   createdAt: number;
+  /** Local programs reading it now (`oppi stream read`); not counted in `viewers`. */
+  readers: number;
 }
+
+/**
+ * Why the server ended a local read (`GET /media/v1/streams/{name}/flv`), in its
+ * `X-Oppi-Read-End` trailer. `ended`: the publish ended; `paused`: it was stopped; `changed`: the
+ * publisher sent a new configuration (a new resolution or codec), so one read stays one coherent
+ * file. `removed`, `off`: as for a viewer; `closed`: the server is stopping.
+ */
+export type LiveStreamReadEndReason = "ended" | "paused" | "changed" | "removed" | "off" | "closed";
 
 /** The loopback RTMP listener, as the owner sees it. */
 export interface LiveStreamIngestStatus {

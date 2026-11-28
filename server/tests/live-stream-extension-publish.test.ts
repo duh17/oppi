@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LiveStreams } from "../src/live-streams/live-streams.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
@@ -71,7 +71,7 @@ describe("an extension's publish into a live stream", () => {
   it("adds the stream it names, and a device gets the configuration and every frame at its time", async () => {
     const streams = liveStreams();
     const publish = await streams.publish("browser");
-    // An added stream is one like `oppi stream add` makes: listed, and kept after the publish.
+    // An added stream is listed like any other while it lasts.
     expect(streams.list(false).streams).toEqual([
       expect.objectContaining({ name: "browser", live: true }),
     ]);
@@ -180,6 +180,42 @@ describe("an extension's publish into a live stream", () => {
       detail: "not an FLV stream",
     });
     expect(viewer.log()).toEqual(["hello", "state:false"]);
+  });
+
+  it("keeps a stream it adds in memory only, until it has gone unwatched for ten minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      const dataDir = makeTempDir("oppi-live-stream-plugin-");
+      const streams = new LiveStreams({ dataDir, enabled: () => true, rtmpPort: () => 0 });
+      opened.push(streams);
+      await streams.create("sim");
+      const publish = await streams.publish("browser");
+      expect(readFileSync(join(dataDir, "live-streams.json"), "utf8")).not.toContain("browser");
+      const names = (): string[] => streams.list(true).streams.map((stream) => stream.name);
+
+      // Live, then watched after the publish ends: it stays however long that lasts.
+      vi.advanceTimersByTime(30 * 60_000);
+      publish.end();
+      const unwatch = streams.relay.watch("browser", new Viewer());
+      vi.advanceTimersByTime(30 * 60_000);
+      expect(names()).toEqual(["sim", "browser"]);
+
+      unwatch?.();
+      vi.advanceTimersByTime(9 * 60_000);
+      expect(names()).toEqual(["sim", "browser"]);
+      vi.advanceTimersByTime(2 * 60_000);
+      // Gone, as removed: a pin or link to it reads missing. `oppi stream add`'s stays.
+      expect(names()).toEqual(["sim"]);
+      expect(streams.has("browser")).toBe(false);
+
+      // Nor does a restart bring it back.
+      await streams.publish("browser");
+      const restarted = new LiveStreams({ dataDir, enabled: () => true, rtmpPort: () => 0 });
+      opened.push(restarted);
+      expect(restarted.list(true).streams.map((stream) => stream.name)).toEqual(["sim"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts the devices watching a stream", async () => {

@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 212
+    "routeCount": 213
   },
   "routes": [
     {
@@ -1217,6 +1217,17 @@
       ],
       "operationId": "resumeLiveStream",
       "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/media/v1/streams/{name}/flv",
+      "params": [
+        "name"
+      ],
+      "operationId": "readLiveStream",
+      "surface": "admin",
       "auth": "owner",
       "transport": "http"
     },

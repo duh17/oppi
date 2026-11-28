@@ -15,8 +15,12 @@
  * - The relay (`relay.ts`) holds the configuration and the last keyframe group and drops a slow
  *   viewer to the next keyframe.
  * - An extension publishes in process (`publish`, behind `oppiHost().liveStreams(env)`): an FLV
- *   byte stream into the relay under the stream's own key, which never leaves this class. It may
- *   add the stream it names; nothing else of an extension reaches the store.
+ *   byte stream into the relay under the stream's own key, which never leaves this class. A
+ *   stream it adds is a plugin stream: held in memory, never in the store, and removed once it
+ *   has been neither live nor watched (by a device or a reader) for `PLUGIN_STREAM_IDLE_MS`, so
+ *   tools that name streams per run leave nothing behind. A stream `oppi stream add` made stays.
+ * - A local program reads a stream as FLV (`read`, `GET /media/v1/streams/{name}/flv` on the
+ *   owner's socket only); the owner's list counts these readers apart from `viewers`.
  */
 import type { WebSocket } from "ws";
 import { isRecord } from "../json-shape.js";
@@ -37,12 +41,12 @@ import type {
   LiveStreamSummary,
 } from "../types.js";
 import { FlvStreamReader } from "./flv-stream.js";
-import { LiveStreamRelay, type PublishSink } from "./relay.js";
 import { RtmpIngest } from "./rtmp-ingest.js";
+import { LiveStreamRelay, type PublishSink, type StreamReader } from "./relay.js";
 import {
   LIVE_STREAM_NAME_PATTERN,
   LiveStreamStore,
-  LiveStreamStoreError,
+  newLiveStream,
   type StoredLiveStream,
 } from "./store.js";
 
@@ -51,6 +55,16 @@ const log = createLogger({ base: { component: "live_streams" } });
 export const LIVE_STREAMS_PATH = "/media/v1/streams";
 export const DEFAULT_RTMP_PORT = 1935;
 const PING_INTERVAL_MS = 30_000;
+/** A plugin stream goes once it has been neither live nor watched this long. */
+export const PLUGIN_STREAM_IDLE_MS = 10 * 60_000;
+/** How often plugin streams are checked; one goes up to this much past its idle time. */
+const PLUGIN_STREAM_SWEEP_MS = 60_000;
+
+/** A stream a plugin's publish added: in memory only. */
+interface PluginStream extends StoredLiveStream {
+  /** When a check first found it neither live nor watched; undefined while it is either. */
+  idleSince?: number;
+}
 
 /** The stream a lane path names (`/media/v1/streams/<name>`), or undefined for another path. */
 export function matchLiveStreamPath(pathname: string): string | undefined {
@@ -81,13 +95,15 @@ export class LiveStreams {
   /** Listener changes run one at a time, in order. */
   private syncing: Promise<void> = Promise.resolve();
   private changeQueued = false;
+  private readonly pluginStreams = new Map<string, PluginStream>();
+  private sweepTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly options: LiveStreamsOptions) {
     this.relay = new LiveStreamRelay({ changed: () => this.queueChanged() });
     this.store = new LiveStreamStore(options.dataDir);
     this.ingest = new RtmpIngest(this.relay);
     try {
-      this.relay.define(this.store.list());
+      this.relay.define(this.definitions());
     } catch (error) {
       log.warn("live_stream.store_unavailable", { error: (error as Error).message });
     }
@@ -146,7 +162,7 @@ export class LiveStreams {
   list(owner: boolean): LiveStreamListResponse {
     const streams = this.relay.list();
     if (!owner) return { streams };
-    const stored = new Map(this.store.list().map((stream) => [stream.name, stream]));
+    const stored = new Map(this.definitions().map((stream) => [stream.name, stream]));
     return {
       streams: streams.flatMap((summary): LiveStreamOwnerSummary[] => {
         const definition = stored.get(summary.name);
@@ -157,8 +173,8 @@ export class LiveStreams {
   }
 
   async create(name: string): Promise<LiveStreamCreateResponse> {
-    const stream = this.store.add(name);
-    this.relay.define(this.store.list());
+    const stream = this.store.add(name, [...this.pluginStreams.values()]);
+    this.relay.define(this.definitions());
     await this.sync();
     return {
       stream: this.ownerSummary(stream, { name, live: false, paused: false, viewers: 0 }),
@@ -175,14 +191,15 @@ export class LiveStreams {
     if (!this.enabled)
       throw new Error("Live Streams is off on this server (Server Settings → Features)");
     if (!this.relay.has(name)) {
-      try {
-        await this.create(name);
-      } catch (error) {
-        // Another publish added it first.
-        if (!(error instanceof LiveStreamStoreError && error.status === 409)) throw error;
-      }
+      // Added and defined in this turn, so a second publish of the name finds it.
+      const stream = newLiveStream(name, this.definitions());
+      this.pluginStreams.set(name, stream);
+      this.relay.define(this.definitions());
+      this.sweepTimer ??= setInterval(() => this.sweepPluginStreams(), PLUGIN_STREAM_SWEEP_MS);
+      this.sweepTimer.unref();
+      await this.sync();
     }
-    const key = this.store.list().find((stream) => stream.name === name)?.key;
+    const key = this.definitions().find((stream) => stream.name === name)?.key;
     if (!key || !this.relay.has(name)) throw new Error(`No live stream named ${name}`);
     // The relay takes the call that ends the publish before the publish exists.
     const owner: { publish?: ExtensionPublish } = {};
@@ -216,10 +233,18 @@ export class LiveStreams {
     return this.relay.list().find((stream) => stream.name === name)?.viewers ?? 0;
   }
 
+  /**
+   * A local reader of stream `name` (`GET /media/v1/streams/{name}/flv`); the call that removes
+   * it, or undefined while the switch is off or for an unknown stream.
+   */
+  read(name: string, reader: StreamReader): (() => void) | undefined {
+    return this.enabled ? this.relay.read(name, reader) : undefined;
+  }
+
   /** False when no stream has that name. Its viewers end `removed` and its publisher drops. */
   async remove(name: string): Promise<boolean> {
-    if (!this.store.remove(name)) return false;
-    this.relay.define(this.store.list());
+    if (!this.pluginStreams.delete(name) && !this.store.remove(name)) return false;
+    this.relay.define(this.definitions());
     await this.sync();
     return true;
   }
@@ -236,9 +261,11 @@ export class LiveStreams {
    * name.
    */
   setPaused(name: string, paused: boolean, owner: boolean): LiveStreamPauseResponse | undefined {
-    const stream = this.store.setPaused(name, paused);
+    const plugin = this.pluginStreams.get(name);
+    if (plugin) plugin.paused = paused;
+    const stream = plugin ?? this.store.setPaused(name, paused);
     if (!stream) return undefined;
-    this.relay.define(this.store.list());
+    this.relay.define(this.definitions());
     const summary = this.relay.list().find((candidate) => candidate.name === name);
     if (!summary) return undefined;
     return { stream: owner ? this.ownerSummary(stream, summary) : summary };
@@ -283,9 +310,49 @@ export class LiveStreams {
 
   /** Server shutdown: the listener closes and publishers drop; viewer sockets close with the server's. */
   async stop(): Promise<void> {
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    // A read's response stays open until it ends, and the local server waits for it to close.
+    this.relay.endReaders("closed");
     await this.syncing;
     await this.ingest.close();
     this.boundPort = undefined;
+  }
+
+  /** The stored streams, then the plugin streams. */
+  private definitions(): StoredLiveStream[] {
+    return [...this.store.list(), ...this.pluginStreams.values()];
+  }
+
+  /** Removes each plugin stream that has been neither live nor watched for its idle time. */
+  private sweepPluginStreams(): void {
+    const now = Date.now();
+    const states = new Map(this.relay.list().map((summary) => [summary.name, summary]));
+    let removed = false;
+    for (const [name, stream] of this.pluginStreams) {
+      const state = states.get(name);
+      if (state && (state.live || state.viewers > 0 || this.relay.readers(name) > 0)) {
+        stream.idleSince = undefined;
+      } else if (stream.idleSince === undefined) {
+        stream.idleSince = now;
+      } else if (now - stream.idleSince >= PLUGIN_STREAM_IDLE_MS) {
+        this.pluginStreams.delete(name);
+        removed = true;
+        log.info("live_stream.plugin_stream_expired", { stream: name });
+      }
+    }
+    if (this.pluginStreams.size === 0) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
+    if (!removed) return;
+    try {
+      this.relay.define(this.definitions());
+    } catch (error) {
+      log.warn("live_stream.store_unavailable", { error: (error as Error).message });
+      return;
+    }
+    void this.sync();
   }
 
   /** Once for the changes of one turn: a pause drops a publisher and pauses in one call. */
@@ -306,6 +373,7 @@ export class LiveStreams {
       ...summary,
       url: `rtmp://127.0.0.1:${this.boundPort ?? this.options.rtmpPort()}/live/${stream.key}`,
       createdAt: stream.createdAt,
+      readers: this.relay.readers(stream.name),
     };
   }
 

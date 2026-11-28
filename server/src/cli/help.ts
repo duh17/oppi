@@ -638,13 +638,19 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Live streams",
     summary:
       "Define live streams: a local program publishes RTMP to the server on 127.0.0.1, and paired devices watch it in the app.",
-    usage: "oppi stream add <name> | list | pause <name> | resume <name> | remove <name> [--json]",
+    usage:
+      "oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> [--json]",
     subcommands: [
       { name: "add <name>", summary: "define a stream; prints its push URL and producer commands" },
       {
         name: "list",
         summary:
-          "list streams, their state (live, not live, paused) and push URLs, and the listener",
+          "list streams, their state (live, not live, paused), devices watching, local readers, push URLs, and the listener",
+      },
+      {
+        name: "read <name>",
+        summary:
+          "write the stream as FLV to stdout, from its last keyframe; waits for a publish and exits 0 when it ends",
       },
       {
         name: "pause <name>",
@@ -664,6 +670,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Paired devices can stop and resume a stream too (Stop Stream in the app's viewer), never add or remove one or see its key. A paused stream's producer is refused with NetStream.Publish.Denied each time it tries.",
       "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",
       "Open a stream in the app with oppi://stream/<name>; show it in Markdown with ![label](stream:<name>).",
+      "read is for programs on this Mac, agents included: pipe it to ffmpeg to record or take a frame. It ends at the publish's end or a change of resolution or codec, and exits 1 when the stream is removed, Live Streams goes off, or the server stops. A reader that falls behind skips to the next keyframe. It takes no --json.",
     ],
     examples: [
       { command: "oppi stream add sim" },
@@ -676,6 +683,10 @@ const HELP_TOPICS: HelpTopic[] = [
           "ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'",
       },
       { command: "oppi stream list --json" },
+      {
+        command:
+          "oppi stream read sim | ffmpeg -f flv -i - -c copy -movflags +frag_keyframe+empty_moov sim.mp4",
+      },
       { command: "oppi stream pause sim" },
       { command: "oppi stream resume sim" },
       { command: "oppi stream remove sim" },

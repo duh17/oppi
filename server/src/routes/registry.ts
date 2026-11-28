@@ -800,6 +800,15 @@ const rawApiRouteSpecs = [
   },
   {
     method: "GET",
+    path: "/media/v1/streams/{name}/flv",
+    operationId: "readLiveStream",
+    surface: "admin",
+    auth: "owner",
+    description:
+      "Owner's local socket only: the stream as FLV from its last keyframe, until its publish ends.",
+  },
+  {
+    method: "GET",
     path: "/media/v1/streams/{name}",
     operationId: "watchLiveStream",
     surface: "core",
