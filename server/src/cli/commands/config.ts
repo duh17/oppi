@@ -44,7 +44,7 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
   },
   "serverMetrics.enabled": {
     type: "boolean",
-    desc: "Sample server and host CPU, memory, and disk every 30s for the Server Metrics page and Grafana (opt-in, default false; restart, or toggle live in the app)",
+    desc: "Sample server and host CPU, memory, and disk every 30s for the Server Metrics page (opt-in, default false; restart, or toggle live in the app)",
   },
   "experimental.serverDurable": {
     type: "boolean",

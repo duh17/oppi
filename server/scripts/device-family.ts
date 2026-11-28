@@ -1,9 +1,7 @@
 /**
- * The device family of a client upload, for the telemetry review scripts: the
- * same rule as the importer's `device` column
- * (`scripts/manual/telemetry-import-sqlite.mjs`), so a CLI filter and a
- * dashboard filter select the same records. The Mac is the Catalyst build of
- * the app: it sends `kind: "mac"` and a `Mac…` model.
+ * The device family of a client upload, for the telemetry review scripts'
+ * `--device` filter. The Mac is the Catalyst build of the app: it sends
+ * `kind: "mac"` and a `Mac…` model.
  */
 
 export const DEVICE_FAMILIES = ["iPhone", "iPad", "Mac"] as const;

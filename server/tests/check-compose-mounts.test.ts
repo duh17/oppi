@@ -14,9 +14,9 @@ const repoRoot = resolve(__dirname, "../..");
 
 describe("parseShortVolumeEntry", () => {
   it("parses a plain bind with options", () => {
-    expect(parseShortVolumeEntry("./docker/grafana:/etc/grafana:ro")).toEqual({
-      source: "./docker/grafana",
-      target: "/etc/grafana",
+    expect(parseShortVolumeEntry("./docker/config:/etc/app:ro")).toEqual({
+      source: "./docker/config",
+      target: "/etc/app",
       options: ["ro"],
     });
   });

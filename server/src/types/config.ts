@@ -154,7 +154,7 @@ export interface ServerConfig {
 
   /**
    * Server and host resource sampling (CPU, memory, disk, event loop) behind the
-   * app's Server Metrics page and the Grafana Server Health dashboard. Opt-in:
+   * app's Server Metrics page. Opt-in:
    * off (the default) runs no sampler at all.
    */
   serverMetrics?: {

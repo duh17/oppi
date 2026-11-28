@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { catalogViolations, nameRuleViolations } from "../scripts/check-telemetry.ts";
+import {
+  catalogViolations,
+  nameRuleViolations,
+  seriesLiteralViolations,
+} from "../scripts/check-telemetry.ts";
+import {
+  BEGIN_MARKER,
+  END_MARKER,
+  withGeneratedTables,
+} from "../scripts/generate-telemetry-docs.ts";
 import { EVENT_DEFS, type EventDef, type TagDef } from "../src/telemetry/catalog.js";
 import { validateEvent } from "../src/telemetry/validate.js";
 import { telemetryUploadsEnabledFromEnv } from "../src/types.js";
@@ -188,5 +197,27 @@ describe("telemetry catalog invariants", () => {
         'name rule "broken" is not a valid regular expression',
       ]);
     });
+  });
+});
+
+describe("review script series literals", () => {
+  it("rejects events and event.field series the catalog does not have", () => {
+    const source = `const a = "app.session_load.duration_ms"; const b = "app.session_load.latency_ms";
+      const c = "server.turn_error"; const d = "server.log";`;
+    expect(seriesLiteralViolations("review.ts", source)).toEqual([
+      'review.ts: "app.session_load.latency_ms" names a field app.session_load does not have',
+      'review.ts: "server.turn_error" names an event the catalog does not have',
+      'review.ts: "server.log" names an event the catalog does not have',
+    ]);
+  });
+});
+
+describe("generated docs tables", () => {
+  it("replaces only the text between the markers, and reports a page without them", () => {
+    const page = `intro\n${BEGIN_MARKER}\nold table\n${END_MARKER}\noutro\n`;
+    const next = withGeneratedTables(page, "NEW");
+    expect(next).toBe(`intro\n${BEGIN_MARKER}\n\nNEW\n\n${END_MARKER}\noutro\n`);
+    expect(withGeneratedTables(next!, "NEW")).toBe(next);
+    expect(withGeneratedTables("no markers here")).toBeNull();
   });
 });

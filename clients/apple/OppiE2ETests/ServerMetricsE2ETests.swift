@@ -44,7 +44,7 @@ final class ServerMetricsE2ETests: E2ETestCase {
         )
         XCTAssertFalse(
             app.otherElements["server.metrics.card.eventLoop"].exists,
-            "Event Loop is collected for Grafana but not shown on the phone"
+            "Event Loop is collected for the release gate but not shown on the phone"
         )
         // The sampler writes every 30s by default and the page refreshes on the
         // same cadence, so the first host sample can take two intervals.

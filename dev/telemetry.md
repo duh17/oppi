@@ -13,10 +13,9 @@ npm run telemetry:metrickit -- --days 14 --limit 50
 npm run telemetry:server-log -- --days 1 --limit 30
 npm run diagnostics:review -- --days 1 # client reviews take --device iphone|ipad|mac
 npm run telemetry:review:gate -- --commit <rc> # release gate, per device
-npm run telemetry:grafana:up                  # http://localhost:13001, admin/admin
 ```
 
-Dashboards: Release Preflight, Server Health, Model Routing. Runbook: `server/README.md`.
+`--device` uses `scripts/device-family.ts`, which derives `iPhone`, `iPad`, `Mac`, or `Other` from client kind and model.
 
 ## Privacy model
 
@@ -44,7 +43,7 @@ Dashboards: Release Preflight, Server Health, Model Routing. Runbook: `server/RE
 
 ## Server resource sampling
 
-- `ServerResourceSampler` runs only while `serverMetrics.enabled` is true (default false): off means no timer, host reads, or samples, so Server Health's resource panels and the `server.resources.event_loop_max_ms` gate input stay empty. The switch is latched at startup; `PUT /server/metrics/settings` toggles it live, `oppi config set` needs a restart.
+- `ServerResourceSampler` runs only while `serverMetrics.enabled` is true (default false): off means no timer, host reads, or samples, so the app's Server Metrics page and the `server.resources.event_loop_max_ms` gate input stay empty. The switch is latched at startup; `PUT /server/metrics/settings` toggles it live, `oppi config set` needs a restart.
 - Each sample is one `server.resources` event. `host-resource-probe.ts` adds host or container readings (a container reads its cgroup like `docker stats`); a failed read is omitted, never estimated, and an unreadable container cgroup never reports the machine instead. On macOS it also reads GPU use from IOAccelerator's `PerformanceStatistics` via `ioreg`, unprivileged. Process `cpu_total_pct` is a share of one core and can exceed 100.
 - `GET /server/metrics?range=1h|24h|7d|30d` buckets `server.resources` events from the daily files (`server-metrics-history.ts`); there are no derived files, and the response keeps its pre-catalog shape.
 
@@ -55,7 +54,7 @@ The catalog is pure data and types; everything else derives from it or is checke
 - `POST /telemetry/events` (`routes/telemetry.ts`, `telemetry/validate.ts`) validates name, origin, fields and units, tags, and emit policy, dropping failures with counts by reason.
 - `ServerTelemetry.record(name, fields, tags, ids?)` takes catalog types, so an unknown event, field, tag, or value does not compile; the collector folds `storage.aggregate` events per 60 s window.
 - `server/scripts/generate-telemetry-catalog.ts` writes `clients/apple/Oppi/Core/Telemetry/TelemetryCatalog.generated.swift`; never edit it by hand.
-- `server/scripts/check-telemetry.ts` (in `npm run check`) enforces the invariants below, fails on stale generated Swift or tables, and checks dashboards, alert rules, importer, and review script against the catalog.
+- `server/scripts/check-telemetry.ts` (in `npm run check`) enforces the invariants below, fails on stale generated Swift or tables, and checks the review script's event and field names against the catalog.
 
 ### Naming and units
 
@@ -285,13 +284,6 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 ## Build identity
 
 `clients/apple/scripts/stamp-git-commit.sh` stamps `OPPIGitCommit` (12-character SHA, plus `-dirty`) through a prefix header that Info.plist preprocessing expands, because `ProcessInfoPlistFile` overwrites post-build plist edits. It fails the build when git cannot read the checkout and never stamps a placeholder (on Xcode Cloud it marks the checkout safe), so every compile lane runs in a git checkout. The server stores `client.gitCommit` only when it is a short SHA (optionally `-dirty`), so a bad stamp cannot store a path.
-
-## Local dashboards and importer
-
-- `server/scripts/manual/telemetry-import-sqlite.mjs` imports `app-events-*` and `server-events-*` into one `events` table plus `metrickit_payloads`; non-v2 lines and pre-catalog files are skipped, so dashboard history starts at the catalog cutover. Bumping its parser version reimports files.
-- Grafana opens the SQLite volume read-write so WAL-mode reads can create shared-memory sidecars.
-- `device` (`iPhone`, `iPad`, `Mac`, `Other`) is a generated column on both client tables, from client kind and model; `scripts/device-family.ts` is its CLI twin. `events.debug_build` marks Debug builds; "latest build" stats use each device's newest `git_commit`. Release Preflight's Device variable filters every client panel, and client series pivot to one column per device in SQL: a string label column fails the datasource on an empty window. MetricKit daily panels keep one delivery per device and day.
-- Dashboards and alert rules (`server/docker/grafana/provisioning/alerting/alert-rules.yml`) may use only catalog events, fields, tags, and tag values, and every query must run against the importer schema (`npm run check`); `npm run telemetry:grafana:check` runs every panel against a live Grafana.
 
 ## Adding or changing an event
 

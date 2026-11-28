@@ -12,7 +12,7 @@ import Testing
 ///
 /// All performance benchmarks emit METRIC lines:
 ///   `METRIC name=value`
-/// Compatible with autoresearch bench framework and Grafana telemetry import.
+/// Compatible with autoresearch bench framework.
 enum RendererTestSupport {
 
     // MARK: - Timing

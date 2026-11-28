@@ -54,7 +54,6 @@ scripts/*
 !scripts/deps-check.test.ts
 !scripts/sim-pool.sh
 server/scripts/manual/*
-!server/scripts/manual/telemetry-import-sqlite.mjs
 
 # Local/private workspace data. Tracked copies are rejected by hygiene.yml.
 .github/*

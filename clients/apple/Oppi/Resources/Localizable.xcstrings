@@ -2176,9 +2176,6 @@
     "Off" : {
 
     },
-    "Off by default. When on, samples this server's CPU, memory, and disk every 30 seconds for Server Metrics and Grafana, kept 30 days on the server." : {
-
-    },
     "Offline" : {
       "extractionState" : "stale",
       "localizations" : {
