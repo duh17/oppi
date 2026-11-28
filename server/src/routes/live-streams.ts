@@ -3,12 +3,20 @@ import { LIVE_STREAMS_PATH } from "../live-streams/live-streams.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
+/** `/media/v1/streams/{name}/pause` and `/resume`: the name, and which. */
+const PAUSE_PATH = /^\/media\/v1\/streams\/([^/]+)\/(pause|resume)$/;
+
 /**
  * Live streams (`live-streams/live-streams.ts`). `GET /media/v1/streams` lists them: a paired
  * device sees names and states while the switch is on; the owner (the local socket, what
  * `oppi stream` uses) also sees each publish URL and the listener. Only the owner adds
- * (`POST`, `{ name }`) and removes (`DELETE /media/v1/streams/{name}`) streams. The lane on
- * `/media/v1/streams/{name}` is a WebSocket upgrade, answered in `server.ts`.
+ * (`POST`, `{ name }`) and removes (`DELETE /media/v1/streams/{name}`) streams.
+ *
+ * `POST /media/v1/streams/{name}/pause` and `/resume` are the owner's and a paired device's
+ * too: a paired device is one of the owner's own, already trusted to watch and to run agents on
+ * this Mac, and a pause only stops a publish, reversibly. Its answer is the device's view of
+ * the stream, without the key. The lane on `/media/v1/streams/{name}` is a WebSocket upgrade,
+ * answered in `server.ts`.
  */
 export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
   return async ({ method, path, req, res, principal }) => {
@@ -20,6 +28,18 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
       if (path === LIVE_STREAMS_PATH && method === "GET") {
         if (!owner && !streams.enabled) return false;
         helpers.json(res, streams.list(owner));
+        return true;
+      }
+      const pause = method === "POST" ? PAUSE_PATH.exec(path) : null;
+      if (pause) {
+        if (!owner && !streams.enabled) return false;
+        const name = pause[1] ?? "";
+        const answer = streams.setPaused(name, pause[2] === "pause", owner);
+        if (!answer) {
+          helpers.error(res, 404, `No stream named ${name}`);
+          return true;
+        }
+        helpers.json(res, answer);
         return true;
       }
       if (!owner) {

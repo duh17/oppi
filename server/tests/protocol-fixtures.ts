@@ -1294,6 +1294,10 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     type: "features_changed",
     emittedAt: appEventEmittedAt,
   },
+  live_streams_changed: {
+    type: "live_streams_changed",
+    emittedAt: appEventEmittedAt,
+  },
   pairing_approval_requested: {
     type: "pairing_approval_requested",
     emittedAt: appEventEmittedAt,
@@ -1399,6 +1403,7 @@ const APP_EVENT_MESSAGE_ORDER = [
   "workspaces_changed",
   "pins_changed",
   "features_changed",
+  "live_streams_changed",
   "pairing_approval_requested",
   "pairing_approval_settled",
 ] as const satisfies readonly (

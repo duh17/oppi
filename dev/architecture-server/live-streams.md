@@ -6,14 +6,15 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 | Fact | Owner |
 | --- | --- |
-| Stream names and publish keys (`<dataDir>/live-streams.json`, 0600) | `server/src/live-streams/store.ts`; only owner routes change it |
-| Listener lifecycle, lists, add and remove | `live-streams/live-streams.ts` (`LiveStreams`, composed in `server.ts`) |
-| Handshake, chunk stream, AMF0 commands, publish key check | `live-streams/rtmp-ingest.ts`, `amf0.ts` |
+| Stream names, publish keys, paused flags (`<dataDir>/live-streams.json`, 0600) | `server/src/live-streams/store.ts` |
+| Listener lifecycle, lists, add, remove, pause, `live_streams_changed` | `live-streams/live-streams.ts` (`LiveStreams`, composed in `server.ts`) |
+| Handshake, chunk stream, AMF0 commands, publish key check, refusal log | `live-streams/rtmp-ingest.ts`, `amf0.ts` |
 | FLV video tags: legacy AVC and HEVC (id 12), Enhanced RTMP `avc1`/`hvc1` | `live-streams/flv-video.ts` |
 | Decoder configuration, keyframe group cache, per-viewer drops, control frames | `live-streams/relay.ts` |
 | The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
-| `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}` | `routes/live-streams.ts` |
-| `oppi stream add|list|remove` | `cli/commands/stream.ts` |
+| `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}`, `POST …/{name}/pause|resume` | `routes/live-streams.ts` |
+| `oppi stream add|list|pause|resume|remove` | `cli/commands/stream.ts` |
+| Stream pins (`PinRoute` `stream`) | `storage/pins-store.ts`, `routes/pins.ts` |
 
 ## Invariants
 
@@ -24,10 +25,13 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 - Media frames go out with `compress: false`, one buffer per frame shared by every viewer.
 - A viewer's `bufferedAmount` never passes its cap plus one frame. The cap is about a second of the stream (512 KiB to 4 MiB), or a joiner's cached group until its backlog first drains; a viewer with an empty backlog takes any frame. After a drop, the next frame a viewer gets is a keyframe. The group cache, keyframe included, stops at 8 MiB; past it, joiners wait for the next keyframe.
 - `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
+- Paused outlasts a restart. A paused stream keeps its viewers (`hello` and `state` carry `paused`); its key gets `NetStream.Publish.Denied`. Refusals log at most once a minute per stream and reason (`RefusalLog`).
+- Devices may pause and resume, never add, remove, or read a key: owner routes only.
 
 ## Apple client
 
 - `LiveStreamClient` (`Core/Networking`): one socket per viewer with its own pinned, routed `URLSession`, `maximumMessageSize` 16 MiB (the default 1 MiB ends the socket at a large keyframe), the connection's `StreamAuthRenewer`, and a ping keepalive. A 404 upgrade is `closed(refused:)`.
+- The viewer's … menu: Pin Stream, Stop Stream (`LiveStreamControls`); Stopped follows the socket. `LiveStreamDirectory` (per `ServerConnection`) reads the device list for pinned rows, again on `live_streams_changed`.
 - `LiveStreamPlayer` (`Features/LiveStreams`): one per viewer. It streams only between `setActive(true)` and `setActive(false)`: on screen, scene active, App Lock open. A decode failure reconnects after the backoff, because a new socket starts at the cached keyframe; the third with no playback between is final (`undecodable`). Only playback, a second of frames with no decode failure, resets the backoff.
 - `LiveStreamDecoder`: the format comes from the record's parameter sets, replaced by a keyframe's in-band sets when they differ. Samples hold only picture NAL units with 4-byte lengths, and a P-frame carries `DependsOnOthers` and `NotSync`, or the decoder takes it for a sync sample and fails it.
 - `PaneRoute.stream` is `oppi://stream/<name>` (`protocol/links.json`, decoded by both sides); `LiveStreamScreens` builds its screen as a pane root or a pushed page.
@@ -36,4 +40,4 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 ## Tests
 
-Server: `live-stream-relay.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `MarkdownLiveStreamEmbedTests`, `PaneLinkCodecTests`.
+Server: `live-stream-relay.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`.

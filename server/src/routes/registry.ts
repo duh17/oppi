@@ -782,6 +782,23 @@ const rawApiRouteSpecs = [
     description: "Owner only: remove a stream; its viewers end and its publisher drops.",
   },
   {
+    method: "POST",
+    path: "/media/v1/streams/{name}/pause",
+    operationId: "pauseLiveStream",
+    surface: "core",
+    auth: "owner",
+    description:
+      "Owner and paired devices: stop a stream; its publish ends and its key is refused until resumed.",
+  },
+  {
+    method: "POST",
+    path: "/media/v1/streams/{name}/resume",
+    operationId: "resumeLiveStream",
+    surface: "core",
+    auth: "owner",
+    description: "Owner and paired devices: take publishes to a paused stream again.",
+  },
+  {
     method: "GET",
     path: "/media/v1/streams/{name}",
     operationId: "watchLiveStream",

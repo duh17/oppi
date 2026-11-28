@@ -17,6 +17,8 @@ extension ServerConnection {
             if pinsAvailable, let apiClient {
                 Task { await pins.refresh(api: apiClient) }
             }
+            // A stream that went live or was stopped while the stream was down sent no event.
+            liveStreams.noteChanged(api: apiClient)
 
         case .sessionCreated(_, let workspaceId, _, let summary),
              .sessionImported(_, let workspaceId, _, let summary),
@@ -96,6 +98,11 @@ extension ServerConnection {
         case .featuresChanged:
             // Every surface that reads `offers(_:)` follows the new capabilities.
             Task { await refreshStreamCapabilities() }
+            // Live Streams on or off changes what the stream list answers.
+            liveStreams.noteChanged(api: apiClient)
+
+        case .liveStreamsChanged:
+            liveStreams.noteChanged(api: apiClient)
 
         case .pairingApprovalRequested(_, let approval):
             pairingApprovals.upsert(approval)

@@ -1,21 +1,53 @@
 import UIKit
 
+/// What a stream's viewer reaches on its server besides the picture: Stop and Resume, and the
+/// server's pins. `LiveStreamScreens` builds it from the viewer's server.
+@MainActor
+struct LiveStreamControls {
+    /// Pauses (`true`, Stop Stream) or resumes the stream; throws the server's refusal.
+    var setPaused: @MainActor (Bool) async throws -> Void
+    /// The server's pins and the client that changes them; nil where the server keeps none.
+    var pins: @MainActor () -> (store: PinStore, api: APIClient)?
+}
+
 /// A live stream's viewer (`oppi://stream/<name>`): the picture full screen on iPhone and as a
 /// pane on iPad, aspect-fit at the stream's own size, with pinch zoom and a double tap to 2×.
-/// View only: nothing here reaches the producer.
+///
+/// The bar's … menu pins the stream and stops it. Stop Stream asks first, then pauses the
+/// stream on the server: its publish ends and the producer is refused until Resume, which shows
+/// in place of the picture while it is stopped. Both only ask the server; the picture follows
+/// what the stream's socket says, so a stop or resume from anywhere shows the same way. Nothing
+/// spins while they wait: the control that asked is unavailable until the server answers.
 ///
 /// It streams only while it shows in an active, unlocked scene (`LiveStreamPlayer.setActive`);
 /// it never names a producer, only the stream.
 @MainActor
 final class LiveStreamViewController: UIViewController {
+    private enum Request { case stopping, resuming }
+
     private let player: LiveStreamPlayer
+    private let controls: LiveStreamControls
     private let picture = LiveStreamPictureView()
     private let overlay = LiveStreamStatusOverlay(compact: false)
     private let retryButton = UIButton(configuration: .borderedProminent())
+    private let resumeButton = UIButton(configuration: .borderedProminent())
     private var appeared = false
+    /// A Stop or Resume the server has not answered yet.
+    private var request: Request?
 
-    init(player: LiveStreamPlayer) {
+    /// Pin Stream or Unpin Stream, and Stop Stream while there is a stream to stop, read when
+    /// the menu opens.
+    private lazy var moreItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            title: String(localized: "More"), image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [makeMenuElement()])
+        )
+        item.accessibilityIdentifier = "liveStream.more"
+        return item
+    }()
+
+    init(player: LiveStreamPlayer, controls: LiveStreamControls) {
         self.player = player
+        self.controls = controls
         super.init(nibName: nil, bundle: nil)
         title = player.name
     }
@@ -36,7 +68,11 @@ final class LiveStreamViewController: UIViewController {
         retryButton.configuration = retry
         retryButton.accessibilityIdentifier = "liveStream.retry"
         retryButton.addAction(UIAction { [weak self] _ in self?.player.retry() }, for: .primaryActionTriggered)
-        for subview in [picture, overlay, retryButton] as [UIView] {
+        resumeButton.accessibilityIdentifier = "liveStream.resume"
+        resumeButton.addAction(UIAction { [weak self] _ in
+            Task { await self?.resumeStream() }
+        }, for: .primaryActionTriggered)
+        for subview in [picture, overlay, retryButton, resumeButton] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -51,6 +87,8 @@ final class LiveStreamViewController: UIViewController {
             overlay.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             retryButton.topAnchor.constraint(equalTo: overlay.centerYAnchor, constant: 56),
+            resumeButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            resumeButton.topAnchor.constraint(equalTo: overlay.centerYAnchor, constant: 56),
         ])
         player.attach(picture)
     }
@@ -67,16 +105,101 @@ final class LiveStreamViewController: UIViewController {
         player.setActive(false)
     }
 
-    /// Reads the player, the scene phase and App Lock: observation runs this again when any
-    /// changes.
+    /// Reads the player, the scene phase, App Lock, and the server's pins: observation runs this
+    /// again when any changes.
     override func updateProperties() {
         super.updateProperties()
         player.setActive(appeared && AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked)
         let status = LiveStreamStatus(player.phase, name: player.name)
         overlay.apply(status, showsDetail: true)
         retryButton.isHidden = !status.retries
+        var resume = UIButton.Configuration.borderedProminent()
+        resume.title = request == .resuming ? String(localized: "Resuming\u{2026}") : String(localized: "Resume")
+        resumeButton.configuration = resume
+        resumeButton.isHidden = !status.resumes
+        resumeButton.isEnabled = request == nil
         picture.accessibilityLabel = String(localized: "Live stream \(player.name)")
         picture.accessibilityValue = status.pill ?? status.message
         overlay.accessibilityValue = LiveStreamStatus.kind(player.phase)
+        // The … holds Pin and Stop: it shows while either has something to offer.
+        let offersMenu = status.stops || controls.pins() != nil
+        moreItem.isEnabled = request == nil
+        let items = offersMenu ? [moreItem] : []
+        if navigationItem.rightBarButtonItems?.elementsEqual(items, by: ===) != true {
+            navigationItem.rightBarButtonItems = items
+        }
+    }
+
+    // MARK: Menu
+
+    private func makeMenuElement() -> UIDeferredMenuElement {
+        UIDeferredMenuElement.uncached { [weak self] completion in
+            MainActor.assumeIsolated { completion(self?.menuElements() ?? []) }
+        }
+    }
+
+    /// The … menu as it is now: Pin Stream or Unpin Stream where the server keeps pins, and Stop
+    /// Stream while there is a stream to stop.
+    func menuElements() -> [UIMenuElement] {
+        var elements: [UIMenuElement] = []
+        if let (pins, api) = controls.pins() {
+            let toggle = PinMenu.toggle(
+                route: .stream(player.name),
+                titles: (String(localized: "Pin Stream"), String(localized: "Unpin Stream")),
+                identifiers: ("liveStream.menu.pin", "liveStream.menu.unpin"),
+                pins: pins, api: api, view: view
+            )
+            elements.append(UIMenu(options: .displayInline, children: [toggle.action]))
+        }
+        if LiveStreamStatus(player.phase, name: player.name).stops, request == nil {
+            let stop = UIAction(
+                title: String(localized: "Stop Stream"),
+                image: UIImage(systemName: "stop.circle"),
+                attributes: .destructive
+            ) { [weak self] _ in self?.confirmStop() }
+            stop.accessibilityIdentifier = "liveStream.stop"
+            elements.append(UIMenu(options: .displayInline, children: [stop]))
+        }
+        return elements
+    }
+
+    // MARK: Stop and Resume
+
+    /// Stop Stream asks first: it ends the producer's publish, and the producer stays refused
+    /// until someone resumes the stream.
+    private func confirmStop() {
+        Confirmation(
+            title: String(localized: "Stop \(player.name)?"),
+            message: String(localized: "The program publishing to it is disconnected and refused until you resume the stream."),
+            actionTitle: String(localized: "Stop Stream"),
+            actionIdentifier: "liveStream.stop.confirm"
+        ).present(from: self, anchor: nil, barItem: moreItem) { [weak self] in
+            Task { await self?.stopStream() }
+        }
+    }
+
+    /// Pauses the stream on its server. The picture shows Stopped once the stream's socket says
+    /// so; a refusal says why.
+    func stopStream() async {
+        await send(.stopping, failure: String(localized: "Couldn\u{2019}t Stop Stream"))
+    }
+
+    /// Resumes the stream on its server; the picture follows its socket, to Not live until the
+    /// producer publishes again.
+    func resumeStream() async {
+        await send(.resuming, failure: String(localized: "Couldn\u{2019}t Resume Stream"))
+    }
+
+    private func send(_ next: Request, failure: String) async {
+        guard request == nil else { return }
+        request = next
+        setNeedsUpdateProperties()
+        do {
+            try await controls.setPaused(next == .stopping)
+        } catch {
+            errorAlerts.show(title: failure, message: error.localizedDescription)
+        }
+        request = nil
+        setNeedsUpdateProperties()
     }
 }

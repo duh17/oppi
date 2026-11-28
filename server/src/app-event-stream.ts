@@ -52,6 +52,7 @@ export const APP_EVENT_ALLOWED_TYPES = [
   "workspaces_changed",
   "pins_changed",
   "features_changed",
+  "live_streams_changed",
   "pairing_approval_requested",
   "pairing_approval_settled",
 ] as const satisfies readonly AppEventMessage["type"][];
@@ -132,6 +133,11 @@ export interface AppEventEmitter {
   emitPinsChanged(revision: number): void;
   /** A feature switch changed (`routes/server-features.ts`); clients read `/server/info` again. */
   emitFeaturesChanged(): void;
+  /**
+   * A live stream was defined or removed, went live or stopped, or was paused or resumed
+   * (`live-streams/live-streams.ts`); clients read `GET /media/v1/streams` again.
+   */
+  emitLiveStreamsChanged(): void;
   handleSessionBroadcastEvent(payload: SessionBroadcastEvent): void;
 }
 
@@ -346,6 +352,10 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
 
   emitFeaturesChanged(): void {
     this.emit({ type: "features_changed", emittedAt: this.now() });
+  }
+
+  emitLiveStreamsChanged(): void {
+    this.emit({ type: "live_streams_changed", emittedAt: this.now() });
   }
 
   emitPairingApprovalRequested(approval: PendingPairingApproval): void {

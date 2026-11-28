@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical AppEventMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 31
+    "messageCount": 32
   },
   "messages": {
     "app_events_connected": {
@@ -630,6 +630,10 @@
     },
     "features_changed": {
       "type": "features_changed",
+      "emittedAt": 1791650100000
+    },
+    "live_streams_changed": {
+      "type": "live_streams_changed",
       "emittedAt": 1791650100000
     },
     "pairing_approval_requested": {

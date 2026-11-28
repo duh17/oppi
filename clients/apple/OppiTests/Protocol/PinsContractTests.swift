@@ -27,7 +27,7 @@ struct PinsContractTests {
         let pins = fixture.list.pins
         #expect(pins.map(\.status) == [
             .ok, .ok, .missing, .unreadable, .workspaceMissing, .unknown, .ok, .missing,
-            .ok, .ok, .ok, .ok, .ok,
+            .ok, .ok, .ok, .ok, .ok, .ok, .missing,
         ])
         #expect(pins.map(\.target) == [
             .hostFiles(path: "~/notebook"),
@@ -43,6 +43,8 @@ struct PinsContractTests {
             .thread("7d1e-root"),
             .sessions(workspace: "ws-1"),
             .file(.workspace(id: "ws-1", worktree: "wt-feature"), path: "src/app.ts", line: 12),
+            .stream("sim"),
+            .stream("old-desk"),
         ])
         #expect(pins[1].label == "Reports")
         #expect(fixture.add.pinId == "pin_Reports00002")

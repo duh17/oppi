@@ -90,16 +90,18 @@ enum LiveStreamEndReason: String, Sendable, Equatable {
 
 /// A control frame of the lane.
 enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
-    /// First frame: whether a publisher is connected now.
-    case hello(name: String, live: Bool)
-    /// The publisher connected or left.
-    case state(live: Bool)
+    /// First frame: whether a publisher is connected now, and whether the stream is paused
+    /// (stopped: nothing publishes until it is resumed).
+    case hello(name: String, live: Bool, paused: Bool)
+    /// The publisher connected or left, or the stream was paused or resumed. A paused
+    /// stream keeps its viewers.
+    case state(live: Bool, paused: Bool)
     /// Terminal: the socket closes next and the app does not reconnect.
     case ended(LiveStreamEndReason)
     case authRenewResult(StreamAuthRenewResult)
     case unknown
 
-    private enum Keys: String, CodingKey { case type, name, live, reason }
+    private enum Keys: String, CodingKey { case type, name, live, paused, reason }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -107,10 +109,14 @@ enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
         case "hello":
             self = .hello(
                 name: try container.decode(String.self, forKey: .name),
-                live: try container.decode(Bool.self, forKey: .live)
+                live: try container.decode(Bool.self, forKey: .live),
+                paused: try container.decode(Bool.self, forKey: .paused)
             )
         case "state":
-            self = .state(live: try container.decode(Bool.self, forKey: .live))
+            self = .state(
+                live: try container.decode(Bool.self, forKey: .live),
+                paused: try container.decode(Bool.self, forKey: .paused)
+            )
         case "ended":
             let reason = try container.decode(String.self, forKey: .reason)
             // A reason this build does not know still ends the stream; say only that it is gone.
@@ -121,4 +127,19 @@ enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
             self = .unknown
         }
     }
+}
+
+/// One stream as a paired device lists it (`GET /media/v1/streams`): never its publish key.
+struct LiveStreamSummary: Decodable, Equatable, Sendable {
+    let name: String
+    /// A publisher is connected.
+    let live: Bool
+    /// Stopped: nothing publishes until it is resumed.
+    let paused: Bool
+    let viewers: Int
+}
+
+/// `GET /media/v1/streams` as a device reads it.
+struct LiveStreamList: Decodable, Equatable, Sendable {
+    let streams: [LiveStreamSummary]
 }

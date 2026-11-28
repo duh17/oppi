@@ -1,6 +1,7 @@
 /**
  * `WS /media/v1/streams/{name}` end to end: a real server with TLS, paired-device tokens, the
- * loopback RTMP ingest fed a recorded ffmpeg publish, and the owner's routes on the local socket.
+ * loopback RTMP ingest fed a recorded ffmpeg publish, the owner's routes on the local socket,
+ * and a device's pause and resume, which outlast a restart.
  */
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +17,12 @@ import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
 import { CLOCK_SKEW_MS } from "../src/storage/device-auth.js";
-import type { DevicePublicKey, LiveStreamListResponse } from "../src/types.js";
+import type {
+  DevicePublicKey,
+  LiveStreamListResponse,
+  LiveStreamPauseResponse,
+  PinsResponse,
+} from "../src/types.js";
 
 const FIXTURE_KEY = "fixture-AAAAAAAAAAAAAAAAAAAAAA";
 const PUBLISH = readFileSync(
@@ -67,7 +73,7 @@ class Watcher {
         const message = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
         this.entries.push(
           message.type === "hello" || message.type === "state"
-            ? `${String(message.type)}:${String(message.live)}`
+            ? `${String(message.type)}:${String(message.live)}${message.paused === true ? ":paused" : ""}`
             : `${String(message.type)}:${String(message.reason)}`,
         );
         return;
@@ -152,11 +158,16 @@ function network(
   path: string,
   token: string,
   method = "GET",
+  body?: unknown,
 ): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       `https://127.0.0.1:${server.port}${path}`,
-      { method, rejectUnauthorized: false, headers: { Authorization: `Bearer ${token}` } },
+      {
+        method,
+        rejectUnauthorized: false,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      },
       (res) => {
         let text = "";
         res.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
@@ -172,7 +183,7 @@ function network(
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
 
@@ -180,6 +191,18 @@ function watch(token: string | undefined, name = "fixture"): Watcher {
   const watcher = new Watcher(
     new WebSocket(`wss://127.0.0.1:${server.port}/media/v1/streams/${name}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
+      rejectUnauthorized: false,
+    }),
+  );
+  watchers.push(watcher);
+  return watcher;
+}
+
+/** The device's app-event stream; its text frames are listed as `<type>:<reason>`. */
+function appEvents(token: string): Watcher {
+  const watcher = new Watcher(
+    new WebSocket(`wss://127.0.0.1:${server.port}/app/events/stream`, {
+      headers: { Authorization: `Bearer ${token}` },
       rejectUnauthorized: false,
     }),
   );
@@ -201,6 +224,32 @@ async function publish(bytes: Buffer): Promise<Socket> {
   await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
   socket.write(bytes);
   return socket;
+}
+
+/** Publishes the whole recording; resolves with what the server answered once it closed. */
+async function publishAndRead(bytes: Buffer): Promise<string> {
+  const socket = connect(await rtmpPort(), "127.0.0.1");
+  publishers.push(socket);
+  socket.on("error", () => {});
+  const reply: Buffer[] = [];
+  socket.on("data", (data: Buffer) => reply.push(data));
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+  socket.end(bytes);
+  await closed;
+  return Buffer.concat(reply).toString("latin1");
+}
+
+/** Whether the server closes `socket` within `ms`. */
+function closesWithin(socket: Socket, ms: number): Promise<boolean> {
+  if (socket.destroyed) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    socket.once("close", () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }
 
 describe("live stream lane", { timeout: 30_000 }, () => {
@@ -228,7 +277,9 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     const device = enroll(storage);
     const listed = await network("/media/v1/streams", device.token);
     expect(listed.status).toBe(200);
-    expect(listed.body).toEqual({ streams: [{ name: "fixture", live: false, viewers: 0 }] });
+    expect(listed.body).toEqual({
+      streams: [{ name: "fixture", live: false, paused: false, viewers: 0 }],
+    });
     expect(JSON.stringify(listed.body)).not.toContain(FIXTURE_KEY);
 
     expect((await network("/media/v1/streams", device.token, "POST")).status).toBe(403);
@@ -240,6 +291,102 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     expect(url).toMatch(/^rtmp:\/\/127\.0\.0\.1:\d+\/live\/sim-[A-Za-z0-9_-]{22}$/);
     expect((await local("/media/v1/streams", "POST", { name: "sim" })).status).toBe(409);
     expect((await local("/media/v1/streams", "POST", { name: "Bad Name" })).status).toBe(400);
+  });
+
+  it("lets a device stop a stream: the publish ends, a re-publish is refused, and resume takes one again", async () => {
+    const device = enroll(storage);
+    const watcher = watch(device.token);
+    await watcher.until("hello:false");
+    const publisher = await publish(PUBLISH_STILL_LIVE);
+    await watcher.until("K10");
+    const events = appEvents(device.token);
+    await events.until("app_events_connected:undefined");
+
+    const paused = await network("/media/v1/streams/fixture/pause", device.token, "POST");
+    expect(paused.status).toBe(200);
+    // The device's answer is its own view of the stream: no publish URL, no key.
+    const expected: LiveStreamPauseResponse = {
+      stream: { name: "fixture", live: false, paused: true, viewers: 1 },
+    };
+    expect(paused.body).toEqual(expected);
+    expect(JSON.stringify(paused.body)).not.toContain(FIXTURE_KEY);
+    // The publish ended: the producer's connection drops, and its viewer hears one change.
+    expect(await closesWithin(publisher, 2_000)).toBe(true);
+    await watcher.until("state:false:paused");
+    expect(watcher.entries.filter((entry) => entry.startsWith("state:"))).toEqual([
+      "state:true",
+      "state:false:paused",
+    ]);
+    // Apps showing the stream's state elsewhere (a pin) hear that the list changed.
+    await events.until("live_streams_changed:undefined");
+
+    // A producer retrying is refused, and its viewer sees nothing of it.
+    const refused = await publishAndRead(PUBLISH);
+    expect(refused).toContain("NetStream.Publish.Denied");
+    expect(refused).not.toContain("NetStream.Publish.Start");
+    const listed = (await network("/media/v1/streams", device.token))
+      .body as LiveStreamListResponse;
+    expect(listed.streams).toEqual([{ name: "fixture", live: false, paused: true, viewers: 1 }]);
+    expect(watcher.entries.at(-1)).toBe("state:false:paused");
+
+    // A device still adds and removes nothing, and never reads the owner's list.
+    expect((await network("/media/v1/streams", device.token, "POST", { name: "x" })).status).toBe(
+      403,
+    );
+    expect((await network("/media/v1/streams/fixture", device.token, "DELETE")).status).toBe(403);
+    expect((await network("/media/v1/streams/nothing/pause", device.token, "POST")).status).toBe(
+      404,
+    );
+
+    const resumed = await network("/media/v1/streams/fixture/resume", device.token, "POST");
+    expect(resumed.status).toBe(200);
+    await watcher.until("state:false");
+    await publish(PUBLISH_STILL_LIVE);
+    await watcher.until("state:true");
+    await watcher.until("K10");
+  });
+
+  it("keeps a stream paused across a restart, until it is resumed", async () => {
+    expect((await local("/media/v1/streams/fixture/pause", "POST")).status).toBe(200);
+    // The owner's answer carries the publish URL, as the owner's list does.
+    expect((await local("/media/v1/streams")).body).toMatchObject({
+      streams: [{ name: "fixture", paused: true, url: expect.stringContaining(FIXTURE_KEY) }],
+    });
+
+    await server.stop();
+    server = new Server(storage);
+    await server.start();
+
+    const device = enroll(storage);
+    const watcher = watch(device.token);
+    await watcher.until("hello:false:paused");
+    expect(await publishAndRead(PUBLISH)).toContain("NetStream.Publish.Denied");
+
+    expect((await local("/media/v1/streams/fixture/resume", "POST")).status).toBe(200);
+    await watcher.until("state:false");
+    await publish(PUBLISH_STILL_LIVE);
+    await watcher.until("K10");
+  });
+
+  it("pins a stream like any place, and its pin reads missing once the stream is removed", async () => {
+    const device = enroll(storage);
+    const added = await network("/pins", device.token, "POST", {
+      target: { kind: "stream", name: "fixture" },
+    });
+    expect(added.status).toBe(200);
+    expect((added.body as PinsResponse).pins).toMatchObject([
+      { target: { kind: "stream", name: "fixture" }, status: "ok" },
+    ]);
+    const unknown = await network("/pins", device.token, "POST", {
+      target: { kind: "stream", name: "nothing" },
+    });
+    expect(unknown.status).toBe(404);
+
+    expect((await local("/media/v1/streams/fixture", "DELETE")).status).toBe(200);
+    const listed = (await network("/pins", device.token)).body as PinsResponse;
+    expect(listed.pins).toMatchObject([
+      { target: { kind: "stream", name: "fixture" }, status: "missing" },
+    ]);
   });
 
   it("refuses the upgrade to anyone but a paired device of a defined stream while the switch is on", async () => {

@@ -31,7 +31,9 @@ export type PinRoute =
   | { kind: "panel"; session: string; id: string }
   /** A session's internal URL in the app's viewer (`proc://bash-3`). */
   | { kind: "read"; session: string; url: string }
-  | { kind: "browser"; url: string };
+  | { kind: "browser"; url: string }
+  /** A live stream's viewer (`oppi://stream/<name>`). */
+  | { kind: "stream"; name: string };
 
 export interface Pin {
   /** `pin_` and 12 base64url characters. */
@@ -44,7 +46,7 @@ export interface Pin {
 
 /**
  * What a list read found at the target, checked once per read where the server can tell:
- * `missing` when a session, file, or folder is gone (or a file became a folder);
+ * `missing` when a session, file, folder, or live stream is gone (or a file became a folder);
  * `unreadable` when the server may not read it; `workspaceMissing` when its workspace is gone;
  * `unknown` when the check took too long (a sleeping disk). A target the server does not check
  * (a web page, a worktree's file) reads `ok`.

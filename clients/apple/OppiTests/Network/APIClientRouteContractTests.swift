@@ -221,7 +221,7 @@ private enum Placeholder {
 
 extension APIClientEndpoint {
     static let all: [APIClientEndpoint] = healthAndAuth + sessions + agentRoutes + settingsRoutes +
-        diagnosticsRoutes + mcpRoutes + serverMetricRoutes + serverResourceRoutes + dictationRoutes
+        diagnosticsRoutes + mcpRoutes + serverMetricRoutes + serverResourceRoutes + dictationRoutes + liveStreamRoutes
 
     // MARK: Health & Auth
 
@@ -843,6 +843,18 @@ extension APIClientEndpoint {
         APIClientEndpoint("getOppiPromptTexts") { _ = try? await $0.getOppiPromptTexts() },
         APIClientEndpoint("resetOppiPromptText") {
             _ = try? await $0.resetOppiPromptText(name: "output-guide")
+        },
+    ]
+
+    // MARK: Live streams
+
+    private static let liveStreamRoutes: [APIClientEndpoint] = [
+        APIClientEndpoint("listLiveStreams") { _ = try? await $0.listLiveStreams() },
+        APIClientEndpoint("setLiveStreamPaused(pause)") {
+            try? await $0.setLiveStreamPaused(name: "sim", paused: true)
+        },
+        APIClientEndpoint("setLiveStreamPaused(resume)") {
+            try? await $0.setLiveStreamPaused(name: "sim", paused: false)
         },
     ]
 

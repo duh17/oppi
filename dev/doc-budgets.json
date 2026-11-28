@@ -94,8 +94,8 @@
       "reason": "Plugin screen owners on both sides, the stream's invariants, the generic-UI guard, and their tests. About 330 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-server/live-streams.md": {
-      "words": 690,
-      "reason": "Live stream owners on both sides (store, listener, ingest, FLV tags, relay, media header, routes, CLI; the app's client, player, decoder, route and Markdown embed), the invariants agents break (loopback only, key handling, device-only lane, backlog cap, final ends, the sample attachments), and their tests. 590 words; headroom max(15%, 100 words)."
+      "words": 890,
+      "reason": "Live stream owners on both sides (store, listener, ingest, FLV tags, relay, media header, routes, CLI, stream pins; the app's client, player, viewer controls, stream directory, decoder, route and Markdown embed), the invariants agents break (loopback only, key handling, device-only lane, backlog cap, final ends, pause kept across restarts with viewers kept and the key denied, the rate-limited refusal log, what devices may change, the sample attachments), and their tests. 771 words; headroom max(15%, 100 words)."
     }
   }
 }

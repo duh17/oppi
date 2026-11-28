@@ -12,12 +12,13 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const PINS_HTTP_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "pins-http.json");
 
 export const PINS_HTTP_FIXTURE_DESCRIPTION =
-  "Pins: saved pane routes, one list per server. A pin's target is a route in the shape protocol/links.json decodes oppi:// links to, without a server, every field of its kind present (null where the link leaves it out). GET /pins answers every pin with what is at its target now where the server checks it (ok, missing, unreadable, workspaceMissing, or unknown when the check took longer than 500 ms): a session, thread, or panel is missing once its session is deleted; a folder or file in the home folder or a workspace's main checkout is probed on disk; a sessions route reads workspaceMissing once its workspace is gone. Web pages, worktree files, and session-copy files read ok unchecked. POST /pins adds a target (a duplicate answers the saved pin's id; a git or commit route is refused); PUT /pins sets the order and labels and removes left-out pins, and a stale baseRevision answers 409 revision_conflict with the current list. Each change sends the pins_changed app event. Built by server/tests/pins-fixtures.ts; server/tests/pins-fixtures.test.ts fails when the committed bytes differ, and Apple PinsContractTests decodes these bodies.";
+  "Pins: saved pane routes, one list per server. A pin's target is a route in the shape protocol/links.json decodes oppi:// links to, without a server, every field of its kind present (null where the link leaves it out). GET /pins answers every pin with what is at its target now where the server checks it (ok, missing, unreadable, workspaceMissing, or unknown when the check took longer than 500 ms): a session, thread, or panel is missing once its session is deleted; a folder or file in the home folder or a workspace's main checkout is probed on disk; a sessions route reads workspaceMissing once its workspace is gone; a live stream is missing once it is removed (whether it is live is GET /media/v1/streams). Web pages, worktree files, and session-copy files read ok unchecked. POST /pins adds a target (a duplicate answers the saved pin's id; a git or commit route is refused); PUT /pins sets the order and labels and removes left-out pins, and a stale baseRevision answers 409 revision_conflict with the current list. Each change sends the pins_changed app event. Built by server/tests/pins-fixtures.ts; server/tests/pins-fixtures.test.ts fails when the committed bytes differ, and Apple PinsContractTests decodes these bodies.";
 
 const notebook: PinRoute = { kind: "files", origin: "host", path: "~/notebook" };
 const reports: PinRoute = { kind: "files", workspace: "ws-1", path: "reports" };
 const releaseSession: PinRoute = { kind: "session", id: "2f6c1a9e-session" };
 const docs: PinRoute = { kind: "browser", url: "https://developer.apple.com/documentation/" };
+const simStream: PinRoute = { kind: "stream", name: "sim" };
 
 export function buildPinsList(): PinsResponse {
   return {
@@ -100,6 +101,13 @@ export function buildPinsList(): PinsResponse {
         createdAt: 1794384960000,
         status: "ok",
       },
+      { id: "pin_SimStream018", target: simStream, createdAt: 1794385020000, status: "ok" },
+      {
+        id: "pin_OldStream019",
+        target: { kind: "stream", name: "old-desk" },
+        createdAt: 1794385080000,
+        status: "missing",
+      },
     ],
   };
 }
@@ -122,6 +130,7 @@ export function serializePinsHttpFixture(): string {
           { target: reports, label: "Reports" },
           { target: releaseSession },
           { target: docs },
+          { target: simStream },
         ],
         add: buildPinAddResponse(),
         reorderRequest: {

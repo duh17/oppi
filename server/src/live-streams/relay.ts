@@ -17,6 +17,10 @@
  * Publish keys are held as SHA-256 digests. A publish's key is compared with every stream's in
  * constant time, so how long a refusal takes says nothing about how close a guess came.
  *
+ * A paused stream ends its publish and refuses every publish until it is resumed. Its viewers
+ * stay connected: they hear the pause, and later the resume, as `state`, so a stream resumed
+ * from anywhere comes back on every screen that shows it.
+ *
  * Nothing here knows who watches: the lane admits devices (`live-streams.ts`) and hands over
  * their sockets. Media frames go out with `compress: false`; video does not deflate.
  */
@@ -51,6 +55,8 @@ function keyDigest(key: string): Buffer {
 export interface StreamDefinition {
   name: string;
   key: string;
+  /** Paused: publishes are refused. Absent is not paused. */
+  paused?: boolean;
 }
 
 /** What the ingest calls for one publish. `end` is safe to call more than once. */
@@ -61,7 +67,11 @@ export interface PublishSink {
   end(): void;
 }
 
-export type PublishRefusal = "unknown_key" | "busy";
+export interface PublishRefusal {
+  reason: "unknown_key" | "busy" | "paused";
+  /** The stream the key named; absent when it named none. */
+  name?: string;
+}
 
 interface Frame {
   wire: Buffer;
@@ -95,6 +105,7 @@ class Channel {
   constructor(
     readonly name: string,
     keyDigest: Buffer,
+    public paused: boolean,
   ) {
     this.keyDigest = keyDigest;
   }
@@ -134,29 +145,44 @@ class Channel {
 export class LiveStreamRelay {
   private readonly channels = new Map<string, Channel>();
   private readonly now: () => number;
+  private readonly changed: () => void;
 
-  constructor(options: { now?: () => number } = {}) {
+  /**
+   * `changed` runs when what `list()` says of a stream's state may have changed: a stream was
+   * defined or removed, went live or stopped being live, or was paused or resumed. Not for
+   * viewers or frames.
+   */
+  constructor(options: { now?: () => number; changed?: () => void } = {}) {
     this.now = options.now ?? Date.now;
+    this.changed = options.changed ?? (() => {});
   }
 
   /** Replaces the defined streams; a stream no longer defined ends its viewers and publisher. */
   define(definitions: readonly StreamDefinition[]): void {
     const names = new Set(definitions.map((definition) => definition.name));
+    let changed = false;
     for (const [name, channel] of this.channels) {
       if (names.has(name)) continue;
       this.channels.delete(name);
       this.endChannel(channel, "removed");
+      changed = true;
     }
     for (const definition of definitions) {
       const channel = this.channels.get(definition.name);
       const digest = keyDigest(definition.key);
+      const paused = definition.paused === true;
       if (!channel) {
-        this.channels.set(definition.name, new Channel(definition.name, digest));
-      } else if (!channel.keyDigest.equals(digest)) {
+        this.channels.set(definition.name, new Channel(definition.name, digest, paused));
+        changed = true;
+        continue;
+      }
+      if (!channel.keyDigest.equals(digest)) {
         channel.keyDigest = digest;
         channel.publisher?.disconnect();
       }
+      if (channel.paused !== paused) this.setPaused(channel, paused);
     }
+    if (changed) this.changed();
   }
 
   has(name: string): boolean {
@@ -167,6 +193,7 @@ export class LiveStreamRelay {
     return [...this.channels.values()].map((channel) => ({
       name: channel.name,
       live: channel.live,
+      paused: channel.paused,
       ...(channel.codec ? { codec: channel.codec } : {}),
       viewers: channel.viewers.size,
     }));
@@ -174,13 +201,19 @@ export class LiveStreamRelay {
 
   /** Every viewer ends with `reason` and every publisher is disconnected; the streams stay. */
   endAll(reason: LiveStreamEndReason): void {
-    for (const channel of this.channels.values()) this.endChannel(channel, reason);
+    let wasLive = false;
+    for (const channel of this.channels.values()) {
+      wasLive ||= channel.live;
+      this.endChannel(channel, reason);
+    }
+    if (wasLive) this.changed();
   }
 
   /**
    * A publisher asks to publish with `key`. One publisher per stream: a second one is refused
-   * while the first is connected. `disconnect` closes the publisher's connection; the relay
-   * calls it when the stream is removed or the switch goes off.
+   * while the first is connected, and every one while the stream is paused. `disconnect` closes
+   * the publisher's connection; the relay calls it when the stream is paused or removed or the
+   * switch goes off.
    */
   publish(key: string, disconnect: () => void): PublishSink | PublishRefusal {
     const digest = keyDigest(key);
@@ -188,8 +221,9 @@ export class LiveStreamRelay {
     for (const candidate of this.channels.values()) {
       if (timingSafeEqual(candidate.keyDigest, digest)) channel = candidate;
     }
-    if (!channel) return "unknown_key";
-    if (channel.publisher) return "busy";
+    if (!channel) return { reason: "unknown_key" };
+    if (channel.paused) return { reason: "paused", name: channel.name };
+    if (channel.publisher) return { reason: "busy", name: channel.name };
     const publisher = { disconnect };
     channel.publisher = publisher;
     channel.clearMedia();
@@ -197,8 +231,9 @@ export class LiveStreamRelay {
     const current = (): boolean => channel.publisher === publisher;
     for (const viewer of channel.viewers) {
       viewer.needsKeyframe = true;
-      this.sendJson(viewer.socket, { type: "state", live: true });
+      this.sendJson(viewer.socket, { type: "state", live: true, paused: false });
     }
+    this.changed();
     return {
       name: channel.name,
       config: (codec, record) => {
@@ -212,8 +247,9 @@ export class LiveStreamRelay {
         channel.publisher = undefined;
         channel.clearMedia();
         for (const viewer of channel.viewers) {
-          this.sendJson(viewer.socket, { type: "state", live: false });
+          this.sendJson(viewer.socket, { type: "state", live: false, paused: channel.paused });
         }
+        this.changed();
       },
     };
   }
@@ -228,7 +264,13 @@ export class LiveStreamRelay {
     if (!channel) return undefined;
     const viewer: Viewer = { socket, needsKeyframe: true, joinAllowance: 0 };
     channel.viewers.add(viewer);
-    this.sendJson(socket, { type: "hello", v: 1, name, live: channel.live });
+    this.sendJson(socket, {
+      type: "hello",
+      v: 1,
+      name,
+      live: channel.live,
+      paused: channel.paused,
+    });
     if (channel.config) this.sendFrame(socket, channel.config.wire);
     if (channel.gopValid) {
       for (const frame of channel.gop) this.sendFrame(socket, frame.wire);
@@ -321,6 +363,26 @@ export class LiveStreamRelay {
     }
     viewer.needsKeyframe = false;
     this.sendFrame(socket, frame.wire);
+  }
+
+  /**
+   * Paused, the publish ends and publishes are refused; resumed, they are taken again. Either
+   * way the viewers stay and hear it.
+   */
+  private setPaused(channel: Channel, paused: boolean): void {
+    channel.paused = paused;
+    const publisher = channel.publisher;
+    if (paused && publisher) {
+      // Detached before its connection closes, so the publish's own end finds it gone and the
+      // viewers hear one change, not two.
+      channel.publisher = undefined;
+      channel.clearMedia();
+      publisher.disconnect();
+    }
+    for (const viewer of channel.viewers) {
+      this.sendJson(viewer.socket, { type: "state", live: channel.live, paused });
+    }
+    this.changed();
   }
 
   private endChannel(channel: Channel, reason: LiveStreamEndReason): void {

@@ -126,6 +126,7 @@ describe("AppEventMessage protocol", () => {
       "workspaces_changed",
       "pins_changed",
       "features_changed",
+      "live_streams_changed",
       "pairing_approval_requested",
       "pairing_approval_settled",
     ]);

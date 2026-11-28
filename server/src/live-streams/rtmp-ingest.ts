@@ -10,8 +10,11 @@
  * handshake from a server whose S1 version is zero.
  *
  * A publish names its stream by key (`rtmp://127.0.0.1:<port>/live/<key>`); an unknown key is
- * refused with `NetStream.Publish.BadName` and the connection closes. The key is never logged.
- * Audio and data messages (`onMetaData`) are read and dropped; the relay carries video only.
+ * refused with `NetStream.Publish.BadName` and the connection closes, and so is a key whose
+ * stream is paused, with `NetStream.Publish.Denied`. The key is never logged, and refusals are
+ * logged at most once a minute for each stream and reason (`RefusalLog`), because a producer
+ * of a paused stream keeps trying (a loop, OBS's reconnect). Audio and data messages
+ * (`onMetaData`) are read and dropped; the relay carries video only.
  *
  * Until it publishes, a connection has shown no key, so it gets little: a few seconds for each
  * step from accept to the publish, and `MAX_PENDING_BYTES_BEFORE_PUBLISH` of unfinished
@@ -24,7 +27,7 @@ import { randomBytes } from "node:crypto";
 import { createLogger } from "../logger.js";
 import { Amf0Error, decodeAmf0, encodeAmf0, type Amf0Encodable, type Amf0Value } from "./amf0.js";
 import { parseVideoTag } from "./flv-video.js";
-import type { LiveStreamRelay, PublishSink } from "./relay.js";
+import type { LiveStreamRelay, PublishRefusal, PublishSink } from "./relay.js";
 
 const log = createLogger({ base: { component: "live_streams" } });
 
@@ -56,6 +59,8 @@ const PUBLISH_DEADLINE_MS = 10_000;
 const IDLE_TIMEOUT_MS = 30_000;
 /** How long a refused publisher has to read its answer and hang up. */
 const REFUSAL_LINGER_MS = 2_000;
+/** The refusals of one stream for one reason log at most once in this long. */
+export const REFUSAL_LOG_INTERVAL_MS = 60_000;
 
 const MSG_SET_CHUNK_SIZE = 1;
 const MSG_ABORT = 2;
@@ -84,11 +89,68 @@ export function isLoopbackAddress(address: string | undefined): boolean {
   return v4.startsWith("127.") || address === "::1";
 }
 
+/**
+ * The publish refusal log: for each stream and reason, the first refusal, then at most one line
+ * a minute saying how many were refused since. A producer of a paused stream retrying every
+ * second adds a line a minute, not one a second. It names the stream, never the key.
+ */
+class RefusalLog {
+  private readonly logged = new Map<string, { at: number; since: number }>();
+
+  constructor(private readonly now: () => number) {}
+
+  record(refusal: PublishRefusal): void {
+    const key = `${refusal.reason}/${refusal.name ?? ""}`;
+    const now = this.now();
+    const last = this.logged.get(key);
+    if (last && now - last.at < REFUSAL_LOG_INTERVAL_MS) {
+      last.since += 1;
+      return;
+    }
+    log.warn("live_stream.publish_refused", {
+      reason: refusal.reason,
+      stream: refusal.name,
+      ...(last?.since ? { notLogged: last.since } : {}),
+    });
+    this.logged.set(key, { at: now, since: 0 });
+    // Streams come and go: forget the ones quiet past the interval, so the map stays small.
+    if (this.logged.size > 64) {
+      for (const [stale, entry] of this.logged) {
+        if (now - entry.at >= REFUSAL_LOG_INTERVAL_MS) this.logged.delete(stale);
+      }
+    }
+  }
+}
+
+/** What a refused publisher reads: the status code and why, which ffmpeg prints. */
+function refusalStatus(refusal: PublishRefusal): { code: string; description: string } {
+  switch (refusal.reason) {
+    case "paused":
+      return {
+        code: "NetStream.Publish.Denied",
+        description: `Stream ${refusal.name ?? ""} is paused. Resume it in Oppi, or with: oppi stream resume ${refusal.name ?? "<name>"}`,
+      };
+    case "busy":
+      return {
+        code: "NetStream.Publish.BadName",
+        description: "This stream already has a publisher.",
+      };
+    case "unknown_key":
+      return { code: "NetStream.Publish.BadName", description: "Unknown stream key." };
+  }
+}
+
 export class RtmpIngest {
   private server: Server | undefined;
   private readonly connections = new Set<RtmpConnection>();
+  private readonly refusals: RefusalLog;
 
-  constructor(private readonly relay: Pick<LiveStreamRelay, "publish">) {}
+  constructor(
+    private readonly relay: Pick<LiveStreamRelay, "publish">,
+    options: { now?: () => number } = {},
+  ) {
+    this.refusals = new RefusalLog(options.now ?? Date.now);
+  }
 
   get listening(): boolean {
     return this.server?.listening === true;
@@ -127,8 +189,11 @@ export class RtmpIngest {
       socket.destroy();
       return;
     }
-    const connection = new RtmpConnection(socket, this.relay, () =>
-      this.connections.delete(connection),
+    const connection = new RtmpConnection(
+      socket,
+      this.relay,
+      (refusal) => this.refusals.record(refusal),
+      () => this.connections.delete(connection),
     );
     this.connections.add(connection);
   }
@@ -188,6 +253,7 @@ class RtmpConnection {
   constructor(
     private readonly socket: Socket,
     private readonly relay: Pick<LiveStreamRelay, "publish">,
+    private readonly refused: (refusal: PublishRefusal) => void,
     private readonly onClose: () => void,
   ) {
     socket.setNoDelay(true);
@@ -579,14 +645,10 @@ class RtmpConnection {
     // A publish name may carry a query (`key?vhost=…`); the key is the part before it.
     const key = typeof rawName === "string" ? (rawName.split("?")[0] ?? "") : "";
     const sink = this.relay.publish(key, () => this.destroy("stream_closed"));
-    if (typeof sink === "string") {
-      log.warn("live_stream.publish_refused", { reason: sink });
-      this.status(
-        streamId,
-        "error",
-        "NetStream.Publish.BadName",
-        sink === "busy" ? "This stream already has a publisher." : "Unknown stream key.",
-      );
+    if ("reason" in sink) {
+      this.refused(sink);
+      const { code, description } = refusalStatus(sink);
+      this.status(streamId, "error", code, description);
       this.closeAfterWrite();
       return;
     }

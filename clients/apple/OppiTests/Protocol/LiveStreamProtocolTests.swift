@@ -28,6 +28,14 @@ struct LiveStreamProtocolTests {
             let frameHex: String
         }
 
+        struct HTTP: Decodable {
+            let deviceList: LiveStreamList
+            let paused: Paused
+
+            struct Paused: Decodable { let stream: LiveStreamSummary }
+        }
+
+        let http: HTTP
         let control: [JSONValue]
         let media: [Media]
     }
@@ -41,13 +49,22 @@ struct LiveStreamProtocolTests {
             try JSONDecoder().decode(LiveStreamServerMessage.self, from: JSONEncoder().encode($0))
         }
         #expect(decoded == [
-            .hello(name: "sim", live: true),
-            .hello(name: "desk", live: false),
-            .state(live: false),
-            .state(live: true),
+            .hello(name: "sim", live: true, paused: false),
+            .hello(name: "desk", live: false, paused: false),
+            .hello(name: "browser", live: false, paused: true),
+            .state(live: false, paused: false),
+            .state(live: true, paused: false),
+            .state(live: false, paused: true),
             .ended(.removed),
             .ended(.off),
         ])
+    }
+
+    /// A device's stream list and its answer to a pause: states, never a publish URL.
+    @Test func aDevicesListAndPauseAnswerDecode() throws {
+        let http = try Self.fixture().http
+        #expect(http.deviceList.streams.map(\.stateWords) == ["Live", "Not live", "Stopped"])
+        #expect(http.paused.stream == LiveStreamSummary(name: "sim", live: false, paused: true, viewers: 1))
     }
 
     @Test func everyFrameHeaderReadsBackWithItsPayload() throws {

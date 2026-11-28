@@ -33,6 +33,9 @@ enum AppEventMessage: Sendable, Equatable {
     case pinsChanged(revision: Int, emittedAt: Int64)
     /// A feature switch changed on the server (`features` in `/server/info` is stale).
     case featuresChanged(emittedAt: Int64)
+    /// A live stream was added or removed, went live or stopped, or was paused or resumed
+    /// (`GET /media/v1/streams` is stale).
+    case liveStreamsChanged(emittedAt: Int64)
 
     case pairingApprovalRequested(emittedAt: Int64, approval: PendingPairingApproval)
     case pairingApprovalSettled(emittedAt: Int64, approvalId: String, outcome: PairingApprovalSettlement)
@@ -195,6 +198,9 @@ extension AppEventMessage: Decodable {
 
         case "features_changed":
             self = .featuresChanged(emittedAt: try c.decode(Int64.self, forKey: .emittedAt))
+
+        case "live_streams_changed":
+            self = .liveStreamsChanged(emittedAt: try c.decode(Int64.self, forKey: .emittedAt))
 
         case "pairing_approval_requested":
             self = .pairingApprovalRequested(

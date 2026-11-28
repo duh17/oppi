@@ -14,6 +14,11 @@ export interface LiveStreamSummary {
   name: LiveStreamName;
   /** A publisher is connected. */
   live: boolean;
+  /**
+   * Stopped (Stop stream in the app, `oppi stream pause`): its publish ended, and its key
+   * publishes nothing until it is resumed. Kept across restarts.
+   */
+  paused: boolean;
   /** The codec of the last configuration the publisher sent; absent before one. */
   codec?: LiveStreamCodec;
   /** Devices watching now. */
@@ -54,6 +59,14 @@ export interface LiveStreamCreateResponse {
   ingest: LiveStreamIngestStatus;
 }
 
+/**
+ * `POST /media/v1/streams/{name}/pause` and `/resume` (the owner and paired devices): the
+ * stream after the change, as the caller may see it, so a device's answer has no publish URL.
+ */
+export interface LiveStreamPauseResponse {
+  stream: LiveStreamSummary | LiveStreamOwnerSummary;
+}
+
 /** Why the server ends a viewer's socket for good: the stream was removed, or the switch is off. */
 export type LiveStreamEndReason = "removed" | "off";
 
@@ -61,12 +74,18 @@ export type LiveStreamEndReason = "removed" | "off";
  * Server → app control frames on `WS /media/v1/streams/{name}` (text). Media are binary frames:
  * a 24-byte header, then a decoder configuration record or one access unit
  * (`live-streams/media-frame.ts`). A socket that closes without `ended` is transient: the app
- * reconnects.
+ * reconnects. A paused stream keeps its viewers: they hear the pause and the resume as `state`.
  */
 export type LiveStreamServerMessage =
-  /** First frame. `live`: a publisher is connected; its configuration and frames follow. */
-  | { type: "hello"; v: 1; name: LiveStreamName; live: boolean }
-  /** The publisher connected (`live: true`) or left (`live: false`). */
-  | { type: "state"; live: boolean }
+  /**
+   * First frame. `live`: a publisher is connected; its configuration and frames follow.
+   * `paused`: the stream is stopped, so nothing publishes until it is resumed.
+   */
+  | { type: "hello"; v: 1; name: LiveStreamName; live: boolean; paused: boolean }
+  /**
+   * The publisher connected (`live: true`) or left (`live: false`), or the stream was paused
+   * (`paused: true`, its publish ended with it) or resumed.
+   */
+  | { type: "state"; live: boolean; paused: boolean }
   /** Terminal: the socket closes next and the app does not reconnect. */
   | { type: "ended"; reason: LiveStreamEndReason };

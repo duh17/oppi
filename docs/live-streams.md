@@ -10,7 +10,9 @@ Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless br
 | Command | What it does |
 |---|---|
 | `oppi stream add <name>` | Adds a stream and prints its push URL and producer commands. A name is 1 to 32 lowercase letters, digits, and hyphens. |
-| `oppi stream list` | Lists streams, whether each is live, how many devices watch it, and its push URL |
+| `oppi stream list` | Lists streams, whether each is live, not live, or paused, how many devices watch it, and its push URL |
+| `oppi stream pause <name>` | Stops a stream, as **Stop Stream** in the app does: its publisher is disconnected and refused until you resume it, across server restarts |
+| `oppi stream resume <name>` | Takes publishes to a paused stream again |
 | `oppi stream remove <name>` | Removes a stream. Its publisher is disconnected, and devices watching it show **Stream removed**. |
 
 Add `--json` for an agent. Sessions can run these commands.
@@ -29,6 +31,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - Video is H.264, or HEVC over Enhanced RTMP. Audio is ignored.
 - For low delay, send a keyframe every second or two and no B-frames. With ffmpeg, encode with x264 and `-tune zerolatency`: its VideoToolbox encoders hold back 5 to 12 frames (about 170 to 400 ms) even with `-realtime 1`, where x264 takes about 5 ms.
 - One program publishes to a stream at a time. A push with a key that names no stream is refused.
+- A push to a paused stream is refused with `NetStream.Publish.Denied`: ffmpeg prints `Stream <name> is paused` and exits, and a producer that tries again (a shell loop, a recorder's reconnect) is refused each time. The server logs these refusals at most once a minute per stream, without the key.
 
 ## Watch
 
@@ -36,6 +39,8 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - In a reply or a Markdown note, `![Simulator](stream:sim)` or `![[stream:sim]]` shows a small live view in place. `[Simulator](stream:sim)` and `[[stream:sim]]` link to the stream. In an Org note, `[[stream:sim]]` shows it in place. Tap a live view to open the stream.
 - `![Simulator|300x600](stream:sim)` sets the size, as it does for an image. Without one, the view takes the stream's shape, at most 1¼ times as tall as it is wide.
 - The stream is the one on the server the reply or note came from.
+- **Stop Stream**, in the viewer's **…** menu, asks first, then stops the stream on the server: the program publishing to it is disconnected and refused until someone resumes it. Every viewer of it shows **Stopped**, and the viewer offers **Resume**. A stop or resume from any device, or from `oppi stream pause|resume`, shows on every screen that shows the stream.
+- **Pin Stream**, in the same menu, keeps the stream on the **Pinned** screen, which says whether it is **Live**, **Not live**, or **Stopped**. A tap opens it. A stream link's hold menu and an iPad pane's menu pin it too.
 
 | It says | Meaning |
 |---|---|
@@ -43,6 +48,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | **Connecting…**, **Starting…** | The stream is opening, or waiting for its first picture |
 | **Reconnecting…** | The connection dropped, or a picture did not decode; Oppi tries again after a pause |
 | **Not live** | Nothing is publishing to the stream right now |
+| **Stopped** | The stream is paused: nothing can publish to it until **Resume** in the viewer, or `oppi stream resume <name>` |
 | **Can't play this stream** | The device failed to decode the stream three times in a row, as with 10-bit or 4:4:4 HEVC. **Retry** tries again. |
 | **Stream removed**, **No stream named …**, **Live Streams is off** | Nothing to show. **Retry** tries again. |
 
@@ -53,4 +59,5 @@ A live view connects only while it is on screen. Scrolled away, in the backgroun
 - Only programs on the server's Mac can publish, and only with the stream's key. The key is a publishing name, not a password to Oppi: it opens nothing else and never reaches a device. Programs on the Mac can read it in the server's data directory (`live-streams.json`).
 - A producer that takes the push URL on its command line, as ffmpeg does, shows the key in the process list while it runs: any user or program on the Mac can read it with `ps`.
 - Only paired devices can watch, over the server's connection. The server's owner token cannot, so agents on the Mac cannot watch through Oppi. Revoking a device disconnects its streams.
+- A paired device can stop and resume a stream, and pin it. Only the server's owner adds and removes streams, and no device ever sees a key.
 - Nothing is recorded or kept.

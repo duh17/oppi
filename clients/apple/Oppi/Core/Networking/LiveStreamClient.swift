@@ -174,13 +174,19 @@ extension ServerConnection {
         guard let selection = endpointSelection, credentials != nil,
               let url = LiveStreamClient.url(baseURL: selection.baseURL, name: name) else { return nil }
         let access = streamAccess(role: "media")
+        #if DEBUG
+        let webSocketFactory = _liveStreamWebSocketFactoryForTesting
+        #else
+        let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
+        #endif
         return LiveStreamClient(
             url: url,
             token: access.token,
             renewer: access.renewer,
             tlsCertFingerprint: credentials?.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
-            tailnetRoute: route.configuredTailnetRoute
+            tailnetRoute: route.configuredTailnetRoute,
+            webSocketFactory: webSocketFactory
         )
     }
 }

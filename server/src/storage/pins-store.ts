@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { HttpStatusError } from "../http-status-error.js";
 import { isRecord } from "../json-shape.js";
 import { cleanLabel, isLoopbackHost } from "../layout-validation.js";
+import { LIVE_STREAM_NAME_PATTERN } from "../live-streams/store.js";
 import type { Pin, PinRoute } from "../types.js";
 import { writeFileAtomic } from "./atomic-file.js";
 
@@ -204,6 +205,11 @@ export function validatePinRoute(value: unknown): PinRoute {
         bad("web page pin names an http or https URL that is not loopback, at most 2 KiB");
       }
       return { kind: "browser", url: v.url as string };
+    case "stream":
+      if (!has("name") || typeof v.name !== "string" || !LIVE_STREAM_NAME_PATTERN.test(v.name)) {
+        bad("live stream pin names a stream: 1–32 lowercase letters, digits and hyphens");
+      }
+      return { kind: "stream", name: v.name as string };
     default:
       return bad("pin names a pane route");
   }

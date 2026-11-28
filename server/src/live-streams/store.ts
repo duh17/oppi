@@ -1,7 +1,8 @@
 /**
- * The defined live streams and their publish keys, in `<dataDir>/live-streams.json` (0600).
- * Only the owner changes them (`oppi stream add|remove`, through the local socket). A damaged
- * file is never rewritten from nothing: reads fail until it is repaired.
+ * The defined live streams, their publish keys, and whether each is paused, in
+ * `<dataDir>/live-streams.json` (0600). Only the owner adds and removes streams (`oppi stream
+ * add|remove`, through the local socket); the owner and paired devices pause and resume them. A
+ * damaged file is never rewritten from nothing: reads fail until it is repaired.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
@@ -18,6 +19,8 @@ export interface StoredLiveStream {
   /** `<name>-<22 base64url characters>`: the publish name a producer puts in its RTMP URL. */
   key: string;
   createdAt: number;
+  /** Stopped: the key publishes nothing until the stream is resumed. */
+  paused: boolean;
 }
 
 export class LiveStreamStoreError extends HttpStatusError {}
@@ -43,11 +46,17 @@ export class LiveStreamStore {
           !LIVE_STREAM_NAME_PATTERN.test(item.name) ||
           typeof item.key !== "string" ||
           item.key.length < 16 ||
-          typeof item.createdAt !== "number"
+          typeof item.createdAt !== "number" ||
+          (item.paused !== undefined && typeof item.paused !== "boolean")
         ) {
           throw Error();
         }
-        return { name: item.name, key: item.key, createdAt: item.createdAt };
+        return {
+          name: item.name,
+          key: item.key,
+          createdAt: item.createdAt,
+          paused: item.paused === true,
+        };
       });
       if (new Set(streams.map((stream) => stream.name)).size !== streams.length) throw Error();
       return streams;
@@ -74,9 +83,20 @@ export class LiveStreamStore {
       name,
       key: `${name}-${randomBytes(16).toString("base64url")}`,
       createdAt: Date.now(),
+      paused: false,
     };
     this.persist([...streams, stream]);
     return stream;
+  }
+
+  /** Pauses or resumes stream `name`; undefined when no stream has that name. */
+  setPaused(name: string, paused: boolean): StoredLiveStream | undefined {
+    const streams = this.list();
+    const stream = streams.find((candidate) => candidate.name === name);
+    if (!stream || stream.paused === paused) return stream;
+    const changed = { ...stream, paused };
+    this.persist(streams.map((candidate) => (candidate.name === name ? changed : candidate)));
+    return changed;
   }
 
   /** False when no stream has that name. */

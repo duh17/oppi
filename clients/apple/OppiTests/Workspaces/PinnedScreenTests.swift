@@ -67,20 +67,30 @@ struct PinnedScreenTests {
     }()
 
     /// The shell over a server whose pins answer `pins`; everything else is a 404.
-    /// `requests` records every pins write as `METHOD body`.
+    /// `requests` records every pins write as `METHOD body`. With `streams`, the server offers
+    /// Live Streams, lists them as `streams` holds now, and a stream viewer opened in the shell
+    /// takes its socket from `sockets`.
     private static func makeShell(
         size: CGSize,
         regular: Bool,
         pinsAvailable: Bool = true,
         pins: String = Self.pins,
-        requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
+        requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: []),
+        streams: OSAllocatedUnfairLock<String>? = nil,
+        sockets: ScriptedStreamSockets? = nil
     ) async throws -> ShellWindow {
-        let scope = TestURLProtocol.routeScope { request in try Self.answer(request, pins: pins, requests: requests) }
+        let scope = TestURLProtocol.routeScope { request in
+            try Self.answer(request, pins: pins, requests: requests, streams: streams)
+        }
         let client = makeTestURLProtocolClient()
         let serverId = "sha256:pinned-\(UUID().uuidString)"
         let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
         let connection = try #require(root.coordinator.connection(for: serverId))
-        connection.setSplitStreamCapabilitiesForTesting(pins: pinsAvailable)
+        connection.setSplitStreamCapabilitiesForTesting(
+            pins: pinsAvailable,
+            features: streams == nil ? nil : [ServerFeature.liveStreams.rawValue: true]
+        )
+        if let sockets { connection._liveStreamWebSocketFactoryForTesting = sockets.makeTransport }
         connection.sessionStore.upsert(makeTestSession(id: "sess-release", name: "Write the release notes", status: .busy))
         connection.sessionStore.upsert(makeTestSession(id: "sess-review", name: "Review the pins change", status: .ready))
         if pinsAvailable { await connection.pins.refresh(api: client) }
@@ -92,9 +102,13 @@ struct PinnedScreenTests {
     private nonisolated static func answer(
         _ request: URLRequest,
         pins: String,
-        requests: OSAllocatedUnfairLock<[String]>
+        requests: OSAllocatedUnfairLock<[String]>,
+        streams: OSAllocatedUnfairLock<String>? = nil
     ) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
+        if url.path == "/media/v1/streams", let streams {
+            return try mockJSONResponse(json: streams.withLock { $0 }, for: request)
+        }
         if url.path == "/pins", request.httpMethod != "GET" {
             let body = String(decoding: Self.body(request), as: UTF8.self)
             requests.withLock { $0.append("\(request.httpMethod ?? "") \(body)") }
@@ -440,6 +454,57 @@ struct PinnedScreenTests {
         }
         #expect(opened, "a pane beside shows ~/notebook: \(panes.splitLeaves.map { panes.topEntry(of: $0.id).route })")
         #expect(shell.root.navigation.workspaceStackRouteElements == [.utility(.pinned)], "the main pane keeps Pinned")
+        _ = await shell.scope.settle()
+    }
+
+    /// A pinned live stream is a tile that says its state in words as its server lists it, and
+    /// follows the server's word that the list changed: Live, Stopped, Not live. On a wide
+    /// window a tap opens its viewer beside the main pane, as its link does; Edit's remove and
+    /// Done unpin it.
+    @Test func aPinnedStreamSaysItsStateOpensItsViewerAndUnpins() async throws {
+        let notebook = Self.place("pin_Notebook0001", "~/notebook", "directory", "ok")
+        let stream = Self.route("pin_SimStream013", #"{"kind":"stream","name":"sim"}"#, "ok")
+        let pins = #"{"revision":3,"pins":[\#(notebook),\#(stream)]}"#
+        let streams = OSAllocatedUnfairLock(initialState: #"{"streams":[{"name":"sim","live":true,"paused":false,"viewers":0}]}"#)
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let sockets = ScriptedStreamSockets()
+        let shell = try await Self.makeShell(
+            size: CGSize(width: 1133, height: 744), regular: true, pins: pins, requests: requests, streams: streams, sockets: sockets
+        )
+        defer { shell.end() }
+        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
+        shell.root.navigation.open(.place(.utility(.pinned)))
+        #expect(await shell.settles { shell.cell("pin_SimStream013")?.accessibilityLabel == "sim, Live" })
+        #expect(shell.cell("pin_SimStream013")?.accessibilityIdentifier == "pinned.pin.stream:sim")
+
+        // Stopped from another device: the server lists it paused and says its list changed.
+        streams.withLock { $0 = #"{"streams":[{"name":"sim","live":false,"paused":true,"viewers":0}]}"# }
+        connection.handleAppEvent(.liveStreamsChanged(emittedAt: 2))
+        #expect(await shell.settles { shell.cell("pin_SimStream013")?.accessibilityLabel == "sim, Stopped" })
+        streams.withLock { $0 = #"{"streams":[{"name":"sim","live":false,"paused":false,"viewers":0}]}"# }
+        connection.handleAppEvent(.liveStreamsChanged(emittedAt: 3))
+        #expect(await shell.settles { shell.cell("pin_SimStream013")?.accessibilityLabel == "sim, Not live" })
+
+        let panes = shell.root.navigation.panes
+        try shell.tap("pin_SimStream013")
+        #expect(await shell.settles { panes.splitLeaves.contains { panes.topEntry(of: $0.id).route == .stream("sim") } },
+                "the stream opens beside: \(panes.splitLeaves.map { panes.topEntry(of: $0.id).route })")
+        _ = try await sockets.socket(0)
+        #expect(shell.descendants(of: shell.window).contains { $0.accessibilityIdentifier == "liveStream.picture" }, "its viewer watches it")
+        #expect(shell.root.navigation.workspaceStackRouteElements == [.utility(.pinned)], "the main pane keeps Pinned")
+
+        let screen = try #require(shell.pinned)
+        let edit = try #require(screen.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "pinned.edit" })
+        edit.primaryAction?.performWithSender(nil, target: nil)
+        let tile = try #require(shell.cell("pin_SimStream013"))
+        let remove = try #require(shell.descendants(of: tile).compactMap { $0 as? UIButton }
+            .first { $0.accessibilityIdentifier == "pinned.pin.remove.stream:sim" })
+        remove.sendActions(for: .touchUpInside)
+        #expect(await shell.settles { !shell.items(in: .places).contains("pin_SimStream013") })
+        edit.primaryAction?.performWithSender(nil, target: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { requests.withLock { $0.contains { $0.hasPrefix("PUT ") } } })
+        let put = try #require(requests.withLock { $0.first { $0.hasPrefix("PUT ") } })
+        #expect(!put.contains("pin_SimStream013") && put.contains("pin_Notebook0001"), "only the stream's pin goes: \(put)")
         _ = await shell.scope.settle()
     }
 

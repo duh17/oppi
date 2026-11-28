@@ -56,7 +56,7 @@ function relayWith(clock: { now: number }): { relay: LiveStreamRelay; sink: Publ
   const relay = new LiveStreamRelay({ now: () => clock.now });
   relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
   const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
-  if (typeof sink === "string") throw new Error(sink);
+  if ("reason" in sink) throw new Error(sink.reason);
   return { relay, sink };
 }
 
@@ -205,17 +205,20 @@ describe("LiveStreamRelay", () => {
   it("refuses an unknown key and a second publisher, and reports the publisher leaving", () => {
     const relay = new LiveStreamRelay();
     relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
-    expect(relay.publish("", () => {})).toBe("unknown_key");
-    expect(relay.publish("sim-key-wrong", () => {})).toBe("unknown_key");
+    expect(relay.publish("", () => {})).toEqual({ reason: "unknown_key" });
+    expect(relay.publish("sim-key-wrong", () => {})).toEqual({ reason: "unknown_key" });
     const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
-    expect(typeof sink).toBe("object");
-    expect(relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {})).toBe("busy");
+    expect("reason" in sink).toBe(false);
+    expect(relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {})).toEqual({
+      reason: "busy",
+      name: "sim",
+    });
 
     const viewer = new FakeViewer();
     relay.watch("sim", viewer);
     (sink as PublishSink).end();
     expect(viewer.log()).toEqual(["hello", "state:false"]);
-    expect(relay.list()).toEqual([{ name: "sim", live: false, viewers: 1 }]);
+    expect(relay.list()).toEqual([{ name: "sim", live: false, paused: false, viewers: 1 }]);
   });
 
   it("ends viewers and drops the publisher when a stream is removed or the switch goes off", () => {

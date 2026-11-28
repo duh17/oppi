@@ -784,6 +784,8 @@ export class Server {
       dataDir,
       enabled: () => featureOn(this.storage.getConfig(), "liveStreams"),
       rtmpPort: () => this.storage.getConfig().liveStreams?.rtmpPort ?? DEFAULT_RTMP_PORT,
+      // A pinned stream's row says whether it is live: apps read the list again.
+      changed: () => this.appEventStreamMux.emitLiveStreamsChanged(),
     });
 
     // Server resource utilization sampler

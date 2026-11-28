@@ -34,6 +34,9 @@ final class ServerConnection {
     let pairingApprovals = PairingApprovalList()
     /// This server's pins (`GET /pins` + `pins_changed`).
     let pins = PinStore()
+    /// This server's live streams and their states (`GET /media/v1/streams` +
+    /// `live_streams_changed`), read once something asks (a pinned stream's row).
+    let liveStreams = LiveStreamDirectory()
     /// `serverMetrics.enabled` from `GET /server/metrics/settings`, read once per
     /// connection and updated by the toggle. Nil until known: the host pill hides
     /// Server Metrics for nil and false alike. Filled by `ConnectionCoordinator`.
@@ -332,6 +335,8 @@ final class ServerConnection {
     var _appEventWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
     /// Test seam: the focused session socket's transport, used from the next transport setup.
     var _focusedWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
+    /// Test seam: each live stream viewer's socket transport, from its next connect.
+    var _liveStreamWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
 
     /// Test seam: override the cache actor used by list refresh paths.
     var _cacheForTesting: TimelineCache?

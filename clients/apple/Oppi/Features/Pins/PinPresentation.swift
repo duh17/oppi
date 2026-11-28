@@ -7,17 +7,18 @@ import UIKit
 
 /// What kind of place a pin opens: the Pinned screen's groups, in order.
 enum PinKind: Int, Hashable, Sendable, CaseIterable {
-    case sessions, web, panels, folders, files
+    case sessions, web, streams, panels, folders, files
 
     /// Nil for a route a pin never names (`PaneRoute.isPinnable`).
     init?(_ route: PaneRoute) {
         switch route {
         case .session, .thread, .sessions: self = .sessions
         case .browser: self = .web
+        case .stream: self = .streams
         case .panel, .read: self = .panels
         case .files, .hostFiles: self = .folders
         case .file: self = .files
-        case .git, .commit, .stream, .local, .unsupported: return nil
+        case .git, .commit, .local, .unsupported: return nil
         }
     }
 
@@ -25,6 +26,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         switch self {
         case .sessions: String(localized: "Sessions")
         case .web: String(localized: "Web Pages")
+        case .streams: String(localized: "Live Streams")
         case .panels: String(localized: "Panels")
         case .folders: String(localized: "Folders")
         case .files: String(localized: "Files")
@@ -36,6 +38,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         switch self {
         case .sessions: "bubble.left.and.text.bubble.right"
         case .web: "globe"
+        case .streams: "dot.radiowaves.left.and.right"
         case .panels: "rectangle.righthalf.inset.filled"
         case .folders: "folder.fill"
         case .files: "doc"
@@ -179,10 +182,13 @@ extension ResourceReference {
     }
 }
 
-/// Names a list resolves for a pin's row: its workspace's and its session's.
+/// What a list resolves for a pin's row from its stores: its workspace's and its session's
+/// names, and a live stream's state in words.
 struct PinNames {
     var workspace: String?
     var session: String?
+    /// "Live", "Not live", "Stopped", or why there is none; nil before the server's list is read.
+    var streamState: String?
 
     static let none = Self()
 }
@@ -272,6 +278,9 @@ extension PaneRoute {
         case .browser(let url):
             let path = url.path()
             return path.isEmpty || path == "/" ? nil : path
+        case .stream:
+            // A stream lives on its server; what its row says is its state.
+            return names.streamState
         default:
             return nil
         }

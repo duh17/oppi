@@ -98,10 +98,12 @@ class PinsSection {
         return (connection.pins, api)
     }
 
-    /// Reads the list again; a screen calls this as it appears.
+    /// Reads the list again, and the live streams' states a stream pin shows; a screen calls
+    /// this as it appears.
     func refresh() {
         guard let (pins, api) = store else { return }
         Task { await pins.refresh(api: api) }
+        hooks.connection()?.liveStreams.noteChanged(api: api)
     }
 
     // MARK: Rows
@@ -188,7 +190,7 @@ class PinsSection {
         names(for: pin.target, connection: connection)
     }
 
-    /// The workspace's and session's names a place shows.
+    /// The workspace's and session's names a place shows, and a live stream's state.
     static func names(for route: PaneRoute, connection: ServerConnection) -> PinNames {
         let workspace = route.workspaceId.flatMap { id -> String? in
             guard let name = connection.workspaceStore.workspaces.first(where: { $0.id == id })?.name else {
@@ -199,7 +201,18 @@ class PinsSection {
             return name
         }
         let session = route.sessionId.flatMap { connection.sessionStore.session(id: $0)?.displayTitle }
-        return PinNames(workspace: workspace, session: session)
+        return PinNames(workspace: workspace, session: session, streamState: streamState(route, connection: connection))
+    }
+
+    /// A stream's state in words, as its server lists it now; the first ask reads the list, and
+    /// `live_streams_changed` reads it again (`LiveStreamDirectory`).
+    private static func streamState(_ route: PaneRoute, connection: ServerConnection) -> String? {
+        guard case .stream(let name) = route else { return nil }
+        let streams = connection.liveStreams
+        guard connection.offers(.liveStreams), !streams.isOff else { return String(localized: "Live Streams is off") }
+        if let summary = streams.summary(named: name, api: connection.apiClient) { return summary.stateWords }
+        // Read, and not there: removed since the pin's status was read.
+        return streams.streams == nil ? nil : PaneRoute.notFound
     }
 
     /// Rename, Unpin, and the pane items, as actions; none while editing.

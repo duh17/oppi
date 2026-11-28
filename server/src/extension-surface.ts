@@ -791,8 +791,11 @@ function tile(value: unknown, state: SurfaceLimitState): ExtensionUISurfaceTile 
   if (decoded.link.server !== null)
     throw new SurfaceShapeError(`tile "${id}" link names a server; a tile opens on its own`);
   const route = decoded.link.route;
-  if (route.kind === "git" || route.kind === "commit" || route.kind === "stream")
+  if (route.kind === "git" || route.kind === "commit")
     throw new SurfaceShapeError(`tile "${id}" link names a route a pin cannot name`);
+  // A pin may name a live stream, but a tile may not: the surface contract has no stream tile.
+  if (route.kind === "stream")
+    throw new SurfaceShapeError(`tile "${id}" link names a live stream, which no tile shows`);
   try {
     validatePinRoute(route);
   } catch (error) {

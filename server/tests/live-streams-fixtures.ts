@@ -3,13 +3,15 @@ import { encodeMediaFrame, type MediaFrameHeader } from "../src/live-streams/med
 import type {
   LiveStreamCreateResponse,
   LiveStreamListResponse,
+  LiveStreamPauseResponse,
   LiveStreamServerMessage,
 } from "../src/types.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
- * `protocol/live-streams.json`: the `GET`/`POST /media/v1/streams` bodies, the lane's control
- * frames, and media frames as hex with the header each one carries. The media are the first
+ * `protocol/live-streams.json`: the `GET`/`POST /media/v1/streams` bodies, a device's answer to
+ * `POST /media/v1/streams/{name}/pause`, the lane's control frames, and media frames as hex with
+ * the header each one carries. The media are the first
  * frames of two real 64x64 streams, as the relay sent them from an ffmpeg publish: x264 (its IDR
  * carries x264's SEI before the slice) and x265 over Enhanced RTMP, each a configuration record,
  * a keyframe and the P-frame after it, so the app decodes them.
@@ -84,25 +86,46 @@ function stream(
 export function buildLiveStreamsFixture() {
   const deviceList: LiveStreamListResponse = {
     streams: [
-      { name: "sim", live: true, codec: "h264", viewers: 1 },
-      { name: "desk", live: false, viewers: 0 },
+      { name: "sim", live: true, paused: false, codec: "h264", viewers: 1 },
+      { name: "desk", live: false, paused: false, viewers: 0 },
+      { name: "browser", live: false, paused: true, viewers: 2 },
     ],
   };
   const ownerList: LiveStreamListResponse = {
     streams: [
-      { name: "sim", live: true, codec: "h264", viewers: 1, url: URL, createdAt: CREATED_AT },
+      {
+        name: "sim",
+        live: true,
+        paused: false,
+        codec: "h264",
+        viewers: 1,
+        url: URL,
+        createdAt: CREATED_AT,
+      },
     ],
     ingest: { enabled: true, listening: true, port: 1935 },
   };
   const created: LiveStreamCreateResponse = {
-    stream: { name: "sim", live: false, viewers: 0, url: URL, createdAt: CREATED_AT },
+    stream: {
+      name: "sim",
+      live: false,
+      paused: false,
+      viewers: 0,
+      url: URL,
+      createdAt: CREATED_AT,
+    },
     ingest: { enabled: false, listening: false, port: 1935 },
   };
+  const paused: LiveStreamPauseResponse = {
+    stream: { name: "sim", live: false, paused: true, viewers: 1 },
+  };
   const control: LiveStreamServerMessage[] = [
-    { type: "hello", v: 1, name: "sim", live: true },
-    { type: "hello", v: 1, name: "desk", live: false },
-    { type: "state", live: false },
-    { type: "state", live: true },
+    { type: "hello", v: 1, name: "sim", live: true, paused: false },
+    { type: "hello", v: 1, name: "desk", live: false, paused: false },
+    { type: "hello", v: 1, name: "browser", live: false, paused: true },
+    { type: "state", live: false, paused: false },
+    { type: "state", live: true, paused: false },
+    { type: "state", live: false, paused: true },
     { type: "ended", reason: "removed" },
     { type: "ended", reason: "off" },
   ];
@@ -124,7 +147,7 @@ export function buildLiveStreamsFixture() {
     },
   ];
   return {
-    http: { deviceList, ownerList, created },
+    http: { deviceList, ownerList, created, paused },
     control,
     media: frames.map(({ header, payload }) => ({
       header,

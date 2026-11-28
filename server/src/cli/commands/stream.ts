@@ -4,6 +4,7 @@ import type {
   LiveStreamIngestStatus,
   LiveStreamListResponse,
   LiveStreamOwnerSummary,
+  LiveStreamPauseResponse,
 } from "../../types.js";
 import { createLocalApiCommandContext } from "../command-support.js";
 import type { LocalApiConnection } from "../local-api-client.js";
@@ -16,7 +17,8 @@ import {
   writeStderrLine,
 } from "../output.js";
 
-const USAGE = "Usage: oppi stream add <name> | list | remove <name> [--json]";
+const USAGE =
+  "Usage: oppi stream add <name> | list | pause <name> | resume <name> | remove <name> [--json]";
 
 /**
  * Producer commands for a publish URL, each tuned for low latency: the encoder must not hold
@@ -50,14 +52,19 @@ function ingestLine(ingest: LiveStreamIngestStatus): string {
 }
 
 function streamLine(stream: LiveStreamOwnerSummary): string {
-  const state = stream.live
-    ? c.green(`live${stream.codec ? ` ${stream.codec}` : ""}`)
-    : c.dim("not live");
+  const state = stream.paused
+    ? c.yellow("paused")
+    : stream.live
+      ? c.green(`live${stream.codec ? ` ${stream.codec}` : ""}`)
+      : c.dim("not live");
   const viewers = stream.viewers === 1 ? "1 viewer" : `${stream.viewers} viewers`;
   return `  ${c.bold(stream.name)}  ${state}  ${viewers}\n    ${stream.url}`;
 }
 
-/** `oppi stream add|list|remove`: define live streams and print where producers push. */
+/**
+ * `oppi stream add|list|pause|resume|remove`: define live streams, print where producers push,
+ * and stop or restart what they publish.
+ */
 export async function cmdStream(
   connection: LocalApiConnection,
   action: string | undefined,
@@ -101,6 +108,25 @@ export async function cmdStream(
           writeHumanLine("  A file or URL (x264, zero latency):");
           writeHumanLine(`    ${commands.anyInput}`);
         });
+        return;
+      }
+      case "pause":
+      case "resume": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        const result = await call<LiveStreamPauseResponse>(
+          `/media/v1/streams/${encodeURIComponent(name)}/${action}`,
+          { method: "POST" },
+        );
+        output({ ...result }, () =>
+          writeHumanLine(
+            action === "pause"
+              ? c.green(
+                  `  ✓ Stream ${name} paused: its publisher is disconnected and refused until you resume it`,
+                )
+              : c.green(`  ✓ Stream ${name} resumed: its producer can publish again`),
+          ),
+        );
         return;
       }
       case "remove": {

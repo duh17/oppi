@@ -11,6 +11,10 @@ struct LiveStreamStatus: Equatable {
     var live: Bool
     /// The phase ends on its own: Retry starts it again.
     var retries: Bool
+    /// The stream is stopped: Resume takes publishes again.
+    var resumes: Bool
+    /// The stream is there to stop: neither stopped already, nor gone, nor not this server's.
+    var stops: Bool
 
     init(_ phase: LiveStreamPlayer.Phase, name: String) {
         pill = nil
@@ -18,6 +22,14 @@ struct LiveStreamStatus: Equatable {
         detail = nil
         live = phase == .live
         retries = false
+        resumes = false
+        stops = false
+        switch phase {
+        case .connecting, .waiting, .live, .notLive, .reconnecting, .undecodable:
+            stops = true
+        case .idle, .paused, .ended, .unavailable:
+            break
+        }
         switch phase {
         case .idle:
             break
@@ -32,6 +44,10 @@ struct LiveStreamStatus: Equatable {
         case .notLive:
             message = String(localized: "Not live")
             detail = String(localized: "Nothing is publishing to \(name) right now.")
+        case .paused:
+            message = String(localized: "Stopped")
+            detail = String(localized: "Nothing can publish to \(name) until it’s resumed.")
+            resumes = true
         case .ended(.removed):
             message = String(localized: "Stream removed")
             detail = String(localized: "This server no longer has a stream named \(name).")
@@ -59,11 +75,21 @@ struct LiveStreamStatus: Equatable {
         case .waiting: "waiting"
         case .live: "live"
         case .notLive: "notLive"
+        case .paused: "paused"
         case .reconnecting: "reconnecting"
         case .ended(let reason): "ended.\(reason.rawValue)"
         case .unavailable: "unavailable"
         case .undecodable: "undecodable"
         }
+    }
+}
+
+extension LiveStreamSummary {
+    /// The stream's state in the words its viewer uses, for a place that lists it without
+    /// watching it (a pinned stream's row).
+    var stateWords: String {
+        if paused { return String(localized: "Stopped") }
+        return live ? String(localized: "Live") : String(localized: "Not live")
     }
 }
 

@@ -638,10 +638,20 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Live streams",
     summary:
       "Define live streams: a local program publishes RTMP to the server on 127.0.0.1, and paired devices watch it in the app.",
-    usage: "oppi stream add <name> | list | remove <name> [--json]",
+    usage: "oppi stream add <name> | list | pause <name> | resume <name> | remove <name> [--json]",
     subcommands: [
       { name: "add <name>", summary: "define a stream; prints its push URL and producer commands" },
-      { name: "list", summary: "list streams, their state and push URLs, and the listener" },
+      {
+        name: "list",
+        summary:
+          "list streams, their state (live, not live, paused) and push URLs, and the listener",
+      },
+      {
+        name: "pause <name>",
+        summary:
+          "stop a stream: its publisher drops and its key is refused until you resume it, across restarts",
+      },
+      { name: "resume <name>", summary: "take publishes to a paused stream again" },
       {
         name: "remove <name>",
         summary: "remove a stream; its viewers end and its publisher drops",
@@ -651,6 +661,7 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       "Needs the Live Streams switch (off by default): Server Settings → Features, or 'oppi config set features.liveStreams true'. The RTMP listener binds 127.0.0.1 only, on liveStreams.rtmpPort (default 1935), while the switch is on and a stream exists.",
       "A name is 1–32 lowercase letters, digits and hyphens. The push URL's key only publishes; it never goes to a device and grants no viewing.",
+      "Paired devices can stop and resume a stream too (Stop Stream in the app's viewer), never add or remove one or see its key. A paused stream's producer is refused with NetStream.Publish.Denied each time it tries.",
       "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",
       "Open a stream in the app with oppi://stream/<name>; show it in Markdown with ![label](stream:<name>).",
     ],
@@ -665,6 +676,8 @@ const HELP_TOPICS: HelpTopic[] = [
           "ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'",
       },
       { command: "oppi stream list --json" },
+      { command: "oppi stream pause sim" },
+      { command: "oppi stream resume sim" },
       { command: "oppi stream remove sim" },
     ],
   },

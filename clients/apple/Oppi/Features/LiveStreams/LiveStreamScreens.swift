@@ -11,6 +11,21 @@ extension AppRootEnvironment {
             isOffered: { PaneEntries.connection(serverId, coordinator)?.offers(.liveStreams) ?? true }
         )
     }
+
+    /// Stop, Resume, and Pin for stream `name` on server `serverId`, through that server's
+    /// connection as it is when each is asked.
+    func liveStreamControls(serverId: String, name: String) -> LiveStreamControls {
+        let coordinator = coordinator
+        return LiveStreamControls(
+            setPaused: { paused in
+                guard let api = PaneEntries.connection(serverId, coordinator)?.apiClient else {
+                    throw URLError(.notConnectedToInternet)
+                }
+                try await api.setLiveStreamPaused(name: name, paused: paused)
+            },
+            pins: { PaneEntries.pins(serverId, coordinator: coordinator) }
+        )
+    }
 }
 
 /// The screen of a `stream` route (`oppi://stream/<name>`): the stream's viewer, a pane's root
@@ -21,6 +36,9 @@ enum LiveStreamScreens {
     static func screen(for entry: PaneStackEntry, root: AppRootEnvironment) -> UIViewController? {
         guard case .stream(let name) = entry.route,
               PaneEntries.connection(entry.serverId, root.coordinator) != nil else { return nil }
-        return LiveStreamViewController(player: root.liveStreamPlayer(serverId: entry.serverId, name: name))
+        return LiveStreamViewController(
+            player: root.liveStreamPlayer(serverId: entry.serverId, name: name),
+            controls: root.liveStreamControls(serverId: entry.serverId, name: name)
+        )
     }
 }

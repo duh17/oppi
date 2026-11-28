@@ -5,13 +5,21 @@
         {
           "name": "sim",
           "live": true,
+          "paused": false,
           "codec": "h264",
           "viewers": 1
         },
         {
           "name": "desk",
           "live": false,
+          "paused": false,
           "viewers": 0
+        },
+        {
+          "name": "browser",
+          "live": false,
+          "paused": true,
+          "viewers": 2
         }
       ]
     },
@@ -20,6 +28,7 @@
         {
           "name": "sim",
           "live": true,
+          "paused": false,
           "codec": "h264",
           "viewers": 1,
           "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
@@ -36,6 +45,7 @@
       "stream": {
         "name": "sim",
         "live": false,
+        "paused": false,
         "viewers": 0,
         "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
         "createdAt": 1764300000000
@@ -45,6 +55,14 @@
         "listening": false,
         "port": 1935
       }
+    },
+    "paused": {
+      "stream": {
+        "name": "sim",
+        "live": false,
+        "paused": true,
+        "viewers": 1
+      }
     }
   },
   "control": [
@@ -52,21 +70,37 @@
       "type": "hello",
       "v": 1,
       "name": "sim",
-      "live": true
+      "live": true,
+      "paused": false
     },
     {
       "type": "hello",
       "v": 1,
       "name": "desk",
-      "live": false
+      "live": false,
+      "paused": false
+    },
+    {
+      "type": "hello",
+      "v": 1,
+      "name": "browser",
+      "live": false,
+      "paused": true
     },
     {
       "type": "state",
-      "live": false
+      "live": false,
+      "paused": false
     },
     {
       "type": "state",
-      "live": true
+      "live": true,
+      "paused": false
+    },
+    {
+      "type": "state",
+      "live": false,
+      "paused": true
     },
     {
       "type": "ended",

@@ -3,7 +3,9 @@
  * to a loopback listener, and paired devices watch over `WS /media/v1/streams/{name}`.
  *
  * - The owner defines streams (`oppi stream add|list|remove`, local socket only); each has a
- *   name and a publish key (`store.ts`).
+ *   name and a publish key (`store.ts`). The owner and paired devices pause and resume them
+ *   (`oppi stream pause|resume`, Stop stream in the app): paused, the publish ends and the key
+ *   publishes nothing until resumed, across restarts. Devices never see a key.
  * - The RTMP listener (`rtmp-ingest.ts`) binds 127.0.0.1 only while the switch is on and a
  *   stream is defined; off, every viewer ends (`ended: off`) and every publisher is dropped.
  * - The lane admits device principals only (`server.ts` refuses the owner token and answers 404
@@ -28,6 +30,7 @@ import type {
   LiveStreamIngestStatus,
   LiveStreamListResponse,
   LiveStreamOwnerSummary,
+  LiveStreamPauseResponse,
   LiveStreamSummary,
 } from "../types.js";
 import { LiveStreamRelay } from "./relay.js";
@@ -53,18 +56,25 @@ export interface LiveStreamsOptions {
   enabled: () => boolean;
   /** The configured RTMP port (`liveStreams.rtmpPort`). */
   rtmpPort: () => number;
+  /**
+   * A stream was defined or removed, went live or stopped being live, or was paused or resumed:
+   * the device list (`GET /media/v1/streams`) is stale. Changes in one turn call it once.
+   */
+  changed?: () => void;
 }
 
 export class LiveStreams {
-  readonly relay = new LiveStreamRelay();
+  readonly relay: LiveStreamRelay;
   private readonly store: LiveStreamStore;
   private readonly ingest: RtmpIngest;
   private boundPort: number | undefined;
   private listenError: string | undefined;
   /** Listener changes run one at a time, in order. */
   private syncing: Promise<void> = Promise.resolve();
+  private changeQueued = false;
 
   constructor(private readonly options: LiveStreamsOptions) {
+    this.relay = new LiveStreamRelay({ changed: () => this.queueChanged() });
     this.store = new LiveStreamStore(options.dataDir);
     this.ingest = new RtmpIngest(this.relay);
     try {
@@ -142,7 +152,7 @@ export class LiveStreams {
     this.relay.define(this.store.list());
     await this.sync();
     return {
-      stream: this.ownerSummary(stream, { name, live: false, viewers: 0 }),
+      stream: this.ownerSummary(stream, { name, live: false, paused: false, viewers: 0 }),
       ingest: this.ingestStatus(),
     };
   }
@@ -153,6 +163,26 @@ export class LiveStreams {
     this.relay.define(this.store.list());
     await this.sync();
     return true;
+  }
+
+  /** A stream of that name is defined, whether or not the switch is on. */
+  has(name: string): boolean {
+    return this.relay.has(name);
+  }
+
+  /**
+   * Pauses or resumes stream `name`: paused, its publish ends and its key publishes nothing
+   * until it is resumed; its viewers stay and hear both. The answer is the stream as `owner`
+   * or a device may see it, so a device's has no publish URL. Undefined when no stream has that
+   * name.
+   */
+  setPaused(name: string, paused: boolean, owner: boolean): LiveStreamPauseResponse | undefined {
+    const stream = this.store.setPaused(name, paused);
+    if (!stream) return undefined;
+    this.relay.define(this.store.list());
+    const summary = this.relay.list().find((candidate) => candidate.name === name);
+    if (!summary) return undefined;
+    return { stream: owner ? this.ownerSummary(stream, summary) : summary };
   }
 
   /** An admitted device socket for stream `name`. */
@@ -197,6 +227,16 @@ export class LiveStreams {
     await this.syncing;
     await this.ingest.close();
     this.boundPort = undefined;
+  }
+
+  /** Once for the changes of one turn: a pause drops a publisher and pauses in one call. */
+  private queueChanged(): void {
+    if (this.changeQueued) return;
+    this.changeQueued = true;
+    queueMicrotask(() => {
+      this.changeQueued = false;
+      this.options.changed?.();
+    });
   }
 
   private ownerSummary(

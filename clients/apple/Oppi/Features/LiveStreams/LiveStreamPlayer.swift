@@ -10,6 +10,10 @@ import Observation
 /// background and the App Switcher snapshot shows no frame. Active again, a new socket starts at
 /// the relay's cached keyframe group, so the picture is back within a round trip.
 ///
+/// A paused stream (Stop stream, `oppi stream pause`) keeps the socket: the server says so in
+/// `hello` and `state`, and says so again when the stream is resumed, so every viewer of it
+/// follows a Resume from anywhere.
+///
 /// A socket that closes on its own reconnects with capped backoff while active. Three ends are
 /// final until Retry: `ended` from the server (the stream was removed, or Live Streams turned
 /// off), a refused upgrade (no such stream for this device), and a stream this device cannot
@@ -34,6 +38,8 @@ final class LiveStreamPlayer {
         case live
         /// Connected, with no publisher.
         case notLive
+        /// Connected, and the stream is stopped: nothing publishes until it is resumed.
+        case paused
         /// The socket dropped; another opens after a pause.
         case reconnecting
         case ended(LiveStreamEndReason)
@@ -175,9 +181,12 @@ final class LiveStreamPlayer {
 
     private func handle(_ event: LiveStreamClient.Event, generation current: Int) {
         switch event {
-        case .control(.hello(_, let live)), .control(.state(let live)):
+        case .control(.hello(_, let live, let paused)), .control(.state(let live, let paused)):
             decoder.reset()
-            if live {
+            if paused {
+                picture?.clear()
+                phase = .paused
+            } else if live {
                 if phase != .live { phase = .waiting }
             } else {
                 picture?.clear()

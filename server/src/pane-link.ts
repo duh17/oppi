@@ -13,15 +13,11 @@ import type { PinRoute } from "./types.js";
  * case-insensitive. Pairing (`connect`), `workspace`, and `terminal` links are not pane links.
  */
 
-/**
- * A route as a link decodes to it: a pin's route, a workspace's Git or a commit, or a live
- * stream's viewer (`oppi://stream/<name>`).
- */
+/** A route as a link decodes to it: a pin's route, or a workspace's Git or a commit. */
 export type PaneRoute =
   | PinRoute
   | { kind: "git"; workspace: string; worktree: string | null }
-  | { kind: "commit"; workspace: string; sha: string }
-  | { kind: "stream"; name: string };
+  | { kind: "commit"; workspace: string; sha: string };
 
 export interface PaneLink {
   /** An identity fingerprint, or null for the server the link came from. */

@@ -86,9 +86,9 @@ File links in a reply open in [viewers](viewers.md), where text files can also b
 
 ## Pins
 
-Pin anything you open often: sessions, folders, files, web pages, and extension panels. **Pin** is in a session row's swipe and hold menus, a chat's **…** menu (**Pin Session**), a file or folder's hold menu, and an iPad pane's menu. Touch and hold a link in a chat or a reader for **Pin** on what it names: a page, a file, a folder, or a session.
+Pin anything you open often: sessions, folders, files, web pages, [live streams](live-streams.md), and extension panels. **Pin** is in a session row's swipe and hold menus, a chat's **…** menu (**Pin Session**), a stream viewer's **…** menu (**Pin Stream**), a file or folder's hold menu, and an iPad pane's menu. Touch and hold a link in a chat or a reader for **Pin** on what it names: a page, a file, a folder, a stream, or a session.
 
-**Pinned** in the sidebar shows them: sessions as cards with live status, everything else as tiles with a preview. Touch and hold a pin for **Unpin** and **Rename…**. Pinned sessions also lead All Sessions and their workspace's list. A deleted session's pin shows only on the **Pinned** screen, as **Not found**, where you can remove it. Pins are kept on the server, so every paired device shows the same ones.
+**Pinned** in the sidebar shows them: sessions as cards with live status, a stream with its state (**Live**, **Not live**, **Stopped**), everything else as tiles with a preview. Touch and hold a pin for **Unpin** and **Rename…**. Pinned sessions also lead All Sessions and their workspace's list. A deleted session's pin shows only on the **Pinned** screen, as **Not found**, where you can remove it. Pins are kept on the server, so every paired device shows the same ones.
 
 ## Voice
 

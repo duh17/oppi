@@ -132,6 +132,56 @@ struct MarkdownLiveStreamEmbedTests {
         timeline.removeFromSuperview()
     }
 
+    /// A paused stream's embed says Stopped, and follows its resume to Not live with no tap: the
+    /// server says both on the embed's own socket.
+    @Test(.timeLimit(.minutes(1)))
+    func anEmbedOfAPausedStreamSaysStoppedUntilItIsResumed() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        }
+        let sockets = ScriptedStreamSockets()
+        let serverId = "sha256:embed-paused"
+        let root = try await makeLiveStreamTestRoot(serverId: serverId, sockets: sockets)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        window.isHidden = false
+        let view = NativeMarkdownLiveStreamView()
+        view.frame = CGRect(x: 15, y: 100, width: 360, height: 203)
+        window.addSubview(view)
+        view.apply(
+            embed: MarkdownStreamEmbed(name: "sim", label: "Simulator", size: nil, serverID: serverId),
+            renderingMode: .live,
+            preferredDisplayWidth: 360
+        )
+        view.layoutIfNeeded()
+        func settles(_ value: String) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                view.setNeedsUpdateProperties()
+                view.updatePropertiesIfNeeded()
+                return view.accessibilityValue == value
+            }
+        }
+        func shownWords() -> [String] {
+            view.allSubviews(of: UILabel.self).filter { label in
+                sequence(first: label as UIView, next: { $0 === view ? nil : $0.superview }).allSatisfy { !$0.isHidden }
+            }.compactMap(\.text)
+        }
+
+        let socket = try await sockets.socket(0)
+        socket.hello(live: false, paused: true)
+        #expect(await settles("paused"))
+        #expect(shownWords().contains("Stopped"), "\(shownWords())")
+        socket.state(live: false, paused: false)
+        #expect(await settles("notLive"))
+        #expect(shownWords().contains("Not live"), "\(shownWords())")
+        #expect(sockets.count == 1, "the resume came on the same socket")
+
+        view.removeFromSuperview()
+        hideTestWindow(window)
+        _ = await scope.settle()
+        scope.end()
+    }
+
     @Test func tappingAnEmbedOpensItsStreamOnTheDocumentsServer() {
         let (root, recorder) = makeRecordingAppRoot()
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

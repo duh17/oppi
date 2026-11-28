@@ -83,8 +83,8 @@ async function probe(located: Located, folder: boolean): Promise<PinStatus> {
  * as it opens that route's link, through the same routes and locks. Adding a pin checks what the
  * server can: a session (or a thread's or panel's session) exists; a folder or file in the home
  * folder or a workspace's main checkout opens the way the File Browser would open it; a workspace
- * exists. A web page, a worktree's file, and a session copy's file are kept as they are. Git and commit routes are
- * refused. Changes send `pins_changed`.
+ * exists; a live stream is defined. A web page, a worktree's file, and a session copy's file are
+ * kept as they are. Git and commit routes are refused. Changes send `pins_changed`.
  */
 export function createPinRoutes(
   ctx: RouteContext,
@@ -141,6 +141,9 @@ export function createPinRoutes(
       }
       case "browser":
         return "ok";
+      case "stream":
+        // Defined is enough: whether it is live is the app's to read (`GET /media/v1/streams`).
+        return ctx.liveStreams?.has(route.name) ? "ok" : "missing";
     }
   }
 
@@ -171,6 +174,8 @@ export function createPinRoutes(
         return "Session not found";
       case "file":
         return route.origin === "session" ? "Session not found" : "Nothing to pin at that path";
+      case "stream":
+        return `No stream named ${route.name}`;
       default:
         return "Nothing to pin at that path";
     }

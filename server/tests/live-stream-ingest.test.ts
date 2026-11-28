@@ -2,11 +2,21 @@ import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// One test reads the refusal log from stderr. The pre-commit hook runs with
+// OPPI_LOG_LEVEL=error and loggers bind their level at import, so set it before imports.
+vi.hoisted(() => {
+  process.env.OPPI_LOG_LEVEL = "info";
+});
 
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import { LiveStreamRelay, type ViewerSocket } from "../src/live-streams/relay.js";
-import { isLoopbackAddress, RtmpIngest } from "../src/live-streams/rtmp-ingest.js";
+import {
+  isLoopbackAddress,
+  REFUSAL_LOG_INTERVAL_MS,
+  RtmpIngest,
+} from "../src/live-streams/rtmp-ingest.js";
 
 /**
  * Publishes recorded from real ffmpeg 9.0.2 (`-f flv rtmp://…/live/<key>`), client to server: the
@@ -216,7 +226,7 @@ describe("RTMP ingest", () => {
     expect(readMediaFrameHeader(config).codec).toBe("hevc");
     // An hvcC record starts with configurationVersion 1.
     expect(config[readMediaFrameHeader(config).payloadOffset]).toBe(1);
-    expect(relay.list()).toEqual([{ name: "fixture", live: false, viewers: 1 }]);
+    expect(relay.list()).toEqual([{ name: "fixture", live: false, paused: false, viewers: 1 }]);
   });
 
   it("refuses a publish whose key names no stream and drops the connection", async () => {
@@ -229,6 +239,46 @@ describe("RTMP ingest", () => {
     expect(reply.toString("latin1")).toContain("NetStream.Publish.BadName");
     expect(reply.toString("latin1")).not.toContain("NetStream.Publish.Start");
     expect(viewer.log()).toEqual(["hello"]);
+  });
+
+  it("refuses a paused stream's producer every time, and logs it once a minute without the key", async () => {
+    const clock = { now: 1_000_000 };
+    const relay = new LiveStreamRelay();
+    relay.define([{ name: "fixture", key: FIXTURE_KEY, paused: true }]);
+    const ingest = new RtmpIngest(relay, { now: () => clock.now });
+    ingests.push(ingest);
+    const port = await ingest.listen(0);
+    const viewer = new Viewer();
+    relay.watch("fixture", viewer);
+
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let logged: string[];
+    try {
+      // A producer in a retry loop: refused each time, before any frame reaches a viewer.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const reply = (await replay(port, H264_PUBLISH)).toString("latin1");
+        expect(reply).toContain("NetStream.Publish.Denied");
+        expect(reply).toContain("Stream fixture is paused");
+        expect(reply).not.toContain("NetStream.Publish.Start");
+      }
+      clock.now += REFUSAL_LOG_INTERVAL_MS;
+      await replay(port, H264_PUBLISH);
+      logged = stderr.mock.calls.map(([line]) => String(line));
+    } finally {
+      stderr.mockRestore();
+    }
+    const refusals = logged.filter((line) => line.includes("live_stream.publish_refused"));
+    expect(refusals.map((line) => JSON.parse(line) as Record<string, unknown>)).toMatchObject([
+      { reason: "paused", stream: "fixture" },
+      { reason: "paused", stream: "fixture", notLogged: 2 },
+    ]);
+    expect(logged.join("")).not.toContain(FIXTURE_KEY);
+    expect(viewer.log()).toEqual(["hello"]);
+
+    // Resumed, the same producer publishes.
+    relay.define([{ name: "fixture", key: FIXTURE_KEY }]);
+    await replay(port, H264_PUBLISH);
+    await viewer.until("K10");
   });
 
   it("drops a connection that names or holds more than a command's worth before it publishes", async () => {
