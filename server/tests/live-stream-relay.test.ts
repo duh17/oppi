@@ -1,0 +1,226 @@
+import { describe, expect, it } from "vitest";
+
+import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
+import {
+  GOP_CACHE_MAX_BYTES,
+  LiveStreamRelay,
+  MAX_BACKLOG_BYTES,
+  MIN_BACKLOG_BYTES,
+  type PublishSink,
+  type ViewerSocket,
+} from "../src/live-streams/relay.js";
+
+/** A viewer socket whose backlog the test sets, as a slow network would. */
+class FakeViewer implements ViewerSocket {
+  readyState = 1;
+  bufferedAmount = 0;
+  readonly sent: (Buffer | string)[] = [];
+  closed: { code?: number; reason?: string } | undefined;
+
+  send(data: Buffer | string): void {
+    this.sent.push(data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.closed = { code, reason };
+    this.readyState = 3;
+  }
+
+  /** What arrived, in order: control frames by type, media by kind and sequence. */
+  log(): string[] {
+    return this.sent.map((item) => {
+      if (typeof item === "string") {
+        const message = JSON.parse(item) as { type: string; live?: boolean; reason?: string };
+        return message.type === "state"
+          ? `state:${message.live}`
+          : message.type === "ended"
+            ? `ended:${message.reason}`
+            : message.type;
+      }
+      const header = readMediaFrameHeader(item);
+      return header.config ? "config" : `${header.keyframe ? "K" : "P"}${header.sequence}`;
+    });
+  }
+
+  mediaBytes(): number {
+    return this.sent.reduce(
+      (total, item) => total + (typeof item === "string" ? 0 : item.length),
+      0,
+    );
+  }
+}
+
+const RECORD = Buffer.from([1, 0x64, 0, 0x1f, 0xff]);
+
+function relayWith(clock: { now: number }): { relay: LiveStreamRelay; sink: PublishSink } {
+  const relay = new LiveStreamRelay({ now: () => clock.now });
+  relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+  const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
+  if (typeof sink === "string") throw new Error(sink);
+  return { relay, sink };
+}
+
+function frame(sink: PublishSink, keyframe: boolean, bytes = 100, dts = 0): void {
+  sink.frame("h264", keyframe, dts, 0, Buffer.alloc(bytes, keyframe ? 0x65 : 0x41));
+}
+
+describe("LiveStreamRelay", () => {
+  it("starts a late joiner at the cached keyframe with the configuration first", () => {
+    const clock = { now: 1_000 };
+    const { relay, sink } = relayWith(clock);
+    sink.config("h264", RECORD);
+    frame(sink, true);
+    frame(sink, false);
+    frame(sink, true);
+    frame(sink, false);
+    frame(sink, false);
+
+    const late = new FakeViewer();
+    relay.watch("sim", late);
+    // The group from the last keyframe only, so the first picture decodes at once.
+    expect(late.log()).toEqual(["hello", "config", "K2", "P3", "P4"]);
+
+    frame(sink, false);
+    expect(late.log().at(-1)).toBe("P5");
+  });
+
+  it("holds a joiner with no cached group until the next keyframe", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    frame(sink, false);
+    frame(sink, false);
+    frame(sink, true);
+    frame(sink, false);
+    expect(viewer.log()).toEqual(["hello", "config", "K2", "P3"]);
+  });
+
+  it("drops a slow viewer to the next keyframe and never queues past its cap", () => {
+    const clock = { now: 0 };
+    const { relay, sink } = relayWith(clock);
+    sink.config("h264", RECORD);
+    const slow = new FakeViewer();
+    const fast = new FakeViewer();
+    relay.watch("sim", slow);
+    relay.watch("sim", fast);
+    frame(sink, true, 1000);
+    frame(sink, false, 1000);
+
+    // The network stalls: the socket holds nearly a backlog cap already.
+    slow.bufferedAmount = MIN_BACKLOG_BYTES - 500;
+    const sentBefore = slow.sent.length;
+    frame(sink, false, 1000);
+    frame(sink, false, 1000);
+    expect(slow.sent.length).toBe(sentBefore);
+
+    // It drains, but the P-frames it missed broke the chain: nothing until a keyframe.
+    slow.bufferedAmount = 0;
+    frame(sink, false, 1000);
+    expect(slow.sent.length).toBe(sentBefore);
+    frame(sink, true, 1000);
+    frame(sink, false, 1000);
+    expect(slow.log().slice(sentBefore)).toEqual(["K5", "P6"]);
+    // The fast viewer saw every frame.
+    expect(fast.log().filter((entry) => /^[KP]/.test(entry))).toHaveLength(7);
+  });
+
+  it("bounds every viewer's backlog by about a second of the stream", () => {
+    const clock = { now: 0 };
+    const { relay, sink } = relayWith(clock);
+    sink.config("h264", RECORD);
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    // About 8 Mbit/s for three seconds to a viewer that never drains: all it is sent stays queued.
+    const frameBytes = 33_000 + 24;
+    const secondOfStream = 31 * frameBytes;
+    let queued = 0;
+    for (let index = 0; index < 90; index++) {
+      clock.now = index * 33;
+      const before = viewer.mediaBytes();
+      frame(sink, index % 10 === 0, 33_000);
+      queued += viewer.mediaBytes() - before;
+      viewer.bufferedAmount = queued;
+    }
+    // Past the floor once the relay knows the rate, and never past a second of the stream.
+    expect(queued).toBeGreaterThan(MIN_BACKLOG_BYTES);
+    expect(queued).toBeLessThanOrEqual(Math.min(MAX_BACKLOG_BYTES, secondOfStream));
+  });
+
+  it("lets a joiner drain its cached group without dropping the next frames", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    frame(sink, true, 600_000);
+    frame(sink, false, 1000);
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    // Most of the burst is still queued when the next frame comes: over the plain cap.
+    viewer.bufferedAmount = 590_000;
+    frame(sink, false, 1000);
+    expect(viewer.log()).toEqual(["hello", "config", "K0", "P1", "P2"]);
+  });
+
+  it("stops caching a group past its cap, so joiners wait for the next keyframe", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    frame(sink, true, 1000);
+    for (let index = 0; index < 9; index++) frame(sink, false, GOP_CACHE_MAX_BYTES / 8);
+    const late = new FakeViewer();
+    relay.watch("sim", late);
+    expect(late.log()).toEqual(["hello", "config"]);
+  });
+
+  it("sends a new configuration to every viewer and restarts them at a keyframe", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    frame(sink, true);
+    sink.config("h264", RECORD); // A repeated header changes nothing.
+    frame(sink, false);
+    sink.config("h264", Buffer.from([1, 0x64, 0, 0x28, 0xff]));
+    frame(sink, false);
+    frame(sink, true);
+    expect(viewer.log()).toEqual(["hello", "config", "K0", "P1", "config", "K3"]);
+  });
+
+  it("refuses an unknown key and a second publisher, and reports the publisher leaving", () => {
+    const relay = new LiveStreamRelay();
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    expect(relay.publish("", () => {})).toBe("unknown_key");
+    expect(relay.publish("sim-key-wrong", () => {})).toBe("unknown_key");
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
+    expect(typeof sink).toBe("object");
+    expect(relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {})).toBe("busy");
+
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    (sink as PublishSink).end();
+    expect(viewer.log()).toEqual(["hello", "state:false"]);
+    expect(relay.list()).toEqual([{ name: "sim", live: false, viewers: 1 }]);
+  });
+
+  it("ends viewers and drops the publisher when a stream is removed or the switch goes off", () => {
+    const relay = new LiveStreamRelay();
+    relay.define([
+      { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" },
+      { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
+    ]);
+    let dropped = 0;
+    relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => (dropped += 1));
+    const simViewer = new FakeViewer();
+    const deskViewer = new FakeViewer();
+    relay.watch("sim", simViewer);
+    relay.watch("desk", deskViewer);
+
+    relay.define([{ name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" }]);
+    expect(dropped).toBe(1);
+    expect(simViewer.log().at(-1)).toBe("ended:removed");
+    expect(simViewer.closed).toEqual({ code: 1000, reason: "removed" });
+    expect(relay.watch("sim", new FakeViewer())).toBeUndefined();
+
+    relay.endAll("off");
+    expect(deskViewer.log().at(-1)).toBe("ended:off");
+    expect(deskViewer.closed?.code).toBe(1000);
+  });
+});

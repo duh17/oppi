@@ -1,0 +1,72 @@
+// Live streams: a local program publishes RTMP to the server's loopback ingest, and paired
+// devices watch it over `WS /media/v1/streams/{name}`. View only. Fixtures:
+// `protocol/live-streams.json` (server `live-streams-fixtures.test.ts`, Apple
+// `LiveStreamProtocolTests`).
+
+/** Lowercase letters, digits and hyphens, 1–32 characters, starting with a letter or digit. */
+export type LiveStreamName = string;
+
+/** A video codec a stream carries; the media header names it by number (`live-streams/media-frame.ts`). */
+export type LiveStreamCodec = "h264" | "hevc";
+
+/** What a paired device sees of one stream (`GET /media/v1/streams`). */
+export interface LiveStreamSummary {
+  name: LiveStreamName;
+  /** A publisher is connected. */
+  live: boolean;
+  /** The codec of the last configuration the publisher sent; absent before one. */
+  codec?: LiveStreamCodec;
+  /** Devices watching now. */
+  viewers: number;
+}
+
+/**
+ * What the owner sees (the local socket: `oppi stream list`): the publish URL too. The key is a
+ * local publish name, not an Oppi credential: it grants no read access and never goes to a
+ * device.
+ */
+export interface LiveStreamOwnerSummary extends LiveStreamSummary {
+  /** `rtmp://127.0.0.1:<port>/live/<key>`. */
+  url: string;
+  createdAt: number;
+}
+
+/** The loopback RTMP listener, as the owner sees it. */
+export interface LiveStreamIngestStatus {
+  /** The Live Streams switch is on. */
+  enabled: boolean;
+  /** The listener is bound. It binds only while the switch is on and a stream exists. */
+  listening: boolean;
+  port: number;
+  /** Why it is not listening while it should, such as a port in use. */
+  error?: string;
+}
+
+/** `GET /media/v1/streams`. `ingest` is present for the owner only. */
+export interface LiveStreamListResponse {
+  streams: LiveStreamSummary[] | LiveStreamOwnerSummary[];
+  ingest?: LiveStreamIngestStatus;
+}
+
+/** `POST /media/v1/streams` (owner): `{ name }` answers 201 with the new stream. */
+export interface LiveStreamCreateResponse {
+  stream: LiveStreamOwnerSummary;
+  ingest: LiveStreamIngestStatus;
+}
+
+/** Why the server ends a viewer's socket for good: the stream was removed, or the switch is off. */
+export type LiveStreamEndReason = "removed" | "off";
+
+/**
+ * Server → app control frames on `WS /media/v1/streams/{name}` (text). Media are binary frames:
+ * a 24-byte header, then a decoder configuration record or one access unit
+ * (`live-streams/media-frame.ts`). A socket that closes without `ended` is transient: the app
+ * reconnects.
+ */
+export type LiveStreamServerMessage =
+  /** First frame. `live`: a publisher is connected; its configuration and frames follow. */
+  | { type: "hello"; v: 1; name: LiveStreamName; live: boolean }
+  /** The publisher connected (`live: true`) or left (`live: false`). */
+  | { type: "state"; live: boolean }
+  /** Terminal: the socket closes next and the app does not reconnect. */
+  | { type: "ended"; reason: LiveStreamEndReason };

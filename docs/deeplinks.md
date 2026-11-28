@@ -17,13 +17,14 @@
 | `oppi://panel?session=<id>&id=<surface id>` | A session's chat with an extension's [panel](extensions/native-ui.md#panel-panes) beside it |
 | `oppi://read?session=<id>&url=<internal URL>` | A session's chat with one of its internal URLs, such as a background job's `proc://bash-3`, beside it |
 | `oppi://browser?url=<percent-encoded URL>` | A web page pane. `http` or `https` only, at most 2 KiB, not a loopback host. |
+| `oppi://stream/<name>` | A [live stream](live-streams.md) of the server, in its viewer |
 | `oppi://terminal/rex?session=<id>&block=<id>` | A Rex pane ([Terminal links](#terminal-links)) |
 
 Use lowercase parameter names and percent-encode query values. On a wide window, most of these open in a pane beside the main one; on iPhone they open full screen.
 
 ## Pane links
 
-Session, thread, `sessions`, `file`, `files`, `panel`, and `browser` links each name one place a pane can show. They accept an optional `server=<fingerprint>` (`sha256:<hash>` or `<hash>`).
+Session, thread, `sessions`, `file`, `files`, `panel`, `browser`, and `stream` links each name one place a pane can show. They accept an optional `server=<fingerprint>` (`sha256:<hash>` or `<hash>`).
 
 - Without `server`, a link tapped in a chat opens on that chat's server. A link from outside Oppi opens on the server that has the session, or the active server.
 - An unknown or repeated parameter, a fragment other than a file's `#L<line>`, a username, or a port makes the link invalid. Oppi says so and opens nothing.

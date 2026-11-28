@@ -382,6 +382,7 @@ enum TelemetryTag {
         case dictation
         case appEvents = "app_events"
         case screens
+        case media
     }
 
     /// Client focused-stream connection state before a wait began; `no_stream` when no stream existed.

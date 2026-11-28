@@ -23,6 +23,7 @@ import type { DevicePairing } from "../device-pairing.js";
 import type { ServerResourceRecord } from "../server-metrics-history.js";
 import type { SttGetAuth } from "../create-stt-provider.js";
 import type { VoiceBackendHealth } from "../voice-backend-health.js";
+import type { LiveStreams } from "../live-streams/live-streams.js";
 
 /** The resource sampler behind the Server Metrics page. */
 export interface ServerMetricsControl {
@@ -118,6 +119,8 @@ export interface RouteContext {
    * screens whose feature went off end. Composed in server.ts; optional so route tests can omit it.
    */
   featuresChanged?: () => void;
+  /** Live streams: their list, and the owner's add and remove. Optional so route tests can omit it. */
+  liveStreams?: LiveStreams;
 }
 
 export interface RouteHelpers {

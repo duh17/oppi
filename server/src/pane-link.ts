@@ -1,3 +1,4 @@
+import { LIVE_STREAM_NAME_PATTERN } from "./live-streams/store.js";
 import { isPinnableURL } from "./storage/pins-store.js";
 import type { PinRoute } from "./types.js";
 
@@ -12,11 +13,15 @@ import type { PinRoute } from "./types.js";
  * case-insensitive. Pairing (`connect`), `workspace`, and `terminal` links are not pane links.
  */
 
-/** A route as a link decodes to it: a pin's route, or a workspace's Git or a commit. */
+/**
+ * A route as a link decodes to it: a pin's route, a workspace's Git or a commit, or a live
+ * stream's viewer (`oppi://stream/<name>`).
+ */
 export type PaneRoute =
   | PinRoute
   | { kind: "git"; workspace: string; worktree: string | null }
-  | { kind: "commit"; workspace: string; sha: string };
+  | { kind: "commit"; workspace: string; sha: string }
+  | { kind: "stream"; name: string };
 
 export interface PaneLink {
   /** An identity fingerprint, or null for the server the link came from. */
@@ -40,7 +45,16 @@ export interface PaneLinkError {
 
 export type PaneLinkResult = { ok: true; link: PaneLink } | { ok: false; error: PaneLinkError };
 
-const STRICT_ROUTES = new Set(["sessions", "file", "files", "git", "panel", "read", "browser"]);
+const STRICT_ROUTES = new Set([
+  "sessions",
+  "file",
+  "files",
+  "git",
+  "panel",
+  "read",
+  "browser",
+  "stream",
+]);
 
 function fail(code: PaneLinkErrorCode, detail?: string): PaneLinkResult {
   return { ok: false, error: detail === undefined ? { code } : { code, detail } };
@@ -211,6 +225,13 @@ function decodeStrict(
     const sha = rawSha?.toLowerCase() ?? "";
     if (!/^[0-9a-f]{4,64}$/.test(sha)) return fail("invalidValue", "sha");
     return workspace ? ok({ kind: "commit", workspace, sha }) : fail("missing", "workspace");
+  }
+  if (name === "stream") {
+    const [stream] = path;
+    if (path.length !== 1 || stream === undefined) return fail("unexpectedPath");
+    return LIVE_STREAM_NAME_PATTERN.test(stream)
+      ? ok({ kind: "stream", name: stream })
+      : fail("invalidValue", "name");
   }
   if (path.length > 0) return fail("unexpectedPath");
   switch (name) {

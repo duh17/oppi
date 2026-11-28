@@ -453,7 +453,7 @@ enum SettingsCatalog {
             id: "server.features.\(feature.rawValue)",
             key: feature.rawValue,
             storage: .server(.features, revisioned: false),
-            default: true,
+            default: feature.isOnByDefault,
             copy: SettingCopy(title: feature.title)
         )
     }

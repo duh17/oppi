@@ -1,0 +1,159 @@
+import CoreMedia
+import Foundation
+import Testing
+import VideoToolbox
+@testable import Oppi
+
+/// `protocol/live-streams.json`: the lane's control frames and media frames, as the server's relay
+/// writes them (`server/tests/live-streams-fixtures.ts`). Its media are the first frames of two
+/// real ffmpeg publishes, H.264 and HEVC, so this side decodes what the relay really sends, down
+/// to VideoToolbox.
+@Suite("Live stream protocol contract")
+@MainActor
+struct LiveStreamProtocolTests {
+    private struct Fixture: Decodable {
+        struct Media: Decodable {
+            struct Header: Decodable {
+                let codec: String
+                let keyframe: Bool
+                let config: Bool
+                let sequence: UInt32
+                let serverTimeMs: UInt64
+                let dts: UInt32
+                let cts: Int32
+            }
+
+            let header: Header
+            let payloadHex: String
+            let frameHex: String
+        }
+
+        let control: [JSONValue]
+        let media: [Media]
+    }
+
+    private static func fixture() throws -> Fixture {
+        try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("live-streams.json"))
+    }
+
+    @Test func everyControlFrameDecodes() throws {
+        let decoded = try Self.fixture().control.map {
+            try JSONDecoder().decode(LiveStreamServerMessage.self, from: JSONEncoder().encode($0))
+        }
+        #expect(decoded == [
+            .hello(name: "sim", live: true),
+            .hello(name: "desk", live: false),
+            .state(live: false),
+            .state(live: true),
+            .ended(.removed),
+            .ended(.off),
+        ])
+    }
+
+    @Test func everyFrameHeaderReadsBackWithItsPayload() throws {
+        for media in try Self.fixture().media {
+            let frame = Data(hexString: media.frameHex)
+            let header = try #require(LiveStreamFrameHeader.parse(frame))
+            #expect(header.codec.rawValue == media.header.codec)
+            #expect(header.keyframe == media.header.keyframe)
+            #expect(header.config == media.header.config)
+            #expect(header.sequence == media.header.sequence)
+            #expect(header.serverTimeMs == media.header.serverTimeMs)
+            #expect(header.dts == media.header.dts)
+            #expect(header.cts == media.header.cts)
+            #expect(Data(frame[(frame.startIndex + header.payloadOffset)...]) == Data(hexString: media.payloadHex))
+        }
+        // A newer wire version is not read as this one.
+        var newer = Data(hexString: try #require(try Self.fixture().media.first).frameHex)
+        newer[0] = 2
+        #expect(LiveStreamFrameHeader.parse(newer) == nil)
+    }
+
+    /// The relay's configuration, keyframe and P-frame of each stream decode in order. The P-frame
+    /// is the one that fails when a sample does not say it depends on others.
+    @Test(arguments: ["h264", "hevc"])
+    func theRelaysFramesDecode(codec: String) throws {
+        let decoder = LiveStreamDecoder()
+        var samples: [CMSampleBuffer] = []
+        for media in try Self.fixture().media where media.header.codec == codec && media.header.sequence < 2 {
+            let frame = Data(hexString: media.frameHex)
+            let header = try #require(LiveStreamFrameHeader.parse(frame))
+            let payload = frame[(frame.startIndex + header.payloadOffset)...]
+            if header.config {
+                #expect(decoder.configure(codec: header.codec, record: payload))
+            } else {
+                samples.append(try #require(decoder.sampleBuffer(header: header, payload: payload)))
+            }
+        }
+        #expect(decoder.dimensions == CGSize(width: 64, height: 64))
+        #expect(samples.count == 2)
+        #expect(try Self.decodedFrames(samples, format: try #require(decoder.format)) == 2)
+    }
+
+    @Test func aPFrameBeforeAnyKeyframeIsNotShown() throws {
+        let decoder = LiveStreamDecoder()
+        let media = try Self.fixture().media.filter { $0.header.codec == "h264" }
+        for item in media {
+            let frame = Data(hexString: item.frameHex)
+            let header = try #require(LiveStreamFrameHeader.parse(frame))
+            let payload = frame[(frame.startIndex + header.payloadOffset)...]
+            if header.config {
+                decoder.configure(codec: header.codec, record: payload)
+            } else if !header.keyframe {
+                #expect(decoder.sampleBuffer(header: header, payload: payload) == nil)
+            }
+        }
+    }
+
+    /// Decodes `samples` in order with VideoToolbox and counts the pictures it made.
+    private static func decodedFrames(_ samples: [CMSampleBuffer], format: CMVideoFormatDescription) throws -> Int {
+        var created: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: format,
+            decoderSpecification: nil,
+            imageBufferAttributes: nil,
+            outputCallback: nil,
+            decompressionSessionOut: &created
+        )
+        let session = try #require(created, "VTDecompressionSessionCreate failed: \(status)")
+        defer { VTDecompressionSessionInvalidate(session) }
+        let pictures = DecodedPictures()
+        for sample in samples {
+            var info = VTDecodeInfoFlags()
+            let decode = VTDecompressionSessionDecodeFrame(
+                session, sampleBuffer: sample, flags: [], infoFlagsOut: &info
+            ) { status, _, image, _, _ in
+                if status == noErr, image != nil { pictures.add() }
+            }
+            #expect(decode == noErr)
+        }
+        VTDecompressionSessionWaitForAsynchronousFrames(session)
+        return pictures.count
+    }
+}
+
+private final class DecodedPictures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.withLock { value } }
+
+    func add() {
+        lock.withLock { value += 1 }
+    }
+}
+
+private extension Data {
+    init(hexString: String) {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(hexString.utf8.count / 2)
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            bytes.append(UInt8(hexString[index ..< next], radix: 16) ?? 0)
+            index = next
+        }
+        self.init(bytes)
+    }
+}

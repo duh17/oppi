@@ -139,6 +139,7 @@ enum MarkdownCorpus {
         case .audioEmbed(let e): "AUDIO(\(e.reference.target))"
         case .usdzEmbed(let e): "USDZ(\(e.reference.target))"
         case .dataEmbed(let e): "DATA[\(e.kind.rawValue)](\(e.reference.target))"
+        case .streamEmbed(let e): "STREAM(\(e.name))"
         case .softBreak: "⏎"
         case .hardBreak: "⏎⏎"
         case .html(let s): "HTML(\(s))"
@@ -197,6 +198,7 @@ enum MarkdownCorpus {
         case .video(let embed): "VIDEO(\(embed.reference.target))"
         case .audio(let embed): "AUDIO(\(embed.reference.target))"
         case .usdz(let embed): "USDZ(\(embed.reference.target))"
+        case .liveStream(let embed): "LIVE STREAM(\(embed.name))"
         case .mermaidDiagram(let code): "MERMAID: " + oneLine(code)
         case .geoJSONMap(let data): "MAP: " + dataBlock(data)
         case .vegaLiteChart(let code, _, _): "CHART: " + oneLine(code)

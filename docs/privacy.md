@@ -180,6 +180,10 @@ A pasted image or file attached from the terminal is saved on the host in a priv
 
 Saved hosts (address, port, user name, sign-in method, Run on Connect command) are stored in this device's preferences. Saved passwords, sudo passwords, and trusted host keys are stored in this device's private Keychain, never synced, and never placed in preferences or logs. Reading a saved password needs Face ID, Touch ID, or your passcode, and Oppi remembers a sign-in approval for 5 minutes; unlocking Oppi with App Lock counts as one. **Fill Password**, which types a saved password at a terminal password prompt, asks every time, names the host, types only into the prompt you confirmed, and never presses Return. Deleting a host deletes its saved passwords. See [Terminal](terminal.md#credentials-and-host-trust).
 
+## Live streams
+
+Live Streams is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video to disk, and Oppi sends none of it to a model provider or to diagnostics. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
+
 ## Network metadata
 
 After pairing, Oppi uses authenticated HTTPS/WSS. Automatic routing evaluates verified LAN HTTPS and paired HTTPS, and Tailscale HTTPS is supported. The local CLI stays on an owner-only Unix socket. The network path, DNS resolver, and any TLS terminator you configure can observe ordinary connection metadata: IP addresses, hostnames, SNI, timing, duration, and approximate traffic volume. See [SECURITY.md](../SECURITY.md) and [Onboarding](onboarding.md).

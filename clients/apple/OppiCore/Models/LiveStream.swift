@@ -1,0 +1,124 @@
+import Foundation
+
+/// The live stream lane, `WS /media/v1/streams/{name}` (`protocol/live-streams.json`): a local
+/// program publishes RTMP to the server, and a paired device watches it here, view only. Text
+/// frames are control (`LiveStreamServerMessage`); binary frames are a 24-byte header
+/// (`LiveStreamFrameHeader`), then a decoder configuration record or one access unit.
+enum LiveStreamWire {
+    static let pathPrefix = "/media/v1/streams"
+    static let version: UInt8 = 1
+    static let headerBytes = 24
+    static let flagKeyframe: UInt8 = 1 << 0
+    static let flagConfig: UInt8 = 1 << 1
+
+    /// A stream name as the server takes one: 1–32 lowercase letters, digits and hyphens,
+    /// starting with a letter or digit.
+    static func isValidName(_ name: String) -> Bool {
+        guard let first = name.utf8.first, (1...32).contains(name.utf8.count),
+              isLowerAlphanumeric(first) else { return false }
+        return name.utf8.allSatisfy { isLowerAlphanumeric($0) || $0 == UInt8(ascii: "-") }
+    }
+
+    private static func isLowerAlphanumeric(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+    }
+}
+
+/// The video codec a stream carries; the header names it by number.
+enum LiveStreamCodec: String, Sendable, Equatable {
+    case h264
+    case hevc
+
+    init?(wireID: UInt8) {
+        switch wireID {
+        case 1: self = .h264
+        case 2: self = .hevc
+        default: return nil
+        }
+    }
+}
+
+/// A binary frame's header. A later version may grow the header: the payload starts at
+/// `payloadOffset`, the size the frame states.
+struct LiveStreamFrameHeader: Equatable, Sendable {
+    var codec: LiveStreamCodec
+    var keyframe: Bool
+    /// The payload is a decoder configuration record (`avcC`, `hvcC`), not an access unit.
+    var config: Bool
+    /// Frames of one publish, from 0; a gap is a frame the relay dropped.
+    var sequence: UInt32
+    /// Epoch ms when the server's relay received the frame.
+    var serverTimeMs: UInt64
+    /// The publisher's decode timestamp, in ms.
+    var dts: UInt32
+    /// Composition offset in ms: presentation = `dts + cts`.
+    var cts: Int32
+    var payloadOffset: Int
+
+    /// Nil for a frame of another version, a codec this build does not know, or one shorter
+    /// than its header.
+    static func parse(_ frame: Data) -> Self? {
+        guard frame.count >= LiveStreamWire.headerBytes else { return nil }
+        let base = frame.startIndex
+        func u32(_ at: Int) -> UInt32 {
+            frame[base + at ..< base + at + 4].reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        let size = Int(frame[base + 2])
+        guard frame[base] == LiveStreamWire.version, size >= LiveStreamWire.headerBytes, size <= frame.count,
+              let codec = LiveStreamCodec(wireID: frame[base + 3]) else { return nil }
+        let flags = frame[base + 1]
+        return Self(
+            codec: codec,
+            keyframe: flags & LiveStreamWire.flagKeyframe != 0,
+            config: flags & LiveStreamWire.flagConfig != 0,
+            sequence: u32(4),
+            serverTimeMs: UInt64(u32(8)) << 32 | UInt64(u32(12)),
+            dts: u32(16),
+            cts: Int32(bitPattern: u32(20)),
+            payloadOffset: size
+        )
+    }
+}
+
+/// Why the server ended a viewer's stream for good.
+enum LiveStreamEndReason: String, Sendable, Equatable {
+    /// The owner removed the stream.
+    case removed
+    /// The server's Live Streams switch is off.
+    case off
+}
+
+/// A control frame of the lane.
+enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
+    /// First frame: whether a publisher is connected now.
+    case hello(name: String, live: Bool)
+    /// The publisher connected or left.
+    case state(live: Bool)
+    /// Terminal: the socket closes next and the app does not reconnect.
+    case ended(LiveStreamEndReason)
+    case authRenewResult(StreamAuthRenewResult)
+    case unknown
+
+    private enum Keys: String, CodingKey { case type, name, live, reason }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try container.decode(String.self, forKey: .type) {
+        case "hello":
+            self = .hello(
+                name: try container.decode(String.self, forKey: .name),
+                live: try container.decode(Bool.self, forKey: .live)
+            )
+        case "state":
+            self = .state(live: try container.decode(Bool.self, forKey: .live))
+        case "ended":
+            let reason = try container.decode(String.self, forKey: .reason)
+            // A reason this build does not know still ends the stream; say only that it is gone.
+            self = .ended(LiveStreamEndReason(rawValue: reason) ?? .removed)
+        case "auth_renew_result":
+            self = .authRenewResult(try StreamAuthRenewResult(from: decoder))
+        default:
+            self = .unknown
+        }
+    }
+}

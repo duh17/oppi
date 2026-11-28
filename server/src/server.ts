@@ -118,7 +118,7 @@ import {
   localApiSocketPath,
   type LocalApiSocketBinding,
 } from "./local-api-socket.js";
-import type { RequestPrincipal } from "./request-principal.js";
+import { isDeviceAccessPrincipal, type RequestPrincipal } from "./request-principal.js";
 import { allowsTrustedPrivateHttpBind, trustConfigFromServerConfig } from "./proxy-config.js";
 import {
   isAllowedWebSocketOrigin,
@@ -164,6 +164,11 @@ import { agentCapabilityDefaults } from "./agent-capability-defaults-migration.j
 import { resolvedPiDefaultTools } from "./pi-global-config.js";
 import { ScreensStreamMux } from "./screens-stream.js";
 import { featureOn, serverFeatures } from "./server-features.js";
+import {
+  DEFAULT_RTMP_PORT,
+  LiveStreams,
+  matchLiveStreamPath,
+} from "./live-streams/live-streams.js";
 import { ProviderQuotaService } from "./provider-quota/service.js";
 import {
   garbageCollectUploadStore,
@@ -532,6 +537,7 @@ export class Server {
   private boundSessionStreamMux!: BoundSessionStreamMux;
   private dictationStreamMux!: DictationStreamMux;
   private screensStreamMux!: ScreensStreamMux;
+  private readonly liveStreams: LiveStreams;
   private mirrorRuntime!: PiTuiMirrorRuntime;
   private sessionRuntimes!: SessionRuntimes;
   // REST route handler (dispatch + all HTTP handlers)
@@ -774,6 +780,11 @@ export class Server {
     });
     this.boundSessionStreamMux = new BoundSessionStreamMux(streamContext);
     this.dictationStreamMux = new DictationStreamMux(streamContext);
+    this.liveStreams = new LiveStreams({
+      dataDir,
+      enabled: () => featureOn(this.storage.getConfig(), "liveStreams"),
+      rtmpPort: () => this.storage.getConfig().liveStreams?.rtmpPort ?? DEFAULT_RTMP_PORT,
+    });
 
     // Server resource utilization sampler
     this.serverMetricsEnabled = storage.getConfig().serverMetrics?.enabled === true;
@@ -1103,6 +1114,7 @@ export class Server {
       featuresChanged: () => {
         this.appEventStreamMux.emitFeaturesChanged();
         this.screensStreamMux.featuresChanged();
+        void this.liveStreams.sync();
         // A tick now sees the Schedules switch flip at the moment it flipped.
         void this.scheduleRunner.runOnce();
       },
@@ -1113,6 +1125,7 @@ export class Server {
       piCliVersion: optionalPiCliVersion(Server.readPiCliVersion(this.piExecutable)),
       serverUpdate: this.serverUpdate,
       serverRestart: this.drain,
+      liveStreams: this.liveStreams,
       onDeviceRevoked: (deviceId) => this.closeConnectionsForDevice(deviceId),
       endLiveActivityCard: (deviceId) =>
         this.liveActivityNotifier.endCardOf(deviceId, LIVE_ACTIVITY_REVOKE_END_MS),
@@ -1205,6 +1218,7 @@ export class Server {
       this.startUploadGcLoop();
       this.scheduleRunner.start();
       this.liveActivityNotifier.start();
+      void this.liveStreams.sync();
       this.resumeSessionsAfterRestartInBackground();
       // One-shot probes so the first /server/info rarely reads `checking`; no timer.
       void this.voiceBackendHealth.refresh();
@@ -1326,6 +1340,7 @@ export class Server {
     this.resourceSampler.stop();
     this.stopBonjourAdvertisement();
     this.skillRegistry.stopWatching();
+    await this.liveStreams.stop();
 
     let shutdownError: unknown;
     try {
@@ -2147,11 +2162,19 @@ export class Server {
     const appEventStreamMatch = url.pathname === "/app/events/stream";
     const dictationStreamMatch = url.pathname === "/dictation/stream";
     const screensStreamMatch = url.pathname === "/screens/stream";
+    const liveStreamName = matchLiveStreamPath(url.pathname);
+    // A live stream is for paired devices only, and exists only while its switch is on: the owner
+    // token (which agents on this Mac can reach) gets the same 404 as an unknown stream.
+    const liveStreamRefused =
+      liveStreamName !== undefined &&
+      (!isDeviceAccessPrincipal(principal) || !this.liveStreams.admits(liveStreamName));
     if (
-      !sessionStreamMatch &&
-      !appEventStreamMatch &&
-      !dictationStreamMatch &&
-      !screensStreamMatch
+      liveStreamRefused ||
+      (!sessionStreamMatch &&
+        !appEventStreamMatch &&
+        !dictationStreamMatch &&
+        !screensStreamMatch &&
+        liveStreamName === undefined)
     ) {
       writeUpgradeErrorResponse(socket, "HTTP/1.1 404 Not Found", {
         Connection: "close",
@@ -2188,6 +2211,13 @@ export class Server {
       });
       this.socketAccess.track(ws, gateRequest);
       if (screensStreamMatch) return this.screensStreamMux.handleWebSocket(ws);
+      if (liveStreamName !== undefined) {
+        this.trackConnection(ws);
+        ws.on("close", () => this.untrackConnection(ws));
+        return this.liveStreams.handleWebSocket(ws, liveStreamName, (socket, token, stream) =>
+          this.socketAccess.renew(socket, token, stream),
+        );
+      }
       this.routeAuthenticatedUpgrade(ws, {
         sessionStreamMatch,
         appEventStreamMatch,

@@ -80,7 +80,7 @@ struct FullScreenMarkdownStressCorpusTests {
                 break
             case .audio:
                 break
-            case .usdz:
+            case .usdz, .liveStream:
                 break
             case .codeBlock:
                 code += 1
@@ -325,6 +325,11 @@ struct FullScreenMarkdownStressCorpusTests {
                 #expect(
                     visible.contains { timelineFirstView(ofType: NativeMarkdownUSDZView.self, in: $0) != nil },
                     "usdz item \(item) not visible as NativeMarkdownUSDZView"
+                )
+            case .liveStream:
+                #expect(
+                    visible.contains { timelineFirstView(ofType: NativeMarkdownLiveStreamView.self, in: $0) != nil },
+                    "live stream item \(item) not visible as NativeMarkdownLiveStreamView"
                 )
             case .geoJSONMap, .vegaLiteChart, .dataTable, .layout:
                 break

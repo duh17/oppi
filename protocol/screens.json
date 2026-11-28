@@ -14,7 +14,8 @@
       "terminal": true,
       "rex": true,
       "herdr": true,
-      "browserPane": true
+      "browserPane": true,
+      "liveStreams": true
     },
     "sidebar": [
       {

@@ -278,6 +278,7 @@ final class AssistantMarkdownSegmentApplier {
     private var audioViews: [Int: NativeMarkdownAudioView] = [:]
     /// Native inline USDZ hosts for `![[scene.usdz]]`.
     private var usdzViews: [Int: NativeMarkdownUSDZView] = [:]
+    private var liveStreamViews: [Int: NativeMarkdownLiveStreamView] = [:]
     /// References to mermaid diagram views for in-place updates.
     private var mermaidViews: [Int: NativeMermaidBlockView] = [:]
     /// References to GeoJSON/TopoJSON map views for in-place updates.
@@ -468,6 +469,7 @@ final class AssistantMarkdownSegmentApplier {
         videoViews.removeAll()
         audioViews.removeAll()
         usdzViews.removeAll()
+        liveStreamViews.removeAll()
         mermaidViews.removeAll()
         geoJSONViews.removeAll()
         vegaLiteViews.removeAll()
@@ -731,6 +733,12 @@ final class AssistantMarkdownSegmentApplier {
             stackView.addArrangedSubview(usdzView)
             usdzViews[index] = usdzView
 
+        case .liveStream(let embed):
+            let streamView = NativeMarkdownLiveStreamView()
+            streamView.apply(embed: embed, renderingMode: config.renderingMode, preferredDisplayWidth: preparationWidth)
+            stackView.addArrangedSubview(streamView)
+            liveStreamViews[index] = streamView
+
         case .mermaidDiagram(let code):
             let mermaidView = NativeMermaidBlockView()
             let isOpen = isOpenStreamingCodeFence(
@@ -959,6 +967,7 @@ final class AssistantMarkdownSegmentApplier {
             videoViews.removeValue(forKey: index)
             audioViews.removeValue(forKey: index)
             usdzViews.removeValue(forKey: index)
+            liveStreamViews.removeValue(forKey: index)
             mermaidViews.removeValue(forKey: index)
             geoJSONViews.removeValue(forKey: index)
             vegaLiteViews.removeValue(forKey: index)
@@ -1167,6 +1176,9 @@ final class AssistantMarkdownSegmentApplier {
                     renderingMode: config.renderingMode,
                     preferredDisplayWidth: preparationWidth
                 )
+
+            case .liveStream(let embed):
+                liveStreamViews[index]?.apply(embed: embed, renderingMode: config.renderingMode, preferredDisplayWidth: preparationWidth)
 
             case .geoJSONMap(let data):
                 if let mapView = geoJSONViews[index] {
@@ -1785,84 +1797,3 @@ extension AssistantMarkdownSegmentApplier {
     }
 }
 #endif
-
-private struct SegmentRenderContext: Equatable {
-    let themeID: ThemeID
-    let serverID: String?
-    let workspaceID: String?
-    let sessionID: String?
-    let serverBaseURL: URL?
-    let sourceDirectory: String?
-    let worktreeId: String?
-
-    init(_ config: AssistantMarkdownContentView.Configuration) {
-        themeID = config.themeID
-        let identity = config.resourceAccess.identity
-        serverID = identity.serverID
-        workspaceID = identity.workspaceID
-        sessionID = identity.sessionID
-        serverBaseURL = identity.serverBaseURL
-        sourceDirectory = config.sourceDirectory
-        worktreeId = identity.worktreeId
-    }
-}
-
-private enum SegmentSignature: Equatable {
-    case text
-    case codeBlock
-    case table
-    case thematicBreak
-    case image(url: URL, size: MarkdownEmbedSize?)
-    case video(reference: ResourceReference)
-    case audio(reference: ResourceReference)
-    case usdz(reference: ResourceReference)
-    case mermaidDiagram
-    case geoJSONMap
-    case vegaLiteChart
-    case dataTable
-    case layout
-    case latexBlock
-
-    /// Streaming tail whose rendered content can change when a later block appears.
-    var isMutableStreamingTail: Bool {
-        switch self {
-        case .text, .codeBlock, .mermaidDiagram, .geoJSONMap, .vegaLiteChart, .dataTable, .layout, .latexBlock:
-            true
-        case .table, .thematicBreak, .image, .video, .audio, .usdz:
-            false
-        }
-    }
-
-    init(_ segment: FlatSegment) {
-        switch segment {
-        case .text:
-            self = .text
-        case .codeBlock:
-            self = .codeBlock
-        case .table:
-            self = .table
-        case .thematicBreak:
-            self = .thematicBreak
-        case .image(_, let url, let size):
-            self = .image(url: url, size: size)
-        case .video(let embed):
-            self = .video(reference: embed.reference)
-        case .audio(let embed):
-            self = .audio(reference: embed.reference)
-        case .usdz(let embed):
-            self = .usdz(reference: embed.reference)
-        case .mermaidDiagram:
-            self = .mermaidDiagram
-        case .geoJSONMap:
-            self = .geoJSONMap
-        case .vegaLiteChart:
-            self = .vegaLiteChart
-        case .dataTable:
-            self = .dataTable
-        case .layout:
-            self = .layout
-        case .latexBlock:
-            self = .latexBlock
-        }
-    }
-}

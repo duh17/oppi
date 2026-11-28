@@ -140,14 +140,14 @@ struct PaneOpenChoices: Equatable {
     var targets: [Target]
 
     /// Whether a pane showing `route` takes a file in place of what it shows.
-    /// A web page, a terminal, Rex or a game is a live surface of its own, not
-    /// somewhere a file goes.
+    /// A web page, a live stream, a terminal, Rex or a game is a live surface of
+    /// its own, not somewhere a file goes.
     static func takesFile(_ route: WorkspaceStackRouteElement?) -> Bool {
         switch route {
         case .terminal?: false
         case .entry(let entry)?:
             switch entry.route {
-            case .browser: false
+            case .browser, .stream: false
             case .local(let token):
                 switch PaneLocalScreen(token) {
                 case .terminal?, .rex?, .browser?: false

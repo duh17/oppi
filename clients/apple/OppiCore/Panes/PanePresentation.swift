@@ -164,7 +164,7 @@ enum PaneMinimumSize {
         case .session, .thread: chat
         case .sessions, .files, .hostFiles, .git, .panel, .unsupported: list
         case .file, .commit, .read: document
-        case .browser: browser
+        case .browser, .stream: browser
         case .local: nil
         }
     }

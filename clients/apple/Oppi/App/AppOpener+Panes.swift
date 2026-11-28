@@ -77,6 +77,7 @@ extension AppOpener {
         // else, or what the stores do not know yet, is the entry's leaf state.
         let kind: PaneContentKind? = switch link.route {
         case .git, .commit: .git
+        case .stream: .stream
         default:
             switch PaneEntries.element(for: entry, coordinator: coordinator) {
             case .workspace?: .sessions

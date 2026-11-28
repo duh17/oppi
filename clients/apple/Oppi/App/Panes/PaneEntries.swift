@@ -156,7 +156,7 @@ enum PaneEntries {
                 serverId: serverId, scope: .hostHome,
                 path: FileBrowserHostHomePath.directoryPath(rawPath: path ?? "~")
             ))
-        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .local, .unsupported:
+        case .sessions(nil), .thread, .git, .commit, .panel, .read, .browser, .stream, .local, .unsupported:
             return nil
         }
     }

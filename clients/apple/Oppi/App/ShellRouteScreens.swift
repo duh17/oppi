@@ -59,6 +59,7 @@ enum ShellRouteScreens {
             pushed = git
             return git
         }
+        if let stream = LiveStreamScreens.screen(for: entry, root: root) { return stream }
         return PaneLeafStateViewController(entry: entry, root: root)
     }
 

@@ -1,0 +1,98 @@
+/**
+ * The defined live streams and their publish keys, in `<dataDir>/live-streams.json` (0600).
+ * Only the owner changes them (`oppi stream add|remove`, through the local socket). A damaged
+ * file is never rewritten from nothing: reads fail until it is repaired.
+ */
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { HttpStatusError } from "../http-status-error.js";
+import { isRecord } from "../json-shape.js";
+import { writeFileAtomic } from "../storage/atomic-file.js";
+
+export const LIVE_STREAM_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const MAX_LIVE_STREAMS = 32;
+
+export interface StoredLiveStream {
+  name: string;
+  /** `<name>-<22 base64url characters>`: the publish name a producer puts in its RTMP URL. */
+  key: string;
+  createdAt: number;
+}
+
+export class LiveStreamStoreError extends HttpStatusError {}
+
+export class LiveStreamStore {
+  private readonly path: string;
+
+  constructor(dataDir: string) {
+    this.path = join(dataDir, "live-streams.json");
+  }
+
+  list(): StoredLiveStream[] {
+    if (!existsSync(this.path)) return [];
+    try {
+      const stat = lstatSync(this.path);
+      if (!stat.isFile()) throw Error();
+      const value: unknown = JSON.parse(readFileSync(this.path, "utf8"));
+      if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.streams)) throw Error();
+      const streams = value.streams.map((item: unknown): StoredLiveStream => {
+        if (
+          !isRecord(item) ||
+          typeof item.name !== "string" ||
+          !LIVE_STREAM_NAME_PATTERN.test(item.name) ||
+          typeof item.key !== "string" ||
+          item.key.length < 16 ||
+          typeof item.createdAt !== "number"
+        ) {
+          throw Error();
+        }
+        return { name: item.name, key: item.key, createdAt: item.createdAt };
+      });
+      if (new Set(streams.map((stream) => stream.name)).size !== streams.length) throw Error();
+      return streams;
+    } catch {
+      throw new LiveStreamStoreError(503, "Live streams unavailable; repair live-streams.json");
+    }
+  }
+
+  add(name: string): StoredLiveStream {
+    if (!LIVE_STREAM_NAME_PATTERN.test(name)) {
+      throw new LiveStreamStoreError(
+        400,
+        "A stream name is 1–32 lowercase letters, digits and hyphens, starting with a letter or digit",
+      );
+    }
+    const streams = this.list();
+    if (streams.some((stream) => stream.name === name)) {
+      throw new LiveStreamStoreError(409, `Stream ${name} already exists`);
+    }
+    if (streams.length >= MAX_LIVE_STREAMS) {
+      throw new LiveStreamStoreError(400, `A server keeps at most ${MAX_LIVE_STREAMS} streams`);
+    }
+    const stream: StoredLiveStream = {
+      name,
+      key: `${name}-${randomBytes(16).toString("base64url")}`,
+      createdAt: Date.now(),
+    };
+    this.persist([...streams, stream]);
+    return stream;
+  }
+
+  /** False when no stream has that name. */
+  remove(name: string): boolean {
+    const streams = this.list();
+    const remaining = streams.filter((stream) => stream.name !== name);
+    if (remaining.length === streams.length) return false;
+    this.persist(remaining);
+    return true;
+  }
+
+  private persist(streams: StoredLiveStream[]): void {
+    try {
+      writeFileAtomic(this.path, JSON.stringify({ version: 1, streams }), { durable: true });
+    } catch {
+      throw new LiveStreamStoreError(503, "Live streams unavailable; write failed");
+    }
+  }
+}

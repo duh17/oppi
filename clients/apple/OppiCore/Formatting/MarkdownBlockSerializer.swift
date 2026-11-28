@@ -160,6 +160,9 @@ enum MarkdownBlockSerializer {
                 return "![[\(embed.reference.target)|\(label)]]"
             }
             return "![[\(embed.reference.target)]]"
+        case .streamEmbed(let embed):
+            let alt = [embed.label, embed.size?.markup].compactMap { $0 }.joined(separator: "|")
+            return "![\(alt)](\(MarkdownStreamEmbed.scheme):\(embed.name))"
         case .softBreak:
             return inTableCell ? " " : "\n"
         case .hardBreak:

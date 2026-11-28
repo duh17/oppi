@@ -9,7 +9,7 @@ import UIKit
 /// server's, and Server Settings tracks it so a server switch closes it.
 @MainActor
 final class ServerFeaturesViewController: ListScreenController<ServerFeaturesViewController.Section, ServerFeaturesViewController.Item> {
-    enum Section: Hashable, Sendable { case presets, screens, schedules, mcp, terminal, rex, panes }
+    enum Section: Hashable, Sendable { case presets, screens, schedules, mcp, terminal, rex, panes, streams }
 
     enum Item: Hashable, Sendable {
         case feature(ServerFeature)
@@ -25,6 +25,7 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
         (.terminal, [.terminal, .herdr]),
         (.rex, [.rex]),
         (.panes, [.browserPane]),
+        (.streams, [.liveStreams]),
     ]
 
     let server: PairedServer
@@ -86,6 +87,8 @@ final class ServerFeaturesViewController: ListScreenController<ServerFeaturesVie
             String(localized: "Hides Rex in the sidebar, new panes and Rex links. Rex terminals already open stay.")
         case .panes:
             String(localized: "With Web Pages in Panes off, web links open in a sheet.")
+        case .streams:
+            String(localized: "Programs on this server's Mac can publish video (RTMP, on 127.0.0.1 only) for this server's devices to watch. Off by default; add a stream with oppi stream add.")
         case .presets:
             nil
         }

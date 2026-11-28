@@ -92,6 +92,7 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "list, launch, inspect, message, resume, fork, and stop sessions",
       },
       { name: "schedule", summary: "create and run scheduled agent work" },
+      { name: "stream", summary: "add, list, and remove live streams the app can watch" },
       { name: "agent", summary: "create, inspect, update, archive, and launch saved Agents" },
       {
         name: "extensions",
@@ -107,7 +108,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Default output is terminal-friendly for humans and agents; use '--json' for strict machine parsing.",
-      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, and layout are available during setup; quota, models, workspace, worktree, session, Agent, schedule, devices, and wait commands require local owner credentials and a running server.",
+      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, and layout are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, devices, and wait commands require local owner credentials and a running server.",
       "Use '<noun> help' or '<command> --help' for flags and deeper examples.",
       "Use '--json' with help for an agent-readable description of the same topic.",
     ],
@@ -630,6 +631,41 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       "These short jargon phrases are hints, not replacements or guaranteed corrections. Humans and sessions share the same lists via CLI/HTTP or iPhone Server Settings. At most 100 saved phrases per scope, 256 UTF-8 bytes per phrase; take limits also include 8192 total UTF-8 bytes. Add reports skipped duplicates, phrase-bytes, and cap overflows.",
       "Server dictation requires a separate default-off iPhone opt-in to send selected phrases to the paired server and its configured ASR provider.",
+    ],
+  },
+  {
+    path: ["stream"],
+    title: "Live streams",
+    summary:
+      "Define live streams: a local program publishes RTMP to the server on 127.0.0.1, and paired devices watch it in the app.",
+    usage: "oppi stream add <name> | list | remove <name> [--json]",
+    subcommands: [
+      { name: "add <name>", summary: "define a stream; prints its push URL and producer commands" },
+      { name: "list", summary: "list streams, their state and push URLs, and the listener" },
+      {
+        name: "remove <name>",
+        summary: "remove a stream; its viewers end and its publisher drops",
+      },
+    ],
+    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "Needs the Live Streams switch (off by default): Server Settings → Features, or 'oppi config set features.liveStreams true'. The RTMP listener binds 127.0.0.1 only, on liveStreams.rtmpPort (default 1935), while the switch is on and a stream exists.",
+      "A name is 1–32 lowercase letters, digits and hyphens. The push URL's key only publishes; it never goes to a device and grants no viewing.",
+      "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",
+      "Open a stream in the app with oppi://stream/<name>; show it in Markdown with ![label](stream:<name>).",
+    ],
+    examples: [
+      { command: "oppi stream add sim" },
+      {
+        command:
+          "idb video-stream --udid <udid> --format mjpeg --fps 30 | ffmpeg -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 -f mjpeg -i - -fps_mode passthrough -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'",
+      },
+      {
+        command:
+          "ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'",
+      },
+      { command: "oppi stream list --json" },
+      { command: "oppi stream remove sim" },
     ],
   },
   {

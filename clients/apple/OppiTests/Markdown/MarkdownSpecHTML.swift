@@ -116,6 +116,7 @@ enum MarkdownSpecHTML {
         case .audioEmbed(let embed): "<audio src=\"\(escape(embed.reference.target))\"></audio>"
         case .usdzEmbed(let embed): "<model src=\"\(escape(embed.reference.target))\"></model>"
         case .dataEmbed(let embed): "<object data=\"\(escape(embed.reference.target))\"></object>"
+        case .streamEmbed(let embed): "<video src=\"stream:\(escape(embed.name))\"></video>"
         case .softBreak: "\n"
         case .hardBreak: "<br />\n"
         case .html(let raw): raw

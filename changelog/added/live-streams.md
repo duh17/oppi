@@ -1,0 +1,3 @@
+- **Server:** **Live Streams** (a feature switch, off by default) takes RTMP publishes on `127.0.0.1` from programs on the server's Mac, such as the iOS Simulator through `idb` and ffmpeg, a headless browser, OBS or rec-rs, and relays them to paired devices. `oppi stream add|list|remove` manages streams and prints each one's push URL and producer commands. See [Live streams](docs/live-streams.md).
+- **Client:** `oppi://stream/<name>` opens a live stream, full screen on iPhone and in a pane on iPad, and `![Simulator](stream:sim)` shows one in place in a reply or a Markdown or Org note. A live view connects only while it is on screen; an export shows a card.
+- **Agents:** The Mobile Output Guide teaches `![label](stream:<name>)`.

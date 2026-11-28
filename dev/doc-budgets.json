@@ -30,12 +30,12 @@
       "reason": "Content access and current-file routes, workspace file edit sessions and drafts, launch and Quick Session intake. 676 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-server.md": {
-      "words": 1740,
-      "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15); headroom max(15%, 100 words)."
+      "words": 1760,
+      "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15), plus 11 for the live streams page's row (2026-11-28); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
-      "words": 840,
-      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens stream included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26) and 29 for the export-only credential refusal (2026-11-27); headroom max(15%, 100 words)."
+      "words": 860,
+      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens and live stream lanes included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26), 29 for the export-only credential refusal (2026-11-27) and 9 for the live stream lane's row (2026-11-28); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/code-map.md": {
       "words": 450,
@@ -92,6 +92,10 @@
     "dev/architecture-server/plugin-screens.md": {
       "words": 420,
       "reason": "Plugin screen owners on both sides, the stream's invariants, the generic-UI guard, and their tests. About 330 words; headroom max(15%, 100 words)."
+    },
+    "dev/architecture-server/live-streams.md": {
+      "words": 690,
+      "reason": "Live stream owners on both sides (store, listener, ingest, FLV tags, relay, media header, routes, CLI; the app's client, player, decoder, route and Markdown embed), the invariants agents break (loopback only, key handling, device-only lane, backlog cap, final ends, the sample attachments), and their tests. 590 words; headroom max(15%, 100 words)."
     }
   }
 }

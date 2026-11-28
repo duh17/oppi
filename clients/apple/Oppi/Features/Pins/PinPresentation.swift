@@ -17,7 +17,7 @@ enum PinKind: Int, Hashable, Sendable, CaseIterable {
         case .panel, .read: self = .panels
         case .files, .hostFiles: self = .folders
         case .file: self = .files
-        case .git, .commit, .local, .unsupported: return nil
+        case .git, .commit, .stream, .local, .unsupported: return nil
         }
     }
 
@@ -122,6 +122,7 @@ extension PaneRoute {
         case .panel(let session, let id): "panel:\(session):\(id)"
         case .read(let session, let url): "read:\(session):\(url)"
         case .browser(let url): "browser:\(url.absoluteString)"
+        case .stream(let name): "stream:\(name)"
         case .local(let token): "local:\(token.raw)"
         case .unsupported(let kind, _): "unsupported:\(kind)"
         }
@@ -242,6 +243,7 @@ extension PaneRoute {
         case .panel(_, let id): return id
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
+        case .stream(let name): return name
         case .git, .commit, .local, .unsupported: return ""
         }
     }

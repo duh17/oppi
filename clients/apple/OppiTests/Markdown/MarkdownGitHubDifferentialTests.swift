@@ -159,7 +159,7 @@ private enum Canonical {
             case .html(let raw): return [.text(raw)]
             case .image(let alt, _, _): return [.text(alt)]
             case .math(let math): return [.text(math.source)]
-            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed: return []
+            case .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed: return []
             }
         }
     }

@@ -1,0 +1,122 @@
+import UIKit
+
+/// What a live stream's viewer and embed say about its phase: a word in a pill over a picture
+/// that is (or is about to be) there, or a message in place of one. Words only: status is never
+/// a color alone, and nothing spins.
+struct LiveStreamStatus: Equatable {
+    var pill: String?
+    var message: String?
+    var detail: String?
+    /// Pictures are showing.
+    var live: Bool
+    /// The phase ends on its own: Retry starts it again.
+    var retries: Bool
+
+    init(_ phase: LiveStreamPlayer.Phase, name: String) {
+        pill = nil
+        message = nil
+        detail = nil
+        live = phase == .live
+        retries = false
+        switch phase {
+        case .idle:
+            break
+        case .connecting:
+            pill = String(localized: "Connecting…")
+        case .waiting:
+            pill = String(localized: "Starting…")
+        case .live:
+            pill = String(localized: "Live")
+        case .reconnecting:
+            pill = String(localized: "Reconnecting…")
+        case .notLive:
+            message = String(localized: "Not live")
+            detail = String(localized: "Nothing is publishing to \(name) right now.")
+        case .ended(.removed):
+            message = String(localized: "Stream removed")
+            detail = String(localized: "This server no longer has a stream named \(name).")
+            retries = true
+        case .ended(.off):
+            message = String(localized: "Live Streams is off")
+            detail = String(localized: "Turn it on in this server's Settings, under Features.")
+            retries = true
+        case .unavailable:
+            message = String(localized: "No stream named \(name)")
+            detail = String(localized: "Add it on the server with oppi stream add \(name).")
+            retries = true
+        }
+    }
+
+    /// The phase as a word for accessibility values and test automation.
+    static func kind(_ phase: LiveStreamPlayer.Phase) -> String {
+        switch phase {
+        case .idle: "idle"
+        case .connecting: "connecting"
+        case .waiting: "waiting"
+        case .live: "live"
+        case .notLive: "notLive"
+        case .reconnecting: "reconnecting"
+        case .ended(let reason): "ended.\(reason.rawValue)"
+        case .unavailable: "unavailable"
+        }
+    }
+}
+
+/// The status over a stream's picture: the pill at the top leading corner, and the message
+/// centered on the dark picture area. `compact` is the Markdown embed's size.
+@MainActor
+final class LiveStreamStatusOverlay: UIView {
+    private let pill = InsetLabel(insets: UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8), capsule: true)
+    private let message = UILabel()
+    private let detail = UILabel()
+    private let stack = UIStackView()
+
+    init(compact: Bool) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        pill.font = .scaled(.caption1, .semibold)
+        pill.textColor = .white
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        message.font = .scaled(compact ? .subheadline : .title3, .semibold)
+        message.textColor = .white
+        detail.font = .scaled(compact ? .caption1 : .subheadline)
+        detail.textColor = UIColor.white.withAlphaComponent(0.7)
+        for label in [message, detail] {
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.adjustsFontForContentSizeCategory = true
+        }
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = compact ? 2 : 6
+        stack.addArrangedSubview(message)
+        stack.addArrangedSubview(detail)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pill)
+        addSubview(stack)
+        let inset: CGFloat = compact ? 8 : 12
+        NSLayoutConstraint.activate([
+            pill.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: inset),
+            pill.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: inset),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -16),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func apply(_ status: LiveStreamStatus, showsDetail: Bool) {
+        pill.text = status.pill
+        pill.isHidden = status.pill == nil
+        // "Live" reads as live in red, every other word on a dark pill; the word is the status.
+        pill.backgroundColor = status.live
+            ? UIColor.systemRed.withAlphaComponent(0.9) : UIColor.black.withAlphaComponent(0.6)
+        message.text = status.message
+        message.isHidden = status.message == nil
+        detail.text = status.detail
+        detail.isHidden = !showsDetail || status.detail == nil
+    }
+}

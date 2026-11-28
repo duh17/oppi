@@ -19,7 +19,7 @@ afterAll(() => {
 import { PluginHost } from "../src/plugin-host.js";
 import { SCREEN_PAGE_MAX_BYTES, serveScreens } from "../src/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type { ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
@@ -250,12 +250,12 @@ describe("plugin screens", () => {
     ]);
     // A plugin that adds only a sidebar entry is no extension: sessions and the lists skip it.
     expect(host.plugins.map((plugin) => plugin.name)).toEqual(["things"]);
-    expect(loaded.features).toEqual(SERVER_FEATURE_PRESETS.all);
+    expect(loaded.features).toEqual(SERVER_FEATURE_DEFAULTS);
 
     // An entry whose feature is off is not listed; the switches say which are off.
     const mcpOff = await info(async () => host.screens(), { features: { mcp: false } });
     expect((mcpOff.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual(["test.first"]);
-    expect(mcpOff.features).toEqual({ ...SERVER_FEATURE_PRESETS.all, mcp: false });
+    expect(mcpOff.features).toEqual({ ...SERVER_FEATURE_DEFAULTS, mcp: false });
   });
 
   it("ends the watches of an entry whose feature turns off, and refuses new ones while it is off", async () => {

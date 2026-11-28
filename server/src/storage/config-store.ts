@@ -308,6 +308,7 @@ function normalizeConfig(
     "providerQuotas",
     "images",
     "fileEditing",
+    "liveStreams",
     "uploadStore",
   ]);
   // `extensions` held only `voice.defaultVoiceId`, and `workspaceIdleTimeoutMs`
@@ -1085,6 +1086,34 @@ function normalizeConfig(
           errors.push("config.fileEditing.hostFiles: expected boolean");
           changed = true;
         }
+      }
+    }
+  }
+
+  if ("liveStreams" in obj) {
+    const liveStreams = obj.liveStreams;
+    if (!isRecord(liveStreams)) {
+      errors.push("config.liveStreams: expected object");
+      changed = true;
+    } else {
+      if (strictUnknown) {
+        for (const key of Object.keys(liveStreams)) {
+          if (key !== "rtmpPort") errors.push(`config.liveStreams.${key}: unknown key`);
+        }
+      }
+      const port = liveStreams.rtmpPort;
+      if (port === undefined) {
+        config.liveStreams = {};
+      } else if (
+        typeof port === "number" &&
+        Number.isInteger(port) &&
+        port >= 0 &&
+        port <= 65_535
+      ) {
+        config.liveStreams = { rtmpPort: port };
+      } else {
+        errors.push("config.liveStreams.rtmpPort: expected an integer from 0 to 65535");
+        changed = true;
       }
     }
   }

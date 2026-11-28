@@ -10,7 +10,11 @@ import {
   writeJsonEnvelope,
 } from "../output.js";
 import { isRecord } from "../../json-shape.js";
-import { SERVER_FEATURE_PRESETS, SERVER_FEATURES } from "../../server-features.js";
+import {
+  SERVER_FEATURE_DEFAULTS,
+  SERVER_FEATURE_PRESETS,
+  SERVER_FEATURES,
+} from "../../server-features.js";
 
 /** `features`: a preset name (`plainPi`, `all`) or a JSON object of switches. */
 type ConfigValueType = "string" | "number" | "boolean" | "json" | "features";
@@ -55,10 +59,14 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
       `features.${feature}`,
       {
         type: "boolean",
-        desc: `Offer ${feature} on this server (default true; restart, or switch live in the app's Server Settings)`,
+        desc: `Offer ${feature} on this server (default ${SERVER_FEATURE_DEFAULTS[feature]}; restart, or switch live in the app's Server Settings)`,
       } satisfies SettableConfigPath,
     ]),
   ),
+  "liveStreams.rtmpPort": {
+    type: "number",
+    desc: "Port of the Live Streams RTMP ingest on 127.0.0.1 (default 1935; read when the listener starts)",
+  },
   tls: { type: "json", desc: "TLS config JSON object" },
   "tls.mode": { type: "string", desc: "TLS mode" },
   "tls.certPath": { type: "string", desc: "Manual TLS certificate path" },
@@ -292,6 +300,7 @@ export function cmdConfig(
             key.startsWith("experimental.") ||
             key === "features" ||
             key.startsWith("features.") ||
+            key.startsWith("liveStreams.") ||
             key === "push" ||
             key.startsWith("push.") ||
             key === "providerQuotas" ||

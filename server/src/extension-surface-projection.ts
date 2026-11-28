@@ -143,6 +143,8 @@ export function tileTitle(tile: ExtensionUISurfaceTile): string {
       return route.url;
     case "browser":
       return new URL(route.url).host;
+    case "stream":
+      return route.name;
     case "git":
     case "commit":
       return tile.link;

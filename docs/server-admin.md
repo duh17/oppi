@@ -30,6 +30,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `uploadStore.maxFileBytes`, `uploadStore.maxTurnBytes` | [Attachment](#attachment-uploads) caps |
 | `images.autoResize` | Phones resize images over 2000 px before upload (default `true`) |
 | `fileEditing.hostFiles` | Let paired devices edit [home files](viewers.md#home-files) (default `true`) |
+| `liveStreams.rtmpPort` | The port [live streams](live-streams.md) are published to on `127.0.0.1` (default `1935`) |
 | `auth.tailscalePairing` | Tailscale pairing (default `true`) |
 | `auth.module` | An [auth module](#auth-module) |
 | `providerQuotas.openaiUseCodexPlan` | [Provider quotas](provider-quotas.md#openai) |

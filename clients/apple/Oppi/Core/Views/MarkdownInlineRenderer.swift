@@ -157,6 +157,12 @@ enum MarkdownInlineRenderer {
                 appendEmbed(embed.displayLabel, embed.reference, context)
             case .dataEmbed(let embed):
                 appendEmbed(embed.displayLabel, embed.reference, context)
+            case .streamEmbed(let embed):
+                var link = context
+                link.isLink = true
+                link.url = URL(string: embed.link)
+                link.underline = false
+                appendText(embed.displayLabel, link)
             case .softBreak:
                 appendText(style.faces == nil ? "\n" : " ", context)
             case .hardBreak:

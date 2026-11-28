@@ -13,7 +13,7 @@ import { validateDictionaryPhrases } from "../storage/dictation-dictionary-store
 import { validatePinOrder, type PinOrderEntry } from "../storage/pins-store.js";
 import {
   parseFeaturePatch,
-  SERVER_FEATURE_PRESETS,
+  SERVER_FEATURE_DEFAULTS,
   type ServerFeaturePatch,
 } from "../server-features.js";
 import type { IconChoice, PushEvent, WorkspaceSandboxConfig } from "../types.js";
@@ -289,7 +289,7 @@ const SETTINGS = {
   features: {
     scope: "server",
     storage: "config",
-    default: SERVER_FEATURE_PRESETS.all as ServerFeaturePatch,
+    default: SERVER_FEATURE_DEFAULTS as ServerFeaturePatch,
     revisioned: false,
     validate: (value: unknown): ServerFeaturePatch => {
       const patch = parseFeaturePatch(value, "refuse");

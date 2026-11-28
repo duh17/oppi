@@ -1,0 +1,538 @@
+/**
+ * The loopback RTMP ingest: a publish-only RTMP server for local producers (ffmpeg, OBS,
+ * rec-rs, GStreamer, an `idb` simulator stream through ffmpeg). It binds 127.0.0.1 only, and
+ * refuses a connection from anywhere else, so nothing off this Mac can publish.
+ *
+ * Written here rather than taken from a package because the publish side is small and fixed:
+ * the plain handshake, chunk stream reassembly, the AMF0 `connect` / `createStream` /
+ * `publish` exchange, and FLV video tags (`flv-video.ts`). RTMP playback, RTMPS, AMF3 objects,
+ * and the digest handshake are not served: ffmpeg, librtmp (OBS) and GStreamer accept the plain
+ * handshake from a server whose S1 version is zero.
+ *
+ * A publish names its stream by key (`rtmp://127.0.0.1:<port>/live/<key>`); an unknown key is
+ * refused with `NetStream.Publish.BadName` and the connection closes. The key is never logged.
+ * Audio and data messages (`onMetaData`) are read and dropped; the relay carries video only.
+ */
+import { createServer, type Server, type Socket } from "node:net";
+import { randomBytes } from "node:crypto";
+import { createLogger } from "../logger.js";
+import { Amf0Error, decodeAmf0, encodeAmf0, type Amf0Encodable, type Amf0Value } from "./amf0.js";
+import { parseVideoTag } from "./flv-video.js";
+import type { LiveStreamRelay, PublishSink } from "./relay.js";
+
+const log = createLogger({ base: { component: "live_streams" } });
+
+const HANDSHAKE_SIZE = 1536;
+const RTMP_VERSION = 3;
+/** Larger than any access unit a producer sends; a bigger message ends the connection. */
+const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+const MAX_CHUNK_SIZE = 16 * 1024 * 1024;
+const MAX_CHUNK_STREAMS = 64;
+const MAX_CONNECTIONS = 16;
+const OUT_CHUNK_SIZE = 4096;
+const WINDOW_ACK_SIZE = 5_000_000;
+/** From accept to `NetStream.Publish.Start`. */
+const PUBLISH_DEADLINE_MS = 10_000;
+/** A publisher that sends nothing this long has stalled. */
+const IDLE_TIMEOUT_MS = 30_000;
+/** How long a refused publisher has to read its answer and hang up. */
+const REFUSAL_LINGER_MS = 2_000;
+
+const MSG_SET_CHUNK_SIZE = 1;
+const MSG_ABORT = 2;
+const MSG_USER_CONTROL = 4;
+const MSG_WINDOW_ACK_SIZE = 5;
+const MSG_SET_PEER_BANDWIDTH = 6;
+const MSG_ACK = 3;
+const MSG_VIDEO = 9;
+const MSG_AMF3_COMMAND = 17;
+const MSG_AMF0_COMMAND = 20;
+const USER_PING_REQUEST = 6;
+const USER_PING_RESPONSE = 7;
+
+const CONTROL_CHUNK_STREAM = 2;
+const COMMAND_CHUNK_STREAM = 3;
+const STATUS_CHUNK_STREAM = 5;
+const PUBLISH_STREAM_ID = 1;
+
+class ProtocolError extends Error {}
+
+export function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  const v4 = address.startsWith("::ffff:") ? address.slice(7) : address;
+  return v4.startsWith("127.") || address === "::1";
+}
+
+export class RtmpIngest {
+  private server: Server | undefined;
+  private readonly connections = new Set<RtmpConnection>();
+
+  constructor(private readonly relay: Pick<LiveStreamRelay, "publish">) {}
+
+  get listening(): boolean {
+    return this.server?.listening === true;
+  }
+
+  /** Binds 127.0.0.1:`port` (0 picks one) and resolves with the bound port. */
+  async listen(port: number): Promise<number> {
+    if (this.server) throw new Error("RTMP ingest is already listening");
+    const server = createServer((socket) => this.accept(socket));
+    server.maxConnections = MAX_CONNECTIONS;
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen({ host: "127.0.0.1", port, exclusive: true }, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    server.on("error", (error) => log.warn("live_stream.ingest_error", { error: error.message }));
+    this.server = server;
+    const address = server.address();
+    return typeof address === "object" && address ? address.port : port;
+  }
+
+  /** Stops listening and drops every connection; their publishes end. */
+  async close(): Promise<void> {
+    const server = this.server;
+    this.server = undefined;
+    for (const connection of this.connections) connection.destroy();
+    if (!server) return;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  private accept(socket: Socket): void {
+    if (!isLoopbackAddress(socket.remoteAddress)) {
+      log.warn("live_stream.ingest_refused_remote", { address: socket.remoteAddress });
+      socket.destroy();
+      return;
+    }
+    const connection = new RtmpConnection(socket, this.relay, () =>
+      this.connections.delete(connection),
+    );
+    this.connections.add(connection);
+  }
+}
+
+interface ChunkStream {
+  timestamp: number;
+  delta: number;
+  length: number;
+  typeId: number;
+  streamId: number;
+  extended: boolean;
+  message: Buffer | undefined;
+  received: number;
+}
+
+class RtmpConnection {
+  private input: Buffer = Buffer.alloc(0);
+  private phase: "c0c1" | "c2" | "chunks" = "c0c1";
+  private inChunkSize = 128;
+  private outChunkSize = 128;
+  private readonly chunkStreams = new Map<number, ChunkStream>();
+  private bytesReceived = 0;
+  private lastAck = 0;
+  private peerWindowAckSize = 0;
+  private connected = false;
+  private sink: PublishSink | undefined;
+  private closed = false;
+  /** Refused: the answer is being written, and nothing more is read. */
+  private ending = false;
+  private readonly deadline: ReturnType<typeof setTimeout>;
+
+  constructor(
+    private readonly socket: Socket,
+    private readonly relay: Pick<LiveStreamRelay, "publish">,
+    private readonly onClose: () => void,
+  ) {
+    socket.setNoDelay(true);
+    this.deadline = setTimeout(() => this.destroy("publish_timeout"), PUBLISH_DEADLINE_MS);
+    socket.on("data", (data: Buffer) => this.onData(data));
+    socket.on("error", () => this.destroy());
+    socket.on("close", () => this.destroy());
+    socket.on("timeout", () => this.destroy("idle_timeout"));
+  }
+
+  destroy(reason?: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.deadline);
+    if (reason) log.info("live_stream.ingest_closed", { reason, stream: this.sink?.name });
+    if (this.sink) {
+      log.info("live_stream.publish_ended", { stream: this.sink.name });
+      this.sink.end();
+      this.sink = undefined;
+    }
+    this.socket.destroy();
+    this.onClose();
+  }
+
+  private onData(data: Buffer): void {
+    if (this.closed || this.ending) return;
+    this.bytesReceived += data.length;
+    this.input = this.input.length === 0 ? data : Buffer.concat([this.input, data]);
+    try {
+      let offset = 0;
+      if (this.phase === "c0c1") offset = this.readC0C1(offset);
+      if (this.phase === "c2") offset = this.readC2(offset);
+      if (this.phase === "chunks") offset = this.readChunks(offset);
+      if (this.closed || this.ending) return;
+      // Keep only what is not consumed yet, copied so a large read is not retained.
+      this.input =
+        offset >= this.input.length ? Buffer.alloc(0) : Buffer.from(this.input.subarray(offset));
+      this.acknowledge();
+    } catch (error) {
+      const detail = error instanceof ProtocolError || error instanceof Amf0Error;
+      log.warn("live_stream.ingest_protocol_error", {
+        stream: this.sink?.name,
+        error: detail ? (error as Error).message : String(error),
+      });
+      this.destroy();
+    }
+  }
+
+  /** C0 and C1 in, S0, S1 and S2 out. Returns the offset after them, or `offset` to wait. */
+  private readC0C1(offset: number): number {
+    if (this.input.length - offset < 1 + HANDSHAKE_SIZE) return offset;
+    if (this.input[offset] !== RTMP_VERSION) {
+      throw new ProtocolError(`RTMP version ${this.input[offset]} is not supported`);
+    }
+    const c1 = this.input.subarray(offset + 1, offset + 1 + HANDSHAKE_SIZE);
+    const s1 = Buffer.alloc(HANDSHAKE_SIZE);
+    // Time and a zero version: the plain handshake, which clients do not digest-check.
+    randomBytes(HANDSHAKE_SIZE - 8).copy(s1, 8);
+    const s2 = Buffer.from(c1);
+    s2.writeUInt32BE(Math.floor(performance.now()) >>> 0, 4);
+    this.socket.write(Buffer.concat([Buffer.from([RTMP_VERSION]), s1, s2]));
+    this.phase = "c2";
+    return offset + 1 + HANDSHAKE_SIZE;
+  }
+
+  /** C2 is the client's echo of S1; nothing in it is checked. */
+  private readC2(offset: number): number {
+    if (this.input.length - offset < HANDSHAKE_SIZE) return offset;
+    this.phase = "chunks";
+    return offset + HANDSHAKE_SIZE;
+  }
+
+  /** Every whole chunk from `offset`; returns where the first incomplete one starts. */
+  private readChunks(start: number): number {
+    const buf = this.input;
+    let offset = start;
+    while (!this.closed && !this.ending) {
+      let p = offset;
+      if (buf.length - p < 1) break;
+      const first = buf.readUInt8(p);
+      const fmt = first >> 6;
+      let csid = first & 0x3f;
+      p += 1;
+      if (csid === 0) {
+        if (buf.length - p < 1) break;
+        csid = 64 + buf.readUInt8(p);
+        p += 1;
+      } else if (csid === 1) {
+        if (buf.length - p < 2) break;
+        csid = 64 + buf.readUInt16LE(p);
+        p += 2;
+      }
+      const headerLength = fmt === 0 ? 11 : fmt === 1 ? 7 : fmt === 2 ? 3 : 0;
+      if (buf.length - p < headerLength) break;
+
+      let stream = this.chunkStreams.get(csid);
+      if (!stream) {
+        if (fmt !== 0) throw new ProtocolError("A chunk stream must start with a full header");
+        if (this.chunkStreams.size >= MAX_CHUNK_STREAMS) {
+          throw new ProtocolError("Too many chunk streams");
+        }
+        stream = {
+          timestamp: 0,
+          delta: 0,
+          length: 0,
+          typeId: 0,
+          streamId: 0,
+          extended: false,
+          message: undefined,
+          received: 0,
+        };
+        this.chunkStreams.set(csid, stream);
+      }
+
+      let timestamp = 0;
+      let length = stream.length;
+      let typeId = stream.typeId;
+      let streamId = stream.streamId;
+      if (fmt <= 2) {
+        timestamp = buf.readUIntBE(p, 3);
+        p += 3;
+      }
+      if (fmt <= 1) {
+        length = buf.readUIntBE(p, 3);
+        typeId = buf.readUInt8(p + 3);
+        p += 4;
+      }
+      if (fmt === 0) {
+        streamId = buf.readUInt32LE(p);
+        p += 4;
+      }
+      const extended = fmt <= 2 ? timestamp === 0xffffff : stream.extended;
+      if (extended) {
+        if (buf.length - p < 4) break;
+        if (fmt <= 2) timestamp = buf.readUInt32BE(p);
+        p += 4;
+      }
+      // A full or type 1/2 header starts a message; a type 3 header continues one, or starts
+      // the next with the same header and delta.
+      const continuing = fmt === 3 ? stream.message : undefined;
+      if (!continuing && length > MAX_MESSAGE_BYTES) {
+        throw new ProtocolError(`Message of ${length} bytes is too large`);
+      }
+      const remaining = continuing ? stream.length - stream.received : length;
+      const size = Math.min(this.inChunkSize, remaining);
+      if (buf.length - p < size) break;
+
+      let message = continuing;
+      if (!message) {
+        if (fmt === 0) {
+          stream.timestamp = timestamp;
+          stream.delta = 0;
+        } else if (fmt === 3) {
+          stream.timestamp = (stream.timestamp + stream.delta) >>> 0;
+        } else {
+          stream.delta = timestamp;
+          stream.timestamp = (stream.timestamp + timestamp) >>> 0;
+        }
+        stream.length = length;
+        stream.typeId = typeId;
+        stream.streamId = streamId;
+        message = Buffer.allocUnsafe(length);
+        stream.message = message;
+        stream.received = 0;
+      }
+      stream.extended = extended;
+      buf.copy(message, stream.received, p, p + size);
+      stream.received += size;
+      offset = p + size;
+      if (stream.received === stream.length) {
+        stream.message = undefined;
+        stream.received = 0;
+        this.dispatch(stream.typeId, stream.streamId, stream.timestamp, message);
+      }
+    }
+    return offset;
+  }
+
+  private dispatch(typeId: number, streamId: number, timestamp: number, message: Buffer): void {
+    switch (typeId) {
+      case MSG_SET_CHUNK_SIZE: {
+        if (message.length < 4) throw new ProtocolError("Short Set Chunk Size");
+        const size = message.readUInt32BE(0) & 0x7fffffff;
+        if (size < 1 || size > MAX_CHUNK_SIZE) throw new ProtocolError(`Chunk size ${size}`);
+        this.inChunkSize = size;
+        return;
+      }
+      case MSG_ABORT:
+        if (message.length >= 4) {
+          const stream = this.chunkStreams.get(message.readUInt32BE(0));
+          if (stream) {
+            stream.message = undefined;
+            stream.received = 0;
+          }
+        }
+        return;
+      case MSG_WINDOW_ACK_SIZE:
+        if (message.length >= 4) this.peerWindowAckSize = message.readUInt32BE(0);
+        return;
+      case MSG_USER_CONTROL:
+        if (message.length >= 6 && message.readUInt16BE(0) === USER_PING_REQUEST) {
+          const pong = Buffer.alloc(6);
+          pong.writeUInt16BE(USER_PING_RESPONSE, 0);
+          message.copy(pong, 2, 2, 6);
+          this.send(CONTROL_CHUNK_STREAM, MSG_USER_CONTROL, 0, pong);
+        }
+        return;
+      case MSG_VIDEO:
+        this.onVideo(timestamp, message);
+        return;
+      case MSG_AMF0_COMMAND:
+        this.onCommand(streamId, decodeAmf0(message));
+        return;
+      case MSG_AMF3_COMMAND:
+        // An AMF3 command message holds AMF0 values after a format byte of 0.
+        if (message[0] === 0) this.onCommand(streamId, decodeAmf0(message.subarray(1)));
+        return;
+      default:
+        // Acknowledgements, peer bandwidth, audio, data (`onMetaData`), shared objects and
+        // aggregates: nothing the relay uses.
+        return;
+    }
+  }
+
+  private onCommand(streamId: number, values: Amf0Value[]): void {
+    const [name, transaction] = values;
+    if (typeof name !== "string") return;
+    const txn = typeof transaction === "number" ? transaction : 0;
+    if (!this.connected && name !== "connect") {
+      throw new ProtocolError(`${name} before connect`);
+    }
+    switch (name) {
+      case "connect": {
+        if (this.connected) return;
+        this.connected = true;
+        const options = values[2];
+        const encoding =
+          options !== null && typeof options === "object" && !Array.isArray(options)
+            ? (options as Record<string, Amf0Value>).objectEncoding
+            : undefined;
+        const ack = Buffer.alloc(4);
+        ack.writeUInt32BE(WINDOW_ACK_SIZE);
+        this.send(CONTROL_CHUNK_STREAM, MSG_WINDOW_ACK_SIZE, 0, ack);
+        const bandwidth = Buffer.alloc(5);
+        bandwidth.writeUInt32BE(WINDOW_ACK_SIZE);
+        bandwidth[4] = 2; // Dynamic.
+        this.send(CONTROL_CHUNK_STREAM, MSG_SET_PEER_BANDWIDTH, 0, bandwidth);
+        const chunkSize = Buffer.alloc(4);
+        chunkSize.writeUInt32BE(OUT_CHUNK_SIZE);
+        this.send(CONTROL_CHUNK_STREAM, MSG_SET_CHUNK_SIZE, 0, chunkSize);
+        this.outChunkSize = OUT_CHUNK_SIZE;
+        this.command(
+          0,
+          "_result",
+          txn,
+          { fmsVer: "FMS/3,0,1,123", capabilities: 31 },
+          {
+            level: "status",
+            code: "NetConnection.Connect.Success",
+            description: "Connection succeeded.",
+            objectEncoding: typeof encoding === "number" ? encoding : 0,
+          },
+        );
+        return;
+      }
+      case "releaseStream":
+      case "FCPublish":
+        if (txn > 0) this.command(0, "_result", txn, null);
+        return;
+      case "createStream":
+        this.command(0, "_result", txn, null, PUBLISH_STREAM_ID);
+        return;
+      case "publish":
+        this.onPublish(streamId, values[3]);
+        return;
+      case "FCUnpublish":
+      case "deleteStream":
+      case "closeStream":
+        if (this.sink) {
+          log.info("live_stream.publish_ended", { stream: this.sink.name });
+          this.sink.end();
+          this.sink = undefined;
+        }
+        return;
+      case "play":
+      case "play2":
+        this.status(
+          streamId,
+          "error",
+          "NetStream.Play.Failed",
+          "This server only takes publishes.",
+        );
+        this.closeAfterWrite("play_refused");
+        return;
+      default:
+        return;
+    }
+  }
+
+  private onPublish(streamId: number, rawName: Amf0Value): void {
+    if (this.sink) throw new ProtocolError("A connection publishes once");
+    // A publish name may carry a query (`key?vhost=…`); the key is the part before it.
+    const key = typeof rawName === "string" ? (rawName.split("?")[0] ?? "") : "";
+    const sink = this.relay.publish(key, () => this.destroy("stream_closed"));
+    if (typeof sink === "string") {
+      log.warn("live_stream.publish_refused", { reason: sink });
+      this.status(
+        streamId,
+        "error",
+        "NetStream.Publish.BadName",
+        sink === "busy" ? "This stream already has a publisher." : "Unknown stream key.",
+      );
+      this.closeAfterWrite();
+      return;
+    }
+    this.sink = sink;
+    clearTimeout(this.deadline);
+    this.socket.setTimeout(IDLE_TIMEOUT_MS);
+    log.info("live_stream.publish_started", { stream: sink.name });
+    this.status(streamId, "status", "NetStream.Publish.Start", `Publishing ${sink.name}.`);
+  }
+
+  private onVideo(timestamp: number, message: Buffer): void {
+    const sink = this.sink;
+    if (!sink) return;
+    const tag = parseVideoTag(message);
+    switch (tag.kind) {
+      case "config":
+        sink.config(tag.codec, tag.record);
+        return;
+      case "frame":
+        sink.frame(tag.codec, tag.keyframe, timestamp, tag.cts, tag.data);
+        return;
+      case "none":
+        return;
+      case "unsupported":
+        log.warn("live_stream.unsupported_video", { stream: sink.name, detail: tag.detail });
+        this.destroy("unsupported_video");
+        return;
+    }
+  }
+
+  /** Acknowledges the publisher's bytes each time a window of them has arrived. */
+  private acknowledge(): void {
+    if (this.peerWindowAckSize <= 0 || this.phase !== "chunks") return;
+    if (this.bytesReceived - this.lastAck < this.peerWindowAckSize) return;
+    this.lastAck = this.bytesReceived;
+    const sequence = Buffer.alloc(4);
+    sequence.writeUInt32BE(this.bytesReceived >>> 0);
+    this.send(CONTROL_CHUNK_STREAM, MSG_ACK, 0, sequence);
+  }
+
+  private command(streamId: number, ...values: Amf0Encodable[]): void {
+    this.send(COMMAND_CHUNK_STREAM, MSG_AMF0_COMMAND, streamId, encodeAmf0(values));
+  }
+
+  private status(streamId: number, level: string, code: string, description: string): void {
+    this.send(
+      STATUS_CHUNK_STREAM,
+      MSG_AMF0_COMMAND,
+      streamId,
+      encodeAmf0(["onStatus", 0, null, { level, code, description }]),
+    );
+  }
+
+  /** One message as chunks: a full header, then type 3 continuation headers. */
+  private send(csid: number, typeId: number, streamId: number, payload: Buffer): void {
+    if (this.closed) return;
+    const parts: Buffer[] = [];
+    const header = Buffer.alloc(12);
+    header[0] = csid;
+    header.writeUIntBE(payload.length, 4, 3);
+    header[7] = typeId;
+    header.writeUInt32LE(streamId, 8);
+    parts.push(header);
+    for (let offset = 0; offset < payload.length; offset += this.outChunkSize) {
+      if (offset > 0) parts.push(Buffer.from([0xc0 | csid]));
+      parts.push(payload.subarray(offset, offset + this.outChunkSize));
+    }
+    this.socket.write(Buffer.concat(parts));
+  }
+
+  /**
+   * Half-closes after the answer and waits for the publisher to hang up. Destroying at once,
+   * with its later bytes unread, would reset the connection, and a reset can drop the answer
+   * before the publisher reads it.
+   */
+  private closeAfterWrite(reason?: string): void {
+    this.ending = true;
+    this.socket.end();
+    setTimeout(() => this.destroy(reason), REFUSAL_LINGER_MS).unref();
+  }
+}

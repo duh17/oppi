@@ -1,0 +1,118 @@
+import Foundation
+import Testing
+import UIKit
+@testable import Oppi
+
+/// A live stream in a document follows the file embed rules: `![label](stream:name)` and
+/// `![[stream:name]]` show it in place, without the bang they link to its viewer, in a table cell
+/// they link, and an Org stream link without a description shows it too. In an export it is a
+/// still card that never asks for a stream; live, it streams through the window's app root and
+/// a tap opens the stream.
+@Suite("Markdown live stream embed")
+@MainActor
+struct MarkdownLiveStreamEmbedTests {
+    private func segments(_ markdown: String) -> [FlatSegment] {
+        FlatSegment.build(from: parseCommonMark(markdown), themeID: .dark, serverID: "server-1", workspaceID: "ws")
+    }
+
+    private func streams(_ segments: [FlatSegment]) -> [MarkdownStreamEmbed] {
+        segments.compactMap { if case .liveStream(let embed) = $0 { embed } else { nil } }
+    }
+
+    private func links(_ segments: [FlatSegment]) -> [String] {
+        segments.flatMap { segment -> [String] in
+            guard case .text(let text) = segment else { return [] }
+            return text.runs.compactMap(\.link).map(\.absoluteString)
+        }
+    }
+
+    @Test func bothDialectsEmbedAStreamOfTheDocumentsServer() {
+        let built = segments("![Simulator](stream:sim)\n\n![[stream:desk-2|Desk|300x200]]\n\n![[stream:sim]]")
+        #expect(streams(built) == [
+            MarkdownStreamEmbed(name: "sim", label: "Simulator", size: nil, serverID: "server-1"),
+            MarkdownStreamEmbed(name: "desk-2", label: "Desk", size: MarkdownEmbedSize("300x200"), serverID: "server-1"),
+            MarkdownStreamEmbed(name: "sim", label: nil, size: nil, serverID: "server-1"),
+        ])
+    }
+
+    @Test func withoutTheBangOrInACellAStreamIsALinkToItsViewer() {
+        let built = segments("[Watch](stream:sim) or [[stream:desk-2]]\n\n| Source |\n| --- |\n| ![Sim](stream:sim) |")
+        #expect(streams(built).isEmpty)
+        #expect(links(built) == ["oppi://stream/sim", "oppi://stream/desk-2"])
+        guard case .table(_, let rows, _)? = built.last,
+              case .link(_, let destination)? = rows.first?.first?.first else {
+            Issue.record("A stream embed in a cell is a link: \(built)")
+            return
+        }
+        #expect(destination == "oppi://stream/sim")
+    }
+
+    @Test func aNameTheServerWouldNotTakeIsNoStream() {
+        let built = segments("![Sim](stream:Sim_1)\n\n![[stream:]]\n\n[x](stream:a/b)")
+        #expect(streams(built).isEmpty)
+        #expect(!links(built).contains { $0.hasPrefix("oppi://stream") })
+    }
+
+    @Test func anOrgStreamLinkWithoutADescriptionShowsTheStream() {
+        let markdown = DocumentRenderPipeline.orgToMarkdown("[[stream:sim]]\n\n[[stream:sim][The simulator]]", documentPath: "notes/run.org")
+        let built = segments(markdown)
+        #expect(streams(built).map(\.name) == ["sim"])
+        #expect(links(built) == ["oppi://stream/sim"])
+    }
+
+    @Test func anExportShowsACardAndNeverAsksForAStream() throws {
+        let (root, _) = makeRecordingAppRoot()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let embed = MarkdownStreamEmbed(name: "sim", label: "Simulator", size: nil, serverID: "server-1")
+
+        let exported = NativeMarkdownLiveStreamView()
+        exported.frame = CGRect(x: 0, y: 0, width: 360, height: 203)
+        window.addSubview(exported)
+        exported.apply(embed: embed, renderingMode: .export, preferredDisplayWidth: 360)
+        exported.layoutIfNeeded()
+        exported.updatePropertiesIfNeeded()
+        #expect(exported.accessibilityValue == nil, "an export asked for a stream")
+        let shown = exported.allSubviews(of: UILabel.self)
+            .filter { !$0.isHidden && $0.superview?.isHidden == false }
+            .compactMap(\.text)
+        #expect(shown.contains("Simulator\nLive stream"), "\(shown)")
+        let pictureHidden = exported.allSubviews(of: LiveStreamPictureView.self).allSatisfy(\.isHidden)
+        #expect(pictureHidden)
+
+        // The same embed live, on screen in the same window, asks the root for its stream.
+        let live = NativeMarkdownLiveStreamView()
+        live.frame = CGRect(x: 0, y: 220, width: 360, height: 203)
+        window.addSubview(live)
+        live.apply(embed: embed, renderingMode: .live, preferredDisplayWidth: 360)
+        live.layoutIfNeeded()
+        live.updatePropertiesIfNeeded()
+        #expect(live.accessibilityValue != nil)
+        live.removeFromSuperview()
+        exported.removeFromSuperview()
+    }
+
+    @Test func tappingAnEmbedOpensItsStreamOnTheDocumentsServer() {
+        let (root, recorder) = makeRecordingAppRoot()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        let view = NativeMarkdownLiveStreamView()
+        window.addSubview(view)
+        view.apply(
+            embed: MarkdownStreamEmbed(name: "sim", label: nil, size: nil, serverID: "server-1"),
+            renderingMode: .live,
+            preferredDisplayWidth: 360
+        )
+        #expect(view.accessibilityActivate())
+        #expect(recorder.requests == [.pane(PaneLink(server: nil, route: .stream("sim")), sourceServerID: "server-1")])
+        view.removeFromSuperview()
+    }
+}
+
+private extension UIView {
+    func allSubviews<T: UIView>(of type: T.Type) -> [T] {
+        subviews.flatMap { subview in [subview as? T].compactMap { $0 } + subview.allSubviews(of: type) }
+    }
+}

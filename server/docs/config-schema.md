@@ -173,6 +173,12 @@ Controls client-side preprocessing for image attachments before upload.
 | ----------------------- | ------- | ------- | ----------- |
 | `fileEditing.hostFiles` | boolean | `true`  | When `true`, paired devices edit text files in the server account's home that no workspace, Skill, or Pi owns (`/files/current?origin=host`), outside the refusal list in [Home files](../../docs/viewers.md#home-files). When `false`, those files are read-only and their reads answer `X-Oppi-Edit-Refusal: disabled`; workspace, Skill, and Pi files still edit. Read at startup. |
 
+### Live streams
+
+| Setting                 | Type    | Default | Description |
+| ----------------------- | ------- | ------- | ----------- |
+| `liveStreams.rtmpPort`  | integer | `1935`  | The port the [live stream](../../docs/live-streams.md) RTMP ingest binds on `127.0.0.1`; `0` picks a free one. The ingest listens only while `features.liveStreams` is on and a stream exists, and reads the port when it starts listening. Streams and their publish keys are in `live-streams.json` in the data directory, managed with `oppi stream`. |
+
 ### Extensions
 
 Oppi has no extension settings. A leftover top-level `extensions` object, which held the retired `extensions.voice.defaultVoiceId`, is ignored and removed from the file the next time the server loads it.

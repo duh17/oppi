@@ -80,8 +80,9 @@ Plain Pi is chat, sessions, and files. Every larger feature is a switch in **Ser
 | **Rex** | Hides **Rex** and Rex links. Independent of Terminal. |
 | **Herdr** | A terminal on a Herdr host opens a plain shell. |
 | **Web Pages in Panes** | Web links open in a sheet instead of a pane. |
+| **Live Streams** | Off on a new server. On, programs on the server's Mac can publish video for its devices to watch ([Live streams](live-streams.md)). |
 
-**Plain Pi** turns them all off and **Turn All On** brings them back. From the host: `oppi config set features plainPi` (or `all`), or `oppi config set features.terminal false` for one, then restart.
+**Plain Pi** turns them all off and **Turn All On** turns them all on. From the host: `oppi config set features plainPi` (or `all`), or `oppi config set features.terminal false` for one, then restart.
 
 ## Workspace Settings
 

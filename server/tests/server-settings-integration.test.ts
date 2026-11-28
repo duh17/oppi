@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { Server } from "../src/server.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import { Storage } from "../src/storage.js";
 
 // The real Server wiring behind the settings routes: its model runtime and its metrics latch.
@@ -98,10 +98,10 @@ describe("settings through a running server", () => {
     expect(await capability()).toBeUndefined();
   }, 30_000);
 
-  it("switches features: every one on by default, Plain Pi turns all off, one comes back, apps hear each change", async () => {
+  it("switches features: on by default except Live Streams, Plain Pi turns all off, one comes back, apps hear each change", async () => {
     const info = async () =>
       ((await (await request("GET", "/server/info")).json()) as { features: unknown }).features;
-    expect(await info()).toEqual(SERVER_FEATURE_PRESETS.all);
+    expect(await info()).toEqual(SERVER_FEATURE_DEFAULTS);
 
     const events = await openAppEvents();
     try {

@@ -54,4 +54,5 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `/app/events/stream` | `AppEventStreamMux` | session rows, extension attention |
 | `/dictation/stream` | `DictationStreamMux` | dictation control and audio |
 | `/screens/stream` | `ScreensStreamMux` | [plugin screen](plugin-screens.md) pages |
+| `/media/v1/streams/:name` | `LiveStreams` | a [live stream](live-streams.md)'s video, paired devices only |
 | `/mirror/v1/bridge` (Unix socket only) | `PiTuiMirrorRuntime` | terminal mirror registration and commands |

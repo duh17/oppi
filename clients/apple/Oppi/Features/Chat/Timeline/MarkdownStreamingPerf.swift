@@ -158,7 +158,7 @@ enum MarkdownStreamingPerf {
             .table
         case .codeBlock, .mermaidDiagram, .vegaLiteChart, .geoJSONMap, .dataTable, .latexBlock, .layout:
             .fence
-        case .text, .thematicBreak, .image, .video, .audio, .usdz, nil:
+        case .text, .thematicBreak, .image, .video, .audio, .usdz, .liveStream, nil:
             .text
         }
     }

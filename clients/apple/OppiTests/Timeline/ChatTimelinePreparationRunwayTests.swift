@@ -1745,6 +1745,8 @@ struct ChatTimelinePreparationRunwayTests {
                 "audio"
             case .usdz:
                 "usdz"
+            case .liveStream(let embed):
+                "live-stream:\(embed.name)"
             case .mermaidDiagram(let code):
                 "mermaid:\(code)"
             case .geoJSONMap(let data):

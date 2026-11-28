@@ -11,6 +11,7 @@ The Apple clients render and control server-owned and terminal-owned Pi sessions
 | [Renderer change map](architecture-client/change-map.md) | Adding a document renderer; cleanup targets |
 | [Where to look in code](architecture-client/code-map.md) | File pointers by area |
 | [Durable conversation stream](architecture-server/durable-conversation-stream.md#apple-client) | Client replica |
+| [Live streams](architecture-server/live-streams.md#apple-client) | Client, player, decoder, viewer, embed |
 
 `ServerConnection` is the facade and cross-store workflow owner; each state machine inside it has its own owner:
 

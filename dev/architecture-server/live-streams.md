@@ -1,0 +1,38 @@
+# Live streams
+
+Part of [Oppi server architecture](../architecture-server.md). Programs on the server's Mac publish RTMP to a loopback ingest; paired devices watch over `WS /media/v1/streams/{name}`. Feature switch `liveStreams`, off by default. Wire: `protocol/live-streams.json`; user docs: `docs/live-streams.md`.
+
+## Owners
+
+| Fact | Owner |
+| --- | --- |
+| Stream names and publish keys (`<dataDir>/live-streams.json`, 0600) | `server/src/live-streams/store.ts`; only owner routes change it |
+| Listener lifecycle, lists, add and remove | `live-streams/live-streams.ts` (`LiveStreams`, composed in `server.ts`) |
+| Handshake, chunk stream, AMF0 commands, publish key check | `live-streams/rtmp-ingest.ts`, `amf0.ts` |
+| FLV video tags: legacy AVC and HEVC (id 12), Enhanced RTMP `avc1`/`hvc1` | `live-streams/flv-video.ts` |
+| Decoder configuration, keyframe group cache, per-viewer drops, control frames | `live-streams/relay.ts` |
+| The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
+| `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}` | `routes/live-streams.ts` |
+| `oppi stream add|list|remove` | `cli/commands/stream.ts` |
+
+## Invariants
+
+- The ingest binds 127.0.0.1 only, and only while the switch is on and a stream exists. It drops a non-loopback peer. A key that names no stream gets `NetStream.Publish.BadName`; the connection half-closes and lingers, because destroying it with unread input resets it and the reset can drop the answer.
+- A publish key is a local publishing name: never logged, never sent to a device (the device list has no `url`), and it opens nothing else.
+- The lane admits device `at_` principals only. The owner token gets the same 404 as an unknown stream or the switch off, before the upgrade (`server.ts`). Revocation, owner rotation and token expiry close it with the device's other sockets; it takes `auth_renew` as `media`.
+- Media frames go out with `compress: false`, one buffer per frame shared by every viewer.
+- A viewer's `bufferedAmount` never passes its cap plus one frame. The cap is about a second of the stream (512 KiB to 4 MiB), or a joiner's cached group until its backlog first drains. After a drop, the next frame a viewer gets is a keyframe. The group cache stops at 8 MiB; past it, joiners wait for the next keyframe.
+- `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
+
+## Apple client
+
+- `LiveStreamClient` (`Core/Networking`): one socket per viewer with its own pinned, routed `URLSession`, `maximumMessageSize` 16 MiB (the default 1 MiB ends the socket at a large keyframe), the connection's `StreamAuthRenewer`, and a ping keepalive. A 404 upgrade is `closed(refused:)`.
+- `LiveStreamPlayer` (`Features/LiveStreams`): one per viewer. It streams only between `setActive(true)` and `setActive(false)`: on screen, scene active, App Lock open. A decode failure reconnects, because a new socket starts at the cached keyframe.
+- `LiveStreamDecoder`: the format comes from the record's parameter sets, replaced by a keyframe's in-band sets when they differ. Samples hold only picture NAL units with 4-byte lengths, and a P-frame carries `DependsOnOthers` and `NotSync`, or the decoder takes it for a sync sample and fails it.
+- `PaneRoute.stream` is `oppi://stream/<name>` (`protocol/links.json`, decoded by both sides); `LiveStreamScreens` builds its screen as a pane root or a pushed page.
+- Markdown: `MarkdownWikiLinkRewriter` turns a `stream:<name>` bang embed into `MarkdownInline.streamEmbed`, then `FlatSegment.liveStream` and `NativeMarkdownLiveStreamView`, which gets its player from `AppRootEnvironment.liveStreamPlayer`: the timeline layer never holds a connection. An `.export` render never asks for a player.
+- `ServerFeature.isOnByDefault` is false for `liveStreams`, so a server that does not list the switch offers none.
+
+## Tests
+
+Server: `live-stream-relay.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `MarkdownLiveStreamEmbedTests`, `PaneLinkCodecTests`.

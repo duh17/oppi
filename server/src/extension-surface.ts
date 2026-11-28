@@ -791,7 +791,7 @@ function tile(value: unknown, state: SurfaceLimitState): ExtensionUISurfaceTile 
   if (decoded.link.server !== null)
     throw new SurfaceShapeError(`tile "${id}" link names a server; a tile opens on its own`);
   const route = decoded.link.route;
-  if (route.kind === "git" || route.kind === "commit")
+  if (route.kind === "git" || route.kind === "commit" || route.kind === "stream")
     throw new SurfaceShapeError(`tile "${id}" link names a route a pin cannot name`);
   try {
     validatePinRoute(route);

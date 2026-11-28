@@ -2454,6 +2454,7 @@ extension NativeFullScreenMarkdownBody {
             case .video: "video"
             case .audio: "audio"
             case .usdz: "usdz"
+            case .liveStream: "live-stream"
             case .mermaidDiagram: "mermaid"
             case .geoJSONMap: "geojson"
             case .vegaLiteChart: "vega-lite"

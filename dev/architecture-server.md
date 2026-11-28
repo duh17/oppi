@@ -12,6 +12,7 @@ The server owns sessions, workspace access, runtime configuration, and the mobil
 | [Tool inspection](architecture-server/tool-inspection.md) | Producer facts, renderer registry, full output |
 | [Durable conversation stream](architecture-server/durable-conversation-stream.md) | `attach` / `snapshot` / `update` replica wire |
 | [Durable extension UI](architecture-server/durable-extension-ui.md) | Durable dialogs, notification slots, cards, background jobs |
+| [Live streams](architecture-server/live-streams.md) | Loopback RTMP ingest, relay, the media lane, and the app's viewer |
 | [Cleanup targets and code map](architecture-server/code-map.md) | Cleanup targets, file pointers |
 
 ```mermaid

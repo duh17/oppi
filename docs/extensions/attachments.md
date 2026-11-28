@@ -83,6 +83,7 @@ In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an
 - **3D models** (`usdz`, `usd`, `usda`, `usdc`, `reality`, `stl`, `obj`, `ply`, `abc`) show in the [3D viewer](../viewers.md#3d-models). Tap **Interact** to orbit and zoom, **Expand** for full screen.
 - **Tables** (`csv`, `tsv`) show as a grid and **maps** (`geojson`, `topojson`) as a map, linked with the message's or note's charts through shared column names ([Diagrams, maps, and charts](../viewers.md#diagrams-maps-and-charts)). A table file over 5 MB or a map over 2 MB shows **Too large to draw here**.
 - In a table cell or a heading, an embed shows as a file link.
+- **Live streams:** `![label](stream:name)` or `![[stream:name]]` shows a [live stream](../live-streams.md#watch) of the server in place, by the same rules; an export shows a card.
 
 ## Rules
 

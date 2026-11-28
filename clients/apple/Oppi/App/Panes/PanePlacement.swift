@@ -22,13 +22,16 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     case rex
     /// A workspace's Git or one commit.
     case git
+    /// A live stream's viewer.
+    case stream
 
     /// The New Panes setting that picks this kind's side.
     var setting: AppPreferenceStore.NewPanes.Kind {
         switch self {
         // Git and commits are files' kin: they open where files do.
         case .file, .folder, .git: .files
-        case .webPage: .web
+        // A stream is a page to watch: it opens where web pages do.
+        case .webPage, .stream: .web
         case .sessions: .sessions
         case .terminal, .rex: .terminal
         }
@@ -39,7 +42,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     /// replaced, so another always gets an empty launcher or a new pane.
     var replacesItsKind: Bool {
         switch self {
-        case .file, .folder, .webPage, .sessions, .git: true
+        case .file, .folder, .webPage, .sessions, .git, .stream: true
         case .terminal, .rex: false
         }
     }
@@ -53,6 +56,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
         case .browser: self = .webPage
         case .sessions: self = .sessions
         case .git, .commit: self = .git
+        case .stream: self = .stream
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .browser?: self = .webPage

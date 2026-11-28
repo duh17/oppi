@@ -462,6 +462,10 @@ enum OrgToMarkdownConverter {
             if description == nil, let path = fileLinkPath(url), Self.embedsInPlace(path) {
                 return [.image(alt: "", source: path)]
             }
+            // A live stream (`[[stream:sim]]`) shows in place the same way.
+            if description == nil, MarkdownStreamEmbed.name(fromTarget: url) != nil {
+                return [.image(alt: "", source: url.trimmingCharacters(in: .whitespaces))]
+            }
             let label = description.map { convertInlines($0, context: context) } ?? [.text(url)]
             guard let destination = linkDestination(url, context: context) else {
                 // Nothing in the reader can open it: show the label, not a dead link.
@@ -516,6 +520,9 @@ enum OrgToMarkdownConverter {
         if lower.hasPrefix("http://") || lower.hasPrefix("https://")
             || lower.hasPrefix("mailto:") || lower.hasPrefix("oppi:") {
             return target
+        }
+        if let stream = MarkdownStreamEmbed.name(fromTarget: target) {
+            return MarkdownStreamEmbed.link(stream)
         }
         if lower.hasPrefix("file:") {
             return filePath(fromFileLink: String(target.dropFirst(5)))

@@ -109,7 +109,8 @@ export type ServerFeature =
   | "terminal"
   | "rex"
   | "herdr"
-  | "browserPane";
+  | "browserPane"
+  | "liveStreams";
 
 export interface ServerConfig {
   configVersion?: number;
@@ -175,7 +176,7 @@ export interface ServerConfig {
 
   /**
    * Feature switches (`server-features.ts`): whether each larger feature exists on this server, for
-   * every device. An absent key is on. Saved through `PUT /server/features` (applies at once and
+   * every device. An absent key is its default: on, except `liveStreams`. Saved through `PUT /server/features` (applies at once and
    * tells apps through `features_changed`) or `oppi config set features…` (at the next restart).
    */
   features?: Partial<Record<ServerFeature, boolean>>;
@@ -294,6 +295,12 @@ export interface ServerConfig {
   /** Image attachment preprocessing performed by clients before upload. */
   images?: {
     autoResize?: boolean;
+  };
+
+  /** Live Streams (the `liveStreams` switch): the loopback RTMP ingest. */
+  liveStreams?: {
+    /** The port the ingest binds on 127.0.0.1; default 1935, 0 picks a free one. Read when the listener starts. */
+    rtmpPort?: number;
   };
 
   /** The file editor. Read once at startup. */

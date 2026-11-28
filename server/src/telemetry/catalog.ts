@@ -341,7 +341,7 @@ const TAGS = {
   },
   stream: {
     kind: "enum",
-    values: ["session", "dictation", "app_events", "screens"],
+    values: ["session", "dictation", "app_events", "screens", "media"],
     description: "Server WebSocket stream.",
   },
   message_type: {

@@ -6,6 +6,8 @@ import Foundation
 /// Supported wiki syntax: `[[target]]`, `[[target|label]]`, and `![[target]]` /
 /// `![alt](path)` embeds of Oppi-backed image, audio, video, a 3D model, or a
 /// data file drawn as a table (`csv`, `tsv`) or a map (`geojson`, `topojson`).
+/// A `stream:<name>` target is a live stream of the document's server: the same
+/// bang embeds it in place (`MarkdownStreamEmbed`), and a link opens its viewer.
 ///
 /// The raw target stays unresolved. A workspace-relative file candidate travels
 /// beside it so tap-time resolution can compare that candidate with exact Oppi
@@ -219,7 +221,8 @@ enum MarkdownWikiLinkRewriter {
                     source: source,
                     context: context
                 ))
-            case .code, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .softBreak, .hardBreak, .html, .math:
+            case .code, .videoEmbed, .audioEmbed, .usdzEmbed, .dataEmbed, .streamEmbed, .softBreak, .hardBreak, .html,
+                 .math:
                 result.append(inline)
             }
         }
@@ -290,6 +293,10 @@ enum MarkdownWikiLinkRewriter {
         forWikiLinkContent rawContent: String,
         context: RewriteContext
     ) -> MarkdownInline? {
+        let (target, label) = wikiLinkParts(rawContent)
+        if let name = MarkdownStreamEmbed.name(fromTarget: target) {
+            return .link(children: [.text(label)], destination: MarkdownStreamEmbed.link(name))
+        }
         guard let reference = resourceReference(
             forWikiLinkContent: rawContent,
             context: context
@@ -316,6 +323,8 @@ enum MarkdownWikiLinkRewriter {
         case audio(MarkdownAudioEmbed)
         case usdz(MarkdownUSDZEmbed)
         case data(MarkdownDataEmbed)
+        /// A live stream; its label and size come from the dialect's own text.
+        case stream(name: String)
         case fileLink(MarkdownInline)
         case remoteImage(source: String)
         case failClosed
@@ -349,6 +358,13 @@ enum MarkdownWikiLinkRewriter {
             return [.usdzEmbed(embed)]
         case .data(let embed):
             return [.dataEmbed(embed)]
+        case .stream(let name):
+            return [.streamEmbed(MarkdownStreamEmbed(
+                name: name,
+                label: sized.label.isEmpty || sized.label == parsed.target ? nil : sized.label,
+                size: sized.size,
+                serverID: context.serverID
+            ))]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage, .failClosed:
@@ -387,6 +403,13 @@ enum MarkdownWikiLinkRewriter {
             return [.usdzEmbed(embed)]
         case .data(let embed):
             return [.dataEmbed(embed)]
+        case .stream(let name):
+            return [.streamEmbed(MarkdownStreamEmbed(
+                name: name,
+                label: trimmedAlt.isEmpty ? nil : trimmedAlt,
+                size: size,
+                serverID: context.serverID
+            ))]
         case .fileLink(let inline):
             return [inline]
         case .remoteImage(let remoteSource):
@@ -408,6 +431,12 @@ enum MarkdownWikiLinkRewriter {
         if let scheme = rfc3986Scheme(of: trimmed), scheme != "file" {
             if scheme == "https" || scheme == "http" {
                 return remoteImageOrFailClosedAV(trimmed)
+            }
+            if scheme == MarkdownStreamEmbed.scheme, let name = MarkdownStreamEmbed.name(fromTarget: trimmed) {
+                // Text cannot host a live picture: there it is a link to the viewer.
+                return context.embedsAsLinks
+                    ? .fileLink(.link(children: [.text(visibleLabel)], destination: MarkdownStreamEmbed.link(name)))
+                    : .stream(name: name)
             }
             return .failClosed
         }
@@ -652,6 +681,11 @@ enum MarkdownWikiLinkRewriter {
         if let scheme = rfc3986Scheme(of: rawDestination) {
             if passThroughMarkdownLinkSchemes.contains(scheme) || AgentInternalURL.schemes.contains(scheme) {
                 return passthrough
+            }
+            if scheme == MarkdownStreamEmbed.scheme {
+                return MarkdownStreamEmbed.name(fromTarget: rawDestination).map {
+                    [.link(children: children, destination: MarkdownStreamEmbed.link($0))]
+                } ?? children
             }
             if scheme != "file" {
                 return children

@@ -412,6 +412,40 @@
       "error": { "code": "unexpectedComponent", "detail": "fragment" }
     },
     {
+      "name": "stream link",
+      "input": "oppi://stream/sim",
+      "server": null,
+      "route": { "kind": "stream", "name": "sim" },
+      "canonical": "oppi://stream/sim"
+    },
+    {
+      "name": "stream link names its server",
+      "input": "oppi://stream/desk-2?server=sha256:9f86d081884c7d65",
+      "server": "sha256:9f86d081884c7d65",
+      "route": { "kind": "stream", "name": "desk-2" },
+      "canonical": "oppi://stream/desk-2?server=sha256:9f86d081884c7d65"
+    },
+    {
+      "name": "stream link with no name",
+      "input": "oppi://stream",
+      "error": { "code": "unexpectedPath" }
+    },
+    {
+      "name": "stream link with two path parts",
+      "input": "oppi://stream/sim/extra",
+      "error": { "code": "unexpectedPath" }
+    },
+    {
+      "name": "stream link to a name the server would not take",
+      "input": "oppi://stream/Sim%20Two",
+      "error": { "code": "invalidValue", "detail": "name" }
+    },
+    {
+      "name": "stream link with an unknown parameter",
+      "input": "oppi://stream/sim?title=Simulator",
+      "error": { "code": "unknownParameter", "detail": "title" }
+    },
+    {
       "name": "terminal links keep their own parser",
       "input": "oppi://terminal/rex?session=session:1&block=block:2",
       "notPaneLink": true

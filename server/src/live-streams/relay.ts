@@ -1,0 +1,329 @@
+/**
+ * The relay between publishers and viewers: one channel per defined stream. It holds the
+ * stream's decoder configuration and the frames since the last keyframe (the GOP cache), so a
+ * viewer that joins late gets the configuration and that group at once and starts decoding at
+ * the keyframe instead of waiting for the next one.
+ *
+ * Viewers are latest-frame-wins. A frame that would push a viewer's socket backlog
+ * (`bufferedAmount`) past its cap is dropped, and so is every frame after it until the next
+ * keyframe, which the viewer gets once the backlog is under the cap again: a slow viewer skips
+ * ahead instead of falling behind, and its memory is bounded by the cap plus one frame. The cap
+ * is about a second of the stream's own bytes (`backlogCap`), so a slow link costs at most about
+ * a second of delay before it skips. A viewer that just joined may be one cached group behind
+ * until its backlog first drains.
+ *
+ * Nothing here knows who watches: the lane admits devices (`live-streams.ts`) and hands over
+ * their sockets. Media frames go out with `compress: false`; video does not deflate.
+ */
+import type {
+  LiveStreamCodec,
+  LiveStreamEndReason,
+  LiveStreamServerMessage,
+  LiveStreamSummary,
+} from "../types.js";
+import { encodeMediaFrame } from "./media-frame.js";
+
+/** The part of a `ws` WebSocket the relay uses. */
+export interface ViewerSocket {
+  readonly readyState: number;
+  readonly bufferedAmount: number;
+  send(data: Buffer | string, options?: { binary?: boolean; compress?: boolean }): void;
+  close(code?: number, reason?: string): void;
+}
+
+const OPEN = 1;
+/** Frames since the last keyframe kept for late joiners; a longer group is not cached. */
+export const GOP_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+/** A viewer's backlog cap is about a second of the stream, within these bounds. */
+export const MIN_BACKLOG_BYTES = 512 * 1024;
+export const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
+
+export interface StreamDefinition {
+  name: string;
+  key: string;
+}
+
+/** What the ingest calls for one publish. `end` is safe to call more than once. */
+export interface PublishSink {
+  readonly name: string;
+  config(codec: LiveStreamCodec, record: Buffer): void;
+  frame(codec: LiveStreamCodec, keyframe: boolean, dts: number, cts: number, data: Buffer): void;
+  end(): void;
+}
+
+export type PublishRefusal = "unknown_key" | "busy";
+
+interface Frame {
+  wire: Buffer;
+  keyframe: boolean;
+}
+
+interface Viewer {
+  socket: ViewerSocket;
+  /** Frames are skipped until a keyframe: at join without a cached group, and after a drop. */
+  needsKeyframe: boolean;
+  /** The join burst a new viewer may still be draining; 0 once its backlog fell under the cap. */
+  joinAllowance: number;
+}
+
+class Channel {
+  readonly viewers = new Set<Viewer>();
+  key: string;
+  publisher: { disconnect: () => void } | undefined;
+  codec: LiveStreamCodec | undefined;
+  config: Frame | undefined;
+  record: Buffer | undefined;
+  gop: Frame[] = [];
+  gopBytes = 0;
+  /** The cache holds a whole group from its keyframe. */
+  gopValid = false;
+  sequence = 0;
+  secondStart = 0;
+  secondBytes = 0;
+  lastSecondBytes = 0;
+
+  constructor(
+    readonly name: string,
+    key: string,
+  ) {
+    this.key = key;
+  }
+
+  get live(): boolean {
+    return this.publisher !== undefined;
+  }
+
+  /** About a second of the stream's bytes, so a slow viewer is never much more behind. */
+  backlogCap(): number {
+    return Math.min(MAX_BACKLOG_BYTES, Math.max(MIN_BACKLOG_BYTES, this.lastSecondBytes));
+  }
+
+  countBytes(now: number, bytes: number): void {
+    if (now - this.secondStart >= 1000) {
+      this.lastSecondBytes = now - this.secondStart < 2000 ? this.secondBytes : 0;
+      this.secondStart = now;
+      this.secondBytes = 0;
+    }
+    this.secondBytes += bytes;
+  }
+
+  clearMedia(): void {
+    this.codec = undefined;
+    this.config = undefined;
+    this.record = undefined;
+    this.clearGop();
+  }
+
+  clearGop(): void {
+    this.gop = [];
+    this.gopBytes = 0;
+    this.gopValid = false;
+  }
+}
+
+export class LiveStreamRelay {
+  private readonly channels = new Map<string, Channel>();
+  private readonly now: () => number;
+
+  constructor(options: { now?: () => number } = {}) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Replaces the defined streams; a stream no longer defined ends its viewers and publisher. */
+  define(definitions: readonly StreamDefinition[]): void {
+    const names = new Set(definitions.map((definition) => definition.name));
+    for (const [name, channel] of this.channels) {
+      if (names.has(name)) continue;
+      this.channels.delete(name);
+      this.endChannel(channel, "removed");
+    }
+    for (const definition of definitions) {
+      const channel = this.channels.get(definition.name);
+      if (!channel) {
+        this.channels.set(definition.name, new Channel(definition.name, definition.key));
+      } else if (channel.key !== definition.key) {
+        channel.key = definition.key;
+        channel.publisher?.disconnect();
+      }
+    }
+  }
+
+  has(name: string): boolean {
+    return this.channels.has(name);
+  }
+
+  list(): LiveStreamSummary[] {
+    return [...this.channels.values()].map((channel) => ({
+      name: channel.name,
+      live: channel.live,
+      ...(channel.codec ? { codec: channel.codec } : {}),
+      viewers: channel.viewers.size,
+    }));
+  }
+
+  /** Every viewer ends with `reason` and every publisher is disconnected; the streams stay. */
+  endAll(reason: LiveStreamEndReason): void {
+    for (const channel of this.channels.values()) this.endChannel(channel, reason);
+  }
+
+  /**
+   * A publisher asks to publish with `key`. One publisher per stream: a second one is refused
+   * while the first is connected. `disconnect` closes the publisher's connection; the relay
+   * calls it when the stream is removed or the switch goes off.
+   */
+  publish(key: string, disconnect: () => void): PublishSink | PublishRefusal {
+    const channel = [...this.channels.values()].find((candidate) => candidate.key === key);
+    if (!channel) return "unknown_key";
+    if (channel.publisher) return "busy";
+    const publisher = { disconnect };
+    channel.publisher = publisher;
+    channel.clearMedia();
+    channel.sequence = 0;
+    const current = (): boolean => channel.publisher === publisher;
+    for (const viewer of channel.viewers) {
+      viewer.needsKeyframe = true;
+      this.sendJson(viewer.socket, { type: "state", live: true });
+    }
+    return {
+      name: channel.name,
+      config: (codec, record) => {
+        if (current()) this.onConfig(channel, codec, record);
+      },
+      frame: (codec, keyframe, dts, cts, data) => {
+        if (current()) this.onFrame(channel, codec, keyframe, dts, cts, data);
+      },
+      end: () => {
+        if (!current()) return;
+        channel.publisher = undefined;
+        channel.clearMedia();
+        for (const viewer of channel.viewers) {
+          this.sendJson(viewer.socket, { type: "state", live: false });
+        }
+      },
+    };
+  }
+
+  /**
+   * Adds a viewer of stream `name`: `hello`, then the configuration and the cached group when
+   * the stream is live. Returns the call that removes it (the socket closed), or undefined for
+   * a stream that is not defined.
+   */
+  watch(name: string, socket: ViewerSocket): (() => void) | undefined {
+    const channel = this.channels.get(name);
+    if (!channel) return undefined;
+    const viewer: Viewer = { socket, needsKeyframe: true, joinAllowance: 0 };
+    channel.viewers.add(viewer);
+    this.sendJson(socket, { type: "hello", v: 1, name, live: channel.live });
+    if (channel.config) this.sendFrame(socket, channel.config.wire);
+    if (channel.gopValid) {
+      for (const frame of channel.gop) this.sendFrame(socket, frame.wire);
+      viewer.needsKeyframe = false;
+      viewer.joinAllowance = channel.gopBytes;
+    }
+    return () => {
+      channel.viewers.delete(viewer);
+    };
+  }
+
+  private onConfig(channel: Channel, codec: LiveStreamCodec, record: Buffer): void {
+    // Some publishers repeat their sequence header; only a change resets viewers.
+    if (channel.codec === codec && channel.record?.equals(record)) return;
+    channel.codec = codec;
+    channel.record = Buffer.from(record);
+    channel.config = {
+      wire: encodeMediaFrame(
+        {
+          codec,
+          keyframe: false,
+          config: true,
+          sequence: channel.sequence,
+          serverTimeMs: this.now(),
+          dts: 0,
+          cts: 0,
+        },
+        record,
+      ),
+      keyframe: false,
+    };
+    channel.clearGop();
+    for (const viewer of channel.viewers) {
+      this.sendFrame(viewer.socket, channel.config.wire);
+      viewer.needsKeyframe = true;
+    }
+  }
+
+  private onFrame(
+    channel: Channel,
+    codec: LiveStreamCodec,
+    keyframe: boolean,
+    dts: number,
+    cts: number,
+    data: Buffer,
+  ): void {
+    // A frame before its configuration, or of another codec, cannot be decoded.
+    if (!channel.config || channel.codec !== codec || data.length === 0) return;
+    const now = this.now();
+    const frame: Frame = {
+      wire: encodeMediaFrame(
+        {
+          codec,
+          keyframe,
+          config: false,
+          sequence: channel.sequence++,
+          serverTimeMs: now,
+          dts,
+          cts,
+        },
+        data,
+      ),
+      keyframe,
+    };
+    channel.countBytes(now, frame.wire.length);
+
+    if (keyframe) {
+      channel.gop = [frame];
+      channel.gopBytes = frame.wire.length;
+      channel.gopValid = true;
+    } else if (channel.gopValid) {
+      channel.gop.push(frame);
+      channel.gopBytes += frame.wire.length;
+      if (channel.gopBytes > GOP_CACHE_MAX_BYTES) channel.clearGop();
+    }
+
+    const cap = channel.backlogCap();
+    for (const viewer of channel.viewers) this.deliver(viewer, frame, cap);
+  }
+
+  private deliver(viewer: Viewer, frame: Frame, cap: number): void {
+    const socket = viewer.socket;
+    if (socket.readyState !== OPEN) return;
+    if (viewer.needsKeyframe && !frame.keyframe) return;
+    const backlog = socket.bufferedAmount;
+    if (backlog <= cap) viewer.joinAllowance = 0;
+    if (backlog + frame.wire.length > Math.max(cap, viewer.joinAllowance)) {
+      viewer.needsKeyframe = true;
+      return;
+    }
+    viewer.needsKeyframe = false;
+    this.sendFrame(socket, frame.wire);
+  }
+
+  private endChannel(channel: Channel, reason: LiveStreamEndReason): void {
+    channel.publisher?.disconnect();
+    channel.publisher = undefined;
+    channel.clearMedia();
+    for (const viewer of channel.viewers) {
+      this.sendJson(viewer.socket, { type: "ended", reason });
+      if (viewer.socket.readyState === OPEN) viewer.socket.close(1000, reason);
+    }
+    channel.viewers.clear();
+  }
+
+  private sendFrame(socket: ViewerSocket, wire: Buffer): void {
+    if (socket.readyState === OPEN) socket.send(wire, { binary: true, compress: false });
+  }
+
+  private sendJson(socket: ViewerSocket, message: LiveStreamServerMessage): void {
+    if (socket.readyState === OPEN) socket.send(JSON.stringify(message));
+  }
+}

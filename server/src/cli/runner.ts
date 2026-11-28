@@ -8,6 +8,7 @@ import { cmdExtensions } from "./commands/extensions.js";
 import { cmdMcp } from "./commands/mcp.js";
 import { cmdSchedule } from "./commands/schedule.js";
 import { cmdSession } from "./commands/session.js";
+import { cmdStream } from "./commands/stream.js";
 import { cmdWait } from "./commands/wait.js";
 import { createAbortError, throwIfAborted } from "./local-api-client.js";
 import { cmdWorkspace } from "./commands/workspace.js";
@@ -172,6 +173,9 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "schedule":
       await cmdSchedule(connection, positional[0], positional.slice(1), flags);
+      return;
+    case "stream":
+      await cmdStream(connection, positional[0], positional.slice(1), flags);
       return;
     case "extensions":
       await cmdExtensions(connection, positional[0], positional.slice(1), flags, options.signal);

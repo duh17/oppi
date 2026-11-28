@@ -17,10 +17,13 @@ struct ServerFeatureTests {
         return capabilities
     }
 
-    @Test("A server without switches offers everything")
+    @Test("A server without switches offers every feature that is on by default, and no opt-in one")
     func serversWithoutSwitchesOfferEverything() {
         let older = Self.capabilities(features: nil)
-        #expect(ServerFeature.allCases.allSatisfy(older.offers))
+        #expect(ServerFeature.allCases.filter(older.offers) == ServerFeature.allCases.filter(\.isOnByDefault))
+        #expect(!older.offers(.liveStreams))
+        // A server that lists the opt-in switch on offers it.
+        #expect(Self.capabilities(features: [ServerFeature.liveStreams.rawValue: true]).offers(.liveStreams))
         // A switch this app does not know about changes nothing it reads.
         #expect(Self.capabilities(features: ["voice": false]).offers(.terminal))
     }
@@ -115,7 +118,7 @@ struct ServerFeatureTests {
         }
 
         #expect(ServerFeaturesViewController.summary(await store(allOn)) == "All On")
-        #expect(ServerFeaturesViewController.summary(await store(rexOff)) == "8 of 9 On")
+        #expect(ServerFeaturesViewController.summary(await store(rexOff)) == "9 of 10 On")
     }
 
     @Test("Herdr is part of Terminal and goes off with it; Rex stands alone")

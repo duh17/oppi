@@ -1,0 +1,131 @@
+import * as c from "../../ansi.js";
+import type {
+  LiveStreamCreateResponse,
+  LiveStreamIngestStatus,
+  LiveStreamListResponse,
+  LiveStreamOwnerSummary,
+} from "../../types.js";
+import { createLocalApiCommandContext } from "../command-support.js";
+import type { LocalApiConnection } from "../local-api-client.js";
+import { apiStatus } from "../resources.js";
+import {
+  captureHumanCliOutput,
+  setCapturedCliExitCode,
+  writeHumanLine,
+  writeJsonEnvelope,
+  writeStderrLine,
+} from "../output.js";
+
+const USAGE = "Usage: oppi stream add <name> | list | remove <name> [--json]";
+
+/**
+ * Producer commands for a publish URL, each tuned for low latency: the encoder must not hold
+ * frames, so ffmpeg encodes with x264 `zerolatency` and no B-frames, one keyframe a second, which
+ * keeps joins and a slow viewer's skip short. Measured locally, render to decoded: ffmpeg's
+ * VideoToolbox encoders held 5 to 12 frames (170 ms at 640×360, 400 ms at 1080p),
+ * `-realtime 1 -prio_speed 1` or not, where x264 took 5 ms. The Simulator goes through idb as
+ * MJPEG for the same reason: idb's own H.264 arrived 180–215 ms after the simulator drew it, with
+ * a keyframe every 4 s, and MJPEG re-encoded by x264 in 77 ms, at about 0.6 of a core for a
+ * 1206×2622 iPhone. `passthrough` keeps idb's frame rate; ffmpeg otherwise holds MJPEG to 25 fps.
+ */
+export function producerCommands(url: string): Record<string, string> {
+  const target = `-f flv '${url}'`;
+  const x264 = "-c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p";
+  return {
+    simulator: `idb video-stream --udid <simulator-udid> --format mjpeg --fps 30 | ffmpeg -hide_banner -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 -f mjpeg -i - -fps_mode passthrough ${x264} ${target}`,
+    testPattern: `ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 ${x264} ${target}`,
+    anyInput: `ffmpeg -hide_banner -re -i <input> -an ${x264} ${target}`,
+  };
+}
+
+function ingestLine(ingest: LiveStreamIngestStatus): string {
+  if (!ingest.enabled) {
+    return c.yellow(
+      "  Live Streams is off. Turn it on in Server Settings → Features, or: oppi config set features.liveStreams true",
+    );
+  }
+  if (ingest.listening) return c.dim(`  RTMP ingest listening on 127.0.0.1:${ingest.port}`);
+  if (!ingest.error) return c.dim("  RTMP ingest starts with the first stream");
+  return c.yellow(`  RTMP ingest is not listening: ${ingest.error}`);
+}
+
+function streamLine(stream: LiveStreamOwnerSummary): string {
+  const state = stream.live
+    ? c.green(`live${stream.codec ? ` ${stream.codec}` : ""}`)
+    : c.dim("not live");
+  const viewers = stream.viewers === 1 ? "1 viewer" : `${stream.viewers} viewers`;
+  return `  ${c.bold(stream.name)}  ${state}  ${viewers}\n    ${stream.url}`;
+}
+
+/** `oppi stream add|list|remove`: define live streams and print where producers push. */
+export async function cmdStream(
+  connection: LocalApiConnection,
+  action: string | undefined,
+  args: string[],
+  flags: Record<string, string>,
+): Promise<void> {
+  const json = flags.json === "true";
+  const { call, output } = createLocalApiCommandContext(connection, json);
+  try {
+    switch (action ?? "list") {
+      case "list": {
+        const result = await call<LiveStreamListResponse>("/media/v1/streams");
+        const streams = result.streams as LiveStreamOwnerSummary[];
+        output({ ...result }, () => {
+          if (result.ingest) writeHumanLine(ingestLine(result.ingest));
+          if (streams.length === 0) writeHumanLine("  No streams. Add one: oppi stream add <name>");
+          for (const stream of streams) writeHumanLine(streamLine(stream));
+        });
+        return;
+      }
+      case "add": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        const result = await call<LiveStreamCreateResponse>("/media/v1/streams", {
+          method: "POST",
+          body: { name },
+        });
+        const commands = producerCommands(result.stream.url);
+        output({ ...result, commands }, () => {
+          writeHumanLine(c.green(`  ✓ Stream ${name} added`));
+          writeHumanLine(`  Push URL: ${result.stream.url}`);
+          writeHumanLine(ingestLine(result.ingest));
+          writeHumanLine(
+            `  Watch in the app: oppi://stream/${name} · in Markdown: ![${name}](stream:${name})`,
+          );
+          writeHumanLine("");
+          writeHumanLine("  Simulator (idb, no screen recording grant):");
+          writeHumanLine(`    ${commands.simulator}`);
+          writeHumanLine("  Test pattern (x264, zero latency):");
+          writeHumanLine(`    ${commands.testPattern}`);
+          writeHumanLine("  A file or URL (x264, zero latency):");
+          writeHumanLine(`    ${commands.anyInput}`);
+        });
+        return;
+      }
+      case "remove": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        const result = await call<{ removed: string }>(
+          `/media/v1/streams/${encodeURIComponent(name)}`,
+          { method: "DELETE" },
+        );
+        output(result, () => writeHumanLine(c.green(`  ✓ Stream ${name} removed`)));
+        return;
+      }
+      default:
+        throw new Error(USAGE);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Stream request failed";
+    if (json) {
+      writeJsonEnvelope({
+        ok: false,
+        error: { message, ...(apiStatus(error) ? { status: apiStatus(error) } : {}) },
+      });
+    }
+    writeStderrLine(c.red(`  Error: ${message}`));
+    captureHumanCliOutput(() => writeHumanLine(c.red(`  Error: ${message}`)));
+    setCapturedCliExitCode(1);
+  }
+}

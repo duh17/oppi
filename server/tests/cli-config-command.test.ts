@@ -8,7 +8,11 @@ import { runCli } from "../src/cli/runner.js";
 import { captureCliOutput } from "../src/cli/output.js";
 import { cmdConfig } from "../src/cli/commands/config.js";
 import { createCliConfigStorage } from "../src/cli/connection-config.js";
-import { SERVER_FEATURE_PRESETS, serverFeatures } from "../src/server-features.js";
+import {
+  SERVER_FEATURE_DEFAULTS,
+  SERVER_FEATURE_PRESETS,
+  serverFeatures,
+} from "../src/server-features.js";
 
 const dirs: string[] = [];
 
@@ -213,7 +217,8 @@ describe("config command agent safety", () => {
     const set = (key: string, value: string) =>
       runCli(["config", "set", key, value], { dataDir, captureHuman: true, forceJson: true });
     const features = () => createCliConfigStorage(dataDir).getConfig().features;
-    expect(serverFeatures({ features: features() })).toEqual(SERVER_FEATURE_PRESETS.all);
+    expect(serverFeatures({ features: features() })).toEqual(SERVER_FEATURE_DEFAULTS);
+    expect(SERVER_FEATURE_DEFAULTS).toEqual({ ...SERVER_FEATURE_PRESETS.all, liveStreams: false });
 
     const plain = await set("features", "plainPi");
     expect(plain.json).toMatchObject({ ok: true, data: { restartHint: expect.any(String) } });
