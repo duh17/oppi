@@ -1,35 +1,65 @@
 # live-browser
 
-An example Oppi [plugin](../../docs/extensions/plugins.md): the agent drives a private headless browser, and while it works you watch that browser live in the chat. It uses only Oppi's public extension API, so it is also the reference for streaming a tool's work live.
-
-## What the agent gets
-
-| Tool | Does |
-|---|---|
-| `browser_navigate` | Opens an `http(s)` address. `watch: true` first waits up to 20 s for you to open the live view. |
-| `browser_snapshot` | The page as an accessibility tree, one line per element, with a ref (`[ref=e12]`) on each one it can act on |
-| `browser_click` | Clicks by ref, or by screenshot pixel (`x`, `y`) |
-| `browser_type` | Types into a field by ref (replacing what it holds) or where the focus is; `submit` presses Enter |
-| `browser_press` | Presses Enter, Tab, Escape, Backspace, Delete, Space, an arrow, Home, End, PageUp, or PageDown |
-| `browser_scroll` | Scrolls the page, or what is under a ref or point |
-| `browser_screenshot` | The page as a 1280×800 image; its pixels are click coordinates |
-| `browser_close` | Closes the browser and deletes its profile |
-
-Each conversation has its own browser. It starts at the first tool call and closes after `browser_close`, after 10 minutes without one, or with the server. The tools are not offered to code mode scripts, so every action is its own row in the chat.
+An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent works in a browser with the tools it already has, you watch that browser live in the chat, under the tool row doing the work. It adds no way to drive a browser: the agent keeps the Chrome DevTools MCP, agent-browser, and code mode scripts that use either, with their logins. It uses only Oppi's public extension API, so it is also the reference for streaming work an extension watches.
 
 ## What you see
 
-While a turn uses the browser, the chat shows it live under the newest browser row, with **Open** for the full viewer (beside the chat on iPad). The live view starts with the first action and stops 20 seconds after the last one, or as soon as the turn ends. It publishes to the stream `browser`, or `browser-2` to `browser-4` while another session's browser uses the first; `oppi stream list` shows them, and **Live Streams** must be on (Server Settings → Features). Without it, or without ffmpeg, the tools still work and say there is no live view.
+When the agent does something in a watched browser while one of its tool calls runs, the chat shows that browser live under the row of the call running then, with **Open** for the full viewer (beside the chat on iPad). A code mode script that drives the browser shows it under the code mode row. It stops 20 seconds after the browser goes quiet, or as soon as the turn ends.
+
+The stream is `browser` (`browser-2` to `browser-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings → Features). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
+
+## When it starts
+
+While any tool call runs in a session (code mode, bash, an MCP tool, anything), the plugin watches the configured browsers over CDP. These start the live view, or keep it on:
+
+- a tab is created, or its address changes (a load, a link, a form, a history change);
+- a tab comes to the front: CDP has no event for that, so the tab order (`/json/list`, newest activated first) is read every second while the browser is watched;
+- a call that is browser work by the configuration below starts or ends, including the calls a code mode script makes. These cover what a page shows no sign of, such as reading a snapshot or typing into a field.
+
+Changes on screen alone (screencast frames) do not keep it on: a blinking caret or an animated page would hold it open with no agent at work. Browser activity while no session runs a tool call never starts it. With two sessions running tools at once, activity goes to the sessions running a browser-work call, else to every session running a call.
+
+## Which tab
+
+The tab of the newest activity: the one created, navigated, or brought to the front last. For an agent-browser call, it is that agent-browser session's tab (`~/.agent-browser/<session>.target`), so the view stays on its pinned tab while another tab changes. When the followed tab closes, the tab in front.
+
+Chrome paints a tab only while it can be seen: a tab behind another in a visible window sends no frames, and the view shows its last frame until the tab comes to the front. The plugin never brings a tab forward.
+
+## Configuration
+
+`~/.pi/agent/live-browser.json`, read at each tool call; every key is optional:
+
+```json
+{
+  "endpoints": ["http://127.0.0.1:9333"],
+  "tools": ["mcp__chrome_devtools__*"],
+  "commands": ["agent-browser"],
+  "agentBrowser": true
+}
+```
+
+| Key | Default | Means |
+|---|---|---|
+| `endpoints` | `http://127.0.0.1:9333` | The browsers to watch: `http://host:port` of a `--remote-debugging-port`, or a browser `ws://` URL |
+| `tools` | the Chrome DevTools MCP's tools | Tool names that are browser work; `*` matches any run of characters |
+| `commands` | `agent-browser` | Programs that are browser work when a call's `command` argument runs them (bash, a code mode script's bash) |
+| `agentBrowser` | `true` | Also watch the browser an agent-browser session runs itself (`agent-browser get cdp-url`, asked only while that session's daemon runs) and follow its session tab. A path names the `agent-browser` to ask |
+
+An empty list turns that kind of match off. `LIVE_BROWSER_FFMPEG` in the server's environment picks another ffmpeg.
+
+## By hand
+
+`browser_live_view` with `action: "start"` shows a tab (`tab`: a target id, or text of its address or title; default the tab used last, else the tab in front) until the agent stops it or its turn ends. `action: "stop"` stops it, and it does not start by itself again in that session until the turn ends. The tool description tells the model to use it only when you ask.
 
 ## Privacy
 
-- The browser runs a new temporary profile, deleted when it closes: none of your logins, cookies, history, or extensions. It opens only `http` and `https` addresses, refuses downloads, declines `confirm` and `prompt` dialogs, and follows a link that opens a new tab in its one page.
-- It is still a browser on your Mac: it reaches whatever your Mac reaches, including your local network and `localhost`. Page content can try to steer the agent.
-- No macOS permission is needed: Chromium draws its own frames.
+- It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams.
+- It streams only while a session runs a tool call and the agent works in the browser, and for at most 20 seconds after; never in the background, and never after the turn ends. It cannot tell your own clicks in that browser from the agent's while a call runs: switching tabs there then shows your tab.
+- It watches the configured browsers' tab addresses while any tool call runs, and closes the connections 20 seconds after the last call ends.
+- It only observes. Its CDP client sends target discovery and a tab's screencast (`Target.setDiscoverTargets`, `getTargets`, `attachToTarget`, `detachFromTarget`, `Page.startScreencast`, `stopScreencast`, `screencastFrameAck`) and refuses anything else, so it never launches, closes, focuses, or navigates a browser or tab, and never runs script in a page.
 
 ## Install
 
-Needs an Oppi server with durable sessions, Chromium (Playwright's headless shell: `npx playwright install chromium-headless-shell`, or Google Chrome), and ffmpeg (`brew install ffmpeg`).
+Needs an Oppi server with durable sessions and ffmpeg (`brew install ffmpeg`), and a browser with a debugging port: the Chrome the Chrome DevTools MCP uses (`--browser-url`), or agent-browser's.
 
 ```bash
 ln -s "$PWD" ~/.pi/agent/plugins/live-browser   # from this folder
@@ -38,12 +68,22 @@ oppi extensions disable live-browser             # off for sessions without an A
 oppi agent update <agent> --plugins <the agent's plugins>,live-browser
 ```
 
-An Agent gets a plugin it names even while the plugin is off for other sessions. `LIVE_BROWSER_CHROME` and `LIVE_BROWSER_FFMPEG` in the server's environment pick other binaries.
+An Agent gets a plugin it names even while the plugin is off for other sessions.
 
-## How it streams
+## How it works
 
-`live-view.ts` takes the page's frames (CDP screencast JPEGs) through ffmpeg (x264 `zerolatency`, a keyframe every 2 s) into `oppiHost().liveStreams(api.env).publish(name)`, which takes FLV and keeps the stream's key to the server. Each tool names the stream in its row's details, `{ liveStream: { name, label } }`, before it acts, and the app shows the stream under that row. See [Stream a tool's work live](../../docs/extensions/plugins.md#stream-a-tools-work-live).
+| File | Does |
+|---|---|
+| `server.ts` | `ToolTask` hooks report every call's start and end, a code mode script's nested calls included (`call.parent`), to the controller; an `afterTool` hook keeps the stream in the result of a call whose row showed it; `onYield` ends the turn |
+| `controller.ts` | When the view runs, which tab it shows, and which row shows it: names the stream on the running call's row with `oppiHost().sessionLiveStreams(api, context).showOnRunningCall()` |
+| `watch.ts` | One watched browser: tab creation, address changes, and the front tab |
+| `cdp.ts` | The observe-only CDP client |
+| `live-view.ts` | The tab's screencast JPEGs through ffmpeg (x264 `zerolatency`, a keyframe every 2 s, one 1280×800 frame size so it can switch tabs) into the stream's FLV publish |
+| `agent-browser.ts` | An agent-browser session's tab and browser, read without starting anything |
+| `config.ts` | `live-browser.json`, and which calls are browser work |
+
+See [Show work you watch](../../docs/extensions/plugins.md#show-work-you-watch).
 
 ## Tests
 
-`npm test` here runs the suites with the server's Vitest against a real Chromium and ffmpeg; `npm run typecheck` checks it against the server's `oppi/v1`.
+`npm test` here runs the suites with the server's Vitest against a throwaway headless Chromium on its own debugging port (never your browser) and real ffmpeg; `npm run typecheck` checks it against the server's `oppi/v1`.

@@ -52,6 +52,8 @@ import { continuesAfter } from "./durable-failure-cards.js";
 import { compactionSummary, isRecoveredPartial } from "./durable-history.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
+import { hideStreamFromRows, showStreamOnRow } from "./durable-conversation-stream.js";
+import type { OppiToolLiveStream } from "./durable-extension-api.js";
 
 type PlacedInput = Extract<SubmissionRecord, { type: "input"; status: "placed" | "done" }>;
 type Slot = ToolSlot | NestedToolSlot;
@@ -256,6 +258,9 @@ function parentOf(slot: Slot): { parentToolCallId?: string } {
   return isNested(slot) ? { parentToolCallId: slot.parentCallId } : {};
 }
 
+/** A live conversation's tool rows, to show a stream under (`oppi stream show`, plugins). */
+export type DurableToolRows = Pick<DurableClassicEvents, "showLiveStream" | "hideLiveStream">;
+
 /**
  * One serialized consumer of a conversation's view watch. `frame` diffs each value against the
  * last; it never waits for progress inside the watch, so changes that land meanwhile arrive
@@ -379,6 +384,24 @@ export class DurableClassicEvents {
     this.commits = undefined;
     await this.watch.stop();
     await this.chain;
+  }
+
+  /**
+   * Names `stream` on the row of the model-issued call running now (the newest, when several
+   * run) until that call ends (`showStreamOnRow`). Returns the call's id; undefined while no call
+   * runs. Any tool's row takes it, so an extension can show work it watches under the call that
+   * caused it, such as a code mode script driving a browser.
+   */
+  showLiveStream(stream: OppiToolLiveStream): string | undefined {
+    const slot = [...(liveOf(this.current).tools ?? [])].reverse().find(started);
+    if (!slot) return undefined;
+    showStreamOnRow(this.harness, this.conversation.id, slot.callId, stream);
+    return slot.callId;
+  }
+
+  /** Takes stream `name` off the rows that show it; how many it was on. */
+  hideLiveStream(name: string): number {
+    return hideStreamFromRows(this.harness, this.conversation.id, name);
   }
 
   /** The held `agent_settled`, when no run followed the failed one after all. */
@@ -765,6 +788,8 @@ export class DurableClassicEvents {
   ): AgentSessionEvent {
     const args = this.toolArgs.get(slot.callId) ?? {};
     this.toolArgs.delete(slot.callId);
+    if (!isNested(slot))
+      showStreamOnRow(this.harness, this.conversation.id, slot.callId, undefined);
     const base = { type: "tool_execution_end", toolCallId: slot.callId, toolName: slot.name, args };
     const message = entry?.model?.[0];
     if (message?.role === "toolResult") {

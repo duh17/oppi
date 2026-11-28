@@ -568,6 +568,7 @@ describe("conversation live view", () => {
     call: () => ({}),
     committedCall: () => undefined,
     queuedInput: () => undefined,
+    rowStream: () => undefined,
   };
   const project = (value: object) => live.project(value as JsonObject, presenter);
 

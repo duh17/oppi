@@ -799,6 +799,22 @@ const rawApiRouteSpecs = [
     description: "Owner and paired devices: take publishes to a paused stream again.",
   },
   {
+    method: "POST",
+    path: "/media/v1/streams/{name}/show",
+    operationId: "showLiveStreamOnToolCall",
+    surface: "admin",
+    auth: "owner",
+    description: "Owner only: show a stream under the tool call a durable session runs now.",
+  },
+  {
+    method: "POST",
+    path: "/media/v1/streams/{name}/hide",
+    operationId: "hideLiveStreamFromToolCalls",
+    surface: "admin",
+    auth: "owner",
+    description: "Owner only: take a stream off a durable session's tool rows.",
+  },
+  {
     method: "GET",
     path: "/media/v1/streams/{name}/flv",
     operationId: "readLiveStream",

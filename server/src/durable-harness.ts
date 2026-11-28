@@ -47,7 +47,9 @@ import {
   type OppiDurableHost,
   type OppiLiveStreams,
   type OppiSessionActivity,
+  type OppiToolLiveStream,
 } from "./durable-extension-api.js";
+import type { DurableToolRows } from "./durable-classic-events.js";
 import type { DurableControlCli } from "./durable-control-cli.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
 import { cancelAllUI } from "./durable-ui.js";
@@ -431,6 +433,19 @@ const durableHost: Omit<OppiDurableHost, "mcp" | "skills"> = {
   },
   sessionSurfaces: async (api, context) =>
     (await sessionHostOf(api, context))?.surfacesFor(api.conversationId),
+  sessionLiveStreams: async (api, context) => {
+    const host = await sessionHostOf(api, context);
+    const streams = host?.runtime.boundLiveStreams;
+    const rows = host?.toolRows.get(api.conversationId);
+    if (!streams || !rows) return undefined;
+    const { publish, viewers } = streams;
+    return Object.freeze({
+      publish,
+      viewers,
+      showOnRunningCall: ({ name, label }: OppiToolLiveStream) =>
+        rows.showLiveStream({ name: String(name), ...(label ? { label: String(label) } : {}) }),
+    });
+  },
   wakeSession: async (api, submit, context) => {
     const threads = boundSessionActivity?.runtime.boundThreads;
     if (!threads) return undefined;
@@ -559,6 +574,8 @@ export class SessionHost {
    */
   private failingHarness?: Harness;
   private readonly transcripts = new Set<TranscriptStream>();
+  /** Each attached conversation's tool rows (its `DurableBackend` events), for `sessionLiveStreams`. */
+  readonly toolRows = new Map<ConversationId, DurableToolRows>();
 
   constructor(
     readonly runtime: DurableHarness,

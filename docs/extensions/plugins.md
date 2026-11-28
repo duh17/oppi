@@ -142,12 +142,13 @@ const deploy = defineTool({
 | `oppiHost().sessionName(api, context)` | `sessionId`, `get()`, and `set(name)` for the session's name |
 | `oppiHost().sessionActivity(api, context)` | Read only: `{ sessionId, changedFiles, children }`, the files its `edit` and `write` calls named and its subagent sessions |
 | `oppiHost().liveStreams(api.env)` | The server's [live streams](../live-streams.md): `publish(name)` and `viewers(name)` ([below](#stream-a-tools-work-live)) |
+| `oppiHost().sessionLiveStreams(api, context)` | The same from a hook or task, plus `showOnRunningCall(stream)` for the Session's running call ([below](#show-work-you-watch)) |
 
 `requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
 
 ## Stream a tool's work live
 
-A tool can show what it does as video: a browser it drives, a simulator, a render. It publishes into a [live stream](../live-streams.md), and its row in the chat shows the stream live while the turn runs. [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a complete example.
+A tool can show what it does as video: a simulator, a render, a browser. It publishes into a [live stream](../live-streams.md), and its row in the chat shows the stream live while the turn runs.
 
 ```ts
 import { spawn } from "node:child_process";
@@ -173,6 +174,21 @@ return { output: [{ type: "text", text: "Done." }], details: { liveStream: { nam
 - A stream it adds shows in `oppi stream list` but is not saved: it stays between publishes and goes about 10 minutes after it was last live or watched, or with a server restart, so a tool can name a stream per run and leave nothing behind. A stream `oppi stream add` made stays until it is removed, and a plugin publishes into it as into its own. `publish.ended` settles when the publish ends: by `end()`, bytes that are not FLV, or the server (the stream was removed or stopped, or Live Streams went off). Stop the work that feeds it then.
 - `details.liveStream` names the stream on the tool's row: set it with `api.details()` before the work starts, so the row shows the stream while the tool runs, and return it in the result. See [Tool output](index.md#tool-output).
 - Stream only while the work goes on: end the publish when it stops, and at the turn's final answer (an `onYield` hook on `GenerationTask` that returns nothing). `viewers(name)` says how many devices watch, for a tool that waits for someone to watch before it starts.
+
+### Show work you watch
+
+A plugin can stream work other tools do, such as a browser the agent drives through an MCP server or a code mode script. `ToolTask` hooks see every call start and end, a script's nested calls too (`call.parent`). From a hook, `oppiHost().sessionLiveStreams(api, context)` publishes like `liveStreams(env)`, and its `showOnRunningCall({ name, label })` names the stream on the row of the call the Session runs now (the newest, when several run), as if that call had set `details.liveStream`. A script's work shows under the code mode row.
+
+```ts
+const streams = await oppiHost().sessionLiveStreams(api, context); // in beforeTool, say
+// … later, when the watched work happens:
+const callId = streams?.showOnRunningCall({ name: "browser", label: "Browser" });
+```
+
+- It returns the call's id, or `undefined` while no call runs. Call it again at each piece of work: the stream moves to the newest row that names it.
+- It is the same step as `oppi stream show <name>`, which a command run in a tool call uses ([Live streams](../live-streams.md#turn-it-on)).
+- The row shows the stream until its call ends. To keep it in the stored result, which a reconnecting device reads, add `details.liveStream` in an `afterTool` hook for that call id.
+- [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a complete example: it watches the browsers the agent's own tools drive and shows them under the call at work.
 
 ## Loading rules
 

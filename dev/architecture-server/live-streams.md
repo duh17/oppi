@@ -11,7 +11,8 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 | Listener lifecycle, lists, add, remove, pause, `live_streams_changed` | `live-streams/live-streams.ts` (`LiveStreams`, composed in `server.ts`) |
 | Handshake, chunk stream, AMF0 commands, publish key check, refusal log | `live-streams/rtmp-ingest.ts`, `amf0.ts` |
 | FLV video tags: legacy AVC and HEVC (id 12), Enhanced RTMP `avc1`/`hvc1` | `live-streams/flv-video.ts` |
-| A plugin's FLV publish (`oppiHost().liveStreams(env)`) | `LiveStreams.publish`, `live-streams/flv-stream.ts` |
+| A plugin's FLV publish (`oppiHost().liveStreams(env)`, `sessionLiveStreams(api)`) | `LiveStreams.publish`, `live-streams/flv-stream.ts` |
+| A stream on a running call's row (`showOnRunningCall`, `oppi stream show`/`hide`) | `showStreamOnRow` (`durable-conversation-stream.ts`), `DurableClassicEvents.showLiveStream` |
 | Decoder configuration, keyframe group cache, per-viewer and per-reader drops, control frames | `live-streams/relay.ts` |
 | A local read as FLV (`GET /media/v1/streams/{name}/flv`, `oppi stream read`) | `live-streams/flv-writer.ts`, `LiveStreamRelay.read`, `routes/live-streams.ts` |
 | The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
@@ -21,7 +22,7 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 ## Invariants
 
-- The ingest binds 127.0.0.1 only, and only while the switch is on and a stream exists. It drops a non-loopback peer. A key that names no stream gets `NetStream.Publish.BadName`; the connection half-closes and lingers, because destroying it with unread input resets it and the reset can drop the answer.
+- The ingest binds 127.0.0.1 only, and only while the switch is on and a stream exists. It drops a non-loopback peer. A key that names no stream gets `NetStream.Publish.BadName`; the connection half-closes and lingers (`closeAfterWrite`).
 - Before a publish starts, a connection holds at most 64 KiB of unfinished messages, none longer; after, 16 MiB. Message buffers grow as chunks arrive. From accept: the handshake within 2 s, `connect` 3 s, the publish 10 s.
 - A publish key is a local publishing name: never logged, never sent to a device (the device list has no `url`), and it opens nothing else. The relay compares SHA-256 digests in constant time, against every stream. A plugin never gets a key.
 - The lane admits device `at_` principals only. The owner token gets the same 404 as an unknown stream or the switch off, before the upgrade (`server.ts`). Revocation, owner rotation and token expiry close it with the device's other sockets; it takes `auth_renew` as `media`.
@@ -30,7 +31,7 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 - `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
 - Paused outlasts a restart. A paused stream keeps its viewers (`hello` and `state` carry `paused`); its key gets `NetStream.Publish.Denied`. Refusals log at most once a minute per stream and reason (`RefusalLog`).
 - Devices may pause and resume, never add, remove, or read a key: owner routes only.
-- A read is served on the owner's local socket only (`isLocalRequest`), never over TCP. Readers are not `viewers`, which live-browser's wait-for-a-device reads. A read ends at its publish's end, a new configuration, pause, removal, switch-off, or server stop (`X-Oppi-Read-End` trailer); `stop()` ends reads first, because the local server waits for open responses.
+- A read is served on the owner's local socket only (`isLocalRequest`), never over TCP. Readers are not `viewers`. A read ends at its publish's end, a new configuration, pause, removal, switch-off, or server stop (`X-Oppi-Read-End` trailer); `stop()` ends reads first.
 
 ## Apple client
 
@@ -46,4 +47,4 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 ## Tests
 
-Server: `live-stream-relay.test.ts`, `live-stream-flv-writer.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (real Chromium and ffmpeg; no gate lane).
+Server: `live-stream-relay.test.ts`, `live-stream-flv-writer.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (a throwaway Chromium and real ffmpeg; no gate lane).

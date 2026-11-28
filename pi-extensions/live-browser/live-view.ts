@@ -1,9 +1,9 @@
 /**
- * A browser's live view: while the agent acts, the page's frames (CDP screencast JPEGs) go
- * through ffmpeg (x264 `zerolatency`, a keyframe every 2 s, no B-frames) into a live stream the
- * extension publishes through `oppiHost().liveStreams(env)`, which keeps the stream's key. It starts
- * with an action and stops `IDLE_STOP_MS` after the last one ends, or at once when the turn
- * ends, so nothing streams long when no one asked for it.
+ * The live view: a watched tab's frames (CDP screencast JPEGs) go through ffmpeg (x264
+ * `zerolatency`, a keyframe every 2 s, no B-frames) into a live stream the extension publishes
+ * through `oppiHost().liveStreams`, which keeps the stream's key. The stream keeps one frame size
+ * (`FRAME_SIZE`, letterboxed) so it can follow the agent from tab to tab, and from browser to
+ * browser, without restarting.
  *
  * Chromium sends a frame only when the page changes, and ffmpeg's MJPEG reader hands a frame on
  * only once the next one starts, so the last frame is sent again shortly after the page settles
@@ -13,10 +13,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { OppiLiveStreamPublisher, OppiLiveStreams } from "oppi/v1";
-import type { LiveBrowser } from "./browser.ts";
+import { FRAME_SIZE, type BrowserWatch } from "./watch.ts";
 
-export const IDLE_STOP_MS = 20_000;
-/** The streams one server's browsers publish to: the first not in use. */
+/** The streams one server's live views publish to: the first not in use. */
 export const STREAM_NAMES = ["browser", "browser-2", "browser-3", "browser-4"] as const;
 const REPEAT_AFTER_CHANGE_MS = 250;
 const REPEAT_EVERY_MS = 1_000;
@@ -46,11 +45,12 @@ function executable(path: string): boolean {
   }
 }
 
+const { width: W, height: H } = FRAME_SIZE;
 const FFMPEG_ARGS = [
   // Start on the first frame instead of probing seconds of input.
   "-hide_banner -nostats -loglevel error -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0",
   "-use_wallclock_as_timestamps 1 -f mjpeg -i pipe:0",
-  "-vf scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+  `-vf scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
   "-c:v libx264 -preset veryfast -tune zerolatency -bf 0 -force_key_frames expr:gte(t,n_forced*2)",
   "-b:v 2M -maxrate 2M -bufsize 1M -f flv pipe:1",
 ].flatMap((group) => group.split(" "));
@@ -59,8 +59,15 @@ interface Running {
   name: string;
   publisher: OppiLiveStreamPublisher;
   ffmpeg: ChildProcess;
-  stopScreencast: () => Promise<void>;
   repeat: NodeJS.Timeout;
+  /** Hands a frame to ffmpeg. */
+  feed: (jpeg: Buffer) => void;
+}
+
+interface Source {
+  watch: BrowserWatch;
+  targetId: string;
+  stop: () => Promise<void>;
 }
 
 export type LiveViewStart = { name: string; started: boolean } | { unavailable: string };
@@ -68,12 +75,16 @@ export type LiveViewStart = { name: string; started: boolean } | { unavailable: 
 export class LiveView {
   private running: Running | undefined;
   private starting: Promise<LiveViewStart> | undefined;
-  private idle: NodeJS.Timeout | undefined;
-  private actions = 0;
+  private source: Source | undefined;
+  /** Source switches, one at a time. */
+  private switching: Promise<void> = Promise.resolve();
+  private last: Buffer | undefined;
+  private repeated = false;
 
   constructor(
-    private readonly browser: LiveBrowser,
     private readonly ffmpegPath: string | undefined,
+    /** Called once the stream stops, whoever stopped it (`stop`, ffmpeg, the server). */
+    private readonly onStopped: () => void = () => {},
   ) {}
 
   /** The stream it publishes to while live. */
@@ -81,45 +92,54 @@ export class LiveView {
     return this.running?.name;
   }
 
-  /**
-   * Holds the stream open for one action: starts it when it is not live, and keeps it from the
-   * idle stop until `actionEnded`. Resolves with the stream's name, or why there is no live view.
-   */
-  async actionStarted(streams: OppiLiveStreams | undefined): Promise<LiveViewStart> {
-    this.actions++;
-    clearTimeout(this.idle);
-    if (this.running) return { name: this.running.name, started: false };
-    this.starting ??= this.start(streams).finally(() => (this.starting = undefined));
+  /** The tab it streams now. */
+  get following(): { watch: BrowserWatch; targetId: string } | undefined {
+    return this.source;
+  }
+
+  /** Starts publishing when it is not live; resolves with the stream, or why there is none. */
+  start(streams: OppiLiveStreams | undefined): Promise<LiveViewStart> {
+    if (this.running) return Promise.resolve({ name: this.running.name, started: false });
+    this.starting ??= this.publish(streams).finally(() => (this.starting = undefined));
     return this.starting;
   }
 
-  /** The action is over: the stream stops `IDLE_STOP_MS` from now unless another starts. */
-  actionEnded(): void {
-    this.actions = Math.max(0, this.actions - 1);
-    if (this.actions > 0 || !this.running) return;
-    clearTimeout(this.idle);
-    this.idle = setTimeout(() => void this.stop(), IDLE_STOP_MS);
+  /** Streams `targetId` of `watch` from now on, in place of the tab before. */
+  follow(watch: BrowserWatch, targetId: string): Promise<void> {
+    const next = this.switching.then(async () => {
+      if (!this.running) return;
+      if (this.source?.watch === watch && this.source.targetId === targetId) return;
+      await this.source?.stop();
+      this.source = undefined;
+      this.last = undefined;
+      try {
+        const stop = await watch.screencast(targetId, (jpeg) => {
+          this.last = jpeg;
+          this.repeated = false;
+          this.running?.feed(jpeg);
+        });
+        if (this.running) this.source = { watch, targetId, stop };
+        else await stop();
+      } catch (error) {
+        process.stderr.write(
+          `[live-browser] could not stream ${targetId}: ${(error as Error).message}\n`,
+        );
+      }
+    });
+    this.switching = next.catch(() => {});
+    return next;
   }
 
-  /** Devices watching once one is, or when `timeoutMs` passes. */
-  async waitForViewer(streams: OppiLiveStreams, timeoutMs: number): Promise<number> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const name = this.running?.name;
-      const watching = name ? streams.viewers(name) : 0;
-      if (watching > 0 || !name || Date.now() >= deadline) return watching;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  }
-
-  /** Stops the stream now: devices show Not live. */
+  /** Stops the stream now: devices show Not live. The browser is left as it is. */
   async stop(): Promise<void> {
-    clearTimeout(this.idle);
     const running = this.running;
     if (!running) return;
     this.running = undefined;
     clearInterval(running.repeat);
-    await running.stopScreencast();
+    await this.switching;
+    await this.source?.stop();
+    this.source = undefined;
+    this.last = undefined;
     // Its last frames reach the stream before it ends.
     running.ffmpeg.stdin?.end();
     const exited =
@@ -130,6 +150,7 @@ export class LiveView {
     await exited;
     clearTimeout(killed);
     running.publisher.end();
+    this.onStopped();
   }
 
   /** Kills ffmpeg now, for a process that is exiting. */
@@ -137,7 +158,7 @@ export class LiveView {
     this.running?.ffmpeg.kill("SIGKILL");
   }
 
-  private async start(streams: OppiLiveStreams | undefined): Promise<LiveViewStart> {
+  private async publish(streams: OppiLiveStreams | undefined): Promise<LiveViewStart> {
     if (!streams) return { unavailable: "this Oppi server has no live streams" };
     if (!this.ffmpegPath) return { unavailable: "ffmpeg is not installed (brew install ffmpeg)" };
     let publisher: OppiLiveStreamPublisher | undefined;
@@ -171,9 +192,7 @@ export class LiveView {
       if (this.running?.publisher === publisher) void this.stop();
     });
 
-    let last: Buffer | undefined;
     let lastWrite = 0;
-    let repeated = false;
     let blocked = false;
     const feed = (jpeg: Buffer): void => {
       lastWrite = Date.now();
@@ -185,24 +204,13 @@ export class LiveView {
     };
     const repeat = setInterval(() => {
       const quiet = Date.now() - lastWrite;
-      if (!last || (repeated ? quiet < REPEAT_EVERY_MS : quiet < REPEAT_AFTER_CHANGE_MS)) return;
-      repeated = true;
+      const last = this.last;
+      if (!last || (this.repeated ? quiet < REPEAT_EVERY_MS : quiet < REPEAT_AFTER_CHANGE_MS))
+        return;
+      this.repeated = true;
       feed(last);
     }, 100);
-    let stopScreencast: () => Promise<void>;
-    try {
-      stopScreencast = await this.browser.startScreencast((jpeg) => {
-        last = jpeg;
-        repeated = false;
-        feed(jpeg);
-      });
-    } catch (error) {
-      clearInterval(repeat);
-      ffmpeg.kill("SIGKILL");
-      publisher.end();
-      return { unavailable: `the browser could not stream: ${(error as Error).message}` };
-    }
-    this.running = { name: publisher.name, publisher, ffmpeg, stopScreencast, repeat };
+    this.running = { name: publisher.name, publisher, ffmpeg, repeat, feed };
     return { name: publisher.name, started: true };
   }
 }

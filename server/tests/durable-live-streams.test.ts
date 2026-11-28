@@ -88,11 +88,64 @@ class Viewer implements ViewerSocket {
   }
 }
 
-async function fixture() {
-  const root = join(agentDir, "plugins", "stream-probe");
+/**
+ * A plugin that watches other tools' work instead of doing its own, as a browser live view does:
+ * a hook sees a call start and, from outside any tool, names a stream on whatever call runs then.
+ * Its `slow_work` tool, the call being watched, waits until the stream is shown. Test data.
+ */
+const WATCH_PLUGIN = [
+  'import { obj } from "oppi/v1/schema";',
+  'import { Extensions, ToolTask, defineExtension, defineFacet, defineTool, hook, oppiHost } from "oppi/v1";',
+  "const probe = (globalThis.__watchProbe = { shown: [] });",
+  "let release;",
+  "const watched = new Promise((resolve) => (release = resolve));",
+  "const extension = defineExtension({",
+  '  name: "watch-probe",',
+  '  runtimes: ["host"],',
+  "  tools: [",
+  "    defineTool({",
+  '      name: "slow_work",',
+  '      description: "Work someone watches.",',
+  "      parameters: obj({}),",
+  "      async execute() {",
+  "        await watched;",
+  "        // Long enough for a stream frame (at most every 100 ms) to carry the running row.",
+  "        await new Promise((resolve) => setTimeout(resolve, 400));",
+  '        return { output: [{ type: "text", text: "worked" }] };',
+  "      },",
+  "    }),",
+  "  ],",
+  "  hooks: [",
+  "    hook(ToolTask, {",
+  "      beforeTool(_call, api, context) {",
+  "        void (async () => {",
+  "          const streams = await oppiHost().sessionLiveStreams(api, context);",
+  "          for (let tries = 0; tries < 200; tries++) {",
+  '            const id = streams?.showOnRunningCall({ name: "watched", label: "Watched" });',
+  "            if (id) {",
+  "              probe.shown.push(id);",
+  "              release();",
+  "              return;",
+  "            }",
+  "            await new Promise((resolve) => setTimeout(resolve, 10));",
+  "          }",
+  "        })();",
+  "        return undefined;",
+  "      },",
+  "    }),",
+  "  ],",
+  "});",
+  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "",
+].join("\n");
+
+async function fixture(
+  plugin = { name: "stream-probe", source: STREAM_PLUGIN, tool: "stream_probe" },
+) {
+  const root = join(agentDir, "plugins", plugin.name);
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "stream-probe" }));
-  writeFileSync(join(root, "server.ts"), STREAM_PLUGIN);
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: plugin.name }));
+  writeFileSync(join(root, "server.ts"), plugin.source);
   const dir = makeTempDir("oppi-durable-live-streams-");
   const models = await ModelRuntime.create({
     authPath: join(dir, "auth.json"),
@@ -102,7 +155,7 @@ async function fixture() {
   });
   const faux = fauxProvider();
   faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("stream_probe", {})], { stopReason: "toolUse" }),
+    fauxAssistantMessage([fauxToolCall(plugin.tool, {})], { stopReason: "toolUse" }),
     fauxAssistantMessage("STREAMED"),
   ]);
   models.registerNativeProvider(faux.provider);
@@ -131,7 +184,7 @@ async function fixture() {
   managers.push(manager);
   manager.liveStreams = liveStreams;
   await manager.resumeDurableSessions();
-  return { liveStreams, manager, session, workspace };
+  return { liveStreams, manager, session, storage, workspace };
 }
 
 describe("oppiHost().liveStreams(env)", () => {
@@ -164,5 +217,140 @@ describe("oppiHost().liveStreams(env)", () => {
     expect(end).not.toHaveProperty("isError", true);
     const history = await f.manager.runCommand(f.session.id, { type: "get_messages" });
     expect(JSON.stringify(history)).toContain("streamed probe: ended");
+  });
+});
+
+describe("oppiHost().sessionLiveStreams(api, context)", () => {
+  it("names a stream on the row of another tool's running call, from outside that tool", async () => {
+    const f = await fixture({ name: "watch-probe", source: WATCH_PLUGIN, tool: "slow_work" });
+    await f.manager.startSession(f.session.id, f.workspace);
+    const messages: ServerMessage[] = [];
+    const ended = new Promise<void>((resolve) =>
+      f.manager.subscribe(f.session.id, (message) => {
+        messages.push(message);
+        if (message.type === "tool_end") resolve();
+      }),
+    );
+    // The app's view of the conversation: the stream of its entries and documents.
+    const frames: string[] = [];
+    const session = f.storage.getSession(f.session.id)!;
+    const attach = { type: "attach" } as const;
+    const stop = await f.manager.attachConversationStream(
+      session,
+      await f.manager.conversationStreamTarget(session, attach),
+      attach,
+      (frame) => frames.push(JSON.stringify(frame)),
+    );
+
+    await f.manager.sendPrompt(f.session.id, "Work while I watch");
+    await ended;
+    // The stream sends at most every 100 ms: wait for the result entry.
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !frames.some((frame) => frame.includes('"worked"')))
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    stop();
+
+    // It names the call that was running.
+    const probe = (globalThis as { __watchProbe?: { shown: string[] } }).__watchProbe;
+    const start = messages.find((message) => message.type === "tool_start");
+    expect(start).toMatchObject({ tool: "slow_work" });
+    const callId = (start as { toolCallId?: string }).toolCallId!;
+    expect(probe?.shown).toEqual([callId]);
+    // While the call runs, its `pi.live` slot carries the stream, before its result arrives.
+    const shown = frames.findIndex(
+      (frame) =>
+        frame.includes(callId) &&
+        frame.includes('"liveStream":{"name":"watched","label":"Watched"}'),
+    );
+    const result = frames.findIndex((frame) => frame.includes('"worked"'));
+    expect(shown).toBeGreaterThanOrEqual(0);
+    expect(result).toBeGreaterThan(shown);
+  });
+});
+
+/** A plugin whose one tool runs until the test opens `globalThis.__gate`: a long bash, say. */
+const GATE_PLUGIN = [
+  'import { obj } from "oppi/v1/schema";',
+  'import { Extensions, defineExtension, defineFacet, defineTool } from "oppi/v1";',
+  "let open;",
+  "globalThis.__gate = new Promise((resolve) => (open = resolve));",
+  "globalThis.__open = () => open();",
+  "const extension = defineExtension({",
+  '  name: "gate-probe",',
+  '  runtimes: ["host"],',
+  "  tools: [",
+  "    defineTool({",
+  '      name: "long_work",',
+  '      description: "Work that takes a while.",',
+  "      parameters: obj({}),",
+  "      async execute() {",
+  "        await globalThis.__gate;",
+  '        return { output: [{ type: "text", text: "done" }] };',
+  "      },",
+  "    }),",
+  "  ],",
+  "});",
+  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "",
+].join("\n");
+
+describe("SessionManager.durableToolRows (oppi stream show|hide)", () => {
+  it("shows a stream under the running call's row until it is hidden or the call ends", async () => {
+    const f = await fixture({ name: "gate-probe", source: GATE_PLUGIN, tool: "long_work" });
+    await f.manager.startSession(f.session.id, f.workspace);
+    const ended = new Promise<void>((resolve) =>
+      f.manager.subscribe(f.session.id, (message) => {
+        if (message.type === "tool_end") resolve();
+      }),
+    );
+    const session = f.storage.getSession(f.session.id)!;
+    // What a device that opens the chat now gets: the conversation's snapshot frame.
+    const snapshot = async (): Promise<string> => {
+      const frames: string[] = [];
+      const attach = { type: "attach" } as const;
+      const stop = await f.manager.attachConversationStream(
+        session,
+        await f.manager.conversationStreamTarget(session, attach),
+        attach,
+        (frame) => frames.push(JSON.stringify(frame)),
+      );
+      stop();
+      return frames[0] ?? "";
+    };
+    const rows = await f.manager.durableToolRows(f.session.id);
+    const vm = { name: "vm", label: "VM" };
+    // Nothing runs yet: no row to show it under.
+    expect(rows.showLiveStream(vm)).toBeUndefined();
+
+    await f.manager.sendPrompt(f.session.id, "Work a while");
+    let callId: string | undefined;
+    const deadline = Date.now() + 5_000;
+    while (!callId && Date.now() < deadline) {
+      callId = rows.showLiveStream(vm);
+      if (!callId) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(callId).toBeDefined();
+    const shown = '"liveStream":{"name":"vm","label":"VM"}';
+    expect(await snapshot()).toContain(shown);
+
+    expect(rows.hideLiveStream("vm")).toBe(1);
+    expect(await snapshot()).not.toContain(shown);
+    expect(rows.hideLiveStream("vm")).toBe(0);
+
+    // Shown again, it goes with the call: the call's end takes it off.
+    expect(rows.showLiveStream(vm)).toBe(callId);
+    (globalThis as { __open?: () => void }).__open?.();
+    await ended;
+    expect(rows.hideLiveStream("vm")).toBe(0);
+    expect(rows.showLiveStream(vm)).toBeUndefined();
+  });
+
+  it("refuses a session that is not running", async () => {
+    const f = await fixture({ name: "gate-probe", source: GATE_PLUGIN, tool: "long_work" });
+    await expect(f.manager.durableToolRows(f.session.id)).rejects.toMatchObject({
+      status: 409,
+      message: `Session ${f.session.id} is not a running durable session`,
+    });
+    await expect(f.manager.durableToolRows("missing")).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -57,6 +57,7 @@ import {
 } from "./durable-history.js";
 import type { CacheMissNotice, CacheMissTrackerState } from "./cache-miss.js";
 import type { NoticeSource } from "./notices.js";
+import type { OppiToolLiveStream } from "./durable-extension-api.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
@@ -649,6 +650,17 @@ class ConversationRoom implements DocPresenter {
     return view;
   }
 
+  rowStream(callId: string): OppiToolLiveStream | undefined {
+    return ROW_STREAMS.get(this.harness)?.get(this.conversationId)?.get(callId);
+  }
+
+  /** `showStreamOnRow` changed a row: send `pi.live` again with it. */
+  rowStreamsChanged(): void {
+    if (this.closed || this.pending || !this.live) return;
+    this.applyLive();
+    for (const subscriber of this.subscribers) subscriber.notify();
+  }
+
   committedCall(callId: string): { name: string; args: unknown } | undefined {
     return this.calls.get(callId);
   }
@@ -840,6 +852,46 @@ export class ConversationStreamSubscription {
 
 /** Open rooms, loading or loaded. A room removes itself when it closes. */
 const ROOMS = new WeakMap<Harness, Map<ConversationId, ConversationRoom>>();
+
+/**
+ * Streams extensions named on running calls' rows (`oppiHost().sessionLiveStreams`), by
+ * conversation and call id. A room shows each in its call's `pi.live` slot as
+ * `details.liveStream`, so clients show it under that row while the call runs; the stored result
+ * keeps it only if the extension returns it there.
+ */
+const ROW_STREAMS = new WeakMap<Harness, Map<ConversationId, Map<string, OppiToolLiveStream>>>();
+
+/** Shows `stream` on call `callId`'s row while it runs; `undefined` clears it (the call ended). */
+export function showStreamOnRow(
+  harness: Harness,
+  conversationId: ConversationId,
+  callId: string,
+  stream: OppiToolLiveStream | undefined,
+): void {
+  let conversations = ROW_STREAMS.get(harness);
+  if (!conversations) ROW_STREAMS.set(harness, (conversations = new Map()));
+  const rows = conversations.get(conversationId) ?? new Map<string, OppiToolLiveStream>();
+  const shown = rows.get(callId);
+  if (stream && shown?.name === stream.name && shown.label === stream.label) return;
+  if (!stream && !shown) return;
+  if (stream) rows.set(callId, stream);
+  else rows.delete(callId);
+  if (rows.size) conversations.set(conversationId, rows);
+  else conversations.delete(conversationId);
+  ROOMS.get(harness)?.get(conversationId)?.rowStreamsChanged();
+}
+
+/** Takes stream `name` off every row of the conversation that shows it; how many it was on. */
+export function hideStreamFromRows(
+  harness: Harness,
+  conversationId: ConversationId,
+  name: string,
+): number {
+  const rows = ROW_STREAMS.get(harness)?.get(conversationId);
+  const calls = [...(rows ?? [])].filter(([, stream]) => stream.name === name);
+  for (const [callId] of calls) showStreamOnRow(harness, conversationId, callId, undefined);
+  return calls.length;
+}
 
 async function roomFor(
   harness: Harness,

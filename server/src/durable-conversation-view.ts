@@ -19,6 +19,7 @@ import {
   type ToolSlot,
 } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { OppiToolLiveStream } from "./durable-extension-api.js";
 import { DurableUIClientDoc, sanitizeTranscriptCard } from "./durable-ui.js";
 import { agentMessageOrigin } from "../plugins/subagents/agent-message.js";
 import { userInputData } from "./prompt-context.js";
@@ -74,6 +75,11 @@ export interface ToolPresenter {
 export interface DocPresenter extends ToolPresenter {
   /** The queue item for submission `id`; undefined for an extension-generated input. */
   queuedInput(id: number): MessageQueueItem | undefined;
+  /**
+   * The live stream an extension named on running call `callId`'s row
+   * (`oppiHost().sessionLiveStreams`), which its `pi.live` slot shows as `details.liveStream`.
+   */
+  rowStream(callId: string): OppiToolLiveStream | undefined;
 }
 
 /** A client document with its value type erased, for iteration. */
@@ -494,17 +500,23 @@ function queueView(value: InboxState, presenter: DocPresenter): ConversationQueu
  * `nestedTools` leaves as `nestedCalls` (`LiveProjection.nestedCalls`): their raw arguments,
  * details, and usage stay on the server.
  */
-function liveView(value: LiveState, tools: ToolPresenter, live: LiveProjection): object {
+function liveView(value: LiveState, tools: DocPresenter, live: LiveProjection): object {
   const toolCalls: Record<string, ConversationToolCallView> = {};
   for (const call of toolCallsOf(value.generation?.message))
     toolCalls[call.id] = tools.call(call.name, call.args);
   const committed = value.tools ?? [];
-  // Copied only when a slot's details need sanitizing.
+  // Copied only when a slot's details need sanitizing or a row stream.
   let slots: ToolSlot[] | undefined;
   for (const [index, slot] of committed.entries()) {
     toolCalls[slot.callId] ??= tools.call(slot.name, tools.committedCall(slot.callId)?.args ?? {});
-    if (slot.details === undefined) continue;
-    const details = sanitizeToolResultDetails(slot.details).details;
+    const stream = tools.rowStream(slot.callId);
+    if (slot.details === undefined && !stream) continue;
+    let details =
+      slot.details === undefined ? undefined : sanitizeToolResultDetails(slot.details).details;
+    if (stream) {
+      const own = asRecord(details) ?? {};
+      details = { ...own, liveStream: own.liveStream ?? stream };
+    }
     if (details === slot.details) continue;
     slots ??= [...committed];
     slots[index] = { ...slot, details: details as JsonValue };

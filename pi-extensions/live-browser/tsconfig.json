@@ -16,5 +16,13 @@
       "oppi/v1/schema": ["../../server/src/oppi-v1-schema.ts"]
     }
   },
-  "files": ["server.ts", "browser.ts", "cdp.ts", "live-view.ts", "snapshot.ts"]
+  "files": [
+    "server.ts",
+    "agent-browser.ts",
+    "cdp.ts",
+    "config.ts",
+    "controller.ts",
+    "live-view.ts",
+    "watch.ts"
+  ]
 }

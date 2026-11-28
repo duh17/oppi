@@ -48,6 +48,9 @@ function serveRead(streams: LiveStreams, name: string, res: ServerResponse): voi
   res.on("close", detach);
 }
 
+/** `/media/v1/streams/{name}/show` and `/hide`: the name, and which. */
+const ROW_PATH = /^\/media\/v1\/streams\/([^/]+)\/(show|hide)$/;
+
 /**
  * Live streams (`live-streams/live-streams.ts`). `GET /media/v1/streams` lists them: a paired
  * device sees names and states while the switch is on; the owner (the local socket, what
@@ -63,6 +66,10 @@ function serveRead(streams: LiveStreams, name: string, res: ServerResponse): voi
  * `GET /media/v1/streams/{name}/flv` is a local read (`oppi stream read`): the owner's local
  * socket only, so it is for programs running as the owner on this Mac, agents included. A
  * request over the network, owner token or not, gets 404.
+ *
+ * `POST /media/v1/streams/{name}/show`, `{ sessionId, label? }`, is the owner's (`oppi stream
+ * show`, run from a tool call): the stream shows under the row of the tool call that durable
+ * session runs now, until that call ends. `/hide`, `{ sessionId }`, takes it off again.
  */
 export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
   return async ({ method, path, req, res, principal }) => {
@@ -107,6 +114,34 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
       }
       if (!owner) {
         helpers.error(res, 403, "Only the server's owner adds and removes live streams");
+        return true;
+      }
+      const row = method === "POST" ? ROW_PATH.exec(path) : null;
+      if (row) {
+        const name = decodeURIComponent(row[1] ?? "");
+        const body = await helpers.parseBody<unknown>(req, { maxBytes: 1024 });
+        const sessionId =
+          isRecord(body) && typeof body.sessionId === "string" ? body.sessionId : "";
+        const label = isRecord(body) && typeof body.label === "string" ? body.label.trim() : "";
+        if (!sessionId) {
+          helpers.error(res, 400, "sessionId is required");
+          return true;
+        }
+        const rows = await ctx.sessions.durableToolRows(sessionId);
+        if (row[2] === "hide") {
+          helpers.json(res, { stream: name, sessionId, hidden: rows.hideLiveStream(name) });
+          return true;
+        }
+        if (!streams.has(name)) {
+          helpers.error(res, 404, `No stream named ${name}`);
+          return true;
+        }
+        const toolCallId = rows.showLiveStream({ name, ...(label ? { label } : {}) });
+        if (!toolCallId) {
+          helpers.error(res, 409, `Session ${sessionId} runs no tool call`);
+          return true;
+        }
+        helpers.json(res, { stream: name, sessionId, toolCallId });
         return true;
       }
       if (path === LIVE_STREAMS_PATH && method === "POST") {

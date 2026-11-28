@@ -6,6 +6,7 @@ import type {
   LiveStreamOwnerSummary,
   LiveStreamPauseResponse,
 } from "../../types.js";
+import { callerSessionIdFromEnvironment } from "../../session-caller-identity.js";
 import { createLocalApiCommandContext } from "../command-support.js";
 import { localApiStream, type LocalApiConnection } from "../local-api-client.js";
 import { apiStatus } from "../resources.js";
@@ -18,7 +19,7 @@ import {
 } from "../output.js";
 
 const USAGE =
-  "Usage: oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> [--json]";
+  "Usage: oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> | show <name> [--label <text>] | hide <name> [--session <id>] [--json]";
 
 /** Why the server ended a read, as its trailer names it; the first three are a whole read. */
 const READ_ENDS: Readonly<Record<string, string | undefined>> = {
@@ -176,6 +177,32 @@ export async function cmdStream(
                   `  ✓ Stream ${name} paused: its publisher is disconnected and refused until you resume it`,
                 )
               : c.green(`  ✓ Stream ${name} resumed: its producer can publish again`),
+          ),
+        );
+        return;
+      }
+      case "show":
+      case "hide": {
+        const name = args[0];
+        if (!name) throw new Error(USAGE);
+        // The calling session, from the tool call this runs in, unless `--session` names one.
+        const sessionId = flags.session || callerSessionIdFromEnvironment();
+        if (!sessionId)
+          throw new Error(
+            `oppi stream ${action} runs inside a session's tool call (OPPI_CALLER_SESSION_ID), or takes --session <id>`,
+          );
+        const result = await call<{ stream: string; sessionId: string; toolCallId?: string }>(
+          `/media/v1/streams/${encodeURIComponent(name)}/${action}`,
+          {
+            method: "POST",
+            body: { sessionId, ...(flags.label ? { label: flags.label } : {}) },
+          },
+        );
+        output(result, () =>
+          writeHumanLine(
+            action === "show"
+              ? c.green(`  ✓ Stream ${name} shows under this tool call until it ends`)
+              : c.green(`  ✓ Stream ${name} hidden`),
           ),
         );
         return;

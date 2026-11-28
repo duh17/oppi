@@ -985,6 +985,7 @@ export class DurableBackend implements AgentBackend {
     if (this.live.run !== undefined) this.onRunState("started");
     for (const event of this.events.snapshot(this.host.isResumeHeld)) this.onEvent(event);
     if (this.events.isCompacting) this.onRunState({ compactionsEnded: [], compacting: true });
+    this.host.toolRows.set(this.conversation.id, this.events);
     this.events.start(async (frame) => {
       if (this.disposed) return;
       // A new run starts with nothing shown, also after an idle task's failure. A frame
@@ -1426,6 +1427,9 @@ export class DurableBackend implements AgentBackend {
       this.disposed = true;
       this.detachLiveVoice?.();
       this.detachLiveVoice = undefined;
+      // This attachment's tool rows leave `oppiHost().sessionLiveStreams`.
+      if (this.host.toolRows.get(this.conversation.id) === this.events)
+        this.host.toolRows.delete(this.conversation.id);
       this.lifetime.abort(new Error("Session backend is disposed"));
       await this.ui.stop();
       await this.events.stop();

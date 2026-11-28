@@ -1,10 +1,9 @@
 /**
- * Chrome DevTools Protocol over `--remote-debugging-pipe`: JSON messages, each ended by a NUL,
- * Chromium reading fd 3 and writing fd 4. A pipe instead of `--remote-debugging-port` opens no
- * TCP port another local program could drive the browser through, and Chromium quits when the
- * pipe closes, so a server that dies leaves no browser behind.
+ * Chrome DevTools Protocol over a browser's WebSocket endpoint (`--remote-debugging-port`), for a
+ * browser something else runs and drives. The live view only watches it, so the client sends only
+ * the methods in `OBSERVE_ONLY`: nothing here can open, close, focus, or navigate a tab, run script
+ * in a page, or close the browser. Anything else is refused before it is sent.
  */
-import type { Readable, Writable } from "node:stream";
 
 type Listener = (params: Record<string, unknown>, sessionId: string | undefined) => void;
 
@@ -14,42 +13,91 @@ interface Pending {
   method: string;
 }
 
+/** What the live view may ask of a browser: target discovery and a page's screencast. */
+export const OBSERVE_ONLY: ReadonlySet<string> = new Set([
+  "Target.setDiscoverTargets",
+  "Target.getTargets",
+  "Target.attachToTarget",
+  "Target.detachFromTarget",
+  "Page.startScreencast",
+  "Page.stopScreencast",
+  "Page.screencastFrameAck",
+]);
+
 export class CdpError extends Error {}
 
-export class CdpPipe {
+/** A browser's `/json/version` and `/json/list` base for an endpoint: `http://host:port`. */
+export function httpBase(endpoint: string): string {
+  const url = new URL(endpoint);
+  const protocol = url.protocol === "wss:" || url.protocol === "https:" ? "https:" : "http:";
+  return `${protocol}//${url.host}`;
+}
+
+/** The browser-level WebSocket URL of an endpoint: given as `ws://…`, or read from `/json/version`. */
+export async function browserSocketUrl(endpoint: string, timeoutMs = 2_000): Promise<string> {
+  if (/^wss?:/.test(endpoint)) return endpoint;
+  const response = await fetch(`${httpBase(endpoint)}/json/version`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const version = (await response.json()) as { webSocketDebuggerUrl?: string };
+  if (!version.webSocketDebuggerUrl) throw new CdpError(`${endpoint} names no browser socket`);
+  return version.webSocketDebuggerUrl;
+}
+
+export class CdpSocket {
+  /** Settles when the socket closes, for whatever reason. */
+  readonly closed: Promise<void>;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Map<string, Set<Listener>>();
-  private buffered: Buffer[] = [];
   private closedError: Error | undefined;
 
-  constructor(
-    private readonly output: Writable,
-    input: Readable,
-  ) {
-    input.on("data", (chunk: Buffer) => this.read(chunk));
-    input.on("close", () => this.fail(new CdpError("The browser closed")));
-    input.on("error", (error) =>
-      this.fail(new CdpError(`The browser pipe failed: ${error.message}`)),
-    );
-    output.on("error", (error) =>
-      this.fail(new CdpError(`The browser pipe failed: ${error.message}`)),
-    );
+  private constructor(private readonly socket: WebSocket) {
+    this.closed = new Promise((resolve) => {
+      socket.addEventListener("close", () => {
+        this.fail(new CdpError("The browser connection closed"));
+        resolve();
+      });
+    });
+    socket.addEventListener("message", (event) => this.dispatch(String(event.data)));
   }
 
-  /** The browser's answer to `method`, or a rejection with its error or the pipe's end. */
+  static async connect(url: string, timeoutMs = 3_000): Promise<CdpSocket> {
+    const socket = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        socket.close();
+        reject(new CdpError(`No answer from ${url}`));
+      }, timeoutMs);
+      socket.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      socket.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new CdpError(`Could not connect to ${url}`));
+      });
+    });
+    return new CdpSocket(socket);
+  }
+
+  get isClosed(): boolean {
+    return this.closedError !== undefined;
+  }
+
+  /** The browser's answer to `method`; rejects for a method outside `OBSERVE_ONLY`. */
   send<T = Record<string, unknown>>(
     method: string,
     params: object = {},
     sessionId?: string,
   ): Promise<T> {
+    if (!OBSERVE_ONLY.has(method))
+      return Promise.reject(new CdpError(`${method}: the live view only watches the browser`));
     if (this.closedError) return Promise.reject(this.closedError);
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as Pending["resolve"], reject, method });
-      this.output.write(
-        `${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`,
-      );
+      this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
 
@@ -61,16 +109,10 @@ export class CdpPipe {
     return () => set.delete(listener);
   }
 
-  private read(chunk: Buffer): void {
-    let start = 0;
-    for (let zero = chunk.indexOf(0); zero !== -1; zero = chunk.indexOf(0, start)) {
-      this.buffered.push(chunk.subarray(start, zero));
-      const text = Buffer.concat(this.buffered).toString("utf8");
-      this.buffered = [];
-      start = zero + 1;
-      this.dispatch(text);
-    }
-    if (start < chunk.length) this.buffered.push(chunk.subarray(start));
+  /** Closes the connection; the browser and its tabs stay as they are. */
+  close(): void {
+    this.fail(new CdpError("The browser connection closed"));
+    this.socket.close();
   }
 
   private dispatch(text: string): void {

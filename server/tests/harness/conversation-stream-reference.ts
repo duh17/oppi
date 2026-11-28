@@ -83,6 +83,7 @@ export async function conversationReference(
     call: (name, args) => renderToolCall(renderers, name, args),
     committedCall: (callId) => calls.get(callId),
     queuedInput: (id) => queued.get(id),
+    rowStream: () => undefined,
   };
   const docs: Record<string, unknown> = {};
   for (const spec of CONVERSATION_CLIENT_DOCS) {

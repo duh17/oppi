@@ -88,6 +88,8 @@ type ActiveSession = SessionStartActiveSession;
 // ─── Session Manager ───
 
 import type { DurableExtensionReport, DurableHarness, SessionHost } from "./durable-harness.js";
+import type { DurableToolRows } from "./durable-classic-events.js";
+import { HttpStatusError } from "./http-status-error.js";
 import type { PluginCatalog } from "./plugin-host.js";
 import { loadedScreens, type ScreenHost } from "./plugin-screens.js";
 import { loadDurableHarness } from "./session-durable-harness.js";
@@ -850,6 +852,24 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       ...(request.afterEntryId !== undefined ? { afterEntryId: request.afterEntryId } : {}),
       send,
     });
+  }
+
+  /**
+   * The tool rows of a running durable session's conversation (`oppi stream show|hide`): a 409
+   * for any other session, which has no rows to show a stream under.
+   */
+  async durableToolRows(sessionId: string): Promise<DurableToolRows> {
+    const session = this.storage.getSession(sessionId);
+    if (!session) throw new HttpStatusError(404, `No session ${sessionId}`);
+    const conversationId = this.boundConversationId(sessionId);
+    const host =
+      conversationId === undefined
+        ? undefined
+        : await (await this.durableHarness).openHost(requireDurableStoreId(session));
+    const rows = conversationId === undefined ? undefined : host?.toolRows.get(conversationId);
+    if (!rows)
+      throw new HttpStatusError(409, `Session ${sessionId} is not a running durable session`);
+    return rows;
   }
 
   /** The conversation stream's `older` frame for the session's durable conversation. */

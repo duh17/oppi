@@ -178,6 +178,16 @@ export interface OppiDurableHost {
    */
   liveStreams(env: ExecutionEnv | undefined): OppiLiveStreams | undefined;
   /**
+   * The live streams for the Session the conversation `api` is for, read like `sessionName`, for a
+   * hook or task (which has no execution env): what `liveStreams(env)` offers, plus
+   * `showOnRunningCall`, which names a stream on the row of whatever tool call runs now. Undefined
+   * for a conversation without a live Session, or until the server binds its live streams.
+   */
+  sessionLiveStreams(
+    api: DocumentReader & { readonly conversationId: ConversationId },
+    context: Context,
+  ): Promise<OppiSessionLiveStreams | undefined>;
+  /**
    * The Oppi Session of the conversation `api` is for, for a hook or task (which has no execution
    * env): its name, and a way to set it (the same write as renaming it in the app). It reads the
    * conversation id from `api`, the object pi-durable hands the hook or task, so it names that
@@ -270,6 +280,27 @@ export interface OppiLiveStreams {
   publish(name: string): Promise<OppiLiveStreamPublisher>;
   /** Devices watching stream `name` now; 0 for a stream the server does not have. */
   viewers(name: string): number;
+}
+
+/** A live stream as a tool row names it: `details.liveStream`. */
+export interface OppiToolLiveStream {
+  /** The stream's name. */
+  readonly name: string;
+  /** What the row's live view calls it; the stream's name when absent. */
+  readonly label?: string;
+}
+
+/** `oppiHost().sessionLiveStreams(api, context)`: live streams, for one Session. */
+export interface OppiSessionLiveStreams extends OppiLiveStreams {
+  /**
+   * Names `stream` on the row of the tool call the Session runs now (the newest model-issued call,
+   * when several run), as if that call had set `details.liveStream` itself: the app shows the
+   * stream under the row from now until the call ends. Any tool's row takes it, so an extension
+   * can show work it watches under the call that caused it, such as a code mode script driving a
+   * browser. Returns that call's id, for an `afterTool` hook that keeps the stream in the stored
+   * result; undefined while no call runs.
+   */
+  showOnRunningCall(stream: OppiToolLiveStream): string | undefined;
 }
 
 /** One publish into a live stream (`OppiLiveStreams.publish`). */

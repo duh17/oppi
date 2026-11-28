@@ -62,7 +62,7 @@ return {
 | `expandedText` | The text shown when the user expands the tool row |
 | `presentationFormat` | `markdown`, `json`, `diff`, `org`, `terminal`, or `code` (with `language` or `filePath`, and optional `startLine`) |
 | `media`, `image`, `audio` | [Stored attachments](attachments.md) |
-| `liveStream` | `{ name, label? }`: a [live stream](../live-streams.md) of the session's server that shows the tool's work. While the turn runs, the chat shows it live under the newest row that names it, with **Open**. A plugin publishes one with `oppiHost().liveStreams` ([Stream a tool's work live](plugins.md#stream-a-tools-work-live)); any tool may name a stream another program publishes. |
+| `liveStream` | `{ name, label? }`: a [live stream](../live-streams.md) of the session's server that shows the tool's work. While the turn runs, the chat shows it live under the newest row that names it, with **Open**. A plugin publishes one with `oppiHost().liveStreams` ([Stream a tool's work live](plugins.md#stream-a-tools-work-live)), and may name it on another tool's running row ([Show work you watch](plugins.md#show-work-you-watch)); any tool may name a stream another program publishes. |
 
 Without `expandedText`, Oppi parses the tool's text as JSON, a diff, Markdown, or plain text. Double-tapping a row opens the full-screen reader, whose **Raw** view keeps every argument and the full output.
 
@@ -145,4 +145,4 @@ Emit again whenever the count changes, and emit `count: 0` from `session_shutdow
 
 The packages in [`server/plugins/`](https://github.com/duh17/oppi/tree/main/server/plugins) each hold a classic Pi extension and its durable plugin: `ask` (`ctx.ui.ask()` with a terminal fallback), `subagents` (a launch tool with a status widget), `background-jobs` (jobs and the pending wake channel), and `auto-name` (a hook). Link one into `~/.pi/agent/extensions/` or run `pi -e <path>`.
 
-[`pi-extensions/live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a plugin only: an agent drives a private headless browser while you watch it live in the chat (`oppiHost().liveStreams` and `details.liveStream`). Link it into `~/.pi/agent/plugins/`.
+[`pi-extensions/live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a plugin only: while an agent works in its browser with its own tools (the Chrome DevTools MCP, agent-browser, code mode), you watch that browser live under the tool row doing the work (`ToolTask` hooks and `oppiHost().sessionLiveStreams`). Link it into `~/.pi/agent/plugins/`.

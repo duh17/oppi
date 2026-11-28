@@ -2,13 +2,13 @@
   "name": "live-browser",
   "version": "0.1.0",
   "private": true,
-  "description": "Example Oppi plugin: an agent drives a private headless browser while the owner watches it live in the chat.",
+  "description": "Example Oppi plugin: watch live, in the chat, the browser an agent drives with its own tools (Chrome DevTools MCP, agent-browser).",
   "type": "module",
   "license": "MIT",
   "keywords": [
     "oppi",
     "oppi-plugin",
-    "computer-use",
+    "browser",
     "live-stream"
   ],
   "repository": {
@@ -18,10 +18,12 @@
   },
   "files": [
     "server.ts",
-    "browser.ts",
+    "agent-browser.ts",
     "cdp.ts",
+    "config.ts",
+    "controller.ts",
     "live-view.ts",
-    "snapshot.ts",
+    "watch.ts",
     "README.md"
   ],
   "scripts": {

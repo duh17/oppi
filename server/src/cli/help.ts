@@ -92,7 +92,10 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "list, launch, inspect, message, resume, fork, and stop sessions",
       },
       { name: "schedule", summary: "create and run scheduled agent work" },
-      { name: "stream", summary: "add, list, and remove live streams the app can watch" },
+      {
+        name: "stream",
+        summary: "add, list, and remove live streams the app can watch; show one under a tool call",
+      },
       { name: "agent", summary: "create, inspect, update, archive, and launch saved Agents" },
       {
         name: "extensions",
@@ -639,7 +642,7 @@ const HELP_TOPICS: HelpTopic[] = [
     summary:
       "Define live streams: a local program publishes RTMP to the server on 127.0.0.1, and paired devices watch it in the app.",
     usage:
-      "oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> [--json]",
+      "oppi stream add <name> | list | read <name> | pause <name> | resume <name> | remove <name> | show <name> | hide <name> [--json]",
     subcommands: [
       { name: "add <name>", summary: "define a stream; prints its push URL and producer commands" },
       {
@@ -662,8 +665,21 @@ const HELP_TOPICS: HelpTopic[] = [
         name: "remove <name>",
         summary: "remove a stream; its viewers end and its publisher drops",
       },
+      {
+        name: "show <name>",
+        summary:
+          "from a tool call (bash, code mode): show the stream live under that call's row in the app until the call ends",
+      },
+      { name: "hide <name>", summary: "take the stream off the calling session's tool rows" },
     ],
-    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    flags: [
+      { name: "--json", summary: "write the standard JSON envelope" },
+      {
+        name: "--session <id>",
+        summary: "show or hide: the durable session, instead of the calling one",
+      },
+      { name: "--label <text>", summary: "show: what the live view calls the stream" },
+    ],
     notes: [
       "Needs the Live Streams switch (off by default): Server Settings → Features, or 'oppi config set features.liveStreams true'. The RTMP listener binds 127.0.0.1 only, on liveStreams.rtmpPort (default 1935), while the switch is on and a stream exists.",
       "A name is 1–32 lowercase letters, digits and hyphens. The push URL's key only publishes; it never goes to a device and grants no viewing.",
@@ -690,6 +706,7 @@ const HELP_TOPICS: HelpTopic[] = [
       { command: "oppi stream pause sim" },
       { command: "oppi stream resume sim" },
       { command: "oppi stream remove sim" },
+      { command: "oppi stream show sim --label Simulator" },
     ],
   },
   {
