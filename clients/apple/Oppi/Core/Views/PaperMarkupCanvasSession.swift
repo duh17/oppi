@@ -204,16 +204,6 @@ enum PaperMarkupCanvasSession {
         }
     }
 
-    static func nativePixelSize(of image: UIImage) -> CGSize {
-        if let cgImage = image.cgImage {
-            return CGSize(width: cgImage.width, height: cgImage.height)
-        }
-        return CGSize(
-            width: image.size.width * image.scale,
-            height: image.size.height * image.scale
-        )
-    }
-
     static func cappedPixelSize(_ size: CGSize, maxLongEdge: CGFloat = PendingImage.autoResizeMaxDimension) -> CGSize {
         let width = max(1, size.width)
         let height = max(1, size.height)
@@ -226,7 +216,7 @@ enum PaperMarkupCanvasSession {
     }
 
     static func copiedImage(from image: UIImage) -> UIImage {
-        let pixelSize = cappedPixelSize(nativePixelSize(of: image))
+        let pixelSize = cappedPixelSize(PendingImage.pixelSize(of: image))
         let size = CGSize(width: max(1, pixelSize.width), height: max(1, pixelSize.height))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

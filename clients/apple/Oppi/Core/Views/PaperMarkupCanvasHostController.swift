@@ -753,7 +753,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
     ) async -> (data: Data, image: UIImage)? {
         let size = bounds.size
         guard size.width > 0, size.height > 0 else { return nil }
-        let imagePixelSize = copiedBackgroundImage.map(PaperMarkupCanvasSession.nativePixelSize(of:))
+        let imagePixelSize = copiedBackgroundImage.map(PendingImage.pixelSize(of:))
         let displayScale = traitCollection.displayScale
         let screenScale = displayScale > 0 ? displayScale : 1
         let pixelSize = PaperMarkupCanvasSession.exportPixelSize(

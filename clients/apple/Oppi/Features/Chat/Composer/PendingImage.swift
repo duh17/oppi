@@ -88,7 +88,7 @@ struct PendingImage: Identifiable, Sendable {
                 }
             }
 
-            let currentSize = pixelSize(for: workingImage)
+            let currentSize = pixelSize(of: workingImage)
             let nextSize = CGSize(
                 width: max(1, floor(currentSize.width * 0.75)),
                 height: max(1, floor(currentSize.height * 0.75))
@@ -164,19 +164,28 @@ struct PendingImage: Identifiable, Sendable {
     }
 
     private static func maxPixelDimension(for image: UIImage) -> CGFloat {
-        let size = pixelSize(for: image)
+        let size = pixelSize(of: image)
         return max(size.width, size.height)
     }
 
-    private static func pixelSize(for image: UIImage) -> CGSize {
-        if let cgImage = image.cgImage {
+    /// Pixel size of `image` as it is displayed, the size every redraw targets.
+    /// A camera photo keeps landscape pixels and a `.right` orientation, so its
+    /// `cgImage` is wider than tall while `draw(in:)` paints it upright: sizing
+    /// from the raster would squash a portrait photo into a landscape rectangle.
+    static func pixelSize(of image: UIImage) -> CGSize {
+        guard let cgImage = image.cgImage else {
+            return CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        }
+        switch image.imageOrientation {
+        case .left, .leftMirrored, .right, .rightMirrored:
+            return CGSize(width: cgImage.height, height: cgImage.width)
+        default:
             return CGSize(width: cgImage.width, height: cgImage.height)
         }
-        return image.size
     }
 
     private static func downsample(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
-        let size = pixelSize(for: image)
+        let size = pixelSize(of: image)
         guard size.width > 0, size.height > 0 else { return image }
         let scale = min(maxDimension / size.width, maxDimension / size.height)
         if scale >= 1.0 { return image }
