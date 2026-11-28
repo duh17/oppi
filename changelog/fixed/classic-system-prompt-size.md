@@ -1,0 +1,1 @@
+- **Server:** In a classic session's Context panel, the system prompt's size counts what extensions add to each request, such as the MCP server list, as the model got it.

@@ -105,6 +105,9 @@ function oppiAppendPart(append: OppiAppend): PromptPart {
  * A section that joins `parts` with blank lines (Pi's classic appends, the durable `oppi_append`
  * section), as one row per part named `<key>/<part>`. When the text is not exactly that join, tag
  * included (a setting changed since the section was sent), it stays one row of `whole`'s.
+ *
+ * The rows' texts joined with blank lines are the section's text, as the panel's Whole prompt joins
+ * them: a tagged section's first part carries its opening tag line and its last part the closing.
  */
 function splitJoined(
   key: string,
@@ -114,10 +117,18 @@ function splitJoined(
 ): PromptSection[] {
   const joined = parts.map((part) => part.text).join("\n\n");
   const keys = parts.map((part) => `${key}/${part.name}`);
-  const matches = text === joined || text === `<${key}>\n${joined}\n</${key}>`;
-  if (parts.length === 0 || !matches || new Set(keys).size !== keys.length)
+  const [open, close] = [`<${key}>\n`, `\n</${key}>`];
+  const tagged = text === `${open}${joined}${close}`;
+  if (parts.length === 0 || !(tagged || text === joined) || new Set(keys).size !== keys.length)
     return [row(key, text, whole)];
-  return parts.map((part) => row(`${key}/${part.name}`, part.text, part.source));
+  const last = parts.length - 1;
+  return parts.map((part, index) =>
+    row(
+      `${key}/${part.name}`,
+      tagged ? `${index === 0 ? open : ""}${part.text}${index === last ? close : ""}` : part.text,
+      part.source,
+    ),
+  );
 }
 
 /**

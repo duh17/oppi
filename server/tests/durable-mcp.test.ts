@@ -9,6 +9,12 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ModelRuntime, ProjectTrustStore, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import {
+  getCurrentSystemMessage,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
+import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
@@ -21,6 +27,7 @@ import { DurableMcp } from "../src/durable-mcp.js";
 import { McpToolCache, mcpToolCachePath } from "../src/mcp-tool-cache.js";
 import { loadPiMcpInternals, type McpTool } from "../src/pi-mcp-internals.js";
 import { collected } from "./helpers/collected.js";
+import { panelWholePrompt, type PromptRow } from "./helpers/whole-prompt.js";
 import { PROJECT_TRUST_OPTIONS } from "../src/project-trust.js";
 import { SdkBackend } from "../src/sdk-backend.js";
 import { resolveSandboxGuestCwd } from "../src/workspace-folder.js";
@@ -153,6 +160,33 @@ async function toolResults(manager: SessionManager, sessionId: string): Promise<
 }
 
 const read = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** What the Context panel reads of a session's context: its prompt rows and tools. */
+async function contextStats(manager: SessionManager, sessionId: string) {
+  const stats = (await manager.runCommand(sessionId, { type: "get_session_stats" })) as {
+    contextComposition: {
+      piSystemPromptChars: number;
+      tools: { name: string; inContext: boolean }[];
+      promptSections: PromptRow[];
+    };
+  };
+  return stats.contextComposition;
+}
+
+async function promptText(manager: SessionManager, sessionId: string, key: string) {
+  const section = await manager.runCommand(sessionId, { type: "get_prompt_section", key });
+  return (section as { text: string }).text;
+}
+
+/** A server that lists `MCP_ECHO_CATALOG` tools besides `echo`, none of them to be in a prompt. */
+function catalogServer(marker: string, extra: Record<string, unknown> = {}) {
+  return echoServer(marker, {
+    env: { MCP_ECHO_MARKER: marker, MCP_ECHO_CATALOG: "40" },
+    ...extra,
+  });
+}
+
+const CATALOG_TOOL = /catalog_probe|Catalog probe/;
 
 /** Cache `tools` as the list the one configured server last reported to a host session. */
 async function seedToolCache(dataDir: string, tools: McpTool[]): Promise<void> {
@@ -462,22 +496,74 @@ describe("server durable MCP (host)", () => {
     );
   }, 30_000);
 
-  it("lists a server reached through tool_search in the MCP server list while codemode is not offered", async () => {
+  it("sends a codemode server's tools in no request, only its namespace, and Whole prompt is that prompt", async () => {
+    // Pi's default exposure: scripts call the 41 tools and tool_search loads them, so the
+    // request names the server and neither lists nor declares a tool.
     writeMcpJson(agentDir, {
-      lazy: echoServer(join(agentDir, "lazy.marker"), { exposure: "deferred" }),
+      catalog: catalogServer(join(agentDir, "catalog.marker"), { description: "Fixture catalog." }),
     });
-    const prompts: string[] = [];
+    const sent: TranscriptContext[] = [];
     const f = await fixture([
       (context) => {
-        prompts.push(JSON.stringify(context));
+        sent.push(context);
         return fauxAssistantMessage("LISTED");
       },
     ]);
     await f.manager.startSession(f.session.id, f.workspace);
+    await prompt(f.manager, f.session.id, "Which MCP tools are there?");
+
+    const system = getCurrentSystemPrompt(sent[0]!.messages);
+    expect(system).toContain("## mcp__catalog\nFixture catalog.");
+    expect(system).not.toMatch(CATALOG_TOOL);
+    expect(getCurrentTools(sent[0]!.messages).map((tool) => tool.name)).not.toContainEqual(
+      expect.stringMatching(/^mcp__/),
+    );
+    const stats = await contextStats(f.manager, f.session.id);
+    const catalog = stats.tools.filter((tool) => tool.name.startsWith("mcp__catalog__"));
+    expect(catalog).toHaveLength(41);
+    expect(catalog.some((tool) => tool.inContext)).toBe(false);
+    // The panel's Whole prompt is exactly the prompt sent, and its size that prompt's.
+    expect(
+      await panelWholePrompt(stats.promptSections, (key) =>
+        promptText(f.manager, f.session.id, key),
+      ),
+    ).toBe(system);
+    expect(stats.piSystemPromptChars).toBe(system.length);
+  }, 30_000);
+
+  it("lists a server reached through tool_search in the MCP server list while codemode is not offered, which the MCP row reads", async () => {
+    writeMcpJson(agentDir, {
+      lazy: catalogServer(join(agentDir, "lazy.marker"), { exposure: "deferred" }),
+    });
+    const sent: TranscriptContext[] = [];
+    const f = await fixture([
+      (context) => {
+        sent.push(context);
+        return fauxAssistantMessage("LISTED");
+      },
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    // The first prompt waits for no server reached through tool_search: let its tools register,
+    // so the list could name them.
+    const deadline = Date.now() + 15_000;
+    while (
+      (await contextStats(f.manager, f.session.id)).tools.filter((tool) =>
+        tool.name.startsWith("mcp__lazy__"),
+      ).length < 41
+    ) {
+      if (Date.now() > deadline) throw new Error("timed out waiting for the lazy server's tools");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     await prompt(f.manager, f.session.id, "Which MCP servers are there?");
-    expect(prompts[0]).toContain("<mcp_servers>");
-    expect(prompts[0]).toContain("- mcp__lazy (tool_search)");
-    expect(prompts[0]).not.toContain("<codemode>");
+
+    const sections = getCurrentSystemMessage(sent[0]!.messages)?.sections ?? {};
+    expect(sections.mcp_servers).toContain("- mcp__lazy (tool_search)");
+    expect(sections.codemode).toBeUndefined();
+    expect(getCurrentSystemPrompt(sent[0]!.messages)).not.toMatch(CATALOG_TOOL);
+    // The MCP servers row is that list, as sent; never the tools.
+    const stats = await contextStats(f.manager, f.session.id);
+    expect(stats.promptSections.find((row) => row.key === "mcp_servers")?.source.kind).toBe("mcp");
+    expect(await promptText(f.manager, f.session.id, "mcp_servers")).toBe(sections.mcp_servers);
   }, 30_000);
 
   it("follows Pi's tool policy: an allow list naming codemode lets scripts reach MCP tools, never direct or excluded ones", async () => {

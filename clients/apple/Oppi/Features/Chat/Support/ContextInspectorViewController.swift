@@ -1,11 +1,11 @@
 import UIKit
 
 /// Chat's Context panel: where the context window goes, top to bottom as a request
-/// fills it, then collapsible sections in the order the prompt is built: the System
-/// prompt (what Pi, the person, their Agent, or the provider wrote, and the full prompt
-/// in one text), Oppi's additions, then each source (AGENTS files, Skills, tools, MCP
-/// servers, extensions) with the prompt sections it adds, and the session's usage and
-/// cost.
+/// fills it, the whole prompt in one text, then collapsible sections in the order the
+/// prompt is built: the System prompt (what Pi, the person, their Agent, or the provider
+/// wrote), Oppi's additions, then each source (AGENTS files, Skills, tools, MCP servers,
+/// extensions) with the prompt sections it adds, and the session's usage and cost. Every
+/// size is in tokens, the window's unit.
 ///
 /// The session row drives the window totals live; the breakdown comes from
 /// `get_session_stats`, loaded when the panel opens and after each reload. The bar's
@@ -50,6 +50,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     enum Section: String, Hashable, CaseIterable {
         case context
+        /// The whole prompt in one row, above the sections that each hold a part of it.
+        case wholePrompt
         case systemPrompt
         case oppiAdditions
         case agentsFiles
@@ -76,7 +78,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         /// One prompt section, by key; a provider overlay is a row too.
         case promptSection(String)
         /// The whole prompt in one text: every section's, in prompt order.
-        case fullPrompt
+        case wholePrompt
         case promptReadStatus
         case agentsFile(String)
         case skill(String)
@@ -304,6 +306,9 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         var promptSections: [ContextPromptSectionSnapshot]
         /// Each prompt section under what adds it.
         var prompt: ContextPromptPlacement
+        /// The whole prompt's size in tokens, as the server estimates the prompt the model got
+        /// for the window card's split.
+        var promptTokens: Int
         /// The saved Agent the session launched with; its page holds the switches for
         /// what the Agent chose.
         var agentId: String?
@@ -323,7 +328,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         static let empty = Self(
             usage: ContextUsageSnapshot(tokens: nil, window: nil),
             segments: [], freeSpace: 0, onDemandCount: 0, onDemandTokens: 0,
-            promptSections: [], prompt: ContextPromptPlacement(), agentId: nil, agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
+            promptSections: [], prompt: ContextPromptPlacement(), promptTokens: 0, agentId: nil, agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
             tools: [], usageStats: nil, isHostSession: false, skillCwd: nil
         )
 
@@ -371,6 +376,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             onDemandTokens: onDemand.reduce(0) { $0 + $1.tokens },
             promptSections: promptSections,
             prompt: ContextPromptPlacement(promptSections, toolGroups: toolGroups, extensions: extensions),
+            promptTokens: composition?.piSystemPromptTokens ?? 0,
             agentId: session?.launch?.agentId.flatMap { $0.isEmpty ? nil : $0 },
             agentsFiles: composition?.agentsFiles ?? [],
             skills: (stats?.loadedResources?.skills ?? []).sorted { $0.name < $1.name },
@@ -391,9 +397,11 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         UICollectionViewCompositionalLayout { sectionIndex, environment in
             var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
             config.backgroundColor = .clear
-            // The window card heads the first section; every other section opens
-            // with its own collapsible header row.
-            config.headerMode = sectionIndex == 0 ? .none : .firstItemInSection
+            // The window card heads the first section and the whole prompt's row is the
+            // second; every other section opens with its own collapsible header row.
+            let headed = Section.allCases.indices.contains(sectionIndex)
+                && ![.context, .wholePrompt].contains(Section.allCases[sectionIndex])
+            config.headerMode = headed ? .firstItemInSection : .none
             return .list(using: config, layoutEnvironment: environment)
         }
     }
@@ -428,6 +436,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             switch section {
             case .context:
                 snapshot.append(contextItems())
+            case .wholePrompt:
+                if !model.prompt.wholePrompt.isEmpty {
+                    snapshot.append(promptReadError?.section == .wholePrompt ? [.promptReadStatus, .wholePrompt] : [.wholePrompt])
+                }
             default:
                 let header = Item.header(section)
                 snapshot.append([header])
@@ -487,10 +499,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
         var children: [(item: Item, grandchildren: [Item])]
         switch section {
-        case .context:
+        case .context, .wholePrompt:
             return []
         case .systemPrompt:
-            children = leaves((prompt.fullPrompt.isEmpty ? [] : [Item.fullPrompt]) + rows(prompt.systemPrompt))
+            children = leaves(rows(prompt.systemPrompt))
         case .oppiAdditions:
             children = leaves(rows(prompt.oppiAdditions))
         case .agentsFiles:
@@ -647,8 +659,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case .promptSection(let key):
             guard let section = model.promptSections.first(where: { $0.key == key }) else { return }
             promptSectionRow(cell, section: section)
-        case .fullPrompt:
-            fullPromptRow(cell)
+        case .wholePrompt:
+            wholePromptRow(cell)
         case .agentsFile(let path):
             guard let file = model.agentsFiles.first(where: { $0.path == path }) else { return }
             var content = UIListContentConfiguration.cell()
@@ -792,8 +804,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         cell.contentConfiguration = content
     }
 
-    private func tokenLabel(_ tokens: Int, approximate: Bool = false) -> UICellAccessory {
-        let text = (approximate ? "~" : "") + SessionFormatting.tokenCount(tokens)
+    /// `unit`: the size names its unit, for the one row the others follow.
+    private func tokenLabel(_ tokens: Int, approximate: Bool = false, unit: Bool = false) -> UICellAccessory {
+        let count = (approximate ? "~" : "") + SessionFormatting.tokenCount(tokens)
+        let text = unit ? String(localized: "\(count) tokens") : count
         return .label(text: text, options: .init(tintColor: palette.ui.comment, font: .monospacedDigitSystemFont(
             ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
             weight: .regular
@@ -818,6 +832,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     private func headerTitle(_ section: Section) -> String {
         switch section {
         case .context: "Context window"
+        case .wholePrompt: "Whole prompt"
         case .systemPrompt: "System prompt"
         case .oppiAdditions: "Oppi additions"
         case .agentsFiles: "AGENTS files"
@@ -831,7 +846,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     private func headerSummary(_ section: Section) -> String? {
         switch section {
-        case .context:
+        case .context, .wholePrompt:
             return nil
         case .systemPrompt:
             return Self.promptSummary(model.prompt.systemPrompt)
@@ -867,7 +882,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         let unreported = "This session's runtime does not report its prompt sections."
         return switch section {
         case .context: "No breakdown for this session yet."
-        case .systemPrompt: unreported
+        case .wholePrompt, .systemPrompt: unreported
         // Every text Oppi adds is off until turned on: the Docs and CLI hints and the Mobile
         // Output Guide (Server Settings), and a sandbox's note on the host extension tools it
         // was given.
@@ -950,7 +965,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .header, .toolGroup, .extensionResource, .fullPrompt: true
+        case .header, .toolGroup, .extensionResource, .wholePrompt: true
         case .promptSection(let key):
             model.promptSections.first { $0.key == key }.map { $0.sourceKind != .provider } ?? false
         case .skill: model.isHostSession
@@ -979,8 +994,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case .promptSection(let key):
             guard let section = dataSource.sectionIdentifier(for: indexPath.section) else { return }
             openPrompt([key], title: key, from: section)
-        case .fullPrompt:
-            openPrompt(model.prompt.fullPrompt, title: String(localized: "Full prompt"), from: .systemPrompt)
+        case .wholePrompt:
+            openPrompt(model.prompt.wholePrompt, title: String(localized: "Whole prompt"), from: .wholePrompt)
         case .skill(let name):
             openSkill(name)
         case .agentsFile(let path):
@@ -1073,7 +1088,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         content.secondaryTextProperties.numberOfLines = 1
         content.textToSecondaryTextVerticalPadding = 3
         cell.contentConfiguration = content
-        var accessories = [promptCharsLabel(Self.promptCharsText(chars, signed: section.sourceKind == .extensions))]
+        var accessories = [promptSizeLabel(Self.promptSizeText(chars, signed: section.sourceKind == .extensions))]
         if let control = Self.promptControl(for: section, agentId: model.agentId, hasWorkspace: lastWorkspace != nil) {
             accessories.append(.customView(configuration: .init(
                 customView: promptControlButton(control, key: section.key),
@@ -1085,29 +1100,30 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         cell.accessories = accessories
     }
 
-    /// The whole prompt as the model gets it: every section's text, in prompt order.
-    private func fullPromptRow(_ cell: UICollectionViewListCell) {
+    /// The whole prompt as the model gets it: every section's text below, in prompt order. Its
+    /// size names its unit, the window card's, which every size under it shares.
+    private func wholePromptRow(_ cell: UICollectionViewListCell) {
         var content = UIListContentConfiguration.subtitleCell()
         content.image = UIImage(systemName: "text.alignleft", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
-        content.imageProperties.tintColor = color(for: .systemPrompt)
+        content.imageProperties.tintColor = palette.ui.fg
         content.imageProperties.reservedLayoutSize = CGSize(width: 14, height: 14)
-        content.text = String(localized: "Full prompt")
+        content.text = String(localized: "Whole prompt")
         content.textProperties.color = palette.ui.fg
-        content.secondaryText = String(localized: "Every section, in prompt order")
+        content.secondaryText = String(localized: "Every section below, in prompt order")
         content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
         content.secondaryTextProperties.color = palette.ui.comment
         content.textToSecondaryTextVerticalPadding = 3
         cell.contentConfiguration = content
         cell.accessories = [
-            promptCharsLabel(Self.promptCharsText(model.prompt.fullPromptChars, signed: false)),
+            tokenLabel(model.promptTokens, unit: true),
             .disclosureIndicator(),
         ]
-        cell.accessibilityIdentifier = "chat.context.fullPrompt"
+        cell.accessibilityIdentifier = "chat.context.wholePrompt"
     }
 
     /// A prompt row's size, one width for every size, so the sizes and switch icons line up
     /// in columns.
-    private func promptCharsLabel(_ text: String) -> UICellAccessory {
+    private func promptSizeLabel(_ text: String) -> UICellAccessory {
         let size = UIFont.preferredFont(forTextStyle: .footnote).pointSize
         return .label(text: text, options: .init(
             reservedLayoutWidth: .custom(size * 3.6),
@@ -1271,19 +1287,29 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         String(localized: "Not recorded: \(section.sourceName) overlay")
     }
 
-    /// A section's size; an extensions' edit shows what it added or cut.
-    nonisolated static func promptCharsText(_ chars: Int, signed: Bool) -> String {
-        let number = chars.formatted(.number.grouping(.automatic))
-        guard signed else { return number }
-        return chars >= 0 ? "+\(number)" : "\(number)"
+    /// A prompt text's size in tokens, from its characters as the server estimates the window
+    /// card's split (`estimateTokensFromChars`), so every size in the panel shares the card's
+    /// unit. An extensions' edit keeps its sign.
+    nonisolated static func promptTokens(_ chars: Int) -> Int {
+        guard chars != 0 else { return 0 }
+        let tokens = max(1, (chars.magnitude + 3) / 4)
+        return chars > 0 ? Int(tokens) : -Int(tokens)
     }
 
-    /// The section count and the prompt's measured size.
+    /// A section's size; an extensions' edit shows what it added or cut.
+    nonisolated static func promptSizeText(_ chars: Int, signed: Bool) -> String {
+        let tokens = promptTokens(chars)
+        let number = SessionFormatting.tokenCount(abs(tokens))
+        guard signed else { return number }
+        return tokens >= 0 ? "+\(number)" : "-\(number)"
+    }
+
+    /// The section count and their size, in the unit of every other section's summary.
     nonisolated static func promptSummary(_ sections: [ContextPromptSectionSnapshot]) -> String? {
-        let measured = sections.filter { $0.chars != nil }
+        let measured = sections.compactMap(\.chars)
         guard !measured.isEmpty else { return nil }
-        let total = measured.reduce(0) { $0 + ($1.chars ?? 0) }
-        return String(localized: "\(measured.count) · \(total.formatted(.number.grouping(.automatic))) chars")
+        let tokens = measured.reduce(0) { $0 + promptTokens($1) }
+        return "\(measured.count) · \(SessionFormatting.tokenCount(tokens))"
     }
 
     /// Reads the sections' texts in order, then pushes them as one text in the reader inside

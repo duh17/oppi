@@ -174,12 +174,10 @@ struct ContextPromptPlacement: Equatable, Sendable {
     /// The Extensions section's own rows: what extensions' edits changed, and a plugin whose
     /// extension the session does not list.
     var extensions: [ContextPromptSectionSnapshot] = []
-    /// The sections whose texts, joined as Pi joins a prompt's sections, are the prompt the model
-    /// gets. A classic session's `extensions` section already holds that whole prompt with the
-    /// extensions' edits, so then it is the only one; a provider overlay has no text.
-    var fullPrompt: [String] = []
-    /// The whole prompt's measured size: every section's, an extensions' edit included.
-    var fullPromptChars = 0
+    /// The sections whose texts, joined as Pi joins a prompt's sections, are the whole prompt the
+    /// model gets. A classic session's `extensions` section already holds that whole prompt with
+    /// the extensions' edits, so then it is the only one; a provider overlay has no text.
+    var wholePrompt: [String] = []
 
     init() {}
 
@@ -213,11 +211,10 @@ struct ContextPromptPlacement: Equatable, Sendable {
             case .agent, .workspace, .provider: systemPrompt.append(section)
             }
         }
-        fullPrompt = if let edited = sections.last(where: { $0.sourceKind == .extensions }) {
+        wholePrompt = if let edited = sections.last(where: { $0.sourceKind == .extensions }) {
             [edited.key]
         } else {
             sections.filter { $0.sourceKind != .provider }.map(\.key)
         }
-        fullPromptChars = sections.reduce(0) { $0 + ($1.chars ?? 0) }
     }
 }

@@ -5,7 +5,8 @@
 // asks the client for `roots/list` after initialization and records the answer. With
 // MCP_ECHO_IMAGE set to a PNG file, each call's result also carries that image. With
 // MCP_ECHO_SHOUT set it also lists a `shout` tool, which answers as `echo` does, so a test can
-// narrow a server to one of its tools.
+// narrow a server to one of its tools. MCP_ECHO_CATALOG=<n> adds n more tools, `catalog_probe_<i>`,
+// each described as `Catalog probe <i>: …`, so a test can tell whether any tool is in a prompt.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -62,6 +63,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 },
               ]
             : []),
+          ...Array.from({ length: Number(process.env.MCP_ECHO_CATALOG ?? 0) }, (_, index) => ({
+            name: `catalog_probe_${index}`,
+            description: `Catalog probe ${index}: answers as echo does.`,
+            inputSchema: {
+              type: "object",
+              properties: { text: { type: "string", description: `Probe ${index} input.` } },
+              required: ["text"],
+            },
+          })),
         ],
       });
       break;

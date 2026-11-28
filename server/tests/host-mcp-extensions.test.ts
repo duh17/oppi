@@ -33,6 +33,7 @@ import { SdkBackend } from "../src/sdk-backend.js";
 import { resolveSandboxGuestCwd } from "../src/workspace-folder.js";
 import { realVmSkipReason } from "./helpers/real-vm.js";
 import { SessionManager as ManagedSessions } from "../src/sessions.js";
+import { panelWholePrompt, type PromptRow } from "./helpers/whole-prompt.js";
 import { Storage } from "../src/storage.js";
 import { serverResourceId } from "../src/server-resource-id.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
@@ -58,15 +59,27 @@ function makeSession(): Session {
   };
 }
 
+/** The parts of a chat completion request the tests read. */
+interface CompletionRequest {
+  messages: { role: string; content: unknown }[];
+  tools?: { function: { name: string; description?: string } }[];
+}
+
 /**
  * OpenAI-compatible endpoint whose first completion calls `mcp__echo__echo`
- * and whose second (after the tool result) answers with text.
+ * and whose second (after the tool result) answers with text. `requests` keeps each body.
  */
-function startFakeModel(): Promise<{ server: Server; baseUrl: string }> {
+function startFakeModel(): Promise<{
+  server: Server;
+  baseUrl: string;
+  requests: CompletionRequest[];
+}> {
+  const requests: CompletionRequest[] = [];
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
+      requests.push(JSON.parse(body || "{}") as CompletionRequest);
       const sawToolResult = (JSON.parse(body || "{}").messages ?? []).some(
         (m: { role?: string }) => m.role === "tool",
       );
@@ -108,7 +121,7 @@ function startFakeModel(): Promise<{ server: Server; baseUrl: string }> {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("no port");
-      resolve({ server, baseUrl: `http://127.0.0.1:${address.port}/v1` });
+      resolve({ server, baseUrl: `http://127.0.0.1:${address.port}/v1`, requests });
     });
   });
 }
@@ -127,7 +140,7 @@ describe("host MCP/codemode/tool-search activation", { concurrent: false }, () =
   let marker: string;
   let observed: string;
   let previousAgentDir: string | undefined;
-  let fakeModel: { server: Server; baseUrl: string };
+  let fakeModel: Awaited<ReturnType<typeof startFakeModel>>;
   const backends: SdkBackend[] = [];
 
   beforeEach(async () => {
@@ -1248,7 +1261,8 @@ export default function (pi) {
       ((await backend.getSessionStats()) as { contextComposition: { promptSections: Rows } })
         .contextComposition.promptSections;
 
-    // What Pi builds, the addendum split into its appends: the workspace's and the Agent's.
+    // What Pi builds, the addendum split into its appends: the workspace's and the Agent's,
+    // which carry the addendum's tag lines, as Pi's other sections carry theirs.
     const agent = await create({
       systemPrompt: "Answer in haiku.",
       agentDefinition: { name: "Reviewer", instructions: { mode: "append", text: "Be terse." } },
@@ -1259,12 +1273,20 @@ export default function (pi) {
     );
     expect(before.find((row) => row.key === "preamble")?.source).toEqual({ kind: "pi", name: "" });
     expect(before.filter((row) => row.key.startsWith("addendum/"))).toEqual([
-      { key: "addendum/workspace", chars: 16, source: { kind: "workspace", name: "" } },
-      { key: "addendum/agent", chars: 9, source: { kind: "agent", name: "Reviewer" } },
+      {
+        key: "addendum/workspace",
+        chars: "<addendum>\nAnswer in haiku.".length,
+        source: { kind: "workspace", name: "" },
+      },
+      {
+        key: "addendum/agent",
+        chars: "Be terse.\n</addendum>".length,
+        source: { kind: "agent", name: "Reviewer" },
+      },
     ]);
     expect(agent.promptSection("addendum/agent")).toEqual({
       key: "addendum/agent",
-      text: "Be terse.",
+      text: "Be terse.\n</addendum>",
     });
 
     // A session without an Agent loads the hook. Before its first request nothing is recorded,
@@ -1299,6 +1321,82 @@ export default function (pi) {
 
     expect(tools.get("codemode")).toMatchObject({ inContext: true });
     expect(tools.get("read")).toMatchObject({ inContext: false });
+  });
+
+  /** The system prompt of a request the fake model got. */
+  const systemPromptOf = (request: CompletionRequest | undefined): string => {
+    const system = request?.messages.find(
+      (message) => message.role === "system" || message.role === "developer",
+    );
+    if (typeof system?.content !== "string") throw new Error("the request has no system prompt");
+    return system.content;
+  };
+  type PromptStats = {
+    contextComposition: { piSystemPromptChars: number; promptSections: PromptRow[] };
+  };
+
+  it("sends on-demand MCP tools in no request, only the server list, and Whole prompt is that prompt", async () => {
+    // Pi's default exposure, codemode, and tool_search's: 41 tools each that scripts call or a
+    // search loads. The request lists both servers and neither lists nor declares a tool.
+    const catalog = { command: process.execPath, args: [FIXTURE], env: { MCP_ECHO_CATALOG: "40" } };
+    writeFileSync(
+      join(agentDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          catalog: { ...catalog, description: "Fixture catalog." },
+          searched: { ...catalog, exposure: "deferred", description: "Fixture search." },
+        },
+      }),
+    );
+    const backend = await create({});
+    const session = sessionOf(backend);
+    await waitFor(
+      () =>
+        session.getAllTools().filter((tool) => tool.name.includes("catalog_probe")).length === 80,
+      "both servers' tools",
+    );
+    await backend.prompt("which MCP servers are there?");
+    await waitFor(() => !session.isStreaming, "turn completion");
+
+    const request = fakeModel.requests[0];
+    const system = systemPromptOf(request);
+    expect(system).toContain("- mcp__catalog (codemode): Fixture catalog.");
+    expect(system).toContain("- mcp__searched (tool_search): Fixture search.");
+    expect(system).not.toMatch(/catalog_probe|Catalog probe/);
+    const declared = request?.tools?.map((tool) => tool.function.name) ?? [];
+    expect(declared).toEqual(expect.arrayContaining(["codemode", "tool_search"]));
+    expect(declared).not.toContainEqual(expect.stringMatching(/^mcp__/));
+    // Not in codemode's description either, which lists the tools scripts can call.
+    expect(JSON.stringify(request?.tools)).not.toMatch(/catalog_probe|Catalog probe/);
+
+    // Pi's MCP extension adds the server list per request: Whole prompt is the prompt it sent.
+    const stats = (await backend.getSessionStats()) as PromptStats;
+    const rows = stats.contextComposition.promptSections;
+    expect(rows.some((row) => row.source.kind === "extensions")).toBe(true);
+    expect(await panelWholePrompt(rows, (key) => backend.promptSection(key).text)).toBe(system);
+    expect(stats.contextComposition.piSystemPromptChars).toBe(system.length);
+  });
+
+  it("shows as Whole prompt exactly the prompt sent when no extension edits it", async () => {
+    // Nothing edits this Agent's prompt, so Whole prompt joins Pi's sections, the addendum split
+    // into the workspace's and the Agent's appends.
+    const backend = await create({
+      systemPrompt: "Answer in haiku.",
+      agentDefinition: { name: "Reviewer", instructions: { mode: "append", text: "Be terse." } },
+    });
+    await backend.prompt("call the echo tool");
+    await waitFor(() => !sessionOf(backend).isStreaming, "turn completion");
+
+    const system = systemPromptOf(fakeModel.requests[0]);
+    const stats = (await backend.getSessionStats()) as PromptStats;
+    const rows = stats.contextComposition.promptSections;
+    expect(rows.some((row) => row.source.kind === "extensions")).toBe(false);
+    expect(rows.filter((row) => row.key.startsWith("addendum/")).map((row) => row.key)).toEqual([
+      "addendum/workspace",
+      "addendum/agent",
+    ]);
+    expect(await panelWholePrompt(rows, (key) => backend.promptSection(key).text)).toBe(system);
+    expect(stats.contextComposition.piSystemPromptChars).toBe(system.length);
   });
 });
 

@@ -92,7 +92,7 @@ describe("classic prompt sections", () => {
     agent: { name: "Reviewer", text: "Be terse." },
   });
 
-  it("splits the addendum into Pi's, the workspace's and the Agent's appends", () => {
+  it("splits the addendum into Pi's, the workspace's and the Agent's appends, which join back to the prompt", () => {
     const rows = classicPromptSections({
       sections,
       text,
@@ -100,18 +100,25 @@ describe("classic prompt sections", () => {
       preamble: { kind: "pi", name: "" },
       appends,
     });
+    // The first and last append carry the addendum's tag lines.
     expect(promptSectionSnapshots(rows)).toEqual([
       { key: "preamble", chars: 27, source: { kind: "pi", name: "" } },
       { key: "tools", chars: 23, source: { kind: "pi", name: "" } },
       {
         key: "addendum/APPEND_SYSTEM.md",
-        chars: 13,
+        chars: "<addendum>\nGlobal append".length,
         source: { kind: "pi", name: "APPEND_SYSTEM.md" },
       },
       { key: "addendum/workspace", chars: 16, source: { kind: "workspace", name: "" } },
-      { key: "addendum/agent", chars: 9, source: { kind: "agent", name: "Reviewer" } },
+      {
+        key: "addendum/agent",
+        chars: "Be terse.\n</addendum>".length,
+        source: { kind: "agent", name: "Reviewer" },
+      },
       { key: "cwd", chars: 18, source: { kind: "pi", name: "" } },
     ]);
+    // Whole prompt joins the rows' texts with blank lines: that is the prompt, tags included.
+    expect(rows.map((row) => row.text).join("\n\n")).toBe(text);
   });
 
   it("shows a before_agent_start edit as what it added, and the prompt the model got as its text", () => {

@@ -368,13 +368,15 @@ struct ContextInspectorTests {
         for (section, detail) in cases {
             #expect(Panel.promptDetail(section) == detail, "\(section.key)")
         }
-        #expect(Panel.promptCharsText(10_753, signed: false) == 10_753.formatted(.number.grouping(.automatic)))
-        #expect(Panel.promptCharsText(120, signed: true) == "+120")
-        #expect(Panel.promptCharsText(-40, signed: true) == "-40")
+        // Sizes are tokens, estimated from characters as the server estimates the window card's
+        // split: a quarter, rounded up, at least one.
+        #expect(Panel.promptSizeText(10_753, signed: false) == SessionFormatting.tokenCount(2_689))
+        #expect(Panel.promptSizeText(3, signed: false) == "1")
+        #expect(Panel.promptSizeText(120, signed: true) == "+30")
+        #expect(Panel.promptSizeText(-40, signed: true) == "-10")
         // The overlay is not counted: its size is unknown.
-        let total = 1_234.formatted(.number.grouping(.automatic))
         #expect(Panel.promptSummary([section(.pi, chars: 1_000), section(.oppi, chars: 234), section(.provider, chars: nil)])
-            == "2 · \(total) chars")
+            == "2 · 309")
         #expect(Panel.promptSummary([]) == nil)
     }
 
@@ -409,26 +411,24 @@ struct ContextInspectorTests {
         #expect(placement.toolGroups.isEmpty)
     }
 
-    /// The full prompt is every section the model gets, in order; an overlay has no text. A
+    /// The whole prompt is every section the model gets, in order; an overlay has no text. A
     /// classic session whose extensions edited the prompt reports the edited prompt whole as
-    /// that edit's text, so the full prompt is that one text, and its size counts the edit.
-    @Test func theFullPromptIsWhatTheModelGets() {
+    /// that edit's text, so the whole prompt is that one text.
+    @Test func theWholePromptIsWhatTheModelGets() {
         let sections = [
             promptRow("preamble", .pi, chars: 1_000),
             promptRow("addendum/output-guide", .oppi, "Mobile Output Guide", chars: 200),
             promptRow("provider-overlay", .provider, "anthropic", chars: nil),
         ]
         let sent = ContextPromptPlacement(sections, toolGroups: [], extensions: [])
-        #expect(sent.fullPrompt == ["preamble", "addendum/output-guide"])
-        #expect(sent.fullPromptChars == 1_200)
+        #expect(sent.wholePrompt == ["preamble", "addendum/output-guide"])
 
         let edited = ContextPromptPlacement(
             sections + [promptRow("before_agent_start", .extensions, chars: -40)],
             toolGroups: [],
             extensions: []
         )
-        #expect(edited.fullPrompt == ["before_agent_start"])
-        #expect(edited.fullPromptChars == 1_160)
+        #expect(edited.wholePrompt == ["before_agent_start"])
     }
 
     // MARK: - Display
@@ -531,6 +531,20 @@ struct ContextInspectorReloadTests {
             let path = try #require(rows?.indexPath(for: item), "\(item) is not on screen")
             #expect(panel.collectionView(list, shouldSelectItemAt: path), "\(item) can be tapped")
             panel.collectionView(list, didSelectItemAt: path)
+        }
+
+        /// Every text a row draws, its accessories' included, once it is scrolled on screen.
+        func texts(of item: Panel.Item) throws -> [String] {
+            let list = try #require(list)
+            let path = try #require(rows?.indexPath(for: item), "\(item) is not listed")
+            list.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            window.layoutIfNeeded()
+            let cell = try #require(list.cellForItem(at: path))
+            func texts(in view: UIView) -> [String] {
+                let own = (view as? UILabel)?.text.map { [$0] } ?? []
+                return own + view.subviews.flatMap { texts(in: $0) }
+            }
+            return texts(in: cell).filter { !$0.isEmpty }
         }
 
         /// The window card's usage line, as drawn.
@@ -827,9 +841,9 @@ struct ContextInspectorReloadTests {
         return view.subviews.lazy.compactMap { self.view(identifier, in: $0) }.first
     }
 
-    /// Each prompt section is listed with what adds it, in the panel's top-down order: what
-    /// Pi, the person, their Agent, or the provider wrote under System prompt, after the full
-    /// prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
+    /// Each prompt section is listed with what adds it, in the panel's top-down order, under
+    /// the whole prompt's own row: what Pi, the person, their Agent, or the provider wrote
+    /// under System prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
     /// its extension's row and a tool's guidance under its tool group. A row there keeps its
     /// switch and still opens its text.
     @Test func eachPromptSectionIsListedWithWhatAddsIt() async throws {
@@ -853,8 +867,10 @@ struct ContextInspectorReloadTests {
         let rows = try #require(mounted.rows)
 
         #expect(rows.snapshot().sectionIdentifiers == [
-            .context, .systemPrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers, .extensions, .usage,
+            .context, .wholePrompt, .systemPrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers,
+            .extensions, .usage,
         ])
+        #expect(rows.snapshot(for: .wholePrompt).items == [.wholePrompt], "the whole prompt is its own row")
         let codemode = try #require(
             ContextToolGroup.groups(recorder.stats?.contextComposition?.tools ?? []).first { $0.name == "codemode" }
         )
@@ -877,9 +893,9 @@ struct ContextInspectorReloadTests {
             #expect(section.parent(of: .promptSection(home.key)) == home.under, "\(home.key) sits under \(home.under)")
         }
         #expect(rows.snapshot(for: .systemPrompt).snapshot(of: .header(.systemPrompt)).items == [
-            .fullPrompt, .promptSection("oppi_append/workspace"), .promptSection("instructions"),
+            .promptSection("oppi_append/workspace"), .promptSection("instructions"),
             .promptSection("agent"), .promptSection("provider-overlay"),
-        ], "the full prompt heads System prompt; its sections follow in prompt order")
+        ], "System prompt holds only its own sections, in prompt order")
 
         try mounted.open(.extensions)
         let list = try #require(mounted.list)
@@ -893,10 +909,10 @@ struct ContextInspectorReloadTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["notebook"] })
     }
 
-    /// Full prompt reads every section the model gets, in prompt order, and shows them as one
+    /// Whole prompt reads every section the model gets, in prompt order, and shows them as one
     /// text, joined as Pi joins them. A provider overlay has no text: it is not read, and its
     /// row does not open. With no text from Oppi, Oppi additions is one line.
-    @Test func theFullPromptShowsEverySectionInPromptOrder() async throws {
+    @Test func theWholePromptShowsEverySectionInPromptOrder() async throws {
         let recorder = Recorder()
         recorder.stats = Self.promptStats([
             .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
@@ -916,16 +932,40 @@ struct ContextInspectorReloadTests {
         let overlay = try #require(rows.indexPath(for: .promptSection("provider-overlay")))
         #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay))
 
-        try mounted.tap(.fullPrompt)
+        try mounted.tap(.wholePrompt)
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.top is ServerExtensionReaderViewController })
         let keys = ["notebook", "oppi_append/workspace", "project_context", "instructions"]
         #expect(recorder.promptKeys == keys)
         let reader = try #require(mounted.top as? ServerExtensionReaderViewController)
         guard case .markdown(let text, _, _, _, _) = reader.content else {
-            Issue.record("the full prompt opens as Markdown")
+            Issue.record("the whole prompt opens as Markdown")
             return
         }
         #expect(text == keys.map { "Text of \($0)" }.joined(separator: "\n\n"))
+    }
+
+    /// The whole prompt's row carries the whole size, in tokens as the window card counts, and
+    /// names that unit; System prompt's header counts only its own rows, in the same unit, so
+    /// the two never read as one number twice.
+    @Test func theWholePromptAndEachSectionReadTheirOwnSizeInTheCardsUnit() async throws {
+        let recorder = Recorder()
+        recorder.stats = Self.promptStats([
+            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
+            .init(key: "instructions", chars: 6_364, sourceKind: .agent, sourceName: "Worker"),
+            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
+        ])
+        let mounted = mount(row: LiveRow(), recorder: recorder)
+        defer { hideTestWindow(mounted.window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
+        try mounted.open(.systemPrompt)
+
+        // The stats' whole prompt: 10,000 tokens. The Agent's instructions: 6,364 chars, 1,591 tokens.
+        let whole = try mounted.texts(of: .wholePrompt)
+        #expect(whole.contains("\(SessionFormatting.tokenCount(10_000)) tokens"), "\(whole)")
+        let instructions = SessionFormatting.tokenCount(1_591)
+        let header = try mounted.texts(of: .header(.systemPrompt))
+        #expect(header.contains("1 · \(instructions)"), "the header counts its own row: \(header)")
+        #expect(try mounted.texts(of: .promptSection("instructions")).contains(instructions))
     }
 
     // MARK: - The reload's own result

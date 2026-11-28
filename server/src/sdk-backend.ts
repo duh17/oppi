@@ -162,7 +162,11 @@ export function toCommandLocation(
 
 type SessionCommandDescriptor = ReturnType<AgentBackend["commands"]>["commands"][number];
 
-function collectSessionContextComposition(session: AgentSession): {
+/** `prompt`: the system prompt the panel's Whole prompt shows, which the window's split counts. */
+function collectSessionContextComposition(
+  session: AgentSession,
+  prompt: string,
+): {
   piSystemPromptChars: number;
   piSystemPromptTokens: number;
   agentsChars: number;
@@ -173,7 +177,7 @@ function collectSessionContextComposition(session: AgentSession): {
   tools: ContextToolSnapshot[];
   compactionReserveTokens?: number;
 } {
-  const piSystemPromptChars = session.systemPrompt.length;
+  const piSystemPromptChars = prompt.length;
   const piSystemPromptTokens = estimateTokensFromChars(piSystemPromptChars);
 
   const agentsFiles = session.resourceLoader.getAgentsFiles().agentsFiles.map((file) => {
@@ -1878,13 +1882,16 @@ export class SdkBackend implements AgentBackend {
   getSessionStats(): ReturnType<AgentBackend["getSessionStats"]> {
     const session = this.piSession;
     const entries = session.sessionManager.getEntries();
+    const recorded = this.recordedPrompt();
     return {
       ...session.getSessionStats(),
       cacheWaste: computeCacheWaste(entries, this.cacheMissModelPriceSource),
       modelBreakdown: collectModelUsage(entries),
       contextComposition: {
-        ...collectSessionContextComposition(session),
-        promptSections: promptSectionSnapshots(this.promptSections()),
+        // What the model last got: Pi's build leaves out what extensions add per run (the MCP
+        // server list). Before the first request, the prompt Pi builds.
+        ...collectSessionContextComposition(session, recorded ?? session.systemPrompt),
+        promptSections: promptSectionSnapshots(this.promptSections(recorded)),
       },
       loadedResources: collectLoadedSessionResources(session),
     };
@@ -1895,16 +1902,21 @@ export class SdkBackend implements AgentBackend {
     return promptSectionText(this.promptSections(), key);
   }
 
+  /** The prompt the transcript last recorded, extensions' edits included; none before a request. */
+  private recordedPrompt(): string | undefined {
+    const recorded = getCurrentSystemMessage(this.piSession.messages as Message[]);
+    return recorded ? getSystemMessageText(recorded) : undefined;
+  }
+
   /** Pi's sections as it builds them now, and the prompt the transcript last recorded. */
-  private promptSections(): PromptSection[] {
+  private promptSections(recorded = this.recordedPrompt()): PromptSection[] {
     const session = this.piSession;
     const sections = piSystemPromptSections(baseSystemPromptOptions(session));
-    const recorded = getCurrentSystemMessage(session.messages as Message[]);
     return [
       ...classicPromptSections({
         sections,
         text: getSystemMessageText({ role: "system", content: "", sections, timestamp: 0 }),
-        recorded: recorded ? getSystemMessageText(recorded) : undefined,
+        recorded,
         preamble: this.promptSources.preamble,
         appends: this.promptSources.appends,
       }),

@@ -464,16 +464,17 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         }
         attachScreenshot("context")
 
-        // Sections open collapsed and read top-down as the prompt is built; `scrollTo` only
-        // scrolls down, so the walk keeps that order. System prompt: the full prompt in one
-        // text, then what Pi, the workspace, and the provider wrote, each opening its text.
+        // The whole prompt in one text sits above the sections, which open collapsed and read
+        // top-down as the prompt is built; `scrollTo` only scrolls down, so the walk keeps that
+        // order. System prompt: what Pi, the workspace, and the provider wrote, each opening
+        // its text.
+        let wholePrompt = app.cells["chat.context.wholePrompt"]
+        scrollTo(wholePrompt)
+        wholePrompt.tap()
+        popPushedReader(returningTo: context, "The whole prompt")
         let system = app.cells["chat.context.section.systemPrompt"]
         scrollTo(system)
         system.tap()
-        let fullPrompt = app.cells["chat.context.fullPrompt"]
-        scrollTo(fullPrompt)
-        fullPrompt.tap()
-        popPushedReader(returningTo: context, "The full prompt")
         scrollTo(app.cells["chat.context.prompt.oppi_append/workspace"])
         XCTAssertTrue(app.buttons["chat.context.prompt.oppi_append/workspace.control"].exists)
         let instructions = app.cells["chat.context.prompt.instructions"]

@@ -710,7 +710,7 @@ enum ChatRoutesFixture {
                 changedFiles: [changedPath, touchedPath] + manyChangePaths,
                 changedFilesOverflow: nil
             ),
-            contextTokens: 1_000,
+            contextTokens: 40_000,
             contextWindow: 128_000,
             firstMessage: nil,
             lastMessage: nil,
@@ -762,10 +762,13 @@ enum ChatRoutesFixture {
         "tokens": ["input": 800, "output": 200, "cacheRead": 0, "cacheWrite": 0, "total": 1_000],
         "cost": 0.01,
         "contextComposition": [
-            "piSystemPromptTokens": 500,
-            "agentsTokens": 100,
-            "agentsFiles": [["path": "/tmp/oppi-chat-routes/AGENTS.md", "chars": 400, "tokens": 100]],
-            "skillsListingTokens": 50,
+            // The prompt `promptSections` joins: the rows' sizes and the blank lines between them,
+            // estimated in tokens as the server does, with its AGENTS files and Skills list.
+            "piSystemPromptChars": 49_456,
+            "piSystemPromptTokens": 12_364,
+            "agentsTokens": 2_229,
+            "agentsFiles": [["path": "/tmp/oppi-chat-routes/AGENTS.md", "chars": 8_913, "tokens": 2_229]],
+            "skillsListingTokens": 2_997,
             "compactionReserveTokens": 16_384,
             "tools": [
                 ["name": "read", "tokens": 160, "inContext": true, "source": ["kind": "builtin", "name": ""]],
