@@ -1,6 +1,6 @@
 /**
- * The Context panel's Prompt list: a session's system prompt, one row per section in prompt
- * order, each with where it comes from. The stats (`contextComposition.promptSections`) carry a
+ * The Context panel's prompt rows: a session's system prompt, one row per section in prompt
+ * order, each with where it comes from, which the panel lists under what adds it. The stats (`contextComposition.promptSections`) carry a
  * row's key, size and source; its text is read on demand (`get_prompt_section`), so the stats stay
  * light. A session without an Agent shows what it got: Pi's prompt, the user's Pi settings, the
  * workspace, and the plugins and servers it selected.
@@ -29,7 +29,7 @@ export interface PromptSectionSource {
   name: string;
 }
 
-/** One row of the Prompt list, as the stats send it. */
+/** One prompt row, as the stats send it. */
 export interface PromptSectionSnapshot {
   key: string;
   /**

@@ -464,63 +464,40 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         }
         attachScreenshot("context")
 
-        // The prompt, section by section in prompt order; a row opens its text in the reader.
-        let prompt = app.cells["chat.context.section.prompt"]
-        scrollTo(prompt)
-        prompt.tap()
-        XCTAssertTrue(
-            app.cells["chat.context.prompt.internal-urls"].waitUntilExists(timeout: 5),
-            "Opening Prompt did not list its sections"
-        )
+        // Sections open collapsed and read top-down as the prompt is built; `scrollTo` only
+        // scrolls down, so the walk keeps that order. System prompt: the full prompt in one
+        // text, then what Pi, the workspace, and the provider wrote, each opening its text.
+        let system = app.cells["chat.context.section.systemPrompt"]
+        scrollTo(system)
+        system.tap()
+        let fullPrompt = app.cells["chat.context.fullPrompt"]
+        scrollTo(fullPrompt)
+        fullPrompt.tap()
+        popPushedReader(returningTo: context, "The full prompt")
         scrollTo(app.cells["chat.context.prompt.oppi_append/workspace"])
         XCTAssertTrue(app.buttons["chat.context.prompt.oppi_append/workspace.control"].exists)
-        attachScreenshot("context-prompt")
-        let overlay = app.cells["chat.context.prompt.provider-overlay"]
-        scrollTo(overlay)
-        XCTAssertTrue(
-            overlay.staticTexts["Not recorded: anthropic overlay"].exists,
-            "The provider overlay must say it is not recorded"
-        )
-        attachScreenshot("context-prompt-overlay")
         let instructions = app.cells["chat.context.prompt.instructions"]
         scrollTo(instructions)
         instructions.tap()
         popPushedReader(returningTo: context, "The prompt section")
+        scrollTo(app.cells["chat.context.prompt.provider-overlay"])
+        attachScreenshot("context-system-prompt")
 
-        // Sections open collapsed; an MCP server lists its on-demand tools when opened.
-        let servers = app.cells["chat.context.section.mcpServers"]
-        scrollTo(servers)
-        servers.tap()
-        let docs = app.cells.matching(NSPredicate(format: "label CONTAINS %@", "docs")).firstMatch
-        XCTAssertTrue(docs.waitUntilExists(timeout: 5), "Opening MCP servers did not list the docs server")
-        scrollTo(docs)
-        docs.tap()
-        XCTAssertTrue(
-            app.cells.matching(NSPredicate(format: "label CONTAINS %@", "mcp__docs__search")).firstMatch
-                .waitUntilExists(timeout: 5),
-            "Opening the docs server did not list its tools"
-        )
-        attachScreenshot("context-mcp")
+        // Oppi's own texts, each with its switch.
+        let additions = app.cells["chat.context.section.oppiAdditions"]
+        scrollTo(additions)
+        additions.tap()
+        let guide = app.cells["chat.context.prompt.oppi_append/output-guide"]
+        scrollTo(guide)
+        XCTAssertTrue(app.buttons["chat.context.prompt.oppi_append/output-guide.control"].exists)
+        attachScreenshot("context-oppi-additions")
 
-        // An extension opens its page with its tools and the edit action.
-        let extensions = app.cells["chat.context.section.extensions"]
-        scrollTo(extensions)
-        extensions.tap()
-        let weather = app.cells["chat.context.extension.weather"]
-        scrollTo(weather)
-        weather.tap()
-        let extensionPage = app.navigationBars["weather"]
-        XCTAssertTrue(extensionPage.waitUntilExists(timeout: 5), "The extension was not pushed inside Context")
-        XCTAssertTrue(app.cells["chat.context.extension.edit"].waitUntilExists(timeout: 5))
-        XCTAssertTrue(app.cells.matching(NSPredicate(format: "label CONTAINS %@", "forecast")).firstMatch.exists)
-        attachScreenshot("context-extension")
-        barButton(extensionPage, NSPredicate(format: "identifier == %@", "BackButton")).tap()
-        XCTAssertTrue(context.waitUntilExists(timeout: 5), "Back must pop to Context")
-
-        // A loaded skill, then one of its files, push inside the panel.
+        // Skills, with the list the prompt carries; a loaded skill, then one of its files,
+        // push inside the panel.
         let skills = app.cells["chat.context.section.skills"]
         scrollTo(skills)
         skills.tap()
+        scrollTo(app.cells["chat.context.prompt.skills"])
         let skillRow = app.cells["chat.context.skill.route-skill"]
         XCTAssertTrue(skillRow.waitUntilExists(timeout: 10), "The session's loaded skill is missing")
         scrollTo(skillRow)
@@ -532,6 +509,52 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         fileRow.tap()
         popPushedReader(returningTo: skill, "The skill file")
         barButton(skill, NSPredicate(format: "identifier == %@", "BackButton")).tap()
+        XCTAssertTrue(context.waitUntilExists(timeout: 5), "Back must pop to Context")
+
+        // An MCP server lists its on-demand tools when opened.
+        let servers = app.cells["chat.context.section.mcpServers"]
+        scrollTo(servers)
+        servers.tap()
+        // The server's own row: Oppi additions above also lists a docs-hint row.
+        let docs = app.cells.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.context.toolGroup", "docs")
+        ).firstMatch
+        XCTAssertTrue(docs.waitUntilExists(timeout: 5), "Opening MCP servers did not list the docs server")
+        scrollTo(docs)
+        docs.tap()
+        XCTAssertTrue(
+            app.cells.matching(NSPredicate(format: "label CONTAINS %@", "mcp__docs__search")).firstMatch
+                .waitUntilExists(timeout: 5),
+            "Opening the docs server did not list its tools"
+        )
+        attachScreenshot("context-mcp")
+
+        // A plugin's prompt section sits under its extension's row and opens its text.
+        let extensions = app.cells["chat.context.section.extensions"]
+        scrollTo(extensions)
+        extensions.tap()
+        let notebook = app.cells["chat.context.extension.notebook"]
+        let notebookPrompt = app.cells["chat.context.prompt.notebook"]
+        scrollTo(notebookPrompt)
+        XCTAssertTrue(notebook.exists, "The plugin's extension row is missing")
+        XCTAssertEqual(
+            notebookPrompt.frame.minY, notebook.frame.maxY, accuracy: 2,
+            "A plugin's prompt section must sit right under its extension's row"
+        )
+        attachScreenshot("context-extension-prompt")
+        notebookPrompt.tap()
+        popPushedReader(returningTo: context, "The plugin's prompt section")
+
+        // An extension opens its page with its tools and the edit action.
+        let weather = app.cells["chat.context.extension.weather"]
+        scrollTo(weather)
+        weather.tap()
+        let extensionPage = app.navigationBars["weather"]
+        XCTAssertTrue(extensionPage.waitUntilExists(timeout: 5), "The extension was not pushed inside Context")
+        XCTAssertTrue(app.cells["chat.context.extension.edit"].waitUntilExists(timeout: 5))
+        XCTAssertTrue(app.cells.matching(NSPredicate(format: "label CONTAINS %@", "forecast")).firstMatch.exists)
+        attachScreenshot("context-extension")
+        barButton(extensionPage, NSPredicate(format: "identifier == %@", "BackButton")).tap()
         XCTAssertTrue(context.waitUntilExists(timeout: 5), "Back must pop to Context")
         assertRunning()
 

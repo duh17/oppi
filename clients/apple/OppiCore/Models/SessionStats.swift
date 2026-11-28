@@ -90,7 +90,7 @@ struct SessionContextCompositionSnapshot: Equatable, Sendable {
     var tools: [ContextToolSnapshot] = []
     /// Free space auto-compaction keeps. Nil when auto-compaction is off or unreported.
     var compactionReserveTokens: Int? = nil
-    /// Empty from a server that predates the Prompt list.
+    /// Empty from a server that predates prompt sections.
     var promptSections: [ContextPromptSectionSnapshot] = []
 }
 

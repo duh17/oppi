@@ -1602,7 +1602,7 @@ export class DurableBackend implements AgentBackend {
       cost,
     };
   }
-  /** One row of the Context panel's Prompt list with its text. */
+  /** One of the Context panel's prompt rows with its text. */
   async promptSection(key: string): Promise<{ key: string; text: string }> {
     const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
     return promptSectionText(await this.promptSections(await this.contextEntries(), agent), key);

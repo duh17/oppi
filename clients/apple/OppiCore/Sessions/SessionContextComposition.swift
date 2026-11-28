@@ -153,3 +153,71 @@ struct ContextToolGroup: Identifiable, Equatable, Sendable {
         }
     }
 }
+
+/// Where the Context panel lists each section of the system prompt: with what adds it. Only the
+/// server's source kind and source name place a section, never its key or a plugin's own name.
+/// Each part keeps prompt order; a key the server repeats is placed once.
+struct ContextPromptPlacement: Equatable, Sendable {
+    /// What Pi, the person, their Agent, or the provider wrote: Pi's own sections, the Agent's
+    /// prompt, the workspace instructions, and a provider overlay.
+    var systemPrompt: [ContextPromptSectionSnapshot] = []
+    /// Oppi's own texts.
+    var oppiAdditions: [ContextPromptSectionSnapshot] = []
+    var agentsFiles: [ContextPromptSectionSnapshot] = []
+    var skills: [ContextPromptSectionSnapshot] = []
+    var mcpServers: [ContextPromptSectionSnapshot] = []
+    /// A tool source's guidance, by `ContextToolGroup.id`: a Pi section that names the extension
+    /// whose tools it explains (codemode). Pi's own sections name no source.
+    var toolGroups: [String: [ContextPromptSectionSnapshot]] = [:]
+    /// A plugin's sections, by the `SessionResourceSnapshot.id` of the extension that adds them.
+    var extensionRows: [String: [ContextPromptSectionSnapshot]] = [:]
+    /// The Extensions section's own rows: what extensions' edits changed, and a plugin whose
+    /// extension the session does not list.
+    var extensions: [ContextPromptSectionSnapshot] = []
+    /// The sections whose texts, joined as Pi joins a prompt's sections, are the prompt the model
+    /// gets. A classic session's `extensions` section already holds that whole prompt with the
+    /// extensions' edits, so then it is the only one; a provider overlay has no text.
+    var fullPrompt: [String] = []
+    /// The whole prompt's measured size: every section's, an extensions' edit included.
+    var fullPromptChars = 0
+
+    init() {}
+
+    init(
+        _ sections: [ContextPromptSectionSnapshot],
+        toolGroups groups: [ContextToolGroup],
+        extensions loaded: [SessionResourceSnapshot]
+    ) {
+        var seen = Set<String>()
+        let sections = sections.filter { seen.insert($0.key).inserted }
+        for section in sections {
+            let named = !section.sourceName.isEmpty
+            switch section.sourceKind {
+            case .oppi: oppiAdditions.append(section)
+            case .agents: agentsFiles.append(section)
+            case .skills: skills.append(section)
+            case .mcp: mcpServers.append(section)
+            case .extensions: extensions.append(section)
+            case .plugin:
+                if named, let owner = loaded.first(where: { $0.name == section.sourceName }) {
+                    extensionRows[owner.id, default: []].append(section)
+                } else {
+                    extensions.append(section)
+                }
+            case .pi:
+                if named, let group = groups.first(where: { $0.kind == .piExtension && $0.name == section.sourceName }) {
+                    toolGroups[group.id, default: []].append(section)
+                } else {
+                    systemPrompt.append(section)
+                }
+            case .agent, .workspace, .provider: systemPrompt.append(section)
+            }
+        }
+        fullPrompt = if let edited = sections.last(where: { $0.sourceKind == .extensions }) {
+            [edited.key]
+        } else {
+            sections.filter { $0.sourceKind != .provider }.map(\.key)
+        }
+        fullPromptChars = sections.reduce(0) { $0 + ($1.chars ?? 0) }
+    }
+}

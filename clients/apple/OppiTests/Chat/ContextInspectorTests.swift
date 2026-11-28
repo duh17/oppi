@@ -348,36 +348,87 @@ struct ContextInspectorTests {
         #expect(noWorkspace(section(.skills)) == nil)
     }
 
-    @Test func promptRowsNameTheirSourceAndSize() {
+    @Test func promptRowsTagTheirSourceAndSize() {
         typealias Panel = ContextInspectorViewController
         func row(_ key: String, _ kind: ContextPromptSectionSnapshot.SourceKind, _ name: String = "") -> ContextPromptSectionSnapshot {
             ContextPromptSectionSnapshot(key: key, chars: 1, sourceKind: kind, sourceName: name)
         }
-        // A readable name, then a tag that adds only what the name does not say.
-        let cases: [(ContextPromptSectionSnapshot, String, String?)] = [
-            (row("internal-urls", .plugin, "oppi.file-tools"), "internal-urls", "oppi.file-tools"),
-            (row("background-jobs", .plugin, "background-jobs"), "background-jobs", nil),
-            (row("oppi_append/output-guide", .oppi, "Mobile Output Guide"), "Mobile Output Guide", "oppi_append/output-guide"),
-            (row("oppi_append/workspace", .workspace), "Workspace instructions", "oppi_append/workspace"),
-            (row("project_context", .agents), "AGENTS files", "project_context"),
-            (row("skills", .skills), "Skills list", nil),
-            (row("instructions", .agent, "Worker"), "instructions", "Worker"),
-            (row("instructions", .pi), "instructions", nil),
-            (row("before_agent_start", .extensions), "Edited by extensions", "before_agent_start"),
+        // Under a row's name, a tag that adds only what the name and kind do not say.
+        let cases: [(ContextPromptSectionSnapshot, String?)] = [
+            (row("internal-urls", .plugin, "oppi.file-tools"), "oppi.file-tools"),
+            (row("background-jobs", .plugin, "background-jobs"), nil),
+            (row("oppi_append/output-guide", .oppi, "Mobile Output Guide"), "oppi_append/output-guide"),
+            (row("oppi_append/workspace", .workspace), "oppi_append/workspace"),
+            (row("project_context", .agents), "project_context"),
+            (row("skills", .skills), nil),
+            (row("instructions", .agent, "Worker"), "Worker"),
+            (row("instructions", .pi), nil),
+            (row("before_agent_start", .extensions), "before_agent_start"),
         ]
-        for (section, title, detail) in cases {
-            #expect(Panel.promptTitle(section) == title, "\(section.key)")
+        for (section, detail) in cases {
             #expect(Panel.promptDetail(section) == detail, "\(section.key)")
         }
         #expect(Panel.promptCharsText(10_753, signed: false) == 10_753.formatted(.number.grouping(.automatic)))
         #expect(Panel.promptCharsText(120, signed: true) == "+120")
         #expect(Panel.promptCharsText(-40, signed: true) == "-40")
-        #expect(Panel.promptOverlayText(section(.provider, name: "anthropic", chars: nil)) == "Not recorded: anthropic overlay")
         // The overlay is not counted: its size is unknown.
         let total = 1_234.formatted(.number.grouping(.automatic))
         #expect(Panel.promptSummary([section(.pi, chars: 1_000), section(.oppi, chars: 234), section(.provider, chars: nil)])
             == "2 · \(total) chars")
         #expect(Panel.promptSummary([]) == nil)
+    }
+
+    // MARK: - Prompt placement
+
+    private func promptRow(
+        _ key: String,
+        _ kind: ContextPromptSectionSnapshot.SourceKind,
+        _ name: String = "",
+        chars: Int? = 10
+    ) -> ContextPromptSectionSnapshot {
+        ContextPromptSectionSnapshot(key: key, chars: chars, sourceKind: kind, sourceName: name)
+    }
+
+    /// What names no source the session lists stays with its kind: a plugin whose extension
+    /// is not loaded is one of Extensions' own rows, and a Pi section that names a source
+    /// offering no tools (Pi's `APPEND_SYSTEM.md`) is Pi's. A repeated key is listed once.
+    @Test func promptSectionsWithoutTheirSourceStayWithTheirKind() {
+        let placement = ContextPromptPlacement(
+            [
+                promptRow("internal-urls", .plugin, "oppi.file-tools"),
+                promptRow("APPEND_SYSTEM.md", .pi, "APPEND_SYSTEM.md"),
+                promptRow("internal-urls", .plugin, "oppi.file-tools"),
+            ],
+            toolGroups: ContextToolGroup.groups([tool("codemode", 900, source: "codemode")]),
+            extensions: [SessionResourceSnapshot(name: "notebook", description: nil, path: "")]
+        )
+
+        #expect(placement.extensions.map(\.key) == ["internal-urls"])
+        #expect(placement.systemPrompt.map(\.key) == ["APPEND_SYSTEM.md"])
+        #expect(placement.extensionRows.isEmpty)
+        #expect(placement.toolGroups.isEmpty)
+    }
+
+    /// The full prompt is every section the model gets, in order; an overlay has no text. A
+    /// classic session whose extensions edited the prompt reports the edited prompt whole as
+    /// that edit's text, so the full prompt is that one text, and its size counts the edit.
+    @Test func theFullPromptIsWhatTheModelGets() {
+        let sections = [
+            promptRow("preamble", .pi, chars: 1_000),
+            promptRow("addendum/output-guide", .oppi, "Mobile Output Guide", chars: 200),
+            promptRow("provider-overlay", .provider, "anthropic", chars: nil),
+        ]
+        let sent = ContextPromptPlacement(sections, toolGroups: [], extensions: [])
+        #expect(sent.fullPrompt == ["preamble", "addendum/output-guide"])
+        #expect(sent.fullPromptChars == 1_200)
+
+        let edited = ContextPromptPlacement(
+            sections + [promptRow("before_agent_start", .extensions, chars: -40)],
+            toolGroups: [],
+            extensions: []
+        )
+        #expect(edited.fullPrompt == ["before_agent_start"])
+        #expect(edited.fullPromptChars == 1_160)
     }
 
     // MARK: - Display
@@ -430,6 +481,7 @@ struct ContextInspectorReloadTests {
         var isOpen = false
     }
 
+    @MainActor
     private struct Mounted {
         let panel: ContextInspectorViewController
         let window: UIWindow
@@ -455,6 +507,32 @@ struct ContextInspectorReloadTests {
             (reloadStatusCell?.contentConfiguration as? UIListContentConfiguration)?.text
         }
 
+        /// What the list holds, section by section, collapsed rows included.
+        var rows: UICollectionViewDiffableDataSource<Panel.Section, Panel.Item>? {
+            list?.dataSource as? UICollectionViewDiffableDataSource<Panel.Section, Panel.Item>
+        }
+
+        /// The screen on top of the panel's stack: the panel, or what a tap pushed.
+        var top: UIViewController? {
+            (window.rootViewController as? UINavigationController)?.topViewController
+        }
+
+        /// Opens a collapsed section as a tap on its header does; an open one stays open.
+        func open(_ section: Panel.Section) throws {
+            let rows = try #require(rows)
+            let list = try #require(list)
+            guard !rows.snapshot(for: section).isExpanded(.header(section)) else { return }
+            panel.collectionView(list, didSelectItemAt: try #require(rows.indexPath(for: .header(section))))
+        }
+
+        /// Taps a row as a person does: only a row the panel lets them select.
+        func tap(_ item: Panel.Item) throws {
+            let list = try #require(list)
+            let path = try #require(rows?.indexPath(for: item), "\(item) is not on screen")
+            #expect(panel.collectionView(list, shouldSelectItemAt: path), "\(item) can be tapped")
+            panel.collectionView(list, didSelectItemAt: path)
+        }
+
         /// The window card's usage line, as drawn.
         var windowCardUsage: String? {
             window.layoutIfNeeded()
@@ -467,7 +545,10 @@ struct ContextInspectorReloadTests {
         }
     }
 
-    private func mount(row: LiveRow, recorder: Recorder, gate: Gate? = nil) -> Mounted {
+    typealias Panel = ContextInspectorViewController
+
+    /// `root` publishes the app's services to the window, so a tap that pushes a page can.
+    private func mount(row: LiveRow, recorder: Recorder, gate: Gate? = nil, root: AppRootEnvironment? = nil) -> Mounted {
         let panel = ContextInspectorViewController(
             session: { row.session },
             workspace: { nil },
@@ -491,6 +572,7 @@ struct ContextInspectorReloadTests {
             onClose: {}
         )
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
+        if let root { window.traitOverrides.appRootEnvironment = root }
         window.rootViewController = UINavigationController(rootViewController: panel)
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
@@ -706,67 +788,144 @@ struct ContextInspectorReloadTests {
         #expect(recorder.statsLoads == 1, "following the row reads no stats")
     }
 
-    // MARK: - Prompt list
+    // MARK: - Prompt sections
 
-    /// The Prompt section lists the sections in prompt order; a row reads its text only
-    /// when opened, and a provider overlay is a line that cannot be opened.
-    @Test func thePromptListShowsEachSectionAndReadsItsTextOnTap() async throws {
-        let row = LiveRow()
-        let recorder = Recorder()
-        let sections = [
-            ContextPromptSectionSnapshot(key: "oppi_append/workspace", chars: 16, sourceKind: .workspace, sourceName: ""),
-            ContextPromptSectionSnapshot(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
-            ContextPromptSectionSnapshot(key: "instructions", chars: 2_287, sourceKind: .pi, sourceName: ""),
-            ContextPromptSectionSnapshot(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
-        ]
-        recorder.stats = SessionStatsSnapshot(
+    /// Stats whose prompt comes from what a durable session loads: AGENTS files, a Skill,
+    /// codemode's tool, an MCP server, and the plugin extension `notebook`.
+    private static func promptStats(_ sections: [ContextPromptSectionSnapshot]) -> SessionStatsSnapshot {
+        SessionStatsSnapshot(
             tokens: SessionTokenStats(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0),
             cost: 0,
             cacheWaste: nil,
             modelBreakdown: [],
             contextComposition: SessionContextCompositionSnapshot(
-                piSystemPromptChars: 11_216, piSystemPromptTokens: 2_804, agentsChars: 0, agentsTokens: 0,
-                agentsFiles: [], skillsListingChars: 0, skillsListingTokens: 0, promptSections: sections
+                piSystemPromptChars: 40_000, piSystemPromptTokens: 10_000, agentsChars: 8_913, agentsTokens: 2_228,
+                agentsFiles: [ContextFileTokenSnapshot(path: "/w/AGENTS.md", chars: 8_913, tokens: 2_228)],
+                skillsListingChars: 1_200, skillsListingTokens: 300,
+                tools: [
+                    ContextToolSnapshot(
+                        name: "codemode", tokens: 900, inContext: true,
+                        sourceKind: .piExtension, sourceName: "codemode", sourcePath: nil
+                    ),
+                    ContextToolSnapshot(
+                        name: "mcp__docs__search", tokens: 400, inContext: false,
+                        sourceKind: .mcp, sourceName: "docs", sourcePath: nil
+                    ),
+                ],
+                promptSections: sections
             ),
-            loadedResources: nil
+            loadedResources: SessionLoadedResourcesSnapshot(
+                skills: [SessionResourceSnapshot(name: "route-skill", description: "Routes", path: "/w/.pi/skills/route-skill")],
+                extensions: ["codemode", "notebook"].map { SessionResourceSnapshot(name: $0, description: nil, path: "") }
+            )
         )
-        let mounted = mount(row: row, recorder: recorder)
+    }
+
+    /// The view in `view`'s hierarchy that carries `identifier`.
+    private func view(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        return view.subviews.lazy.compactMap { self.view(identifier, in: $0) }.first
+    }
+
+    /// Each prompt section is listed with what adds it, in the panel's top-down order: what
+    /// Pi, the person, their Agent, or the provider wrote under System prompt, after the full
+    /// prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
+    /// its extension's row and a tool's guidance under its tool group. A row there keeps its
+    /// switch and still opens its text.
+    @Test func eachPromptSectionIsListedWithWhatAddsIt() async throws {
+        let recorder = Recorder()
+        recorder.stats = Self.promptStats([
+            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
+            .init(key: "oppi_append/output-guide", chars: 1_892, sourceKind: .oppi, sourceName: "Mobile Output Guide"),
+            .init(key: "oppi_append/workspace", chars: 412, sourceKind: .workspace, sourceName: ""),
+            .init(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
+            .init(key: "skills", chars: 1_200, sourceKind: .skills, sourceName: ""),
+            .init(key: "mcp_servers", chars: 300, sourceKind: .mcp, sourceName: ""),
+            .init(key: "codemode", chars: 5_430, sourceKind: .pi, sourceName: "codemode"),
+            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
+            .init(key: "agent", chars: 640, sourceKind: .agent, sourceName: "Worker"),
+            .init(key: "before_agent_start", chars: -40, sourceKind: .extensions, sourceName: ""),
+            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
+        ])
+        let mounted = mount(row: LiveRow(), recorder: recorder)
         defer { hideTestWindow(mounted.window) }
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        let list = try #require(mounted.list)
+        let rows = try #require(mounted.rows)
 
-        func visible(_ identifier: String) -> (IndexPath, UICollectionViewListCell)? {
-            mounted.window.layoutIfNeeded()
-            return list.indexPathsForVisibleItems.sorted().lazy
-                .compactMap { path in (list.cellForItem(at: path) as? UICollectionViewListCell).map { (path, $0) } }
-                .first { $0.1.accessibilityIdentifier == identifier }
+        #expect(rows.snapshot().sectionIdentifiers == [
+            .context, .systemPrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers, .extensions, .usage,
+        ])
+        let codemode = try #require(
+            ContextToolGroup.groups(recorder.stats?.contextComposition?.tools ?? []).first { $0.name == "codemode" }
+        )
+        let homes: [(key: String, section: Panel.Section, under: Panel.Item)] = [
+            ("notebook", .extensions, .extensionResource("notebook")),
+            ("oppi_append/output-guide", .oppiAdditions, .header(.oppiAdditions)),
+            ("oppi_append/workspace", .systemPrompt, .header(.systemPrompt)),
+            ("project_context", .agentsFiles, .header(.agentsFiles)),
+            ("skills", .skills, .header(.skills)),
+            ("mcp_servers", .mcpServers, .header(.mcpServers)),
+            ("codemode", .tools, .toolGroup(codemode.id)),
+            ("instructions", .systemPrompt, .header(.systemPrompt)),
+            ("agent", .systemPrompt, .header(.systemPrompt)),
+            ("before_agent_start", .extensions, .header(.extensions)),
+            ("provider-overlay", .systemPrompt, .header(.systemPrompt)),
+        ]
+        for home in homes {
+            let section = rows.snapshot(for: home.section)
+            #expect(section.contains(.promptSection(home.key)), "\(home.key) is listed in \(home.section)")
+            #expect(section.parent(of: .promptSection(home.key)) == home.under, "\(home.key) sits under \(home.under)")
         }
-        let header = try #require(await {
-            _ = await waitForMainActorCondition(timeout: .seconds(3)) { visible("chat.context.section.prompt") != nil }
-            return visible("chat.context.section.prompt")
-        }())
-        mounted.panel.collectionView(list, didSelectItemAt: header.0)
+        #expect(rows.snapshot(for: .systemPrompt).snapshot(of: .header(.systemPrompt)).items == [
+            .fullPrompt, .promptSection("oppi_append/workspace"), .promptSection("instructions"),
+            .promptSection("agent"), .promptSection("provider-overlay"),
+        ], "the full prompt heads System prompt; its sections follow in prompt order")
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            visible("chat.context.prompt.provider-overlay") != nil
-        }, "opening Prompt lists every section")
-        let order = list.indexPathsForVisibleItems.sorted()
-            .compactMap { list.cellForItem(at: $0)?.accessibilityIdentifier }
-            .filter { $0.hasPrefix("chat.context.prompt.") }
-        #expect(order == sections.map { "chat.context.prompt.\($0.key)" })
-
-        let overlay = try #require(visible("chat.context.prompt.provider-overlay"))
-        #expect((overlay.1.contentConfiguration as? UIListContentConfiguration)?.text == "Not recorded: anthropic overlay")
-        #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay.0))
-
-        let agents = try #require(visible("chat.context.prompt.project_context"))
-        let content = agents.1.contentConfiguration as? UIListContentConfiguration
-        #expect(content?.text == "AGENTS files")
-        #expect(content?.secondaryAttributedText?.string == "AGENTS  project_context")
+        try mounted.open(.extensions)
+        let list = try #require(mounted.list)
+        let notebook = try #require(rows.indexPath(for: .promptSection("notebook")), "the plugin's row shows under its extension")
+        list.scrollToItem(at: notebook, at: .centeredVertically, animated: false)
+        mounted.window.layoutIfNeeded()
+        let cell = try #require(list.cellForItem(at: notebook))
+        #expect(view("chat.context.prompt.notebook.control", in: cell) is UIButton, "the plugin's switch stays on its row")
         #expect(recorder.promptKeys.isEmpty, "the stats carry no text; nothing is read before a tap")
-        #expect(mounted.panel.collectionView(list, shouldSelectItemAt: agents.0))
-        mounted.panel.collectionView(list, didSelectItemAt: agents.0)
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["project_context"] })
+        try mounted.tap(.promptSection("notebook"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["notebook"] })
+    }
+
+    /// Full prompt reads every section the model gets, in prompt order, and shows them as one
+    /// text, joined as Pi joins them. A provider overlay has no text: it is not read, and its
+    /// row does not open. With no text from Oppi, Oppi additions is one line.
+    @Test func theFullPromptShowsEverySectionInPromptOrder() async throws {
+        let recorder = Recorder()
+        recorder.stats = Self.promptStats([
+            .init(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"),
+            .init(key: "oppi_append/workspace", chars: 412, sourceKind: .workspace, sourceName: ""),
+            .init(key: "project_context", chars: 8_913, sourceKind: .agents, sourceName: ""),
+            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
+            .init(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: "anthropic"),
+        ])
+        let mounted = mount(row: LiveRow(), recorder: recorder, root: makeTestAppRoot())
+        defer { hideTestWindow(mounted.window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
+        let rows = try #require(mounted.rows)
+        #expect(rows.snapshot(for: .oppiAdditions).snapshot(of: .header(.oppiAdditions)).items == [.status(.oppiAdditions)])
+
+        try mounted.open(.systemPrompt)
+        let list = try #require(mounted.list)
+        let overlay = try #require(rows.indexPath(for: .promptSection("provider-overlay")))
+        #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay))
+
+        try mounted.tap(.fullPrompt)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.top is ServerExtensionReaderViewController })
+        let keys = ["notebook", "oppi_append/workspace", "project_context", "instructions"]
+        #expect(recorder.promptKeys == keys)
+        let reader = try #require(mounted.top as? ServerExtensionReaderViewController)
+        guard case .markdown(let text, _, _, _, _) = reader.content else {
+            Issue.record("the full prompt opens as Markdown")
+            return
+        }
+        #expect(text == keys.map { "Text of \($0)" }.joined(separator: "\n\n"))
     }
 
     // MARK: - The reload's own result

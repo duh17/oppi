@@ -769,6 +769,7 @@ enum ChatRoutesFixture {
             "compactionReserveTokens": 16_384,
             "tools": [
                 ["name": "read", "tokens": 160, "inContext": true, "source": ["kind": "builtin", "name": ""]],
+                ["name": "codemode", "tokens": 150, "inContext": true, "source": ["kind": "extension", "name": "codemode"]],
                 ["name": "weather", "tokens": 120, "inContext": true, "source": ["kind": "extension", "name": "weather", "path": .string(extensionPath)]],
                 ["name": "forecast", "tokens": 300, "inContext": false, "source": ["kind": "extension", "name": "weather", "path": .string(extensionPath)]],
                 ["name": "mcp__docs__search", "tokens": 400, "inContext": false, "source": ["kind": "mcp", "name": "docs"]],
@@ -778,7 +779,12 @@ enum ChatRoutesFixture {
         ],
         "loadedResources": [
             "skills": [["name": .string(skillName), "description": "Routes through the panel", "path": "/tmp/oppi-chat-routes/.pi/skills/route-skill"]],
-            "extensions": [["name": "weather", "path": .string(extensionPath)]],
+            // A durable session lists the extensions its prompt sections name (no file path),
+            // beside a classic extension file.
+            "extensions": .array([["name": "weather", "path": .string(extensionPath)]] + [
+                "ask", "background-jobs", "codemode", "notebook", "oppi.file-tools", "oppi.notify",
+                "oppi.sessions", "project-context", "webtools",
+            ].map { JSONValue.object(["name": .string($0), "path": .string("")]) }),
         ],
     ]
 

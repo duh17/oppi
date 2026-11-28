@@ -1,9 +1,11 @@
 import UIKit
 
 /// Chat's Context panel: where the context window goes, top to bottom as a request
-/// fills it, then collapsible sections for the system prompt section by section, each
-/// source (AGENTS files, Skills, tools, MCP servers, extensions), and the session's
-/// usage and cost.
+/// fills it, then collapsible sections in the order the prompt is built: the System
+/// prompt (what Pi, the person, their Agent, or the provider wrote, and the full prompt
+/// in one text), Oppi's additions, then each source (AGENTS files, Skills, tools, MCP
+/// servers, extensions) with the prompt sections it adds, and the session's usage and
+/// cost.
 ///
 /// The session row drives the window totals live; the breakdown comes from
 /// `get_session_stats`, loaded when the panel opens and after each reload. The bar's
@@ -39,15 +41,17 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     /// toast is presented from the app root behind this sheet. Cleared by the next
     /// reload.
     private var reloadOutcome: ReloadOutcome?
-    /// Why the last prompt section the person opened could not be read.
-    private var promptReadError: String?
+    /// Why the last prompt text the person opened could not be read, shown at the top of
+    /// the section they opened it from.
+    private var promptReadError: (section: Section, text: String)?
 
     /// Open groups, kept for the app run so the panel reopens the way it was left.
     @MainActor private static var expanded: Set<Item> = []
 
     enum Section: String, Hashable, CaseIterable {
         case context
-        case prompt
+        case systemPrompt
+        case oppiAdditions
         case agentsFiles
         case skills
         case tools
@@ -71,6 +75,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case reloadStatus
         /// One prompt section, by key; a provider overlay is a row too.
         case promptSection(String)
+        /// The whole prompt in one text: every section's, in prompt order.
+        case fullPrompt
         case promptReadStatus
         case agentsFile(String)
         case skill(String)
@@ -296,6 +302,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         var onDemandCount: Int
         var onDemandTokens: Int
         var promptSections: [ContextPromptSectionSnapshot]
+        /// Each prompt section under what adds it.
+        var prompt: ContextPromptPlacement
         /// The saved Agent the session launched with; its page holds the switches for
         /// what the Agent chose.
         var agentId: String?
@@ -315,7 +323,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         static let empty = Self(
             usage: ContextUsageSnapshot(tokens: nil, window: nil),
             segments: [], freeSpace: 0, onDemandCount: 0, onDemandTokens: 0,
-            promptSections: [], agentId: nil, agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
+            promptSections: [], prompt: ContextPromptPlacement(), agentId: nil, agentsFiles: [], skills: [], toolGroups: [], mcpGroups: [], extensions: [],
             tools: [], usageStats: nil, isHostSession: false, skillCwd: nil
         )
 
@@ -351,20 +359,24 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         let tools = composition?.tools ?? []
         let onDemand = tools.filter { !$0.inContext }
         let groups = ContextToolGroup.groups(tools)
+        let toolGroups = groups.filter { $0.kind != .mcp }
+        let extensions = (stats?.loadedResources?.extensions ?? [])
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let promptSections = composition?.promptSections ?? []
         model = Model(
             usage: usage,
             segments: segments,
             freeSpace: max(usage.windowTokens - usage.usedTokens - reserve, 0),
             onDemandCount: onDemand.count,
             onDemandTokens: onDemand.reduce(0) { $0 + $1.tokens },
-            promptSections: composition?.promptSections ?? [],
+            promptSections: promptSections,
+            prompt: ContextPromptPlacement(promptSections, toolGroups: toolGroups, extensions: extensions),
             agentId: session?.launch?.agentId.flatMap { $0.isEmpty ? nil : $0 },
             agentsFiles: composition?.agentsFiles ?? [],
             skills: (stats?.loadedResources?.skills ?? []).sorted { $0.name < $1.name },
-            toolGroups: groups.filter { $0.kind != .mcp },
+            toolGroups: toolGroups,
             mcpGroups: groups.filter { $0.kind == .mcp },
-            extensions: (stats?.loadedResources?.extensions ?? [])
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+            extensions: extensions,
             tools: tools,
             usageStats: stats ?? session.map(SessionStatsSnapshot.fallback(from:)),
             isHostSession: lastWorkspace?.runtime == .host,
@@ -426,6 +438,11 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
                 }
                 let openable = Set(snapshot.items)
                 snapshot.expand(Self.expanded.filter { openable.contains($0) }.map { $0 })
+                // An extension's row opens its page rather than folding, so the prompt
+                // sections it adds stay open under it.
+                snapshot.expand(children.filter { child in
+                    if case .extensionResource = child.item { !child.grandchildren.isEmpty } else { false }
+                }.map(\.item))
             }
             dataSource.apply(snapshot, to: section, animatingDifferences: false)
         }
@@ -458,39 +475,55 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         statsLoading || statsError != nil || stats != nil
     }
 
+    /// A section's rows: the prompt sections its source adds first, then the source's own
+    /// rows. A tool group or an extension holds the prompt sections it adds itself.
     private func childItems(for section: Section) -> [(item: Item, grandchildren: [Item])] {
-        let flat: [Item]
+        let prompt = model.prompt
+        func rows(_ sections: [ContextPromptSectionSnapshot]) -> [Item] {
+            sections.map { .promptSection($0.key) }
+        }
+        func leaves(_ items: [Item]) -> [(item: Item, grandchildren: [Item])] {
+            items.map { ($0, []) }
+        }
+        var children: [(item: Item, grandchildren: [Item])]
         switch section {
         case .context:
             return []
-        case .prompt:
-            flat = (promptReadError == nil ? [] : [.promptReadStatus])
-                + model.promptSections.map { .promptSection($0.key) }
+        case .systemPrompt:
+            children = leaves((prompt.fullPrompt.isEmpty ? [] : [Item.fullPrompt]) + rows(prompt.systemPrompt))
+        case .oppiAdditions:
+            children = leaves(rows(prompt.oppiAdditions))
         case .agentsFiles:
-            flat = model.agentsFiles.map { .agentsFile($0.path) }
+            children = leaves(rows(prompt.agentsFiles) + model.agentsFiles.map { .agentsFile($0.path) })
         case .skills:
-            flat = model.skills.map { .skill($0.name) }
+            children = leaves(rows(prompt.skills) + model.skills.map { .skill($0.name) })
         case .tools:
-            return groupItems(model.toolGroups, section: section)
+            children = groupItems(model.toolGroups)
         case .mcpServers:
-            return groupItems(model.mcpGroups, section: section)
+            children = leaves(rows(prompt.mcpServers)) + groupItems(model.mcpGroups)
         case .extensions:
-            flat = model.extensions.map { .extensionResource($0.id) }
+            children = leaves(rows(prompt.extensions))
+            for resource in model.extensions {
+                children.append((.extensionResource(resource.id), rows(prompt.extensionRows[resource.id] ?? [])))
+            }
         case .usage:
             return usageItems().map { ($0, []) }
         }
-        if flat.isEmpty { return [(.status(section), [])] }
+        if children.isEmpty { return [(.status(section), [])] }
+        if promptReadError?.section == section {
+            children.insert((.promptReadStatus, []), at: 0)
+        }
         // A diffable snapshot traps on a repeated item; keep the first of any repeat.
         var seen = Set<Item>()
-        return flat.filter { seen.insert($0).inserted }.map { ($0, []) }
+        return children.filter { seen.insert($0.item).inserted }
     }
 
-    private func groupItems(_ groups: [ContextToolGroup], section: Section) -> [(item: Item, grandchildren: [Item])] {
-        if groups.isEmpty { return [(.status(section), [])] }
-        return groups.map { group in
+    private func groupItems(_ groups: [ContextToolGroup]) -> [(item: Item, grandchildren: [Item])] {
+        groups.map { group in
             var seen = Set<String>()
             let tools = group.tools.filter { seen.insert($0.name).inserted }
-            return (.toolGroup(group.id), tools.map { .tool(group: group.id, name: $0.name) })
+            let guidance = (model.prompt.toolGroups[group.id] ?? []).map { Item.promptSection($0.key) }
+            return (.toolGroup(group.id), guidance + tools.map { Item.tool(group: group.id, name: $0.name) })
         }
     }
 
@@ -550,15 +583,14 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     }
 
     /// The one footnote line every status row paints, shared so the stats rows and
-    /// the reload line cannot drift apart. A warning can be long — a reload failure
-    /// carries the server's own message — so it wraps to a second line; the calm
-    /// line stays single-line.
+    /// the reload line cannot drift apart. A line can be long (a reload failure carries
+    /// the server's own message), so it wraps to a second line.
     private func statusRow(_ cell: UICollectionViewListCell, text: String, isWarning: Bool) {
         var content = UIListContentConfiguration.cell()
         content.text = text
         content.textProperties.font = .preferredFont(forTextStyle: .footnote)
         content.textProperties.color = isWarning ? palette.ui.orange : palette.ui.comment
-        content.textProperties.numberOfLines = isWarning ? 2 : 1
+        content.textProperties.numberOfLines = 2
         cell.contentConfiguration = content
     }
 
@@ -611,10 +643,12 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             cell.accessibilityIdentifier = "chat.context.reloadStatus"
         case .promptReadStatus:
             guard let promptReadError else { return }
-            statusRow(cell, text: promptReadError, isWarning: true)
+            statusRow(cell, text: promptReadError.text, isWarning: true)
         case .promptSection(let key):
             guard let section = model.promptSections.first(where: { $0.key == key }) else { return }
             promptSectionRow(cell, section: section)
+        case .fullPrompt:
+            fullPromptRow(cell)
         case .agentsFile(let path):
             guard let file = model.agentsFiles.first(where: { $0.path == path }) else { return }
             var content = UIListContentConfiguration.cell()
@@ -784,7 +818,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     private func headerTitle(_ section: Section) -> String {
         switch section {
         case .context: "Context window"
-        case .prompt: "Prompt"
+        case .systemPrompt: "System prompt"
+        case .oppiAdditions: "Oppi additions"
         case .agentsFiles: "AGENTS files"
         case .skills: "Skills"
         case .tools: "Tools"
@@ -798,8 +833,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context:
             return nil
-        case .prompt:
-            return Self.promptSummary(model.promptSections)
+        case .systemPrompt:
+            return Self.promptSummary(model.prompt.systemPrompt)
+        case .oppiAdditions:
+            return Self.promptSummary(model.prompt.oppiAdditions)
         case .agentsFiles:
             guard !model.agentsFiles.isEmpty else { return nil }
             return "\(model.agentsFiles.count) · \(SessionFormatting.tokenCount(model.agentsFiles.reduce(0) { $0 + $1.tokens }))"
@@ -827,9 +864,16 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             if statsLoading { return "Loading…" }
             if let statsError { return "Breakdown unavailable: \(statsError)" }
         }
+        let unreported = "This session's runtime does not report its prompt sections."
         return switch section {
         case .context: "No breakdown for this session yet."
-        case .prompt: "This session's runtime does not report its prompt sections."
+        case .systemPrompt: unreported
+        // Every text Oppi adds is off until turned on: the Docs and CLI hints and the Mobile
+        // Output Guide (Server Settings), and a sandbox's note on the host extension tools it
+        // was given.
+        case .oppiAdditions: model.promptSections.isEmpty
+            ? unreported
+            : "None. Oppi adds nothing to the prompt unless you turn it on."
         case .agentsFiles: "No AGENTS files loaded."
         case .skills: "No skills loaded."
         case .tools: "This session's runtime does not report its tools."
@@ -906,7 +950,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .header, .toolGroup, .extensionResource: true
+        case .header, .toolGroup, .extensionResource, .fullPrompt: true
         case .promptSection(let key):
             model.promptSections.first { $0.key == key }.map { $0.sourceKind != .provider } ?? false
         case .skill: model.isHostSession
@@ -933,7 +977,10 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case .header, .toolGroup:
             toggle(item, at: indexPath)
         case .promptSection(let key):
-            openPromptSection(key)
+            guard let section = dataSource.sectionIdentifier(for: indexPath.section) else { return }
+            openPrompt([key], title: key, from: section)
+        case .fullPrompt:
+            openPrompt(model.prompt.fullPrompt, title: String(localized: "Full prompt"), from: .systemPrompt)
         case .skill(let name):
             openSkill(name)
         case .agentsFile(let path):
@@ -1026,18 +1073,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         content.secondaryTextProperties.numberOfLines = 1
         content.textToSecondaryTextVerticalPadding = 3
         cell.contentConfiguration = content
-        var accessories: [UICellAccessory] = [.label(
-            text: Self.promptCharsText(chars, signed: section.sourceKind == .extensions),
-            // One width for every size, so the sizes and switch icons line up in columns.
-            options: .init(
-                reservedLayoutWidth: .custom(UIFont.preferredFont(forTextStyle: .footnote).pointSize * 3.6),
-                tintColor: palette.ui.comment,
-                font: .monospacedDigitSystemFont(
-                    ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
-                    weight: .regular
-                )
-            )
-        )]
+        var accessories = [promptCharsLabel(Self.promptCharsText(chars, signed: section.sourceKind == .extensions))]
         if let control = Self.promptControl(for: section, agentId: model.agentId, hasWorkspace: lastWorkspace != nil) {
             accessories.append(.customView(configuration: .init(
                 customView: promptControlButton(control, key: section.key),
@@ -1047,6 +1083,37 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
         accessories.append(.disclosureIndicator())
         cell.accessories = accessories
+    }
+
+    /// The whole prompt as the model gets it: every section's text, in prompt order.
+    private func fullPromptRow(_ cell: UICollectionViewListCell) {
+        var content = UIListContentConfiguration.subtitleCell()
+        content.image = UIImage(systemName: "text.alignleft", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        content.imageProperties.tintColor = color(for: .systemPrompt)
+        content.imageProperties.reservedLayoutSize = CGSize(width: 14, height: 14)
+        content.text = String(localized: "Full prompt")
+        content.textProperties.color = palette.ui.fg
+        content.secondaryText = String(localized: "Every section, in prompt order")
+        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
+        content.secondaryTextProperties.color = palette.ui.comment
+        content.textToSecondaryTextVerticalPadding = 3
+        cell.contentConfiguration = content
+        cell.accessories = [
+            promptCharsLabel(Self.promptCharsText(model.prompt.fullPromptChars, signed: false)),
+            .disclosureIndicator(),
+        ]
+        cell.accessibilityIdentifier = "chat.context.fullPrompt"
+    }
+
+    /// A prompt row's size, one width for every size, so the sizes and switch icons line up
+    /// in columns.
+    private func promptCharsLabel(_ text: String) -> UICellAccessory {
+        let size = UIFont.preferredFont(forTextStyle: .footnote).pointSize
+        return .label(text: text, options: .init(
+            reservedLayoutWidth: .custom(size * 3.6),
+            tintColor: palette.ui.comment,
+            font: .monospacedDigitSystemFont(ofSize: size, weight: .regular)
+        ))
     }
 
     /// The tag under a row's name: its kind in the source's colour, then what else names it.
@@ -1154,15 +1221,16 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
     }
 
-    /// A row's name: what the section is, in words where its kind says it; otherwise the
-    /// part's own name (Oppi's texts), or the last part of its key.
+    /// A row's name: what the section is, in words where its kind says it, without repeating
+    /// the panel section it is listed in; otherwise the part's own name (Oppi's texts), or the
+    /// last part of its key.
     nonisolated static func promptTitle(_ section: ContextPromptSectionSnapshot) -> String {
         let key = section.key.split(separator: "/").last.map(String.init) ?? section.key
         return switch section.sourceKind {
         case .workspace: String(localized: "Workspace instructions")
-        case .agents: String(localized: "AGENTS files")
+        case .agents: String(localized: "Project context")
         case .skills: String(localized: "Skills list")
-        case .mcp: String(localized: "MCP servers")
+        case .mcp: String(localized: "Server list")
         case .extensions: String(localized: "Edited by extensions")
         case .oppi: section.sourceName.isEmpty ? key : section.sourceName
         case .pi, .plugin, .agent, .provider: key
@@ -1218,12 +1286,18 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         return String(localized: "\(measured.count) · \(total.formatted(.number.grouping(.automatic))) chars")
     }
 
-    /// Reads the section's text, then pushes it in the reader inside the panel.
-    private func openPromptSection(_ key: String) {
+    /// Reads the sections' texts in order, then pushes them as one text in the reader inside
+    /// the panel, joined with a blank line as Pi joins a prompt's sections. A failed read
+    /// says so at the top of the panel section the row is in.
+    private func openPrompt(_ keys: [String], title: String, from section: Section) {
         let load = loadPromptSection
         Task { [weak self] in
             do {
-                let text = try await load(key)
+                var texts: [String] = []
+                for key in keys {
+                    texts.append(try await load(key))
+                }
+                let text = texts.filter { !$0.isEmpty }.joined(separator: "\n\n")
                 guard let self, let root = AppRootEnvironment.near(self) else { return }
                 if promptReadError != nil {
                     promptReadError = nil
@@ -1231,15 +1305,15 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
                 }
                 Router.push(
                     ServerExtensionReaderViewController(
-                        title: key,
-                        content: .markdown(content: text, filePath: key, rawText: text),
+                        title: title,
+                        content: .markdown(content: text, filePath: title, rawText: text),
                         root: root
                     ),
                     from: self
                 )
             } catch {
                 guard let self else { return }
-                promptReadError = String(localized: "Couldn't read \(key): \(error.localizedDescription)")
+                promptReadError = (section, String(localized: "Couldn't read \(title): \(error.localizedDescription)"))
                 rebuild()
             }
         }
@@ -1334,142 +1408,6 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         Task { @MainActor in
             await Task.yield()
             navigation.open(.chat(target))
-        }
-    }
-}
-
-// MARK: - Window card
-
-/// The top card: share used, the window bar split by source, and the totals.
-struct ContextWindowCardConfiguration: UIContentConfiguration, Equatable {
-    struct Segment: Equatable {
-        let color: UIColor
-        let fraction: Double
-        /// Space kept free rather than used: painted lighter.
-        let isReserve: Bool
-    }
-
-    var percentText: String
-    var percentColor: UIColor
-    var usageText: String
-    var segments: [Segment]
-    var foreground: UIColor
-    var secondary: UIColor
-    var track: UIColor
-    var accessibilityLabel: String
-
-    func makeContentView() -> UIView & UIContentView {
-        ContextWindowCardView(configuration: self)
-    }
-
-    func updated(for state: UIConfigurationState) -> Self { self }
-}
-
-private final class ContextWindowCardView: UIView, UIContentView {
-    private let titleLabel = UILabel()
-    private let percentLabel = UILabel()
-    private let bar = ContextWindowBarView()
-    private let usageLabel = UILabel()
-    private var current: ContextWindowCardConfiguration
-
-    var configuration: UIContentConfiguration {
-        get { current }
-        set {
-            guard let next = newValue as? ContextWindowCardConfiguration, next != current else { return }
-            current = next
-            apply()
-        }
-    }
-
-    init(configuration: ContextWindowCardConfiguration) {
-        current = configuration
-        super.init(frame: .zero)
-        titleLabel.text = "Context window"
-        titleLabel.font = .preferredFont(forTextStyle: .headline)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        percentLabel.font = .preferredFont(forTextStyle: .subheadline)
-        percentLabel.adjustsFontForContentSizeCategory = true
-        percentLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        usageLabel.font = .preferredFont(forTextStyle: .footnote)
-        usageLabel.adjustsFontForContentSizeCategory = true
-        usageLabel.numberOfLines = 0
-
-        // Centered, not baseline-aligned: before usage is known the percent
-        // label is empty, and baseline alignment against an empty label left
-        // the card's self-sized height unbounded.
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        percentLabel.textAlignment = .right
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, percentLabel])
-        titleRow.alignment = .center
-        titleRow.spacing = 8
-        let stack = UIStackView(arrangedSubviews: [titleRow, bar, usageLabel])
-        stack.axis = .vertical
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        // A content view's own margins are zero, so the stack sat on the cell's
-        // rounded corners and clipped its own title and totals. Take the list
-        // cell's horizontal margins — the inset its value rows below use — and
-        // keep only vertical breathing room of our own.
-        directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
-        preservesSuperviewLayoutMargins = true
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: layoutMarginsGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: layoutMarginsGuide.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 12),
-        ])
-        isAccessibilityElement = true
-        apply()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    private func apply() {
-        titleLabel.textColor = current.foreground
-        percentLabel.text = current.percentText
-        percentLabel.textColor = current.percentColor
-        usageLabel.text = current.usageText
-        usageLabel.textColor = current.secondary
-        bar.segments = current.segments
-        bar.track = current.track
-        accessibilityLabel = current.accessibilityLabel
-    }
-}
-
-private final class ContextWindowBarView: UIView {
-    var segments: [ContextWindowCardConfiguration.Segment] = [] { didSet { setNeedsDisplay() } }
-    var track: UIColor = .systemFill { didSet { setNeedsDisplay() } }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isOpaque = false
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ rect: CGRect) {
-        let bounds = self.bounds
-        let radius = bounds.height / 2
-        track.setFill()
-        UIBezierPath(roundedRect: bounds, cornerRadius: radius).fill()
-
-        // Segments sit left to right in request order with hairline gaps; a
-        // non-empty one stays visible even when it rounds to nothing.
-        let gap: CGFloat = 1.5
-        var x: CGFloat = 0
-        UIBezierPath(roundedRect: bounds, cornerRadius: radius).addClip()
-        for segment in segments where segment.fraction > 0 {
-            let width = min(max(bounds.width * segment.fraction, 2), bounds.width - x)
-            guard width > 0 else { break }
-            let rect = CGRect(x: x, y: 0, width: width, height: bounds.height)
-            (segment.isReserve ? segment.color.withAlphaComponent(0.45) : segment.color).setFill()
-            UIBezierPath(rect: rect).fill()
-            x += width + gap
         }
     }
 }

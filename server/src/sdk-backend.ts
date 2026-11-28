@@ -244,7 +244,7 @@ function collectContextTools(session: AgentSession): ContextToolSnapshot[] {
 
 /**
  * The options Pi builds the session's prompt from before any `before_agent_start` edit. Pi keeps
- * them only on the session's private state; the classic Prompt list test pins the field.
+ * them only on the session's private state; the classic prompt sections test pins the field.
  */
 function baseSystemPromptOptions(session: AgentSession): BuildSystemPromptOptions {
   return (session as unknown as { _baseSystemPromptOptions: BuildSystemPromptOptions })
@@ -1890,7 +1890,7 @@ export class SdkBackend implements AgentBackend {
     };
   }
 
-  /** One row of the Context panel's Prompt list with its text. */
+  /** One of the Context panel's prompt rows with its text. */
   promptSection(key: string): { key: string; text: string } {
     return promptSectionText(this.promptSections(), key);
   }
