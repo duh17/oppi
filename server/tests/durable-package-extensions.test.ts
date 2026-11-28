@@ -403,6 +403,48 @@ describe("plugins from Pi packages", () => {
     expect((await freshSession()).tools).toContain("notify");
   }, 30_000);
 
+  it("settles each turn as one run while a plugin's afterRun hook holds it", async () => {
+    // pi-durable empties `pi.live.run.inputs` while it asks `afterRun` hooks, and hands the run
+    // to a new generation task each tool round: neither alone names the run.
+    writePlugin("after-run", [
+      'import { obj } from "oppi/v1/schema";',
+      'import { defineExtension, defineTool, GenerationTask, hook } from "oppi/v1";',
+      "const extension = defineExtension({",
+      '  name: "after-run",',
+      "  tools: [defineTool({",
+      '    name: "after_run_probe",',
+      '    description: "A tool.",',
+      "    parameters: obj({}),",
+      '    async execute() { return { output: [{ type: "text", text: "probed" }] }; },',
+      "  })],",
+      "  hooks: [hook(GenerationTask, { async afterRun() {} })],",
+      "});",
+    ]);
+    const f = await fixture([
+      fauxAssistantMessage("hi"),
+      fauxAssistantMessage([fauxToolCall("after_run_probe", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage("DONE"),
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    const runEvents: string[] = [];
+    f.manager.subscribe(f.session.id, (message: ServerMessage) => {
+      if (message.type === "agent_start" || message.type === "agent_end")
+        runEvents.push(message.type);
+    });
+    for (const text of ["reply hi", "probe, then answer"]) {
+      runEvents.length = 0;
+      await f.manager.sendPrompt(f.session.id, text);
+      await vi.waitFor(
+        () => {
+          expect(runEvents).toContain("agent_end");
+          expect(f.manager.getActiveSession(f.session.id)?.status).toBe("ready");
+        },
+        { timeout: 5_000 },
+      );
+      expect(runEvents).toEqual(["agent_start", "agent_end"]);
+    }
+  }, 30_000);
+
   it("offers a package's tool to a durable session and runs the reloaded code without a restart", async () => {
     writePackage("probe");
     const f = await fixture(callsTool("probe_version"));

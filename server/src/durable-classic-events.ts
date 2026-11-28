@@ -100,6 +100,21 @@ function liveOf(view: ConversationView): LiveState {
   return (view.docs["pi.live"] as LiveState | undefined) ?? {};
 }
 
+/**
+ * Whether `now` holds the run `was` held. pi-durable names no run: `taskId` is its generation's,
+ * handed to a new one each tool round (`handOver`), and `inputs` empties once the run answered and
+ * waits for its `afterRun` tasks (`holdRun`), keeping that generation. Every run starts with
+ * inputs and keeps its first until that hold, so the first input names a run; an empty list is the
+ * run that held it. A value that folds a run's end with the next run's start, answer, and hold
+ * reads as the first run held; its `taskId` tells only a run already held when `was` was taken.
+ */
+function sameRun(was: LiveState["run"], now: LiveState["run"]): boolean {
+  if (was === undefined || now === undefined) return was === now;
+  const [first] = now.inputs;
+  if (first !== undefined) return first === was.inputs[0];
+  return was.inputs.length > 0 || now.taskId === was.taskId;
+}
+
 function inboxOf(view: ConversationView): InboxState["items"] {
   return (view.docs["pi.inbox"] as InboxState | undefined)?.items ?? [];
 }
@@ -458,7 +473,7 @@ export class DurableClassicEvents {
     if (startedCompactions.length || compactionEnds.ended.length)
       frame.compacting = this.compacting.size > 0;
     const nestedEnds = await this.nestedEnds(was, now, next.entries);
-    const runChanged = now.run?.inputs[0] !== was.run?.inputs[0];
+    const runChanged = !sameRun(was.run, now.run);
     const runStarted = now.run !== undefined && runChanged;
     const runs = await this.endedRuns(was, now, runChanged, runStarted, appended, hidden);
     frame.runEnded = runs.length > 0;
