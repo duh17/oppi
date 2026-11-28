@@ -10,6 +10,10 @@ import Observation
 /// background and the App Switcher snapshot shows no frame. Active again, a new socket starts at
 /// the relay's cached keyframe group, so the picture is back within a round trip.
 ///
+/// Picture in Picture holds the stream (`setPictureInPicture`): while it shows there, it streams
+/// whether or not its view is on screen or the app is active, until Picture in Picture closes.
+/// Its pause closes the socket and keeps the last picture; its play opens another.
+///
 /// A paused stream (Stop stream, `oppi stream pause`) keeps the socket: the server says so in
 /// `hello` and `state`, and says so again when the stream is resumed, so every viewer of it
 /// follows a Resume from anywhere.
@@ -27,7 +31,7 @@ import Observation
 ///
 /// Each active period is one `app.live_stream_visit` event when it ends: the wait for its first
 /// picture, its reconnects and decode failures, Retry taps, and what it showed at the end. It
-/// never carries the stream's name.
+/// never carries the stream's name. A period in Picture in Picture reports `surface` `pip`.
 @MainActor
 @Observable
 final class LiveStreamPlayer {
@@ -61,11 +65,16 @@ final class LiveStreamPlayer {
     private static let playbackThatDecodes: Duration = .seconds(1)
 
     let name: String
-    /// Where the viewer shows (`viewer`, `inline`), for its telemetry.
+    /// Where the viewer shows (`viewer`, `inline`), for its telemetry; `pip` reports in its place
+    /// while the stream is in Picture in Picture.
     let surface: String
     private(set) var phase: Phase = .idle
     /// The picture's size from the stream's own configuration; nil before one.
     private(set) var pictureSize: CGSize?
+    /// The stream shows in Picture in Picture, which keeps it streaming off screen.
+    private(set) var isInPictureInPicture = false
+    /// Picture in Picture's pause: no socket, and the last picture stays. Not Stop Stream.
+    private(set) var isPlaybackPaused = false
 
     @ObservationIgnored private let open: () -> LiveStreamClient?
     /// Whether the stream's server offers Live Streams now (its switch): off, nothing connects.
@@ -83,6 +92,9 @@ final class LiveStreamPlayer {
     /// When this socket first handed the renderer a sample; nil before. A decode failure counts
     /// only once it has, so a late one about an earlier socket's flushed samples does not.
     @ObservationIgnored private var playingSince: ContinuousClock.Instant?
+    /// The view shows the stream: on screen, in an active, unlocked scene.
+    @ObservationIgnored private var shown = false
+    /// Streaming: shown or in Picture in Picture, and not paused there.
     @ObservationIgnored private var active = false
     /// The active period being measured; nil while inactive, or active on a final end.
     @ObservationIgnored private var visit: Visit?
@@ -137,16 +149,43 @@ final class LiveStreamPlayer {
 
     /// On screen in an active scene, or not.
     func setActive(_ isActive: Bool) {
-        guard isActive != active else { return }
-        active = isActive
-        if isActive {
+        shown = isActive
+        updateActive()
+    }
+
+    /// Picture in Picture started or closed. Closed, it lets go of the stream unless its view
+    /// shows it, and forgets its pause. Its time is a visit of its own (`surface` `pip`): the
+    /// view's visit ends where it starts, and a view that still shows the stream when it closes
+    /// starts another.
+    func setPictureInPicture(_ isOn: Bool) {
+        guard isOn != isInPictureInPicture else { return }
+        endVisit()
+        isInPictureInPicture = isOn
+        if !isOn { isPlaybackPaused = false }
+        updateActive()
+        if active, !isFinal, visit == nil { visit = Visit() }
+    }
+
+    /// Picture in Picture's pause and play; nothing outside it.
+    func setPlaybackPaused(_ paused: Bool) {
+        guard isInPictureInPicture else { return }
+        isPlaybackPaused = paused
+        updateActive()
+    }
+
+    private func updateActive() {
+        let streams = (shown || isInPictureInPicture) && !isPlaybackPaused
+        guard streams != active else { return }
+        active = streams
+        if streams {
             if !isFinal {
                 visit = Visit()
                 start()
             }
         } else {
             endVisit()
-            stop(clearingPicture: true)
+            // A pause keeps the last picture in the Picture in Picture window.
+            stop(clearingPicture: !isPlaybackPaused)
             if !isFinal { phase = .idle }
         }
     }
@@ -176,7 +215,7 @@ final class LiveStreamPlayer {
             configureFailures: visit.configureFailures,
             retries: visit.retries,
             result: Self.visitResult(phase),
-            surface: surface,
+            surface: isInPictureInPicture ? "pip" : surface,
             videoCodec: codec?.telemetryCodec
         ))
     }

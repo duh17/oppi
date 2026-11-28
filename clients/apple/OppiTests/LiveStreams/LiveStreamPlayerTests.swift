@@ -1,5 +1,7 @@
 import AVFoundation
+import AVKit
 import Foundation
+import os
 import Testing
 @testable import Oppi
 
@@ -223,6 +225,106 @@ struct LiveStreamPlayerTests {
         let refused = try #require(visits.last)
         #expect(refused.tags?["result"] == "unavailable")
         #expect(refused.fields["first_frame_ms"] == nil)
+    }
+
+    /// Picture in Picture holds the stream when its view goes off screen or the app leaves the
+    /// foreground, and closing it lets the socket go.
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPictureKeepsTheStreamOffScreenUntilItCloses() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true)
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+
+        player.setPictureInPicture(true)
+        player.setActive(false)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            sockets.count == 1 && socket.closeCode == nil && player.phase == .live
+        })
+
+        player.setPictureInPicture(false)
+        #expect(socket.closeCode == .goingAway)
+        #expect(player.phase == .idle)
+        #expect(!player.isInPictureInPicture)
+    }
+
+    /// Picture in Picture's time is a visit of its own: the view's visit ends where it starts, and
+    /// the Picture in Picture visit ends when the window closes, off screen or not.
+    @Test(.timeLimit(.minutes(1)))
+    func aPictureInPicturePeriodRecordsItsOwnVisit() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        player.attach(LiveStreamPictureView())
+        let frames = try ScriptedStreamSockets.h264Frames()
+        let capture = TelemetryCapture()
+        try await capture.run {
+            player.setActive(true)
+            let socket = try await sockets.socket(0)
+            socket.hello(live: true)
+            for frame in frames { socket.yield(frame) }
+            #expect(await waitForMainActorCondition { player.phase == .live })
+            player.setPictureInPicture(true)
+            player.setActive(false)
+            player.setPictureInPicture(false)
+        }
+
+        let visits = capture.events(named: AppLiveStreamVisit.name)
+        #expect(visits.map { $0.tags?["surface"] } == ["viewer", "pip"])
+        #expect(visits.map { $0.tags?["result"] } == ["live", "live"])
+        #expect(sockets.count == 1)
+    }
+
+    /// The window's controls for a live stream: an unbounded time range, no skipping, and pause
+    /// and play that close the socket and open another. Once Picture in Picture closes, a late
+    /// play from it opens nothing.
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPicturePlaysLiveAndItsPauseClosesTheSocket() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        player.attach(picture)
+        let playback = LiveStreamPictureInPicturePlayback(player: player)
+        let layer = try #require(picture.displayLayer)
+        let controller = AVPictureInPictureController(
+            contentSource: AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: playback)
+        )
+        let range = playback.pictureInPictureControllerTimeRangeForPlayback(controller)
+        #expect(range.start.flags.contains(.negativeInfinity))
+        #expect(range.duration.flags.contains(.positiveInfinity))
+
+        // Picture in Picture alone streams: nothing shows it in the app.
+        player.setPictureInPicture(true)
+        let first = try await sockets.socket(0)
+        first.hello(live: true)
+        for frame in try ScriptedStreamSockets.h264Frames() { first.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        #expect(!playback.pictureInPictureControllerIsPlaybackPaused(controller))
+
+        playback.pictureInPictureController(controller, setPlaying: false)
+        #expect(first.closeCode == .goingAway)
+        #expect(playback.pictureInPictureControllerIsPlaybackPaused(controller))
+        #expect(player.isInPictureInPicture)
+
+        let skipped = OSAllocatedUnfairLock(initialState: false)
+        playback.pictureInPictureController(controller, skipByInterval: CMTime(value: 15, timescale: 1)) {
+            skipped.withLock { $0 = true }
+        }
+        #expect(skipped.withLock { $0 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == 1 })
+
+        playback.pictureInPictureController(controller, setPlaying: true)
+        let second = try await sockets.socket(1)
+        #expect(!playback.pictureInPictureControllerIsPlaybackPaused(controller))
+
+        player.setPictureInPicture(false)
+        #expect(second.closeCode == .goingAway)
+        playback.pictureInPictureController(controller, setPlaying: false)
+        playback.pictureInPictureController(controller, setPlaying: true)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == 2 })
+        #expect(player.phase == .idle)
     }
 
     /// The renderer inside a picture view, whose failures the test posts as the system does.

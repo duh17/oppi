@@ -3372,7 +3372,7 @@ struct AppMediaPlaybackError: TelemetryEvent {
     }
 }
 
-/// How did one on-screen view of a live stream go? One event per period the viewer was on screen in an active scene. first_frame_ms runs from the view's start, or from the stream going live if it was not, to the first picture sent to the renderer, and is absent when none was. reconnects counts sockets opened again after a drop or a decode failure; decode_failures counts frames the renderer failed, configure_failures configurations the device could not make a format from; retries counts Retry taps. result is what the viewer showed when the view ended: undecodable and unavailable are final until Retry.
+/// How did one on-screen view of a live stream go? One event per period the viewer was on screen in an active scene, or played in Picture in Picture (surface pip, a period of its own that ends when the window closes or pauses). first_frame_ms runs from the view's start, or from the stream going live if it was not, to the first picture sent to the renderer, and is absent when none was. reconnects counts sockets opened again after a drop or a decode failure; decode_failures counts frames the renderer failed, configure_failures configurations the device could not make a format from; retries counts Retry taps. result is what the viewer showed when the view ended: undecodable and unavailable are final until Retry.
 struct AppLiveStreamVisit: TelemetryEvent {
     static let name = "app.live_stream_visit"
     static let spansBackground = true

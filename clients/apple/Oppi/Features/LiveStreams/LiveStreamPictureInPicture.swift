@@ -1,0 +1,200 @@
+import AVKit
+import UIKit
+
+/// Picture in Picture for a live stream: one at a time, for the device. A viewer or an embed
+/// hands over its player and picture (`start`); Picture in Picture shows that picture's layer
+/// in the floating window and holds the player (`LiveStreamPlayer.setPictureInPicture`), so the
+/// stream keeps playing off screen, in other sessions, and with the app in the background (the
+/// `audio` background mode covers Picture in Picture). Starting another replaces it; closing it
+/// lets go of the stream, which disconnects unless its view shows it.
+///
+/// The window shows only the pictures the layer gets, so a state with words in place of a
+/// picture (Not live, Stopped, Can't play) draws them as a still (`LiveStreamPictureView
+/// .showCard`). Restore returns to the view it started from while that still shows the stream,
+/// and opens the stream's viewer otherwise.
+@MainActor
+final class LiveStreamPictureInPicture: NSObject {
+    static let shared = LiveStreamPictureInPicture()
+
+    /// Whether this device offers Picture in Picture; where it does not, nothing offers it.
+    static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+
+    private final class Session {
+        let player: LiveStreamPlayer
+        let picture: LiveStreamPictureView
+        let playback: LiveStreamPictureInPicturePlayback
+        let controller: AVPictureInPictureController
+        /// The view it started from still shows this stream: Restore goes back there.
+        let sourceShows: @MainActor () -> Bool
+        /// Opens the stream's viewer, for a Restore whose source is gone.
+        let reopen: @MainActor () -> Void
+        /// The attempts to start, until the window says it will.
+        var starting: Task<Void, Never>?
+        var started = false
+
+        init(
+            player: LiveStreamPlayer,
+            picture: LiveStreamPictureView,
+            playback: LiveStreamPictureInPicturePlayback,
+            controller: AVPictureInPictureController,
+            sourceShows: @escaping @MainActor () -> Bool,
+            reopen: @escaping @MainActor () -> Void
+        ) {
+            self.player = player
+            self.picture = picture
+            self.playback = playback
+            self.controller = controller
+            self.sourceShows = sourceShows
+            self.reopen = reopen
+        }
+    }
+
+    private var session: Session?
+    /// Counts sessions, so a stale session's observation stops following.
+    private var generation = 0
+
+    /// Shows `player`'s stream, drawn in `picture`, in Picture in Picture, in place of any
+    /// other. `picture` must be on screen: the window grows out of it.
+    func start(
+        player: LiveStreamPlayer,
+        picture: LiveStreamPictureView,
+        sourceShows: @escaping @MainActor () -> Bool,
+        reopen: @escaping @MainActor () -> Void
+    ) {
+        guard Self.isSupported, !player.isInPictureInPicture, let layer = picture.displayLayer else { return }
+        stop()
+        let playback = LiveStreamPictureInPicturePlayback(player: player)
+        let controller = AVPictureInPictureController(
+            contentSource: AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: playback)
+        )
+        controller.delegate = self
+        // Live: no scrubbing; a skip button the window still shows does nothing (`skipByInterval`).
+        controller.requiresLinearPlayback = true
+        let session = Session(
+            player: player, picture: picture, playback: playback, controller: controller,
+            sourceShows: sourceShows, reopen: reopen
+        )
+        self.session = session
+        generation += 1
+        let current = generation
+        // A new controller takes a moment to settle: a start right after it is made fails
+        // quietly, even when it already says it is possible, and calls no delegate. So it tries
+        // a few times, then lets go.
+        session.starting = Task { [weak self] in
+            for delay in [100, 300, 300, 300, 500, 500] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, let session = self.session, current == self.generation, !session.started else { return }
+                if session.controller.isPictureInPicturePossible { session.controller.startPictureInPicture() }
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, let session = self.session, current == self.generation, !session.started else { return }
+            ClientLog.warning("LiveStreams", "Picture in Picture did not start")
+            self.release(session)
+        }
+    }
+
+    /// Closes Picture in Picture and lets go of its stream at once.
+    func stop() {
+        guard let session else { return }
+        if session.controller.isPictureInPictureActive { session.controller.stopPictureInPicture() }
+        release(session)
+    }
+
+    private func release(_ session: Session) {
+        guard self.session === session else { return }
+        self.session = nil
+        session.starting?.cancel()
+        // A card stays only while no frame has replaced it; a playing stream is left alone,
+        // because a flush mid-stream fails the frames after it.
+        if session.picture.showsCard { session.picture.clear() }
+        session.player.setPictureInPicture(false)
+    }
+
+    /// Draws the player's state in the window while it has words in place of a picture, and
+    /// follows it while this session lasts.
+    private func follow(_ current: Int) {
+        guard let session, current == generation else { return }
+        let phase = withObservationTracking {
+            session.player.phase
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow(current) }
+        }
+        let status = LiveStreamStatus(phase, name: session.player.name)
+        if let message = status.message {
+            session.picture.showCard(title: message, detail: status.detail, shape: session.player.pictureSize)
+        }
+    }
+}
+
+// AVKit calls both delegates on the main thread; `@preconcurrency` checks that at run time.
+extension LiveStreamPictureInPicture: @preconcurrency AVPictureInPictureControllerDelegate {
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard let session, session.controller === controller else { return }
+        session.started = true
+        session.player.setPictureInPicture(true)
+        follow(generation)
+    }
+
+    func pictureInPictureController(
+        _ controller: AVPictureInPictureController,
+        failedToStartPictureInPictureWithError error: any Error
+    ) {
+        ClientLog.warning("LiveStreams", "Picture in Picture did not start", metadata: ["error": error.localizedDescription])
+        guard let session, session.controller === controller else { return }
+        release(session)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard let session, session.controller === controller else { return }
+        release(session)
+    }
+
+    func pictureInPictureController(
+        _ controller: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        if let session, session.controller === controller, !session.sourceShows() {
+            session.reopen()
+        }
+        completionHandler(true)
+    }
+}
+
+/// Picture in Picture's playback controls for a live stream: no time line and no skipping, and
+/// pause and play stop and start the stream's socket (`LiveStreamPlayer.setPlaybackPaused`).
+@MainActor
+final class LiveStreamPictureInPicturePlayback: NSObject, @preconcurrency AVPictureInPictureSampleBufferPlaybackDelegate {
+    private weak var player: LiveStreamPlayer?
+
+    init(player: LiveStreamPlayer) {
+        self.player = player
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+        player?.setPlaybackPaused(!playing)
+        controller.invalidatePlaybackState()
+    }
+
+    /// Live: an unbounded range, which the window shows as live, with no scrubber.
+    func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+        CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    }
+
+    func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+        player?.isPlaybackPaused ?? false
+    }
+
+    func pictureInPictureController(
+        _ controller: AVPictureInPictureController,
+        didTransitionToRenderSize newRenderSize: CMVideoDimensions
+    ) {}
+
+    /// A live stream has nowhere to skip to: nothing moves.
+    func pictureInPictureController(
+        _ controller: AVPictureInPictureController,
+        skipByInterval skipInterval: CMTime,
+        completion completionHandler: @escaping @Sendable () -> Void
+    ) {
+        completionHandler()
+    }
+}

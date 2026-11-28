@@ -36,14 +36,18 @@ enum LiveStreamEmbedLayout {
 /// document's server's stream. It connects only while it shows on screen in an active, unlocked
 /// scene; scrolled away or under its scroll view's bars or composer, inside a hidden view,
 /// backgrounded or removed, its socket closes. "Not live" while nothing publishes. A tap opens
-/// the stream's viewer, beside the chat where there is room.
+/// the stream's viewer, beside the chat where there is room. Its hold menu's Picture in Picture
+/// hands the stream to the floating window (`LiveStreamPictureInPicture`), which keeps it playing
+/// when the embed scrolls away or is reused for another stream; it has no menu where the device
+/// has no Picture in Picture.
 ///
 /// An image or PDF export draws a still card with the stream's name and never connects: an
 /// export renders in `.export` mode, which never asks for a player.
 @MainActor
 final class NativeMarkdownLiveStreamView: UIView {
     private let box = UIView()
-    private let picture = LiveStreamPictureView()
+    /// Replaced when Picture in Picture keeps the current one past a change of embed.
+    private var picture = LiveStreamPictureView()
     private let overlay = LiveStreamStatusOverlay(compact: true)
     private let card = UILabel()
     private var heightConstraint: NSLayoutConstraint?
@@ -72,14 +76,7 @@ final class NativeMarkdownLiveStreamView: UIView {
         card.textAlignment = .center
         card.numberOfLines = 2
         for subview in [picture, overlay, card] as [UIView] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(subview)
-            NSLayoutConstraint.activate([
-                subview.topAnchor.constraint(equalTo: box.topAnchor),
-                subview.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-                subview.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-                subview.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            ])
+            fill(box, with: subview)
         }
         let height = heightAnchor.constraint(equalToConstant: LiveStreamEmbedLayout.height(forWidth: 320, size: nil, picture: nil))
         height.priority = .required - 1
@@ -97,6 +94,18 @@ final class NativeMarkdownLiveStreamView: UIView {
         sizedWidth = sized
         fullWidth = full
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openViewer)))
+        addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    private func fill(_ box: UIView, with subview: UIView, below sibling: UIView? = nil) {
+        subview.translatesAutoresizingMaskIntoConstraints = false
+        if let sibling { box.insertSubview(subview, belowSubview: sibling) } else { box.addSubview(subview) }
+        NSLayoutConstraint.activate([
+            subview.topAnchor.constraint(equalTo: box.topAnchor),
+            subview.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            subview.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            subview.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+        ])
     }
 
     @available(*, unavailable)
@@ -107,12 +116,26 @@ final class NativeMarkdownLiveStreamView: UIView {
         displayWidth = width
         if embed != self.embed || renderingMode != self.renderingMode {
             player?.setActive(false)
+            if player?.isInPictureInPicture == true {
+                // Picture in Picture keeps the player and its picture: the next stream draws
+                // in a new one.
+                picture.removeFromSuperview()
+                picture = LiveStreamPictureView()
+                fill(box, with: picture, below: overlay)
+            }
             player = nil
             self.embed = embed
             self.renderingMode = renderingMode
         }
         accessibilityLabel = String(localized: "Live stream \(embed.displayLabel)")
         let still = renderingMode == .export
+        // The hold menu's action, for VoiceOver and automation.
+        accessibilityCustomActions = !still && LiveStreamPictureInPicture.isSupported ? [
+            UIAccessibilityCustomAction(name: String(localized: "Picture in Picture")) { [weak self] _ in
+                self?.togglePictureInPicture()
+                return true
+            },
+        ] : nil
         picture.isHidden = still
         overlay.isHidden = still
         card.isHidden = !still
@@ -164,7 +187,10 @@ final class NativeMarkdownLiveStreamView: UIView {
         }
         guard let player else { return }
         player.setActive(showing)
-        overlay.apply(LiveStreamStatus(player.phase, name: embed.name), showsDetail: box.bounds.height >= 140)
+        overlay.apply(
+            LiveStreamStatus(player.phase, name: embed.name, inPictureInPicture: player.isInPictureInPicture),
+            showsDetail: box.bounds.height >= 140
+        )
         accessibilityValue = LiveStreamStatus.kind(player.phase)
         if let size = player.pictureSize {
             LiveStreamEmbedLayout.remember(size, serverID: embed.serverID, name: embed.name)
@@ -223,5 +249,60 @@ final class NativeMarkdownLiveStreamView: UIView {
     override func accessibilityActivate() -> Bool {
         openViewer()
         return true
+    }
+
+    /// Starts Picture in Picture for this embed's stream, or closes it while it shows it.
+    func togglePictureInPicture() {
+        guard let embed, renderingMode != .export, let root = AppRootEnvironment.near(self) else { return }
+        let pictureInPicture = LiveStreamPictureInPicture.shared
+        if let player, player.isInPictureInPicture {
+            pictureInPicture.stop()
+            return
+        }
+        let player: LiveStreamPlayer
+        if let current = self.player {
+            player = current
+        } else {
+            guard let serverID = embed.serverID ?? root.opener.windowServerId else { return }
+            player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline")
+            player.attach(picture)
+            self.player = player
+        }
+        let opener = root.opener
+        let link = PaneLink(server: nil, route: .stream(embed.name))
+        pictureInPicture.start(
+            player: player,
+            picture: picture,
+            sourceShows: { [weak self, weak player] in
+                guard let self, let player, self.player === player else { return false }
+                return self.isShowingOnScreen
+            },
+            reopen: { opener.follow(.pane(link, sourceServerID: embed.serverID)) }
+        )
+        setNeedsUpdateProperties()
+    }
+}
+
+extension NativeMarkdownLiveStreamView: UIContextMenuInteractionDelegate {
+    /// Picture in Picture, where the device has it; no menu on an export or without it.
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard embed != nil, renderingMode != .export, LiveStreamPictureInPicture.isSupported else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            return UIMenu(children: [self.pictureInPictureAction()])
+        }
+    }
+
+    func pictureInPictureAction() -> UIAction {
+        let showing = player?.isInPictureInPicture == true
+        let action = UIAction(
+            title: showing ? String(localized: "Close Picture in Picture") : String(localized: "Picture in Picture"),
+            image: UIImage(systemName: showing ? "pip.exit" : "pip.enter")
+        ) { [weak self] _ in self?.togglePictureInPicture() }
+        action.accessibilityIdentifier = "markdown.liveStream.pictureInPicture"
+        return action
     }
 }

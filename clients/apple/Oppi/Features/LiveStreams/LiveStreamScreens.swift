@@ -15,9 +15,10 @@ extension AppRootEnvironment {
     }
 
     /// Stop, Resume, and Pin for stream `name` on server `serverId`, through that server's
-    /// connection as it is when each is asked.
+    /// connection as it is when each is asked, and the link that opens its viewer again.
     func liveStreamControls(serverId: String, name: String) -> LiveStreamControls {
         let coordinator = coordinator
+        let opener = opener
         return LiveStreamControls(
             setPaused: { paused in
                 guard let api = PaneEntries.connection(serverId, coordinator)?.apiClient else {
@@ -25,7 +26,8 @@ extension AppRootEnvironment {
                 }
                 try await api.setLiveStreamPaused(name: name, paused: paused)
             },
-            pins: { PaneEntries.pins(serverId, coordinator: coordinator) }
+            pins: { PaneEntries.pins(serverId, coordinator: coordinator) },
+            reopen: { opener.follow(.pane(PaneLink(server: nil, route: .stream(name)), sourceServerID: serverId)) }
         )
     }
 }

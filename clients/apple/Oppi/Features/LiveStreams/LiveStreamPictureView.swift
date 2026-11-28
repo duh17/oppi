@@ -21,6 +21,11 @@ final class LiveStreamPictureView: UIView, UIScrollViewDelegate {
     private var videoSize: CGSize = .zero
     private var lastBounds: CGSize = .zero
     private var decodeFailure: NSObjectProtocol?
+    /// The renderer shows a `showCard` still, which the next frame flushes.
+    private(set) var showsCard = false
+
+    /// The layer Picture in Picture shows (`LiveStreamPictureInPicture`).
+    var displayLayer: AVSampleBufferDisplayLayer? { videoView.sampleLayer }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -79,8 +84,14 @@ final class LiveStreamPictureView: UIView, UIScrollViewDelegate {
                 layoutPicture(resetZoom: false)
             }
         }
-        guard let renderer = videoView.sampleLayer?.sampleBufferRenderer,
-              renderer.status != .failed, !renderer.requiresFlushToResumeDecoding else { return false }
+        guard let renderer = videoView.sampleLayer?.sampleBufferRenderer else { return false }
+        if showsCard {
+            // The card stays up until this frame decodes; a stream after a card starts at a
+            // keyframe, because the states that show one reset the decoder.
+            showsCard = false
+            renderer.flush(removingDisplayedImage: false, completionHandler: nil)
+        }
+        guard renderer.status != .failed, !renderer.requiresFlushToResumeDecoding else { return false }
         renderer.enqueue(sample)
         return renderer.status != .failed
     }
@@ -88,7 +99,98 @@ final class LiveStreamPictureView: UIView, UIScrollViewDelegate {
     /// Flushes the renderer and removes the picture: off screen, in the background, or before
     /// a new chain starts at a keyframe.
     func clear() {
+        showsCard = false
         videoView.sampleLayer?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+    }
+
+    /// Shows `title` and `detail` as a still picture, white on black and shaped like `shape`
+    /// (16:9 without one): what Picture in Picture says in place of the stream, because its
+    /// window shows only the pictures this layer gets. The stream's next frame replaces it.
+    func showCard(title: String, detail: String?, shape: CGSize?) {
+        guard let renderer = videoView.sampleLayer?.sampleBufferRenderer,
+              let sample = Self.cardSample(title: title, detail: detail, shape: shape) else { return }
+        renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        renderer.enqueue(sample)
+        showsCard = true
+    }
+
+    /// The card as one BGRA sample to show at once, its longer side 960 pixels.
+    private static func cardSample(title: String, detail: String?, shape: CGSize?) -> CMSampleBuffer? {
+        let aspect = shape.flatMap { $0.width > 0 && $0.height > 0 ? $0.width / $0.height : nil } ?? 16.0 / 9.0
+        let width = Int(aspect >= 1 ? 960 : (960 * aspect).rounded())
+        let height = Int(aspect >= 1 ? (960 / aspect).rounded() : 960)
+        guard width > 0, height > 0 else { return nil }
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(
+            kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &buffer
+        ) == kCVReturnSuccess, let buffer else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer),
+            width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.setFillColor(UIColor.black.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // UIKit draws top-down.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        let unit = CGFloat(min(width, height))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let titleText = NSAttributedString(string: title, attributes: [
+            .font: UIFont.systemFont(ofSize: unit * 0.1, weight: .semibold),
+            .foregroundColor: UIColor.white,
+            .paragraphStyle: paragraph,
+        ])
+        let detailText = detail.map {
+            NSAttributedString(string: $0, attributes: [
+                .font: UIFont.systemFont(ofSize: unit * 0.06),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.7),
+                .paragraphStyle: paragraph,
+            ])
+        }
+        let textWidth = CGFloat(width) * 0.84
+        let bound = CGSize(width: textWidth, height: .greatestFiniteMagnitude)
+        let titleHeight = ceil(titleText.boundingRect(with: bound, options: .usesLineFragmentOrigin, context: nil).height)
+        let detailHeight = detailText.map { ceil($0.boundingRect(with: bound, options: .usesLineFragmentOrigin, context: nil).height) } ?? 0
+        let gap = detailText == nil ? 0 : unit * 0.04
+        var y = (CGFloat(height) - titleHeight - gap - detailHeight) / 2
+        let x = (CGFloat(width) - textWidth) / 2
+        titleText.draw(with: CGRect(x: x, y: y, width: textWidth, height: titleHeight), options: .usesLineFragmentOrigin, context: nil)
+        y += titleHeight + gap
+        detailText?.draw(with: CGRect(x: x, y: y, width: textWidth, height: detailHeight), options: .usesLineFragmentOrigin, context: nil)
+
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format
+        ) == noErr, let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: format,
+            sampleTiming: &timing, sampleBufferOut: &sample
+        ) == noErr, let sample else { return nil }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+           CFArrayGetCount(attachments) > 0 {
+            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(
+                dictionary,
+                Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+            )
+        }
+        return sample
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { videoView }

@@ -15,8 +15,12 @@ struct LiveStreamStatus: Equatable {
     var resumes: Bool
     /// The stream is there to stop: neither stopped already, nor gone, nor not this server's.
     var stops: Bool
+    /// The words stand in for the picture, which plays elsewhere (Picture in Picture).
+    var coversPicture: Bool
 
-    init(_ phase: LiveStreamPlayer.Phase, name: String) {
+    /// `inPictureInPicture`: the stream plays in the Picture in Picture window, which shows its
+    /// state; here it says only where the stream went, with no Retry or Resume.
+    init(_ phase: LiveStreamPlayer.Phase, name: String, inPictureInPicture: Bool = false) {
         pill = nil
         message = nil
         detail = nil
@@ -24,6 +28,7 @@ struct LiveStreamStatus: Equatable {
         retries = false
         resumes = false
         stops = false
+        coversPicture = inPictureInPicture
         switch phase {
         case .connecting, .waiting, .live, .notLive, .reconnecting, .undecodable:
             stops = true
@@ -64,6 +69,14 @@ struct LiveStreamStatus: Equatable {
             message = String(localized: "Can't play this stream")
             detail = String(localized: "This device couldn't decode its video.")
             retries = true
+        }
+        if inPictureInPicture {
+            pill = nil
+            message = String(localized: "Picture in Picture")
+            detail = String(localized: "\(name) is playing in Picture in Picture.")
+            live = false
+            retries = false
+            resumes = false
         }
     }
 
@@ -149,5 +162,6 @@ final class LiveStreamStatusOverlay: UIView {
         message.isHidden = status.message == nil
         detail.text = status.detail
         detail.isHidden = !showsDetail || status.detail == nil
+        backgroundColor = status.coversPicture ? .black : nil
     }
 }

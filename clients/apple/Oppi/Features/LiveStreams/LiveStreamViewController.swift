@@ -8,10 +8,17 @@ struct LiveStreamControls {
     var setPaused: @MainActor (Bool) async throws -> Void
     /// The server's pins and the client that changes them; nil where the server keeps none.
     var pins: @MainActor () -> (store: PinStore, api: APIClient)?
+    /// Opens the stream's viewer again: Picture in Picture's Restore after this one went away.
+    var reopen: @MainActor () -> Void
 }
 
 /// A live stream's viewer (`oppi://stream/<name>`): the picture full screen on iPhone and as a
 /// pane on iPad, aspect-fit at the stream's own size, with pinch zoom and a double tap to 2×.
+///
+/// The bar's Picture in Picture button hands the stream to the floating window
+/// (`LiveStreamPictureInPicture`), where it keeps playing after the viewer goes; the viewer says
+/// so in place of the picture meanwhile. Where the device has no Picture in Picture (some Macs),
+/// the button does not show.
 ///
 /// The bar's … menu pins the stream and stops it. Stop Stream asks first, then pauses the
 /// stream on the server: its publish ends and the producer is refused until Resume, which shows
@@ -42,6 +49,15 @@ final class LiveStreamViewController: UIViewController {
             title: String(localized: "More"), image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [makeMenuElement()])
         )
         item.accessibilityIdentifier = "liveStream.more"
+        return item
+    }()
+
+    /// Starts Picture in Picture, or closes it while it shows this stream.
+    private lazy var pictureInPictureItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(primaryAction: UIAction(
+            title: String(localized: "Picture in Picture"), image: UIImage(systemName: "pip.enter")
+        ) { [weak self] _ in self?.togglePictureInPicture() })
+        item.accessibilityIdentifier = "liveStream.pictureInPicture"
         return item
     }()
 
@@ -110,7 +126,8 @@ final class LiveStreamViewController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         player.setActive(appeared && AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked)
-        let status = LiveStreamStatus(player.phase, name: player.name)
+        let inPictureInPicture = player.isInPictureInPicture
+        let status = LiveStreamStatus(player.phase, name: player.name, inPictureInPicture: inPictureInPicture)
         overlay.apply(status, showsDetail: true)
         retryButton.isHidden = !status.retries
         var resume = UIButton.Configuration.borderedProminent()
@@ -121,13 +138,32 @@ final class LiveStreamViewController: UIViewController {
         picture.accessibilityLabel = String(localized: "Live stream \(player.name)")
         picture.accessibilityValue = status.pill ?? status.message
         overlay.accessibilityValue = LiveStreamStatus.kind(player.phase)
+        pictureInPictureItem.image = UIImage(systemName: inPictureInPicture ? "pip.exit" : "pip.enter")
+        pictureInPictureItem.accessibilityLabel = inPictureInPicture
+            ? String(localized: "Close Picture in Picture") : String(localized: "Picture in Picture")
         // The … holds Pin and Stop: it shows while either has something to offer.
         let offersMenu = status.stops || controls.pins() != nil
         moreItem.isEnabled = request == nil
-        let items = offersMenu ? [moreItem] : []
+        let items = (offersMenu ? [moreItem] : []) + (LiveStreamPictureInPicture.isSupported ? [pictureInPictureItem] : [])
         if navigationItem.rightBarButtonItems?.elementsEqual(items, by: ===) != true {
             navigationItem.rightBarButtonItems = items
         }
+    }
+
+    // MARK: Picture in Picture
+
+    func togglePictureInPicture() {
+        let pictureInPicture = LiveStreamPictureInPicture.shared
+        if player.isInPictureInPicture {
+            pictureInPicture.stop()
+            return
+        }
+        pictureInPicture.start(
+            player: player,
+            picture: picture,
+            sourceShows: { [weak self] in self?.appeared == true && self?.viewIfLoaded?.window != nil },
+            reopen: controls.reopen
+        )
     }
 
     // MARK: Menu

@@ -145,9 +145,12 @@ final class AppScenePhase {
                 forName: name,
                 object: nil,
                 queue: .main
-            ) { [weak self] _ in
+            ) { [weak self] note in
+                // Only the app's own windows: the system hosts scenes in the process too (Picture
+                // in Picture's keyboard scene), and their deactivation is not the app's.
+                let scene = note.object as? UIScene
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, scene?.session.role == .windowApplication else { return }
                     self.phase = phase
                 }
             })
