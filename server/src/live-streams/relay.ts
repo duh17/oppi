@@ -10,11 +10,17 @@
  * ahead instead of falling behind, and its memory is bounded by the cap plus one frame. The cap
  * is about a second of the stream's own bytes (`backlogCap`), so a slow link costs at most about
  * a second of delay before it skips. A viewer that just joined may be one cached group behind
- * until its backlog first drains.
+ * until its backlog first drains. A viewer with nothing queued takes any frame: a scene-change
+ * keyframe bigger than the cap of a stream that was static would otherwise cost a waiting viewer
+ * the whole group.
+ *
+ * Publish keys are held as SHA-256 digests. A publish's key is compared with every stream's in
+ * constant time, so how long a refusal takes says nothing about how close a guess came.
  *
  * Nothing here knows who watches: the lane admits devices (`live-streams.ts`) and hands over
  * their sockets. Media frames go out with `compress: false`; video does not deflate.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import type {
   LiveStreamCodec,
   LiveStreamEndReason,
@@ -32,11 +38,15 @@ export interface ViewerSocket {
 }
 
 const OPEN = 1;
-/** Frames since the last keyframe kept for late joiners; a longer group is not cached. */
+/** Frames since the last keyframe kept for late joiners; a longer group, or keyframe, is not. */
 export const GOP_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 /** A viewer's backlog cap is about a second of the stream, within these bounds. */
 export const MIN_BACKLOG_BYTES = 512 * 1024;
 export const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
+
+function keyDigest(key: string): Buffer {
+  return createHash("sha256").update(key, "utf8").digest();
+}
 
 export interface StreamDefinition {
   name: string;
@@ -68,7 +78,7 @@ interface Viewer {
 
 class Channel {
   readonly viewers = new Set<Viewer>();
-  key: string;
+  keyDigest: Buffer;
   publisher: { disconnect: () => void } | undefined;
   codec: LiveStreamCodec | undefined;
   config: Frame | undefined;
@@ -84,9 +94,9 @@ class Channel {
 
   constructor(
     readonly name: string,
-    key: string,
+    keyDigest: Buffer,
   ) {
-    this.key = key;
+    this.keyDigest = keyDigest;
   }
 
   get live(): boolean {
@@ -139,10 +149,11 @@ export class LiveStreamRelay {
     }
     for (const definition of definitions) {
       const channel = this.channels.get(definition.name);
+      const digest = keyDigest(definition.key);
       if (!channel) {
-        this.channels.set(definition.name, new Channel(definition.name, definition.key));
-      } else if (channel.key !== definition.key) {
-        channel.key = definition.key;
+        this.channels.set(definition.name, new Channel(definition.name, digest));
+      } else if (!channel.keyDigest.equals(digest)) {
+        channel.keyDigest = digest;
         channel.publisher?.disconnect();
       }
     }
@@ -172,7 +183,11 @@ export class LiveStreamRelay {
    * calls it when the stream is removed or the switch goes off.
    */
   publish(key: string, disconnect: () => void): PublishSink | PublishRefusal {
-    const channel = [...this.channels.values()].find((candidate) => candidate.key === key);
+    const digest = keyDigest(key);
+    let channel: Channel | undefined;
+    for (const candidate of this.channels.values()) {
+      if (timingSafeEqual(candidate.keyDigest, digest)) channel = candidate;
+    }
     if (!channel) return "unknown_key";
     if (channel.publisher) return "busy";
     const publisher = { disconnect };
@@ -287,8 +302,8 @@ export class LiveStreamRelay {
     } else if (channel.gopValid) {
       channel.gop.push(frame);
       channel.gopBytes += frame.wire.length;
-      if (channel.gopBytes > GOP_CACHE_MAX_BYTES) channel.clearGop();
     }
+    if (channel.gopBytes > GOP_CACHE_MAX_BYTES) channel.clearGop();
 
     const cap = channel.backlogCap();
     for (const viewer of channel.viewers) this.deliver(viewer, frame, cap);
@@ -300,7 +315,7 @@ export class LiveStreamRelay {
     if (viewer.needsKeyframe && !frame.keyframe) return;
     const backlog = socket.bufferedAmount;
     if (backlog <= cap) viewer.joinAllowance = 0;
-    if (backlog + frame.wire.length > Math.max(cap, viewer.joinAllowance)) {
+    if (backlog > 0 && backlog + frame.wire.length > Math.max(cap, viewer.joinAllowance)) {
       viewer.needsKeyframe = true;
       return;
     }

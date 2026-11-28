@@ -77,9 +77,18 @@ export class LiveStreams {
   /**
    * Matches the listener to the switch and the streams: bound while the switch is on and a
    * stream exists. With the switch off every viewer ends and every publisher is dropped.
+   *
+   * Never rejects: a change that throws is logged, and the next sync runs as usual. A rejection
+   * kept in the chain would skip every later change, so the listener could never close again.
    */
   sync(): Promise<void> {
-    this.syncing = this.syncing.then(() => this.syncNow());
+    this.syncing = this.syncing
+      .then(() => this.syncNow())
+      .catch((error: unknown) => {
+        log.error("live_stream.sync_failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     return this.syncing;
   }
 

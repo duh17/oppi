@@ -17,6 +17,41 @@ import { isLoopbackAddress, RtmpIngest } from "../src/live-streams/rtmp-ingest.j
  */
 const FIXTURES = join(import.meta.dirname, "fixtures", "live-streams");
 const FIXTURE_KEY = "fixture-AAAAAAAAAAAAAAAAAAAAAA";
+const H264_PUBLISH = readFileSync(join(FIXTURES, "ffmpeg-publish-h264.bin"));
+// The recording up to its FCUnpublish: the publisher stays connected after its last frame. The
+// command's chunk starts 11 bytes before its name: an 8-byte type 1 header, then the AMF0 string
+// marker and length.
+const H264_STILL_LIVE = H264_PUBLISH.subarray(
+  0,
+  H264_PUBLISH.indexOf(Buffer.from("FCUnpublish")) - 11,
+);
+/** C0, C1 and C2: the server checks only C0's version. */
+const HANDSHAKE = Buffer.concat([Buffer.from([3]), Buffer.alloc(2 * 1536)]);
+
+/**
+ * One RTMP message: a type 0 header naming `length` bytes (the payload's own by default), then
+ * as much of `payload` as is given, in chunks of `chunkSize` behind type 3 headers.
+ */
+function rtmpMessage(
+  csid: number,
+  typeId: number,
+  payload: Buffer,
+  options: { length?: number; chunkSize?: number; streamId?: number; timestamp?: number } = {},
+): Buffer {
+  const header = Buffer.alloc(12);
+  header[0] = csid;
+  header.writeUIntBE(options.timestamp ?? 0, 1, 3);
+  header.writeUIntBE(options.length ?? payload.length, 4, 3);
+  header[7] = typeId;
+  header.writeUInt32LE(options.streamId ?? 0, 8);
+  const chunkSize = options.chunkSize ?? 128;
+  const parts = [header];
+  for (let offset = 0; offset < payload.length; offset += chunkSize) {
+    if (offset > 0) parts.push(Buffer.from([0xc0 | csid]));
+    parts.push(payload.subarray(offset, offset + chunkSize));
+  }
+  return Buffer.concat(parts);
+}
 
 class Viewer implements ViewerSocket {
   readyState = 1;
@@ -75,6 +110,29 @@ async function startIngest(key: string): Promise<{ relay: LiveStreamRelay; port:
   const ingest = new RtmpIngest(relay);
   ingests.push(ingest);
   return { relay, port: await ingest.listen(0) };
+}
+
+/** Opens a connection and sends `bytes` at once; the connection stays open. */
+async function send(port: number, bytes: Buffer): Promise<Socket> {
+  const socket = connect(port, "127.0.0.1");
+  sockets.push(socket);
+  socket.on("data", () => {});
+  socket.on("error", () => {});
+  await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+  socket.write(bytes);
+  return socket;
+}
+
+/** Whether the server closes `socket` within `ms`. */
+function closesWithin(socket: Socket, ms: number): Promise<boolean> {
+  if (socket.destroyed) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    socket.once("close", () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }
 
 /** Sends `bytes` in pieces of 1 to 700 bytes, one per turn of the event loop; resolves with the reply once the server closes. */
@@ -171,6 +229,57 @@ describe("RTMP ingest", () => {
     expect(reply.toString("latin1")).toContain("NetStream.Publish.BadName");
     expect(reply.toString("latin1")).not.toContain("NetStream.Publish.Start");
     expect(viewer.log()).toEqual(["hello"]);
+  });
+
+  it("drops a connection that names or holds more than a command's worth before it publishes", async () => {
+    const { port } = await startIngest(FIXTURE_KEY);
+    // A header naming a megabyte, with none of it sent: nothing is set aside for it.
+    const named = await send(
+      port,
+      Buffer.concat([HANDSHAKE, rtmpMessage(3, 20, Buffer.alloc(128), { length: 1024 * 1024 })]),
+    );
+    // Messages that each stay short of the limit but are held, unfinished, together past it.
+    const held = await send(
+      port,
+      Buffer.concat([
+        HANDSHAKE,
+        ...[3, 4, 5].map((csid) =>
+          rtmpMessage(csid, 20, Buffer.alloc(40 * 1024), { length: 48 * 1024 }),
+        ),
+      ]),
+    );
+    // Well before any deadline: the bytes alone end them.
+    expect(await closesWithin(named, 1_000)).toBe(true);
+    expect(await closesWithin(held, 1_000)).toBe(true);
+  });
+
+  it("takes a keyframe far larger than that once it publishes", async () => {
+    const { relay, port } = await startIngest(FIXTURE_KEY);
+    const viewer = new Viewer();
+    relay.watch("fixture", viewer);
+    const socket = await send(port, H264_STILL_LIVE);
+    await viewer.until("K10");
+
+    // A scene change at a phone's resolution: one 400 KB IDR, as a legacy AVC NALU tag.
+    const idr = Buffer.alloc(400_000, 0x5a);
+    idr.writeUInt32BE(idr.length - 4, 0);
+    idr[4] = 0x65;
+    const chunkSize = Buffer.alloc(4);
+    chunkSize.writeUInt32BE(64 * 1024);
+    socket.write(
+      Buffer.concat([
+        rtmpMessage(2, 1, chunkSize),
+        rtmpMessage(10, 9, Buffer.concat([Buffer.from([0x17, 1, 0, 0, 0]), idr]), {
+          chunkSize: 64 * 1024,
+          streamId: 1,
+          timestamp: 2_000,
+        }),
+      ]),
+    );
+    await viewer.until("K12");
+
+    const keyframe = viewer.media().at(-1)!;
+    expect(keyframe.subarray(readMediaFrameHeader(keyframe).payloadOffset)).toEqual(idr);
   });
 
   it("drops a connection that does not speak RTMP and keeps listening", async () => {

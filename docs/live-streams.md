@@ -41,8 +41,9 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 |---|---|
 | **Live** | Pictures are arriving |
 | **Connecting…**, **Starting…** | The stream is opening, or waiting for its first picture |
-| **Reconnecting…** | The connection dropped; Oppi tries again |
+| **Reconnecting…** | The connection dropped, or a picture did not decode; Oppi tries again after a pause |
 | **Not live** | Nothing is publishing to the stream right now |
+| **Can't play this stream** | The device failed to decode the stream three times in a row, as with 10-bit or 4:4:4 HEVC. **Retry** tries again. |
 | **Stream removed**, **No stream named …**, **Live Streams is off** | Nothing to show. **Retry** tries again. |
 
 A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing. An image or PDF export of a reply or note shows a card with the stream's name instead.
@@ -50,5 +51,6 @@ A live view connects only while it is on screen. Scrolled away, in the backgroun
 ## Privacy and security
 
 - Only programs on the server's Mac can publish, and only with the stream's key. The key is a publishing name, not a password to Oppi: it opens nothing else and never reaches a device. Programs on the Mac can read it in the server's data directory (`live-streams.json`).
+- A producer that takes the push URL on its command line, as ffmpeg does, shows the key in the process list while it runs: any user or program on the Mac can read it with `ps`.
 - Only paired devices can watch, over the server's connection. The server's owner token cannot, so agents on the Mac cannot watch through Oppi. Revoking a device disconnects its streams.
 - Nothing is recorded or kept.

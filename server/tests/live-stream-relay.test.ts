@@ -147,6 +147,18 @@ describe("LiveStreamRelay", () => {
     expect(queued).toBeLessThanOrEqual(Math.min(MAX_BACKLOG_BYTES, secondOfStream));
   });
 
+  it("gives an idle viewer the next keyframe even when it is larger than the backlog cap", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    // A joiner with no cached group waits for a keyframe; a scene change makes it big, on a
+    // stream that was static, so its cap is the floor.
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    frame(sink, true, MIN_BACKLOG_BYTES + 100_000);
+    frame(sink, false, 1000);
+    expect(viewer.log()).toEqual(["hello", "config", "K0", "P1"]);
+  });
+
   it("lets a joiner drain its cached group without dropping the next frames", () => {
     const { relay, sink } = relayWith({ now: 0 });
     sink.config("h264", RECORD);
@@ -168,6 +180,12 @@ describe("LiveStreamRelay", () => {
     const late = new FakeViewer();
     relay.watch("sim", late);
     expect(late.log()).toEqual(["hello", "config"]);
+
+    // A keyframe past the cap on its own is not kept either.
+    frame(sink, true, GOP_CACHE_MAX_BYTES);
+    const later = new FakeViewer();
+    relay.watch("sim", later);
+    expect(later.log()).toEqual(["hello", "config"]);
   });
 
   it("sends a new configuration to every viewer and restarts them at a keyframe", () => {

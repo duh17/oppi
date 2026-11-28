@@ -94,6 +94,44 @@ struct MarkdownLiveStreamEmbedTests {
         exported.removeFromSuperview()
     }
 
+    @Test func anEmbedStreamsOnlyWhileItShowsInItsScrollView() {
+        let (root, _) = makeRecordingAppRoot()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        // A timeline whose bars cover its top 100 points and whose composer its bottom 300.
+        let timeline = UIScrollView(frame: window.bounds)
+        timeline.contentInsetAdjustmentBehavior = .never
+        timeline.contentInset = UIEdgeInsets(top: 100, left: 0, bottom: 300, right: 0)
+        timeline.contentSize = CGSize(width: 390, height: 2000)
+        window.addSubview(timeline)
+        let view = NativeMarkdownLiveStreamView()
+        view.frame = CGRect(x: 15, y: 600, width: 360, height: 203)
+        timeline.addSubview(view)
+        view.apply(
+            embed: MarkdownStreamEmbed(name: "sim", label: nil, size: nil, serverID: "server-1"),
+            renderingMode: .live,
+            preferredDisplayWidth: 360
+        )
+        view.layoutIfNeeded()
+        view.updatePropertiesIfNeeded()
+        #expect(view.accessibilityValue == nil, "it asked for its stream under the composer")
+
+        // Scrolled into the open part of the timeline, it streams.
+        timeline.contentOffset.y = 300
+        view.updatePropertiesIfNeeded()
+        #expect(![nil, "idle"].contains(view.accessibilityValue), "\(view.accessibilityValue ?? "nil")")
+
+        // Its timeline hidden, the next layout stops it.
+        timeline.isHidden = true
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        view.updatePropertiesIfNeeded()
+        #expect(view.accessibilityValue == "idle")
+        timeline.removeFromSuperview()
+    }
+
     @Test func tappingAnEmbedOpensItsStreamOnTheDocumentsServer() {
         let (root, recorder) = makeRecordingAppRoot()
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

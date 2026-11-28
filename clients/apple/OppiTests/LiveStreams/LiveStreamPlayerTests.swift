@@ -1,10 +1,12 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Oppi
 
 /// One viewer's stream over scripted sockets: what it shows, and when it opens another socket.
-/// A socket that drops reconnects; a stream the server ended, or refused, stays as it is until
-/// Retry; a viewer off screen holds no socket. `.timeLimit` is a hang guard.
+/// A socket that drops reconnects; a stream the server ended, or refused, or this device cannot
+/// decode, stays as it is until Retry; a viewer off screen holds no socket. `.timeLimit` is a
+/// hang guard.
 @Suite("LiveStreamPlayer", .serialized)
 @MainActor
 struct LiveStreamPlayerTests {
@@ -79,6 +81,90 @@ struct LiveStreamPlayerTests {
         player.retry()
         _ = try await sockets.socket(1)
         player.setActive(false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aStreamThatNeverDecodesBacksOffThenStopsUntilRetry() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        player.attach(picture)
+        let renderer = try #require(Self.renderer(of: picture))
+        // The configuration and the keyframe: each socket starts at the cached group.
+        let frames = try Array(ScriptedStreamSockets.h264Frames().prefix(2))
+        player.setActive(true)
+        for index in 0 ..< 3 {
+            let socket = try await sockets.socket(index)
+            socket.yield(#"{"type":"hello","v":1,"name":"sim","live":true}"#)
+            for frame in frames { socket.yield(frame) }
+            #expect(await waitForMainActorCondition { player.phase == .live })
+            // The renderer fails it, as it does a format this device cannot decode.
+            NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
+            if index < 2 {
+                // Another socket after a pause, not at once.
+                #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+                #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == index + 1 })
+            }
+        }
+        // Three failures with no playback between them: it stops and says so, with Retry, and
+        // nothing that spins.
+        #expect(await waitForMainActorCondition { LiveStreamStatus.kind(player.phase) == "undecodable" })
+        let status = LiveStreamStatus(player.phase, name: "sim")
+        #expect(status.retries)
+        #expect(status.pill == nil)
+        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(1)) { sockets.count == 3 })
+
+        player.retry()
+        _ = try await sockets.socket(3)
+        player.setActive(false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSecondOfPlaybackBetweenDecodeFailuresStartsTheirCountOver() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        player.attach(picture)
+        let renderer = try #require(Self.renderer(of: picture))
+        // The configuration, the keyframe and the P-frame after it.
+        let frames = try ScriptedStreamSockets.h264Frames()
+        func open(_ index: Int) async throws -> ScriptedStreamSocket {
+            let socket = try await sockets.socket(index)
+            socket.yield(#"{"type":"hello","v":1,"name":"sim","live":true}"#)
+            for frame in frames.prefix(2) { socket.yield(frame) }
+            #expect(await waitForMainActorCondition { player.phase == .live })
+            return socket
+        }
+        func failDecoding() async {
+            NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
+            #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        }
+        player.setActive(true)
+        _ = try await open(0)
+        await failDecoding()
+        // This socket plays for a second before the network drops it.
+        let playing = try await open(1)
+        try await Task.sleep(for: .milliseconds(1100))
+        playing.yield(frames[2])
+        playing.close()
+        #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        // So it takes three more failures in a row, not two, to give up.
+        for index in 2 ..< 4 {
+            _ = try await open(index)
+            await failDecoding()
+        }
+        _ = try await open(4)
+        NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
+        #expect(await waitForMainActorCondition { player.phase == .undecodable })
+        player.setActive(false)
+    }
+
+    /// The renderer inside a picture view, whose failures the test posts as the system does.
+    private static func renderer(of picture: LiveStreamPictureView) -> AVSampleBufferVideoRenderer? {
+        func displayLayer(in layer: CALayer) -> AVSampleBufferDisplayLayer? {
+            (layer as? AVSampleBufferDisplayLayer) ?? layer.sublayers?.lazy.compactMap(displayLayer(in:)).first
+        }
+        return displayLayer(in: picture.layer)?.sampleBufferRenderer
     }
 }
 

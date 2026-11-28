@@ -10,10 +10,16 @@ import Observation
 /// background and the App Switcher snapshot shows no frame. Active again, a new socket starts at
 /// the relay's cached keyframe group, so the picture is back within a round trip.
 ///
-/// A socket that closes on its own reconnects with capped backoff while active. Two ends are
+/// A socket that closes on its own reconnects with capped backoff while active. Three ends are
 /// final until Retry: `ended` from the server (the stream was removed, or Live Streams turned
-/// off) and a refused upgrade (no such stream for this device). A frame the renderer cannot
-/// decode reconnects too, because a new socket starts at a keyframe.
+/// off), a refused upgrade (no such stream for this device), and a stream this device cannot
+/// decode. A frame the renderer fails reconnects after the same backoff, because a new socket
+/// starts at a keyframe; the third failure with no playback between them is final, so a format
+/// the device cannot decode (10-bit or 4:4:4 HEVC) or broken parameter sets never loop at
+/// round-trip speed. Only playback resets the backoff and that count: a socket whose frames have
+/// gone to the renderer for a second with no decode failure, which would have ended the socket.
+/// The renderer reports failures, never a decoded frame: its displayed pixel buffer outlives
+/// `clear()`, and stays empty while it is not on screen.
 @MainActor
 @Observable
 final class LiveStreamPlayer {
@@ -33,7 +39,16 @@ final class LiveStreamPlayer {
         case ended(LiveStreamEndReason)
         /// The server refused the stream: no stream of that name, or Live Streams is off.
         case unavailable
+        /// The renderer failed the stream three times with no playback between: this device
+        /// cannot play it.
+        case undecodable
     }
+
+    /// Decode failures in a row, with no playback between them, that end in `.undecodable`.
+    private static let decodeFailureLimit = 3
+    /// How long a socket's frames play with no decode failure before the stream counts as
+    /// decoding here. A failure surfaces within a frame or two of its sample.
+    private static let playbackThatDecodes: Duration = .seconds(1)
 
     let name: String
     private(set) var phase: Phase = .idle
@@ -51,6 +66,11 @@ final class LiveStreamPlayer {
     @ObservationIgnored private var reconnect: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var attempt = 0
+    /// Decode failures since the stream last played.
+    @ObservationIgnored private var decodeFailures = 0
+    /// When this socket first handed the renderer a sample; nil before. A decode failure counts
+    /// only once it has, so a late one about an earlier socket's flushed samples does not.
+    @ObservationIgnored private var playingSince: ContinuousClock.Instant?
     @ObservationIgnored private var active = false
 
     init(name: String, open: @escaping () -> LiveStreamClient?, isOffered: @escaping () -> Bool = { true }) {
@@ -72,7 +92,7 @@ final class LiveStreamPlayer {
 
     func attach(_ picture: LiveStreamPictureView) {
         self.picture = picture
-        picture.onDecodeFailed = { [weak self] in self?.restart() }
+        picture.onDecodeFailed = { [weak self] in self?.decodeFailed() }
     }
 
     /// On screen in an active scene, or not.
@@ -87,15 +107,16 @@ final class LiveStreamPlayer {
         }
     }
 
-    /// Starts again after an end or a refusal.
+    /// Starts again after an end, a refusal, or a stream that would not decode.
     func retry() {
         attempt = 0
+        decodeFailures = 0
         if active { start() } else { phase = .idle }
     }
 
     private var isFinal: Bool {
         switch phase {
-        case .ended, .unavailable: true
+        case .ended, .unavailable, .undecodable: true
         default: false
         }
     }
@@ -134,21 +155,27 @@ final class LiveStreamPlayer {
         client?.disconnect()
         client = nil
         decoder.reset()
+        playingSince = nil
         if clearingPicture { picture?.clear() }
     }
 
-    /// A frame the renderer failed: it needs a flush, and a new socket starts at the cached
-    /// keyframe.
-    private func restart() {
-        guard active, !isFinal else { return }
-        picture?.clear()
-        start()
+    /// The renderer failed this socket's frames: it needs a flush, and a new socket, after the
+    /// backoff, starts at the cached keyframe. Failures in a row with no playback between them
+    /// end at `.undecodable`.
+    private func decodeFailed() {
+        guard active, !isFinal, playingSince != nil else { return }
+        decodeFailures += 1
+        stop(clearingPicture: true)
+        if decodeFailures >= Self.decodeFailureLimit {
+            phase = .undecodable
+        } else {
+            scheduleReconnect(generation)
+        }
     }
 
     private func handle(_ event: LiveStreamClient.Event, generation current: Int) {
         switch event {
         case .control(.hello(_, let live)), .control(.state(let live)):
-            attempt = 0
             decoder.reset()
             if live {
                 if phase != .live { phase = .waiting }
@@ -181,12 +208,22 @@ final class LiveStreamPlayer {
             return
         }
         guard let sample = decoder.sampleBuffer(header: header, payload: payload) else { return }
+        let now = ContinuousClock.now
+        if let playingSince {
+            // The stream decodes here, so the backoff and the failure count start over. A hello
+            // is not enough: a stream this device cannot decode connects, and fails, every time.
+            if now - playingSince >= Self.playbackThatDecodes {
+                attempt = 0
+                decodeFailures = 0
+            }
+        } else {
+            playingSince = now
+        }
         guard picture?.enqueue(sample) != false else {
-            restart()
+            decodeFailed()
             return
         }
         pictureSize = decoder.dimensions
-        attempt = 0
         phase = .live
     }
 

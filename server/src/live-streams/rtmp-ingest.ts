@@ -12,6 +12,12 @@
  * A publish names its stream by key (`rtmp://127.0.0.1:<port>/live/<key>`); an unknown key is
  * refused with `NetStream.Publish.BadName` and the connection closes. The key is never logged.
  * Audio and data messages (`onMetaData`) are read and dropped; the relay carries video only.
+ *
+ * Until it publishes, a connection has shown no key, so it gets little: a few seconds for each
+ * step from accept to the publish, and `MAX_PENDING_BYTES_BEFORE_PUBLISH` of unfinished
+ * messages, room for a publish's commands. A message's buffer grows as its chunks arrive, never
+ * to the length its header names before the bytes are there, and each payload byte is copied
+ * once from the read into its message, so a large chunk costs no more to read than small ones.
  */
 import { createServer, type Server, type Socket } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -24,14 +30,27 @@ const log = createLogger({ base: { component: "live_streams" } });
 
 const HANDSHAKE_SIZE = 1536;
 const RTMP_VERSION = 3;
-/** Larger than any access unit a producer sends; a bigger message ends the connection. */
-const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+/**
+ * The most a connection holds of unfinished messages, which also bounds one message: before it
+ * publishes, a publish's commands with room to spare; after, more than any access unit a
+ * producer sends. Past it, the connection ends.
+ */
+const MAX_PENDING_BYTES_BEFORE_PUBLISH = 64 * 1024;
+const MAX_PENDING_BYTES = 16 * 1024 * 1024;
 const MAX_CHUNK_SIZE = 16 * 1024 * 1024;
 const MAX_CHUNK_STREAMS = 64;
 const MAX_CONNECTIONS = 16;
+/** A 3-byte basic header, a type 0 message header, an extended timestamp. */
+const MAX_CHUNK_HEADER_BYTES = 3 + 11 + 4;
 const OUT_CHUNK_SIZE = 4096;
 const WINDOW_ACK_SIZE = 5_000_000;
-/** From accept to `NetStream.Publish.Start`. */
+/**
+ * From accept to the end of the handshake, to `connect`, and to `NetStream.Publish.Start`.
+ * Producers take milliseconds for each; a connection that dawdles holds one of
+ * `MAX_CONNECTIONS` from a real publisher.
+ */
+const HANDSHAKE_DEADLINE_MS = 2_000;
+const CONNECT_DEADLINE_MS = 3_000;
 const PUBLISH_DEADLINE_MS = 10_000;
 /** A publisher that sends nothing this long has stalled. */
 const IDLE_TIMEOUT_MS = 30_000;
@@ -54,6 +73,8 @@ const CONTROL_CHUNK_STREAM = 2;
 const COMMAND_CHUNK_STREAM = 3;
 const STATUS_CHUNK_STREAM = 5;
 const PUBLISH_STREAM_ID = 1;
+
+const EMPTY = Buffer.alloc(0);
 
 class ProtocolError extends Error {}
 
@@ -120,13 +141,36 @@ interface ChunkStream {
   typeId: number;
   streamId: number;
   extended: boolean;
+  /** The message arriving on this chunk stream, as much as has arrived; none between messages. */
   message: Buffer | undefined;
   received: number;
 }
 
+/** A chunk header as read, before it is applied to its chunk stream. */
+interface ChunkHeader {
+  /** The bytes it takes. */
+  size: number;
+  fmt: number;
+  csid: number;
+  timestamp: number;
+  length: number;
+  typeId: number;
+  streamId: number;
+  extended: boolean;
+}
+
 class RtmpConnection {
-  private input: Buffer = Buffer.alloc(0);
   private phase: "c0c1" | "c2" | "chunks" = "c0c1";
+  /** C0 and C1 as they arrive. */
+  private readonly c0c1 = Buffer.alloc(1 + HANDSHAKE_SIZE);
+  /** Bytes of the handshake part being read, C0 and C1 and then C2. */
+  private handshakeReceived = 0;
+  /** A chunk header a read cut short, kept for the next read. */
+  private headerTail: Buffer = EMPTY;
+  /** The chunk whose payload is arriving, and how much of it is still to come. */
+  private chunk: { stream: ChunkStream; remaining: number } | undefined;
+  /** Bytes held for unfinished messages, on every chunk stream. */
+  private pendingBytes = 0;
   private inChunkSize = 128;
   private outChunkSize = 128;
   private readonly chunkStreams = new Map<number, ChunkStream>();
@@ -138,7 +182,8 @@ class RtmpConnection {
   private closed = false;
   /** Refused: the answer is being written, and nothing more is read. */
   private ending = false;
-  private readonly deadline: ReturnType<typeof setTimeout>;
+  private readonly acceptedAt = performance.now();
+  private deadline: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly socket: Socket,
@@ -146,7 +191,7 @@ class RtmpConnection {
     private readonly onClose: () => void,
   ) {
     socket.setNoDelay(true);
-    this.deadline = setTimeout(() => this.destroy("publish_timeout"), PUBLISH_DEADLINE_MS);
+    this.arm("handshake_timeout", HANDSHAKE_DEADLINE_MS);
     socket.on("data", (data: Buffer) => this.onData(data));
     socket.on("error", () => this.destroy());
     socket.on("close", () => this.destroy());
@@ -167,19 +212,26 @@ class RtmpConnection {
     this.onClose();
   }
 
+  /** Ends the connection for `reason` unless it gets to its next step `ms` after accept. */
+  private arm(reason: string, ms: number): void {
+    clearTimeout(this.deadline);
+    const left = Math.max(0, this.acceptedAt + ms - performance.now());
+    this.deadline = setTimeout(() => this.destroy(reason), left);
+  }
+
+  /** What unfinished messages may hold in all, and so the longest one. */
+  private get pendingLimit(): number {
+    return this.sink ? MAX_PENDING_BYTES : MAX_PENDING_BYTES_BEFORE_PUBLISH;
+  }
+
   private onData(data: Buffer): void {
     if (this.closed || this.ending) return;
     this.bytesReceived += data.length;
-    this.input = this.input.length === 0 ? data : Buffer.concat([this.input, data]);
     try {
       let offset = 0;
-      if (this.phase === "c0c1") offset = this.readC0C1(offset);
-      if (this.phase === "c2") offset = this.readC2(offset);
-      if (this.phase === "chunks") offset = this.readChunks(offset);
+      if (this.phase !== "chunks") offset = this.readHandshake(data, offset);
+      if (this.phase === "chunks") this.readChunks(data, offset);
       if (this.closed || this.ending) return;
-      // Keep only what is not consumed yet, copied so a large read is not retained.
-      this.input =
-        offset >= this.input.length ? Buffer.alloc(0) : Buffer.from(this.input.subarray(offset));
       this.acknowledge();
     } catch (error) {
       const detail = error instanceof ProtocolError || error instanceof Amf0Error;
@@ -191,134 +243,212 @@ class RtmpConnection {
     }
   }
 
-  /** C0 and C1 in, S0, S1 and S2 out. Returns the offset after them, or `offset` to wait. */
-  private readC0C1(offset: number): number {
-    if (this.input.length - offset < 1 + HANDSHAKE_SIZE) return offset;
-    if (this.input[offset] !== RTMP_VERSION) {
-      throw new ProtocolError(`RTMP version ${this.input[offset]} is not supported`);
+  /**
+   * Handshake bytes from `start`: C0 and C1, answered with S0, S1 and S2, then C2, the client's
+   * echo of S1, in which nothing is checked. Returns where they end in `data`.
+   */
+  private readHandshake(data: Buffer, start: number): number {
+    let offset = start;
+    while (this.phase !== "chunks" && offset < data.length) {
+      const size = this.phase === "c0c1" ? 1 + HANDSHAKE_SIZE : HANDSHAKE_SIZE;
+      const take = Math.min(size - this.handshakeReceived, data.length - offset);
+      if (this.phase === "c0c1") {
+        data.copy(this.c0c1, this.handshakeReceived, offset, offset + take);
+        if (this.c0c1[0] !== RTMP_VERSION) {
+          throw new ProtocolError(`RTMP version ${this.c0c1[0]} is not supported`);
+        }
+      }
+      this.handshakeReceived += take;
+      offset += take;
+      if (this.handshakeReceived < size) break;
+      this.handshakeReceived = 0;
+      if (this.phase === "c0c1") {
+        this.answerC1(this.c0c1.subarray(1));
+        this.phase = "c2";
+      } else {
+        this.phase = "chunks";
+        this.arm("connect_timeout", CONNECT_DEADLINE_MS);
+      }
     }
-    const c1 = this.input.subarray(offset + 1, offset + 1 + HANDSHAKE_SIZE);
+    return offset;
+  }
+
+  /** S0, S1 and S2. */
+  private answerC1(c1: Buffer): void {
     const s1 = Buffer.alloc(HANDSHAKE_SIZE);
     // Time and a zero version: the plain handshake, which clients do not digest-check.
     randomBytes(HANDSHAKE_SIZE - 8).copy(s1, 8);
     const s2 = Buffer.from(c1);
     s2.writeUInt32BE(Math.floor(performance.now()) >>> 0, 4);
     this.socket.write(Buffer.concat([Buffer.from([RTMP_VERSION]), s1, s2]));
-    this.phase = "c2";
-    return offset + 1 + HANDSHAKE_SIZE;
   }
 
-  /** C2 is the client's echo of S1; nothing in it is checked. */
-  private readC2(offset: number): number {
-    if (this.input.length - offset < HANDSHAKE_SIZE) return offset;
-    this.phase = "chunks";
-    return offset + HANDSHAKE_SIZE;
-  }
-
-  /** Every whole chunk from `offset`; returns where the first incomplete one starts. */
-  private readChunks(start: number): number {
-    const buf = this.input;
+  /** Chunks from `start` to the end of `data`: each header, then its payload into its message. */
+  private readChunks(data: Buffer, start: number): void {
     let offset = start;
-    while (!this.closed && !this.ending) {
-      let p = offset;
-      if (buf.length - p < 1) break;
-      const first = buf.readUInt8(p);
-      const fmt = first >> 6;
-      let csid = first & 0x3f;
-      p += 1;
-      if (csid === 0) {
-        if (buf.length - p < 1) break;
-        csid = 64 + buf.readUInt8(p);
-        p += 1;
-      } else if (csid === 1) {
-        if (buf.length - p < 2) break;
-        csid = 64 + buf.readUInt16LE(p);
-        p += 2;
+    while (offset < data.length && !this.closed && !this.ending) {
+      const chunk = this.chunk;
+      if (!chunk) {
+        offset = this.readHeader(data, offset);
+        continue;
       }
-      const headerLength = fmt === 0 ? 11 : fmt === 1 ? 7 : fmt === 2 ? 3 : 0;
-      if (buf.length - p < headerLength) break;
-
-      let stream = this.chunkStreams.get(csid);
-      if (!stream) {
-        if (fmt !== 0) throw new ProtocolError("A chunk stream must start with a full header");
-        if (this.chunkStreams.size >= MAX_CHUNK_STREAMS) {
-          throw new ProtocolError("Too many chunk streams");
-        }
-        stream = {
-          timestamp: 0,
-          delta: 0,
-          length: 0,
-          typeId: 0,
-          streamId: 0,
-          extended: false,
-          message: undefined,
-          received: 0,
-        };
-        this.chunkStreams.set(csid, stream);
-      }
-
-      let timestamp = 0;
-      let length = stream.length;
-      let typeId = stream.typeId;
-      let streamId = stream.streamId;
-      if (fmt <= 2) {
-        timestamp = buf.readUIntBE(p, 3);
-        p += 3;
-      }
-      if (fmt <= 1) {
-        length = buf.readUIntBE(p, 3);
-        typeId = buf.readUInt8(p + 3);
-        p += 4;
-      }
-      if (fmt === 0) {
-        streamId = buf.readUInt32LE(p);
-        p += 4;
-      }
-      const extended = fmt <= 2 ? timestamp === 0xffffff : stream.extended;
-      if (extended) {
-        if (buf.length - p < 4) break;
-        if (fmt <= 2) timestamp = buf.readUInt32BE(p);
-        p += 4;
-      }
-      // A full or type 1/2 header starts a message; a type 3 header continues one, or starts
-      // the next with the same header and delta.
-      const continuing = fmt === 3 ? stream.message : undefined;
-      if (!continuing && length > MAX_MESSAGE_BYTES) {
-        throw new ProtocolError(`Message of ${length} bytes is too large`);
-      }
-      const remaining = continuing ? stream.length - stream.received : length;
-      const size = Math.min(this.inChunkSize, remaining);
-      if (buf.length - p < size) break;
-
-      let message = continuing;
-      if (!message) {
-        if (fmt === 0) {
-          stream.timestamp = timestamp;
-          stream.delta = 0;
-        } else if (fmt === 3) {
-          stream.timestamp = (stream.timestamp + stream.delta) >>> 0;
-        } else {
-          stream.delta = timestamp;
-          stream.timestamp = (stream.timestamp + timestamp) >>> 0;
-        }
-        stream.length = length;
-        stream.typeId = typeId;
-        stream.streamId = streamId;
-        message = Buffer.allocUnsafe(length);
-        stream.message = message;
-        stream.received = 0;
-      }
-      stream.extended = extended;
-      buf.copy(message, stream.received, p, p + size);
-      stream.received += size;
-      offset = p + size;
-      if (stream.received === stream.length) {
-        stream.message = undefined;
-        stream.received = 0;
-        this.dispatch(stream.typeId, stream.streamId, stream.timestamp, message);
-      }
+      const take = Math.min(chunk.remaining, data.length - offset);
+      this.append(chunk.stream, data.subarray(offset, offset + take));
+      offset += take;
+      chunk.remaining -= take;
+      if (chunk.remaining === 0) this.endChunk(chunk.stream);
     }
-    return offset;
+  }
+
+  /**
+   * The chunk header at `offset`, after the part of it an earlier read ended in, if one did.
+   * Returns where it ends.
+   */
+  private readHeader(data: Buffer, offset: number): number {
+    const tail = this.headerTail.length;
+    const source =
+      tail > 0
+        ? Buffer.concat([this.headerTail, data.subarray(offset, offset + MAX_CHUNK_HEADER_BYTES)])
+        : data;
+    const header = this.parseHeader(source, tail > 0 ? 0 : offset);
+    if (!header) {
+      // Shorter than a header, so this is all that is left of the read.
+      this.headerTail = Buffer.from(tail > 0 ? source : data.subarray(offset));
+      return data.length;
+    }
+    this.headerTail = EMPTY;
+    this.startChunk(header);
+    return offset + header.size - tail;
+  }
+
+  /** The chunk header at `start` in `buf`, or undefined when `buf` ends inside it. */
+  private parseHeader(buf: Buffer, start: number): ChunkHeader | undefined {
+    let p = start;
+    if (buf.length - p < 1) return undefined;
+    const first = buf.readUInt8(p);
+    const fmt = first >> 6;
+    let csid = first & 0x3f;
+    p += 1;
+    if (csid === 0) {
+      if (buf.length - p < 1) return undefined;
+      csid = 64 + buf.readUInt8(p);
+      p += 1;
+    } else if (csid === 1) {
+      if (buf.length - p < 2) return undefined;
+      csid = 64 + buf.readUInt16LE(p);
+      p += 2;
+    }
+    const stream = this.chunkStreams.get(csid);
+    if (!stream && fmt !== 0) {
+      throw new ProtocolError("A chunk stream must start with a full header");
+    }
+    const headerLength = fmt === 0 ? 11 : fmt === 1 ? 7 : fmt === 2 ? 3 : 0;
+    if (buf.length - p < headerLength) return undefined;
+    let timestamp = 0;
+    let length = stream?.length ?? 0;
+    let typeId = stream?.typeId ?? 0;
+    let streamId = stream?.streamId ?? 0;
+    if (fmt <= 2) {
+      timestamp = buf.readUIntBE(p, 3);
+      p += 3;
+    }
+    if (fmt <= 1) {
+      length = buf.readUIntBE(p, 3);
+      typeId = buf.readUInt8(p + 3);
+      p += 4;
+    }
+    if (fmt === 0) {
+      streamId = buf.readUInt32LE(p);
+      p += 4;
+    }
+    const extended = fmt <= 2 ? timestamp === 0xffffff : stream?.extended === true;
+    if (extended) {
+      if (buf.length - p < 4) return undefined;
+      if (fmt <= 2) timestamp = buf.readUInt32BE(p);
+      p += 4;
+    }
+    return { size: p - start, fmt, csid, timestamp, length, typeId, streamId, extended };
+  }
+
+  /** Applies a header to its chunk stream; its payload, if it has one, is read next. */
+  private startChunk(header: ChunkHeader): void {
+    let stream = this.chunkStreams.get(header.csid);
+    if (!stream) {
+      if (this.chunkStreams.size >= MAX_CHUNK_STREAMS) {
+        throw new ProtocolError("Too many chunk streams");
+      }
+      stream = {
+        timestamp: 0,
+        delta: 0,
+        length: 0,
+        typeId: 0,
+        streamId: 0,
+        extended: false,
+        message: undefined,
+        received: 0,
+      };
+      this.chunkStreams.set(header.csid, stream);
+    }
+    // A full or type 1/2 header starts a message; a type 3 header continues one, or starts
+    // the next with the same header and delta.
+    if (header.fmt !== 3 || !stream.message) {
+      if (header.length > this.pendingLimit) {
+        throw new ProtocolError(`Message of ${header.length} bytes is too large`);
+      }
+      // A message left unfinished on this chunk stream is dropped.
+      this.pendingBytes -= stream.message?.length ?? 0;
+      if (header.fmt === 0) {
+        stream.timestamp = header.timestamp;
+        stream.delta = 0;
+      } else if (header.fmt === 3) {
+        stream.timestamp = (stream.timestamp + stream.delta) >>> 0;
+      } else {
+        stream.delta = header.timestamp;
+        stream.timestamp = (stream.timestamp + header.timestamp) >>> 0;
+      }
+      stream.length = header.length;
+      stream.typeId = header.typeId;
+      stream.streamId = header.streamId;
+      stream.message = EMPTY;
+      stream.received = 0;
+    }
+    stream.extended = header.extended;
+    const remaining = Math.min(this.inChunkSize, stream.length - stream.received);
+    if (remaining > 0) this.chunk = { stream, remaining };
+    else this.endChunk(stream);
+  }
+
+  /**
+   * Payload bytes for the message on `stream`. Its buffer doubles as they arrive, up to the
+   * message's length, so it holds at most twice what has arrived.
+   */
+  private append(stream: ChunkStream, bytes: Buffer): void {
+    let message = stream.message ?? EMPTY;
+    const received = stream.received + bytes.length;
+    if (received > message.length) {
+      const size = Math.min(stream.length, Math.max(received, message.length * 2));
+      this.pendingBytes += size - message.length;
+      if (this.pendingBytes > this.pendingLimit) {
+        throw new ProtocolError(`Unfinished messages past ${this.pendingLimit} bytes`);
+      }
+      const grown = Buffer.allocUnsafe(size);
+      message.copy(grown, 0, 0, stream.received);
+      message = grown;
+      stream.message = grown;
+    }
+    bytes.copy(message, stream.received);
+    stream.received = received;
+  }
+
+  /** A chunk's payload is in; the message it completes, if it completes one, is dispatched. */
+  private endChunk(stream: ChunkStream): void {
+    this.chunk = undefined;
+    const message = stream.message;
+    if (!message || stream.received < stream.length) return;
+    this.pendingBytes -= message.length;
+    stream.message = undefined;
+    stream.received = 0;
+    this.dispatch(stream.typeId, stream.streamId, stream.timestamp, message);
   }
 
   private dispatch(typeId: number, streamId: number, timestamp: number, message: Buffer): void {
@@ -333,7 +463,8 @@ class RtmpConnection {
       case MSG_ABORT:
         if (message.length >= 4) {
           const stream = this.chunkStreams.get(message.readUInt32BE(0));
-          if (stream) {
+          if (stream?.message) {
+            this.pendingBytes -= stream.message.length;
             stream.message = undefined;
             stream.received = 0;
           }
@@ -378,6 +509,7 @@ class RtmpConnection {
       case "connect": {
         if (this.connected) return;
         this.connected = true;
+        this.arm("publish_timeout", PUBLISH_DEADLINE_MS);
         const options = values[2];
         const encoding =
           options !== null && typeof options === "object" && !Array.isArray(options)

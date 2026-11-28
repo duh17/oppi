@@ -34,8 +34,9 @@ enum LiveStreamEmbedLayout {
 
 /// A live stream in a Markdown document, `![Simulator](stream:sim)`: a compact live view of the
 /// document's server's stream. It connects only while it shows on screen in an active, unlocked
-/// scene; scrolled away, backgrounded or removed, its socket closes. "Not live" while nothing
-/// publishes. A tap opens the stream's viewer, beside the chat where there is room.
+/// scene; scrolled away or under its scroll view's bars or composer, inside a hidden view,
+/// backgrounded or removed, its socket closes. "Not live" while nothing publishes. A tap opens
+/// the stream's viewer, beside the chat where there is room.
 ///
 /// An image or PDF export draws a still card with the stream's name and never connects: an
 /// export renders in `.export` mode, which never asks for a player.
@@ -171,10 +172,23 @@ final class NativeMarkdownLiveStreamView: UIView {
         }
     }
 
-    /// In a window, with some of it inside the window's bounds.
+    /// Some of it shows: in a window, nothing it is in hidden or transparent, and inside the
+    /// window and the visible part of every scroll view it is in. A scroll view's content inset
+    /// is what lies under its bars or composer, so that part does not show.
     private var isShowingOnScreen: Bool {
-        guard let window, !isHidden, alpha > 0.01, bounds.width > 0, bounds.height > 0 else { return false }
-        return convert(bounds, to: window).intersects(window.bounds)
+        guard let window, bounds.width > 0, bounds.height > 0 else { return false }
+        var visible = convert(bounds, to: window).intersection(window.bounds)
+        var view: UIView? = self
+        while let current = view, !visible.isEmpty {
+            if current.isHidden || current.alpha <= 0.01 { return false }
+            if let scrollView = current as? UIScrollView {
+                let shown = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+                guard shown.width > 0, shown.height > 0 else { return false }
+                visible = visible.intersection(scrollView.convert(shown, to: window))
+            }
+            view = current.superview
+        }
+        return !visible.isEmpty
     }
 
     private var enclosingScrollView: UIScrollView? {

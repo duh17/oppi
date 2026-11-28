@@ -44,6 +44,10 @@ struct LiveStreamStatus: Equatable {
             message = String(localized: "No stream named \(name)")
             detail = String(localized: "Add it on the server with oppi stream add \(name).")
             retries = true
+        case .undecodable:
+            message = String(localized: "Can't play this stream")
+            detail = String(localized: "This device couldn't decode its video.")
+            retries = true
         }
     }
 
@@ -58,6 +62,7 @@ struct LiveStreamStatus: Equatable {
         case .reconnecting: "reconnecting"
         case .ended(let reason): "ended.\(reason.rawValue)"
         case .unavailable: "unavailable"
+        case .undecodable: "undecodable"
         }
     }
 }

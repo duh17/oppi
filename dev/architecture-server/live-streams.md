@@ -18,16 +18,17 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 ## Invariants
 
 - The ingest binds 127.0.0.1 only, and only while the switch is on and a stream exists. It drops a non-loopback peer. A key that names no stream gets `NetStream.Publish.BadName`; the connection half-closes and lingers, because destroying it with unread input resets it and the reset can drop the answer.
-- A publish key is a local publishing name: never logged, never sent to a device (the device list has no `url`), and it opens nothing else.
+- Before a publish starts, a connection holds at most 64 KiB of unfinished messages, none longer; after, 16 MiB. Message buffers grow as chunks arrive. From accept: the handshake within 2 s, `connect` 3 s, the publish 10 s.
+- A publish key is a local publishing name: never logged, never sent to a device (the device list has no `url`), and it opens nothing else. The relay compares SHA-256 digests in constant time, against every stream.
 - The lane admits device `at_` principals only. The owner token gets the same 404 as an unknown stream or the switch off, before the upgrade (`server.ts`). Revocation, owner rotation and token expiry close it with the device's other sockets; it takes `auth_renew` as `media`.
 - Media frames go out with `compress: false`, one buffer per frame shared by every viewer.
-- A viewer's `bufferedAmount` never passes its cap plus one frame. The cap is about a second of the stream (512 KiB to 4 MiB), or a joiner's cached group until its backlog first drains. After a drop, the next frame a viewer gets is a keyframe. The group cache stops at 8 MiB; past it, joiners wait for the next keyframe.
+- A viewer's `bufferedAmount` never passes its cap plus one frame. The cap is about a second of the stream (512 KiB to 4 MiB), or a joiner's cached group until its backlog first drains; a viewer with an empty backlog takes any frame. After a drop, the next frame a viewer gets is a keyframe. The group cache, keyframe included, stops at 8 MiB; past it, joiners wait for the next keyframe.
 - `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
 
 ## Apple client
 
 - `LiveStreamClient` (`Core/Networking`): one socket per viewer with its own pinned, routed `URLSession`, `maximumMessageSize` 16 MiB (the default 1 MiB ends the socket at a large keyframe), the connection's `StreamAuthRenewer`, and a ping keepalive. A 404 upgrade is `closed(refused:)`.
-- `LiveStreamPlayer` (`Features/LiveStreams`): one per viewer. It streams only between `setActive(true)` and `setActive(false)`: on screen, scene active, App Lock open. A decode failure reconnects, because a new socket starts at the cached keyframe.
+- `LiveStreamPlayer` (`Features/LiveStreams`): one per viewer. It streams only between `setActive(true)` and `setActive(false)`: on screen, scene active, App Lock open. A decode failure reconnects after the backoff, because a new socket starts at the cached keyframe; the third with no playback between is final (`undecodable`). Only playback, a second of frames with no decode failure, resets the backoff.
 - `LiveStreamDecoder`: the format comes from the record's parameter sets, replaced by a keyframe's in-band sets when they differ. Samples hold only picture NAL units with 4-byte lengths, and a P-frame carries `DependsOnOthers` and `NotSync`, or the decoder takes it for a sync sample and fails it.
 - `PaneRoute.stream` is `oppi://stream/<name>` (`protocol/links.json`, decoded by both sides); `LiveStreamScreens` builds its screen as a pane root or a pushed page.
 - Markdown: `MarkdownWikiLinkRewriter` turns a `stream:<name>` bang embed into `MarkdownInline.streamEmbed`, then `FlatSegment.liveStream` and `NativeMarkdownLiveStreamView`, which gets its player from `AppRootEnvironment.liveStreamPlayer`: the timeline layer never holds a connection. An `.export` render never asks for a player.
