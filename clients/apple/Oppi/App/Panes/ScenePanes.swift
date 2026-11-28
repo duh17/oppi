@@ -565,12 +565,10 @@ final class ScenePanes {
 
     private func workspaceId(of entry: PaneStackEntry) -> String? {
         switch entry.route {
-        case .sessions(let id): id
-        case .files(let id, _), .git(let id, _), .commit(let id, _), .file(.workspace(let id, _), _, _): id
         case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _):
             sessionWorkspaceId(id, serverId: entry.serverId)
         case .local(let token): PaneLocalScreen(token)?.workspaceId
-        case .thread, .file(.host, _, _), .hostFiles, .browser, .stream, .unsupported: nil
+        default: entry.route.workspaceId
         }
     }
 

@@ -17,6 +17,10 @@ import UIKit
 /// root, a Git pane's root, or a pushed page (`PaneGitScreens`); a sheet over
 /// the panel otherwise (a compact-width chat panel, or a workspace's own Git
 /// sheet).
+///
+/// A Git pane passes its workspace's scoped lock (`lockTarget`): while it is
+/// locked the lock cover shows and nothing loads, as Files does. A chat's or
+/// a workspace's panel opens from a screen that its lock already covers.
 final class GitPanelViewController: UIViewController {
     private let readContext: () -> WorkspaceContextBarView.Context?
     private let bar: WorkspaceContextBarView
@@ -26,6 +30,8 @@ final class GitPanelViewController: UIViewController {
     /// (`git.panel.status`; its value names the state).
     private let stateView = UIContentUnavailableView(loadState: .loading(nil))
     private var themeID: ThemeID?
+    private let lockTarget: ScopedLockTarget?
+    private var lockCover: ScopedLockCoverViewController?
 
     init(
         context: @escaping () -> WorkspaceContextBarView.Context?,
@@ -33,11 +39,16 @@ final class GitPanelViewController: UIViewController {
         connection: ServerConnection,
         apiClient: APIClient?,
         navigation: SceneNavigation,
+        lockTarget: ScopedLockTarget? = nil,
         onClose: @escaping () -> Void
     ) {
+        self.lockTarget = lockTarget
         readContext = context
+        // A locked panel's bar starts empty, so it never draws or asks for
+        // the locked checkout's status, graph or commits.
+        let locked = lockTarget.map { ScopedLockService.shared.isLocked($0) } ?? false
         bar = WorkspaceContextBarView(
-            context: context() ?? WorkspaceContextBarView.Context(),
+            context: (locked ? nil : context()) ?? WorkspaceContextBarView.Context(),
             options: options,
             connection: connection,
             apiClient: apiClient,
@@ -93,7 +104,14 @@ final class GitPanelViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        loadStatus()
+        // A covered panel loads from `updateProperties` once it unlocks, so
+        // one unlocked while away loads once when it returns.
+        if !isLocked, lockCover == nil { loadStatus() }
+        setNeedsUpdateProperties()
+    }
+
+    private var isLocked: Bool {
+        lockTarget.map { ScopedLockService.shared.isLocked($0) } ?? false
     }
 
     /// Asks the store for this panel's checkout: on appear, and from Retry.
@@ -117,6 +135,23 @@ final class GitPanelViewController: UIViewController {
             themeID = current
             overrideUserInterfaceStyle = current.preferredColorScheme == .light ? .light : .dark
             view.backgroundColor = current.palette.ui.bg
+        }
+        // Observation tracking re-runs this when the lock changes; unlocking
+        // loads the checkout that appearing skipped.
+        if let lockTarget {
+            let locked = ScopedLockService.shared.isLocked(lockTarget)
+            if !locked, lockCover != nil, viewIfLoaded?.window != nil { loadStatus() }
+            lockCover = ScopedLockCoverViewController.sync(
+                lockCover, locked: locked, over: self, target: lockTarget, title: title ?? ""
+            )
+            // Locked, the bar holds nothing of the checkout (the store keeps
+            // its status across a lock), as Files tears its content down.
+            bar.isHidden = locked
+            if locked {
+                bar.context = WorkspaceContextBarView.Context()
+                stateView.isHidden = true
+                return
+            }
         }
         guard let context = readContext() else { return }
         bar.context = context

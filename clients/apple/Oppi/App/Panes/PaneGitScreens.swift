@@ -4,7 +4,8 @@ import UIKit
 /// a workspace's Git panel (its branch, changes, and commit graph, as
 /// Workspace Detail's Git button shows it) and one commit's detail. A pane
 /// shows them as its root; a compact window pushes them. The Git panel's rows
-/// push onto that same stack.
+/// push onto that same stack. Both gate themselves on the workspace's scoped
+/// lock (`PaneEntries.lockTarget`): they mount before any leaf state would.
 @MainActor
 enum PaneGitScreens {
     /// The screen for `entry`, or nil for another route or a server this
@@ -19,14 +20,18 @@ enum PaneGitScreens {
         guard let connection = PaneEntries.connection(entry.serverId, root.coordinator) else { return nil }
         switch entry.route {
         case .git(let workspaceId, let worktreeId):
-            return git(workspaceId: workspaceId, worktreeId: worktreeId, serverId: entry.serverId, connection: connection, root: root, close: close)
+            return git(
+                workspaceId: workspaceId, worktreeId: worktreeId, serverId: entry.serverId,
+                lockTarget: PaneEntries.lockTarget(entry), connection: connection, root: root, close: close
+            )
         case .commit(let workspaceId, let sha):
             let commit = CommitDetailViewController(
                 configuration: .init(workspaceId: workspaceId, sha: sha, closeAccessibilityIdentifier: "git.commit.close"),
                 connection: connection,
                 apiClient: connection.apiClient,
                 navigation: root.navigation,
-                hostedInPanel: inPane
+                hostedInPanel: inPane,
+                lockTarget: PaneEntries.lockTarget(entry)
             )
             // Pushed, the stack's Back closes it.
             if inPane { commit.onClose = close }
@@ -42,6 +47,7 @@ enum PaneGitScreens {
         workspaceId: String,
         worktreeId: String?,
         serverId: String,
+        lockTarget: ScopedLockTarget,
         connection: ServerConnection,
         root: AppRootEnvironment,
         close: @escaping () -> Void
@@ -65,6 +71,7 @@ enum PaneGitScreens {
             connection: connection,
             apiClient: connection.apiClient,
             navigation: root.navigation,
+            lockTarget: lockTarget,
             onClose: close
         )
         panel.view.accessibilityIdentifier = "git.pane"

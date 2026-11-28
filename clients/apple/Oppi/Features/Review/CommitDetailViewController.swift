@@ -59,6 +59,11 @@ final class CommitDetailViewController: UIViewController {
     private let connection: ServerConnection
     private let apiClient: APIClient?
     private let appNavigation: SceneNavigation
+    /// A commit pane's workspace lock: while it is locked the lock cover
+    /// shows and nothing loads, as Files does. Nil where the opener's own
+    /// lock already covers this screen.
+    private let lockTarget: ScopedLockTarget?
+    private var lockCover: ScopedLockCoverViewController?
 
     private var detail: GitCommitDetail? {
         didSet { setNeedsUpdateProperties() }
@@ -123,6 +128,7 @@ final class CommitDetailViewController: UIViewController {
         apiClient: APIClient?,
         navigation: SceneNavigation,
         hostedInPanel: Bool = false,
+        lockTarget: ScopedLockTarget? = nil,
         pushChat: ((ChatViewController) -> Void)? = nil
     ) {
         self.configuration = configuration
@@ -130,6 +136,7 @@ final class CommitDetailViewController: UIViewController {
         self.apiClient = apiClient
         self.appNavigation = navigation
         self.hostedInPanel = hostedInPanel
+        self.lockTarget = lockTarget
         self.pushChat = pushChat
         super.init(nibName: nil, bundle: nil)
         title = String(localized: "Commit")
@@ -177,7 +184,34 @@ final class CommitDetailViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        // Each appearance loads again, as the hosted screen's `.task`s did.
+        // A covered screen loads from `updateProperties` once it unlocks, so
+        // one unlocked while away loads once when it returns.
+        setNeedsUpdateProperties()
+        if isLocked || lockCover != nil { return }
+        load()
+    }
+
+    private var isLocked: Bool {
+        lockTarget.map { ScopedLockService.shared.isLocked($0) } ?? false
+    }
+
+    /// Locking drops what the screen holds of the commit, as Files tears its
+    /// content down: the loads, the detail, and the open diff (its sheet or
+    /// side leaf closes with the selection).
+    private func dropContentForLock() {
+        detailTask?.cancel()
+        detailTask = nil
+        quickActionTask?.cancel()
+        quickActionTask = nil
+        quickActionOptions = []
+        if detail != nil { detail = nil }
+        if error != nil { error = nil }
+        if selectedFile != nil { selectedFile = nil }
+    }
+
+    /// Each appearance loads again, as the hosted screen's `.task`s did, and
+    /// so does unlocking.
+    private func load() {
         detailTask?.cancel()
         detailTask = Task { [weak self] in await self?.loadDetail() }
         quickActionTask?.cancel()
@@ -203,12 +237,21 @@ final class CommitDetailViewController: UIViewController {
         let themeID = root?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         view.backgroundColor = palette.ui.bgDark
+        let locked = isLocked
+        if locked { dropContentForLock() }
         reconcileContent()
         loadedContent?.apply(themeID: themeID)
         progressPanel.apply(palette)
         progressPanel.text = launchActionInFlightTitle
         progressPanel.isHidden = launchActionInFlightTitle == nil
         view.bringSubviewToFront(progressPanel)
+        if let lockTarget {
+            if !locked, lockCover != nil, viewIfLoaded?.window != nil { load() }
+            lockCover = ScopedLockCoverViewController.sync(
+                lockCover, locked: locked, over: self, target: lockTarget, title: title ?? ""
+            )
+            navigationItem.additionalOverflowItems = locked ? nil : actionMenu
+        }
         // Hosted SwiftUI bars tint their items with the root's `.themeBlue`.
         closeItem.tintColor = palette.ui.blue
         let leading = onClose == nil ? nil : closeItem

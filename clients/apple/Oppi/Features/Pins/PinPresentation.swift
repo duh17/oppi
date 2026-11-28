@@ -89,15 +89,6 @@ extension PaneRoute {
         }
     }
 
-    /// The workspace the route lives in, if it names one.
-    var workspaceId: String? {
-        switch self {
-        case .files(let id, _), .file(.workspace(let id, _), _, _), .git(let id, _), .commit(let id, _): id
-        case .sessions(let id): id
-        default: nil
-        }
-    }
-
     /// The session the route belongs to, if it names one.
     var sessionId: String? {
         switch self {

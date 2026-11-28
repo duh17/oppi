@@ -79,6 +79,42 @@ final class ScopedLockCoverViewController: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// The cover a screen that gates itself on `target` shows: `current` (or a
+    /// new cover) over the whole of `host`'s view while `locked`, and nil once
+    /// unlocked, with `current` taken off. The host keeps the result.
+    static func sync(
+        _ current: ScopedLockCoverViewController?,
+        locked: Bool,
+        over host: UIViewController,
+        target: @autoclosure () -> ScopedLockTarget,
+        title: @autoclosure () -> String
+    ) -> ScopedLockCoverViewController? {
+        guard locked else {
+            if let current {
+                current.willMove(toParent: nil)
+                current.view.removeFromSuperview()
+                current.removeFromParent()
+            }
+            return nil
+        }
+        if let current {
+            host.view.bringSubviewToFront(current.view)
+            return current
+        }
+        let cover = ScopedLockCoverViewController(target: target(), title: title())
+        host.addChild(cover)
+        cover.view.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(cover.view)
+        NSLayoutConstraint.activate([
+            cover.view.topAnchor.constraint(equalTo: host.view.topAnchor),
+            cover.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
+            cover.view.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            cover.view.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+        ])
+        cover.didMove(toParent: host)
+        return cover
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         symbol.image = UIImage(

@@ -77,6 +77,19 @@ extension PaneRoute {
         default: nil
         }
     }
+
+    /// The workspace the route names itself (its session list, Files, Git, a
+    /// commit, a workspace file): the one rule for a pane's workspace lock, a
+    /// leaf's workspace, and a pin's workspace. Nil for a route that names a
+    /// session (whose workspace the session store knows) or no workspace.
+    var workspaceId: String? {
+        switch self {
+        case .sessions(let id): id
+        case .files(let id, _), .git(let id, _), .commit(let id, _), .file(.workspace(let id, _), _, _): id
+        case .session, .thread, .file(.session, _, _), .file(.host, _, _), .hostFiles, .panel, .read,
+             .browser, .stream, .local, .unsupported: nil
+        }
+    }
 }
 
 /// One screen in a leaf's stack. `serverId` is the server's identity

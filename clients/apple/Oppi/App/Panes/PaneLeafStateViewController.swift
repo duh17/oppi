@@ -102,27 +102,10 @@ final class PaneLeafStateViewController: UIViewController {
     /// Unlocking through the cover changes the lock, which re-runs the
     /// update and opens the content.
     private func showLockCover(_ shows: Bool) {
-        if shows, lockCover == nil {
-            let cover = ScopedLockCoverViewController(
-                target: PaneEntries.lockTarget(entry), title: Self.title(for: entry.route)
-            )
-            addChild(cover)
-            cover.view.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(cover.view)
-            NSLayoutConstraint.activate([
-                cover.view.topAnchor.constraint(equalTo: view.topAnchor),
-                cover.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                cover.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                cover.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            ])
-            cover.didMove(toParent: self)
-            lockCover = cover
-        } else if !shows, let cover = lockCover {
-            cover.willMove(toParent: nil)
-            cover.view.removeFromSuperview()
-            cover.removeFromParent()
-            lockCover = nil
-        }
+        lockCover = ScopedLockCoverViewController.sync(
+            lockCover, locked: shows, over: self,
+            target: PaneEntries.lockTarget(entry), title: Self.title(for: entry.route)
+        )
     }
 
     // MARK: Resolution

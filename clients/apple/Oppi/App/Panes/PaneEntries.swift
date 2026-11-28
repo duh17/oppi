@@ -220,10 +220,9 @@ enum PaneEntries {
         switch entry.route {
         case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _):
             return locks.sessionTarget(serverId: entry.serverId, sessionId: id)
-        case .sessions(let workspaceId?), .files(let workspaceId, _), .file(.workspace(let workspaceId, _), _, _):
-            return .workspace(serverId: entry.serverId, workspaceId: workspaceId)
         default:
-            return .server(entry.serverId)
+            return entry.route.workspaceId.map { .workspace(serverId: entry.serverId, workspaceId: $0) }
+                ?? .server(entry.serverId)
         }
     }
 }
