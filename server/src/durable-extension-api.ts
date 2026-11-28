@@ -252,6 +252,28 @@ export interface OppiDurableHost {
    * for a built-in's sidebar screen. Undefined while the server has none.
    */
   skills(): OppiSkillsHost | undefined;
+  /**
+   * The server's Dictation Dictionary (the lists `oppi dictionary` edits and dictation reads), for
+   * a built-in's settings screen. Undefined while the server has none.
+   */
+  dictionary(): OppiDictionaryHost | undefined;
+}
+
+/** `oppiHost().dictionary()`: the Dictation Dictionary, as the HTTP routes use it. */
+export interface OppiDictionaryHost {
+  /** A list: `null` is All Workspaces, else one host workspace's. Throws while the store is damaged. */
+  get(workspaceId: string | null): { revision: number; phrases: string[] };
+  /**
+   * Saves a list read at `revision`. Throws, with a reason to show, when it changed since or a
+   * phrase is refused (empty, padded, over 256 UTF-8 bytes, repeated, or over 100).
+   */
+  replace(
+    workspaceId: string | null,
+    revision: number,
+    phrases: string[],
+  ): { revision: number; phrases: string[] };
+  /** The provider server dictation sends phrases to, or null while server dictation is off. */
+  provider(): string | null;
 }
 
 /** `oppiHost().skills()`: the server's Skills catalog, as the HTTP routes use it. */

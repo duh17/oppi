@@ -1,6 +1,6 @@
 # Plugin screens
 
-A built-in plugin can add a sidebar entry whose pages are list screens the app draws generically. MCP Servers and Skills are two; the app has no screen of its own for either.
+A built-in plugin can add a sidebar entry whose pages are list screens the app draws generically. MCP Servers, Skills and Dictation Dictionary use it, with no app screen of their own.
 
 ## Owners
 
@@ -9,8 +9,8 @@ A built-in plugin can add a sidebar entry whose pages are list screens the app d
 - `server/src/screens-stream.ts` owns `WS /screens/stream`: one watch per page, the first value whole, then `diffRevisions` ops against the last value sent.
 - `/server/info` lists `sidebar` and `capabilities.screens` (`routes/identity.ts`) without waiting; the stream loads plugins on demand. `v` stays 1 (older apps list entries only while it equals theirs); watches name at most `max`.
 - A `markdown` row's data is files in its `folder`; `PluginScreenMarkdownCell` rereads them on a new `rev`.
-- An entry's `feature` names its server switch (`server-features.ts`); `ScreensStreamMux.featuresChanged` ends watches a save turns off. Scope `server` is the sidebar row; `workspace:<id>` is opened from Workspace Settings by that `feature`.
-- `server/plugins/mcp-screen`: MCP Servers over `oppiHost().mcp()`. `server/plugins/skills-screen`: Skills over `oppiHost().skills()`.
+- An entry's `feature` names its server switch (`server-features.ts`); `ScreensStreamMux.featuresChanged` ends watches a save turns off. Scope `server` is the sidebar row; `workspace:<id>` is opened from Workspace Settings by that `feature`. A `settings` entry is listed in Settings by scope and `topic`, not the sidebar.
+- `server/plugins/mcp-screen`: MCP Servers over `oppiHost().mcp()`. `server/plugins/skills-screen`: Skills over `oppiHost().skills()`. `dictionary-screen`: over `oppiHost().dictionary()`.
 - Apple: `PluginScreenStream`, `PluginScreenReplica` (`ChordDelta`), and `PluginScreenViewController` on `ListScreenController`; the sidebar root (`showsHost`) leads with the host row. An item's `file` opens through `HostFileScreen`, which picks the viewer by the edit origin the server names.
 
 ## Invariants
@@ -22,6 +22,6 @@ A built-in plugin can add a sidebar entry whose pages are list screens the app d
 
 ## Tests
 
-- Server: `screens-stream.test.ts`, `mcp-screen.test.ts`, `screens-fixtures.test.ts`.
+- Server: `screens-stream.test.ts`, `mcp-screen.test.ts`, `dictionary-screen.test.ts`, `screens-fixtures.test.ts`.
 - Apple: `PluginScreenProtocolTests`, `PluginScreenStreamTests`, `PluginScreenViewControllerTests`.
 - E2E: `PluginScreenE2ETests` against a native server (`e2e.sh --native`).

@@ -139,12 +139,6 @@
     "clients/apple/Oppi/Features/Settings/BarCustomizeViewController.swift": {
       ".settingsToggle(": 1
     },
-    "clients/apple/Oppi/Features/Settings/DictationDictionaryModel.swift": {
-      "APIClient settings write": 3
-    },
-    "clients/apple/Oppi/Features/Settings/DictationDictionaryViewController.swift": {
-      "toggleRow(": 1
-    },
     "clients/apple/Oppi/Features/Settings/SettingsChatViewController.swift": {
       "AppPreferences.*.set": 3
     },
@@ -163,7 +157,8 @@
       "toggleRow(": 1
     },
     "clients/apple/Oppi/Features/Settings/SettingsVoicePage.swift": {
-      "AppPreferences.*.set": 3
+      "AppPreferences.*.set": 3,
+      "toggleRow(": 1
     },
     "clients/apple/Oppi/Features/Skills/ServerResourceDetailScreenController.swift": {
       "active connection read": 1

@@ -41,6 +41,17 @@ struct WorkspaceSidebarLayoutTests {
         #expect(!readerBar.isShown(.find))
     }
 
+    /// A plugin page the server lists in Settings has no sidebar place, and none in Edit Sidebar.
+    @Test func aPluginPageListedInSettingsHasNoSidebarPlace() {
+        var settingsPage = PluginScreenSidebarEntry(
+            id: "acme.words", title: "Words", icon: "book", order: 40, scopes: ["server", "workspace"]
+        )
+        settingsPage.settings = .init(topic: "voice")
+        let offered = WorkspaceSidebarPlaces.offered(plugins: [Self.mcp, settingsPage], pinsAvailable: true) { _ in true }
+        #expect(offered.contains { $0.place == .utility(.pluginScreen("oppi-mcp-screen")) })
+        #expect(!offered.contains { $0.place == .utility(.pluginScreen("acme.words")) })
+    }
+
     /// Once saved, a plugin place keeps the person's choice: hidden stays
     /// hidden. A place the server stops offering is not drawn, and comes back
     /// to the spot and switch it had.

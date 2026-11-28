@@ -220,6 +220,12 @@ export interface ScreenSidebarEntry {
   scopes: ("server" | "workspace")[];
   /** The server switch the entry belongs to; the app finds a workspace's page by it. */
   feature?: ServerFeature;
+  /**
+   * Lists the entry in Settings instead of the sidebar: a row in Server Settings (scope `server`)
+   * and in Workspace Settings (scope `workspace`). `topic` also lists the window's server's page
+   * on that App Settings page (`voice`: Voice & Dictation).
+   */
+  settings?: { topic?: "voice" };
 }
 
 // ---------------------------------------------------------------------------------------------

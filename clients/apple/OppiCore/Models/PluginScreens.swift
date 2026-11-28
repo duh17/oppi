@@ -23,6 +23,14 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     let scopes: [String]
     /// The server switch (`ServerFeature` raw value) the entry belongs to.
     var feature: String?
+    /// Set when the entry is listed in Settings instead of the sidebar: Server Settings (scope
+    /// `server`) and Workspace Settings (scope `workspace`), and the App Settings page `topic`
+    /// names (`voice`) for the window's server.
+    var settings: Settings?
+
+    struct Settings: Codable, Sendable, Equatable, Hashable {
+        var topic: String?
+    }
 }
 
 /// One page of a plugin screen.

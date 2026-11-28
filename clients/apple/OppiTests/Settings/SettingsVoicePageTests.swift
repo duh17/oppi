@@ -3,9 +3,9 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// Settings > Voice & Dictation over the real page: the Dictation Dictionary row
-/// is disabled with its reason while no server is paired and names the server
-/// once one is; the three choices write their preferences.
+/// Settings > Voice & Dictation over the real page: the window's server's plugin
+/// pages on the voice topic are rows, none without a server; the three choices
+/// write their preferences.
 @Suite("Settings Voice page", .serialized)
 @MainActor
 struct SettingsVoicePageTests {
@@ -15,7 +15,7 @@ struct SettingsVoicePageTests {
         let restore: () -> Void
     }
 
-    private func makeHarness(withServer: Bool) throws -> Harness {
+    private func makeHarness(withServer: Bool, pluginSidebar: [PluginScreenSidebarEntry] = []) throws -> Harness {
         let replyMode = AppPreferences.Voice.replyMode
         let engine = AppPreferences.Voice.engineMode
         let style = AppPreferences.Appearance.dictationIndicatorStyle
@@ -26,7 +26,10 @@ struct SettingsVoicePageTests {
         let server = try #require(PairedServer(from: credentials, sortOrder: 0))
         if withServer { serverStore.replaceServersForPreview([server]) }
         let coordinator = ConnectionCoordinator(serverStore: serverStore)
-        if withServer { #expect(coordinator.restoreActiveServer(server.id)) }
+        if withServer {
+            #expect(coordinator.restoreActiveServer(server.id))
+            coordinator.connection(for: server.id)?.setSplitStreamCapabilitiesForTesting(pluginSidebar: pluginSidebar)
+        }
         let page = SettingsVoiceViewController(root: makeTestAppRoot(coordinator: coordinator))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -59,27 +62,26 @@ struct SettingsVoicePageTests {
             }
     }
 
-    @Test("With no server paired the Dictation Dictionary row cannot open and says why")
-    func dictionaryRowIsDisabledWithoutAServer() async throws {
-        let h = try makeHarness(withServer: false)
+    @Test("The window's server's voice pages are rows titled by the server; other entries are not")
+    func voicePagesAreTheServersOwn() async throws {
+        var words = PluginScreenSidebarEntry(id: "acme.words", title: "Words", icon: "book", order: 40, scopes: ["server", "workspace"])
+        words.settings = .init(topic: "voice")
+        var other = PluginScreenSidebarEntry(id: "acme.other", title: "Other", icon: "book", order: 41, scopes: ["server"])
+        other.settings = .init()
+        let sidebar = PluginScreenSidebarEntry(id: "acme.sidebar", title: "Sidebar", icon: "book", order: 42, scopes: ["server"])
+        let h = try makeHarness(withServer: true, pluginSidebar: [words, other, sidebar])
         defer { h.restore() }
-        #expect(await waitForMainActorCondition { button(.dictionary, in: h.page) != nil && footers(h.page).count == 3 })
-        let row = try #require(button(.dictionary, in: h.page))
-        #expect(row.accessibilityIdentifier == "settings.dictationDictionary")
-        #expect(!row.isEnabled)
-        #expect(row.accessibilityTraits.contains(.notEnabled))
-        #expect(row.accessibilityValue == "No server paired")
-        #expect(footers(h.page)[2].contains("Pair a server"))
-    }
+        #expect(await waitForMainActorCondition { button(.plugin("acme.words"), in: h.page) != nil })
+        let row = try #require(button(.plugin("acme.words"), in: h.page))
+        #expect(row.accessibilityIdentifier == "settings.plugin.acme.words")
+        #expect(row.accessibilityLabel == "Words")
+        #expect(h.page.indexPath(for: .plugin("acme.other")) == nil)
+        #expect(h.page.indexPath(for: .plugin("acme.sidebar")) == nil)
 
-    @Test("With a server the row opens, and its footer names the server whose list it is")
-    func dictionaryRowNamesTheServer() async throws {
-        let h = try makeHarness(withServer: true)
-        defer { h.restore() }
-        #expect(await waitForMainActorCondition { button(.dictionary, in: h.page) != nil && footers(h.page).count == 3 })
-        let row = try #require(button(.dictionary, in: h.page))
-        #expect(row.isEnabled)
-        #expect(footers(h.page)[2].hasPrefix("Applies to every device on mac-studio."))
+        let alone = try makeHarness(withServer: false, pluginSidebar: [words])
+        defer { alone.restore() }
+        #expect(await waitForMainActorCondition { footers(alone.page).count == 2 })
+        #expect(alone.page.indexPath(for: .plugin("acme.words")) == nil)
     }
 
     @Test("Each choice writes its preference with the id it has always had")

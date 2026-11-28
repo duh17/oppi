@@ -164,6 +164,7 @@ export function sidebarEntryInfo(entry: SidebarContribution): ScreenSidebarEntry
     order: entry.order,
     scopes: [...entry.scopes],
     ...(entry.feature ? { feature: entry.feature } : {}),
+    ...(entry.settings ? { settings: { ...entry.settings } } : {}),
   };
 }
 
@@ -203,6 +204,12 @@ export function sidebarProblem(value: unknown): string | undefined {
     value.scopes.some((scope) => scope !== "server" && scope !== "workspace")
   )
     return "its scopes must be server and/or workspace";
+  if (
+    value.settings !== undefined &&
+    (!isObject(value.settings) ||
+      (value.settings.topic !== undefined && value.settings.topic !== "voice"))
+  )
+    return "its settings must be an object whose topic, if any, is voice";
   const screen = value.screen as Partial<ScreenDefinition> | undefined;
   if (!screen?.contract || !screen.document) return "its screen is not a defineScreen() value";
   return undefined;

@@ -63,86 +63,10 @@ struct DictationDictionarySelectionTests {
         ).isEmpty)
     }
 
-    @Test func saveRejectsPerScopeCountAndUTF8OverflowWithoutDroppingRows() {
-        let tooMany = (0...100).map { "name\($0)" }
-        #expect(DictationDictionaryDraft.saveError(global: tooMany, workspace: [])?.contains("100") == true)
-        #expect(DictationDictionaryDraft.saveError(
-            global: [], workspace: [String(repeating: "é", count: 129)]
-        )?.contains("256 UTF-8 bytes") == true)
-        #expect(DictationDictionaryDraft.saveError(global: ["ok"], workspace: ["ok"]) == nil)
-        #expect(DictationDictionaryDraft.saveError(global: ["bad\nphrase"], workspace: []) != nil)
-        #expect(DictationDictionaryDraft.saveError(global: ["\u{FEFF}hidden"], workspace: []) != nil)
-    }
-
-    @MainActor @Test func deleteBlockedByInvalidGlobalDraftSkipsPUT() async {
-        var putCount = 0
-        do {
-            _ = try await DictationDictionaryDraft.deleteWorkspacePhrases(
-                global: (0...100).map { "name\($0)" }
-            ) {
-                putCount += 1
-                return DictationDictionaryList(revision: 2, phrases: [], provider: nil)
-            }
-            Issue.record("Delete must be blocked by the invalid All Workspaces draft")
-        } catch let error as DictationDictionaryDraft.DeleteBlocked {
-            #expect(error.reason.contains("All Workspaces"))
-        } catch {
-            Issue.record("Unexpected error: \(error)")
-        }
-        #expect(putCount == 0)
-    }
-
-    @MainActor @Test func deletePropagatesPUTFailureAndReturnsTheSavedListOnSuccess() async {
-        struct Offline: Error {}
-        do {
-            _ = try await DictationDictionaryDraft.deleteWorkspacePhrases(global: ["global phrase"]) { throw Offline() }
-            Issue.record("Delete should propagate the PUT failure")
-        } catch is Offline {
-        } catch {
-            Issue.record("Unexpected error: \(error)")
-        }
-        let result = try? await DictationDictionaryDraft.deleteWorkspacePhrases(global: ["global phrase"]) {
-            DictationDictionaryList(revision: 2, phrases: [], provider: nil)
-        }
-        #expect(result?.revision == 2)
-    }
-
-    @Test func swipeDeleteInvalidatesEditAndDuplicateRenamePreservesSource() {
-        var global = ["first", "second", "third"]
-        var workspace = ["existing"]
-        var editing: DictationDictionaryDraft.Editing? = .init(
-            workspace: false, index: 1, phrase: "second"
-        )
-        DictationDictionaryDraft.delete(
-            offsets: IndexSet(integer: 0), workspaceScope: false,
-            global: &global, workspace: &workspace, editing: &editing
-        )
-        #expect(editing == nil)
-        #expect(global == ["second", "third"])
-        #expect(!DictationDictionaryDraft.add(
-            "existing", workspaceScope: true, global: &global,
-            workspace: &workspace, editing: &editing
-        ))
-        #expect(global == ["second", "third"])
-        editing = .init(workspace: false, index: 0, phrase: "second")
-        #expect(!DictationDictionaryDraft.add(
-            "existing", workspaceScope: true, global: &global,
-            workspace: &workspace, editing: &editing
-        ))
-        #expect(global == ["second", "third"])
-        #expect(workspace == ["existing"])
-        editing = .init(workspace: false, index: 1, phrase: "second") // stale source identity
-        #expect(!DictationDictionaryDraft.add(
-            "replacement", workspaceScope: false, global: &global,
-            workspace: &workspace, editing: &editing
-        ))
-        #expect(global == ["second", "third"])
-    }
-
     @Test func consentFooterNamesCloudVendorButNotLocalASRImplementation() {
-        let http = DictationDictionaryCopy.consentFooter(serverName: "mac-studio", provider: "http")
-        let unknown = DictationDictionaryCopy.consentFooter(serverName: "mac-studio", provider: "other")
-        let xai = DictationDictionaryCopy.consentFooter(serverName: "mac-studio", provider: "xai")
+        let http = SettingsVoiceViewController.sendHintsFooter(serverName: "mac-studio", provider: "http")
+        let unknown = SettingsVoiceViewController.sendHintsFooter(serverName: "mac-studio", provider: "other")
+        let xai = SettingsVoiceViewController.sendHintsFooter(serverName: "mac-studio", provider: "xai")
         for copy in [http, unknown, xai] {
             #expect(!copy.localizedCaseInsensitiveContains("yuwp"))
             #expect(copy.contains("mac-studio"))

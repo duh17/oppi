@@ -87,7 +87,7 @@ import { properLockfile } from "./pi-lockfile.js";
 import { DURABLE_STORE_LOCK_STALE_MS } from "./durable-store-lock.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { mcpForPlugins } from "./mcp-service.js";
-import { skillsForPlugins } from "./server-resource-service.js";
+import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
 import { requireDurableStoreId } from "./session-runtime-capabilities.js";
 import type {
   ConversationStreamServerMessage,
@@ -370,7 +370,7 @@ async function sessionHostOf(
  * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
  * every runtime of the process, bound once before the first package loads.
  */
-const durableHost: Omit<OppiDurableHost, "mcp" | "skills"> = {
+const durableHost: Omit<OppiDurableHost, "mcp" | "skills" | "dictionary"> = {
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
@@ -2089,6 +2089,7 @@ export class DurableHarness {
         ...durableHost,
         mcp: mcpForPlugins,
         skills: skillsForPlugins,
+        dictionary: dictionaryForPlugins,
       });
       durableHostBound = true;
     }

@@ -39,6 +39,19 @@
           "workspace"
         ],
         "feature": "mcp"
+      },
+      {
+        "id": "oppi.dictionary",
+        "title": "Dictation Dictionary",
+        "icon": "text.book.closed",
+        "order": 90,
+        "scopes": [
+          "server",
+          "workspace"
+        ],
+        "settings": {
+          "topic": "voice"
+        }
       }
     ]
   },
@@ -1248,6 +1261,154 @@
           ]
         }
       ]
+    },
+    "dictionary": {
+      "title": "Dictation Dictionary",
+      "search": {
+        "prompt": "Search Phrases"
+      },
+      "bar": [
+        {
+          "id": "add",
+          "title": "Add Phrase",
+          "symbol": "plus",
+          "present": "add"
+        }
+      ],
+      "sections": [
+        {
+          "id": "global",
+          "header": "All Workspaces",
+          "namesHost": true,
+          "footer": "Every workspace on this server uses this list. Editing it here changes it for all of them.",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "global.a7a87be781d5f9c8",
+              "title": "Oppi",
+              "push": "phrase/global/a7a87be781d5f9c8"
+            },
+            {
+              "kind": "item",
+              "id": "global.c0c7623c3c4bb90f",
+              "title": "kypu",
+              "status": {
+                "text": "Excluded: already selected in This Workspace",
+                "symbol": "exclamationmark.triangle",
+                "tone": "warning"
+              },
+              "push": "phrase/global/c0c7623c3c4bb90f"
+            }
+          ]
+        },
+        {
+          "id": "workspace",
+          "header": "This Workspace",
+          "footer": "Added to All Workspaces when you dictate in this workspace.",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "workspace.c0c7623c3c4bb90f",
+              "title": "kypu",
+              "push": "phrase/workspace/c0c7623c3c4bb90f"
+            },
+            {
+              "kind": "item",
+              "id": "workspace.03a2fc54ecd6a00c",
+              "title": "OppiCore",
+              "push": "phrase/workspace/03a2fc54ecd6a00c"
+            }
+          ]
+        },
+        {
+          "id": "note",
+          "rows": [
+            {
+              "kind": "text",
+              "id": "note",
+              "text": "Saved phrases are hints, not guaranteed transcriptions. A phrase marked Excluded is not selected for the next take. Whether this device sends selected phrases to Server dictation is set in App Settings › Voice & Dictation.",
+              "style": "footnote"
+            }
+          ]
+        },
+        {
+          "id": "forget",
+          "rows": [
+            {
+              "kind": "button",
+              "id": "forget",
+              "title": "Delete Workspace Phrases",
+              "role": "destructive",
+              "action": "forget",
+              "disabled": false,
+              "confirm": {
+                "title": "Delete this workspace's phrases?",
+                "message": "Phrases for All Workspaces stay.",
+                "button": "Delete"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dictionaryPhrase": {
+      "title": "Edit Phrase",
+      "sections": [
+        {
+          "id": "phrase",
+          "footer": "Excluded: already selected in This Workspace. A name or term. Short phrases work best; at most 256 UTF-8 bytes.",
+          "rows": [
+            {
+              "kind": "field",
+              "id": "phrase",
+              "placeholder": "Phrase",
+              "value": "kypu"
+            }
+          ]
+        },
+        {
+          "id": "list",
+          "rows": [
+            {
+              "kind": "choice",
+              "id": "list",
+              "label": "List",
+              "value": "global",
+              "options": [
+                {
+                  "value": "global",
+                  "title": "All Workspaces",
+                  "footer": "Every workspace on this server uses it."
+                },
+                {
+                  "value": "workspace",
+                  "title": "This Workspace",
+                  "footer": "Only dictation in this workspace uses it."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "delete",
+          "rows": [
+            {
+              "kind": "button",
+              "id": "delete",
+              "title": "Delete Phrase",
+              "role": "destructive",
+              "action": "delete"
+            }
+          ]
+        }
+      ],
+      "submit": {
+        "title": "Save",
+        "action": "save",
+        "requires": [
+          "phrase"
+        ]
+      }
     }
   },
   "client": [

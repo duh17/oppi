@@ -27,7 +27,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, and **Quick Comments** ([below](#chat)) |
 | **Session Rows** | The details and icon size of session rows |
 | **Panes** | Where new [panes](panes.md) open. Shown only on a wide window. |
-| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **Dictation Animation**, **Voice Replies**, and the **Dictation Dictionary** |
+| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **Dictation Animation**, **Voice Replies**, the window's server's **Dictation Dictionary**, and, while that server dictates through a speech service, **Send Selected Phrases to Server Dictation** |
 | **Tailscale** | Oppi's in-app Tailscale connection, and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, and the **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services** (the providers you allowed), **Load Remote Images**, and **Send Diagnostics** ([Privacy](privacy.md)) |
@@ -53,7 +53,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Model Providers** | Sign in to providers, enter API keys, and see [remaining quota](provider-quotas.md) |
 | **Workspaces** | Every workspace, each opening its Workspace Settings |
 | **Features** | Turn whole features off for this server ([below](#features)) |
-| **Dictation Dictionary** | Names and terms that help dictation, for all workspaces |
+| **Dictation Dictionary** | Names and terms that help dictation, for all workspaces. Tap a phrase to rename, move, or delete it; each change saves at once. |
 | **Prompt Texts** | Read, edit, or reset the three texts below ([What an agent sees](agents.md#what-an-agent-sees)) |
 | **Paired Devices** | List devices and **Revoke** one |
 | **About This Server** | Connection, uptime, versions, [voice backend](server-admin.md#voice) states, and [updates](server-admin.md#update) |
@@ -93,7 +93,7 @@ The header opens **Details**: name, description, icon, and **Workspace Folder**.
 | **Instructions** | Text added to the prompt of every session in this workspace |
 | **Skills**, **Extensions** | Turn a Skill or a Pi extension on or off for this workspace. The switches write Pi's resource settings for the workspace's folder. |
 | **MCP Servers** | The workspace's own `.pi/mcp.json` servers, and the global ones that load here ([MCP servers](mcp.md)) |
-| **Dictation Dictionary** | Terms for this workspace |
+| **Dictation Dictionary** | Terms for this workspace, beside the list for all workspaces |
 | **Network Access** | A [sandbox](sandbox.md) workspace's **Allowed Hosts** |
 | **Show Changes in Chat** | Show the branch, changed files, and line counts above this workspace's chats |
 | **Project Trust** | Read-only: **Trusted**, **Asks at session start**, or **Not trusted** ([Project trust](mcp.md#project-trust)) |

@@ -147,7 +147,8 @@ enum WorkspaceSidebarPlaces {
             return utility.serverFeature.map(offers) ?? true
         }
         let native = builtIn.filter { isOffered($0.place) }.map { (rank: 0, item: $0) }
-        let added = plugins.filter { $0.scopes.contains("server") }.map { entry in
+        // An entry listed in Settings has no sidebar place.
+        let added = plugins.filter { $0.scopes.contains("server") && $0.settings == nil }.map { entry in
             (rank: 1, item: WorkspaceSidebarPlace(
                 place: .utility(.pluginScreen(entry.id)),
                 title: entry.title,

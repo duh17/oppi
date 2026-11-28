@@ -231,6 +231,15 @@ final class ServerConnection {
     func pluginEntry(for feature: ServerFeature, scope: String) -> PluginScreenSidebarEntry? {
         serverCapabilities?.pluginSidebar?.first { $0.feature == feature.rawValue && $0.scopes.contains(scope) }
     }
+    /// The plugin entries Settings lists in `scope` (`server`: Server Settings; `workspace`:
+    /// Workspace Settings), in the server's order.
+    func settingsEntries(scope: String) -> [PluginScreenSidebarEntry] {
+        serverCapabilities?.pluginSidebar?.filter { $0.settings != nil && $0.scopes.contains(scope) } ?? []
+    }
+    /// The plugin entries App Settings lists on its `topic` page (`voice`) for this server.
+    func settingsEntries(topic: String) -> [PluginScreenSidebarEntry] {
+        serverCapabilities?.pluginSidebar?.filter { $0.settings?.topic == topic && $0.scopes.contains("server") } ?? []
+    }
     /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
     var pushRelay: URL? { serverCapabilities?.pushRelay }
 

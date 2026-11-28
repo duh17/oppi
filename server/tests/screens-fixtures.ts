@@ -9,6 +9,12 @@ import {
   signInPage,
 } from "../plugins/mcp-screen/pages.js";
 import {
+  DICTIONARY_ENTRY,
+  listPage as dictionaryListPage,
+  phraseKey,
+  phrasePage,
+} from "../plugins/dictionary-screen/pages.js";
+import {
   filesPage,
   listPage as skillsListPage,
   skillPage,
@@ -70,6 +76,7 @@ export function buildScreensFixture() {
     signInDone: signInPage(mcp.flows[2]),
     ...skillsPages(),
     markdown: markdownPage(),
+    ...dictionaryPages(),
   };
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
@@ -125,7 +132,7 @@ export function buildScreensFixture() {
     serverInfo: {
       capabilities: { screens: { v: SCREENS_BASE_VERSION, max: SCREENS_VERSION } },
       features: SERVER_FEATURE_PRESETS.all,
-      sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY],
+      sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY, DICTIONARY_ENTRY],
     },
     pages,
     client,
@@ -189,6 +196,19 @@ function markdownPage(): ScreenPage {
         ],
       },
     ],
+  };
+}
+
+/** The Dictation Dictionary's pages in a workspace's scope: both lists, and one phrase. */
+function dictionaryPages() {
+  const read = {
+    global: { revision: 3, phrases: ["Oppi", "kypu"] },
+    workspace: { revision: 1, phrases: ["kypu", "OppiCore"] },
+    provider: "xai",
+  };
+  return {
+    dictionary: dictionaryListPage(read),
+    dictionaryPhrase: phrasePage(read, "global", phraseKey("kypu")) as ScreenPage,
   };
 }
 

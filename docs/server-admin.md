@@ -105,7 +105,7 @@ oppi dictionary add --phrase 'Project name'
 oppi dictionary add --workspace <id> --phrase 'Workspace term'
 ```
 
-The lists are hints, not guaranteed corrections. For server dictation, the phone asks before it sends phrases to the server and its speech provider. Live Voice on the `yuwp` backend always sends the call's phrases with its audio.
+The lists are hints, not guaranteed corrections. For server dictation, the phone sends phrases to the server and its speech provider only after **Send Selected Phrases to Server Dictation** in **App Settings → Voice & Dictation**. Live Voice on the `yuwp` backend always sends the call's phrases with its audio.
 
 ## Push
 

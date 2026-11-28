@@ -34,7 +34,9 @@ final class WorkspaceSettingsViewController: ListScreenController<
 
     enum Item: Hashable, Sendable {
         case summary
-        case instructions, skills, extensions, mcpServers, dictionary, networkAccess
+        case instructions, skills, extensions, mcpServers, networkAccess
+        /// A server plugin's page listed in Settings (`ServerConnection.settingsEntries`), by entry id.
+        case plugin(String)
         case projectTrust
         case gitStatus
         case lock
@@ -57,6 +59,10 @@ final class WorkspaceSettingsViewController: ListScreenController<
     /// before it.
     private var connection: ServerConnection? {
         didSet { if connection !== oldValue { setNeedsUpdateProperties() } }
+    }
+    /// The server's plugin pages listed in Workspace Settings, such as its Dictation Dictionary.
+    private var settingsEntries: [PluginScreenSidebarEntry] {
+        connection?.settingsEntries(scope: "workspace") ?? []
     }
     /// Whether this screen makes its server the active one (not the fixture).
     private let switchesServer: Bool
@@ -300,7 +306,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         if offers(.mcp), model.isSandbox || connection?.pluginEntry(for: .mcp, scope: "workspace") != nil {
             pages.append(.mcpServers)
         }
-        pages.append(.dictionary)
+        pages += settingsEntries.map { .plugin($0.id) }
         if model.isSandbox { pages.append(.networkAccess) }
         sections.append(ListSection(.pages, items: pages))
         if model.projectTrust != nil {
@@ -334,7 +340,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         case .skills: return AnyHashable(model.skillsSummary)
         case .extensions: return AnyHashable(model.extensionsSummary)
         case .mcpServers: return AnyHashable(model.mcpSummary)
-        case .dictionary: return AnyHashable(0)
+        case .plugin(let id): return AnyHashable(settingsEntries.first { $0.id == id })
         case .networkAccess: return AnyHashable(model.networkAccessSummary)
         case .projectTrust: return AnyHashable(model.projectTrust?.title)
         case .gitStatus:
@@ -416,7 +422,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .instructions, .skills, .extensions, .mcpServers, .dictionary, .networkAccess:
+        case .instructions, .skills, .extensions, .mcpServers, .plugin, .networkAccess:
             collectionView.dequeueConfiguredReusableCell(using: indexCell, for: indexPath, item: item)
         case .gitStatus, .lock:
             collectionView.dequeueConfiguredReusableCell(using: switchRow, for: indexPath, item: item)
@@ -444,8 +450,12 @@ final class WorkspaceSettingsViewController: ListScreenController<
             IndexRow(title: String(localized: "Extensions"), systemImage: "puzzlepiece.extension", value: model.extensionsSummary, identifier: "workspace.edit.extensions")
         case .mcpServers:
             IndexRow(title: String(localized: "MCP Servers"), systemImage: "network", value: model.mcpSummary, identifier: "workspace.edit.mcpServers")
-        case .dictionary:
-            IndexRow(title: String(localized: "Dictation Dictionary"), systemImage: "text.book.closed", value: nil, identifier: "workspace.edit.dictionary")
+        case .plugin(let id):
+            IndexRow(
+                title: settingsEntries.first { $0.id == id }?.title ?? "",
+                systemImage: settingsEntries.first { $0.id == id }?.icon ?? "circle",
+                value: nil, identifier: "workspace.plugin.\(id)"
+            )
         default:
             IndexRow(title: String(localized: "Network Access"), systemImage: "lock.shield", value: model.networkAccessSummary, identifier: "workspace.edit.networkAccess")
         }
@@ -584,7 +594,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
 
     private func perform(_ item: Item) {
         switch item {
-        case .summary, .instructions, .skills, .extensions, .mcpServers, .dictionary, .networkAccess:
+        case .summary, .instructions, .skills, .extensions, .mcpServers, .plugin, .networkAccess:
             push(item)
         case .delete:
             confirmDelete()
@@ -593,9 +603,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
         }
     }
 
-    /// Pushes the page for `item`. Every page is UIKit except Dictionary, a
-    /// SwiftUI leaf that starts from the app root, so this screen's server, API
-    /// client, and navigation go on it explicitly.
+    /// Pushes the page for `item`, on this screen's server.
     private func push(_ item: Item) {
         guard let connection else { return }
         let model = model
@@ -619,14 +627,12 @@ final class WorkspaceSettingsViewController: ListScreenController<
                     entry: entry.id, scope: "workspace:\(workspaceId)", page: "list", title: entry.title, root: root
                 ), from: self)
             }
-        case .dictionary:
-            guard let serverId = connection.currentServerId else { return }
-            Router.push(
-                DictationDictionaryViewController.make(
-                    root: root, serverId: serverId, workspace: (id: workspaceId, name: workspace.name)
-                ),
-                from: self
-            )
+        case .plugin(let id):
+            guard let entry = settingsEntries.first(where: { $0.id == id }) else { return }
+            Router.push(PluginScreenViewController(
+                entry: id, scope: "workspace:\(workspaceId)", page: "list", title: entry.title, root: root,
+                connection: connection
+            ), from: self)
         case .networkAccess:
             Router.push(WorkspaceNetworkAccessViewController(model: model, root: root), from: self)
         case .projectTrust, .gitStatus, .lock, .error, .delete:

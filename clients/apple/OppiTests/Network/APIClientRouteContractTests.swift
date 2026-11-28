@@ -880,11 +880,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("dictationDictionary(workspace)") {
             _ = try? await $0.dictationDictionary(workspaceId: Placeholder.workspace)
         },
-        APIClientEndpoint("saveDictationDictionary") {
-            _ = try? await $0.saveDictationDictionary(
-                workspaceId: Placeholder.workspace, revision: 1, phrases: ["Oppi"]
-            )
-        },
         APIClientEndpoint("listPins") { _ = try? await $0.listPins() },
         APIClientEndpoint("addPin") { _ = try? await $0.addPin(.hostFiles(path: "~/notebook")) },
         APIClientEndpoint("savePins") {

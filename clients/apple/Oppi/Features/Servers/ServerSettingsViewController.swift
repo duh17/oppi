@@ -23,7 +23,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     enum Item: Hashable, Sendable {
         case summary
-        case modelProviders, workspaces, features, dictionary, promptTexts, pairedDevices, about
+        case modelProviders, workspaces, features, promptTexts, pairedDevices, about
+        /// A server plugin's page listed in Settings (`ServerConnection.settingsEntries`), by entry id.
+        case plugin(String)
         case mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable, settingFailure(String)
         case pushSwitch, pushWorking, pushError
@@ -69,6 +71,11 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     /// The pinned server as the pairing list has it now (a new badge icon or name).
     private var current: PairedServer { coordinator.serverStore.server(for: server.id) ?? server }
+
+    /// This server's plugin pages listed in Settings, such as its Dictation Dictionary.
+    private var settingsEntries: [PluginScreenSidebarEntry] {
+        model.connection()?.settingsEntries(scope: "server") ?? []
+    }
 
     /// The pages this page pushed and that are still on screen: pinned to this server, so
     /// the route closes them when it replaces this page.
@@ -198,7 +205,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             ListSection(.summary, items: summary, state: summaryState),
             ListSection(.pages, items: [.modelProviders, .workspaces]
                 + (coordinator.serverHasFeatureSwitches(server.id) ? [.features] : [])
-                + [.dictionary]
+                + settingsEntries.map { .plugin($0.id) }
                 // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
                 + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
                 + [.pairedDevices, .about]),
@@ -317,7 +324,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable(pairedDeviceCount ?? "")
         case .about:
             return AnyHashable(model.aboutSummary ?? "")
-        case .dictionary, .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
+        case .plugin(let id):
+            return AnyHashable(settingsEntries.first { $0.id == id })
+        case .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
             return AnyHashable(0)
         case .mobileOutputGuide:
             return settingInputs(SettingsCatalog.mobileOutputGuideEnabled)
@@ -417,7 +426,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .modelProviders, .workspaces, .features, .dictionary, .promptTexts, .pairedDevices, .about, .badge:
+        case .modelProviders, .workspaces, .features, .plugin, .promptTexts, .pairedDevices, .about, .badge:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
              .liveActivityWorking, .liveActivityError, .liveActivitySystemOff:
@@ -517,13 +526,14 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 value: settings.flatMap { ServerFeaturesViewController.summary($0) },
                 identifier: "server.row.features"
             ) { [weak self] in self?.open(.features) }
-        case .dictionary:
+        case .plugin(let id):
+            guard let entry = settingsEntries.first(where: { $0.id == id }) else { return }
             cell.configure(
-                title: String(localized: "Dictation Dictionary"),
-                image: .symbol("text.book.closed"),
+                title: entry.title,
+                image: .symbol(entry.icon),
                 value: nil,
-                identifier: "server.dictationDictionary"
-            ) { [weak self] in self?.open(.dictionary) }
+                identifier: "server.plugin.\(id)"
+            ) { [weak self] in self?.open(item) }
         case .promptTexts:
             cell.configure(
                 title: String(localized: "Prompt Texts"),
@@ -607,7 +617,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     override func isSelectable(_ item: Item) -> Bool {
         switch item {
-        case .modelProviders, .workspaces, .features, .dictionary, .promptTexts, .pairedDevices, .about, .badge: true
+        case .modelProviders, .workspaces, .features, .plugin, .promptTexts, .pairedDevices, .about, .badge: true
         default: false
         }
     }
@@ -631,8 +641,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case .features:
             guard let settings else { return }
             push(ServerFeaturesViewController(server: server, settings: settings))
-        case .dictionary:
-            push(DictationDictionaryViewController.make(root: root, serverId: server.id))
+        case .plugin(let id):
+            guard let entry = settingsEntries.first(where: { $0.id == id }), let connection = model.connection() else { return }
+            push(PluginScreenViewController(entry: id, page: "list", title: entry.title, root: root, connection: connection))
         case .promptTexts:
             push(OppiPromptTextsViewController(root: root, connection: model.connection()))
         case .pairedDevices:

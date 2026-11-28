@@ -49,6 +49,8 @@ struct PluginScreenProtocolTests {
         // An entry with a workspace scope names its switch, which Workspace Settings finds it by.
         let workspace = try #require(entries.first { $0.scopes.contains("workspace") })
         #expect(workspace.feature.flatMap(ServerFeature.init(rawValue:)) != nil)
+        // An entry listed in Settings says so, and names the App Settings page that lists it too.
+        #expect(entries.contains { $0.settings?.topic == "voice" })
         // The switches ride along: every feature on in the fixture.
         let capabilities = try #require(info.appCapabilities)
         #expect(ServerFeature.allCases.allSatisfy { info.features?[$0.rawValue] == true })

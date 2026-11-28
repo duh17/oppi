@@ -63,6 +63,7 @@ export const EXTENSION_UI_SURFACE_ICON_NAMES = [
   "stop",
   "tag",
   "terminal",
+  "text.book.closed",
   "trash",
   "tray",
   "xmark",

@@ -25,6 +25,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let page: String
     /// The sidebar's root page of the entry: the host row, and the window's server.
     let showsHost: Bool
+    /// The server the page watches when it is not the window's: a page opened from that
+    /// server's Server Settings. Nil follows the window's.
+    private let pinned: ServerConnection?
 
     private let root: AppRootEnvironment
     private let fallbackTitle: String
@@ -61,12 +64,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
-        showsHost: Bool = false
+        showsHost: Bool = false, connection: ServerConnection? = nil
     ) {
         self.entry = entry
         self.scope = scope
         self.page = page
         self.showsHost = showsHost
+        self.pinned = connection
         self.root = root
         self.fallbackTitle = title
         super.init(
@@ -80,10 +84,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var isForm: Bool { content?.submit != nil }
     private var coordinator: ConnectionCoordinator { root.coordinator }
 
-    /// The window's server, which the host row shows.
+    /// The page's server, which the host row and `namesHost` headers show.
     private var hostServer: PairedServer? {
-        coordinator.serverStore.servers.first { $0.id == root.windowServerId }
+        coordinator.serverStore.servers.first { $0.id == (pinned?.currentServerId ?? root.windowServerId) }
     }
+
+    /// The connection the page watches and opens files over.
+    private var connection: ServerConnection? { pinned ?? root.windowConnection }
 
     // MARK: - Watch
 
@@ -130,7 +137,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     private func startWatching() {
         guard watchId == nil else { return }
-        if stream == nil, let connection = root.windowConnection { stream = PluginScreenStream.shared(for: connection) }
+        if stream == nil, let connection { stream = PluginScreenStream.shared(for: connection) }
         guard let stream else {
             problem = String(localized: "Connect to a paired server to open this page.")
             return
@@ -236,16 +243,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     private func open(page: String) {
-        Router.push(PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root), from: self)
+        Router.push(PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root, connection: pinned), from: self)
     }
 
     private func present(page: String) {
-        let screen = PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root)
+        let screen = PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root, connection: pinned)
         Router.present(screen, presentation: .sheet.inNavigation(), from: self)
     }
 
     private func openFile(_ path: String) {
-        guard let connection = root.windowConnection else { return }
+        guard let connection else { return }
         let root = root
         Task { [weak self] in
             guard let screen = await HostFileScreen.make(path: path, connection: connection, root: root), let self else { return }
@@ -519,8 +526,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
         guard let (row, _) = locate(item) else { return AnyHashable(0) }
         if row.kind == "markdown" {
-            // A document draws in the theme's own colours, and reads through the window's server.
-            return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(root.windowServerId)])
+            // A document draws in the theme's own colours, and reads through the page's server.
+            return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId)])
         }
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
         return AnyHashable([AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item))])
@@ -847,10 +854,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         options.count <= 3 || (options.count <= 5 && options.allSatisfy { $0.title.count <= 6 })
     }
 
-    /// A `markdown` row: its document, reading host files in its folder through the window's server.
+    /// A `markdown` row: its document, reading host files in its folder through the page's server.
     private func configureMarkdown(_ cell: PluginScreenMarkdownCell, id: String) {
         guard let (row, section) = locate(id) else { return }
-        let connection = root.windowConnection
+        let connection = connection
         let access = connection?.apiClient.map { api in
             FileViewerFileAccess(
                 source: .hostFile, serverId: connection?.currentServerId, workspaceId: "", worktreeId: nil,

@@ -1,0 +1,7 @@
+{
+  "name": "oppi-dictionary-screen",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi built-in: the Dictation Dictionary as a plugin screen in Settings, drawn by the app's generic list screen.",
+  "type": "module"
+}

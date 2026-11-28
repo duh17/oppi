@@ -38,6 +38,7 @@ import {
   type ServerToolDefinition,
 } from "./extension-definitions.js";
 import { packageHasPlugin } from "./plugin-discovery.js";
+import type { OppiDictionaryHost } from "./durable-extension-api.js";
 import {
   isShippedAutoNameSource,
   offerShippedAutoName,
@@ -293,6 +294,17 @@ export function skillsForPlugins(): ServerResourceService | undefined {
 
 function serveToPlugins(service: ServerResourceService): void {
   servedToPlugins = service;
+}
+
+/** The Dictation Dictionary as built-in plugins reach it (`oppiHost().dictionary()`), a slot alike. */
+let dictionaryServed: OppiDictionaryHost | undefined;
+
+export function dictionaryForPlugins(): OppiDictionaryHost | undefined {
+  return dictionaryServed;
+}
+
+export function serveDictionaryToPlugins(host: OppiDictionaryHost): void {
+  dictionaryServed = host;
 }
 
 export class ServerResourceService {

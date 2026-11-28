@@ -307,7 +307,6 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
         for (row, title) in [
             ("server.manageWorkspaces", "Workspaces"),
-            ("server.dictationDictionary", "Dictation Dictionary"),
             ("server.row.pairedDevices", "Paired Devices"),
             ("server.row.about", "About This Server"),
             ("server.row.badge", "Badge Icon"),
@@ -325,7 +324,7 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
             ("settings.row.editor", "Editor", []),
             ("settings.row.chat", "Chat", [("Quick Comments", "Quick Comments")]),
             ("settings.row.sessions", "Session Rows", []),
-            ("settings.row.voice", "Voice & Dictation", [("settings.dictationDictionary", "Dictation Dictionary")]),
+            ("settings.row.voice", "Voice & Dictation", []),
             ("settings.tailscale", "Tailscale", []),
             ("settings.sshTerminal", "Terminal", []),
             ("settings.row.privacy", "Privacy & Security", []),
@@ -432,7 +431,6 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
             ("workspace.edit.instructions", "Instructions"),
             ("workspace.edit.skills", "Skills"),
             ("workspace.edit.extensions", "Extensions"),
-            ("workspace.edit.dictionary", "Dictation Dictionary"),
         ] {
             pushAndReturn(row: row, title: title, to: settings)
         }

@@ -1,16 +1,24 @@
 import UIKit
 
 /// Settings > Voice & Dictation: how voice replies play, which engine
-/// dictates, the dictation animation (with a live preview of the composer's mic),
-/// and the Dictation Dictionary. The first three are saved on this device. The
-/// dictionary is the active server's, so its row says which server, and is
-/// disabled with the reason while no server is paired.
+/// dictates, and the dictation animation (with a live preview of the composer's
+/// mic), all saved on this device. Below them, for the window's server: the
+/// plugin pages the server lists on this topic (its Dictation Dictionary), and,
+/// while that server dictates through a speech provider, whether this device
+/// sends the dictionary's selected phrases there.
 @MainActor
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
-    enum Section: Hashable, Sendable { case replies, dictation, dictionary }
-    enum Item: Hashable, Sendable { case replies, engine, animation, micPreview, dictionary }
+    enum Section: Hashable, Sendable { case replies, dictation, server, sendHints }
+    enum Item: Hashable, Sendable {
+        case replies, engine, animation, micPreview, sendHints
+        /// A server plugin's page on this topic (`ServerConnection.settingsEntries(topic:)`), by entry id.
+        case plugin(String)
+    }
 
     private let root: AppRootEnvironment
+    /// The speech provider the window's server dictates through, once read; nil while it
+    /// has none (server dictation off) or before the read.
+    private var provider: String? { didSet { setNeedsUpdateProperties() } }
 
     init(root: AppRootEnvironment) {
         self.root = root
@@ -22,16 +30,36 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         )
     }
 
-    /// The server whose Dictation Dictionary the row opens: the window's.
-    private var dictionaryServer: PairedServer? {
+    /// The window's server, whose pages and provider the last section shows.
+    private var server: PairedServer? {
         root.windowServerId.flatMap { root.coordinator.serverStore.server(for: $0) }
+    }
+
+    private var entries: [PluginScreenSidebarEntry] {
+        root.windowConnection?.settingsEntries(topic: "voice") ?? []
+    }
+
+    // MARK: - Load
+
+    override var loadPolicy: LoadPolicy { .eachAppearance }
+    override var offersPullToRefresh: Bool { false }
+    override func loadSubject() -> AnyHashable? { AnyHashable(root.windowServerId) }
+    override func loadConnection() -> ServerConnection? { root.windowConnection }
+    override func subjectDidChange() { provider = nil }
+
+    /// Reads the provider from the server's dictionary, as a take does. A failed read shows no
+    /// switch: the take then sends no phrases either.
+    override func load() async throws {
+        guard let api = root.windowConnection?.apiClient else { return }
+        let read = try? await api.dictationDictionary(workspaceId: nil).provider
+        guard !Task.isCancelled else { return }
+        provider = read
     }
 
     override func sections() -> [ListSection<Section, Item>] {
         let replyMode = AppPreferences.Voice.replyMode
-        let server = dictionaryServer
-        return [
-            ListSection(
+        var sections = [
+            ListSection<Section, Item>(
                 .replies,
                 footer: String(localized: "\(replyMode.detail) Session-specific changes still happen in chat."),
                 items: [.replies]
@@ -42,13 +70,20 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 footer: Self.dictationFooter(engine: AppPreferences.Voice.engineMode),
                 items: [.engine, .animation, .micPreview]
             ),
-            ListSection(
-                .dictionary,
-                footer: Self.dictionaryFooter(serverName: server?.name),
-                scope: server.map { .server($0.name) },
-                items: [.dictionary]
-            ),
         ]
+        guard let server else { return sections }
+        if !entries.isEmpty {
+            sections.append(ListSection(.server, scope: .server(server.name), items: entries.map { .plugin($0.id) }))
+        }
+        if let provider {
+            sections.append(ListSection(
+                .sendHints,
+                footer: Self.sendHintsFooter(serverName: server.name, provider: provider),
+                scope: .deviceOnServer(server.name),
+                items: [.sendHints]
+            ))
+        }
+        return sections
     }
 
     static func dictationFooter(engine: AppPreferences.Voice.EngineMode) -> String {
@@ -61,12 +96,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         return engineText + " " + String(localized: "The preview shows the animation only; it does not use the microphone.")
     }
 
-    static func dictionaryFooter(serverName: String?) -> String {
-        let purpose = String(localized: "Names and terms that help dictation recognize what you say.")
-        guard serverName != nil else {
-            return purpose + " " + String(localized: "Pair a server to edit its dictionary.")
-        }
-        return purpose
+    /// What Send Selected Phrases means. Never names a local ASR implementation.
+    static func sendHintsFooter(serverName: String, provider: String) -> String {
+        let service = provider == "xai" ? "xAI speech-to-text service" : "speech-to-text service"
+        return "When enabled, selected Dictation Dictionary phrases leave this device for paired server \(serverName) and its configured \(service). Default off. On-device dictation can use phrases without sending them. Selected does not mean applied; the speech provider may ignore hints."
     }
 
     override func inputs(of item: Item) -> AnyHashable {
@@ -75,7 +108,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .engine: AnyHashable(AppPreferences.Voice.engineMode)
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
-        case .dictionary: AnyHashable(dictionaryServer?.id ?? "")
+        case .plugin(let id): AnyHashable([AnyHashable(entries.first { $0.id == id }), AnyHashable(server?.id)])
+        case .sendHints:
+            AnyHashable(server.flatMap { server in
+                provider.map { DictationDictionaryConsent.isEnabled(serverId: server.id, provider: $0) }
+            })
         }
     }
 
@@ -142,32 +179,43 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         cell.configureMic(labelColor: SettingsStyle.current.value)
     }
 
-    private lazy var dictionaryRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
-        guard let self else { return }
-        let server = dictionaryServer
+    private lazy var pluginRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, item in
+        guard let self, case .plugin(let id) = item, let entry = entries.first(where: { $0.id == id }) else { return }
         cell.configure(
-            title: String(localized: "Dictation Dictionary"),
+            title: entry.title,
             image: nil,
-            value: server == nil ? String(localized: "No server paired") : nil,
-            identifier: "settings.dictationDictionary",
-            isEnabled: server != nil
-        ) { [weak self] in self?.openDictionary() }
+            value: nil,
+            identifier: "settings.plugin.\(id)"
+        ) { [weak self] in
+            guard let self else { return }
+            Router.push(PluginScreenViewController(entry: id, page: "list", title: entry.title, root: root), from: self)
+        }
     }
 
     override func prepareRegistrations() {
-        _ = (menuRow, previewRow, dictionaryRow)
+        _ = (menuRow, previewRow, pluginRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .replies, .engine, .animation: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .micPreview: collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
-        case .dictionary: collectionView.dequeueConfiguredReusableCell(using: dictionaryRow, for: indexPath, item: item)
+        case .plugin: collectionView.dequeueConfiguredReusableCell(using: pluginRow, for: indexPath, item: item)
+        case .sendHints: super.dequeue(item, at: indexPath)
         }
     }
 
-    private func openDictionary() {
-        guard let server = dictionaryServer else { return }
-        Router.push(DictationDictionaryViewController.make(root: root, serverId: server.id), from: self)
+    /// Send Selected Phrases: a grant on this device, for this server and its provider only.
+    override func configure(_ cell: UICollectionViewListCell, item: Item) {
+        guard item == .sendHints, let server, let provider else { return }
+        toggleRow(
+            cell,
+            title: String(localized: "Send Selected Phrases to Server Dictation"),
+            isOn: DictationDictionaryConsent.isEnabled(serverId: server.id, provider: provider),
+            identifier: "settings.voice.sendHints"
+        ) { [weak self] enabled in
+            DictationDictionaryConsent.setEnabled(enabled, serverId: server.id, provider: provider)
+            self?.setNeedsUpdateProperties()
+        }
     }
 }

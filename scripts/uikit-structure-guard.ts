@@ -259,7 +259,6 @@ const settingsApiWrites = [
   "setPiResourceEnabled",
   "setPiDefaultTools",
   "setPiDefaultModel",
-  "saveDictationDictionary",
   "updateWorkspace",
 ];
 const featuresOnly = /^clients\/apple\/Oppi\/Features\//;

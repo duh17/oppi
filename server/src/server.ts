@@ -75,7 +75,7 @@ import {
   matchFocusedSessionStreamPath,
   type FocusedSessionStreamPath,
 } from "./session-route-scope.js";
-import { ServerResourceService } from "./server-resource-service.js";
+import { ServerResourceService, serveDictionaryToPlugins } from "./server-resource-service.js";
 import { SessionLifecycleService } from "./session-lifecycle-service.js";
 import {
   HeldInputDelivery,
@@ -158,7 +158,7 @@ import { GrokVoiceMediaAdapter, grokVoiceFromTts } from "./grok-live-voice.js";
 import { OpenRouterLiveTranscription, OpenRouterLiveVoiceTts } from "./openrouter-live-voice.js";
 import { VoiceBackendHealth } from "./voice-backend-health.js";
 import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtime-transcription.js";
-import { DictationDictionaryStore } from "./storage/dictation-dictionary-store.js";
+import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
 import { ProviderAuthManager } from "./provider-auth/provider-auth-manager.js";
 import { McpService } from "./mcp-service.js";
@@ -633,6 +633,7 @@ export class Server {
       agentDir: getAgentDir(),
       plugins: this.sessions,
     });
+    serveDictionaryToPlugins(dictionaryHost(dataDir, () => this.storage.getConfig().asr));
     this.sessions.contextWindowResolver = (modelId: string) =>
       this.models.getContextWindow(modelId);
     this.sessions.skillPathResolver = (names: string[]) => this.resolveSkillPaths(names);

@@ -5,7 +5,10 @@ import {
   DICTATION_CONTEXT_MAX_PHRASES,
   DICTATION_CONTEXT_MAX_PHRASE_BYTES,
   DICTATION_CONTEXT_MAX_TOTAL_BYTES,
+  isDictationStreamEnabled,
+  resolveAsrProvider,
 } from "../dictation-types.js";
+import type { OppiDictionaryHost } from "../durable-extension-api.js";
 import { writeFileAtomic } from "./atomic-file.js";
 
 export class DictionaryError extends HttpStatusError {}
@@ -66,6 +69,25 @@ function validList(value: unknown): value is List {
   } catch {
     return false;
   }
+}
+
+/**
+ * The store under `dataDir` as built-in plugins reach it (`oppiHost().dictionary()`), the lists
+ * the HTTP routes edit; `asr` reads server dictation's config for its provider.
+ */
+export function dictionaryHost(
+  dataDir: string,
+  asr: () => Parameters<typeof isDictationStreamEnabled>[0],
+): OppiDictionaryHost {
+  const store = (): DictationDictionaryStore => new DictationDictionaryStore(dataDir);
+  return {
+    get: (workspaceId) => store().get(workspaceId),
+    replace: (workspaceId, revision, phrases) => store().replace(workspaceId, revision, phrases),
+    provider: () => {
+      const config = asr();
+      return isDictationStreamEnabled(config) ? (resolveAsrProvider(config) ?? null) : null;
+    },
+  };
 }
 
 export class DictationDictionaryStore {
