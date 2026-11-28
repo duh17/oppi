@@ -82,7 +82,7 @@ On a workstation that runs the Docker lane, do not add writable repository, work
 
 | Env var                    | Default       | Description                                                                                               |
 | -------------------------- | ------------- | --------------------------------------------------------------------------------------------------------- |
-| `E2E_PORT`                 | `17760`       | Server port                                                                                               |
+| `E2E_PORT`                 | free port     | Server port; unset picks a free ephemeral port per run, so concurrent runs never share one                |
 | `E2E_SOURCE_PI_AGENT_DIR`  | `~/.pi/agent` | Pi agent dir whose OpenCode Go credential supplies the E2E provider API key                               |
 | `E2E_NATIVE`               | `0`           | `1` to skip Docker, run server natively                                                                   |
 | `E2E_KEEP_NATIVE_DATA_DIR` | unset         | `1` to preserve the isolated native data dir and `server.log` after a test run                            |

@@ -10,7 +10,7 @@
  * OpenCode Go credential (see model-lane.ts).
  */
 
-import { execSync, spawn, type ChildProcess } from "node:child_process";
+import { execSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createPrivateKey, generateKeyPairSync, randomUUID, sign as cryptoSign } from "node:crypto";
 import {
   existsSync,
@@ -23,6 +23,7 @@ import {
   openSync,
   closeSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,7 +40,29 @@ const TARGET_SERVER_ENTRY = join(TARGET_SERVER_DIR, "dist", "src", "cli.js");
 
 // ── Configuration ──
 
-export const E2E_PORT = Number(process.env.E2E_PORT || 17760);
+/**
+ * The server port: `E2E_PORT` when set, else the free ephemeral port `startServer` picks and
+ * stores there, so test workers and child scripts inherit it. A fixed default let two runs
+ * started together share one port, and one run's requests reached the other's server.
+ */
+function e2ePort(): number {
+  const port = Number(process.env.E2E_PORT);
+  if (!Number.isInteger(port) || port <= 0) {
+    throw new Error("[e2e] E2E_PORT is not set: startServer() chooses it");
+  }
+  return port;
+}
+
+async function chooseE2EPort(): Promise<void> {
+  if (process.env.E2E_PORT) return;
+  const probe = createServer();
+  await new Promise<void>((ok, fail) => probe.once("error", fail).listen(0, "127.0.0.1", ok));
+  const address = probe.address();
+  await new Promise<void>((ok) => probe.close(() => ok()));
+  if (!address || typeof address === "string") throw new Error("[e2e] Could not pick a free port");
+  process.env.E2E_PORT = String(address.port);
+}
+
 export const ADMIN_TOKEN = "e2e-admin-token";
 
 /** Model-backed E2E workspaces need a main checkout path visible to the server. */
@@ -108,13 +131,13 @@ function activeTransportScheme(): E2ETransportScheme {
 
 export function baseURL(): string {
   const scheme = activeTransportScheme();
-  return `${scheme}://127.0.0.1:${E2E_PORT}`;
+  return `${scheme}://127.0.0.1:${e2ePort()}`;
 }
 
 function wsBaseURL(): string {
   const scheme = activeTransportScheme();
   const wsScheme = scheme === "https" ? "wss" : "ws";
-  return `${wsScheme}://127.0.0.1:${E2E_PORT}`;
+  return `${wsScheme}://127.0.0.1:${e2ePort()}`;
 }
 
 export function sessionStreamURL(workspaceId: string, sessionId: string): string {
@@ -152,11 +175,7 @@ let nativeDataDir: string | null = null;
 
 function cleanStaleE2EListeners(): void {
   try {
-    execSync("node scripts/e2e-clean.mjs", {
-      cwd: HARNESS_SERVER_DIR,
-      stdio: "inherit",
-      env: { ...process.env, E2E_PORT: String(E2E_PORT) },
-    });
+    execSync("node scripts/e2e-clean.mjs", { cwd: HARNESS_SERVER_DIR, stdio: "inherit" });
   } catch {
     console.warn("[e2e] Stale E2E listener cleanup failed; continuing with normal startup");
   }
@@ -164,6 +183,8 @@ function cleanStaleE2EListeners(): void {
 
 export async function startServer(): Promise<void> {
   cleanStaleE2EListeners();
+  await chooseE2EPort();
+  console.log(`[e2e] Server port: ${e2ePort()}`);
   if (process.env.E2E_NATIVE === "1") {
     await startNativeServer();
   } else {
@@ -197,7 +218,7 @@ async function canReachHealthOver(scheme: E2ETransportScheme): Promise<boolean> 
   }
 
   try {
-    const res = await fetch(`${scheme}://127.0.0.1:${E2E_PORT}/health`);
+    const res = await fetch(`${scheme}://127.0.0.1:${e2ePort()}/health`);
     return res.ok;
   } catch {
     return false;
@@ -245,7 +266,6 @@ async function startDockerServer(): Promise<void> {
     execSync(dockerStartupCleanupCommand(composeFile), {
       cwd: HARNESS_SERVER_DIR,
       stdio: "inherit",
-      env: { ...process.env, E2E_PORT: String(E2E_PORT) },
     });
   } catch {
     console.warn("[e2e] Docker compose cleanup failed before startup; continuing");
@@ -261,7 +281,6 @@ async function startDockerServer(): Promise<void> {
     stdio: "inherit",
     env: {
       ...process.env,
-      E2E_PORT: String(E2E_PORT),
       E2E_PI_AUTH_JSON: join(dockerPiAgentDir, "auth.json"),
       E2E_PI_SETTINGS_JSON: join(dockerPiAgentDir, "settings.json"),
     },
@@ -289,7 +308,6 @@ async function stopDockerServer(): Promise<void> {
     execSync(dockerStartupCleanupCommand(composeFile), {
       cwd: HARNESS_SERVER_DIR,
       stdio: "inherit",
-      env: { ...process.env, E2E_PORT: String(E2E_PORT) },
     });
   } catch {
     console.warn("[e2e] Docker compose down failed (may already be stopped)");
@@ -325,7 +343,7 @@ async function startNativeServer(): Promise<void> {
   writeFileSync(
     join(nativeDataDir, "config.json"),
     JSON.stringify(
-      { host: "127.0.0.1", port: E2E_PORT, token: ADMIN_TOKEN, tls: { mode: nativeTlsMode } },
+      { host: "127.0.0.1", port: e2ePort(), token: ADMIN_TOKEN, tls: { mode: nativeTlsMode } },
       null,
       2,
     ),
@@ -441,14 +459,46 @@ async function stopNativeServer(): Promise<void> {
   }
 }
 
+/**
+ * Another process can answer on the port: a server that took it first, while this run's server
+ * fails to bind, or one bound to 0.0.0.0 beside this run's 127.0.0.1 (macOS lets both listen).
+ * A native run accepts health only from its own server, the sole listener on the port, and
+ * stops as soon as that server has exited.
+ */
+function assertNativeServerAlive(): void {
+  if (!serverProcess || (serverProcess.exitCode === null && serverProcess.signalCode === null)) {
+    return;
+  }
+  throw new Error(
+    `[e2e] The native server (PID ${serverProcess.pid}) exited (${serverProcess.exitCode ?? serverProcess.signalCode}) before it became healthy; log: ${join(nativeDataDir ?? "", "server.log")}`,
+  );
+}
+
+function assertNativeServerOwnsPort(): void {
+  if (!serverProcess?.pid) return;
+  const lsof = spawnSync("lsof", ["-nP", `-tiTCP:${e2ePort()}`, "-sTCP:LISTEN"], {
+    encoding: "utf-8",
+  });
+  const listeners = [...new Set(lsof.stdout.split(/\s+/).filter(Boolean).map(Number))];
+  if (listeners.length === 1 && listeners[0] === serverProcess.pid) return;
+  throw new Error(
+    `[e2e] Port ${e2ePort()} answers /health, but this run's server (PID ${serverProcess.pid}) is not its only listener: ${listeners.join(", ") || "none"}`,
+  );
+}
+
 async function waitForHealth(): Promise<void> {
   const started = Date.now();
   while (Date.now() - started < BOOT_TIMEOUT_MS) {
+    assertNativeServerAlive();
+    let healthy = false;
     try {
-      const res = await fetch(`${baseURL()}/health`);
-      if (res.ok) return;
+      healthy = (await fetch(`${baseURL()}/health`)).ok;
     } catch {
       // keep retrying
+    }
+    if (healthy) {
+      assertNativeServerOwnsPort();
+      return;
     }
     await sleep(HEALTH_POLL_MS);
   }
@@ -779,7 +829,7 @@ export async function generateTestInvite(opts?: {
     `  { pairingTokenTtlMs: ${pairingTokenTtlMs} }`,
     ");",
     "const payload = {",
-    `  v: 3, host: "127.0.0.1", port: ${E2E_PORT},`,
+    `  v: 3, host: "127.0.0.1", port: ${e2ePort()},`,
     "  scheme: invite.scheme, token: '',",
     "  pairingToken: invite.pairingToken,",
     "  name: invite.name,",

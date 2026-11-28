@@ -1,27 +1,44 @@
 #!/usr/bin/env node
+// Stops E2E servers that a dead run left behind, and in Docker mode the `oppi-e2e` container.
+//
+// E2E runs from other sessions share this machine and each owns its server, so a native
+// listener is stopped only when it is an Oppi `serve` on an E2E native data dir
+// (`oppi-e2e-native-*`, from e2e.sh or server/e2e/harness.ts) whose run is gone: the data dir
+// was deleted, or the server was orphaned because the script that spawned it exited. A live
+// run's server is never touched, whatever port it holds.
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
-const ports = (process.env.E2E_CLEAN_PORTS || process.env.E2E_PORT || "17760")
-  .split(",")
-  .map((value) => Number(value.trim()))
-  .filter((value) => Number.isInteger(value) && value > 0);
+const E2E_NATIVE_DATA_DIR = /^(.*\/oppi-e2e-native-[^/]+)(?:\/|$)/;
 
-function listPidsOnPort(port) {
-  const result = spawnSync("lsof", ["-tiTCP:" + port, "-sTCP:LISTEN"], {
-    encoding: "utf-8",
-  });
-  if (result.status !== 0 && !result.stdout.trim()) return [];
-  return result.stdout
-    .split(/\s+/)
-    .map((value) => Number(value))
-    .filter((value) => Number.isInteger(value) && value > 0);
+function lsofLines(args) {
+  const result = spawnSync("lsof", args, { encoding: "utf-8" });
+  return result.stdout ? result.stdout.split("\n").filter(Boolean) : [];
 }
 
-function commandForPid(pid) {
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+function listenerPids() {
+  const pids = lsofLines(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fp"])
+    .filter((line) => line.startsWith("p"))
+    .map((line) => Number(line.slice(1)))
+    .filter((value) => Number.isInteger(value) && value > 0);
+  return [...new Set(pids)];
+}
+
+function psField(pid, field) {
+  const result = spawnSync("ps", ["-ww", "-p", String(pid), "-o", `${field}=`], {
     encoding: "utf-8",
   });
   return result.status === 0 ? result.stdout.trim() : "";
+}
+
+/** The E2E native data dir among the files the process has open: its database and local socket. */
+function e2eDataDirForPid(pid) {
+  for (const line of lsofLines(["-nP", "-a", "-p", String(pid), "-Fn"])) {
+    if (!line.startsWith("n")) continue;
+    const match = E2E_NATIVE_DATA_DIR.exec(line.slice(1));
+    if (match) return match[1];
+  }
+  return null;
 }
 
 function killPid(pid, label) {
@@ -51,15 +68,16 @@ function killPid(pid, label) {
   }
 }
 
-for (const port of ports) {
-  for (const pid of listPidsOnPort(port)) {
-    const command = commandForPid(pid);
-    if (command.includes("dist/src/cli.js serve") || command.includes("src/cli.ts serve")) {
-      killPid(pid, `(port ${port}) ${command}`);
-    } else {
-      console.warn(`[e2e-clean] leaving non-Oppi listener on ${port}: pid=${pid} ${command}`);
-    }
-  }
+for (const pid of listenerPids()) {
+  const command = psField(pid, "command");
+  if (!command.includes("dist/src/cli.js serve") && !command.includes("src/cli.ts serve")) continue;
+  const dataDir = e2eDataDirForPid(pid);
+  if (!dataDir) continue;
+  const orphaned = psField(pid, "ppid") === "1";
+  const dataDirGone = !existsSync(dataDir);
+  if (!orphaned && !dataDirGone) continue;
+  const reason = dataDirGone ? "data dir deleted" : "orphaned";
+  killPid(pid, `(stale E2E server, ${reason}: ${dataDir}) ${command}`);
 }
 
 if (process.env.E2E_NATIVE === "1" || process.env.E2E_SKIP_DOCKER_CLEAN === "1") {

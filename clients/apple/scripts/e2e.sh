@@ -59,7 +59,7 @@ Environment:
   E2E_ARTIFACT_DIR      Absolute or repo-relative directory for E2E run artifacts.
   E2E_DOCKER_LOG_DIR    Absolute or repo-relative Docker log directory.
   E2E_SOURCE_PI_AGENT_DIR  Pi agent dir with the OpenCode Go credential (default: ~/.pi/agent).
-  E2E_PORT              Local E2E server port.
+  E2E_PORT              Local E2E server port (default: a free ephemeral port).
 
 Examples:
   e2e.sh --native
@@ -321,23 +321,6 @@ fi
 echo "[e2e] Artifact dir: $E2E_ARTIFACT_DIR"
 echo "[e2e] Simulator video policy: $E2E_RECORD_VIDEO"
 
-choose_e2e_port() {
-    if [ -n "${E2E_PORT:-}" ]; then
-        echo "$E2E_PORT"
-        return
-    fi
-    if lsof -nP -iTCP:17760 -sTCP:LISTEN >/dev/null 2>&1; then
-        python3 - <<'PY'
-import socket
-with socket.socket() as s:
-    s.bind(("127.0.0.1", 0))
-    print(s.getsockname()[1])
-PY
-        return
-    fi
-    echo "17760"
-}
-E2E_PORT="$(choose_e2e_port)"
 detect_e2e_app_host() {
     ipconfig getifaddr en0 2>/dev/null \
         || ipconfig getifaddr en1 2>/dev/null \
@@ -434,9 +417,27 @@ fi
 echo "[e2e] Cleaning stale E2E server state..."
 E2E_CLEAN_NATIVE=0
 $NATIVE_MODE && E2E_CLEAN_NATIVE=1
-(cd "$REPO_ROOT/server" && E2E_NATIVE="$E2E_CLEAN_NATIVE" E2E_PORT="$E2E_PORT" node scripts/e2e-clean.mjs) || true
+(cd "$REPO_ROOT/server" && E2E_NATIVE="$E2E_CLEAN_NATIVE" node scripts/e2e-clean.mjs) || true
 
 # ── 2. Start server ──
+
+# A free ephemeral port unless E2E_PORT names one, chosen as late as possible. A fixed default
+# let two runs that started together both take it: the loser's server failed to bind while its
+# health check and pairing reached the winner's server, which rejected its invite with a 401.
+choose_e2e_port() {
+    if [ -n "${E2E_PORT:-}" ]; then
+        echo "$E2E_PORT"
+        return
+    fi
+    python3 - <<'PY'
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    print(s.getsockname()[1])
+PY
+}
+E2E_PORT="$(choose_e2e_port)"
+echo "[e2e] Server port: $E2E_PORT"
 
 if $NATIVE_MODE; then
     # Build if source (the server's or a built-in plugin's) is newer than dist
@@ -531,17 +532,48 @@ fi
 
 # ── 3. Wait for health ──
 
+# Another process can answer on this port: a server that took it first, while this run's server
+# fails to bind, or one bound to 127.0.0.1 beside this run's 0.0.0.0 (macOS lets both listen).
+# Pairing against it fails with a misleading 401, so a native run accepts health only from its
+# own server, the sole listener on the port, and stops as soon as that server has exited.
+fail_unless_native_server_owns_port() {
+    $NATIVE_MODE || return 0
+    local listeners
+    listeners=$({ lsof -nP -tiTCP:"$E2E_PORT" -sTCP:LISTEN 2>/dev/null || true; } | sort -u | tr '\n' ' ')
+    [ "$listeners" = "$SERVER_PID " ] && return 0
+    echo "[e2e] ERROR: port $E2E_PORT answers /health, but this run's server (PID $SERVER_PID) is not its only listener" >&2
+    local pid
+    for pid in $listeners; do
+        [ "$pid" = "$SERVER_PID" ] && continue
+        echo "[e2e]   listener PID $pid: $(ps -o command= -p "$pid" 2>/dev/null)" >&2
+    done
+    exit 1
+}
+fail_if_native_server_exited() {
+    $NATIVE_MODE || return 0
+    kill -0 "$SERVER_PID" 2>/dev/null && return 0
+    local code=0
+    wait "$SERVER_PID" 2>/dev/null || code=$?
+    echo "[e2e] ERROR: the native server (PID $SERVER_PID) exited with status $code before it became healthy" >&2
+    echo "[e2e] Server log tail:" >&2
+    tail -20 "$DATA_DIR/server.log" >&2
+    exit 1
+}
+
 echo "[e2e] Waiting for server health..."
 for i in $(seq 1 60); do
+    fail_if_native_server_exited
     if curl -fsS "http://127.0.0.1:${E2E_PORT}/health" >/dev/null 2>&1; then
         E2E_BASE_URL="http://127.0.0.1:${E2E_PORT}"
         CURL_TLS_ARGS=()
+        fail_unless_native_server_owns_port
         echo "[e2e] Server healthy after ${i}s over HTTP"
         break
     fi
     if curl -fsSk "https://127.0.0.1:${E2E_PORT}/health" >/dev/null 2>&1; then
         E2E_BASE_URL="https://127.0.0.1:${E2E_PORT}"
         CURL_TLS_ARGS=(-k)
+        fail_unless_native_server_owns_port
         echo "[e2e] Server healthy after ${i}s over HTTPS"
         break
     fi

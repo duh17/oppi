@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   api,
@@ -67,6 +67,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("E2E harness helpers", () => {
+  // startServer() picks the port; these tests mock fetch and never start one.
+  beforeEach(() => {
+    vi.stubEnv("E2E_PORT", "17760");
+  });
+
   afterEach(() => {
     resetE2EAuthSessions();
     vi.unstubAllGlobals();
