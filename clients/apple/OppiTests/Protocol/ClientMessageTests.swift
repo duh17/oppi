@@ -47,20 +47,6 @@ struct ClientMessageTests {
         #expect(json["value"] as? String == "option_a")
     }
 
-    @Test func encodesFollowUp() throws {
-        let msg = ClientMessage.followUp(message: "also do this")
-        let json = try decode(msg)
-        #expect(json["type"] as? String == "follow_up")
-        #expect(json["message"] as? String == "also do this")
-    }
-
-    @Test func encodesSteer() throws {
-        let msg = ClientMessage.steer(message: "change direction")
-        let json = try decode(msg)
-        #expect(json["type"] as? String == "steer")
-        #expect(json["message"] as? String == "change direction")
-    }
-
     @Test func encodesPromptWithAttachments() throws {
         let ref = ChatAttachmentRef(
             type: "attachment",
@@ -233,9 +219,9 @@ struct ClientMessageTests {
     }
 
     @Test func encodesRequestId() throws {
-        let msg = ClientMessage.getMessages(requestId: "req-42")
+        let msg = ClientMessage.getState(requestId: "req-42")
         let json = try decode(msg)
-        #expect(json["type"] as? String == "get_messages")
+        #expect(json["type"] as? String == "get_state")
         #expect(json["requestId"] as? String == "req-42")
     }
 

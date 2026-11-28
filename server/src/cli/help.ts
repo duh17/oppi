@@ -966,8 +966,7 @@ const HELP_TOPICS: HelpTopic[] = [
     path: ["worktree", "preview"],
     title: "Preview worktree integration",
     summary: "Preview commits, changed files, fast-forward status, and conflicts before merging.",
-    usage:
-      "oppi worktree preview <worktree> --workspace <workspace> --into <branch> [--mode <mode>] [--json]",
+    usage: "oppi worktree preview <worktree> --workspace <workspace> --into <branch> [--json]",
     arguments: [{ name: "<worktree>", summary: "source worktree id" }],
     flags: [
       {
@@ -977,11 +976,6 @@ const HELP_TOPICS: HelpTopic[] = [
         required: true,
       },
       { name: "--into", value: "<branch>", summary: "target branch or ref", required: true },
-      {
-        name: "--mode",
-        value: "<merge|squash|ff-only>",
-        summary: "intended completion mode; defaults to merge",
-      },
       { name: "--json", summary: "write the standard JSON envelope" },
     ],
     notes: [

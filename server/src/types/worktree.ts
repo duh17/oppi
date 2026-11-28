@@ -30,11 +30,8 @@ export interface OpenWorkspaceWorktreeRequest {
   path?: string;
 }
 
-export type WorkspaceWorktreeIntegrationMode = "merge" | "squash" | "ff-only";
-
 export interface PreviewWorkspaceWorktreeRequest {
   into?: string;
-  mode?: WorkspaceWorktreeIntegrationMode;
 }
 
 export interface WorkspaceWorktreePreviewFile {
@@ -58,7 +55,6 @@ export interface WorkspaceWorktreePreview {
     ref: string;
     headSha: string;
   };
-  mode: WorkspaceWorktreeIntegrationMode;
   alreadyMerged: boolean;
   fastForwardPossible: boolean;
   commitCount: number;

@@ -427,12 +427,11 @@ describe("workspace worktrees", async () => {
     const preview = await previewWorkspaceWorktree(
       workspace,
       created.id,
-      { into: "main", mode: "ff-only" },
+      { into: "main" },
       { dataDir },
     );
 
     expect(preview).toMatchObject({
-      mode: "ff-only",
       alreadyMerged: false,
       fastForwardPossible: true,
       commitCount: 1,

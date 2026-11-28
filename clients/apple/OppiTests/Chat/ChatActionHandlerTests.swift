@@ -941,20 +941,6 @@ private final class FakeTurnServer {
                 isTurnStreaming = true
                 pipe.handle(.messageEnd(role: "user", content: text), sessionId: sessionId)
             }
-        case .steer(let text, _, _, let requestId?, let clientTurnId?):
-            guard isTurnStreaming else {
-                reject("steer", requestId, "Steer requires an active streaming turn")
-                return
-            }
-            enqueue(.steer, text, clientTurnId)
-            accept("steer", requestId, clientTurnId)
-        case .followUp(let text, _, _, let requestId?, let clientTurnId?):
-            guard isTurnStreaming else {
-                reject("follow_up", requestId, "Follow-up requires an active streaming turn")
-                return
-            }
-            enqueue(.followUp, text, clientTurnId)
-            accept("follow_up", requestId, clientTurnId)
         case .getQueue(let requestId?):
             queueReads += 1
             pipe.handle(

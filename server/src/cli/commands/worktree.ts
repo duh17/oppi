@@ -85,10 +85,7 @@ export async function cmdWorktree(
       if (!worktreeId) throw new Error("worktree id is required");
       const into = flags.into?.trim();
       if (!into) throw new Error("--into is required");
-      const result = await previewWorktreeForCli(storage, workspace, worktreeId, {
-        into,
-        ...(flags.mode?.trim() ? { mode: flags.mode.trim() } : {}),
-      });
+      const result = await previewWorktreeForCli(storage, workspace, worktreeId, { into });
       output(result, () => printPreviewSummary(result.preview));
       return;
     }
@@ -185,7 +182,6 @@ function printPreviewSummary(preview: unknown): void {
   const data = preview as {
     worktree?: { id?: unknown; name?: unknown };
     target?: { ref?: unknown };
-    mode?: unknown;
     alreadyMerged?: unknown;
     fastForwardPossible?: unknown;
     commitCount?: unknown;
@@ -198,7 +194,6 @@ function printPreviewSummary(preview: unknown): void {
       ["Worktree", typeof data.worktree?.id === "string" ? codeValue(data.worktree.id) : ""],
       ["Name", typeof data.worktree?.name === "string" ? data.worktree.name : ""],
       ["Into", typeof data.target?.ref === "string" ? codeValue(data.target.ref) : ""],
-      ["Mode", typeof data.mode === "string" ? data.mode : ""],
       ["Commits", typeof data.commitCount === "number" ? String(data.commitCount) : ""],
       ["Files", Array.isArray(data.changedFiles) ? String(data.changedFiles.length) : ""],
       ["Already merged", typeof data.alreadyMerged === "boolean" ? String(data.alreadyMerged) : ""],

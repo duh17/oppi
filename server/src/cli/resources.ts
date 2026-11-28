@@ -141,7 +141,7 @@ export async function previewWorktreeForCli(
   storage: LocalApiConnection,
   workspaceReference: string,
   worktreeId: string,
-  body: { into: string; mode?: string },
+  body: { into: string },
 ): Promise<{ workspaceId: string; preview: unknown }> {
   const workspaceId = await resolveWorkspaceIdForCli(storage, workspaceReference);
   const result = await localApiRequest<{ workspaceId?: string; preview?: unknown }>(

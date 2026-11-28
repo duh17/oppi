@@ -20,7 +20,6 @@ import type {
   PreviewWorkspaceWorktreeRequest,
   Workspace,
   WorkspaceWorktree,
-  WorkspaceWorktreeIntegrationMode,
   WorkspaceWorktreePreview,
   WorkspaceWorktreePreviewFile,
 } from "./types.js";
@@ -50,8 +49,6 @@ type GitResult = {
   stdout: string;
   stderr: string;
 };
-
-const INTEGRATION_MODES = new Set<WorkspaceWorktreeIntegrationMode>(["merge", "squash", "ff-only"]);
 
 export interface WorkspaceWorktreeLifecycleOptions {
   dataDir: string;
@@ -507,17 +504,6 @@ async function requireAvailableCreateTarget(
   }
 }
 
-function requireIntegrationMode(value: unknown): WorkspaceWorktreeIntegrationMode {
-  if (value === undefined || value === null || value === "") return "merge";
-  if (
-    typeof value === "string" &&
-    INTEGRATION_MODES.has(value as WorkspaceWorktreeIntegrationMode)
-  ) {
-    return value as WorkspaceWorktreeIntegrationMode;
-  }
-  throw new WorkspaceWorktreeError(400, "mode must be merge, squash, or ff-only");
-}
-
 function requireTargetRef(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) {
     throw new WorkspaceWorktreeError(400, "into target branch required");
@@ -832,7 +818,6 @@ export async function previewWorkspaceWorktree(
     throw new WorkspaceWorktreeError(400, "Cannot preview the main checkout as a source worktree");
   }
 
-  const mode = requireIntegrationMode(request.mode);
   const targetRef = requireTargetRef(request.into);
   const sourceSha = await requireCommit(worktree.path, "HEAD", "Source worktree HEAD");
   const targetSha = await requireCommit(workspaceRoot, targetRef, "Target branch");
@@ -851,7 +836,6 @@ export async function previewWorkspaceWorktree(
       ref: targetRef,
       headSha: targetSha,
     },
-    mode,
     alreadyMerged,
     fastForwardPossible,
     commitCount: await countCommits(workspaceRoot, range),

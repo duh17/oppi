@@ -161,7 +161,6 @@ describe("oppi local API commands", () => {
               worktree: { id: "wt_feature-cli-12345678", name: "feature/cli" },
               target: { ref: body?.into ?? "main", headSha: "target-sha" },
               source: { branch: "feature/cli", headSha: "source-sha" },
-              mode: body?.mode ?? "merge",
               commitCount: 1,
               commits: [{ sha: "abc123", subject: "change" }],
               changedFiles: [{ status: "M", path: "README.md" }],
@@ -601,8 +600,6 @@ describe("oppi local API commands", () => {
             "ws-1",
             "--into",
             "main",
-            "--mode",
-            "ff-only",
             "--json",
           ],
           expected: ["POST /workspaces/ws-1/worktrees/wt_feature-cli-12345678/preview"],
@@ -1197,7 +1194,7 @@ describe("oppi local API commands", () => {
           request.method === "POST" &&
           request.path === "/workspaces/ws-1/worktrees/wt_feature-cli-12345678/preview",
       );
-      expect(worktreePreviewRequest?.body).toEqual({ into: "main", mode: "ff-only" });
+      expect(worktreePreviewRequest?.body).toEqual({ into: "main" });
 
       const agentCreateRequest = requests.find(
         (request) => request.method === "POST" && request.path === "/agents",

@@ -9,15 +9,11 @@ enum ClientMessage: Sendable {
     // ── Prompting ──
     /// `context`: places from panes the server renders before `message` for the model only.
     case prompt(message: String, attachments: [ChatAttachmentRef]? = nil, context: [PromptContextItem]? = nil, streamingBehavior: StreamingBehavior? = nil, requestId: String? = nil, clientTurnId: String? = nil)
-    case steer(message: String, attachments: [ChatAttachmentRef]? = nil, context: [PromptContextItem]? = nil, requestId: String? = nil, clientTurnId: String? = nil)
-    case followUp(message: String, attachments: [ChatAttachmentRef]? = nil, context: [PromptContextItem]? = nil, requestId: String? = nil, clientTurnId: String? = nil)
     case stop(requestId: String? = nil)       // Abort current turn only
-    case abort(requestId: String? = nil)
     case stopSession(requestId: String? = nil) // Kill session process entirely
 
     // ── State ──
     case getState(requestId: String? = nil)
-    case getMessages(requestId: String? = nil)
     case getSessionStats(requestId: String? = nil)
     /// One row of the stats' `promptSections` with its text.
     case getPromptSection(key: String, requestId: String? = nil)
@@ -240,28 +236,8 @@ extension ClientMessage: Encodable {
             try c.encodeIfPresent(reqId, forKey: .requestId)
             try c.encodeIfPresent(turnId, forKey: .clientTurnId)
 
-        case .steer(let message, let attachments, let context, let reqId, let turnId):
-            try c.encode("steer", forKey: .type)
-            try c.encode(message, forKey: .message)
-            try c.encodeIfPresent(attachments, forKey: .attachments)
-            try c.encodeIfPresent(context, forKey: .context)
-            try c.encodeIfPresent(reqId, forKey: .requestId)
-            try c.encodeIfPresent(turnId, forKey: .clientTurnId)
-
-        case .followUp(let message, let attachments, let context, let reqId, let turnId):
-            try c.encode("follow_up", forKey: .type)
-            try c.encode(message, forKey: .message)
-            try c.encodeIfPresent(attachments, forKey: .attachments)
-            try c.encodeIfPresent(context, forKey: .context)
-            try c.encodeIfPresent(reqId, forKey: .requestId)
-            try c.encodeIfPresent(turnId, forKey: .clientTurnId)
-
         case .stop(let reqId):
             try c.encode("stop", forKey: .type)
-            try c.encodeIfPresent(reqId, forKey: .requestId)
-
-        case .abort(let reqId):
-            try c.encode("abort", forKey: .type)
             try c.encodeIfPresent(reqId, forKey: .requestId)
 
         case .stopSession(let reqId):
@@ -271,10 +247,6 @@ extension ClientMessage: Encodable {
         // ── State ──
         case .getState(let reqId):
             try c.encode("get_state", forKey: .type)
-            try c.encodeIfPresent(reqId, forKey: .requestId)
-
-        case .getMessages(let reqId):
-            try c.encode("get_messages", forKey: .type)
             try c.encodeIfPresent(reqId, forKey: .requestId)
 
         case .getSessionStats(let reqId):
@@ -459,13 +431,9 @@ extension ClientMessage {
     var typeLabel: String {
         switch self {
         case .prompt: return "prompt"
-        case .steer: return "steer"
-        case .followUp: return "follow_up"
         case .stop: return "stop"
-        case .abort: return "abort"
         case .stopSession: return "stop_session"
         case .getState: return "get_state"
-        case .getMessages: return "get_messages"
         case .getSessionStats: return "get_session_stats"
         case .getPromptSection: return "get_prompt_section"
         case .getQueue: return "get_queue"
