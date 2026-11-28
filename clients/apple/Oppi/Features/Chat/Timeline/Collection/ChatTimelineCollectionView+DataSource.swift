@@ -305,12 +305,13 @@ final class SafeSizingCell: UICollectionViewCell {
         // Size the cell's contentView directly. This triggers auto layout on
         // all subviews (including the UIContentView) without going through
         // UICollectionViewCell's assertion-guarded systemLayoutSizeFitting.
-        ChatTimelinePerf.recordRowMeasure()
+        let measureStartNs = ChatTimelinePerf.timestampNs()
         let fitted = contentView.systemLayoutSizeFitting(
             targetSize,
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .defaultLow
         )
+        ChatTimelinePerf.recordRowMeasure(kind: configuredTimelineKind, startNs: measureStartNs)
 
         let width = attributes.size.width
         let height: CGFloat
@@ -461,11 +462,13 @@ extension ChatTimelineController {
     /// The row as its kind has it now, read at configure time: a reconfigured
     /// cell still draws the row it holds, whatever kind made the cell.
     private func configureCell(_ cell: SafeSizingCell, itemID: String) {
+        let rowWorkStartNs = ChatTimelinePerf.timestampNs()
         let kind = TimelineCellFactory.kind(
             itemID: itemID,
             itemByID: currentItemByID,
             isCompactionMessage: Self.isCompactionMessage
         )
+        defer { ChatTimelinePerf.recordRowConfigure(kind: kind, startNs: rowWorkStartNs) }
         dequeuedCellKindByID[itemID] = kind
         // A reconfigured cell keeps what its last row set; only a recycled one
         // goes through `prepareForReuse`. A row that changes kind under its ID

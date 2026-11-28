@@ -483,6 +483,10 @@ const TAGS = {
     kind: "name",
     description: "Timeline row type (`tool`, `load_more`, `quiet_work`, …).",
   },
+  row_kind: {
+    kind: "name",
+    description: "Timeline cell kind, one per `TimelineCellFactory.Kind` (`assistant`, `tool`, …).",
+  },
   content_type: {
     kind: "name",
     description: "Kind of rendered or shared content (`code`, `diff`, `markdown`, …).",
@@ -1036,7 +1040,10 @@ const EVENTS = {
   "app.timeline_apply": {
     description: "How long did a timeline snapshot apply take during streaming?",
     group: "rendering",
-    fields: { duration_ms: "ms", items: "count", changed: "count" },
+    // `self_sizing_ms` is the rows' Auto Layout measuring inside the apply;
+    // `row_kind` is absent when no row was configured or measured in it.
+    fields: { duration_ms: "ms", items: "count", changed: "count", self_sizing_ms: OPT_MS },
+    tags: { row_kind: {} },
     emit: [{ field: "duration_ms", min: 4 }],
     slo: [{ field: "duration_ms", over: 8.3, perMinute: 2, label: "Slow timeline applies" }],
   },

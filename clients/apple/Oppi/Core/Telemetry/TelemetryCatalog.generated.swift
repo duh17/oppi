@@ -1857,15 +1857,21 @@ struct AppTimelineApply: TelemetryEvent {
     let durationMs: Double
     let items: Int
     let changed: Int
+    let selfSizingMs: Double?
+    let rowKind: String?
 
     init(
         durationMs: Double,
         items: Int,
-        changed: Int
+        changed: Int,
+        selfSizingMs: Double? = nil,
+        rowKind: String? = nil
     ) {
         self.durationMs = durationMs
         self.items = items
         self.changed = changed
+        self.selfSizingMs = selfSizingMs
+        self.rowKind = rowKind
     }
 
     var fieldValues: [String: Double] {
@@ -1873,6 +1879,7 @@ struct AppTimelineApply: TelemetryEvent {
         values["duration_ms"] = durationMs
         values["items"] = Double(items)
         values["changed"] = Double(changed)
+        if let selfSizingMs { values["self_sizing_ms"] = selfSizingMs }
         return values
     }
 
@@ -1882,7 +1889,9 @@ struct AppTimelineApply: TelemetryEvent {
     }
 
     var tagValues: [String: String] {
-        [:]
+        var values: [String: String] = [:]
+        if let rowKind { values["row_kind"] = TelemetryName.sanitize(rowKind) }
+        return values
     }
 }
 

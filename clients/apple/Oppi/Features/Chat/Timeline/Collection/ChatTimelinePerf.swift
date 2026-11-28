@@ -74,6 +74,24 @@ enum ChatTimelinePerf {
     private static var scrollWindowCount = 0
     private static var scrollCommandsPerSecond = 0
 
+    // MARK: Row work inside an apply
+
+    /// Open `collection.apply` intervals. Inside `dataSource.apply`, UIKit
+    /// configures the reconfigured rows and sizes the rows it lays out there;
+    /// row work recorded while this is above zero belongs to the outermost
+    /// open apply. Sizing in a later layout pass falls outside it, so
+    /// `self_sizing_ms` is the apply's share of sizing, not all of it.
+    private static var openApplyCount = 0
+    /// Cell configure plus self-sizing time per row kind inside the open apply,
+    /// indexed by `TimelineCellFactory.Kind.rawValue`. Allocated once and
+    /// zeroed when an outermost apply begins.
+    private static var applyRowWorkNsByKind = [UInt64](
+        repeating: 0,
+        count: TimelineCellFactory.Kind.allCases.count
+    )
+    /// Auto Layout measuring (`SafeSizingCell`) inside the open apply.
+    private static var applySelfSizingNs: UInt64 = 0
+
     static func reset() {
         applyLastMs = 0
         applyMaxMs = 0
@@ -153,8 +171,57 @@ enum ChatTimelinePerf {
         if forDataChange { contentRebuildCount &+= 1 }
     }
 
-    static func recordRowMeasure() {
+    /// A row measured through Auto Layout from `startNs` until now. Inside an
+    /// apply, the time counts toward its self-sizing time and its row kind.
+    static func recordRowMeasure(kind: TimelineCellFactory.Kind?, startNs: UInt64) {
         rowMeasureCount &+= 1
+        guard openApplyCount > 0 else { return }
+        let elapsedNs = timestampNs() &- startNs
+        applySelfSizingNs &+= elapsedNs
+        if let kind {
+            applyRowWorkNsByKind[kind.rawValue] &+= elapsedNs
+        }
+    }
+
+    /// A cell configured as `kind` from `startNs` until now. Inside an apply,
+    /// the time counts toward its row kind; `app.cell_configure` is recorded
+    /// apart by `recordCellConfigure`.
+    static func recordRowConfigure(kind: TimelineCellFactory.Kind, startNs: UInt64) {
+        guard openApplyCount > 0 else { return }
+        applyRowWorkNsByKind[kind.rawValue] &+= timestampNs() &- startNs
+    }
+
+    /// The row kind with the most configure and self-sizing time inside the
+    /// open apply; nil when no row was configured or measured in it.
+    private static func dominantApplyRowKind() -> String? {
+        var dominant: TimelineCellFactory.Kind?
+        var dominantNs: UInt64 = 0
+        for (rawValue, ns) in applyRowWorkNsByKind.enumerated() where ns > dominantNs {
+            dominant = TimelineCellFactory.Kind(rawValue: rawValue)
+            dominantNs = ns
+        }
+        return dominant.map(telemetryRowKind)
+    }
+
+    /// The `row_kind` tag value: one fixed name per kind, so the tag stays
+    /// as small as the enum.
+    private static func telemetryRowKind(_ kind: TimelineCellFactory.Kind) -> String {
+        switch kind {
+        case .assistant: "assistant"
+        case .user: "user"
+        case .thinking: "thinking"
+        case .tool: "tool"
+        case .audio: "audio"
+        case .system: "system"
+        case .compaction: "compaction"
+        case .error: "error"
+        case .missingItem: "missing_item"
+        case .loadMore: "load_more"
+        case .working: "working"
+        case .quietWork: "quiet_work"
+        case .childTail: "child_tail"
+        case .liveStream: "live_stream"
+        }
     }
 
     static func beginCollectionApply(
@@ -162,6 +229,14 @@ enum ChatTimelinePerf {
         changedCount: Int,
         sessionId: String? = nil
     ) -> IntervalToken {
+        if openApplyCount == 0 {
+            for index in applyRowWorkNsByKind.indices {
+                applyRowWorkNsByKind[index] = 0
+            }
+            applySelfSizingNs = 0
+        }
+        openApplyCount &+= 1
+
         let startNs = timestampNs()
         let state = signposter.beginInterval("collection.apply")
 
@@ -180,6 +255,8 @@ enum ChatTimelinePerf {
 
         let elapsedNs = DispatchTime.now().uptimeNanoseconds &- token.startNs
         let durationMs = Int(elapsedNs / 1_000_000)
+        assert(openApplyCount > 0, "endCollectionApply without a matching begin")
+        openApplyCount -= 1
         applyLastMs = durationMs
         applyMaxMs = max(applyMaxMs, durationMs)
 
@@ -193,7 +270,9 @@ enum ChatTimelinePerf {
             AppTimelineApply(
                 durationMs: Double(durationMs),
                 items: token.itemCount,
-                changed: token.changedCount
+                changed: token.changedCount,
+                selfSizingMs: Double(applySelfSizingNs) / 1_000_000,
+                rowKind: dominantApplyRowKind()
             ),
             sessionId: token.sessionId
         )

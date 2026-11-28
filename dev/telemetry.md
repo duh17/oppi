@@ -144,7 +144,7 @@ Main-thread work against the 120 Hz frame (8.3 ms). SLOs count slow updates per 
 
 | Event | Answers | Fields | Tags | Emit, storage, SLO |
 | --- | --- | --- | --- | --- |
-| `app.timeline_apply` | How long did a timeline snapshot apply take during streaming? | `duration_ms` ms<br>`items` count<br>`changed` count | none | emit `duration_ms` ≥ 4<br>SLO `duration_ms` > 8.3 at most 2 per foreground minute |
+| `app.timeline_apply` | How long did a timeline snapshot apply take during streaming? | `duration_ms` ms<br>`items` count<br>`changed` count<br>`self_sizing_ms` ms (optional) | `row_kind` | emit `duration_ms` ≥ 4<br>SLO `duration_ms` > 8.3 at most 2 per foreground minute |
 | `app.timeline_layout` | How long did timeline layout take during streaming? | `duration_ms` ms<br>`items` count | none | emit `duration_ms` ≥ 2<br>SLO `duration_ms` > 8.3 at most 2 per foreground minute |
 | `app.cell_configure` | How long did configuring a timeline row take, especially large tool output? | `duration_ms` ms<br>`expanded` bool (optional) | `row_type`*<br>`tool`<br>`content_type`<br>`output_size` (bucket) | emit `duration_ms` ≥ 1<br>SLO `duration_ms` > 8.3 at most 2 per foreground minute |
 | `app.render_strategy` | How long did highlighting, ANSI parsing, or diff building take for a tool row? | `duration_ms` ms | `render_mode`*<br>`input_size`* (bucket)<br>`language` | emit `duration_ms` ≥ 1 |

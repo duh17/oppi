@@ -160,6 +160,36 @@ describe("POST /telemetry/events", () => {
     expect(storedAppEvents().map((record) => record.fields)).toEqual([{ duration_ms: 900 }]);
   });
 
+  it("stores a timeline apply's row kind and self-sizing time, and an apply from an older app without them", async () => {
+    const ts = Date.now();
+    const apply = {
+      ts,
+      name: "app.timeline_apply",
+      fields: { duration_ms: 12, items: 40, changed: 2 },
+    };
+    const { body } = await post("/telemetry/events", {
+      generatedAt: ts,
+      client: CLIENT,
+      events: [
+        {
+          ...apply,
+          fields: { ...apply.fields, self_sizing_ms: 5.25 },
+          tags: { row_kind: "assistant" },
+        },
+        apply,
+      ],
+    });
+
+    expect(body).toEqual({ ok: true, accepted: 2, dropped: {} });
+    expect(storedAppEvents().map(({ fields, tags }) => ({ fields, tags }))).toEqual([
+      {
+        fields: { duration_ms: 12, items: 40, changed: 2, self_sizing_ms: 5.25 },
+        tags: { row_kind: "assistant" },
+      },
+      { fields: { duration_ms: 12, items: 40, changed: 2 }, tags: {} },
+    ]);
+  });
+
   describe("drop logging", () => {
     function droppingUpload(client: Record<string, string>): unknown {
       const ts = Date.now();
