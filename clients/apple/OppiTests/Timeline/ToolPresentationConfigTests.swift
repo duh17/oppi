@@ -104,10 +104,10 @@ struct ToolPresentationConfigTests {
                 collapsed.chrome.expandedContent == nil,
                 "collapsed \(item.id) must not set expandedContent"
             )
-            #expect(collapsed.chrome.sessionAttachmentFetcher == nil)
-            #expect(collapsed.chrome.sessionAttachmentMediaSourceProvider == nil)
-            #expect(collapsed.chrome.sessionFileDataFetcher == nil)
-            #expect(collapsed.chrome.sessionFileMediaSourceProvider == nil)
+            #expect(collapsed.chrome.sessionMedia.fetchAttachment == nil)
+            #expect(collapsed.chrome.sessionMedia.makeAttachmentMediaSource == nil)
+            #expect(collapsed.chrome.sessionMedia.fetchSessionFile == nil)
+            #expect(collapsed.chrome.sessionMedia.makeSessionFileMediaSource == nil)
             #expect(
                 !(collapsed.makeContentView() is ToolTimelineRowContentView),
                 "collapsed \(item.id) must not build ToolTimelineRowContentView"
@@ -135,8 +135,8 @@ struct ToolPresentationConfigTests {
                 as? ToolTimelineRowConfiguration
         )
         #expect(expandedConfig.expandedContent != nil)
-        #expect(expandedConfig.sessionAttachmentFetcher != nil)
-        #expect(expandedConfig.sessionFileDataFetcher != nil)
+        #expect(expandedConfig.sessionMedia.fetchAttachment != nil)
+        #expect(expandedConfig.sessionMedia.fetchSessionFile != nil)
         #expect(expandedConfig.makeContentView() is ToolTimelineRowContentView)
 
         let voiceDetails: JSONValue = .object([
@@ -167,7 +167,7 @@ struct ToolPresentationConfigTests {
             Issue.record("voice-collapsed must keep full configuration with audio content")
             return
         }
-        #expect(voiceConfig.sessionAttachmentFetcher != nil)
+        #expect(voiceConfig.sessionMedia.fetchAttachment != nil)
         #expect(voiceConfig.makeContentView() is ToolTimelineRowContentView)
     }
 

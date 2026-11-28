@@ -47,11 +47,8 @@ final class NativeExpandedReadMediaView: UIView {
         themeID: ThemeID,
         audioPlayer: AudioPlayerService?,
         sessionId: String? = nil,
-        attachmentFetcher: ((String) async throws -> Data)?,
-        attachmentReconnect: ContentReconnectSignal? = nil,
-        attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)? = nil,
-        sessionFileDataFetcher: ((String) async throws -> Data)?,
-        sessionFileMediaSourceProvider: ((String) async throws -> AuthenticatedMediaSource)?
+        media: SessionMediaAccess,
+        attachmentReconnect: ContentReconnectSignal? = nil
     ) {
         var hasher = Hasher()
         hasher.combine(output)
@@ -67,11 +64,11 @@ final class NativeExpandedReadMediaView: UIView {
             hasher.combine(attachment.width)
             hasher.combine(attachment.height)
         }
-        hasher.combine(attachmentFetcher != nil)
+        hasher.combine(media.fetchAttachment != nil)
         hasher.combine(attachmentReconnect != nil)
-        hasher.combine(attachmentMediaSourceProvider != nil)
-        hasher.combine(sessionFileDataFetcher != nil)
-        hasher.combine(sessionFileMediaSourceProvider != nil)
+        hasher.combine(media.makeAttachmentMediaSource != nil)
+        hasher.combine(media.fetchSessionFile != nil)
+        hasher.combine(media.makeSessionFileMediaSource != nil)
         hasher.combine(themeID.rawValue)
         if let audioPlayer {
             hasher.combine(ObjectIdentifier(audioPlayer).hashValue)
@@ -103,13 +100,13 @@ final class NativeExpandedReadMediaView: UIView {
                     range: displayText.startIndex..<displayText.endIndex
                 )]
                 displayText = ""
-            } else if isSVGFile, sessionFileDataFetcher != nil {
+            } else if isSVGFile, media.fetchSessionFile != nil {
                 shouldRenderFetchedSVG = true
                 displayText = ""
             }
         } else if displayImages.isEmpty,
                   isSVGFile,
-                  sessionFileDataFetcher != nil,
+                  media.fetchSessionFile != nil,
                   parsed.audio.isEmpty {
             shouldRenderFetchedSVG = true
             svgSourceText = displayText.isEmpty ? nil : displayText
@@ -124,10 +121,10 @@ final class NativeExpandedReadMediaView: UIView {
             if case .video = FileKind.detect(from: path) { return true }
             return false
         } ?? false
-        let hasVideoFileMediaSourceProvider = filePath != nil && sessionFileMediaSourceProvider != nil
+        let hasVideoFileMediaSourceProvider = filePath != nil && media.makeSessionFileMediaSource != nil
         let shouldRenderFetchedVideo = isVideoFile && hasVideoFileMediaSourceProvider
-        let hasRenderableImageAttachment = attachmentFetcher != nil && !imageAttachments.isEmpty
-        let hasRenderableVideoAttachment = attachmentMediaSourceProvider != nil && !videoAttachments.isEmpty
+        let hasRenderableImageAttachment = media.fetchAttachment != nil && !imageAttachments.isEmpty
+        let hasRenderableVideoAttachment = media.makeAttachmentMediaSource != nil && !videoAttachments.isEmpty
         let hasRenderedImage = !displayImages.isEmpty || hasRenderableImageAttachment || shouldRenderFetchedSVG
         let hasRenderedVideo = shouldRenderFetchedVideo || hasRenderableVideoAttachment
         let hasImageReadBoilerplate = NativeExpandedReadMediaParser.containsImageReadBoilerplate(displayText)
@@ -207,7 +204,7 @@ final class NativeExpandedReadMediaView: UIView {
             var renderedCount = 0
             if shouldRenderFetchedSVG, let filePath {
                 let imageView = NativeExpandedInlineImageView(maxPixelSize: maxInlineImagePixelSize)
-                imageView.apply(filePath: filePath, mimeType: "image/svg+xml", fetcher: sessionFileDataFetcher)
+                imageView.apply(filePath: filePath, mimeType: "image/svg+xml", fetcher: media.fetchSessionFile)
                 contentStack.addArrangedSubview(imageView)
                 renderedCount += 1
             }
@@ -220,7 +217,7 @@ final class NativeExpandedReadMediaView: UIView {
             if renderedCount < 6 {
                 for attachment in imageAttachments.prefix(6 - renderedCount) {
                     let imageView = NativeExpandedInlineImageView(maxPixelSize: maxInlineImagePixelSize)
-                    imageView.apply(attachment: attachment, fetcher: attachmentFetcher, reconnect: attachmentReconnect)
+                    imageView.apply(attachment: attachment, fetcher: media.fetchAttachment, reconnect: attachmentReconnect)
                     contentStack.addArrangedSubview(imageView)
                     renderedCount += 1
                 }
@@ -253,7 +250,7 @@ final class NativeExpandedReadMediaView: UIView {
                     subtitle: NativeExpandedVideoAttachmentView.subtitle(mimeType: mimeType, sizeBytes: nil),
                     mimeType: mimeType,
                     sourceFileExtension: pathExtension,
-                    mediaSourceProvider: sessionFileMediaSourceProvider.map { provider in { try await provider(filePath) } },
+                    mediaSourceProvider: media.makeSessionFileMediaSource.map { provider in { try await provider(filePath) } },
                     sessionId: sessionId,
                     palette: palette
                 )
@@ -261,7 +258,7 @@ final class NativeExpandedReadMediaView: UIView {
                 renderedCount += 1
             }
 
-            if renderedCount < 6, attachmentMediaSourceProvider != nil {
+            if renderedCount < 6, media.makeAttachmentMediaSource != nil {
                 for attachment in videoAttachments.prefix(6 - renderedCount) {
                     let row = NativeExpandedVideoAttachmentView()
                     let sourceFileExtension = attachment.fileName.map { ($0 as NSString).pathExtension }
@@ -274,7 +271,7 @@ final class NativeExpandedReadMediaView: UIView {
                         ),
                         mimeType: attachment.mimeType,
                         sourceFileExtension: sourceFileExtension,
-                        mediaSourceProvider: attachmentMediaSourceProvider.map { provider in
+                        mediaSourceProvider: media.makeAttachmentMediaSource.map { provider in
                             { try await provider(attachment.id, attachment.mimeType, sourceFileExtension) }
                         },
                         sessionId: sessionId,

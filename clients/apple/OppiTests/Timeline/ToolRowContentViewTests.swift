@@ -290,7 +290,7 @@ struct ToolHeaderAccessibilityTests {
         )
         config.onHeaderActivate = { true }
         config = config.withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         let fitted = fittedTimelineSize(for: view, width: 370)
         view.translatesAutoresizingMaskIntoConstraints = true
@@ -1188,10 +1188,10 @@ struct ToolTimelineRowContentViewTests {
             toolNamePrefix: "read",
             isExpanded: true
         )
-        config = config.withSessionFileDataFetcher { path in
+        config = config.withSessionMedia(SessionMediaAccess(fetchSessionFile: { path in
             #expect(path == "fixtures/image.svg")
             return Data(fullSVG.utf8)
-        }
+        }))
 
         let view = ToolTimelineRowContentView(configuration: config)
         _ = fittedTimelineSize(for: view, width: 370)
@@ -1235,12 +1235,10 @@ struct ToolTimelineRowContentViewTests {
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
             sessionId: nil,
-            attachmentFetcher: nil,
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: { path in
+            media: SessionMediaAccess(makeSessionFileMediaSource: { path in
                 #expect(path == "clips/demo.mp4")
                 return mediaSource
-            }
+            })
         )
 
         let hasVideoRow = timelineAllViews(in: view).contains { $0 is NativeExpandedVideoAttachmentView }
@@ -1266,12 +1264,10 @@ struct ToolTimelineRowContentViewTests {
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
             sessionId: nil,
-            attachmentFetcher: nil,
-            sessionFileDataFetcher: { _ in
+            media: SessionMediaAccess(fetchSessionFile: { _ in
                 Issue.record("Video rows should not download full session file data")
                 return Data()
-            },
-            sessionFileMediaSourceProvider: nil
+            })
         )
 
         let hasVideoRow = timelineAllViews(in: view).contains { $0 is NativeExpandedVideoAttachmentView }
@@ -1304,10 +1300,10 @@ struct ToolTimelineRowContentViewTests {
             toolNamePrefix: "read",
             isExpanded: true
         )
-        configuration = configuration.withSessionFileMediaSourceProvider { path in
+        configuration = configuration.withSessionMedia(SessionMediaAccess(makeSessionFileMediaSource: { path in
             #expect(path == "clips/demo.mp4")
             return mediaSource
-        }
+        }))
 
         let view = ToolTimelineRowContentView(configuration: configuration)
         _ = fittedTimelineSize(for: view, width: 370)
@@ -1858,7 +1854,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: true
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         view.frame = CGRect(origin: .zero, size: fittedTimelineSize(for: view, width: 370))
         view.layoutIfNeeded()
@@ -1896,7 +1892,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: false
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         let fitted = fittedTimelineSize(for: view, width: 370)
         view.translatesAutoresizingMaskIntoConstraints = true
@@ -1943,7 +1939,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: true
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         view.frame = CGRect(origin: .zero, size: fittedTimelineSize(for: view, width: 370))
         view.layoutIfNeeded()
@@ -2009,9 +2005,9 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: false
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { attachmentId, _, _ in
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { attachmentId, _, _ in
                 await sourceSpy.source(attachmentId)
-            }
+            }))
         let view = ToolTimelineRowContentView(configuration: config)
 
         _ = fittedTimelineSize(for: view, width: 370)
@@ -2049,7 +2045,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: true
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         view.frame = CGRect(origin: .zero, size: fittedTimelineSize(for: view, width: 370))
         view.layoutIfNeeded()
@@ -2113,7 +2109,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: true
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         view.frame = CGRect(origin: .zero, size: fittedTimelineSize(for: view, width: 370))
         view.layoutIfNeeded()
@@ -2151,7 +2147,7 @@ struct ToolTimelineRowContentViewTests {
             isExpanded: true
         )
             .withAudioPlayer(AudioPlayerService())
-            .withSessionAttachmentMediaSourceProvider { _, _, _ in source }
+            .withSessionMedia(SessionMediaAccess(makeAttachmentMediaSource: { _, _, _ in source }))
         let view = ToolTimelineRowContentView(configuration: config)
         view.frame = CGRect(origin: .zero, size: fittedTimelineSize(for: view, width: 370))
         view.layoutIfNeeded()

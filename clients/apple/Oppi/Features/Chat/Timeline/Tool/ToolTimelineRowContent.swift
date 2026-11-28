@@ -48,12 +48,10 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     /// Pre-rendered attributed trailing from server result segments.
     let segmentAttributedTrailing: NSAttributedString?
     var audioPlayer: AudioPlayerService? = nil
-    var sessionAttachmentFetcher: ((String) async throws -> Data)? = nil
+    /// Stored-attachment and session-file media for the hosted media views.
+    var sessionMedia: SessionMediaAccess = .unavailable
     /// Route commits for refetching a stored image that failed while reconnecting.
     var sessionContentReconnect: ContentReconnectSignal? = nil
-    var sessionAttachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)? = nil
-    var sessionFileDataFetcher: ((String) async throws -> Data)? = nil
-    var sessionFileMediaSourceProvider: ((String) async throws -> AuthenticatedMediaSource)? = nil
     var reviewCommentSelectionRouter: ReviewCommentSelectionRouter? = nil
     var reviewCommentSessionId: String? = nil
     var resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal
@@ -108,33 +106,15 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
         return copy
     }
 
-    func withSessionAttachmentFetcher(_ fetcher: ((String) async throws -> Data)?) -> Self {
+    func withSessionMedia(_ media: SessionMediaAccess) -> Self {
         var copy = self
-        copy.sessionAttachmentFetcher = fetcher
+        copy.sessionMedia = media
         return copy
     }
 
     func withSessionContentReconnect(_ reconnect: ContentReconnectSignal?) -> Self {
         var copy = self
         copy.sessionContentReconnect = reconnect
-        return copy
-    }
-
-    func withSessionAttachmentMediaSourceProvider(_ provider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)?) -> Self {
-        var copy = self
-        copy.sessionAttachmentMediaSourceProvider = provider
-        return copy
-    }
-
-    func withSessionFileDataFetcher(_ fetcher: ((String) async throws -> Data)?) -> Self {
-        var copy = self
-        copy.sessionFileDataFetcher = fetcher
-        return copy
-    }
-
-    func withSessionFileMediaSourceProvider(_ provider: ((String) async throws -> AuthenticatedMediaSource)?) -> Self {
-        var copy = self
-        copy.sessionFileMediaSourceProvider = provider
         return copy
     }
 
@@ -769,11 +749,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         ToolExpandedHostedSurface.MediaResources(
             audioPlayer: currentConfiguration.audioPlayer,
             sessionId: perfSessionId,
-            attachmentFetcher: currentConfiguration.sessionAttachmentFetcher,
-            attachmentReconnect: currentConfiguration.sessionContentReconnect,
-            attachmentMediaSourceProvider: currentConfiguration.sessionAttachmentMediaSourceProvider,
-            sessionFileDataFetcher: currentConfiguration.sessionFileDataFetcher,
-            sessionFileMediaSourceProvider: currentConfiguration.sessionFileMediaSourceProvider
+            media: currentConfiguration.sessionMedia,
+            attachmentReconnect: currentConfiguration.sessionContentReconnect
         )
     }
 
@@ -1722,10 +1699,10 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                 startLine: startLine,
                 attachments: attachments,
                 isError: configuration.isError,
-                hasAttachmentFetcher: configuration.sessionAttachmentFetcher != nil,
-                hasAttachmentMediaSourceProvider: configuration.sessionAttachmentMediaSourceProvider != nil,
-                hasSessionFileDataFetcher: configuration.sessionFileDataFetcher != nil,
-                hasSessionFileMediaSourceProvider: configuration.sessionFileMediaSourceProvider != nil,
+                hasAttachmentFetcher: configuration.sessionMedia.fetchAttachment != nil,
+                hasAttachmentMediaSourceProvider: configuration.sessionMedia.makeAttachmentMediaSource != nil,
+                hasSessionFileDataFetcher: configuration.sessionMedia.fetchSessionFile != nil,
+                hasSessionFileMediaSourceProvider: configuration.sessionMedia.makeSessionFileMediaSource != nil,
                 previousSignature: expandedRenderSignature,
                 isUsingReadMediaLayout: hostedSurface.isActive,
                 hasExpandedReadMediaContentView: hostedSurface.contentView != nil,

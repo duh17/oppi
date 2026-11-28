@@ -29,7 +29,7 @@ final class ToolRowAudioController: NSObject {
     func apply(configuration: ToolTimelineRowConfiguration) {
         currentConfiguration = configuration
 
-        let hasReplayableVoiceAudio = (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionAttachmentMediaSourceProvider != nil)
+        let hasReplayableVoiceAudio = (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionMedia.makeAttachmentMediaSource != nil)
             || collapsedVoiceAudioBase64(in: configuration) != nil
         let hasLiveStreamPlayback = configuration.audioPlayer?.isStreamingPlaybackActive(itemID: configuration.itemID) ?? false
         guard !configuration.isExpanded, hasReplayableVoiceAudio || hasLiveStreamPlayback else {
@@ -105,7 +105,7 @@ final class ToolRowAudioController: NSObject {
     }
 
     private func collapsedVoiceAudioItemID(in configuration: ToolTimelineRowConfiguration) -> String? {
-        guard (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionAttachmentMediaSourceProvider != nil)
+        guard (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionMedia.makeAttachmentMediaSource != nil)
             || collapsedVoiceAudioBase64(in: configuration) != nil
             || configuration.audioPlayer?.isStreamingPlaybackActive(itemID: configuration.itemID) == true else {
             return nil
@@ -130,7 +130,7 @@ final class ToolRowAudioController: NSObject {
         }
 
         if let attachmentId = collapsedVoiceAudioAttachment(in: configuration),
-           let mediaSourceProvider = configuration.sessionAttachmentMediaSourceProvider {
+           let mediaSourceProvider = configuration.sessionMedia.makeAttachmentMediaSource {
             decodeTask?.cancel()
             decodeTask = Task { [attachmentId, itemID, weak audioPlayer] in
                 do {

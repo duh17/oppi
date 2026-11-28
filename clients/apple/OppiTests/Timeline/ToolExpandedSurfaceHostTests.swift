@@ -277,12 +277,10 @@ struct ToolExpandedSurfaceHostTests {
             attachments: [attachment],
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
-            attachmentFetcher: { attachmentId in
+            media: SessionMediaAccess(fetchAttachment: { attachmentId in
                 #expect(attachmentId == "att-generated-image")
                 return imageData
-            },
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: nil
+            })
         )
 
         let decoded = await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
@@ -322,9 +320,7 @@ struct ToolExpandedSurfaceHostTests {
             attachments: [attachment],
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
-            attachmentFetcher: nil,
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: nil
+            media: .unavailable
         )
 
         let visibleLabelText = timelineAllLabels(in: view)
@@ -356,9 +352,7 @@ struct ToolExpandedSurfaceHostTests {
             attachments: [attachment],
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
-            attachmentFetcher: { _ in imageData },
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: nil
+            media: SessionMediaAccess(fetchAttachment: { _ in imageData })
         )
 
         let decoded = await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
@@ -539,10 +533,10 @@ struct ToolExpandedSurfaceHostTests {
         #expect(unavailableViewport?.accessibilityLabel == "Image unavailable")
         #expect(unavailableViewport?.accessibilityValue == nil)
 
-        view.configuration = baseConfiguration.withSessionAttachmentFetcher { attachmentId in
+        view.configuration = baseConfiguration.withSessionMedia(SessionMediaAccess(fetchAttachment: { attachmentId in
             #expect(attachmentId == "att-late-fetcher-image")
             return imageData
-        }
+        }))
 
         let decoded = await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
             container.setNeedsLayout()
@@ -581,10 +575,10 @@ struct ToolExpandedSurfaceHostTests {
             ),
             toolNamePrefix: "read",
             isExpanded: true
-        ).withSessionAttachmentFetcher { attachmentId in
+        ).withSessionMedia(SessionMediaAccess(fetchAttachment: { attachmentId in
             #expect(attachmentId == attachmentID)
             return await gate.fetch()
-        }
+        }))
 
         let layout = ChatTimelineController.makeTestLayout()
         let collectionView = AnchoredCollectionView(
@@ -735,10 +729,10 @@ struct ToolExpandedSurfaceHostTests {
             ),
             toolNamePrefix: "read",
             isExpanded: true
-        ).withSessionAttachmentFetcher { id in
+        ).withSessionMedia(SessionMediaAccess(fetchAttachment: { id in
             #expect(id == attachmentID)
             return await gate.fetch()
-        }
+        }))
         let stableConfiguration = makeTimelineToolConfiguration(
             title: "read /tmp/context.txt",
             expandedContent: .text(
@@ -907,10 +901,10 @@ struct ToolExpandedSurfaceHostTests {
             ),
             toolNamePrefix: "read",
             isExpanded: true
-        ).withSessionAttachmentFetcher { id in
+        ).withSessionMedia(SessionMediaAccess(fetchAttachment: { id in
             #expect(id == attachmentID)
             return await gate.fetch()
-        }
+        }))
         let afterConfiguration = makeTimelineToolConfiguration(
             title: "read /tmp/after-recycle.txt",
             expandedContent: .text(
@@ -1150,11 +1144,11 @@ struct ToolExpandedSurfaceHostTests {
                     expandedContent: .readMedia(output: "", filePath: "/tmp/amzn-week.svg", startLine: 1, attachments: [attachment]),
                     toolNamePrefix: "read",
                     isExpanded: true
-                ).withSessionAttachmentFetcher { attachmentId in
+                ).withSessionMedia(SessionMediaAccess(fetchAttachment: { attachmentId in
                     #expect(attachmentId == "att-read-svg-no-size")
                     try await Task.sleep(for: .milliseconds(50))
                     return svgData
-                }
+                }))
             ),
             (
                 "tool-after",
@@ -1314,10 +1308,10 @@ struct ToolExpandedSurfaceHostTests {
             ),
             toolNamePrefix: "read",
             isExpanded: true
-        ).withSessionAttachmentFetcher { id in
+        ).withSessionMedia(SessionMediaAccess(fetchAttachment: { id in
             #expect(id == attachmentID)
             return imageData
-        }
+        }))
         let wideCodeConfiguration = makeTimelineToolConfiguration(
             title: "read /tmp/wide.swift",
             expandedContent: .code(
@@ -1965,10 +1959,8 @@ struct ToolExpandedSurfaceHostTests {
             attachments: [attachment],
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: nil,
-            attachmentFetcher: fetches.fetch,
-            attachmentReconnect: connection.sessionContent.reconnectSignal,
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: nil
+            media: SessionMediaAccess(fetchAttachment: fetches.fetch),
+            attachmentReconnect: connection.sessionContent.reconnectSignal
         )
     }
 

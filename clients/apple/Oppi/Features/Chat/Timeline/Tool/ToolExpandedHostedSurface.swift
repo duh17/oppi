@@ -26,11 +26,8 @@ final class ToolExpandedHostedSurface {
     struct MediaResources {
         let audioPlayer: AudioPlayerService?
         let sessionId: String?
-        let attachmentFetcher: ((String) async throws -> Data)?
+        let media: SessionMediaAccess
         let attachmentReconnect: ContentReconnectSignal?
-        let attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)?
-        let sessionFileDataFetcher: ((String) async throws -> Data)?
-        let sessionFileMediaSourceProvider: ((String) async throws -> AuthenticatedMediaSource)?
     }
 
     /// Host for the mounted content view. The row activates it in a
@@ -118,11 +115,8 @@ final class ToolExpandedHostedSurface {
             themeID: ThemeRuntimeState.currentThemeID(),
             audioPlayer: resources.audioPlayer,
             sessionId: resources.sessionId,
-            attachmentFetcher: resources.attachmentFetcher,
-            attachmentReconnect: resources.attachmentReconnect,
-            attachmentMediaSourceProvider: resources.attachmentMediaSourceProvider,
-            sessionFileDataFetcher: resources.sessionFileDataFetcher,
-            sessionFileMediaSourceProvider: resources.sessionFileMediaSourceProvider
+            media: resources.media,
+            attachmentReconnect: resources.attachmentReconnect
         )
         return mounted
     }
@@ -157,8 +151,8 @@ final class ToolExpandedHostedSurface {
             playbackBehavior: playbackBehavior,
             sessionId: resources.sessionId,
             audioPlayer: resources.audioPlayer,
-            attachmentFetcher: hasAttachment ? resources.attachmentFetcher : nil,
-            attachmentMediaSourceProvider: hasAttachment ? resources.attachmentMediaSourceProvider : nil,
+            attachmentFetcher: hasAttachment ? resources.media.fetchAttachment : nil,
+            attachmentMediaSourceProvider: hasAttachment ? resources.media.makeAttachmentMediaSource : nil,
             palette: ThemeRuntimeState.currentPalette(),
             suppressAutoplay: suppressAutoplay,
             durationSeconds: durationSeconds

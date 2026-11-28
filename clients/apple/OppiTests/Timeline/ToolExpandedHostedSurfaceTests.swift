@@ -333,7 +333,7 @@ struct ToolExpandedHostedSurfaceTests {
             toolNamePrefix: "read",
             isExpanded: true
         )
-        .withSessionFileDataFetcher { _ in await gate.fetch(Data(Self.svg.utf8)) }
+        .withSessionMedia(SessionMediaAccess(fetchSessionFile: { _ in await gate.fetch(Data(Self.svg.utf8)) }))
     }
 
     private func markdownConfiguration() -> ToolTimelineRowConfiguration {
@@ -423,11 +423,8 @@ extension ToolExpandedHostedSurface.MediaResources {
         ToolExpandedHostedSurface.MediaResources(
             audioPlayer: nil,
             sessionId: nil,
-            attachmentFetcher: nil,
-            attachmentReconnect: nil,
-            attachmentMediaSourceProvider: nil,
-            sessionFileDataFetcher: nil,
-            sessionFileMediaSourceProvider: nil
+            media: .unavailable,
+            attachmentReconnect: nil
         )
     }
 }

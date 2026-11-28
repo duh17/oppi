@@ -127,6 +127,52 @@ extension ChatTimelineController {
         )
     }
 
+    /// Stored-attachment and session-file media for this timeline's tool rows, bound to
+    /// the timeline's session, workspace, and route scope. Unavailable without a content
+    /// adapter.
+    private func sessionMediaAccess() -> SessionMediaAccess {
+        guard let sessionContent else { return .unavailable }
+        return SessionMediaAccess(
+            // Stored tool attachments belong to the session, not its workspace path.
+            // Keep their fetchers available while workspace metadata is still resolving.
+            fetchAttachment: { [sessionId, routeScope] attachmentId in
+                try await sessionContent.fetchSessionAttachment(
+                    sessionId: sessionId,
+                    attachmentId: attachmentId,
+                    routeScope: routeScope
+                )
+            },
+            makeAttachmentMediaSource: { [sessionId, routeScope] attachmentId, mimeType, sourceFileExtension in
+                try await sessionContent.makeSessionAttachmentMediaSource(
+                    sessionId: sessionId,
+                    attachmentId: attachmentId,
+                    contentTypeHint: mimeType,
+                    sourceFileExtension: sourceFileExtension,
+                    routeScope: routeScope
+                )
+            },
+            // Session-file rows can be created from cached trace data before the API client or
+            // session workspace metadata is ready. Resolve both when the row actually fetches.
+            fetchSessionFile: { [sessionId, workspaceId] path in
+                try await sessionContent.fetchSessionFileData(
+                    workspaceId: workspaceId,
+                    sessionId: sessionId,
+                    path: path
+                )
+            },
+            makeSessionFileMediaSource: { [sessionId, workspaceId] path in
+                let pathExtension = (path as NSString).pathExtension
+                return try await sessionContent.makeSessionFileMediaSource(
+                    workspaceId: workspaceId,
+                    sessionId: sessionId,
+                    path: path,
+                    contentTypeHint: MediaMimeType.videoMimeType(forPathExtension: pathExtension),
+                    sourceFileExtension: pathExtension
+                )
+            }
+        )
+    }
+
     func userRowConfiguration(itemID: String, item: ChatItem) -> UserTimelineRowConfiguration? {
         let text: String
         let images: [ImageAttachment]
@@ -544,52 +590,6 @@ extension ChatTimelineController {
         context.display = inspection.display
         context.outputAvailability = inspection.availability
         let interactionCtx = self.interactionContext
-        let sessionContent = self.sessionContent
-        // Stored tool attachments belong to the session, not its workspace path.
-        // Keep their fetchers available while workspace metadata is still resolving.
-        let attachmentFetcher: ((String) async throws -> Data)? = sessionContent.map { content in
-            { [sessionId, routeScope] attachmentId in
-                try await content.fetchSessionAttachment(
-                    sessionId: sessionId,
-                    attachmentId: attachmentId,
-                    routeScope: routeScope
-                )
-            }
-        }
-        let attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)? = sessionContent.map { content in
-            { [sessionId, routeScope] attachmentId, mimeType, sourceFileExtension in
-                try await content.makeSessionAttachmentMediaSource(
-                    sessionId: sessionId,
-                    attachmentId: attachmentId,
-                    contentTypeHint: mimeType,
-                    sourceFileExtension: sourceFileExtension,
-                    routeScope: routeScope
-                )
-            }
-        }
-        // Session-file rows can be created from cached trace data before the API client or
-        // session workspace metadata is ready. Resolve both when the row actually fetches.
-        let sessionFileDataFetcher: ((String) async throws -> Data)? = sessionContent.map { content in
-            { [sessionId, workspaceId] path in
-                try await content.fetchSessionFileData(
-                    workspaceId: workspaceId,
-                    sessionId: sessionId,
-                    path: path
-                )
-            }
-        }
-        let sessionFileMediaSourceProvider: ((String) async throws -> AuthenticatedMediaSource)? = sessionContent.map { content in
-            { [sessionId, workspaceId] path in
-                let pathExtension = (path as NSString).pathExtension
-                return try await content.makeSessionFileMediaSource(
-                    workspaceId: workspaceId,
-                    sessionId: sessionId,
-                    path: path,
-                    contentTypeHint: MediaMimeType.videoMimeType(forPathExtension: pathExtension),
-                    sourceFileExtension: pathExtension
-                )
-            }
-        }
         var configuration = ToolPresentationBuilder.build(
             itemID: itemID,
             tool: tool,
@@ -631,11 +631,8 @@ extension ChatTimelineController {
         return configuration
             .withReviewCommentSelection(router: interactionCtx.reviewCommentSelectionRouter, sessionId: interactionCtx.sessionId)
             .withAudioPlayer(audioPlayer)
-            .withSessionAttachmentFetcher(attachmentFetcher)
+            .withSessionMedia(sessionMediaAccess())
             .withSessionContentReconnect(sessionContent?.reconnectSignal)
-            .withSessionAttachmentMediaSourceProvider(attachmentMediaSourceProvider)
-            .withSessionFileDataFetcher(sessionFileDataFetcher)
-            .withSessionFileMediaSourceProvider(sessionFileMediaSourceProvider)
     }
 }
 

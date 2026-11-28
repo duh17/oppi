@@ -110,8 +110,8 @@ struct ChatTimelineCoordinatorTests {
 
         let cell = try configuredTimelineCell(in: collectionView, item: 0)
         let rowConfig = try #require(cell.contentConfiguration as? ToolTimelineRowConfiguration)
-        #expect(rowConfig.sessionAttachmentFetcher != nil)
-        let sourceProvider = try #require(rowConfig.sessionAttachmentMediaSourceProvider)
+        #expect(rowConfig.sessionMedia.fetchAttachment != nil)
+        let sourceProvider = try #require(rowConfig.sessionMedia.makeAttachmentMediaSource)
 
         #expect(await configureTestConnection(connection, credentials: ServerCredentials(
             host: "127.0.0.1",
@@ -163,8 +163,8 @@ struct ChatTimelineCoordinatorTests {
 
         let cell = try configuredTimelineCell(in: collectionView, item: 0)
         let rowConfig = try #require(cell.contentConfiguration as? ToolTimelineRowConfiguration)
-        #expect(rowConfig.sessionFileDataFetcher != nil)
-        let provider = try #require(rowConfig.sessionFileMediaSourceProvider)
+        #expect(rowConfig.sessionMedia.fetchSessionFile != nil)
+        let provider = try #require(rowConfig.sessionMedia.makeSessionFileMediaSource)
 
         connection.sessionStore.upsert(makeTestSession(
             id: "session-video",
