@@ -71,8 +71,9 @@ final class NativeMarkdownAudioView: UIView {
     private var currentEmbed: MarkdownAudioEmbed?
     private var currentIdentity: String?
     private var currentSource: AuthenticatedMediaSource?
-    /// Header-derived length from the server, so the idle strip can label the clip.
-    private var durationSeconds: TimeInterval?
+    /// The server's read of the file's headers, so the idle strip can name the
+    /// clip from its tags and show its length.
+    private var mediaInfo: MediaInfo?
     private var resolutionTask: Task<Void, Never>?
     private var sourceProvider: MarkdownAudioMediaSourceProvider?
     private var audioPlayer: AudioPlayerService?
@@ -136,17 +137,16 @@ final class NativeMarkdownAudioView: UIView {
         self.worktreeID = worktreeID
         self.sidecarProvider = sidecarProvider
         currentSource = nil
-        durationSeconds = nil
+        mediaInfo = nil
         isUnavailable = false
         resolutionTask?.cancel()
 
-        let fileName = (embed.filePath as NSString).lastPathComponent
+        let fileNameLabel = trackLabel(for: embed)
         strip.apply(
             itemID: playbackItemID(for: embed),
-            title: fileName,
+            label: fileNameLabel,
             durationSeconds: nil,
             audioPlayer: audioPlayer,
-            showsTitle: true,
             isUnavailable: false,
             onPlay: { [weak self] in self?.togglePlayback() },
             onExpand: { [weak self] in self?.expand() }
@@ -155,10 +155,9 @@ final class NativeMarkdownAudioView: UIView {
         if renderingMode == .export {
             strip.apply(
                 itemID: playbackItemID(for: embed),
-                title: fileName,
+                label: fileNameLabel,
                 durationSeconds: nil,
                 audioPlayer: nil,
-                showsTitle: true,
                 isUnavailable: false,
                 onPlay: {},
                 onExpand: {}
@@ -178,10 +177,10 @@ final class NativeMarkdownAudioView: UIView {
                 self.currentSource = source
                 self.isUnavailable = false
                 self.refreshStrip()
-                // A missing length only leaves the label blank; playback still works.
-                let duration = try? await source.loadDurationSeconds()
-                guard !Task.isCancelled, self.currentIdentity == identity, let duration else { return }
-                self.durationSeconds = duration
+                // Missing headers leave the file name and a blank length; playback still works.
+                let info = try? await source.loadMediaInfo()
+                guard !Task.isCancelled, self.currentIdentity == identity, let info else { return }
+                self.mediaInfo = info
                 self.refreshStrip()
             } catch {
                 guard let self, !Task.isCancelled, self.currentIdentity == identity else { return }
@@ -216,14 +215,18 @@ final class NativeMarkdownAudioView: UIView {
         AudioPlaybackItemID.markdown(embed: embed, worktreeID: worktreeID)
     }
 
+    /// The tags' title, artist and album once the headers are read, else the file name.
+    private func trackLabel(for embed: MarkdownAudioEmbed) -> AudioTrackLabel {
+        AudioTrackLabel(fileName: (embed.filePath as NSString).lastPathComponent, info: mediaInfo)
+    }
+
     private func refreshStrip() {
         guard let embed = currentEmbed else { return }
         strip.apply(
             itemID: playbackItemID(for: embed),
-            title: (embed.filePath as NSString).lastPathComponent,
-            durationSeconds: durationSeconds,
+            label: trackLabel(for: embed),
+            durationSeconds: mediaInfo?.durationSeconds,
             audioPlayer: audioPlayer,
-            showsTitle: true,
             isUnavailable: isUnavailable,
             onPlay: { [weak self] in self?.togglePlayback() },
             onExpand: { [weak self] in self?.expand() }
@@ -297,6 +300,7 @@ final class NativeMarkdownAudioView: UIView {
         AudioLyricsPlayerPresenter.present(
             from: self,
             title: title,
+            trackLabel: trackLabel(for: embed),
             lyrics: nil,
             itemID: itemID,
             audioPlayer: audioPlayer,

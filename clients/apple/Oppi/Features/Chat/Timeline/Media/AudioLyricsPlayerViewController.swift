@@ -7,7 +7,11 @@ import UIKit
 /// so UIKit observation tracking follows playback.
 final class AudioLyricsPlayerViewController: UIViewController {
     struct Configuration {
+        /// The file's name: the header's title without tags, and the shared file's name.
         var title: String
+        /// Title, artist and album from the file's tags, and its format; nil before
+        /// (or without) a read of its headers.
+        var trackLabel: AudioTrackLabel?
         var lyrics: String?
         var itemID: String
         var audioPlayer: AudioPlayerService?
@@ -57,6 +61,8 @@ final class AudioLyricsPlayerViewController: UIViewController {
     )
     private let doneButton = UIButton(configuration: .plain())
     private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let titleStack = UIStackView()
     private lazy var stopButton = makeAudioIconButton(
         symbol: "xmark",
         pointSize: 17,
@@ -65,6 +71,9 @@ final class AudioLyricsPlayerViewController: UIViewController {
         identifier: "audioLyrics.stop"
     )
     private let languageButton = UIButton(configuration: .plain())
+    /// Fixed width so a language name does not shift the title; collapses with
+    /// the button so a clip without translations gives the title the room.
+    private let languageSlot = UIView()
     private lazy var shareButton = AudioFileShareButton(style: style)
 
     private let emptyLabel = UILabel()
@@ -165,6 +174,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
             insets: NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
         )
         titleLabel.textColor = style.foreground
+        subtitleLabel.textColor = style.dimmed
         shareButton.apply(style)
         emptyLabel.textColor = style.comment
         followButton.configuration = style.capsuleConfiguration(
@@ -336,10 +346,21 @@ final class AudioLyricsPlayerViewController: UIViewController {
         }, for: .primaryActionTriggered)
 
         titleLabel.font = UIFont.scaled(.subheadline, .semibold)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textAlignment = .center
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.accessibilityIdentifier = "audioLyrics.title"
+        subtitleLabel.font = UIFont.scaled(.footnote)
+        subtitleLabel.accessibilityIdentifier = "audioLyrics.subtitle"
+        for label in [titleLabel, subtitleLabel] {
+            label.adjustsFontForContentSizeCategory = true
+            label.textAlignment = .center
+            label.lineBreakMode = .byTruncatingTail
+        }
+        // Title over artist and album, centered between the header controls.
+        titleStack.axis = .vertical
+        titleStack.spacing = 1
+        titleStack.addArrangedSubview(titleLabel)
+        titleStack.addArrangedSubview(subtitleLabel)
+        titleStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         languageButton.showsMenuAsPrimaryAction = true
         languageButton.accessibilityLabel = String(localized: "Lyrics language")
@@ -359,7 +380,6 @@ final class AudioLyricsPlayerViewController: UIViewController {
                 })
             },
         ])
-        let languageSlot = UIView()
         languageButton.translatesAutoresizingMaskIntoConstraints = false
         languageSlot.addSubview(languageButton)
         NSLayoutConstraint.activate([
@@ -376,7 +396,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
         headerStack.axis = .horizontal
         headerStack.alignment = .center
         headerStack.spacing = 8
-        for subview in [backButton, doneButton, titleLabel, stopButton, languageSlot, shareButton] {
+        for subview in [backButton, doneButton, titleStack, stopButton, languageSlot, shareButton] {
             headerStack.addArrangedSubview(subview)
         }
     }
@@ -385,7 +405,12 @@ final class AudioLyricsPlayerViewController: UIViewController {
         let config = configuration
         backButton.isHidden = !config.usesNavigationBackButton
         doneButton.isHidden = config.usesNavigationBackButton || !config.showsCloseButton
-        titleLabel.text = config.titlePresentation.showsInternalTitle ? config.title : nil
+        let label = config.trackLabel ?? AudioTrackLabel(fileName: config.title, info: nil)
+        // A host that shows the file name in its own chrome still gets the tag title here.
+        let showsTitle = config.titlePresentation.showsInternalTitle || !label.titleIsFileName
+        titleLabel.text = showsTitle ? label.title : nil
+        subtitleLabel.text = label.subtitle
+        subtitleLabel.isHidden = label.subtitle == nil
         // File browser embeds this player with the shared service and no close
         // control. Stop belongs only on presented Now Playing chrome so it cannot
         // kill unrelated playback.
@@ -404,6 +429,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
     private func applyLanguageControl() {
         guard let timedText = resolvedTimedText, timedText.showsLanguageControl else {
             languageButton.isHidden = true
+            languageSlot.isHidden = true
             return
         }
         let label = timedText.tracks.indices.contains(resolvedTrackIndex)
@@ -420,6 +446,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
         languageButton.configuration = configuration
         languageButton.accessibilityValue = label
         languageButton.isHidden = false
+        languageSlot.isHidden = false
     }
 
     private func applyTransport() {
@@ -429,7 +456,8 @@ final class AudioLyricsPlayerViewController: UIViewController {
             itemID: config.itemID,
             audioPlayer: config.audioPlayer,
             play: { config.play(playbackText()) },
-            openFile: config.openFile
+            openFile: config.openFile,
+            details: config.trackLabel?.details
         ))
     }
 

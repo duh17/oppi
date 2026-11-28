@@ -8,6 +8,8 @@ struct ChatReaderNavTarget: Hashable, Identifiable {
 
 struct AudioLyricsReaderContent {
     let title: String
+    /// The file's tags, when its headers were read; the player names the clip from them.
+    var trackLabel: AudioTrackLabel? = nil
     let lyrics: String?
     let itemID: String
     let audioPlayer: AudioPlayerService?

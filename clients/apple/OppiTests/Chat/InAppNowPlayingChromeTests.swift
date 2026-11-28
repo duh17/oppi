@@ -817,10 +817,9 @@ private func nestedAudioStripFixture(
     let strip = NativeAudioPlayerStripView(frame: wrapper.bounds)
     strip.apply(
         itemID: itemID,
-        title: "Reply",
+        label: AudioTrackLabel(fileName: "Reply", info: nil),
         durationSeconds: 4,
         audioPlayer: nil,
-        showsTitle: true,
         isUnavailable: false,
         onPlay: {},
         onExpand: {}

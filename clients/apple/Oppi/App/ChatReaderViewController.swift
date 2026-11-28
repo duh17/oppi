@@ -294,6 +294,7 @@ final class ChatReaderViewController: UIViewController, NavigationBarHiding {
         case .audioLyrics(let spec):
             mounted = AudioLyricsPlayerViewController(configuration: .init(
                 title: spec.title,
+                trackLabel: spec.trackLabel,
                 lyrics: spec.lyrics,
                 itemID: spec.itemID,
                 audioPlayer: spec.audioPlayer,

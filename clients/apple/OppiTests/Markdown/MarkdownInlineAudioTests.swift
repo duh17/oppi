@@ -587,10 +587,9 @@ struct MarkdownInlineAudioTests {
         func apply(duration: TimeInterval?) {
             strip.apply(
                 itemID: "audio-1",
-                title: "clip.wav",
+                label: AudioTrackLabel(fileName: "clip.wav", info: nil),
                 durationSeconds: duration,
                 audioPlayer: AudioPlayerService(),
-                showsTitle: true,
                 isUnavailable: false,
                 onPlay: {},
                 onExpand: {}
@@ -618,8 +617,8 @@ struct MarkdownInlineAudioTests {
         func strip(_ itemID: String, duration: TimeInterval) throws -> (UILabel, UIProgressView) {
             let strip = NativeAudioPlayerStripView()
             strip.apply(
-                itemID: itemID, title: "\(itemID).wav", durationSeconds: duration,
-                audioPlayer: player, showsTitle: true, isUnavailable: false,
+                itemID: itemID, label: AudioTrackLabel(fileName: "\(itemID).wav", info: nil), durationSeconds: duration,
+                audioPlayer: player, isUnavailable: false,
                 onPlay: {}, onExpand: {}
             )
             let time = try #require(timelineAllLabels(in: strip).first {
@@ -653,8 +652,8 @@ struct MarkdownInlineAudioTests {
         player._setProgressForTesting(currentTime: 0, duration: 120)
         let strip = NativeAudioPlayerStripView(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         strip.apply(
-            itemID: "audio-1", title: "audio-1.wav", durationSeconds: 120,
-            audioPlayer: player, showsTitle: true, isUnavailable: false,
+            itemID: "audio-1", label: AudioTrackLabel(fileName: "audio-1.wav", info: nil), durationSeconds: 120,
+            audioPlayer: player, isUnavailable: false,
             onPlay: {}, onExpand: {}
         )
         strip.updatePropertiesIfNeeded()
@@ -696,10 +695,9 @@ struct MarkdownInlineAudioTests {
         let strip = NativeAudioPlayerStripView()
         strip.apply(
             itemID: "audio-1",
-            title: "clip.m4a",
+            label: AudioTrackLabel(fileName: "clip.m4a", info: nil),
             durationSeconds: 12,
             audioPlayer: nil,
-            showsTitle: true,
             isUnavailable: false,
             onPlay: {},
             onExpand: {}

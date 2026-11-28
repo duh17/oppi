@@ -6,6 +6,7 @@ final class NativeAudioPlayerStripView: UIView {
     private let playButton = UIButton(type: .system)
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
     private let timeLabel = UILabel()
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let expandButton = UIButton(type: .system)
@@ -17,7 +18,6 @@ final class NativeAudioPlayerStripView: UIView {
     private var durationSeconds: TimeInterval?
     private var onPlay: (() -> Void)?
     private var onExpand: (() -> Void)?
-    private var showsTitle = true
     private var isUnavailable = false
 
     override init(frame: CGRect) {
@@ -39,12 +39,12 @@ final class NativeAudioPlayerStripView: UIView {
         CGSize(width: UIView.noIntrinsicMetric, height: MarkdownInlineAudioLayout.compactHeight)
     }
 
+    /// `label` names the clip (title over artist and album); nil shows no name.
     func apply(
         itemID: String,
-        title: String?,
+        label: AudioTrackLabel?,
         durationSeconds: TimeInterval?,
         audioPlayer: AudioPlayerService?,
-        showsTitle: Bool,
         isUnavailable: Bool,
         onPlay: @escaping () -> Void,
         onExpand: @escaping () -> Void
@@ -52,7 +52,6 @@ final class NativeAudioPlayerStripView: UIView {
         playbackItemID = itemID
         self.audioPlayer = audioPlayer
         self.durationSeconds = durationSeconds
-        self.showsTitle = showsTitle
         self.isUnavailable = isUnavailable
         self.onPlay = onPlay
         self.onExpand = onExpand
@@ -60,6 +59,8 @@ final class NativeAudioPlayerStripView: UIView {
         playButton.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.play"
         expandButton.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.expand"
         timeLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.time"
+        titleLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.title"
+        subtitleLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.subtitle"
 
         let palette = ThemeRuntimeState.currentPalette()
         backgroundColor = palette.ui.bgDark
@@ -68,13 +69,19 @@ final class NativeAudioPlayerStripView: UIView {
         loadingIndicator.color = palette.ui.comment
         expandButton.tintColor = palette.ui.fg
         titleLabel.textColor = palette.ui.fg
+        subtitleLabel.textColor = palette.ui.comment
         timeLabel.textColor = palette.ui.comment
         progressView.progressTintColor = palette.ui.fg
         progressView.trackTintColor = palette.ui.comment.withAlphaComponent(0.25)
         unavailableLabel.textColor = palette.ui.comment
 
-        titleLabel.text = title
-        titleLabel.isHidden = !showsTitle || (title?.isEmpty ?? true) || isUnavailable
+        titleLabel.text = label?.title
+        // Generated clips share prefixes (`take-4bit-overlap`, `take-4bit-stream`):
+        // a file name keeps its distinguishing end visible. A tag title reads from the start.
+        titleLabel.lineBreakMode = label?.titleIsFileName == false ? .byTruncatingTail : .byTruncatingMiddle
+        titleLabel.isHidden = (label?.title.isEmpty ?? true) || isUnavailable
+        subtitleLabel.text = label?.subtitle
+        subtitleLabel.isHidden = titleLabel.isHidden || label?.subtitle == nil
         unavailableLabel.isHidden = !isUnavailable
         playButton.isHidden = isUnavailable
         timeLabel.isHidden = isUnavailable
@@ -103,10 +110,13 @@ final class NativeAudioPlayerStripView: UIView {
 
         titleLabel.font = .preferredFont(forTextStyle: .subheadline)
         titleLabel.adjustsFontForContentSizeCategory = true
-        // Generated clips share prefixes (`take-4bit-overlap`, `take-4bit-stream`);
-        // keep the distinguishing end visible.
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.numberOfLines = 1
+
+        subtitleLabel.font = .preferredFont(forTextStyle: .caption1)
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.numberOfLines = 1
 
         timeLabel.font = .preferredFont(forTextStyle: .caption1)
         timeLabel.adjustsFontForContentSizeCategory = true
@@ -130,12 +140,21 @@ final class NativeAudioPlayerStripView: UIView {
         unavailableLabel.text = String(localized: "Audio unavailable")
         unavailableLabel.isHidden = true
 
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for label in [titleLabel, subtitleLabel] {
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let textRow = UIStackView(arrangedSubviews: [titleLabel, timeLabel])
+        // Title over artist and album; the two lines fit the fixed 64pt card.
+        let nameColumn = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        nameColumn.axis = .vertical
+        nameColumn.spacing = 1
+        nameColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        nameColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let textRow = UIStackView(arrangedSubviews: [nameColumn, timeLabel])
         textRow.axis = .horizontal
         textRow.alignment = .center
         textRow.spacing = 8

@@ -9,6 +9,11 @@ final class AudioFileRenderer: FileRenderer {
         didSet { host?.setNeedsUpdateProperties() }
     }
     private var timedTextLoadFinished = false
+    /// The server's read of the headers: the tags name the clip under the
+    /// viewer's file-name title, and the format sits under the seek bar.
+    private var mediaInfo: MediaInfo? {
+        didSet { host?.setNeedsUpdateProperties() }
+    }
     private weak var host: FileRendererHost?
     private var player: AudioLyricsPlayerViewController?
 
@@ -31,10 +36,14 @@ final class AudioFileRenderer: FileRenderer {
     static var retention: FileRendererRetention { .keepOnReshow }
 
     func finishLoading() async {
+        // Missing headers leave the player as it is: playback does not need them.
+        async let info = try? source.loadMediaInfo()
         let result = await file.access.loadTimedText(api: file.api, path: file.path, kind: .audio)
+        let loadedInfo = await info
         guard file.isCurrent() else { return }
         timedTextLoadFinished = true
         timedText = result
+        mediaInfo = loadedInfo
     }
 
     func mount(in host: FileRendererHost) -> UIView {
@@ -85,6 +94,7 @@ final class AudioFileRenderer: FileRenderer {
         let playbackTimedTextLoader = timedTextLoadFinished ? nil : file.timedTextLoader(kind: .audio)
         return AudioLyricsPlayerViewController.Configuration(
             title: file.fileName,
+            trackLabel: mediaInfo.map { AudioTrackLabel(fileName: file.fileName, info: $0) },
             lyrics: nil,
             itemID: itemID,
             audioPlayer: audioPlayer,

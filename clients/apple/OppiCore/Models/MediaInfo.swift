@@ -30,3 +30,15 @@ struct MediaInfo: Codable, Sendable, Equatable {
     let format: Format?
     let tags: Tags?
 }
+
+extension MediaInfo {
+    /// Each section decodes on its own: a `format` or `tags` section this app
+    /// cannot read (a newer server's shape) costs that section, not the length
+    /// or the other section.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        durationSeconds = try? container.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        format = try? container.decodeIfPresent(Format.self, forKey: .format)
+        tags = try? container.decodeIfPresent(Tags.self, forKey: .tags)
+    }
+}

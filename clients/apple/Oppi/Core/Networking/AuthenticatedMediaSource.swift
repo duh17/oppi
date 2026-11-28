@@ -156,24 +156,17 @@ struct AuthenticatedMediaSource: Sendable {
         return RemoteFileHead(response: http, location: url)
     }
 
-    /// Header-derived length, without downloading audio bytes. Nil when the
-    /// source has no media-info route or the server could not read a length.
-    func loadDurationSeconds(
+    /// Header-derived length, format and tags, without downloading audio bytes.
+    /// Nil when the source has no media-info route or the body is not one;
+    /// each field the server could not read is nil.
+    func loadMediaInfo(
         configuration: URLSessionConfiguration = .ephemeral
-    ) async throws -> TimeInterval? {
+    ) async throws -> MediaInfo? {
         guard let mediaInfoURL else { return nil }
         let data = try await authenticatedGET(mediaInfoURL, configuration: configuration)
-        // A `format` or `tags` section this app cannot decode costs those fields,
-        // not the length the body states.
-        let decoder = JSONDecoder()
-        guard
-            let duration =
-                (try? decoder.decode(MediaInfo.self, from: data))?.durationSeconds
-                ?? (try? decoder.decode(MediaInfoDuration.self, from: data))?.durationSeconds,
-            duration.isFinite,
-            duration >= 0
-        else { return nil }
-        return duration
+        guard let info = try? JSONDecoder().decode(MediaInfo.self, from: data) else { return nil }
+        let duration = info.durationSeconds.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        return MediaInfo(durationSeconds: duration, format: info.format, tags: info.tags)
     }
 
     private func authenticatedGET(
@@ -295,10 +288,4 @@ enum FileDownloadError: Error, Equatable {
     /// The finished file's SHA-256 is not the one the server sent: it
     /// changed or was damaged in transfer. Nothing is kept.
     case digestMismatch
-}
-
-/// `durationSeconds` alone, for a body whose `format` or `tags` section does not
-/// decode: the length the player needs is a field of its own.
-private struct MediaInfoDuration: Decodable {
-    let durationSeconds: Double?
 }

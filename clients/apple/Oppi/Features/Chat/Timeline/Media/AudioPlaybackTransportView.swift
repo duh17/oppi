@@ -91,6 +91,8 @@ final class AudioPlaybackTransportView: UIView {
         var audioPlayer: AudioPlayerService?
         var play: () -> Void
         var openFile: (() -> Void)?
+        /// The file's format, such as `MP3 · 320 kbps`, centered under the seek bar.
+        var details: String?
     }
 
     let density: AudioPlaybackTransportDensity
@@ -112,6 +114,7 @@ final class AudioPlaybackTransportView: UIView {
     private let seekBar = AudioPlaybackSeekBar()
     private let elapsedLabel = UILabel()
     private let durationLabel = UILabel()
+    private let detailsLabel = UILabel()
     private let controls = UIStackView()
     private lazy var previousChapterButton = chapterButton(forward: false)
     private lazy var nextChapterButton = chapterButton(forward: true)
@@ -185,6 +188,7 @@ final class AudioPlaybackTransportView: UIView {
         seekBar.fillColor = style.foreground
         elapsedLabel.textColor = style.comment
         durationLabel.textColor = style.comment
+        detailsLabel.textColor = style.comment
         for button in [previousChapterButton, skipBackButton, playButton, skipForwardButton, nextChapterButton] {
             button.configuration?.baseForegroundColor = style.foreground
         }
@@ -210,6 +214,8 @@ final class AudioPlaybackTransportView: UIView {
 
     func apply(_ configuration: Configuration) {
         self.configuration = configuration
+        detailsLabel.text = configuration.details
+        detailsLabel.isHidden = configuration.details == nil
         setNeedsUpdateProperties()
     }
 
@@ -237,9 +243,31 @@ final class AudioPlaybackTransportView: UIView {
             label.font = UIFont.scaled(.caption1)
             label.adjustsFontForContentSizeCategory = true
         }
-        let times = UIStackView(arrangedSubviews: [elapsedLabel, durationLabel])
-        times.axis = .horizontal
-        times.distribution = .equalSpacing
+        detailsLabel.font = UIFont.scaled(.caption2, .medium)
+        detailsLabel.adjustsFontForContentSizeCategory = true
+        detailsLabel.textAlignment = .center
+        detailsLabel.lineBreakMode = .byTruncatingTail
+        detailsLabel.accessibilityIdentifier = "\(accessibilityPrefix).details"
+        detailsLabel.isHidden = true
+        detailsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Elapsed at the leading edge, length at the trailing edge, and the
+        // format centered between them where the times leave room.
+        let times = UIView()
+        for label in [elapsedLabel, detailsLabel, durationLabel] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            times.addSubview(label)
+        }
+        NSLayoutConstraint.activate([
+            elapsedLabel.leadingAnchor.constraint(equalTo: times.leadingAnchor),
+            elapsedLabel.topAnchor.constraint(equalTo: times.topAnchor),
+            elapsedLabel.bottomAnchor.constraint(equalTo: times.bottomAnchor),
+            durationLabel.trailingAnchor.constraint(equalTo: times.trailingAnchor),
+            durationLabel.firstBaselineAnchor.constraint(equalTo: elapsedLabel.firstBaselineAnchor),
+            detailsLabel.centerXAnchor.constraint(equalTo: times.centerXAnchor),
+            detailsLabel.centerYAnchor.constraint(equalTo: elapsedLabel.centerYAnchor),
+            detailsLabel.leadingAnchor.constraint(greaterThanOrEqualTo: elapsedLabel.trailingAnchor, constant: 8),
+            durationLabel.leadingAnchor.constraint(greaterThanOrEqualTo: detailsLabel.trailingAnchor, constant: 8),
+        ])
 
         let info = UIStackView(arrangedSubviews: [chapterTitleLabel, seekBar, times])
         info.axis = .vertical
@@ -283,6 +311,7 @@ final class AudioPlaybackTransportView: UIView {
         listeningRow.axis = .horizontal
         listeningRow.spacing = 10
 
+        openFileButton.accessibilityIdentifier = "\(accessibilityPrefix).openFile"
         openFileButton.addAction(UIAction { [weak self] _ in self?.configuration.openFile?() }, for: .primaryActionTriggered)
 
         stack.axis = .vertical

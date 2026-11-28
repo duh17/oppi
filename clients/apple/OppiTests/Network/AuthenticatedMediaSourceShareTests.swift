@@ -450,11 +450,11 @@ struct AuthenticatedMediaSourceShareTests {
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
-    @Test("clip length comes from the media-info route, not audio bytes")
-    func loadsDurationFromMediaInfo() async throws {
+    @Test("clip length and tags come from the media-info route, not audio bytes")
+    func loadsMediaInfoFromItsRoute() async throws {
         defer { AudioShareURLProtocol.handler = nil }
         let mediaInfoURL = testUnwrap(URL(string: "https://server.example.com/files/current/media-info?origin=host&path=~/a.wav"))
-        nonisolated(unsafe) var body = #"{"durationSeconds":4.32}"#
+        nonisolated(unsafe) var body = #"{"durationSeconds":4.32,"tags":{"title":"Harbor Lights"}}"#
         AudioShareURLProtocol.handler = { request in
             #expect(request.url == mediaInfoURL)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fresh-token")
@@ -479,11 +479,17 @@ struct AuthenticatedMediaSourceShareTests {
             mediaInfoURL: mediaInfoURL
         )
 
-        #expect(try await source.loadDurationSeconds(configuration: configuration) == 4.32)
+        let info = try #require(try await source.loadMediaInfo(configuration: configuration))
+        #expect(info.durationSeconds == 4.32)
+        #expect(info.tags?.title == "Harbor Lights")
 
-        // The server could not read a length: no label, no error.
+        // The server could not read the headers: nothing known, no error.
         body = "{}"
-        #expect(try await source.loadDurationSeconds(configuration: configuration) == nil)
+        #expect(try await source.loadMediaInfo(configuration: configuration) == MediaInfo(durationSeconds: nil, format: nil, tags: nil))
+
+        // A negative length is no length.
+        body = #"{"durationSeconds":-1}"#
+        #expect(try await source.loadMediaInfo(configuration: configuration)?.durationSeconds == nil)
 
         // Attachment sources have no media-info route and make no request.
         AudioShareURLProtocol.handler = { _ in throw URLError(.badURL) }
@@ -494,16 +500,16 @@ struct AuthenticatedMediaSourceShareTests {
             contentTypeHint: "audio/wav",
             sourceFileExtension: "wav"
         )
-        #expect(try await attachment.loadDurationSeconds(configuration: configuration) == nil)
+        #expect(try await attachment.loadMediaInfo(configuration: configuration) == nil)
     }
 
-    @Test("clip length survives a format or tags section the app cannot decode")
-    func keepsDurationWhenTheRestDoesNotDecode() async throws {
+    @Test("a section the app cannot decode costs only that section")
+    func keepsTheReadableSectionsWhenOneDoesNotDecode() async throws {
         defer { AudioShareURLProtocol.handler = nil }
         let mediaInfoURL = testUnwrap(URL(string: "https://server.example.com/files/current/media-info?origin=host&path=~/a.m4a"))
-        // A newer server naming a codec as a number, and a tag value as one: the
-        // whole body fails to decode as `MediaInfo` and still states the length.
-        let body = #"{"durationSeconds":2712.4,"format":{"codec":6},"tags":{"title":12}}"#
+        // A newer server naming a codec as a number: the format is lost, the
+        // length and tags are not.
+        let body = #"{"durationSeconds":2712.4,"format":{"codec":6},"tags":{"title":"Episode 12","artist":"Alex Rivera"}}"#
         AudioShareURLProtocol.handler = { _ in
             (
                 Data(body.utf8),
@@ -526,7 +532,10 @@ struct AuthenticatedMediaSourceShareTests {
             mediaInfoURL: mediaInfoURL
         )
 
-        #expect(try await source.loadDurationSeconds(configuration: configuration) == 2712.4)
+        let info = try #require(try await source.loadMediaInfo(configuration: configuration))
+        #expect(info.durationSeconds == 2712.4)
+        #expect(info.format == nil)
+        #expect(info.tags == MediaInfo.Tags(title: "Episode 12", artist: "Alex Rivera", album: nil))
     }
 }
 
