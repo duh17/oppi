@@ -1,0 +1,1 @@
+- **Server:** Expanding an old tool row in a long durable session no longer waits on a scan of the conversation's history. The server reads the one entry that holds the result, so the wait no longer grows with how far back the call is. The first lookup of an old call after a session is opened still scans once.

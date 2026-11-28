@@ -329,9 +329,136 @@ export async function readDurableSessionEntries(
 }
 
 /**
+ * Tool results one conversation remembers by call id. A tool result entry holds its output as
+ * model content, so keeping the entry id is the whole index: under a megabyte at the cap, and
+ * past it the least recently asked result leaves, whose lookup scans the history again.
+ */
+const TOOL_RESULTS_KEPT = 4096;
+
+/** Tool call id → the entry holding its result, least recently asked first. */
+class ToolResults {
+  private readonly found = new Map<string, EntryId>();
+
+  get(toolCallId: string): EntryId | undefined {
+    const entryId = this.found.get(toolCallId);
+    if (entryId === undefined) return undefined;
+    // Re-insert: the map's order is the eviction order, cheapest to keep at the newest.
+    this.found.delete(toolCallId);
+    this.found.set(toolCallId, entryId);
+    return entryId;
+  }
+
+  forget(toolCallId: string): void {
+    this.found.delete(toolCallId);
+  }
+
+  record(toolCallId: string, entryId: EntryId): void {
+    const known = this.found.get(toolCallId);
+    // A call can store more than one result (a retried tool), and the newest one is the answer,
+    // as the newest-first scan gives it. IDs rise with creation, so a smaller one is older.
+    if (known !== undefined && known >= entryId) return;
+    this.found.delete(toolCallId);
+    this.found.set(toolCallId, entryId);
+    while (this.found.size > TOOL_RESULTS_KEPT) {
+      const oldest = this.found.keys().next().value;
+      if (oldest === undefined) break;
+      this.found.delete(oldest);
+    }
+  }
+}
+
+/**
+ * Each open Harness's tool results by conversation. The store indexes entries by id alone, so a
+ * tool call id finds nothing on its own; this map is what turns one into a single-entry read.
+ * A committed entry never changes and is never removed, so nothing here goes stale: a compaction
+ * or reset moves the head only, and a fork is another conversation with its own entry. A WeakMap
+ * ties the whole thing to the Harness, whose life is the open store's.
+ */
+const toolResultsByHarness = new WeakMap<Harness, Map<ConversationId, ToolResults>>();
+
+/**
+ * Conversation `id`'s tool results in `harness`'s store.
+ */
+function toolResults(harness: Harness, id: ConversationId): ToolResults {
+  const byConversation = openIndex(harness);
+  const existing = byConversation.get(id);
+  if (existing) return existing;
+  const results = new ToolResults();
+  byConversation.set(id, results);
+  return results;
+}
+
+/**
+ * `harness`'s index map, following that store's commits from the first conversation that asks:
+ * a result written while the store is open then needs no scan. A commit observer runs
+ * synchronously and must not throw, block, or call Session APIs; it only records.
+ */
+function openIndex(harness: Harness): Map<ConversationId, ToolResults> {
+  const existing = toolResultsByHarness.get(harness);
+  if (existing) return existing;
+  const byConversation = new Map<ConversationId, ToolResults>();
+  toolResultsByHarness.set(harness, byConversation);
+  try {
+    harness.observeCommits({
+      advance: (publication) => {
+        for (const change of publication.changes) {
+          if (change.type !== "entry") continue;
+          const results = byConversation.get(change.value.conversationId);
+          const message = change.value.model?.[0];
+          if (results && message?.role === "toolResult")
+            results.record(message.toolCallId, change.value.id);
+        }
+      },
+      end: () => {},
+    });
+  } catch {
+    // A closed store fails the reads that follow anyway; the scan still answers this one.
+  }
+  return byConversation;
+}
+
+/** A result as the client is sent it: the text of `clientToolResult` and its error flag. */
+function toolOutput(
+  entry: EntryRecord,
+  toolCallId: string,
+): { text: string; isError: boolean } | null {
+  const message = entry.model?.[0];
+  if (message?.role !== "toolResult" || message.toolCallId !== toolCallId) return null;
+  const result = clientToolResult(message, entry.data);
+  return { text: extractText(result.content), isError: result.isError === true };
+}
+
+/** The one entry `entryId`, read by id rather than by scanning up to it. */
+async function entryById(
+  conversation: Conversation,
+  entryId: EntryId,
+): Promise<EntryRecord | undefined> {
+  const page = await conversation.entries(
+    { minEntryId: entryId, maxEntryId: entryId },
+    1,
+    undefined,
+    context,
+  );
+  return page.items[0];
+}
+
+/**
+ * Entries a lookup reads before it widens: the tool row a client expands is usually within a turn
+ * of the tip, where a whole 500-entry page costs tens of milliseconds on a long conversation.
+ */
+const TOOL_OUTPUT_FIRST_PAGE = 32;
+/** Entries per page once a lookup has widened past the tip. */
+const TOOL_OUTPUT_PAGE = 500;
+
+/**
  * The stored result of tool call `toolCallId`, as `findToolOutput` reads it from a Pi log: the
  * full text of the result the client is sent (`clientToolResult`) and its error flag. Null when
- * no result names that call. Reads newest-first a page at a time and stops at the match.
+ * no result names that call.
+ *
+ * A call the index knows about — anything written while the store has been open, and anything an
+ * earlier lookup passed — reads exactly one entry, so the cost does not follow the call's
+ * position in a long conversation. Anything else is found as before, newest-first a page at a
+ * time, remembering every result it passes on the way.
  */
 export async function readDurableToolOutput(
   harness: Harness,
@@ -340,16 +467,26 @@ export async function readDurableToolOutput(
 ): Promise<{ text: string; isError: boolean } | null> {
   const conversation = await harness.conversation(id, context);
   if (!conversation) return null;
+  const index = toolResults(harness, id);
+  const known = index.get(toolCallId);
+  if (known !== undefined) {
+    const entry = await entryById(conversation, known);
+    const output = entry ? toolOutput(entry, toolCallId) : null;
+    if (output) return output;
+    index.forget(toolCallId);
+  }
   let cursor;
+  let limit = TOOL_OUTPUT_FIRST_PAGE;
   do {
-    const page = await conversation.entries({}, 500, cursor, context);
+    const page = await conversation.entries({}, limit, cursor, context);
     for (const entry of page.items) {
       const message = entry.model?.[0];
-      if (message?.role !== "toolResult" || message.toolCallId !== toolCallId) continue;
-      const result = clientToolResult(message, entry.data);
-      return { text: extractText(result.content), isError: result.isError === true };
+      if (message?.role !== "toolResult") continue;
+      index.record(message.toolCallId, entry.id);
+      if (message.toolCallId === toolCallId) return toolOutput(entry, toolCallId);
     }
     cursor = page.next;
+    limit = TOOL_OUTPUT_PAGE;
   } while (cursor !== undefined);
   return null;
 }

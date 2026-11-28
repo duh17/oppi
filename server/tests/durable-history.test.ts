@@ -17,6 +17,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import {
   readDurableSearchAddition,
   readDurableSearchTranscript,
+  readDurableToolOutput,
   readDurableTrace,
   readDurableTracePage,
   readDurableTraceOutline,
@@ -89,9 +90,13 @@ async function history(options: {
   toolName?: string;
   /** Store the tool result the way pi-durable does: its diagnostics rendered into the content. */
   diagnostics?: boolean;
+  /** Store the tool result failed, as a tool that threw does. */
+  toolIsError?: boolean;
   prefix?: number;
   /** Completed turns (a user entry, then an answer no task attempts) before the crash stub. */
   answered?: number;
+  /** Completed turns after the tool result, so it sits deep in the history when later paged. */
+  after?: number;
   card?: boolean;
   image?: boolean;
   /** A compaction after "between two" that keeps the history from "between one" on. */
@@ -130,7 +135,7 @@ async function history(options: {
             { type: "text", text: "retained result" },
             ...(options.diagnostics ? [{ type: "text" as const, text: RENDERED_DIAGNOSTICS }] : []),
           ],
-          isError: false,
+          isError: options.toolIsError === true,
           timestamp: 2,
         },
       ],
@@ -148,6 +153,10 @@ async function history(options: {
         timestamp: 3,
       },
     ]);
+  for (let index = 0; index < (options.after ?? 0); index++) {
+    await append([{ role: "user", content: `later turn ${index}`, timestamp: 6 }]);
+    await append([assistant(`later answer ${index}`, "stop")]);
+  }
   await append([{ role: "user", content: "between one", timestamp: 3 }]);
   await append([{ role: "user", content: "between two", timestamp: 4 }]);
   if (options.compact)
@@ -443,4 +452,134 @@ it("stores a user photo in the attachment store and emits a media ref", async ()
     ).trace,
   );
   expect(storedPage?.media).toHaveLength(1);
+});
+
+// The phone expands a tool row wherever it sits: an old call answers with the payload the trace
+// shows, and the second lookup of it reads the result's own entry instead of the history above.
+it("finds an old tool result in a long conversation with the payload the trace shows", async () => {
+  const f = await history({
+    stopped: false,
+    tool: true,
+    diagnostics: true,
+    prefix: 200,
+    answered: 100,
+    after: 900,
+  });
+  expect(f.records.length).toBeGreaterThan(2000);
+  const output = await readDurableToolOutput(f.harness, f.id, "stub-tool");
+  const shown = (await readDurableTrace(f.harness, f.id, "full")).find(
+    (event) => event.type === "toolResult",
+  );
+  expect(shown?.toolCallId).toBe("stub-tool");
+  expect(output).toEqual({ text: shown?.output, isError: false });
+  expect(output?.text).toBe(`retained result\n${TOOL_DIAGNOSTICS[1]!.message}`);
+  expect(f.resume).not.toHaveBeenCalled();
+});
+
+it("answers a second lookup of an old tool result with one entry read", async () => {
+  const f = await history({ stopped: false, tool: true, prefix: 100, after: 600 });
+  const first = await readDurableToolOutput(f.harness, f.id, "stub-tool");
+  expect(first).toEqual({ text: "retained result", isError: false });
+  // Nothing indexed the history yet: the first lookup scans down to the result.
+  expect(await rowsRead(f)).toBeGreaterThan(500);
+  f.reads.mockClear();
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool")).toEqual(first);
+  expect(f.reads).toHaveBeenCalledTimes(1);
+  expect(await rowsRead(f)).toBe(1);
+});
+
+// A result the session writes while the store is open reaches the index through its commit, so
+// expanding that row costs one entry read even before anything else scanned the conversation.
+it("records a result committed while the store is open", async () => {
+  const f = await history({ stopped: false, tool: true });
+  // The first lookup is what starts following the store's commits.
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool")).toEqual({
+    text: "retained result",
+    isError: false,
+  });
+  await f.harness.commit(
+    (tx) =>
+      tx.appendEntry(f.id, {
+        kind: "pi.tool-result",
+        model: [
+          {
+            role: "toolResult",
+            toolCallId: "late-tool",
+            toolName: "bash",
+            content: [{ type: "text", text: "late output" }],
+            isError: false,
+            timestamp: 9,
+          },
+        ],
+      }),
+    context,
+  );
+  f.reads.mockClear();
+  expect(await readDurableToolOutput(f.harness, f.id, "late-tool")).toEqual({
+    text: "late output",
+    isError: false,
+  });
+  expect(await rowsRead(f)).toBe(1);
+});
+
+it("keeps a failed result's error flag", async () => {
+  const f = await history({
+    stopped: false,
+    tool: true,
+    toolIsError: true,
+    prefix: 100,
+    after: 500,
+  });
+  const failed = { text: "retained result", isError: true };
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool")).toEqual(failed);
+  f.reads.mockClear();
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool")).toEqual(failed);
+  expect(await rowsRead(f)).toBe(1);
+});
+
+// A compaction moves the head and leaves the entries behind it; an indexed result keeps reading
+// its own entry across one, so nothing has to invalidate the index.
+it("reads an indexed result a later compaction left behind the head", async () => {
+  const f = await history({ stopped: false, tool: true, prefix: 600, compact: true });
+  const first = await readDurableToolOutput(f.harness, f.id, "stub-tool");
+  expect(first).toEqual({ text: "retained result", isError: false });
+  f.reads.mockClear();
+  expect(await readDurableToolOutput(f.harness, f.id, "stub-tool")).toEqual(first);
+  expect(await rowsRead(f)).toBe(1);
+});
+
+// A retried tool stores more than one result for one call id. The newest answers, as the scan
+// reads them, and the index keeps that one rather than the older it reached on its way.
+it("keeps the newest result when a call stored more than one", async () => {
+  const f = await history({ stopped: false, tool: true });
+  const store = (text: string) =>
+    f.harness.commit(
+      (tx) =>
+        tx.appendEntry(f.id, {
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: "retried-tool",
+              toolName: "bash",
+              content: [{ type: "text", text }],
+              isError: false,
+              timestamp: 9,
+            },
+          ],
+        }),
+      context,
+    );
+  await store("first attempt");
+  await store("second attempt");
+  expect(await readDurableToolOutput(f.harness, f.id, "retried-tool")).toEqual({
+    text: "second attempt",
+    isError: false,
+  });
+  f.reads.mockClear();
+  expect(await readDurableToolOutput(f.harness, f.id, "retried-tool")).toEqual({
+    text: "second attempt",
+    isError: false,
+  });
+  expect(await rowsRead(f)).toBe(1);
 });
