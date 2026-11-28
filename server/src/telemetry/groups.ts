@@ -48,6 +48,10 @@ export const GROUPS = {
     label: "Server Operations",
     note: "HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle drill-down.",
   },
+  usage: {
+    label: "Feature Use",
+    note: "Opens of features that have no other usage signal: evidence for keep-or-cut decisions, not health.",
+  },
 } as const satisfies Readonly<Record<string, { label: string; note: string }>>;
 
 export type GroupKey = keyof typeof GROUPS;

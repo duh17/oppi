@@ -18,6 +18,13 @@ final class TelemetryCapture: @unchecked Sendable {
         events.filter { $0.name == name }
     }
 
+    /// The features the captured `AppFeatureOpen` events name, in order.
+    var featureOpens: [TelemetryTag.Feature] {
+        events(named: AppFeatureOpen.name).compactMap { event in
+            event.tags?["feature"].flatMap(TelemetryTag.Feature.init(rawValue:))
+        }
+    }
+
     func run<T>(
         isolation: isolated (any Actor)? = #isolation,
         _ body: () async throws -> T

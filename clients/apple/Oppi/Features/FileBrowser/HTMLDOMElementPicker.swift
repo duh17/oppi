@@ -836,6 +836,7 @@ final class HTMLDOMPickController {
 
     func enterPick() {
         guard router != nil, sourceContext != nil, host?.isRenderReady == true else { return }
+        if !isPicking { Telemetry.record(AppFeatureOpen(feature: .htmlElementPicker)) }
         resignPageEditing()
         isPicking = true
         activePickSessionID = UUID()

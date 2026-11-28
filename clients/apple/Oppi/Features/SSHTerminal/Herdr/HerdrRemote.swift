@@ -351,8 +351,12 @@ final class HerdrMonitor: SSHTerminalOverviewContent {
     private(set) var machines: [HerdrMachineState] = [.local()]
     private(set) var unavailable = false
     private(set) var focusFailure: String?
+    /// Only the overview sheet watches, so watching starting is one open of it.
     var watching = false {
-        didSet { if !watching { focusFailure = nil } }
+        didSet {
+            if !watching { focusFailure = nil }
+            if watching, !oldValue { Telemetry.record(AppFeatureOpen(feature: .herdr)) }
+        }
     }
     /// The last machine list read.
     private var saved: [HerdrMachine] = []

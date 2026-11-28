@@ -334,6 +334,24 @@ struct HTMLDOMElementAnnotationTests {
         #expect(picker.enterButtonForTesting.superview?.superview?.isHidden == true)
     }
 
+    @Test func enteringPickModeCountsOneOpenPerPickSession() async throws {
+        let fixture = try await makeFixture(html: Self.nestedFixture)
+        defer { fixture.dismiss() }
+        let picker = fixture.view.htmlDOMPickControllerForTesting
+        let capture = TelemetryCapture()
+        capture.runSync {
+            picker.enterPick()
+            picker.enterPick()
+        }
+        #expect(capture.featureOpens == [.htmlElementPicker])
+
+        capture.runSync {
+            picker.exitPick()
+            picker.enterPick()
+        }
+        #expect(capture.featureOpens == [.htmlElementPicker, .htmlElementPicker])
+    }
+
     @Test func pickShieldOwnsTouchesAndDoesNotActivatePageControls() async throws {
         let fixture = try await makeFixture(html: Self.controlFixture)
         defer { fixture.dismiss() }

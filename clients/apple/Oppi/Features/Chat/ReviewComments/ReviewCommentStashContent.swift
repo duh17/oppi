@@ -238,6 +238,8 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // One sheet per open: every caller makes a new controller.
+        Telemetry.record(AppFeatureOpen(feature: .reviewCommentStash))
         navigationItem.largeTitleDisplayMode = .never
         list.onRequestEdit = { [weak self] in self?.beginEditing($0) }
         list.onDelete = { [weak self] in self?.stash.delete($0) }

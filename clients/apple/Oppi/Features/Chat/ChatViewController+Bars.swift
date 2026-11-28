@@ -865,6 +865,7 @@ extension ChatViewController {
         let previous = model.panel
         guard previous != panel else { return }
         model.panel = panel
+        if panel == .outline { Telemetry.record(AppFeatureOpen(feature: .outline)) }
         switch previous {
         case .share?:
             cancelSharePreflight()

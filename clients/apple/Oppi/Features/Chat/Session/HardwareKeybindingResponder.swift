@@ -73,6 +73,7 @@ final class HardwareKeybindingResponder: UIView {
         guard let chord = HardwareKeybindingAdapter.chord(from: command) else { return }
         let action = HardwareKeybindingAdapter.action(for: chord, request: makeRequest())
         guard HardwareKeybindingAdapter.consumes(action), let action else { return }
+        Telemetry.record(AppFeatureOpen(feature: .keyboardShortcut))
         onAction?(action)
     }
 

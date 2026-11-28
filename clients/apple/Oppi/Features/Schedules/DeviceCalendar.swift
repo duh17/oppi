@@ -86,6 +86,12 @@ final class DeviceCalendar {
         settings.read(SettingsCatalog.experimentCalendarEvents).current == true
     }
 
+    /// Whether the calendar views show this device's events: the experiment is on and
+    /// access is given.
+    func showsEvents(settings: SettingsStore) -> Bool {
+        Self.isEnabled(settings) && access == .granted
+    }
+
     /// The device's event calendars, once access is given.
     func calendars() -> [DeviceCalendarInfo] {
         _ = generation

@@ -208,6 +208,8 @@ final class WorkspaceFileEditorViewController: UIViewController, UITextViewDeleg
             appliedKeybindings = keybindings
             keyCommandCache = nil
             if keybindings == .vim {
+                // An editor opening in Vim mode, or switched to it while open.
+                Telemetry.record(AppFeatureOpen(feature: .vimMode))
                 vim.reset(to: .normal)
             }
             vimStateDidChange()

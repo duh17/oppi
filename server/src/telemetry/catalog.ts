@@ -679,6 +679,27 @@ const TAGS = {
     description:
       "What a document read for a block: a chart's or embedded table's data file, an embedded map, or a 3D model.",
   },
+  feature: {
+    kind: "enum",
+    values: [
+      "outline",
+      "reader_task_edit",
+      "timed_text",
+      "html_element_picker",
+      "vim_mode",
+      "living_pi",
+      "game_of_life_spinner",
+      "markup_canvas",
+      "keyboard_shortcut",
+      "app_lock",
+      "scoped_lock",
+      "review_comment_stash",
+      "herdr",
+      "device_calendar",
+    ],
+    description:
+      "A feature that had no usage signal of its own: the session outline, a reader task edit, timed lyrics or transcript, the HTML element picker, Vim mode, the Living π scene, the Game of Life spinner, the markup canvas, a keyboard shortcut, an App Lock or scoped-lock prompt, the review-comment stash, the Herdr sheet, or device calendar events in Schedules.",
+  },
 } as const satisfies Readonly<Record<string, TagDef>>;
 
 export type TagKey = keyof typeof TAGS;
@@ -1454,6 +1475,17 @@ const EVENTS = {
       status: { required: true, values: ["ok", "error"] },
       error_kind: {},
     },
+  },
+
+  // ─── App: feature use ───
+  // Temporary: evidence for the keep-or-cut round. A value goes when its feature is cut or
+  // gains a signal of its own, and the event goes with the last value.
+  "app.feature_open": {
+    description:
+      "Was a feature with no other usage signal opened or turned on? One event per open or activation (a sheet, screen, or mode opening, a reader task edit, a key command run, an unlock prompt), never per frame or redraw.",
+    group: "usage",
+    fields: {},
+    tags: { feature: { required: true } },
   },
 
   // ─── App: device ───

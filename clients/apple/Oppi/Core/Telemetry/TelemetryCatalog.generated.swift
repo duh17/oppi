@@ -684,6 +684,24 @@ enum TelemetryTag {
         case map
         case model
     }
+
+    /// A feature that had no usage signal of its own: the session outline, a reader task edit, timed lyrics or transcript, the HTML element picker, Vim mode, the Living π scene, the Game of Life spinner, the markup canvas, a keyboard shortcut, an App Lock or scoped-lock prompt, the review-comment stash, the Herdr sheet, or device calendar events in Schedules.
+    enum Feature: String, Sendable, CaseIterable {
+        case outline
+        case readerTaskEdit = "reader_task_edit"
+        case timedText = "timed_text"
+        case htmlElementPicker = "html_element_picker"
+        case vimMode = "vim_mode"
+        case livingPi = "living_pi"
+        case gameOfLifeSpinner = "game_of_life_spinner"
+        case markupCanvas = "markup_canvas"
+        case keyboardShortcut = "keyboard_shortcut"
+        case appLock = "app_lock"
+        case scopedLock = "scoped_lock"
+        case reviewCommentStash = "review_comment_stash"
+        case herdr
+        case deviceCalendar = "device_calendar"
+    }
 }
 
 // MARK: - App events
@@ -3805,6 +3823,33 @@ struct AppQuickSessionCreate: TelemetryEvent {
         if let sessionEngine { values["session_engine"] = sessionEngine.rawValue }
         values["status"] = status.rawValue
         if let errorKind { values["error_kind"] = errorKind.rawValue }
+        return values
+    }
+}
+
+/// Was a feature with no other usage signal opened or turned on? One event per open or activation (a sheet, screen, or mode opening, a reader task edit, a key command run, an unlock prompt), never per frame or redraw.
+struct AppFeatureOpen: TelemetryEvent {
+    static let name = "app.feature_open"
+
+    let feature: TelemetryTag.Feature
+
+    init(
+        feature: TelemetryTag.Feature
+    ) {
+        self.feature = feature
+    }
+
+    var fieldValues: [String: Double] {
+        [:]
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["feature"] = feature.rawValue
         return values
     }
 }

@@ -20,6 +20,7 @@ final class LivingPiSceneViewController: UIViewController {
     /// press cannot stack two.
     static func present(from presenter: UIViewController) {
         guard presenter.presentedViewController == nil, let sceneURL = bundledSceneURL else { return }
+        Telemetry.record(AppFeatureOpen(feature: .livingPi))
         let scene = LivingPiSceneViewController(
             sceneURL: sceneURL,
             palette: ThemeRuntimeState.currentPalette()

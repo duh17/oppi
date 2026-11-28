@@ -180,6 +180,8 @@ final class PaperMarkupCanvasHostController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // One canvas per open: every caller makes a new host.
+        Telemetry.record(AppFeatureOpen(feature: .markupCanvas))
         let themeID = ThemeRuntimeState.currentThemeID()
         let palette = themeID.palette
         overrideUserInterfaceStyle = themeID.preferredColorScheme == .light ? .light : .dark

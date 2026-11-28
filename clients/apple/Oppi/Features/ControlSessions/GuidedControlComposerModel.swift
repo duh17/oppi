@@ -218,7 +218,10 @@ final class GuidedControlComposerModel {
 
     func toggleReviewCommentDrawer() {
         reviewCommentDrawerExpanded.toggle()
-        if reviewCommentDrawerExpanded { Self.dismissKeyboard() }
+        if reviewCommentDrawerExpanded {
+            Telemetry.record(AppFeatureOpen(feature: .reviewCommentStash))
+            Self.dismissKeyboard()
+        }
     }
 
     func presentReviewCommentStash(editing comment: ReviewComment? = nil) {

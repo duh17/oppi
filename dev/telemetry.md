@@ -267,6 +267,14 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 | `server.schedule_run` | How long did dispatching a schedule run take, and why did it fail? | `duration_ms` ms | `run_kind`*<br>`status`*: `ok`, `error`<br>`reason`: `lease_lost`, `not_found`, `launch_in_progress`, `other` | none |
 | `server.push` | How did a push send resolve, and how long did seal-and-relay take? | `send_ms` ms (optional) | `notification`*<br>`result`*: `delivered`, `gone`, `rejected`, `unavailable`, `failed`, `throttled`, `no_activity` | none |
 
+#### Feature Use
+
+Opens of features that have no other usage signal: evidence for keep-or-cut decisions, not health.
+
+| Event | Answers | Fields | Tags | Emit, storage, SLO |
+| --- | --- | --- | --- | --- |
+| `app.feature_open` | Was a feature with no other usage signal opened or turned on? One event per open or activation (a sheet, screen, or mode opening, a reader task edit, a key command run, an unlock prompt), never per frame or redraw. | none | `feature`* | none |
+
 <!-- telemetry-catalog:end -->
 
 ## Reading events

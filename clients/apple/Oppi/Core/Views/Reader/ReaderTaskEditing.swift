@@ -89,6 +89,7 @@ final class ReaderTaskEditing: ReaderTaskControlHandling {
 
     private func commit(_ transform: @escaping (String) -> String?) {
         guard allowsTaskControls else { return }
+        Telemetry.record(AppFeatureOpen(feature: .readerTaskEdit))
         isCommitting = true
         let apply = apply
         Task { @MainActor [weak self] in

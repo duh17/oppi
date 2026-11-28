@@ -76,8 +76,10 @@ final class AppWindow: UIWindow {
     }
 
     @objc func performKeyboardCommand(_ sender: UICommand) {
-        guard let id = sender.propertyList as? String, let command = KeyboardCommand(id: id) else { return }
-        commandSurface?.resolve(command)?.run()
+        guard let id = sender.propertyList as? String, let command = KeyboardCommand(id: id),
+              let resolved = commandSurface?.resolve(command) else { return }
+        Telemetry.record(AppFeatureOpen(feature: .keyboardShortcut))
+        resolved.run()
     }
 
     /// The menu item is on only while its owner is available, and says what it

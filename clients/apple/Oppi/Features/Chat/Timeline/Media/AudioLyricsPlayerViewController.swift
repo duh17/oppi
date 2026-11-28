@@ -43,6 +43,9 @@ final class AudioLyricsPlayerViewController: UIViewController {
     private var transcriptPalette: AudioTranscriptPalette?
     private var renderedCurrentIndex: Int??
     private var showsFollowButton = false
+    /// This player has shown timed text: it counts as one open of follow-along,
+    /// however often its content is rebuilt.
+    private var recordedTimedTextOpen = false
 
     private let headerStack = UIStackView()
     private lazy var backButton = makeAudioIconButton(
@@ -242,6 +245,10 @@ final class AudioLyricsPlayerViewController: UIViewController {
         applyLanguageControl()
 
         let isEmpty = lines.isEmpty
+        if !isEmpty, !recordedTimedTextOpen {
+            recordedTimedTextOpen = true
+            Telemetry.record(AppFeatureOpen(feature: .timedText))
+        }
         let isScript = AudioReaderCast.isScript(lines)
         emptyLabel.isHidden = !isEmpty
         transcriptFade.isHidden = isEmpty

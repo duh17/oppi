@@ -66,6 +66,7 @@ extension ChatViewController {
         model.reviewCommentDrawerExpanded = next.commentsExpanded
         model.nowPlayingDrawerExpanded = next.nowPlayingExpanded
         if model.reviewCommentDrawerExpanded {
+            Telemetry.record(AppFeatureOpen(feature: .reviewCommentStash))
             // Extension panels own their selection; ask both placements to
             // collapse without hiding their pills or resetting their content.
             model.extensionDrawerCollapseRequestID &+= 1

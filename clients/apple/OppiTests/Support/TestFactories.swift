@@ -56,7 +56,8 @@ func makeTestAppRoot(
     sessionRows: SessionRowDisplayStore = SessionRowDisplayStore(fixed: SessionRowDisplay()),
     liveVoiceCalls: LiveVoiceCallCenter = LiveVoiceCallCenter(),
     settings: SettingsStore? = nil,
-    serverSettings: ((String) -> SettingsStore)? = nil
+    serverSettings: ((String) -> SettingsStore)? = nil,
+    deviceCalendar: DeviceCalendar = DeviceCalendar()
 ) -> AppRootEnvironment {
     let coordinator = coordinator ?? ConnectionCoordinator(serverStore: ServerStore())
     if let settings { coordinator.deviceSettings = settings }
@@ -73,7 +74,8 @@ func makeTestAppRoot(
         ),
         chatReaderPayloadStore: ChatReaderPayloadStore(),
         sessionRows: sessionRows,
-        liveVoiceCalls: liveVoiceCalls
+        liveVoiceCalls: liveVoiceCalls,
+        deviceCalendar: deviceCalendar
     )
 }
 

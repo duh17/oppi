@@ -25,6 +25,9 @@ final class GameOfLifeUIView: UIView {
 
     private let golLayer: GameOfLifeLayer
     nonisolated(unsafe) private var timer: Timer?
+    /// This spinner has started once: one open of the Game of Life spinner,
+    /// however often it pauses and resumes.
+    private var recordedOpen = false
 
     // MARK: - Init
 
@@ -91,6 +94,10 @@ final class GameOfLifeUIView: UIView {
 
     private func startAnimation() {
         guard timer == nil else { return }
+        if !recordedOpen {
+            recordedOpen = true
+            Telemetry.record(AppFeatureOpen(feature: .gameOfLifeSpinner))
+        }
         timer = Timer.scheduledTimer(
             timeInterval: Self.tickInterval,
             target: self,

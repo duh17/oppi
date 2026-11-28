@@ -44,6 +44,8 @@ final class SchedulesViewController: UIViewController {
     private var listError: String?
     private var calendarError: String?
     private var hasAppeared = false
+    /// A calendar view on screen shows this device's events (the Calendar Events experiment).
+    private var showsDeviceEvents = false
 
     /// One connection's calendar: one model shared by the Day, the Week, and the Month.
     private struct CalendarViews {
@@ -136,6 +138,13 @@ final class SchedulesViewController: UIViewController {
         // shows what is loaded.
         if hasAppeared, mode == .list { list.setNeedsLoad() }
         hasAppeared = true
+        // The pass that counts a calendar showing the device's events (`showsDeviceEvents`).
+        setNeedsUpdateProperties()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        showsDeviceEvents = false
     }
 
     override func viewDidLayoutSubviews() {
@@ -177,6 +186,14 @@ final class SchedulesViewController: UIViewController {
             }
         }
         show(child)
+        // One open of Calendar Events each time a calendar on screen starts to show the
+        // device's events: switching between Day, Week, and Month is not another.
+        let showsDeviceEvents = mode != .list && viewIfLoaded?.window != nil
+            && root.deviceCalendar.showsEvents(settings: root.settings)
+        if showsDeviceEvents, !self.showsDeviceEvents {
+            Telemetry.record(AppFeatureOpen(feature: .deviceCalendar))
+        }
+        self.showsDeviceEvents = showsDeviceEvents
 
         applySegments(wide: wide, mode: mode)
         navigationItem.titleView = modeControl

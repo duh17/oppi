@@ -400,6 +400,7 @@ final class AppLockService {
         var began = false
         update { began = $0.beginUnlock() }
         guard began else { return false }
+        Telemetry.record(AppFeatureOpen(feature: .appLock))
         unlockFailed = false
 
         let task = Task { @MainActor [authenticator, sshApprovals] in
@@ -437,6 +438,7 @@ final class AppLockService {
     func authorizeProtectedAction(reason: String) async -> Bool {
         refreshStoredTimeoutAfterProtectedData()
         guard machine.isEnabled else { return true }
+        Telemetry.record(AppFeatureOpen(feature: .appLock))
         protectedAuthenticationsInFlight += 1
         defer { protectedAuthenticationsInFlight -= 1 }
         switch await authenticator(reason, LAContext()) {
@@ -461,6 +463,7 @@ final class AppLockService {
     /// scope.
     func authenticateScopedUnlock(reason: String) async -> Bool {
         guard !requiresUnlock() else { return false }
+        Telemetry.record(AppFeatureOpen(feature: .scopedLock))
         protectedAuthenticationsInFlight += 1
         defer { protectedAuthenticationsInFlight -= 1 }
         switch await authenticator(reason, LAContext()) {
