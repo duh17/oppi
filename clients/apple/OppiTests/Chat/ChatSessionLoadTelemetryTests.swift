@@ -16,21 +16,23 @@ struct ChatSessionLoadTelemetryTests {
     ) async -> TelemetryCapture {
         let gate = FetchGate()
         let sessionId = "load-telemetry-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadCatchUpForTesting = { _, _ in nil }
-        manager._fetchSessionTraceForTesting = { _, _ in
+        let history = FakeChatSessionHistory()
+        history.catchUp = { _ in throw URLError(.timedOut) }
+        history.latestTrace = {
             await gate.wait()
-            return (
-                makeTestSession(id: sessionId, workspaceId: "w1", status: .ready),
-                [TraceEvent(
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: "w1", status: .ready),
+                trace: [TraceEvent(
                     id: "t1", type: .user, timestamp: "2026-02-11T00:00:00Z", text: "Hello",
                     tool: nil, args: nil, output: nil, toolCallId: nil, toolName: nil,
                     isError: nil, thinking: nil
-                )]
+                )],
+                page: nil
             )
         }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
+        let streams = ScriptedStreamFactory()
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [.init(seq: nil, currentSeq: 5)]
         manager._consumeInboundMetaForTesting = {
             guard !inboundMetaQueue.isEmpty else { return nil }

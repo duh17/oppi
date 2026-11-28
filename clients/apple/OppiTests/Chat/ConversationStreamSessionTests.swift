@@ -1330,12 +1330,11 @@ private final class Harness {
     private var connectTask: Task<Void, Never>?
 
     init(engine: SessionEngine = .durable) {
-        manager = ChatSessionManager(sessionId: sessionId)
+        manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var session = makeTestSession(id: sessionId, workspaceId: "w1", status: .ready)
         session.engine = engine
         self.session = session
         manager._streamSessionForTesting = { [streams] _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
         connection._sendMessageForTesting = { [weak self] message in self?.sent.append(message) }
         store.upsert(session)
     }

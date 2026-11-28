@@ -463,8 +463,12 @@ struct ExtensionSurfaceCompositeViewsTests {
     private func chatWithStripPill(_ sessionId: String) async throws -> StripPillChat {
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         connection.sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
-        let chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: SceneNavigation())
-        chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
+        let chat = ChatViewController(
+            sessionId: sessionId,
+            connection: connection,
+            navigation: SceneNavigation(),
+            historyPort: FakeChatSessionHistory()
+        )
         connection.extensionSurfaces.apply(try surface("status-card.json"), sessionId: sessionId)
         let window = makeSceneWindow()
         window.traitOverrides.appRootEnvironment = makeTestAppRoot()

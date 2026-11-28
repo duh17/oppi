@@ -30,7 +30,7 @@ Part of [Oppi client architecture](../architecture-client.md).
 
 ## Focused session
 
-`ChatSessionManager` (`OppiCore/Runtime/`) owns the session's reducer, coalescer, and tool-call correlator, sequences cache → paged trace → catch-up, and imports no app service or UI framework. `IOSChatSessionRuntimeAdapter` classifies iOS trace-page 404/405/409 fallback.
+`ChatSessionManager` (`OppiCore/Runtime/`) owns the session's reducer, coalescer, and tool-call correlator, sequences cache → paged trace → catch-up, and imports no app service or UI framework. `IOSChatSessionRuntimeAdapter` classifies iOS trace-page 404/405/409 fallback. Tests script history through the port: `FakeChatSessionHistory` passed as `historyPort:` (`ChatViewController` takes it too).
 
 - First connect seeds sequence tracking; reconnect uses catch-up. A ring miss (`live: true`, `catchUpComplete: false`) or no ring (`live: false`) repairs from trace history; `live: false` does not persist the response cursor. A missing session is 404.
 - A send while the chat reads busy goes as `prompt` with `streamingBehavior`, never bare `steer`/`follow_up`: the turn may have ended by the time the server reads it.

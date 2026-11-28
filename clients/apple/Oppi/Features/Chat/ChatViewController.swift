@@ -218,7 +218,8 @@ final class ChatViewController: UIViewController {
         workspaceIdHint: String? = nil,
         routeScope: SessionRouteScope? = nil,
         initialInputText: String = "",
-        initialPendingFiles: [PendingFileReference] = []
+        initialPendingFiles: [PendingFileReference] = [],
+        historyPort: (any ChatSessionHistoryPort)? = nil
     ) {
         self.sessionId = sessionId
         self.connection = connection
@@ -231,7 +232,8 @@ final class ChatViewController: UIViewController {
         let manager = ChatSessionManager(
             sessionId: sessionId,
             workspaceIdHint: workspaceIdHint,
-            routeScope: routeScope
+            routeScope: routeScope,
+            historyPort: historyPort
         )
         sessionManager = manager
         // Busy comes from this session's status before any appearance or stream:

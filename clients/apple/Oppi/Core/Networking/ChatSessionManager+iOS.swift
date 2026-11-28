@@ -5,17 +5,19 @@ import Foundation
 /// Existing callers keep the same type name and connection/store arguments;
 /// this layer only binds those app services to the three OppiCore ports.
 extension ChatSessionManager {
+    /// `historyPort` nil reads history through the bound connection and the timeline cache.
     convenience init(
         sessionId: String,
         workspaceIdHint: String? = nil,
-        routeScope: SessionRouteScope? = nil
+        routeScope: SessionRouteScope? = nil,
+        historyPort: (any ChatSessionHistoryPort)? = nil
     ) {
         let adapter = IOSChatSessionRuntimeAdapter()
         self.init(
             sessionId: sessionId,
             workspaceIdHint: workspaceIdHint,
             routeScope: routeScope,
-            historyPort: adapter,
+            historyPort: historyPort ?? adapter,
             focusedStreamPort: adapter,
             effectsStatePort: adapter,
             reducer: TimelineReducer(environment: .app()),
@@ -131,7 +133,7 @@ extension ChatSessionManager {
         connection: ServerConnection,
         sessionStore: SessionStore
     ) {
-        guard let adapter = historyPort as? IOSChatSessionRuntimeAdapter else {
+        guard let adapter = effectsStatePort as? IOSChatSessionRuntimeAdapter else {
             preconditionFailure("ChatSessionManager was not constructed with the iOS runtime adapter")
         }
         adapter.bind(connection: connection, sessionStore: sessionStore)

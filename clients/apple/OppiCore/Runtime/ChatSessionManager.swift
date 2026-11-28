@@ -197,26 +197,8 @@ final class ChatSessionManager {
     /// Test seam: inject a scripted event stream with in-band metadata.
     var _streamEventsForTesting: ((String) -> AsyncStream<SessionStreamEvent>?)?
 
-    /// Test seam: override history loading to validate reconnect behavior
-    /// without performing REST requests.
-    var _loadHistoryForTesting: ((_ cachedEventCount: Int?, _ cachedLastEventId: String?) async -> (eventCount: Int, lastEventId: String?)?)?
-
-    /// Test seam: override event catch-up loading
-    /// (`/workspaces/:workspaceId/sessions/:id/events?since=`).
-    var _loadCatchUpForTesting: ((_ since: Int, _ currentSeq: Int) async -> ChatSessionCatchUpResponse?)?
-
     /// Test seam: attach inbound sequence metadata to `_streamSessionForTesting` events.
     var _consumeInboundMetaForTesting: (() -> InboundStreamMeta?)?
-
-    /// Test seam: override trace fetch for lifecycle snapshot flush.
-    var _fetchTraceSnapshotForTesting: (() async -> [TraceEvent]?)?
-
-    /// Test seam: override session trace fetch used by loadHistory.
-    /// Lets tests exercise real history-apply logic without network.
-    var _fetchSessionTraceForTesting: ((_ routeScope: SessionRouteScope, _ sessionId: String) async throws -> (Session, [TraceEvent]))?
-
-    /// Test seam: override trace save destination for lifecycle snapshot flush.
-    var _saveTraceSnapshotForTesting: (([TraceEvent]) async -> Void)?
 
 #if DEBUG
     // periphery:ignore - shortens deterministic retry tests without changing
@@ -1177,8 +1159,7 @@ final class ChatSessionManager {
                 if startConversationStreamIfOffered(for: session, meta: inboundMeta) {
                     log.warning("First connect attached the conversation stream for \(self.sessionId)")
                 } else if let currentSeq = inboundMeta?.currentSeq {
-                    let canFetchCatchUp = _loadCatchUpForTesting != nil || historyPort.canFetchCatchUp
-                    if canFetchCatchUp {
+                    if historyPort.canFetchCatchUp {
                         let outcome = await performCatchUpIfNeeded(
                             currentSeq: currentSeq,
                             runtimeEpoch: inboundMeta?.runtimeEpoch,
@@ -1424,9 +1405,6 @@ final class ChatSessionManager {
             // The replica is current; no trace fetch.
             trace = conversationStream.committedEvents
             page = nil
-        } else if let fetchHook = _fetchTraceSnapshotForTesting {
-            trace = await fetchHook()
-            page = tracePage
         } else if historyPort.canFetchRemoteHistory {
             guard let routeScope = resolveRouteScope() else {
                 log.debug("Snapshot flush skipped for \(self.sessionId): missing route scope")
@@ -1453,15 +1431,11 @@ final class ChatSessionManager {
             return
         }
 
-        if let saveHook = _saveTraceSnapshotForTesting {
-            await saveHook(trace)
-        } else {
-            await historyPort.saveCachedTrace(
-                sessionId: sessionId,
-                events: trace,
-                page: page
-            )
-        }
+        await historyPort.saveCachedTrace(
+            sessionId: sessionId,
+            events: trace,
+            page: page
+        )
 
         tracePage = page
         latestTraceSignature = TraceSignature(eventCount: trace.count, lastEventId: trace.last?.id)
@@ -1768,9 +1742,7 @@ final class ChatSessionManager {
 
         case .fetchSince(let since):
             let response: ChatSessionCatchUpResponse?
-            if let catchUpHook = _loadCatchUpForTesting {
-                response = await catchUpHook(since, currentSeq)
-            } else if let routeScope = resolveRouteScope() {
+            if let routeScope = resolveRouteScope() {
                 response = try? await historyPort.fetchCatchUp(
                     scope: routeScope,
                     sessionId: sessionId,
@@ -2254,22 +2226,14 @@ final class ChatSessionManager {
         let traceFetchStartedMs = ChatSessionRuntimeTelemetryTracker.nowMs()
 
         do {
-            let session: Session
-            let trace: [TraceEvent]
-            let page: TracePageMetadata?
-            if let fetchHook = _fetchSessionTraceForTesting {
-                (session, trace) = try await fetchHook(routeScope, sessionId)
-                page = nil
-            } else {
-                let snapshot = try await historyPort.fetchLatestTrace(
-                    scope: routeScope,
-                    sessionId: sessionId,
-                    previewBytes: Self.tracePagePreviewBytes
-                )
-                session = snapshot.session
-                trace = snapshot.trace
-                page = snapshot.page
-            }
+            let snapshot = try await historyPort.fetchLatestTrace(
+                scope: routeScope,
+                sessionId: sessionId,
+                previewBytes: Self.tracePagePreviewBytes
+            )
+            let session = snapshot.session
+            let trace = snapshot.trace
+            let page = snapshot.page
 
             effectsStatePort.recordTelemetry(
                 .traceFetch(
@@ -2601,7 +2565,6 @@ final class ChatSessionManager {
         let cachedEventCount = cachedSignature?.eventCount
         let cachedLastEventId = cachedSignature?.lastEventId
         let replayID = UUID()
-        let presentationReloadMarker = coalescer.presentationTraceReloadMarker
         activeHistoryReplayID = replayID
         reducer.beginHistoryReplayBuffer(id: replayID)
 
@@ -2610,25 +2573,7 @@ final class ChatSessionManager {
             guard generation == self.connectionGeneration else { return }
 
             var didSucceed = false
-            if let loadHook = self._loadHistoryForTesting {
-                let signature = await loadHook(cachedEventCount, cachedLastEventId)
-                guard !Task.isCancelled else { return }
-                guard generation == self.connectionGeneration else { return }
-                self.reducer.discardHistoryReplayBuffer(id: replayID)
-                if self.activeHistoryReplayID == replayID {
-                    self.activeHistoryReplayID = nil
-                }
-                if let signature {
-                    self.latestTraceSignature = TraceSignature(
-                        eventCount: signature.eventCount,
-                        lastEventId: signature.lastEventId
-                    )
-                    // Overflow/paused-mutation recovery stays armed until a
-                    // successful load. Failed hooks must not clear the flag.
-                    self.coalescer.acknowledgePresentationTraceReload(ifMarker: presentationReloadMarker)
-                    didSucceed = true
-                }
-            } else if self.historyPort.canFetchRemoteHistory {
+            if self.historyPort.canFetchRemoteHistory {
                 if let freshSignature = await self.loadHistory(
                     cachedEventCount: cachedEventCount,
                     cachedLastEventId: cachedLastEventId,
@@ -2673,20 +2618,6 @@ final class ChatSessionManager {
         cancelHistoryReload()
         if conversationStream != nil {
             return await reattachConversationStream()
-        }
-
-        if let loadHook = _loadHistoryForTesting {
-            let presentationReloadMarker = coalescer.presentationTraceReloadMarker
-            guard let signature = await loadHook(nil, nil) else {
-                return false
-            }
-
-            latestTraceSignature = TraceSignature(
-                eventCount: signature.eventCount,
-                lastEventId: signature.lastEventId
-            )
-            coalescer.acknowledgePresentationTraceReload(ifMarker: presentationReloadMarker)
-            return true
         }
 
         guard historyPort.canFetchRemoteHistory else {

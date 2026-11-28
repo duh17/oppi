@@ -36,12 +36,11 @@ struct ChatSessionManagerTests {
 
     @Test func onlyRegistryDeclaredSettingsCanApplyVoiceMode() async {
         let sessionId = "voice-fact-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1", status: .busy))
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            (makeTestSession(id: sessionId, workspaceId: "w1", status: .busy), [])
-        }
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let store = SessionStore()
@@ -136,10 +135,9 @@ struct ChatSessionManagerTests {
 
     @Test func swiftUITaskCancelDoesNotRestartConnectLoopWhileStreaming() async {
         let sessionId = "covered-loop-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -189,11 +187,10 @@ struct ChatSessionManagerTests {
 
     @Test func releasingRuntimeLeaseDisconnectsLiveConnectLoop() async {
         let sessionId = "lease-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -228,14 +225,13 @@ struct ChatSessionManagerTests {
 
     @Test func releasingRuntimeLeaseForStoppedChatClearsStillOwnedFocus() async {
         let sessionId = "stopped-lease-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var lease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: manager)
         var streamCreated = false
         manager._streamSessionForTesting = { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -277,12 +273,11 @@ struct ChatSessionManagerTests {
 
     @Test func cleanupDoesNotStealNewerSessionFocusAfterStoppedConnect() async {
         let sessionId = "stopped-cleanup-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         manager._streamSessionForTesting = { _ in
             Issue.record("Stopped connect must not open a stream")
             return AsyncStream { $0.finish() }
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -319,32 +314,34 @@ struct ChatSessionManagerTests {
         #expect(manager.connectionGeneration == 2)
     }
 
-    @Test func forceHistoryReloadUsesTestingHookAndMarksSyncSucceeded() async {
-        let manager = ChatSessionManager(sessionId: "force-reload-success")
-        let connection = ServerConnection()
+    @Test func forceHistoryReloadAppliesTheLatestTrace() async {
+        let session = makeTestSession(id: "force-reload-success", workspaceId: "w1")
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: session, trace: [
+            makeTraceEvent(id: "u1", type: .user, text: "Hello"),
+            makeTraceEvent(id: "a1", text: "Hi"),
+        ])
+        let manager = ChatSessionManager(sessionId: session.id, historyPort: history)
         let sessionStore = SessionStore()
-
-        var capturedCachedEventCount: Int?
-        var capturedCachedLastEventId: String?
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            capturedCachedEventCount = cachedEventCount
-            capturedCachedLastEventId = cachedLastEventId
-            return (eventCount: 42, lastEventId: "evt-42")
-        }
+        sessionStore.upsert(session)
 
         let reloaded = await manager.forceHistoryReload(
-            connection: connection,
+            connection: ServerConnection(),
             sessionStore: sessionStore
         )
 
         #expect(reloaded)
-        #expect(capturedCachedEventCount == nil)
-        #expect(capturedCachedLastEventId == nil)
+        #expect(manager.reducer.items.map(\.id) == ["u1", "a1"])
     }
 
-    @Test func forceHistoryReloadReturnsFalseWhenTestingHookReturnsNil() async {
-        let manager = ChatSessionManager(sessionId: "force-reload-failure")
-        manager._loadHistoryForTesting = { _, _ in nil }
+    @Test func forceHistoryReloadReturnsFalseWhenTheTraceFetchFails() async {
+        let history = FakeChatSessionHistory()
+        history.latestTrace = { throw URLError(.timedOut) }
+        let manager = ChatSessionManager(
+            sessionId: "force-reload-failure",
+            workspaceIdHint: "w1",
+            historyPort: history
+        )
 
         let reloaded = await manager.forceHistoryReload(
             connection: ServerConnection(),
@@ -352,9 +349,10 @@ struct ChatSessionManagerTests {
         )
 
         #expect(reloaded == false)
+        #expect(history.latestTraceFetches == 1)
     }
 
-    @Test func forceHistoryReloadFailsWithoutAPIClientWhenNoTestingHook() async {
+    @Test func forceHistoryReloadFailsWithoutAPIClient() async {
         let manager = ChatSessionManager(sessionId: "force-reload-no-api")
 
         let reloaded = await manager.forceHistoryReload(
@@ -367,12 +365,9 @@ struct ChatSessionManagerTests {
 
     @Test func connectSchedulesHistoryReloadWhenSessionStreamUnavailable() async {
         let sessionId = "history-fallback-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1")
-        var loadCalls = 0
-        manager._loadHistoryForTesting = { _, _ in
-            loadCalls += 1
-            return (eventCount: 4, lastEventId: "evt-4")
-        }
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
 
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         connection.setSplitStreamCapabilitiesForTesting(sessionStream: false)
@@ -382,7 +377,7 @@ struct ChatSessionManagerTests {
         await manager.connect(connection: connection, sessionStore: sessionStore)
 
         let loaded = await waitForTestCondition(timeoutMs: 500) {
-            await MainActor.run { loadCalls == 1 }
+            await MainActor.run { history.latestTraceFetches == 1 }
         }
         #expect(loaded, "History reload should still run when the session stream cannot open")
         if case .disconnected(let reason) = manager.entryState {
@@ -396,10 +391,9 @@ struct ChatSessionManagerTests {
     @Test(.timeLimit(.minutes(1)))
     func connectRetriesTemporaryStreamSetupWithoutErrorThenBinds() async {
         let sessionId = "stream-retry-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1")
-        manager._loadHistoryForTesting = { _, _ in
-            (eventCount: 2, lastEventId: "evt-2")
-        }
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let routes = TestURLProtocol.routeScope { _ in throw URLError(.notConnectedToInternet) }
         defer { routes.end() }
 
@@ -462,10 +456,8 @@ struct ChatSessionManagerTests {
 
     @Test func connectMissingRouteStaysTerminalWithoutRetry() async {
         let sessionId = "missing-route-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        manager._loadHistoryForTesting = { _, _ in
-            (eventCount: 1, lastEventId: "evt-1")
-        }
+        // No route: there is no history to read either.
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
 
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         connection.setSplitStreamCapabilitiesForTesting(sessionStream: true)
@@ -491,10 +483,9 @@ struct ChatSessionManagerTests {
     @Test(.timeLimit(.minutes(1)))
     func connectTemporaryStreamSetupExhaustionDoesNotEmitFatalError() async {
         let sessionId = "stream-exhaust-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1")
-        manager._loadHistoryForTesting = { _, _ in
-            (eventCount: 2, lastEventId: "evt-2")
-        }
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         manager._focusedStreamSetupRetryDelayForTesting = .zero
         let routes = TestURLProtocol.routeScope { _ in throw URLError(.notConnectedToInternet) }
         defer { routes.end() }
@@ -536,10 +527,9 @@ struct ChatSessionManagerTests {
 
     @Test func connectExternalOpenClaimDoesNotEmitFatalError() async {
         let sessionId = "claim-blocked-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1")
-        manager._loadHistoryForTesting = { _, _ in
-            (eventCount: 1, lastEventId: "evt-1")
-        }
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
 
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         // Avoid a real localhost:7749 probe; availability teardown would drop
@@ -571,23 +561,18 @@ struct ChatSessionManagerTests {
     @Test func forceHistoryReloadTreatsEmptyTreeTraceAsAuthoritative() async {
         let sessionId = "force-reload-empty-tree"
         let firstMessage = "Root prompt restored to the composer"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(
+            id: sessionId,
+            workspaceId: "w1",
+            status: .ready,
+            messageCount: 1,
+            firstMessage: firstMessage
+        ))
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         manager.reducer.appendUserMessage("stale abandoned branch")
-        manager._fetchSessionTraceForTesting = { _, _ in
-            (
-                makeTestSession(
-                    id: sessionId,
-                    workspaceId: "w1",
-                    status: .ready,
-                    messageCount: 1,
-                    firstMessage: firstMessage
-                ),
-                []
-            )
-        }
 
         let connection = ServerConnection()
-        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "localhost", scheme: "http"))
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(
             id: sessionId,
@@ -646,10 +631,9 @@ struct ChatSessionManagerTests {
 
     @Test func unexpectedConnectedStreamExitSchedulesReconnect() async {
         let sessionId = "auto-reconnect"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -686,7 +670,7 @@ struct ChatSessionManagerTests {
         client.setStreamURL(URL(string: "ws://127.0.0.1:7749/session/stream")!)
         let frames = client.connect()
 
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         manager._streamEventsForTesting = { _ in
             AsyncStream { continuation in
                 let relay = Task { @MainActor in
@@ -702,7 +686,6 @@ struct ChatSessionManagerTests {
                 continuation.onTermination = { _ in relay.cancel() }
             }
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
         let sessionStore = connection.sessionStore
 
         let connectTask = Task { @MainActor in
@@ -788,7 +771,7 @@ struct ChatSessionManagerTests {
         client.setStreamURL(URL(string: "ws://127.0.0.1:7749/session/stream")!)
         let frames = client.connect()
 
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         manager._streamEventsForTesting = { _ in
             AsyncStream { continuation in
                 let relay = Task { @MainActor in
@@ -804,7 +787,6 @@ struct ChatSessionManagerTests {
                 continuation.onTermination = { _ in relay.cancel() }
             }
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -869,10 +851,9 @@ struct ChatSessionManagerTests {
     @Test func defocusedStreamExitDoesNotScheduleReconnect() async {
         let focusedId = "focused-session"
         let otherId = "other-session"
-        let manager = ChatSessionManager(sessionId: focusedId)
+        let manager = ChatSessionManager(sessionId: focusedId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -906,23 +887,20 @@ struct ChatSessionManagerTests {
 
     @Test func stoppedSessionDoesNotOpenWebSocket() async {
         let sessionId = "stopped-session"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.latestTrace = { throw URLError(.timedOut) }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         var streamCreated = false
         manager._streamSessionForTesting = { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
-        }
-        var historyLoaded = false
-        manager._loadHistoryForTesting = { _, _ in
-            historyLoaded = true
-            return nil
         }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let sessionStore = SessionStore()
-        sessionStore.upsert(makeTestSession(id: sessionId, status: .stopped))
+        sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: "w1", status: .stopped))
 
         let connectTask = Task { @MainActor in
             await manager.connect(connection: connection, sessionStore: sessionStore)
@@ -933,7 +911,7 @@ struct ChatSessionManagerTests {
         // Stopped session should NOT open a WebSocket stream
         #expect(!streamCreated, "Stopped session should not open a WebSocket stream")
         // But should still load history
-        #expect(historyLoaded, "Stopped session should still load history")
+        #expect(history.latestTraceFetches == 1, "Stopped session should still load history")
         #expect(manager.connectionGeneration == 0)
         #expect(manager.entryState == .stopped(historyLoaded: true))
 
@@ -943,17 +921,14 @@ struct ChatSessionManagerTests {
     @Test func staleSessionConnectYieldsToExternalSessionOpen() async {
         let staleId = "stale-\(UUID().uuidString)"
         let targetId = "target-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: staleId)
+        let history = FakeChatSessionHistory()
+        history.latestTrace = { throw URLError(.timedOut) }
+        let manager = ChatSessionManager(sessionId: staleId, historyPort: history)
 
         var streamCreated = false
         manager._streamSessionForTesting = { _ in
             streamCreated = true
             return AsyncStream { $0.finish() }
-        }
-        var historyLoaded = false
-        manager._loadHistoryForTesting = { _, _ in
-            historyLoaded = true
-            return nil
         }
 
         let (connection, _) = await makeTestConnection(sessionId: staleId)
@@ -971,7 +946,7 @@ struct ChatSessionManagerTests {
         await manager.connect(connection: connection, sessionStore: connection.sessionStore)
 
         #expect(!streamCreated, "A stale session must not open a stream over the notification target")
-        #expect(!historyLoaded)
+        #expect(history.latestTraceFetches == 0)
         #expect(connection.focusedSessionId == targetId)
         #expect(connection.sessionStore.activeSessionId == targetId)
         #expect(manager.entryState == .disconnected(reason: .cancelled))
@@ -984,21 +959,16 @@ struct ChatSessionManagerTests {
     /// Cache provides instant display; reload provides ground truth.
     @Test func initialConnectAlwaysSchedulesHistoryReloadWithCache() async {
         let sessionId = "cache-reload-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.cache([makeTraceEvent(id: "cached-1")])
+        history.latestTrace = { throw URLError(.timedOut) }
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
 
-        var historyReloadCalls = 0
-        manager._loadHistoryForTesting = { _, _ in
-            historyReloadCalls += 1
-            return nil
-        }
-
-        await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: [makeTraceEvent(id: "cached-1")])
-
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: testTraceCacheServerId))
+        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let sessionStore = SessionStore()
 
@@ -1014,13 +984,11 @@ struct ChatSessionManagerTests {
         } else {
             #expect(Bool(false), "Expected awaitingConnected state")
         }
-        #expect(historyReloadCalls >= 1, "History reload must run even with cache present")
+        #expect(history.latestTraceFetches >= 1, "History reload must run even with cache present")
 
         streams.finish(index: 0)
         await connectTask.value
         #expect(manager.entryState == .disconnected(reason: .streamEnded))
-
-        await TimelineCache.shared.removeTrace(sessionId, serverId: testTraceCacheServerId)
     }
 
     @Test func unchangedStoppedFreshTraceInterruptsOldOpenTool() async {
@@ -1037,17 +1005,18 @@ struct ChatSessionManagerTests {
             ),
         ]
 
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.cache(openToolTrace)
+        history.serveLatestTrace(
+            session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .stopped),
+            trace: openToolTrace
+        )
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            (makeTestSession(id: sessionId, workspaceId: workspaceId, status: .stopped), openToolTrace)
-        }
-
-        await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: openToolTrace)
 
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: testTraceCacheServerId))
+        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
@@ -1074,18 +1043,18 @@ struct ChatSessionManagerTests {
 
         streams.finish(index: 0)
         await connectTask.value
-        await TimelineCache.shared.removeTrace(sessionId, serverId: testTraceCacheServerId)
     }
 
     /// With per-session reducers, each connect() resets the reducer and
     /// loads from cache. Verify that cache loads correctly on reconnect.
     @Test func reconnectLoadsFromCache() async {
         let sessionId = "reentry-cache-\(UUID().uuidString)"
+        // The app's own history port: this connection has no API client, so it reads only
+        // the timeline cache.
         let manager = ChatSessionManager(sessionId: sessionId)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         // Cache with 2 events (user + assistant).
         await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: [
@@ -1115,14 +1084,15 @@ struct ChatSessionManagerTests {
 
     @Test func connectWithoutCacheTransitionsToAwaitingConnectedWithoutCachedHistory() async {
         let sessionId = "state-no-cache-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.latestTrace = {
+            try await Task.sleep(for: .milliseconds(250))
+            throw URLError(.timedOut)
+        }
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in
-            try? await Task.sleep(for: .milliseconds(250))
-            return nil
-        }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1148,11 +1118,10 @@ struct ChatSessionManagerTests {
 
     @Test func generationChangeDuringStreamingLeavesReplacementStateUntouched() async {
         let sessionId = "state-generation-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1186,16 +1155,12 @@ struct ChatSessionManagerTests {
     /// the fix for blank timelines when entering a READY session without cache.
     @Test func firstConnectAlwaysCompletesHistoryReload() async {
         let sessionId = "first-connect-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(cachedEventCount: cachedCount, cachedLastEventId: cachedLastId)
-            return (eventCount: 50, lastEventId: "evt-50")
-        }
 
         // Simulate server at currentSeq=5 — first connect seeds seq directly.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
@@ -1220,8 +1185,7 @@ struct ChatSessionManagerTests {
         try? await Task.sleep(for: .milliseconds(200))
 
         // History reload must complete regardless of WS/catch-up state.
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count == 1, "History reload must complete on first connect")
+        #expect(history.latestTraceFetches == 1, "History reload must complete on first connect")
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 5)
         #expect(manager.entryState == .streaming)
 
@@ -1233,16 +1197,12 @@ struct ChatSessionManagerTests {
     /// scenario that caused blank timelines), history reload still completes.
     @Test func firstConnectNoGapStillCompletesHistoryReload() async {
         let sessionId = "nogap-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(cachedEventCount: cachedCount, cachedLastEventId: cachedLastId)
-            return (eventCount: 50, lastEventId: "evt-50")
-        }
 
         // currentSeq == 0, lastSeenSeq == 0 → noGap in old code would cancel reload.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
@@ -1266,8 +1226,7 @@ struct ChatSessionManagerTests {
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
         try? await Task.sleep(for: .milliseconds(200))
 
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count == 1, "History reload must complete even with noGap")
+        #expect(history.latestTraceFetches == 1, "History reload must complete even with noGap")
         #expect(manager.entryState == .streaming)
 
         streams.finish(index: 0)
@@ -1278,22 +1237,18 @@ struct ChatSessionManagerTests {
         let sessionId = "empty-trace-first-message-\(UUID().uuidString)"
         let workspaceId = "w1"
         let firstMessage = "help me pull couple of data from the workspace"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(
+            id: sessionId,
+            workspaceId: workspaceId,
+            status: .ready,
+            messageCount: 1,
+            firstMessage: firstMessage
+        ))
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            (
-                makeTestSession(
-                    id: sessionId,
-                    workspaceId: workspaceId,
-                    status: .ready,
-                    messageCount: 1,
-                    firstMessage: firstMessage
-                ),
-                []
-            )
-        }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1348,13 +1303,14 @@ struct ChatSessionManagerTests {
             messageCount: 1,
             firstMessage: "Delegate the review"
         )
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.latestTrace = {
+            try await Task.sleep(for: .milliseconds(120))
+            return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
+        }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            try await Task.sleep(for: .milliseconds(120))
-            return (session, [])
-        }
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
@@ -1407,23 +1363,25 @@ struct ChatSessionManagerTests {
         let workspaceId = "w1"
         let firstMessage = String(repeating: "partial ", count: 25)
         let fullMessage = firstMessage + "authoritative stream suffix"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
+        let history = FakeChatSessionHistory()
+        history.latestTrace = {
             try await Task.sleep(for: .milliseconds(120))
-            return (
-                makeTestSession(
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(
                     id: sessionId,
                     workspaceId: workspaceId,
                     status: .busy,
                     messageCount: 1,
                     firstMessage: firstMessage
                 ),
-                []
+                trace: [],
+                page: nil
             )
         }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
+        let streams = ScriptedStreamFactory()
+
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -1476,16 +1434,12 @@ struct ChatSessionManagerTests {
     /// the scheduled full history reload is NOT cancelled.
     @Test func firstConnectSeqRegressionKeepsHistoryReload() async {
         let sessionId = "regress-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(cachedEventCount: cachedCount, cachedLastEventId: cachedLastId)
-            return (eventCount: 10, lastEventId: "evt-10")
-        }
 
         // Persist a lastSeenSeq that is AHEAD of currentSeq to trigger regression.
         UserDefaults.standard.set(100, forKey: "chat.lastSeenSeq.\(sessionId)")
@@ -1510,7 +1464,10 @@ struct ChatSessionManagerTests {
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
 
         // Wait for the regression-triggered reload to complete.
-        #expect(await tracker.waitForCalls(1), "Seq regression should trigger history reload")
+        #expect(
+            await waitForMainActorCondition { history.latestTraceFetches >= 1 },
+            "Seq regression should trigger history reload"
+        )
         #expect(await waitForTestCondition(timeoutMs: 500) {
             await MainActor.run { manager.entryState == .streaming }
         })
@@ -1608,24 +1565,20 @@ struct ChatSessionManagerTests {
         )
     }
 
+    /// A reconnect reloads the trace against the one last loaded: unchanged, the timeline
+    /// is kept as it is instead of rebuilt (and scrolled to the bottom).
     @Test func reconnectReloadUsesLatestTraceSignature() async {
         let sessionId = "sig-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let session = makeTestSession(id: sessionId, workspaceId: "w1")
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: session, trace: [
+            makeTraceEvent(id: "u1", type: .user, text: "Hello"),
+            makeTraceEvent(id: "a1", text: "Hi"),
+        ])
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-        let tracker = HistoryReloadTracker()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            let callIndex = await tracker.recordCall(
-                cachedEventCount: cachedEventCount,
-                cachedLastEventId: cachedLastEventId
-            )
-
-            if callIndex == 1 {
-                return (eventCount: 200, lastEventId: "evt-200")
-            }
-            return (eventCount: 200, lastEventId: "evt-200")
-        }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1635,32 +1588,30 @@ struct ChatSessionManagerTests {
         }
 
         #expect(await streams.waitForCreated(1))
-        #expect(await tracker.waitForCalls(1))
+        // The entry load rebuilds the empty timeline from the trace, then caches it.
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 1 })
+        #expect(manager.reducer.items.map(\.id) == ["u1", "a1"])
+        #expect(manager.needsInitialScroll)
+        manager.needsInitialScroll = false
 
-        let session = makeTestSession(id: sessionId)
         streams.yield(index: 0, message: .connected(session: session))
         streams.yield(index: 0, message: .connected(session: session))
 
-        #expect(await tracker.waitForCalls(2))
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 2 })
+        #expect(history.latestTraceFetches == 2)
+        #expect(!manager.needsInitialScroll, "An unchanged trace must not rebuild the timeline")
+        #expect(manager.reducer.items.map(\.id) == ["u1", "a1"])
 
         streams.finish(index: 0)
         await connectTask.value
-
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count == 2)
-        #expect(snapshot.calls[0].cachedEventCount == nil)
-        #expect(snapshot.calls[0].cachedLastEventId == nil)
-        #expect(snapshot.calls[1].cachedEventCount == 200)
-        #expect(snapshot.calls[1].cachedLastEventId == "evt-200")
     }
 
     @Test func liveStateReadyFinalizesTerminalTimelineArtifacts() async {
         let sessionId = "live-state-recovery-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let (screenAwakeController, updates) = makeImmediateReleaseScreenAwakeController()
         let connection = ServerConnection()
@@ -1717,11 +1668,11 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectCatchUpStateReadyFinalizesTerminalTimelineArtifacts() async {
         let sessionId = "catchup-state-recovery-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         // One meta entry per stream message: connected, state(busy), agentStart,
         // thinkingDelta, then the reconnecting connected.
@@ -1737,7 +1688,7 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        manager._loadCatchUpForTesting = { _, _ in
+        history.catchUp = { _ in
             ChatSessionCatchUpResponse(
                 events: [
                     .init(seq: 2, message: .state(session: makeTestSession(id: sessionId, workspaceId: "w1", status: .ready))),
@@ -1806,18 +1757,12 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectWithSequencedCatchUpSkipsFullHistoryReload() async {
         let sessionId = "seq-catchup-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-        let tracker = HistoryReloadTracker()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            _ = await tracker.recordCall(
-                cachedEventCount: cachedEventCount,
-                cachedLastEventId: cachedLastEventId
-            )
-            return (eventCount: 100, lastEventId: "evt-100")
-        }
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 0, runtimeEpoch: "epoch-1"),
@@ -1828,10 +1773,8 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        var catchUpCalls = 0
-        manager._loadCatchUpForTesting = { _, _ in
-            catchUpCalls += 1
-            return ChatSessionCatchUpResponse(
+        history.catchUp = { _ in
+            ChatSessionCatchUpResponse(
                 events: [
                     .init(seq: 1, message: .state(session: makeTestSession(id: sessionId, status: .busy))),
                     .init(seq: 2, message: .state(session: makeTestSession(id: sessionId, status: .ready))),
@@ -1850,7 +1793,7 @@ struct ChatSessionManagerTests {
         }
 
         #expect(await streams.waitForCreated(1))
-        #expect(await tracker.waitForCalls(1))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 1 })
 
         let session = makeTestSession(id: sessionId)
         // First .connected → streaming (seeds seq=0).
@@ -1860,9 +1803,8 @@ struct ChatSessionManagerTests {
         streams.yield(index: 0, message: .connected(session: session))
         try? await Task.sleep(for: .milliseconds(200))
 
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count == 1, "Sequenced catch-up should avoid full history reload")
-        #expect(catchUpCalls == 1)
+        #expect(history.latestTraceFetches == 1, "Sequenced catch-up should avoid full history reload")
+        #expect(history.catchUpRequests.count == 1)
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 2)
 
         streams.finish(index: 0)
@@ -1871,26 +1813,24 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectReloadCancelsStaleInFlightTasks() async {
         let sessionId = "cancel-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-        let tracker = HistoryReloadTracker()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            let callIndex = await tracker.recordCall(
-                cachedEventCount: cachedEventCount,
-                cachedLastEventId: cachedLastEventId
-            )
-
+        let session = makeTestSession(id: sessionId, workspaceId: "w1")
+        let history = FakeChatSessionHistory()
+        var cancellations = 0
+        var completions = 0
+        history.latestTrace = {
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                await tracker.recordCompletion()
-                return (eventCount: callIndex, lastEventId: "evt-\(callIndex)")
             } catch {
-                await tracker.recordCancellation()
-                return nil
+                cancellations += 1
+                throw error
             }
+            completions += 1
+            return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
         }
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
+        let streams = ScriptedStreamFactory()
+
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -1900,21 +1840,19 @@ struct ChatSessionManagerTests {
         }
 
         #expect(await streams.waitForCreated(1))
-        #expect(await tracker.waitForCalls(1))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 1 })
 
-        let session = makeTestSession(id: sessionId)
         streams.yield(index: 0, message: .connected(session: session))
         streams.yield(index: 0, message: .connected(session: session))
         try? await Task.sleep(for: .milliseconds(20))
         streams.yield(index: 0, message: .connected(session: session))
 
-        #expect(await tracker.waitForCalls(3))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 3 })
 
         try? await Task.sleep(for: .milliseconds(260))
 
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.cancellations >= 2)
-        #expect(snapshot.completions == 1)
+        #expect(cancellations >= 2)
+        #expect(completions == 1)
 
         streams.finish(index: 0)
         await connectTask.value
@@ -1922,12 +1860,11 @@ struct ChatSessionManagerTests {
 
     @Test func stateSyncRequestedOnConnectedMessagesOnly() async {
         let sessionId = "state-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         let counter = StateSyncCounter()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         connection._sendMessageForTesting = { message in
@@ -1958,33 +1895,34 @@ struct ChatSessionManagerTests {
     @Test func busyHistoryReloadAppliesTraceAndPreservesLiveRows() async {
         let sessionId = "busy-reload-\(UUID().uuidString)"
         let workspaceId = "w-live"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-
+        let history = FakeChatSessionHistory()
         // Seed cache so replay buffering activates — the buffer captures live
         // events while the trace fetch is in flight, then replays them on top
         // of the freshly loaded trace.
-        await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: [
+        history.cache([
             makeTraceEvent(
                 id: "cached-old",
                 text: "cached content",
                 timestamp: "2026-02-10T00:00:00Z"
             ),
         ])
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
+        history.latestTrace = {
             try await Task.sleep(for: .milliseconds(120))
-            return (
-                makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                [
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
+                trace: [
                     makeTraceEvent(id: "trace-assistant", text: "TRACE_RELOAD_MARKER"),
-                ]
+                ],
+                page: nil
             )
         }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
+        let streams = ScriptedStreamFactory()
+
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: testTraceCacheServerId))
+        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
@@ -2032,28 +1970,29 @@ struct ChatSessionManagerTests {
 
         streams.finish(index: 0)
         await connectTask.value
-        await TimelineCache.shared.removeTrace(sessionId, serverId: testTraceCacheServerId)
     }
 
     @Test func busyHistoryReloadWithoutCachePreservesLiveRows() async {
         let sessionId = "busy-reload-no-cache-\(UUID().uuidString)"
         let workspaceId = "w-live"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.latestTrace = {
+            try await Task.sleep(for: .milliseconds(120))
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
+                trace: [
+                    makeTraceEvent(id: "trace-assistant", text: "HISTORY_WITHOUT_CACHE"),
+                ],
+                page: nil
+            )
+        }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            try await Task.sleep(for: .milliseconds(120))
-            return (
-                makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                [
-                    makeTraceEvent(id: "trace-assistant", text: "HISTORY_WITHOUT_CACHE"),
-                ]
-            )
-        }
 
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: testTraceCacheServerId))
+        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
@@ -2096,16 +2035,15 @@ struct ChatSessionManagerTests {
 
         streams.finish(index: 0)
         await connectTask.value
-        await TimelineCache.shared.removeTrace(sessionId, serverId: testTraceCacheServerId)
     }
 
     @Test func reconnectCatchUpReplaysStopConfirmedDeterministically() async {
         let sessionId = "catch-stop-ok-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         // First .connected seeds seq=0, second triggers reconnect catch-up.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
@@ -2117,10 +2055,8 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        var catchUpCalls = 0
-        manager._loadCatchUpForTesting = { _, _ in
-            catchUpCalls += 1
-            return ChatSessionCatchUpResponse(
+        history.catchUp = { _ in
+            ChatSessionCatchUpResponse(
                 events: [
                     .init(seq: 1, message: .stopRequested(source: .user, reason: "Stopping current turn")),
                     .init(seq: 2, message: .stopConfirmed(source: .user, reason: nil)),
@@ -2155,7 +2091,7 @@ struct ChatSessionManagerTests {
             }
         })
 
-        #expect(catchUpCalls == 1)
+        #expect(history.catchUpRequests.count == 1)
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 2)
 
         streams.finish(index: 0)
@@ -2164,11 +2100,11 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectCatchUpStopFailedLeavesNoStuckStoppingState() async {
         let sessionId = "catch-stop-fail-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         // First .connected seeds seq=0, second triggers reconnect catch-up.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
@@ -2180,10 +2116,8 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        var catchUpCalls = 0
-        manager._loadCatchUpForTesting = { _, _ in
-            catchUpCalls += 1
-            return ChatSessionCatchUpResponse(
+        history.catchUp = { _ in
+            ChatSessionCatchUpResponse(
                 events: [
                     .init(seq: 1, message: .stopRequested(source: .user, reason: "Stopping current turn")),
                     .init(seq: 2, message: .stopFailed(source: .timeout, reason: "Stop timed out after 8000ms")),
@@ -2219,7 +2153,7 @@ struct ChatSessionManagerTests {
         })
 
         #expect(!sessionStore.sessions.contains(where: { $0.id == sessionId && $0.status == .stopping }))
-        #expect(catchUpCalls == 1)
+        #expect(history.catchUpRequests.count == 1)
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 2)
 
         streams.finish(index: 0)
@@ -2228,18 +2162,15 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectCatchUpRingMissForcesFullHistoryReload() async {
         let sessionId = "catch-gap-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(
+            session: makeTestSession(id: sessionId, workspaceId: "w1", status: .busy),
+            trace: [makeTraceEvent(id: "u1", type: .user, text: "Hello")]
+        )
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-        let tracker = HistoryReloadTracker()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            _ = await tracker.recordCall(
-                cachedEventCount: cachedEventCount,
-                cachedLastEventId: cachedLastEventId
-            )
-            return (eventCount: 3, lastEventId: "evt-3")
-        }
 
         // First .connected seeds seq=0, second triggers reconnect with ring miss.
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
@@ -2251,7 +2182,7 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        manager._loadCatchUpForTesting = { _, _ in
+        history.catchUp = { _ in
             ChatSessionCatchUpResponse(
                 events: [],
                 currentSeq: 5,
@@ -2269,7 +2200,8 @@ struct ChatSessionManagerTests {
 
         #expect(await streams.waitForCreated(1))
         // Wait for initial history reload (always runs on entry).
-        #expect(await tracker.waitForCalls(1))
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 1 })
+        manager.needsInitialScroll = false
 
         // First .connected → streaming.
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .busy)))
@@ -2279,11 +2211,10 @@ struct ChatSessionManagerTests {
         // Second .connected → reconnection, ring miss → forces new history reload.
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .busy)))
 
-        #expect(await tracker.waitForCalls(2))
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count >= 2)
-        #expect(snapshot.calls[1].cachedEventCount == nil)
-        #expect(snapshot.calls[1].cachedLastEventId == nil)
+        // In full: the timeline is rebuilt from the trace even though it did not change.
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 2 })
+        #expect(history.latestTraceFetches == 2)
+        #expect(manager.needsInitialScroll, "A ring miss must rebuild from the trace, not compare it with the last load")
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 5)
 
         streams.finish(index: 0)
@@ -2292,18 +2223,15 @@ struct ChatSessionManagerTests {
 
     @Test func reconnectCatchUpInactiveSessionReloadsHistoryWithoutPersistingCursor() async {
         let sessionId = "catch-inactive-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(
+            session: makeTestSession(id: sessionId, workspaceId: "w1", status: .stopped),
+            trace: [makeTraceEvent(id: "u1", type: .user, text: "Hello")]
+        )
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
-        let tracker = HistoryReloadTracker()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { cachedEventCount, cachedLastEventId in
-            _ = await tracker.recordCall(
-                cachedEventCount: cachedEventCount,
-                cachedLastEventId: cachedLastEventId
-            )
-            return (eventCount: 3, lastEventId: "evt-3")
-        }
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 4, runtimeEpoch: "epoch-1"),
@@ -2314,7 +2242,7 @@ struct ChatSessionManagerTests {
             return inboundMetaQueue.removeFirst()
         }
 
-        manager._loadCatchUpForTesting = { _, _ in
+        history.catchUp = { _ in
             ChatSessionCatchUpResponse(
                 events: [],
                 currentSeq: 99,
@@ -2332,19 +2260,18 @@ struct ChatSessionManagerTests {
         }
 
         #expect(await streams.waitForCreated(1))
-        #expect(await tracker.waitForCalls(1))
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 1 })
+
+        // Each not-live answer reloads the trace in full: rebuilt, not compared with the last load.
+        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .stopped)))
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 2 })
+        manager.needsInitialScroll = false
 
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .stopped)))
-        #expect(await tracker.waitForCalls(2))
+        #expect(await waitForMainActorCondition { history.savedTraces.count == 3 })
 
-        streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .stopped)))
-        #expect(await tracker.waitForCalls(3))
-
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count >= 3)
-        #expect(snapshot.calls[1].cachedEventCount == nil)
-        #expect(snapshot.calls[1].cachedLastEventId == nil)
-        #expect(snapshot.calls[2].cachedEventCount == nil)
+        #expect(history.latestTraceFetches == 3)
+        #expect(manager.needsInitialScroll)
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 0)
 
         streams.finish(index: 0)
@@ -2353,11 +2280,10 @@ struct ChatSessionManagerTests {
 
     @Test func duplicateSeqEventsAreDroppedAfterReconnect() async {
         let sessionId = "seq-dedupe-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: nil),
@@ -2408,18 +2334,14 @@ struct ChatSessionManagerTests {
     @Test func noCacheBusySessionAppliesHistoryDespiteLiveStreamItems() async {
         let sessionId = "no-cache-busy-\(UUID().uuidString)"
         let workspaceId = "w-fresh"
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
-
+        let history = FakeChatSessionHistory()
         // Trace fetch returns busy session with full history.
         // Add a small delay so live stream items arrive first.
-        manager._fetchSessionTraceForTesting = { _, _ in
+        history.latestTrace = {
             try await Task.sleep(for: .milliseconds(150))
-            return (
-                makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                [
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
+                trace: [
                     makeTraceEvent(
                         id: "trace-user-1",
                         type: .user,
@@ -2430,9 +2352,14 @@ struct ChatSessionManagerTests {
                         text: "HISTORY_ASSISTANT_MSG",
                         timestamp: "2026-02-11T00:00:01Z"
                     ),
-                ]
+                ],
+                page: nil
             )
         }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
+        let streams = ScriptedStreamFactory()
+
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -2486,97 +2413,63 @@ struct ChatSessionManagerTests {
         manager.cancelReconciliation() // idempotent
     }
 
+    /// A manager for snapshot flushes whose history serves `trace` as the latest trace.
+    private func makeFlushManager(trace: [TraceEvent]) -> (ChatSessionManager, FakeChatSessionHistory) {
+        let sessionId = "flush-\(UUID().uuidString)"
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"), trace: trace)
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
+        return (manager, history)
+    }
+
     @Test func flushSnapshotPersistsTraceWhenAvailable() async {
-        let manager = ChatSessionManager(sessionId: "flush-\(UUID().uuidString)")
-
-        var fetchCalls = 0
-        var saved: [[TraceEvent]] = []
         let trace = [makeTraceEvent(id: "evt-1"), makeTraceEvent(id: "evt-2")]
-
-        manager._fetchTraceSnapshotForTesting = {
-            fetchCalls += 1
-            return trace
-        }
-        manager._saveTraceSnapshotForTesting = { events in
-            saved.append(events)
-        }
+        let (manager, history) = makeFlushManager(trace: trace)
 
         await manager.flushSnapshotIfNeeded(connection: ServerConnection(), force: true)
 
-        #expect(fetchCalls == 1)
-        #expect(saved.count == 1)
-        #expect(saved.first?.count == 2)
+        #expect(history.latestTraceFetches == 1)
+        #expect(history.savedTraces == [trace])
     }
 
     @Test func flushSnapshotDebouncesBackToBackCalls() async {
-        let manager = ChatSessionManager(sessionId: "flush-\(UUID().uuidString)")
-
-        var fetchCalls = 0
-        var saveCalls = 0
-        let trace = [makeTraceEvent(id: "evt-1")]
-
-        manager._fetchTraceSnapshotForTesting = {
-            fetchCalls += 1
-            return trace
-        }
-        manager._saveTraceSnapshotForTesting = { _ in
-            saveCalls += 1
-        }
+        let (manager, history) = makeFlushManager(trace: [makeTraceEvent(id: "evt-1")])
 
         await manager.flushSnapshotIfNeeded(connection: ServerConnection())
         await manager.flushSnapshotIfNeeded(connection: ServerConnection())
 
-        #expect(fetchCalls == 1)
-        #expect(saveCalls == 1)
+        #expect(history.latestTraceFetches == 1)
+        #expect(history.savedTraces.count == 1)
     }
 
     @Test func flushSnapshotForceBypassesDebounceWindow() async {
-        let manager = ChatSessionManager(sessionId: "flush-\(UUID().uuidString)")
-
-        var fetchCalls = 0
-        var saveCalls = 0
-        let trace = [makeTraceEvent(id: "evt-1")]
-
-        manager._fetchTraceSnapshotForTesting = {
-            fetchCalls += 1
-            return trace
-        }
-        manager._saveTraceSnapshotForTesting = { _ in
-            saveCalls += 1
-        }
+        let (manager, history) = makeFlushManager(trace: [makeTraceEvent(id: "evt-1")])
 
         await manager.flushSnapshotIfNeeded(connection: ServerConnection())
         await manager.flushSnapshotIfNeeded(connection: ServerConnection(), force: true)
 
-        #expect(fetchCalls == 2)
-        #expect(saveCalls == 2)
+        #expect(history.latestTraceFetches == 2)
+        #expect(history.savedTraces.count == 2)
     }
 
+    /// An empty trace never replaces the cached timeline.
     @Test func flushSnapshotSkipsSaveWhenTraceMissing() async {
-        let manager = ChatSessionManager(sessionId: "flush-\(UUID().uuidString)")
-
-        var saveCalls = 0
-        manager._fetchTraceSnapshotForTesting = {
-            nil
-        }
-        manager._saveTraceSnapshotForTesting = { _ in
-            saveCalls += 1
-        }
+        let (manager, history) = makeFlushManager(trace: [])
 
         await manager.flushSnapshotIfNeeded(connection: ServerConnection(), force: true)
 
-        #expect(saveCalls == 0)
+        #expect(history.latestTraceFetches == 1)
+        #expect(history.savedTraces.isEmpty)
     }
 
     // MARK: - Presentation pause gating
 
     @Test func pausedDirectMutationsMarkReloadAndDoNotMutateReducer() async {
         let sessionId = "pause-gate-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2649,10 +2542,9 @@ struct ChatSessionManagerTests {
 
     @Test func queuedPlacementDoesNotDuplicateTheOpenUserTurn() async {
         let sessionId = "queue-dedupe-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2710,10 +2602,9 @@ struct ChatSessionManagerTests {
     /// Earlier messages with the same words are other messages.
     @Test func userEchoSkipsOnlyItsOwnRow() async {
         let sessionId = "user-echo-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2784,27 +2675,23 @@ struct ChatSessionManagerTests {
         let workspaceId = "paused-workspace"
         let cachedText = "CACHED_TIMELINE"
         let historyText = "AUTHORITATIVE_TIMELINE"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.cache([makeTraceEvent(id: "cached-assistant", text: cachedText)])
+        history.latestTrace = {
+            try await Task.sleep(for: .milliseconds(60))
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
+                trace: [
+                    makeTraceEvent(id: "history-user", type: .user, text: "history prompt"),
+                    makeTraceEvent(id: "history-assistant", text: historyText),
+                ],
+                page: nil
+            )
+        }
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
         manager.coalescer.pause()
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._fetchSessionTraceForTesting = { _, _ in
-            try await Task.sleep(for: .milliseconds(60))
-            return (
-                makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                [
-                    makeTraceEvent(id: "history-user", type: .user, text: "history prompt"),
-                    makeTraceEvent(id: "history-assistant", text: historyText),
-                ]
-            )
-        }
-
-        await TimelineCache.shared.saveTrace(sessionId, serverId: testTraceCacheServerId, events: [
-            makeTraceEvent(id: "cached-assistant", text: cachedText),
-        ])
-        defer {
-            Task { await TimelineCache.shared.removeTrace(sessionId, serverId: testTraceCacheServerId) }
-        }
 
         let connection = ServerConnection()
         connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "localhost", scheme: "http"))
@@ -2819,7 +2706,6 @@ struct ChatSessionManagerTests {
         }
         defer { TestURLProtocol.handler = nil }
         let sessionStore = SessionStore()
-        sessionStore.switchServer(to: testTraceCacheServerId)
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
 
         let connectTask = Task { @MainActor in
@@ -2964,25 +2850,20 @@ struct ChatSessionManagerTests {
 
     @Test func resumeAfterOverflowAutomaticallyRetriesFailedHistoryReload() async {
         let sessionId = "overflow-retry-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let session = makeTestSession(id: sessionId, workspaceId: "w1", status: .busy)
+        let history = FakeChatSessionHistory()
+        // The second load (the first overflow reload) fails; the others succeed.
+        var loads = 0
+        history.latestTrace = {
+            loads += 1
+            if loads == 2 { throw URLError(.timedOut) }
+            return ChatSessionTraceSnapshot(session: session, trace: [], page: nil)
+        }
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         manager._presentationReloadRetryDelayForTesting = .milliseconds(20)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            let call = await tracker.recordCall(
-                cachedEventCount: cachedCount,
-                cachedLastEventId: cachedLastId
-            )
-            if call == 2 {
-                await tracker.recordCancellation()
-                return nil
-            }
-            await tracker.recordCompletion()
-            return (eventCount: 3, lastEventId: "evt-3")
-        }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -2995,7 +2876,7 @@ struct ChatSessionManagerTests {
         #expect(await streams.waitForCreated(1))
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .busy)))
         #expect(await waitForMainActorCondition { manager.entryState == .streaming })
-        #expect(await tracker.waitForCalls(1))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 1 })
 
         manager.coalescer.pause()
         // Exceed the paused event-count bound so resume requires full reload.
@@ -3010,14 +2891,14 @@ struct ChatSessionManagerTests {
             sessionStore: sessionStore
         )
 
-        #expect(await tracker.waitForCalls(2))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 2 })
         #expect(
             manager.coalescer.needsPresentationTraceReload,
             "Failed overflow reload must keep the pending reload armed"
         )
 
         // The production overflow path retries without another scene callback.
-        #expect(await tracker.waitForCalls(3))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 3 })
         let completed = await waitForMainActorCondition {
             !manager.coalescer.needsPresentationTraceReload
         }
@@ -3030,16 +2911,14 @@ struct ChatSessionManagerTests {
     }
 
     @Test func overflowHistoryRetryStopsAtBoundAndCancelsWithLifecycle() async {
-        let manager = ChatSessionManager(sessionId: "overflow-retry-bound-\(UUID().uuidString)")
+        let history = FakeChatSessionHistory()
+        history.latestTrace = { throw URLError(.timedOut) }
+        let manager = ChatSessionManager(
+            sessionId: "overflow-retry-bound-\(UUID().uuidString)",
+            workspaceIdHint: "w1",
+            historyPort: history
+        )
         manager._presentationReloadRetryDelayForTesting = .milliseconds(20)
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(
-                cachedEventCount: cachedCount,
-                cachedLastEventId: cachedLastId
-            )
-            return nil
-        }
 
         let connection = ServerConnection()
         let sessionStore = SessionStore()
@@ -3051,10 +2930,9 @@ struct ChatSessionManagerTests {
             sessionStore: sessionStore
         )
 
-        #expect(await tracker.waitForCalls(3, timeoutMs: 1_000))
+        #expect(await waitForMainActorCondition { history.latestTraceFetches == 3 })
         try? await Task.sleep(for: .milliseconds(80))
-        let boundedSnapshot = await tracker.snapshot()
-        #expect(boundedSnapshot.calls.count == 3, "Overflow repair must use a bounded retry policy")
+        #expect(history.latestTraceFetches == 3, "Overflow repair must use a bounded retry policy")
 
         manager._presentationReloadRetryDelayForTesting = .milliseconds(200)
         manager.coalescer.pause()
@@ -3064,11 +2942,10 @@ struct ChatSessionManagerTests {
             connection: connection,
             sessionStore: sessionStore
         )
-        #expect(await tracker.waitForCalls(4, timeoutMs: 500))
+        #expect(await waitForMainActorCondition(timeout: .milliseconds(500)) { history.latestTraceFetches == 4 })
         manager.cleanup()
         try? await Task.sleep(for: .milliseconds(80))
-        let canceledSnapshot = await tracker.snapshot()
-        #expect(canceledSnapshot.calls.count == 4, "Cleanup must cancel a pending overflow retry")
+        #expect(history.latestTraceFetches == 4, "Cleanup must cancel a pending overflow retry")
     }
 
     @Test func pausedToolStartUpdateResumeSetsToolStartTimeWithoutReload() {
@@ -3267,11 +3144,10 @@ struct ChatSessionManagerTests {
     /// starts, rather than being delayed by upstream blocking.
     @Test func connectedMessageIsProcessedWithoutExcessiveDispatchLag() async {
         let sessionId = "dispatch-lag-test"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
 
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
@@ -3324,16 +3200,12 @@ struct ChatSessionManagerTests {
     /// nil `currentSeq` → history reload preserved → timeline populated.
     @Test func nilCurrentSeqPreservesHistoryReloadAsSafetyNet() async {
         let sessionId = "meta-race-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(cachedEventCount: cachedCount, cachedLastEventId: cachedLastId)
-            return (eventCount: 20, lastEventId: "evt-20")
-        }
 
         // Simulate the old race: inboundMeta has nil currentSeq.
         manager._consumeInboundMetaForTesting = {
@@ -3341,10 +3213,8 @@ struct ChatSessionManagerTests {
         }
 
         // Catch-up should NOT be called — verify via absence of call.
-        var catchUpCalled = false
-        manager._loadCatchUpForTesting = { _, _ in
-            catchUpCalled = true
-            return ChatSessionCatchUpResponse(
+        history.catchUp = { _ in
+            ChatSessionCatchUpResponse(
                 events: [],
                 currentSeq: 0,
                 session: makeTestSession(id: sessionId),
@@ -3365,8 +3235,11 @@ struct ChatSessionManagerTests {
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId, status: .ready)))
 
         // History reload should complete (not be cancelled).
-        #expect(await tracker.waitForCalls(1), "Nil currentSeq must preserve history reload as safety net")
-        #expect(!catchUpCalled, "Catch-up should not run when currentSeq is nil")
+        #expect(
+            await waitForMainActorCondition { history.latestTraceFetches == 1 },
+            "Nil currentSeq must preserve history reload as safety net"
+        )
+        #expect(history.catchUpRequests.isEmpty, "Catch-up should not run when currentSeq is nil")
         let reachedStreaming = await waitForMainActorCondition {
             manager.entryState == .streaming
         }
@@ -3383,16 +3256,12 @@ struct ChatSessionManagerTests {
     /// runs independently and is never cancelled by the seq seeding.
     @Test func availableCurrentSeqSeedsSeqAndHistoryReloadCompletes() async {
         let sessionId = "meta-fixed-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let history = FakeChatSessionHistory()
+        history.serveLatestTrace(session: makeTestSession(id: sessionId, workspaceId: "w1"))
+        let manager = ChatSessionManager(sessionId: sessionId, workspaceIdHint: "w1", historyPort: history)
         let streams = ScriptedStreamFactory()
 
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-
-        let tracker = HistoryReloadTracker()
-        manager._loadHistoryForTesting = { cachedCount, cachedLastId in
-            _ = await tracker.recordCall(cachedEventCount: cachedCount, cachedLastEventId: cachedLastId)
-            return (eventCount: 20, lastEventId: "evt-20")
-        }
 
         var inboundMetaQueue: [WebSocketClient.InboundMeta?] = [
             .init(seq: nil, currentSeq: 10),
@@ -3415,8 +3284,7 @@ struct ChatSessionManagerTests {
         streams.yield(index: 0, message: .connected(session: makeTestSession(id: sessionId)))
         try? await Task.sleep(for: .milliseconds(200))
 
-        let snapshot = await tracker.snapshot()
-        #expect(snapshot.calls.count == 1, "History reload must complete on first connect")
+        #expect(history.latestTraceFetches == 1, "History reload must complete on first connect")
         #expect(UserDefaults.standard.integer(forKey: "chat.lastSeenSeq.\(sessionId)") == 10)
         #expect(manager.entryState == .streaming)
 
@@ -3491,51 +3359,6 @@ private final class ScriptedTraceHistory: ChatSessionHistoryPort {
                 staleCursor: false
             )
         )
-    }
-}
-
-private struct HistoryReloadCall: Equatable, Sendable {
-    let cachedEventCount: Int?
-    let cachedLastEventId: String?
-}
-
-private struct HistoryReloadSnapshot: Equatable, Sendable {
-    let calls: [HistoryReloadCall]
-    let cancellations: Int
-    let completions: Int
-}
-
-private actor HistoryReloadTracker {
-    private var calls: [HistoryReloadCall] = []
-    private var cancellations = 0
-    private var completions = 0
-
-    func recordCall(cachedEventCount: Int?, cachedLastEventId: String?) -> Int {
-        calls.append(.init(cachedEventCount: cachedEventCount, cachedLastEventId: cachedLastEventId))
-        return calls.count
-    }
-
-    func recordCancellation() {
-        cancellations += 1
-    }
-
-    func recordCompletion() {
-        completions += 1
-    }
-
-    func snapshot() -> HistoryReloadSnapshot {
-        HistoryReloadSnapshot(calls: calls, cancellations: cancellations, completions: completions)
-    }
-
-    func waitForCalls(_ expected: Int, timeoutMs: Int = 1_000) async -> Bool {
-        let attempts = max(1, timeoutMs / 20)
-        for _ in 0..<attempts {
-            if calls.count >= expected {
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
     }
 }
 

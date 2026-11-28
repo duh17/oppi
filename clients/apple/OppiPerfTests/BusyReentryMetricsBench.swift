@@ -336,7 +336,6 @@ final class BusyReentryBench {
     static func run(scenario: BusyReentryScenario) async -> BusyReentryMetrics {
         let sessionId = "bench-\(UUID().uuidString)"
         let workspaceId = "w-bench"
-        let serverId = "sha256:bench-trace-cache"
 
         // Virtual clock for deterministic timing
         var virtualClockMs: Int64 = 0
@@ -351,24 +350,26 @@ final class BusyReentryBench {
         collector.setGroundTruth(traceIDs: fullTrace.map(\.id))
 
         // 2. Seed cache
+        let history = FakeChatSessionHistory()
         if !cacheTrace.isEmpty {
-            await TimelineCache.shared.saveTrace(sessionId, serverId: serverId, events: cacheTrace)
+            history.cache(cacheTrace)
         }
-
-        // 3. Set up manager with scripted stream
-        let manager = ChatSessionManager(sessionId: sessionId)
-        let streams = ScriptedStreamFactory()
-        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         // Trace fetch with configured delay
         let traceFetchDelay = scenario.traceFetchDelayMs
-        manager._fetchSessionTraceForTesting = { _, _ in
+        history.latestTrace = {
             try await Task.sleep(for: .milliseconds(traceFetchDelay))
-            return (
-                makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
-                fullTrace
+            return ChatSessionTraceSnapshot(
+                session: makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy),
+                trace: fullTrace,
+                page: nil
             )
         }
+
+        // 3. Set up manager with scripted stream
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: history)
+        let streams = ScriptedStreamFactory()
+        manager._streamSessionForTesting = { _ in streams.makeStream() }
 
         // Subscribe ack metadata
         let subscribeSeq = scenario.traceEventCount + 10 // seq beyond trace
@@ -393,7 +394,7 @@ final class BusyReentryBench {
 
         // 4. Connect
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: serverId))
+        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, workspaceId: workspaceId, status: .busy))
         let scrollController = ChatScrollController()
@@ -458,7 +459,6 @@ final class BusyReentryBench {
         // Cleanup
         streams.finish(index: 0)
         await connectTask.value
-        await TimelineCache.shared.removeTrace(sessionId, serverId: serverId)
 
         return metrics
     }

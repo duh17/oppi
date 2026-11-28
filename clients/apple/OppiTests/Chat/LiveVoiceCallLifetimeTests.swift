@@ -343,9 +343,9 @@ private struct Fixture {
             sessionId: sessionId ?? self.sessionId,
             connection: connection,
             navigation: root.navigation,
-            workspaceIdHint: workspaceId
+            workspaceIdHint: workspaceId,
+            historyPort: FakeChatSessionHistory()
         )
-        chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
         let window = makeSceneWindow()
         window.traitOverrides.appRootEnvironment = root
         window.rootViewController = chat

@@ -21,11 +21,10 @@ struct ChatFocusOwnershipTests {
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
-        let oldManager = ChatSessionManager(sessionId: sessionId)
+        let oldManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var oldLease: ChatSessionManagerLease? = ChatSessionManagerLease(manager: oldManager)
         let oldStreams = ScriptedStreamFactory()
         oldManager._streamSessionForTesting = { _ in oldStreams.makeStream() }
-        oldManager._loadHistoryForTesting = { _, _ in nil }
         oldManager.markAppeared()
         oldManager.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await oldStreams.waitForCreated(1))
@@ -40,10 +39,9 @@ struct ChatFocusOwnershipTests {
         #expect(connection.focusedSessionId == nil)
 
         // Re-enter the same session with a new runtime.
-        let newManager = ChatSessionManager(sessionId: sessionId)
+        let newManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let newStreams = ScriptedStreamFactory()
         newManager._streamSessionForTesting = { _ in newStreams.makeStream() }
-        newManager._loadHistoryForTesting = { _, _ in nil }
         newManager.markAppeared()
         newManager.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await newStreams.waitForCreated(1))
@@ -82,7 +80,6 @@ struct ChatFocusOwnershipTests {
 
         func startStreaming(_ manager: ChatSessionManager, _ streams: ScriptedStreamFactory, index: Int) async {
             manager._streamSessionForTesting = { _ in streams.makeStream() }
-            manager._loadHistoryForTesting = { _, _ in nil }
             manager.markAppeared()
             manager.ensureConnected(connection: connection, sessionStore: sessionStore)
             _ = await streams.waitForCreated(index + 1)
@@ -92,13 +89,13 @@ struct ChatFocusOwnershipTests {
             }
         }
 
-        let oldManager = ChatSessionManager(sessionId: sessionId)
+        let oldManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let oldStreams = ScriptedStreamFactory()
         await startStreaming(oldManager, oldStreams, index: 0)
         #expect(connection.silenceWatchdog.onReconnect != nil)
 
         // A new chat for the same session claims while the old loop is still live.
-        let newManager = ChatSessionManager(sessionId: sessionId)
+        let newManager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let newStreams = ScriptedStreamFactory()
         await startStreaming(newManager, newStreams, index: 0)
         let ownerClaim = connection.focusedSessionStore.focused
@@ -229,10 +226,9 @@ struct ChatFocusOwnershipTests {
         let harness = await makeStreamingManager()
         let ownerClaim = harness.connection.focusedSessionStore.focused
 
-        let stale = ChatSessionManager(sessionId: harness.sessionId)
+        let stale = ChatSessionManager(sessionId: harness.sessionId, historyPort: FakeChatSessionHistory())
         let staleStreams = ScriptedStreamFactory()
         stale._streamSessionForTesting = { _ in staleStreams.makeStream() }
-        stale._loadHistoryForTesting = { _, _ in nil }
         stale.markAppeared()
         stale.cleanup()
         await stale.connect(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -288,19 +284,17 @@ struct ChatFocusOwnershipTests {
         let sessionStore = SessionStore()
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
-        let visible = ChatSessionManager(sessionId: sessionId)
+        let visible = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let visibleStreams = ScriptedStreamFactory()
         visible._streamSessionForTesting = { _ in visibleStreams.makeStream() }
-        visible._loadHistoryForTesting = { _, _ in nil }
         visible._focusedStreamLivenessForTesting = { .connected }
         visible.markAppeared()
         visible.claimFocusOnAppear(connection: connection, sessionStore: sessionStore)
         let visibleClaim = connection.focusedSessionStore.focused
 
-        let transient = ChatSessionManager(sessionId: sessionId)
+        let transient = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let transientStreams = ScriptedStreamFactory()
         transient._streamSessionForTesting = { _ in transientStreams.makeStream() }
-        transient._loadHistoryForTesting = { _, _ in nil }
 
         if transientBound {
             visible.ensureConnected(connection: connection, sessionStore: sessionStore)
@@ -355,10 +349,9 @@ struct ChatFocusOwnershipTests {
         let harness = await makeStreamingManager()
         let background = harness.manager
 
-        let other = ChatSessionManager(sessionId: "other-\(UUID().uuidString)")
+        let other = ChatSessionManager(sessionId: "other-\(UUID().uuidString)", historyPort: FakeChatSessionHistory())
         let otherStreams = ScriptedStreamFactory()
         other._streamSessionForTesting = { _ in otherStreams.makeStream() }
-        other._loadHistoryForTesting = { _, _ in nil }
         other.markAppeared()
         other.claimFocusOnAppear(connection: harness.connection, sessionStore: harness.sessionStore)
         other.ensureConnected(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -459,13 +452,11 @@ struct ChatFocusOwnershipTests {
         connection.setAPIClientForTesting(nil)
         let session = makeTestSession(id: sessionId, workspaceId: "w1", status: .ready)
         connection.sessionStore.upsert(session)
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         defer {
             manager.cleanup()
             connection.disconnectStream()
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
-        manager._fetchSessionTraceForTesting = { _, _ in (session, []) }
         var opens = 0
         connection._connectStreamForTesting = {
             opens += 1
@@ -543,7 +534,6 @@ struct ChatFocusOwnershipTests {
             manager.cleanup()
             connection.disconnectStream()
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
         var opens = 0
         connection._connectStreamForTesting = {
             opens += 1
@@ -669,10 +659,9 @@ struct ChatFocusOwnershipTests {
         let waitingSend = Task { try await stale.ensureReadyForSend(timeout: .seconds(3)) }
         try? await Task.sleep(for: .milliseconds(50))
 
-        let newer = ChatSessionManager(sessionId: harness.sessionId)
+        let newer = ChatSessionManager(sessionId: harness.sessionId, historyPort: FakeChatSessionHistory())
         let newerStreams = ScriptedStreamFactory()
         newer._streamSessionForTesting = { _ in newerStreams.makeStream() }
-        newer._loadHistoryForTesting = { _, _ in nil }
         newer._focusedStreamLivenessForTesting = { .connected }
         newer.markAppeared()
         newer.claimFocusOnAppear(connection: harness.connection, sessionStore: harness.sessionStore)
@@ -727,23 +716,21 @@ struct ChatFocusOwnershipTests {
         sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
 
         // Stale runtime claims first, fails to bind, and parks in a retry sleep.
-        let stale = ChatSessionManager(sessionId: sessionId)
+        let stale = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var staleOpenAttempts = 0
         stale._streamSessionForTesting = { _ in
             staleOpenAttempts += 1
             return nil
         }
-        stale._loadHistoryForTesting = { _, _ in nil }
         stale._focusedStreamSetupRetryDelayForTesting = .milliseconds(400)
         stale.markAppeared()
         stale.ensureConnected(connection: connection, sessionStore: sessionStore)
         #expect(await waitForMainActorCondition { staleOpenAttempts >= 1 })
 
         // The visible chat appears, claims, and streams.
-        let owner = ChatSessionManager(sessionId: sessionId)
+        let owner = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let ownerStreams = ScriptedStreamFactory()
         owner._streamSessionForTesting = { _ in ownerStreams.makeStream() }
-        owner._loadHistoryForTesting = { _, _ in nil }
         owner.markAppeared()
         owner.claimFocusOnAppear(connection: connection, sessionStore: sessionStore)
         owner.ensureConnected(connection: connection, sessionStore: sessionStore)
@@ -817,13 +804,12 @@ struct ChatFocusOwnershipTests {
 
     @Test func readinessKeepsStoppedSessionsHistoryOnly() async {
         let sessionId = "stopped-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         var streamsOpened = 0
         manager._streamSessionForTesting = { _ in
             streamsOpened += 1
             return AsyncStream { $0.finish() }
         }
-        manager._loadHistoryForTesting = { _, _ in nil }
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
         let sessionStore = SessionStore()
@@ -1038,10 +1024,9 @@ struct ChatFocusOwnershipTests {
 
     private func makeStreamingManager() async -> StreamingHarness {
         let sessionId = "ready-\(UUID().uuidString)"
-        let manager = ChatSessionManager(sessionId: sessionId)
+        let manager = ChatSessionManager(sessionId: sessionId, historyPort: FakeChatSessionHistory())
         let streams = ScriptedStreamFactory()
         manager._streamSessionForTesting = { _ in streams.makeStream() }
-        manager._loadHistoryForTesting = { _, _ in nil }
         manager._focusedStreamLivenessForTesting = { .connected }
         let connection = ServerConnection()
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())

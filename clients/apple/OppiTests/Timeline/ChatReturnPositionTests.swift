@@ -243,8 +243,12 @@ struct ChatReturnPositionTests {
             let appNavigation = SceneNavigation()
             appNavigation.open(.chat(WorkspaceSessionNavTarget(serverId: connection.currentServerId ?? "server-1", sessionId: sessionId)))
             let appRoot = makeTestAppRoot()
-            let chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: appNavigation)
-            chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
+            let chat = ChatViewController(
+                sessionId: sessionId,
+                connection: connection,
+                navigation: appNavigation,
+                historyPort: FakeChatSessionHistory()
+            )
             let stack = UINavigationController(rootViewController: chat)
             let window = makeSceneWindow()
             window.frame = CGRect(origin: .zero, size: device.size)

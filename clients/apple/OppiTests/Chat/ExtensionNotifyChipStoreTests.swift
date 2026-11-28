@@ -386,8 +386,12 @@ struct ExtensionNotifyChipStoreTests {
         var session = makeTestSession(id: sessionId, status: .ready)
         session.warnings = [Self.longLaunchWarning]
         connection.sessionStore.upsert(session)
-        let chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: SceneNavigation())
-        chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
+        let chat = ChatViewController(
+            sessionId: sessionId,
+            connection: connection,
+            navigation: SceneNavigation(),
+            historyPort: FakeChatSessionHistory()
+        )
         let window = makeSceneWindow()
         window.traitOverrides.appRootEnvironment = makeTestAppRoot()
         window.rootViewController = chat

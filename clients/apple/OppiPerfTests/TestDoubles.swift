@@ -67,6 +67,64 @@ final class ScriptedStreamFactory {
     }
 }
 
+/// The history a benchmarked `ChatSessionManager` reads: a scripted cache and latest
+/// trace. A trimmed copy of `OppiTests/Support/FakeChatSessionHistory.swift`, because
+/// this target compiles its own test doubles.
+@MainActor
+final class FakeChatSessionHistory: ChatSessionHistoryPort {
+    var cachedTrace: ChatSessionCachedTrace?
+    /// Answers each latest-trace fetch; nil means there is no remote history.
+    var latestTrace: (() async throws -> ChatSessionTraceSnapshot)?
+
+    var canFetchRemoteHistory: Bool { latestTrace != nil }
+    var canFetchCatchUp: Bool { false }
+
+    /// A cached timeline of `events`, the way the timeline cache stores one.
+    func cache(_ events: [TraceEvent]) {
+        cachedTrace = ChatSessionCachedTrace(
+            eventCount: events.count,
+            lastEventId: events.last?.id,
+            events: events,
+            page: nil
+        )
+    }
+
+    func loadCachedTrace(sessionId: String) async -> ChatSessionCachedTrace? {
+        // Like the app's cache read, which crosses to the timeline cache's actor.
+        await Task.yield()
+        return cachedTrace
+    }
+
+    func saveCachedTrace(sessionId: String, events: [TraceEvent], page: TracePageMetadata?) async {}
+
+    func fetchLatestTrace(
+        scope: SessionRouteScope,
+        sessionId: String,
+        previewBytes: Int
+    ) async throws -> ChatSessionTraceSnapshot {
+        guard let latestTrace else { throw URLError(.notConnectedToInternet) }
+        return try await latestTrace()
+    }
+
+    func fetchOlderTracePage(
+        scope: SessionRouteScope,
+        sessionId: String,
+        cursor: String,
+        targetEvents: Int?,
+        previewBytes: Int
+    ) async throws -> ChatSessionTraceSnapshot {
+        throw URLError(.unsupportedURL)
+    }
+
+    func fetchCatchUp(
+        scope: SessionRouteScope,
+        sessionId: String,
+        since: Int
+    ) async throws -> ChatSessionCatchUpResponse {
+        throw URLError(.unsupportedURL)
+    }
+}
+
 actor MessageCounter {
     private var value = 0
 

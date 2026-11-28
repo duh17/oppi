@@ -108,8 +108,12 @@ private final class SlashChatRig {
             return frames.makeStream()
         }
         appNavigation.open(.chat(WorkspaceSessionNavTarget(serverId: connection.currentServerId ?? "server-1", sessionId: sessionId)))
-        chat = ChatViewController(sessionId: sessionId, connection: connection, navigation: appNavigation)
-        chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
+        chat = ChatViewController(
+            sessionId: sessionId,
+            connection: connection,
+            navigation: appNavigation,
+            historyPort: FakeChatSessionHistory()
+        )
         // The scripted stream has no URL-bound socket; report it live.
         chat.sessionManager._focusedStreamLivenessForTesting = { .connected }
         stack = UINavigationController(rootViewController: chat)

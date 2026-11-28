@@ -105,9 +105,9 @@ struct ChatViewLifecycleTests {
         let chat = ChatViewController(
             sessionId: sessionId,
             connection: connection,
-            navigation: SceneNavigation()
+            navigation: SceneNavigation(),
+            historyPort: FakeChatSessionHistory()
         )
-        chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
         chat.loadViewIfNeeded()
 
         #expect(!chat.sessionManager.hasAppeared, "The busy read must not wait for appearance")
@@ -601,13 +601,13 @@ struct ChatViewLifecycleTests {
         )
         let appNavigation = SceneNavigation()
         appNavigation.pendingQuickSessionMessage = message
-        var chat: ChatViewController? = makeChat(
-            connection: connection,
+        var chat: ChatViewController? = ChatViewController(
             sessionId: sessionId,
-            appNavigation: appNavigation
+            connection: connection,
+            navigation: appNavigation,
+            historyPort: FakeChatSessionHistory()
         )
         let host = try #require(chat.map { chat in
-            chat.sessionManager._loadHistoryForTesting = { _, _ in nil }
             // The scripted stream has no URL-bound socket; report it live.
             chat.sessionManager._focusedStreamLivenessForTesting = { .connected }
             return show(chat, in: chat, appRoot: makeTestAppRoot(composerDraftStore: draftStore))
