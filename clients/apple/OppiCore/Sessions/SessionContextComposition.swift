@@ -1,6 +1,7 @@
 import Foundation
 
 enum SessionContextCompositionKind: String, Sendable, Equatable, CaseIterable {
+    /// The prompt except its AGENTS files and Skills list.
     case systemPrompt
     case agentsFiles
     case skills
@@ -13,8 +14,10 @@ enum SessionContextCompositionKind: String, Sendable, Equatable, CaseIterable {
 struct SessionContextCompositionSegment: Identifiable, Equatable, Sendable {
     let kind: SessionContextCompositionKind
     let label: String
-    let detail: String
     let tokens: Int
+    /// A short line under the label when the label alone leaves what the part holds open; nil when
+    /// it does not.
+    var detail: String?
 
     var id: String { kind.rawValue }
 }
@@ -37,7 +40,7 @@ enum SessionContextCompositionProjection {
         let systemTotal = min(max(composition.piSystemPromptTokens, 0), totalContextTokens)
         let agents = min(max(composition.agentsTokens, 0), systemTotal)
         let skills = min(max(composition.skillsListingTokens, 0), systemTotal - agents)
-        let basePrompt = systemTotal - agents - skills
+        let systemPrompt = systemTotal - agents - skills
 
         let declared = composition.tools.filter(\.inContext)
         let declaredMcp = declared.filter { $0.sourceKind == .mcp }
@@ -55,48 +58,25 @@ enum SessionContextCompositionProjection {
         }
 
         let candidates: [SessionContextCompositionSegment] = [
+            // Less than the Context panel's Whole prompt by the two parts listed beside it, and
+            // more than its Base prompt section: it also counts Oppi's additions and the text
+            // tools, MCP servers, and extensions add.
             SessionContextCompositionSegment(
                 kind: .systemPrompt,
                 label: "System prompt",
-                detail: "Pi and Oppi instructions, tool guidelines, and the MCP server list.",
-                tokens: basePrompt
+                tokens: systemPrompt,
+                detail: "Without AGENTS files and Skills"
             ),
             SessionContextCompositionSegment(
                 kind: .agentsFiles,
                 label: "AGENTS files (\(composition.agentsFiles.count))",
-                detail: "Instructions from AGENTS.md files.",
                 tokens: agents
             ),
-            SessionContextCompositionSegment(
-                kind: .skills,
-                label: "Skills",
-                detail: "Skill names and descriptions the model can load.",
-                tokens: skills
-            ),
-            SessionContextCompositionSegment(
-                kind: .messages,
-                label: "Messages",
-                detail: "Conversation, tool calls and results, and summaries.",
-                tokens: messages
-            ),
-            SessionContextCompositionSegment(
-                kind: .tools,
-                label: "Tools (\(declaredOther.count))",
-                detail: "Tool declarations sent with every request.",
-                tokens: tools
-            ),
-            SessionContextCompositionSegment(
-                kind: .mcpTools,
-                label: "MCP tools (\(declaredMcp.count))",
-                detail: "MCP tool declarations sent with every request.",
-                tokens: mcpTools
-            ),
-            SessionContextCompositionSegment(
-                kind: .compactionReserve,
-                label: "Compaction reserve",
-                detail: "Kept free. Auto-compaction runs when messages reach it.",
-                tokens: reserve
-            ),
+            SessionContextCompositionSegment(kind: .skills, label: "Skills", tokens: skills),
+            SessionContextCompositionSegment(kind: .messages, label: "Messages", tokens: messages),
+            SessionContextCompositionSegment(kind: .tools, label: "Tools (\(declaredOther.count))", tokens: tools),
+            SessionContextCompositionSegment(kind: .mcpTools, label: "MCP tools (\(declaredMcp.count))", tokens: mcpTools),
+            SessionContextCompositionSegment(kind: .compactionReserve, label: "Compaction reserve", tokens: reserve),
         ]
         return candidates.filter { $0.tokens > 0 }
     }
@@ -158,9 +138,9 @@ struct ContextToolGroup: Identifiable, Equatable, Sendable {
 /// server's source kind and source name place a section, never its key or a plugin's own name.
 /// Each part keeps prompt order; a key the server repeats is placed once.
 struct ContextPromptPlacement: Equatable, Sendable {
-    /// What Pi, the person, their Agent, or the provider wrote: Pi's own sections, the Agent's
-    /// prompt, the workspace instructions, and a provider overlay.
-    var systemPrompt: [ContextPromptSectionSnapshot] = []
+    /// The base prompt: what Pi, the person, their Agent, or the provider wrote. Pi's own
+    /// sections, the Agent's prompt, the workspace instructions, and a provider overlay.
+    var basePrompt: [ContextPromptSectionSnapshot] = []
     /// Oppi's own texts.
     var oppiAdditions: [ContextPromptSectionSnapshot] = []
     var agentsFiles: [ContextPromptSectionSnapshot] = []
@@ -206,9 +186,9 @@ struct ContextPromptPlacement: Equatable, Sendable {
                 if named, let group = groups.first(where: { $0.kind == .piExtension && $0.name == section.sourceName }) {
                     toolGroups[group.id, default: []].append(section)
                 } else {
-                    systemPrompt.append(section)
+                    basePrompt.append(section)
                 }
-            case .agent, .workspace, .provider: systemPrompt.append(section)
+            case .agent, .workspace, .provider: basePrompt.append(section)
             }
         }
         wholePrompt = if let edited = sections.last(where: { $0.sourceKind == .extensions }) {

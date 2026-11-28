@@ -466,13 +466,13 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
 
         // The whole prompt in one text sits above the sections, which open collapsed and read
         // top-down as the prompt is built; `scrollTo` only scrolls down, so the walk keeps that
-        // order. System prompt: what Pi, the workspace, and the provider wrote, each opening
+        // order. Base prompt: what Pi, the workspace, and the provider wrote, each opening
         // its text.
         let wholePrompt = app.cells["chat.context.wholePrompt"]
         scrollTo(wholePrompt)
         wholePrompt.tap()
         popPushedReader(returningTo: context, "The whole prompt")
-        let system = app.cells["chat.context.section.systemPrompt"]
+        let system = app.cells["chat.context.section.basePrompt"]
         scrollTo(system)
         system.tap()
         scrollTo(app.cells["chat.context.prompt.oppi_append/workspace"])
@@ -482,7 +482,7 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         instructions.tap()
         popPushedReader(returningTo: context, "The prompt section")
         scrollTo(app.cells["chat.context.prompt.provider-overlay"])
-        attachScreenshot("context-system-prompt")
+        attachScreenshot("context-base-prompt")
 
         // Oppi's own texts, each with its switch.
         let additions = app.cells["chat.context.section.oppiAdditions"]

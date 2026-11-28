@@ -406,7 +406,7 @@ struct ContextInspectorTests {
         )
 
         #expect(placement.extensions.map(\.key) == ["internal-urls"])
-        #expect(placement.systemPrompt.map(\.key) == ["APPEND_SYSTEM.md"])
+        #expect(placement.basePrompt.map(\.key) == ["APPEND_SYSTEM.md"])
         #expect(placement.extensionRows.isEmpty)
         #expect(placement.toolGroups.isEmpty)
     }
@@ -843,7 +843,7 @@ struct ContextInspectorReloadTests {
 
     /// Each prompt section is listed with what adds it, in the panel's top-down order, under
     /// the whole prompt's own row: what Pi, the person, their Agent, or the provider wrote
-    /// under System prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
+    /// under Base prompt; Oppi's texts under Oppi additions; the rest with their source, a plugin's under
     /// its extension's row and a tool's guidance under its tool group. A row there keeps its
     /// switch and still opens its text.
     @Test func eachPromptSectionIsListedWithWhatAddsIt() async throws {
@@ -867,7 +867,7 @@ struct ContextInspectorReloadTests {
         let rows = try #require(mounted.rows)
 
         #expect(rows.snapshot().sectionIdentifiers == [
-            .context, .wholePrompt, .systemPrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers,
+            .context, .wholePrompt, .basePrompt, .oppiAdditions, .agentsFiles, .skills, .tools, .mcpServers,
             .extensions, .usage,
         ])
         #expect(rows.snapshot(for: .wholePrompt).items == [.wholePrompt], "the whole prompt is its own row")
@@ -877,25 +877,25 @@ struct ContextInspectorReloadTests {
         let homes: [(key: String, section: Panel.Section, under: Panel.Item)] = [
             ("notebook", .extensions, .extensionResource("notebook")),
             ("oppi_append/output-guide", .oppiAdditions, .header(.oppiAdditions)),
-            ("oppi_append/workspace", .systemPrompt, .header(.systemPrompt)),
+            ("oppi_append/workspace", .basePrompt, .header(.basePrompt)),
             ("project_context", .agentsFiles, .header(.agentsFiles)),
             ("skills", .skills, .header(.skills)),
             ("mcp_servers", .mcpServers, .header(.mcpServers)),
             ("codemode", .tools, .toolGroup(codemode.id)),
-            ("instructions", .systemPrompt, .header(.systemPrompt)),
-            ("agent", .systemPrompt, .header(.systemPrompt)),
+            ("instructions", .basePrompt, .header(.basePrompt)),
+            ("agent", .basePrompt, .header(.basePrompt)),
             ("before_agent_start", .extensions, .header(.extensions)),
-            ("provider-overlay", .systemPrompt, .header(.systemPrompt)),
+            ("provider-overlay", .basePrompt, .header(.basePrompt)),
         ]
         for home in homes {
             let section = rows.snapshot(for: home.section)
             #expect(section.contains(.promptSection(home.key)), "\(home.key) is listed in \(home.section)")
             #expect(section.parent(of: .promptSection(home.key)) == home.under, "\(home.key) sits under \(home.under)")
         }
-        #expect(rows.snapshot(for: .systemPrompt).snapshot(of: .header(.systemPrompt)).items == [
+        #expect(rows.snapshot(for: .basePrompt).snapshot(of: .header(.basePrompt)).items == [
             .promptSection("oppi_append/workspace"), .promptSection("instructions"),
             .promptSection("agent"), .promptSection("provider-overlay"),
-        ], "System prompt holds only its own sections, in prompt order")
+        ], "Base prompt holds only its own sections, in prompt order")
 
         try mounted.open(.extensions)
         let list = try #require(mounted.list)
@@ -927,7 +927,7 @@ struct ContextInspectorReloadTests {
         let rows = try #require(mounted.rows)
         #expect(rows.snapshot(for: .oppiAdditions).snapshot(of: .header(.oppiAdditions)).items == [.status(.oppiAdditions)])
 
-        try mounted.open(.systemPrompt)
+        try mounted.open(.basePrompt)
         let list = try #require(mounted.list)
         let overlay = try #require(rows.indexPath(for: .promptSection("provider-overlay")))
         #expect(!mounted.panel.collectionView(list, shouldSelectItemAt: overlay))
@@ -945,7 +945,7 @@ struct ContextInspectorReloadTests {
     }
 
     /// The whole prompt's row carries the whole size, in tokens as the window card counts, and
-    /// names that unit; System prompt's header counts only its own rows, in the same unit, so
+    /// names that unit; Base prompt's header counts only its own rows, in the same unit, so
     /// the two never read as one number twice.
     @Test func theWholePromptAndEachSectionReadTheirOwnSizeInTheCardsUnit() async throws {
         let recorder = Recorder()
@@ -957,13 +957,13 @@ struct ContextInspectorReloadTests {
         let mounted = mount(row: LiveRow(), recorder: recorder)
         defer { hideTestWindow(mounted.window) }
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
-        try mounted.open(.systemPrompt)
+        try mounted.open(.basePrompt)
 
         // The stats' whole prompt: 10,000 tokens. The Agent's instructions: 6,364 chars, 1,591 tokens.
         let whole = try mounted.texts(of: .wholePrompt)
         #expect(whole.contains("\(SessionFormatting.tokenCount(10_000)) tokens"), "\(whole)")
         let instructions = SessionFormatting.tokenCount(1_591)
-        let header = try mounted.texts(of: .header(.systemPrompt))
+        let header = try mounted.texts(of: .header(.basePrompt))
         #expect(header.contains("1 · \(instructions)"), "the header counts its own row: \(header)")
         #expect(try mounted.texts(of: .promptSection("instructions")).contains(instructions))
     }

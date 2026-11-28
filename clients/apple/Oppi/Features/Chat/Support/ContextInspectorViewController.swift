@@ -2,7 +2,7 @@ import UIKit
 
 /// Chat's Context panel: where the context window goes, top to bottom as a request
 /// fills it, the whole prompt in one text, then collapsible sections in the order the
-/// prompt is built: the System prompt (what Pi, the person, their Agent, or the provider
+/// prompt is built: the Base prompt (what Pi, the person, their Agent, or the provider
 /// wrote), Oppi's additions, then each source (AGENTS files, Skills, tools, MCP servers,
 /// extensions) with the prompt sections it adds, and the session's usage and cost. Every
 /// size is in tokens, the window's unit.
@@ -52,7 +52,9 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case context
         /// The whole prompt in one row, above the sections that each hold a part of it.
         case wholePrompt
-        case systemPrompt
+        /// Named apart from the window card's System prompt, which also counts Oppi's additions
+        /// and the text tools, MCP servers, and extensions add.
+        case basePrompt
         case oppiAdditions
         case agentsFiles
         case skills
@@ -501,8 +503,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context, .wholePrompt:
             return []
-        case .systemPrompt:
-            children = leaves(rows(prompt.systemPrompt))
+        case .basePrompt:
+            children = leaves(rows(prompt.basePrompt))
         case .oppiAdditions:
             children = leaves(rows(prompt.oppiAdditions))
         case .agentsFiles:
@@ -611,6 +613,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         cell.accessories = []
         cell.accessibilityIdentifier = nil
         cell.accessibilityTraits = []
+        cell.accessibilityValue = nil
         switch item {
         case .card:
             return
@@ -628,7 +631,15 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             cell.accessibilityIdentifier = "chat.context.section.\(section.rawValue)"
         case .segment(let kind):
             guard let segment = model.segments.first(where: { $0.kind == kind }) else { return }
-            legendRow(cell, symbol: "circle.fill", tint: color(for: kind), title: segment.label, tokens: segment.tokens, share: true)
+            legendRow(
+                cell,
+                symbol: "circle.fill",
+                tint: color(for: kind),
+                title: segment.label,
+                detail: segment.detail,
+                tokens: segment.tokens,
+                share: true
+            )
             cell.accessibilityIdentifier = "chat.context.segment.\(kind.rawValue)"
         case .freeSpace:
             legendRow(cell, symbol: "circle", tint: palette.ui.comment, title: "Free space", tokens: model.freeSpace, share: true)
@@ -739,29 +750,45 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
     }
 
+    /// One part of the window card's legend: its colour, its name, and its size. A part whose name
+    /// leaves what it holds open says so on a second line, with its size beside both.
     private func legendRow(
         _ cell: UICollectionViewListCell,
         symbol: String,
         tint: UIColor,
         title: String,
+        detail: String? = nil,
         tokens: Int,
         share: Bool
     ) {
-        var content = UIListContentConfiguration.valueCell()
+        var content = detail == nil ? UIListContentConfiguration.valueCell() : .subtitleCell()
         content.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
         content.imageProperties.tintColor = tint
         content.imageProperties.reservedLayoutSize = CGSize(width: 14, height: 14)
         content.text = title
         content.textProperties.color = palette.ui.fg
         let tokenText = SessionFormatting.tokenCount(tokens)
-        content.secondaryText = share && model.usage.windowTokens > 0
+        let size = share && model.usage.windowTokens > 0
             ? "\(tokenText)  \(Self.percent(tokens, of: model.usage.windowTokens))"
             : tokenText
-        content.secondaryTextProperties.color = palette.ui.comment
-        content.secondaryTextProperties.font = .monospacedDigitSystemFont(
+        let sizeFont = UIFont.monospacedDigitSystemFont(
             ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize,
             weight: .regular
         )
+        if let detail {
+            content.secondaryText = detail
+            content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
+            content.secondaryTextProperties.color = palette.ui.comment
+            content.textToSecondaryTextVerticalPadding = 3
+            cell.accessories = [.label(text: size, options: .init(tintColor: palette.ui.comment, font: sizeFont))]
+            // A label accessory reaches no assistive technology; the value cell's size does, so
+            // hand VoiceOver the same size here.
+            cell.accessibilityValue = size
+        } else {
+            content.secondaryText = size
+            content.secondaryTextProperties.color = palette.ui.comment
+            content.secondaryTextProperties.font = sizeFont
+        }
         cell.contentConfiguration = content
     }
 
@@ -833,7 +860,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context: "Context window"
         case .wholePrompt: "Whole prompt"
-        case .systemPrompt: "System prompt"
+        case .basePrompt: "Base prompt"
         case .oppiAdditions: "Oppi additions"
         case .agentsFiles: "AGENTS files"
         case .skills: "Skills"
@@ -848,8 +875,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch section {
         case .context, .wholePrompt:
             return nil
-        case .systemPrompt:
-            return Self.promptSummary(model.prompt.systemPrompt)
+        case .basePrompt:
+            return Self.promptSummary(model.prompt.basePrompt)
         case .oppiAdditions:
             return Self.promptSummary(model.prompt.oppiAdditions)
         case .agentsFiles:
@@ -882,7 +909,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         let unreported = "This session's runtime does not report its prompt sections."
         return switch section {
         case .context: "No breakdown for this session yet."
-        case .wholePrompt, .systemPrompt: unreported
+        case .wholePrompt, .basePrompt: unreported
         // Every text Oppi adds is off until turned on: the Docs and CLI hints and the Mobile
         // Output Guide (Server Settings), and a sandbox's note on the host extension tools it
         // was given.
