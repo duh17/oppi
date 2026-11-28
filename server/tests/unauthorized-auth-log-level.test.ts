@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { unauthorizedAuthLogLevel } from "../src/server.js";
+import { unauthorizedAuthLogLevel } from "../src/http-request-gate.js";
 
 describe("unauthorizedAuthLogLevel", () => {
   // First-pass choice: we do not track first vs repeat unknown_token. The Apple

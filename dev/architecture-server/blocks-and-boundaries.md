@@ -6,7 +6,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 
 | Block | Owns | Does not own |
 | --- | --- | --- |
-| `server.ts` | startup, wiring, HTTPS, WebSocket, auth shell, service lifecycle | session semantics |
+| `server.ts`, `http-request-gate.ts`, `ws-connection-registry.ts` | startup, wiring, HTTPS, WebSocket, auth, lifecycle | session semantics |
 | `routes/*` | HTTP parsing, auth-checked boundaries, response shapes, app-event emission | lifecycle, list, trace, runtime policy |
 | `session-lifecycle-service.ts` | create/import, resume, stop, fork, delete, mirror promotion | HTTP mapping |
 | `session-list-service.ts` | recent/workspace/archive rows, runtime overlays, catalog joins | query parsing |

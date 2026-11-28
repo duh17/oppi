@@ -176,9 +176,9 @@
       "reason": "One class holding schema, indexing, and durable sync; a move-only split later."
     },
     "server/src/server.ts": {
-      "budget": 2100,
+      "budget": 1963,
       "owner": "SV1 server composition root",
-      "reason": "The composition root stays; the WS registry, HTTP gate, upload GC, and Bonjour come out with SV1."
+      "reason": "The composition root stays; the WS registry and HTTP gate are out, and upload GC and Bonjour come out with SV1."
     },
     "server/src/session-protocol.ts": {
       "budget": 1600,

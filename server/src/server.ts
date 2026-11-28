@@ -15,24 +15,19 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 import { resolveExecutableOnPath } from "./host-env.js";
-import { createPrivateKey, randomUUID, timingSafeEqual } from "node:crypto";
-import { WebSocketServer, WebSocket } from "ws";
+import { createPrivateKey, randomUUID } from "node:crypto";
+import { WebSocketServer, type WebSocket } from "ws";
 import type { Storage } from "./storage.js";
-import { WS_CLOSE_AUTH_EXPIRED, WS_CLOSE_REASON_AUTH_EXPIRED } from "./storage/device-auth.js";
 import { SessionManager } from "./sessions.js";
 import type { SessionBroadcastEvent } from "./session-broadcast.js";
 import { AppEventStreamMux } from "./app-event-stream.js";
 import { LayoutFiles } from "./layout-files.js";
 import { BoundSessionStreamMux, DictationStreamMux } from "./stream.js";
-import { SocketAccessDeadlines, type RenewStreamAccess } from "./stream-auth-renewal.js";
+import { WsConnectionRegistry } from "./ws-connection-registry.js";
+import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request-gate.js";
 import { RouteHandler } from "./routes/index.js";
 import { SdkBackend } from "./sdk-backend.js";
 import { normalizeRegisteredPathPattern } from "./routes/registry.js";
-import {
-  httpRequestCountEvent,
-  httpRequestEvent,
-  observeHttpResponse,
-} from "./http-request-metrics.js";
 import { defaultModelRefFromGlobalSettings, ModelCatalog } from "./model-catalog.js";
 import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
 import type { ProgramStatusSync } from "./program-status.js";
@@ -87,14 +82,7 @@ import { ServerDrain } from "./server-drain.js";
 
 import { PushSender } from "./push/push-sender.js";
 
-import type {
-  Session,
-  Workspace,
-  ServerMessage,
-  ClientMessage,
-  ApiError,
-  ServerConfig,
-} from "./types.js";
+import type { Session, Workspace, ServerMessage, ClientMessage, ServerConfig } from "./types.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { registerE2EFauxProvider } from "./e2e-faux-provider.js";
@@ -122,16 +110,13 @@ import {
   localApiSocketPath,
   type LocalApiSocketBinding,
 } from "./local-api-socket.js";
-import { isDeviceAccessPrincipal, type RequestPrincipal } from "./request-principal.js";
+import { isDeviceAccessPrincipal } from "./request-principal.js";
 import { allowsTrustedPrivateHttpBind, trustConfigFromServerConfig } from "./proxy-config.js";
 import {
   isAllowedWebSocketOrigin,
-  isLocalRequest,
   isLoopbackHostname,
-  isSecureNetworkRequest,
   markLocalRequest,
   parseHttpRequestTarget,
-  requestClientIp,
 } from "./request-trust.js";
 import { AuthModule, type AuthGateRequest } from "./auth-module.js";
 import { DevicePairing } from "./device-pairing.js";
@@ -180,30 +165,9 @@ import {
   type UploadStoreConfigResolved,
 } from "./uploads/local-upload-store.js";
 
-function hasAuthHeader(header: string | string[] | undefined): boolean {
-  if (typeof header === "string") {
-    return header.trim().length > 0;
-  }
-  if (Array.isArray(header)) {
-    return header.some((value) => value.trim().length > 0);
-  }
-  return false;
-}
-
-function secureTokenEquals(expected: string, actual: string): boolean {
-  const expectedBytes = Buffer.from(expected, "utf-8");
-  const actualBytes = Buffer.from(actual, "utf-8");
-  if (expectedBytes.length !== actualBytes.length) {
-    return false;
-  }
-  return timingSafeEqual(expectedBytes, actualBytes);
-}
-
 const WS_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 const WS_CLOSE_GOING_AWAY = 1001;
 const WS_SHUTDOWN_GRACE_MS = 500;
-/** How soon a socket kept past its token for a Live Voice call closes after the call ends. */
-const LIVE_VOICE_EXPIRY_RECHECK_MS = 5_000;
 /** Longest an explicit stop waits to end away phones' Live Activity cards, in all. */
 const LIVE_ACTIVITY_STOP_END_MS = 3_000;
 /** The same for the card of a device being revoked, which only delays the permission release. */
@@ -214,8 +178,6 @@ const RESTART_RESUME_DRAIN_MS = 10_000;
 const MODEL_WRITES_DRAIN_MS = 10_000;
 const MIN_UPLOAD_GC_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_UPLOAD_GC_INTERVAL_MS = 60 * 60 * 1000;
-
-type SocketPrincipal = RequestPrincipal;
 
 const log = createLogger({ base: { component: "server" } });
 
@@ -235,43 +197,6 @@ function writeUpgradeErrorResponse(
   const lines = [statusLine, ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), "", ""];
   socket.write(lines.join("\r\n"));
   socket.destroy();
-}
-
-const EXPECTED_UNKNOWN_TOKEN_WS_PATHS = new Set(["/app/events/stream", "/dictation/stream"]);
-
-/**
- * First-pass 401 log level. We do not track first vs repeat unknown_token.
- * The Apple client retries WS /app/events/stream and /dictation/stream after
- * refresh, so unknown_token on those two paths is the expected handshake and
- * logs at info. HTTP /telemetry/* uploads also retry after rotation, so those
- * unknown_token posts are the same expected handshake. Revoked, evicted,
- * missing/malformed, owner_on_network, expired, and unknown_token on any other
- * transport or path stay warn.
- */
-export function unauthorizedAuthLogLevel(opts: {
-  transport: "http" | "ws";
-  path: string;
-  reason: string;
-}): "info" | "warn" {
-  if (opts.reason !== "unknown_token") {
-    return "warn";
-  }
-  if (opts.transport === "ws" && EXPECTED_UNKNOWN_TOKEN_WS_PATHS.has(opts.path)) {
-    return "info";
-  }
-  if (opts.transport === "http" && opts.path.startsWith("/telemetry/")) {
-    return "info";
-  }
-  return "warn";
-}
-
-/**
- * Collapse dynamic path segments (UUIDs, hex IDs) into `:id` placeholders
- * so HTTP request metrics aggregate by route pattern, not by resource.
- */
-function normalizePathPattern(path: string): string {
-  // Unregistered requests must not record the raw pathname. Status >= 400 still records.
-  return normalizeRegisteredPathPattern(path) ?? "unregistered";
 }
 
 function normalizeBindHost(host: string): string {
@@ -505,14 +430,8 @@ export class Server {
   private providerAuth!: ProviderAuthManager;
   private mcp!: McpService;
 
-  // Track all WebSocket connections for lifecycle/resource accounting.
-  private connections: Set<WebSocket> = new Set();
-  private socketPrincipals: Map<WebSocket, SocketPrincipal> = new Map();
-  /** Paired device behind each open app-event or focused session stream: its push presence. */
-  private presenceSocketDevices: Map<WebSocket, string> = new Map();
-  /** When each present device last sent a frame (message or pong) on any presence socket. */
-  private presenceHeardAt: Map<string, number> = new Map();
-  private readonly socketAccess: SocketAccessDeadlines;
+  private readonly sockets: WsConnectionRegistry;
+  private readonly httpGate: HttpRequestGate;
 
   // Server resource utilization sampler (CPU, memory, sessions)
   private resourceSampler: ServerResourceSampler;
@@ -603,13 +522,13 @@ export class Server {
     // Refuses network requests until start() loads a configured module.
     this.authModule = new AuthModule(config.auth?.module);
     this.sessionPushNotifier = new SessionPushNotifier(this.push, this.storage, {
-      isDevicePresent: (deviceId) => this.isDevicePresent(deviceId),
+      isDevicePresent: (deviceId) => this.sockets.isDevicePresent(deviceId),
       liveSessions: () => this.liveSessions(),
       appAlertsFor: (sessionId) =>
         appAlertsForPending(this.sessionRuntimes.getPendingUIRequestMessages(sessionId)),
     });
     this.liveActivityNotifier = new LiveActivityNotifier(this.push, {
-      isDevicePresent: (deviceId) => this.isDevicePresent(deviceId),
+      isDevicePresent: (deviceId) => this.sockets.isDevicePresent(deviceId),
       counts: () => liveActivityCounts(this.liveSessions()),
       state: new FileLiveActivityStateStore(liveActivityStatePath(dataDir)),
     });
@@ -717,16 +636,30 @@ export class Server {
       voiceMedia: this.voiceMediaCoordinator,
     });
 
-    this.socketAccess = new SocketAccessDeadlines({
-      principals: this.socketPrincipals,
+    this.sockets = new WsConnectionRegistry({
       validateAccessToken: (token) => this.storage.validateAccessToken(token),
       gate: (request) => this.authModule.gate(request),
-      expire: (ws) => this.closeSocketForAccessExpiry(ws),
-      extended: (ws, expiresAt) => this.dictationStreamMux.extendAccess(ws, expiresAt),
       metrics: this.opsMetrics,
+      presenceChanged: (deviceId) => this.liveActivityNotifier.presenceChanged(deviceId),
+      deviceLeft: (deviceId, leave) => this.sessionPushNotifier.deviceLeft(deviceId, leave),
+      dictation: {
+        isRecording: (ws) => this.dictationStreamMux.isRecording(ws),
+        markAuthExpired: (ws) => this.dictationStreamMux.markAuthExpired(ws),
+        extendAccess: (ws, expiresAt) => this.dictationStreamMux.extendAccess(ws, expiresAt),
+      },
+      holdsLiveVoiceCall: (ws) => {
+        const connectionId = this.boundSessionStreamMux.connectionIdFor(ws);
+        return !!connectionId && this.voiceCallController.holdPastAuthExpiry(connectionId);
+      },
     });
-    const renewAccess: RenewStreamAccess = (ws, token, stream) =>
-      this.socketAccess.renew(ws, token, stream);
+    this.httpGate = new HttpRequestGate({
+      storage: this.storage,
+      authModule: this.authModule,
+      metrics: this.opsMetrics,
+      // Unregistered requests must not record the raw pathname. Status >= 400 still records.
+      pathPattern: (path) => normalizeRegisteredPathPattern(path) ?? "unregistered",
+    });
+    const renewAccess = this.sockets.renewAccess;
     const streamContext = {
       storage: this.storage,
       sessions: this.sessions,
@@ -752,8 +685,8 @@ export class Server {
       isLiveVoiceCallConnection: (connectionId: string) =>
         this.voiceCallController.isCallConnection(connectionId),
       renewAccess: renewAccess,
-      trackConnection: (ws: WebSocket) => this.trackConnection(ws),
-      untrackConnection: (ws: WebSocket) => this.untrackConnection(ws),
+      trackConnection: (ws: WebSocket) => this.sockets.track(ws),
+      untrackConnection: (ws: WebSocket) => this.sockets.untrack(ws),
       serverDictationAvailable: this.dictationConfig !== undefined,
       createDictationManager: () => this.createDictationManager(),
     };
@@ -764,8 +697,8 @@ export class Server {
       sessionRuntimes: this.sessionRuntimes,
       ensureSessionContextWindow: (session: Session) =>
         this.models.ensureSessionContextWindow(session),
-      trackConnection: (ws: WebSocket) => this.trackConnection(ws),
-      untrackConnection: (ws: WebSocket) => this.untrackConnection(ws),
+      trackConnection: (ws: WebSocket) => this.sockets.track(ws),
+      untrackConnection: (ws: WebSocket) => this.sockets.untrack(ws),
       metrics: this.opsMetrics,
       renewAccess,
     });
@@ -813,7 +746,7 @@ export class Server {
         }
         return { busy, ready, starting, total: ids.size };
       },
-      getWebSocketCount: () => this.connections.size,
+      getWebSocketCount: () => this.sockets.count,
       getEventRingSnapshots: () => {
         const snapshots: Array<{ ring: string; length: number; capacity: number }> = [];
         // Per-session event rings
@@ -1135,7 +1068,7 @@ export class Server {
       serverUpdate: this.serverUpdate,
       serverRestart: this.drain,
       liveStreams: this.liveStreams,
-      onDeviceRevoked: (deviceId) => this.closeConnectionsForDevice(deviceId),
+      onDeviceRevoked: (deviceId) => this.sockets.closeDevice(deviceId),
       endLiveActivityCard: (deviceId) =>
         this.liveActivityNotifier.endCardOf(deviceId, LIVE_ACTIVITY_REVOKE_END_MS),
       dropSessionStreams: (sessionId) => this.boundSessionStreamMux.dropSessionStreams(sessionId),
@@ -1145,7 +1078,7 @@ export class Server {
         serverFingerprint: this.identityFingerprint,
       },
       pairing: this.pairing,
-      onOwnerTokenRotated: () => this.closeAllDeviceConnections(),
+      onOwnerTokenRotated: () => this.sockets.closeAllDevices(),
       endSessionVoiceCalls: async (sessionId) => {
         for (const connectionId of this.voiceCallController.removeSessionCalls(sessionId)) {
           await this.voiceMediaCoordinator.detach(connectionId);
@@ -1389,7 +1322,7 @@ export class Server {
       // A throw above skips closeWebSocketServer; these timers must not keep a
       // stopped Server alive after an update restore replaces it. The cleanup and the
       // GC wait come before mcp.dispose(), whose rejection would skip them.
-      this.socketAccess.clear();
+      this.sockets.clearAccessDeadlines();
       await this.uploadGcInFlight;
       await this.extensionProviderCatalog?.dispose();
       await this.settleModelWrites();
@@ -1670,107 +1603,9 @@ export class Server {
     }
   }
 
-  private trackConnection(ws: WebSocket): void {
-    this.connections.add(ws);
-  }
-
-  private untrackConnection(ws: WebSocket): void {
-    this.connections.delete(ws);
-  }
-
-  private closeActiveConnections(code: number, reason: string): void {
-    for (const ws of this.connections) {
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
-        ws.close(code, reason);
-      }
-    }
-  }
-
-  /**
-   * A device holding an app-event or focused session stream sees state changes itself, so
-   * Needs you pushes and the Live Activity skip it. Owner (local socket) streams belong to no device and never
-   * silence anyone's pushes.
-   */
-  private notePresenceSocket(ws: WebSocket): void {
-    const principal = this.socketPrincipals.get(ws);
-    if (principal?.kind !== "device") return;
-    const wasPresent = this.isDevicePresent(principal.deviceId);
-    const deviceId = principal.deviceId;
-    if (!this.presenceSocketDevices.has(ws)) {
-      const heard = (): void => {
-        this.presenceHeardAt.set(deviceId, Date.now());
-      };
-      heard();
-      ws.on("ping", heard);
-      ws.on("pong", heard);
-      ws.on("message", heard);
-    }
-    this.presenceSocketDevices.set(ws, principal.deviceId);
-    if (!wasPresent) this.liveActivityNotifier.presenceChanged(principal.deviceId);
-  }
-
-  /**
-   * `closeCode` is the WebSocket close code. 1006 (no close frame: the ping timeout
-   * terminates the socket, or the network broke) is a drop; 1000, 1001 and 1005 (no status) are
-   * the app closing the stream. While it runs in the background the app posts its own alert for
-   * the dialogs it shows as an ask but not for an `editor`, so the notifier decides per pending
-   * dialog method what each kind of leave pushes.
-   */
-  private forgetPresenceSocket(ws: WebSocket, closeCode: number): void {
-    const deviceId = this.presenceSocketDevices.get(ws);
-    if (!this.presenceSocketDevices.delete(ws) || deviceId === undefined) return;
-    if (this.isDevicePresent(deviceId)) return;
-    const heardAt = this.presenceHeardAt.get(deviceId) ?? Date.now();
-    this.presenceHeardAt.delete(deviceId);
-    this.liveActivityNotifier.presenceChanged(deviceId);
-    this.sessionPushNotifier.deviceLeft(deviceId, { heardAt, dropped: closeCode === 1006 });
-  }
-
-  private isDevicePresent(deviceId: string): boolean {
-    for (const presentDeviceId of this.presenceSocketDevices.values()) {
-      if (presentDeviceId === deviceId) return true;
-    }
-    return false;
-  }
-
-  private closeConnectionsForDevice(deviceId: string): void {
-    for (const [ws, principal] of this.socketPrincipals) {
-      if (principal.kind === "device" && principal.deviceId === deviceId) {
-        ws.close(1008, "Device revoked");
-      }
-    }
-  }
-
-  private closeAllDeviceConnections(): void {
-    for (const [ws, principal] of this.socketPrincipals) {
-      if (principal.kind === "device") ws.close(1008, "Owner credentials rotated");
-    }
-  }
-
-  /** Past the socket's access deadline: close it, or return when to look again (a hold). */
-  private closeSocketForAccessExpiry(ws: WebSocket): number | undefined {
-    if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
-      return undefined;
-    }
-    if (this.dictationStreamMux.isRecording(ws)) {
-      this.dictationStreamMux.markAuthExpired(ws);
-      return undefined;
-    }
-    // Like a recording dictation socket, a socket that is the live controller of
-    // a Live Voice call closes when the call ends instead (a reconnect would
-    // restart the call's voice backend). It cannot start or attach another call.
-    // Revoking the device or rotating owner credentials still closes it at once.
-    const connectionId = this.boundSessionStreamMux.connectionIdFor(ws);
-    if (connectionId && this.voiceCallController.holdPastAuthExpiry(connectionId)) {
-      return LIVE_VOICE_EXPIRY_RECHECK_MS;
-    }
-    ws.close(WS_CLOSE_AUTH_EXPIRED, WS_CLOSE_REASON_AUTH_EXPIRED);
-    return undefined;
-  }
-
   private closeWebSocketServer(): Promise<void> {
-    this.closeActiveConnections(WS_CLOSE_GOING_AWAY, "Server shutting down");
-    this.socketAccess.clear();
+    this.sockets.closeActive(WS_CLOSE_GOING_AWAY, "Server shutting down");
+    this.sockets.clearAccessDeadlines();
     const closeLocal = new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         for (const ws of this.localWss.clients) ws.terminate();
@@ -1851,55 +1686,6 @@ export class Server {
     return paths;
   }
 
-  // ─── Auth ───
-
-  private isOwnerBearer(req: IncomingMessage): boolean {
-    const auth = req.headers.authorization;
-    if (typeof auth !== "string" || !auth.startsWith("Bearer ")) return false;
-    const candidate = auth.slice(7);
-    if (!candidate) return false;
-    const owner = this.storage.getToken();
-    return !!(owner && secureTokenEquals(owner, candidate));
-  }
-
-  private authenticate(
-    req: IncomingMessage,
-  ): { ok: true; principal: SocketPrincipal } | { ok: false; reason: string; deviceId?: string } {
-    const auth = req.headers.authorization;
-    if (!auth) return { ok: false, reason: "missing" };
-    if (!auth.startsWith("Bearer ")) return { ok: false, reason: "malformed" };
-    const candidate = auth.slice(7);
-    if (!candidate) return { ok: false, reason: "malformed" };
-    const owner = this.storage.getToken();
-    if (owner && secureTokenEquals(owner, candidate)) {
-      return isLocalRequest(req)
-        ? { ok: true, principal: { kind: "owner" } }
-        : { ok: false, reason: "owner_on_network" };
-    }
-
-    if (!isSecureNetworkRequest(req, trustConfigFromServerConfig(this.storage.getConfig()))) {
-      return { ok: false, reason: "insecure" };
-    }
-
-    const access = this.storage.validateAccessToken(candidate);
-    if (access.ok) {
-      return {
-        ok: true,
-        principal: {
-          kind: "device",
-          deviceId: access.deviceId,
-          tokenClass: "at_",
-          expiresAt: access.expiresAt,
-        },
-      };
-    }
-    return {
-      ok: false,
-      reason: access.code,
-      ...("deviceId" in access && access.deviceId ? { deviceId: access.deviceId } : {}),
-    };
-  }
-
   // ─── HTTP Router ───
 
   private async handleHttp(
@@ -1907,83 +1693,11 @@ export class Server {
     res: ServerResponse,
     _scheme: "http" | "https",
   ): Promise<void> {
-    const startTime = Date.now();
-    const url = parseHttpRequestTarget(req.url);
-    if (!url) {
-      this.error(res, 400, "Bad request");
-      return;
-    }
-    const path = url.pathname;
-    const method = req.method || "GET";
+    const admitted = await this.httpGate.admit(req, res);
+    if (!admitted) return;
+    const { method, path, url } = admitted;
 
-    res.setHeader("X-Oppi-Protocol", "2");
-
-    // Record HTTP duration and body bytes when the response finishes. One
-    // gating decision covers both. Routine health, stats, capability, session
-    // poll, and telemetry upload routes are threshold-gated so they do not
-    // dominate diagnostics volume while still surfacing slow/error cases.
-    const response = observeHttpResponse(req, res, startTime);
-    res.on("finish", () => {
-      const durationMs = Date.now() - startTime;
-      const pathPattern = normalizePathPattern(path);
-      const event = httpRequestEvent({
-        method,
-        pathPattern,
-        statusCode: res.statusCode,
-        durationMs,
-        responseBytes: response.bytes(),
-        firstByteMs: response.firstByteMs(),
-        streamed: response.streamed(),
-      });
-      if (event) this.opsMetrics.record("server.http_request", event.fields, event.tags);
-      // Every request counts, so a route's request and error totals are real traffic.
-      const count = httpRequestCountEvent({ method, pathPattern, statusCode: res.statusCode });
-      this.opsMetrics.record("server.http_requests", count.fields, count.tags);
-    });
-
-    // The owner module's gate sees every network request, health and pairing included,
-    // before any credential is read. The owner Unix socket skips it.
-    if (!isLocalRequest(req)) {
-      const gate = await this.authModule.gate({
-        transport: "http",
-        method,
-        path,
-        headers: req.headers,
-        clientIp: this.clientIp(req),
-      });
-      if (!gate.allow) {
-        this.error(res, gate.status, gate.error);
-        return;
-      }
-    }
-
-    if (path === "/health") {
-      this.json(res, { ok: true, protocol: 2 });
-      return;
-    }
-
-    // Pairing and device-auth bootstrap are supported only on the remote TLS
-    // listener. Plain HTTP cannot enroll, challenge, or refresh
-    // HTTPS/WSS device credentials.
-    const isTailscalePairInvite = path === "/pair/tailscale" && method === "POST";
-    if (isTailscalePairInvite && (isLocalRequest(req) || this.isOwnerBearer(req))) {
-      this.error(res, 404, "Not found");
-      return;
-    }
-    const isDeviceAuthBootstrap =
-      (path === "/pair" && method === "POST") ||
-      (path === "/pair/approval-status" && method === "POST") ||
-      isTailscalePairInvite ||
-      (path === "/auth/challenge" && method === "POST") ||
-      (path === "/auth/refresh" && method === "POST");
-    if (
-      isDeviceAuthBootstrap &&
-      !isSecureNetworkRequest(req, trustConfigFromServerConfig(this.storage.getConfig()))
-    ) {
-      this.error(res, 403, "HTTPS required");
-      return;
-    }
-    if (isDeviceAuthBootstrap) {
+    if (admitted.kind === "bootstrap") {
       try {
         await this.routes.dispatch(method, path, url, req, res);
       } catch (err: unknown) {
@@ -1994,32 +1708,15 @@ export class Server {
         });
         // The caller is not authenticated yet, and error text can name host paths and
         // config details. It stays in the log.
-        this.error(res, 500, "Internal error");
+        writeJsonError(res, 500, "Internal error");
       }
-      return;
-    }
-
-    const authResult = this.authenticate(req);
-    if (!authResult.ok) {
-      log[unauthorizedAuthLogLevel({ transport: "http", path, reason: authResult.reason })](
-        "auth.unauthorized",
-        {
-          transport: "http",
-          method,
-          path,
-          authPresent: hasAuthHeader(req.headers.authorization),
-          reason: authResult.reason,
-          ...(authResult.deviceId ? { device: authResult.deviceId } : {}),
-        },
-      );
-      this.error(res, 401, "Unauthorized");
       return;
     }
 
     await this.ensureSkillsInitialized();
 
     try {
-      await this.routes.dispatch(method, path, url, req, res, authResult.principal);
+      await this.routes.dispatch(method, path, url, req, res, admitted.principal);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Internal error";
       log.error("http.request.failed", {
@@ -2027,20 +1724,8 @@ export class Server {
         path,
         error: safeErrorMessage(err),
       });
-      this.error(res, 500, message);
+      writeJsonError(res, 500, message);
     }
-  }
-
-  // ─── HTTP Utilities (kept for handleHttp shell) ───
-
-  private json(res: ServerResponse, data: Record<string, unknown>, status = 200): void {
-    res.writeHead(status, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(data));
-  }
-
-  private error(res: ServerResponse, status: number, message: string): void {
-    res.writeHead(status, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: message } as ApiError));
   }
 
   private resolveWorkspaceForSession(session: Session): Workspace | undefined {
@@ -2061,8 +1746,8 @@ export class Server {
     }
     if (url.pathname === "/mirror/v1/bridge") {
       this.localWss.handleUpgrade(req, socket, head, (ws) => {
-        this.trackConnection(ws);
-        ws.on("close", () => this.untrackConnection(ws));
+        this.sockets.track(ws);
+        ws.on("close", () => this.sockets.untrack(ws));
         this.mirrorRuntime.handleBridgeWebSocket(ws);
       });
       return;
@@ -2099,7 +1784,7 @@ export class Server {
       method: req.method || "GET",
       path: url.pathname,
       headers: req.headers,
-      clientIp: this.clientIp(req),
+      clientIp: this.httpGate.clientIp(req),
     };
     const gate = await this.authModule.gate(gateRequest);
     if (socket.destroyed) return;
@@ -2129,10 +1814,6 @@ export class Server {
     );
   }
 
-  private clientIp(req: IncomingMessage): string | undefined {
-    return requestClientIp(req, trustConfigFromServerConfig(this.storage.getConfig()));
-  }
-
   private authenticateAndUpgrade(
     req: IncomingMessage,
     socket: Duplex,
@@ -2145,21 +1826,9 @@ export class Server {
   ): void {
     (socket as Socket).setNoDelay?.(true);
 
-    const authResult = this.authenticate(req);
+    const authResult = this.httpGate.authenticate(req);
     if (!authResult.ok) {
-      log[
-        unauthorizedAuthLogLevel({
-          transport: "ws",
-          path: url.pathname,
-          reason: authResult.reason,
-        })
-      ]("auth.unauthorized", {
-        transport: "ws",
-        path: url.pathname,
-        authPresent: hasAuthHeader(req.headers.authorization),
-        reason: authResult.reason,
-        ...(authResult.deviceId ? { device: authResult.deviceId } : {}),
-      });
+      logUnauthorized(req, { transport: "ws", path: url.pathname }, authResult);
       writeUpgradeErrorResponse(socket, "HTTP/1.1 401 Unauthorized", {
         "WWW-Authenticate": 'Bearer realm="oppi"',
         Connection: "close",
@@ -2218,20 +1887,12 @@ export class Server {
 
     const upgradeReceivedAt = Date.now();
     wss.handleUpgrade(req, socket, head, (ws) => {
-      this.socketPrincipals.set(ws, principal);
-      ws.on("close", (code) => {
-        this.socketAccess.forget(ws);
-        this.socketPrincipals.delete(ws);
-        this.forgetPresenceSocket(ws, code);
-      });
-      this.socketAccess.track(ws, gateRequest);
+      this.sockets.admit(ws, principal, gateRequest);
       if (screensStreamMatch) return this.screensStreamMux.handleWebSocket(ws);
       if (liveStreamName !== undefined) {
-        this.trackConnection(ws);
-        ws.on("close", () => this.untrackConnection(ws));
-        return this.liveStreams.handleWebSocket(ws, liveStreamName, (socket, token, stream) =>
-          this.socketAccess.renew(socket, token, stream),
-        );
+        this.sockets.track(ws);
+        ws.on("close", () => this.sockets.untrack(ws));
+        return this.liveStreams.handleWebSocket(ws, liveStreamName, this.sockets.renewAccess);
       }
       this.routeAuthenticatedUpgrade(ws, {
         sessionStreamMatch,
@@ -2262,7 +1923,7 @@ export class Server {
         ws.close(1008, "Session not found");
         return;
       }
-      this.notePresenceSocket(ws);
+      this.sockets.notePresence(ws);
       if (route.sessionStreamMatch.scope === "workspace") {
         void this.boundSessionStreamMux.handleWebSocket(
           route.sessionStreamMatch.workspaceId,
@@ -2282,12 +1943,12 @@ export class Server {
       return;
     }
     if (route.appEventStreamMatch) {
-      this.notePresenceSocket(ws);
+      this.sockets.notePresence(ws);
       this.appEventStreamMux.handleWebSocket(ws, route.upgradeReceivedAt);
       return;
     }
     if (route.dictationStreamMatch) {
-      const principal = this.socketPrincipals.get(ws);
+      const principal = this.sockets.principalOf(ws);
       this.dictationStreamMux.handleServerWebSocket(
         ws,
         route.upgradeReceivedAt,
