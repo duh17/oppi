@@ -27,6 +27,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | Test pattern | `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
 | A file or a URL | `ffmpeg -re -i <input> -an -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
 | The screen | A recorder that publishes RTMP, such as OBS (Settings → Stream → Custom: the server `rtmp://127.0.0.1:1935/live` and the part after `live/` as the key) or rec-rs. The recorder asks macOS for Screen Recording itself. |
+| A plugin's tool | The tool publishes through the server, adding its stream, and never sees the key ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). The example [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) plugin streams a headless browser an agent drives. |
 
 - Video is H.264, or HEVC over Enhanced RTMP. Audio is ignored.
 - For low delay, send a keyframe every second or two and no B-frames. With ffmpeg, encode with x264 and `-tune zerolatency`: its VideoToolbox encoders hold back 5 to 12 frames (about 170 to 400 ms) even with `-realtime 1`, where x264 takes about 5 ms.
@@ -39,6 +40,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - In a reply or a Markdown note, `![Simulator](stream:sim)` or `![[stream:sim]]` shows a small live view in place. `[Simulator](stream:sim)` and `[[stream:sim]]` link to the stream. In an Org note, `[[stream:sim]]` shows it in place. Tap a live view to open the stream.
 - `![Simulator|300x600](stream:sim)` sets the size, as it does for an image. Without one, the view takes the stream's shape, at most 1¼ times as tall as it is wide.
 - The stream is the one on the server the reply or note came from.
+- A tool that streams its work names the stream on its row. While the turn runs, the chat shows the stream live under the newest row that names it, with **Open**; when the turn ends, the view goes.
 - **Stop Stream**, in the viewer's **…** menu, asks first, then stops the stream on the server: the program publishing to it is disconnected and refused until someone resumes it. Every viewer of it shows **Stopped**, and the viewer offers **Resume**. A stop or resume from any device, or from `oppi stream pause|resume`, shows on every screen that shows the stream.
 - **Pin Stream**, in the same menu, keeps the stream on the **Pinned** screen, which says whether it is **Live**, **Not live**, or **Stopped**. A tap opens it. A stream link's hold menu and an iPad pane's menu pin it too.
 

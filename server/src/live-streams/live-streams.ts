@@ -14,6 +14,9 @@
  *   and token expiry close it with the device's other sockets.
  * - The relay (`relay.ts`) holds the configuration and the last keyframe group and drops a slow
  *   viewer to the next keyframe.
+ * - An extension publishes in process (`publish`, behind `oppiHost().liveStreams(env)`): an FLV
+ *   byte stream into the relay under the stream's own key, which never leaves this class. It may
+ *   add the stream it names; nothing else of an extension reaches the store.
  */
 import type { WebSocket } from "ws";
 import { isRecord } from "../json-shape.js";
@@ -33,9 +36,15 @@ import type {
   LiveStreamPauseResponse,
   LiveStreamSummary,
 } from "../types.js";
-import { LiveStreamRelay } from "./relay.js";
+import { FlvStreamReader } from "./flv-stream.js";
+import { LiveStreamRelay, type PublishSink } from "./relay.js";
 import { RtmpIngest } from "./rtmp-ingest.js";
-import { LIVE_STREAM_NAME_PATTERN, LiveStreamStore, type StoredLiveStream } from "./store.js";
+import {
+  LIVE_STREAM_NAME_PATTERN,
+  LiveStreamStore,
+  LiveStreamStoreError,
+  type StoredLiveStream,
+} from "./store.js";
 
 const log = createLogger({ base: { component: "live_streams" } });
 
@@ -157,6 +166,56 @@ export class LiveStreams {
     };
   }
 
+  /**
+   * An extension's publish into stream `name` (`oppiHost().liveStreams(env).publish`), adding the
+   * stream when there is none. The relay takes it as it takes an RTMP publish, under the stream's
+   * key, so one publisher per stream holds for both. Rejects with a reason for the model.
+   */
+  async publish(name: string): Promise<ExtensionPublish> {
+    if (!this.enabled)
+      throw new Error("Live Streams is off on this server (Server Settings → Features)");
+    if (!this.relay.has(name)) {
+      try {
+        await this.create(name);
+      } catch (error) {
+        // Another publish added it first.
+        if (!(error instanceof LiveStreamStoreError && error.status === 409)) throw error;
+      }
+    }
+    const key = this.store.list().find((stream) => stream.name === name)?.key;
+    if (!key || !this.relay.has(name)) throw new Error(`No live stream named ${name}`);
+    // The relay takes the call that ends the publish before the publish exists.
+    const owner: { publish?: ExtensionPublish } = {};
+    const result = this.relay.publish(key, () =>
+      owner.publish?.closedByServer(
+        !this.enabled ? "off" : this.relay.has(name) ? "closed" : "removed",
+      ),
+    );
+    if ("reason" in result)
+      throw new Error(
+        result.reason === "busy"
+          ? `Live stream ${name} already has a publisher`
+          : result.reason === "paused"
+            ? `Live stream ${name} is stopped; it takes video again once someone resumes it`
+            : `Live stream ${name} refused the publish (${result.reason})`,
+      );
+    const publish = (owner.publish = new ExtensionPublish(result));
+    log.info("live_stream.extension_publish_started", { stream: name });
+    void publish.ended.then((end) =>
+      log.info("live_stream.extension_publish_ended", {
+        stream: name,
+        reason: end.reason,
+        ...(end.detail ? { detail: end.detail } : {}),
+      }),
+    );
+    return publish;
+  }
+
+  /** Devices watching stream `name` now; 0 for a stream that does not exist. */
+  viewers(name: string): number {
+    return this.relay.list().find((stream) => stream.name === name)?.viewers ?? 0;
+  }
+
   /** False when no stream has that name. Its viewers end `removed` and its publisher drops. */
   async remove(name: string): Promise<boolean> {
     if (!this.store.remove(name)) return false;
@@ -257,5 +316,54 @@ export class LiveStreams {
       port: this.boundPort ?? this.options.rtmpPort(),
       ...(this.listenError ? { error: this.listenError } : {}),
     };
+  }
+}
+
+/** Why an extension's publish ended (`OppiLiveStreamEnd` in `oppi/v1`). */
+export interface ExtensionPublishEnd {
+  reason: "ended" | "invalid" | "removed" | "off" | "closed";
+  detail?: string;
+}
+
+/** One extension publish: FLV bytes in, relay frames out (`OppiLiveStreamPublisher`). */
+export class ExtensionPublish {
+  readonly name: string;
+  readonly ended: Promise<ExtensionPublishEnd>;
+  private readonly reader: FlvStreamReader;
+  private settle!: (end: ExtensionPublishEnd) => void;
+  private done = false;
+
+  constructor(private readonly sink: PublishSink) {
+    this.name = sink.name;
+    this.reader = new FlvStreamReader(sink);
+    this.ended = new Promise((resolve) => (this.settle = resolve));
+  }
+
+  write(chunk: Uint8Array): void {
+    if (this.done) return;
+    const invalid = this.reader.write(chunk);
+    if (invalid) this.finish({ reason: "invalid", detail: invalid });
+  }
+
+  end(): void {
+    this.finish({ reason: "ended" });
+  }
+
+  /**
+   * The relay let go of this publisher. Its own end runs after the relay's change, as an RTMP
+   * connection's close does: by then the relay has detached it, unless only its key changed.
+   */
+  closedByServer(reason: ExtensionPublishEnd["reason"]): void {
+    if (this.done) return;
+    this.done = true;
+    queueMicrotask(() => this.sink.end());
+    this.settle({ reason });
+  }
+
+  private finish(end: ExtensionPublishEnd): void {
+    if (this.done) return;
+    this.done = true;
+    this.sink.end();
+    this.settle(end);
   }
 }

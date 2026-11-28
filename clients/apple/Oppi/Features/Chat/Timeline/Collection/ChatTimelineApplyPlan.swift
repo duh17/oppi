@@ -78,8 +78,8 @@ struct ChatTimelineApplyPlan {
             case .quietWork(let workLine):
                 workLineByID[workLine.id] = workLine
                 nextIDs.append(workLine.id)
-            case .childTail:
-                // Its payload is `ChatTimelineConfiguration.childTailByID`.
+            case .childTail, .liveStream:
+                // Its payload is `ChatTimelineConfiguration.childTailByID` or `liveStreamByID`.
                 nextIDs.append(row.id)
             }
         }
@@ -108,10 +108,10 @@ struct ChatTimelineApplyPlan {
         )
     }
 
-    /// Child tails whose lines changed under the same ID.
-    static func childTailReconfigureIDs(
-        previous: [String: ConversationChildTail],
-        next: [String: ConversationChildTail]
+    /// Synthetic rows (child tails, live streams) whose payload changed under the same ID.
+    static func payloadReconfigureIDs<Payload: Equatable>(
+        previous: [String: Payload],
+        next: [String: Payload]
     ) -> [String] {
         next.compactMap { id, tail in
             guard let old = previous[id], old != tail else { return nil }

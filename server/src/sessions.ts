@@ -69,6 +69,7 @@ import type { SessionStopTimers } from "./session-stop.js";
 import { sessionEventRingCapacity } from "./session-runtime-state.js";
 import { notifySandboxWorkspaceActivity } from "./workspace-sandbox-lifecycle.js";
 import { StartingRegistry } from "./session-starting.js";
+import type { OppiLiveStreams } from "./durable-extension-api.js";
 import type { DurableSessionNaming } from "./durable-harness.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import type { LayoutFiles } from "./layout-files.js";
@@ -149,6 +150,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   /** Injected by the server: the agent side of Live Voice calls (the `speak` tool). */
   liveVoiceSpeech: LiveVoiceSpeech | null = null;
 
+  /** Injected by the server: its live streams, for `oppiHost().liveStreams(env)`. */
+  liveStreams: OppiLiveStreams | null = null;
+
   /** The session side of server restarts (session-restart-hold.ts). */
   readonly restartHold = new SessionRestartHold({
     storage: () => this.storage,
@@ -206,6 +210,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         sessionNaming: () => this.sessionNaming,
         notifyPort: () => this.notifyPort,
         liveVoiceSpeech: () => this.liveVoiceSpeech,
+        liveStreams: () => this.liveStreams,
       });
     const runtimeManager = new WorkspaceRuntime(resolveRuntimeLimits(config));
     this.runtimeManager = runtimeManager;

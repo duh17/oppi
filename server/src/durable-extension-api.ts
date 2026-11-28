@@ -171,6 +171,13 @@ export interface OppiDurableHost {
    */
   liveVoice(env: ExecutionEnv | undefined): ((text: string) => void) | undefined;
   /**
+   * The server's live streams, for a tool that shows its work as video: it publishes into a stream
+   * by name and never sees the stream's publish key. Paired devices watch the stream as they watch
+   * any other (`oppi://stream/<name>`, `![label](stream:<name>)`, `details.liveStream` on a tool
+   * result). Undefined for an env the server did not make.
+   */
+  liveStreams(env: ExecutionEnv | undefined): OppiLiveStreams | undefined;
+  /**
    * The Oppi Session of the conversation `api` is for, for a hook or task (which has no execution
    * env): its name, and a way to set it (the same write as renaming it in the app). It reads the
    * conversation id from `api`, the object pi-durable hands the hook or task, so it names that
@@ -248,6 +255,53 @@ export type OppiMcpHost = Pick<
   McpService,
   "list" | "add" | "patch" | "remove" | "login" | "logout"
 > & { readonly auth: Pick<McpService["auth"], "get" | "cancel" | "submit" | "active"> };
+
+/** `oppiHost().liveStreams(env)`: the server's live streams, as an extension publishes to them. */
+export interface OppiLiveStreams {
+  /**
+   * Starts publishing to stream `name`, adding the stream when the server has none of that name.
+   * An added stream stays, like one `oppi stream add` made, so a link to it keeps working between
+   * publishes. Rejects, with a reason to show the model, when Live Streams is off (Server Settings
+   * → Features), `name` is not a stream name (1–32 lowercase letters, digits and hyphens), the
+   * server keeps 32 streams already, or the stream will not take this publish (another program
+   * publishes to it, or it is stopped).
+   */
+  publish(name: string): Promise<OppiLiveStreamPublisher>;
+  /** Devices watching stream `name` now; 0 for a stream the server does not have. */
+  viewers(name: string): number;
+}
+
+/** One publish into a live stream (`OppiLiveStreams.publish`). */
+export interface OppiLiveStreamPublisher {
+  /** The stream's name, for `details.liveStream`, `![label](stream:<name>)`, `oppi://stream/<name>`. */
+  readonly name: string;
+  /**
+   * The next bytes of an FLV stream, as `ffmpeg … -f flv pipe:1` writes them, split anywhere: H.264
+   * video, or HEVC through Enhanced RTMP. Audio and script data are skipped. Send a keyframe every
+   * second or two and no B-frames, so a device that joins starts at once. Bytes that are not FLV
+   * end the publish (`invalid`); after it ends, writes are ignored.
+   */
+  write(chunk: Uint8Array): void;
+  /** Ends the publish: devices show Not live, and the stream stays. Safe to call more than once. */
+  end(): void;
+  /**
+   * Settles once the publish has ended: by `end()`, a write that was not FLV, or the server, when
+   * the stream was removed or stopped, Live Streams went off, or the server is stopping.
+   */
+  readonly ended: Promise<OppiLiveStreamEnd>;
+}
+
+/** Why a publish ended. */
+export interface OppiLiveStreamEnd {
+  /**
+   * `ended`: the extension ended it. `invalid`: the bytes were not FLV video the relay reads.
+   * `removed`: the stream was removed. `off`: Live Streams went off. `closed`: the server closed
+   * it otherwise (the stream was stopped from the app, or the server is stopping).
+   */
+  readonly reason: "ended" | "invalid" | "removed" | "off" | "closed";
+  /** What was wrong with the bytes, for `invalid`. */
+  readonly detail?: string;
+}
 
 /** `oppiHost().sessionActivity`: what one Session has done, as the server recorded it. */
 export interface OppiSessionActivity {

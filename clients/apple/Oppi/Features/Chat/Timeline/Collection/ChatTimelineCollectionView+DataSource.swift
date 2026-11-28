@@ -654,6 +654,25 @@ extension ChatTimelineController {
                 rowType: "child_tail",
                 durationMs: ChatTimelinePerf.elapsedMs(since: configureStartNs)
             )
+        case .liveStream:
+            let configureStartNs = ChatTimelinePerf.timestampNs()
+            guard let tail = currentLiveStreamByID[itemID] else {
+                applyNativeFrictionRow(
+                    to: cell,
+                    title: "Live view unavailable",
+                    detail: "Synthetic live-stream row missing from snapshot.",
+                    rowType: "live_stream_placeholder",
+                    startNs: configureStartNs
+                )
+                return
+            }
+            cell.contentConfiguration = LiveStreamTimelineRowConfiguration(tail: tail)
+            cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
+            cell.contentView.clipsToBounds = true
+            ChatTimelinePerf.recordCellConfigure(
+                rowType: "live_stream",
+                durationMs: ChatTimelinePerf.elapsedMs(since: configureStartNs)
+            )
         }
     }
 

@@ -8,14 +8,19 @@ enum TimelineDisplayRow: Equatable, Identifiable {
     case quietWork(QuietTimelineWorkLine)
     /// A subagent's live tail, right after the row of the tool call that names it.
     case childTail(ConversationChildTail)
+    /// A live view of the stream a tool row of the running turn names, right after the newest row
+    /// that names it.
+    case liveStream(TimelineLiveStreamTail)
 
     static let childTailIDPrefix = "child-tail:"
+    static let liveStreamIDPrefix = "live-stream:"
 
     var id: String {
         switch self {
         case .item(let item): return item.id
         case .quietWork(let workLine): return workLine.id
         case .childTail(let tail): return Self.childTailID(tail)
+        case .liveStream(let tail): return Self.liveStreamIDPrefix + tail.stream.name
         }
     }
 
@@ -23,7 +28,7 @@ enum TimelineDisplayRow: Equatable, Identifiable {
         switch self {
         case .item(let item): return [item.id]
         case .quietWork(let workLine): return workLine.sourceItemIDs
-        case .childTail: return []
+        case .childTail, .liveStream: return []
         }
     }
 
@@ -45,6 +50,24 @@ enum TimelineDisplayRow: Equatable, Identifiable {
             let held = row.sourceItemIDs.compactMap { tails[$0] }
             for tail in held.sorted(by: { $0.reference.conversationId < $1.reference.conversationId }) {
                 result.append(.childTail(tail))
+            }
+        }
+        return result
+    }
+
+    /// `rows` with each live view after the row that holds its tool call, placed as a child tail
+    /// is: after a quiet work line that folds the row in, after the row itself when the line is
+    /// expanded. `tails` is keyed by tool item id; a view whose row is not shown is left out.
+    static func insertingLiveStreams(_ tails: [String: TimelineLiveStreamTail], into rows: [Self]) -> [Self] {
+        guard !tails.isEmpty else { return rows }
+        var result: [Self] = []
+        result.reserveCapacity(rows.count + tails.count)
+        for row in rows {
+            result.append(row)
+            if case .quietWork(let line) = row, line.isExpanded { continue }
+            let held = row.sourceItemIDs.compactMap { tails[$0] }
+            for tail in held.sorted(by: { $0.stream.name < $1.stream.name }) {
+                result.append(.liveStream(tail))
             }
         }
         return result

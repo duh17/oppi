@@ -192,6 +192,14 @@ extension ChatTimelineController {
         // A subagent the parent waits on shows its live tail right after the running call's row.
         let childTails = config.sessionManager?.inlineChildTails ?? [:]
         visibleRows = TimelineDisplayRow.insertingChildTails(childTails, into: visibleRows)
+        // A stream a tool of the running turn names shows live after the newest row naming it.
+        let liveStreams = TimelineLiveStreamTail.tails(
+            items: reducer.items,
+            isBusy: config.isBusy,
+            serverID: config.serverId,
+            details: { reducer.toolDetailsStore.details(for: $0) }
+        )
+        visibleRows = TimelineDisplayRow.insertingLiveStreams(liveStreams, into: visibleRows)
 
         let items = visibleRows.compactMap { row -> ChatItem? in
             if case .item(let item) = row { return item }
@@ -208,6 +216,9 @@ extension ChatTimelineController {
         config.workLineByID = workLineByID
         config.childTailByID = Dictionary(uniqueKeysWithValues: visibleRows.compactMap { row in
             if case .childTail(let tail) = row { (row.id, tail) } else { nil }
+        })
+        config.liveStreamByID = Dictionary(uniqueKeysWithValues: visibleRows.compactMap { row in
+            if case .liveStream(let tail) = row { (row.id, tail) } else { nil }
         })
         config.fullTimelineItemIDs = projection.fullTimelineItemIDs
         config.hiddenCount = hiddenCount

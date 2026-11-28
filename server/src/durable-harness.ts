@@ -45,6 +45,7 @@ import {
   bindOppiHost,
   wakingTasks,
   type OppiDurableHost,
+  type OppiLiveStreams,
   type OppiSessionActivity,
 } from "./durable-extension-api.js";
 import type { DurableControlCli } from "./durable-control-cli.js";
@@ -399,6 +400,7 @@ const durableHost: Omit<OppiDurableHost, "mcp" | "skills"> = {
     const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
     return port && sessionId ? (text) => port.spoke(sessionId, text) : undefined;
   },
+  liveStreams: (env) => conversationOfEnv(env)?.host.runtime.boundLiveStreams,
   sessionName: async (api, context) => {
     const naming = boundSessionNaming;
     if (!naming) return undefined;
@@ -1617,6 +1619,7 @@ export class DurableHarness {
   private control?: DurableControlCli;
   private notifyBinding?: SessionNotifyPort;
   private liveVoiceBinding?: LiveVoiceRuntimePort;
+  private liveStreamsBinding?: OppiLiveStreams;
   private sessionBinding?: DurableSessionBinding;
   private extensionSwitches: () => DurableExtensionSwitches = () => ({});
   private shared?: Promise<{
@@ -1900,6 +1903,13 @@ export class DurableHarness {
   }
   get boundLiveVoice(): LiveVoiceRuntimePort | undefined {
     return this.liveVoiceBinding;
+  }
+  /** The server's live streams, for `oppiHost().liveStreams(env)`. */
+  bindLiveStreams(binding: OppiLiveStreams): void {
+    this.liveStreamsBinding = binding;
+  }
+  get boundLiveStreams(): OppiLiveStreams | undefined {
+    return this.liveStreamsBinding;
   }
   /** The Session each store's conversations belong to (caller identity and `notify`'s target). */
   bindSessions(binding: DurableSessionBinding): void {

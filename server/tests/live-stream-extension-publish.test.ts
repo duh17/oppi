@@ -1,0 +1,194 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { LiveStreams } from "../src/live-streams/live-streams.js";
+import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
+import type { ViewerSocket } from "../src/live-streams/relay.js";
+import { makeTempDir } from "./harness/temp-dir.js";
+
+/**
+ * `ffmpeg -f lavfi -i testsrc2=size=160x120:rate=10 -f lavfi -i sine=frequency=440:sample_rate=22050
+ * -t 1 -c:v libx264 -preset ultrafast -tune zerolatency -g 5 -bf 0 -pix_fmt yuv420p -c:a aac -b:a 32k
+ * -f flv` (ffmpeg 9.0.2): an `onMetaData` script tag, AAC audio, and 10 H.264 frames 100 ms apart
+ * from 46 ms, keyframes first and sixth, interleaved as an extension's ffmpeg writes them to a pipe.
+ */
+const FLV = readFileSync(
+  join(import.meta.dirname, "fixtures", "live-streams", "ffmpeg-h264-aac.flv"),
+);
+const FRAMES = ["K", "P", "P", "P", "P", "K", "P", "P", "P", "P"];
+const DTS = [46, 146, 246, 346, 446, 546, 646, 746, 846, 946];
+
+class Viewer implements ViewerSocket {
+  readyState = 1;
+  bufferedAmount = 0;
+  readonly sent: (Buffer | string)[] = [];
+
+  send(data: Buffer | string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+
+  log(): string[] {
+    return this.sent.map((item) => {
+      if (typeof item === "string") {
+        const message = JSON.parse(item) as { type: string; live?: boolean };
+        return message.type === "state" ? `state:${message.live}` : message.type;
+      }
+      const header = readMediaFrameHeader(item);
+      return header.config ? `config:${header.codec}` : header.keyframe ? "K" : "P";
+    });
+  }
+
+  dts(): number[] {
+    return this.sent.flatMap((item) => {
+      if (typeof item === "string") return [];
+      const header = readMediaFrameHeader(item);
+      return header.config ? [] : [header.dts];
+    });
+  }
+}
+
+const opened: LiveStreams[] = [];
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map((streams) => streams.stop()));
+});
+
+function liveStreams(switchOn: { on: boolean } = { on: true }): LiveStreams {
+  const streams = new LiveStreams({
+    dataDir: makeTempDir("oppi-live-stream-extension-"),
+    enabled: () => switchOn.on,
+    rtmpPort: () => 0,
+  });
+  opened.push(streams);
+  return streams;
+}
+
+describe("an extension's publish into a live stream", () => {
+  it("adds the stream it names, and a device gets the configuration and every frame at its time", async () => {
+    const streams = liveStreams();
+    const publish = await streams.publish("browser");
+    // An added stream is one like `oppi stream add` makes: listed, and kept after the publish.
+    expect(streams.list(false).streams).toEqual([
+      expect.objectContaining({ name: "browser", live: true }),
+    ]);
+
+    const viewer = new Viewer();
+    streams.relay.watch("browser", viewer);
+    publish.write(FLV);
+
+    expect(viewer.log()).toEqual(["hello", "config:h264", ...FRAMES]);
+    expect(viewer.dts()).toEqual(DTS);
+    // A device that joins now starts at the last keyframe.
+    const late = new Viewer();
+    streams.relay.watch("browser", late);
+    expect(late.log()).toEqual(["hello", "config:h264", ...FRAMES.slice(5)]);
+  });
+
+  it("reads tags split anywhere the same as whole", async () => {
+    const streams = liveStreams();
+    const publish = await streams.publish("browser");
+    const viewer = new Viewer();
+    streams.relay.watch("browser", viewer);
+    // Pieces of 1 to 13 bytes, so every header field and boundary is split somewhere.
+    for (let offset = 0, size = 1; offset < FLV.length; offset += size, size = (size % 13) + 1)
+      publish.write(FLV.subarray(offset, offset + size));
+
+    expect(viewer.log()).toEqual(["hello", "config:h264", ...FRAMES]);
+    expect(viewer.dts()).toEqual(DTS);
+  });
+
+  it("ends as Not live and leaves the stream for the next publish", async () => {
+    const streams = liveStreams();
+    const first = await streams.publish("browser");
+    const viewer = new Viewer();
+    streams.relay.watch("browser", viewer);
+    first.write(FLV);
+    first.end();
+
+    await expect(first.ended).resolves.toEqual({ reason: "ended" });
+    expect(viewer.log().at(-1)).toBe("state:false");
+    expect(streams.list(false).streams).toEqual([
+      expect.objectContaining({ name: "browser", live: false }),
+    ]);
+    // Writes after the end reach no one.
+    first.write(FLV);
+    expect(viewer.log().at(-1)).toBe("state:false");
+
+    const second = await streams.publish("browser");
+    second.write(FLV);
+    expect(viewer.log().slice(-FRAMES.length)).toEqual(FRAMES);
+  });
+
+  it("takes one publisher per stream", async () => {
+    const streams = liveStreams();
+    await streams.publish("browser");
+    await expect(streams.publish("browser")).rejects.toThrow(
+      "Live stream browser already has a publisher",
+    );
+  });
+
+  it("refuses while Live Streams is off, and a name that is not a stream name", async () => {
+    const off = liveStreams({ on: false });
+    await expect(off.publish("browser")).rejects.toThrow("Live Streams is off");
+    expect(off.list(false).streams).toEqual([]);
+
+    const on = liveStreams();
+    await expect(on.publish("Browser Two")).rejects.toThrow("A stream name is");
+  });
+
+  it("ends removed when the stream is removed and off when the switch goes off", async () => {
+    const switchOn = { on: true };
+    const streams = liveStreams(switchOn);
+    const removed = await streams.publish("browser");
+    await streams.remove("browser");
+    await expect(removed.ended).resolves.toEqual({ reason: "removed" });
+
+    const switchedOff = await streams.publish("other");
+    switchOn.on = false;
+    await streams.sync();
+    await expect(switchedOff.ended).resolves.toEqual({ reason: "off" });
+  });
+
+  it("ends closed when someone stops the stream, and publishes again only once it is resumed", async () => {
+    const streams = liveStreams();
+    const publish = await streams.publish("browser");
+
+    streams.setPaused("browser", true, true);
+    await expect(publish.ended).resolves.toEqual({ reason: "closed" });
+    // A stopped stream stays stopped: the next publish is refused, never sent to another name.
+    await expect(streams.publish("browser")).rejects.toThrow(
+      "Live stream browser is stopped; it takes video again once someone resumes it",
+    );
+
+    streams.setPaused("browser", false, true);
+    await expect(streams.publish("browser")).resolves.toMatchObject({ name: "browser" });
+  });
+
+  it("ends a publish whose bytes are not FLV", async () => {
+    const streams = liveStreams();
+    const publish = await streams.publish("browser");
+    const viewer = new Viewer();
+    streams.relay.watch("browser", viewer);
+    publish.write(Buffer.from("GIF89a, not a video stream"));
+
+    await expect(publish.ended).resolves.toEqual({
+      reason: "invalid",
+      detail: "not an FLV stream",
+    });
+    expect(viewer.log()).toEqual(["hello", "state:false"]);
+  });
+
+  it("counts the devices watching a stream", async () => {
+    const streams = liveStreams();
+    expect(streams.viewers("browser")).toBe(0);
+    await streams.publish("browser");
+    const unwatch = streams.relay.watch("browser", new Viewer());
+    expect(streams.viewers("browser")).toBe(1);
+    unwatch?.();
+    expect(streams.viewers("browser")).toBe(0);
+  });
+});

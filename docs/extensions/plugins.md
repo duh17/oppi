@@ -141,8 +141,38 @@ const deploy = defineTool({
 | `oppiHost().sessionSurfaces(api, context)` | The same, from a hook or task, which has no `api.env` |
 | `oppiHost().sessionName(api, context)` | `sessionId`, `get()`, and `set(name)` for the session's name |
 | `oppiHost().sessionActivity(api, context)` | Read only: `{ sessionId, changedFiles, children }`, the files its `edit` and `write` calls named and its subagent sessions |
+| `oppiHost().liveStreams(api.env)` | The server's [live streams](../live-streams.md): `publish(name)` and `viewers(name)` ([below](#stream-a-tools-work-live)) |
 
 `requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
+
+## Stream a tool's work live
+
+A tool can show what it does as video: a browser it drives, a simulator, a render. It publishes into a [live stream](../live-streams.md), and its row in the chat shows the stream live while the turn runs. [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a complete example.
+
+```ts
+import { spawn } from "node:child_process";
+
+// In a tool's execute():
+const live = oppiHost().liveStreams(api.env);
+const publish = await live!.publish("my-tool"); // adds the stream when there is none
+await api.details({ liveStream: { name: publish.name, label: "My tool" } }, context);
+const ffmpeg = spawn("ffmpeg", [
+  "-probesize", "32", "-analyzeduration", "0", "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", "pipe:0",
+  "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+  "-bf", "0", "-force_key_frames", "expr:gte(t,n_forced*2)", "-pix_fmt", "yuv420p", "-f", "flv", "pipe:1",
+]);
+ffmpeg.stdout.on("data", (chunk) => publish.write(chunk));
+// … write frames to ffmpeg.stdin while the work goes on, then:
+ffmpeg.stdin.end();
+ffmpeg.once("exit", () => publish.end());
+return { output: [{ type: "text", text: "Done." }], details: { liveStream: { name: publish.name, label: "My tool" } } };
+```
+
+- `publish(name)` takes the FLV that ffmpeg writes to a pipe: H.264, or HEVC through Enhanced RTMP. Send a keyframe every second or two and no B-frames, so a device that joins starts at once. The server keeps the stream's publish key; the plugin never sees it.
+- It rejects with a reason to show the model when Live Streams is off, the name is not a stream name, the server keeps 32 streams already, or the stream will not take the publish: one publisher per stream, so try another name when it is in use.
+- A stream it adds stays, as one `oppi stream add` made, and shows in `oppi stream list`. `publish.ended` settles when the publish ends: by `end()`, bytes that are not FLV, or the server (the stream was removed or stopped, or Live Streams went off). Stop the work that feeds it then.
+- `details.liveStream` names the stream on the tool's row: set it with `api.details()` before the work starts, so the row shows the stream while the tool runs, and return it in the result. See [Tool output](index.md#tool-output).
+- Stream only while the work goes on: end the publish when it stops, and at the turn's final answer (an `onYield` hook on `GenerationTask` that returns nothing). `viewers(name)` says how many devices watch, for a tool that waits for someone to watch before it starts.
 
 ## Loading rules
 

@@ -96,7 +96,7 @@ final class NativeMarkdownLiveStreamView: UIView {
         heightConstraint = height
         sizedWidth = sized
         fullWidth = full
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(open)))
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openViewer)))
     }
 
     @available(*, unavailable)
@@ -214,13 +214,14 @@ final class NativeMarkdownLiveStreamView: UIView {
         }
     }
 
-    @objc private func open() {
+    /// Opens the stream's viewer: a tap, accessibility activation, and a host's Open button.
+    @objc func openViewer() {
         guard let embed, renderingMode != .export, let root = AppRootEnvironment.near(self) else { return }
         root.opener.follow(.pane(PaneLink(server: nil, route: .stream(embed.name)), sourceServerID: embed.serverID))
     }
 
     override func accessibilityActivate() -> Bool {
-        open()
+        openViewer()
         return true
     }
 }

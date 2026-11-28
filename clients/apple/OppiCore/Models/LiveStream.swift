@@ -24,6 +24,23 @@ enum LiveStreamWire {
     }
 }
 
+/// The live stream a tool result names in `details.liveStream` (`{ name, label? }`): the stream that
+/// shows that tool's work as it runs, on the session's server. Any extension's tool may name one;
+/// what shows it is the timeline (`TimelineLiveStreamTail`), never a check of the tool's name.
+struct ToolLiveStream: Hashable, Sendable {
+    let name: String
+    /// What to call it: the result's `label`, else the stream's name.
+    let label: String
+
+    /// Nil without `details.liveStream`, or for a name the server would not take.
+    static func from(details: JSONValue?) -> Self? {
+        guard let stream = details?.objectValue?["liveStream"]?.objectValue,
+              let name = stream["name"]?.stringValue, LiveStreamWire.isValidName(name) else { return nil }
+        let label = stream["label"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self(name: name, label: label.flatMap { $0.isEmpty ? nil : String($0.prefix(80)) } ?? name)
+    }
+}
+
 /// The video codec a stream carries; the header names it by number.
 enum LiveStreamCodec: String, Sendable, Equatable {
     case h264

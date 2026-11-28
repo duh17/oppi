@@ -24,6 +24,8 @@ struct ChatTimelineConfiguration {
     var workLineByID: [String: QuietTimelineWorkLine]
     /// The `.childTail` rows of `displayRows` by row id.
     var childTailByID: [String: ConversationChildTail] = [:]
+    /// The `.liveStream` rows of `displayRows` by row id.
+    var liveStreamByID: [String: TimelineLiveStreamTail] = [:]
     /// Full timeline order used for absolute navigation ordinals. This is
     /// separate from `items`, which may only contain the rendered suffix.
     var fullTimelineItemIDs: [String]
@@ -586,6 +588,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     private var previousWorkLineByID: [String: QuietTimelineWorkLine] = [:]
     var currentChildTailByID: [String: ConversationChildTail] = [:]
     private var previousChildTailByID: [String: ConversationChildTail] = [:]
+    var currentLiveStreamByID: [String: TimelineLiveStreamTail] = [:]
+    private var previousLiveStreamByID: [String: TimelineLiveStreamTail] = [:]
     private var workLineReplacementIDByPreviousID: [String: String] = [:]
     private var previousItemByID: [String: ChatItem] = [:]
     /// The arguments revision each running tool row was last configured with.
@@ -1119,6 +1123,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         workLineByID = configuration.workLineByID
         currentWorkLineByID = configuration.workLineByID
         currentChildTailByID = configuration.childTailByID
+        currentLiveStreamByID = configuration.liveStreamByID
         streamingAssistantID = configuration.streamingAssistantID
         updateLiveTailItemIDs(in: collectionView, configuration: configuration)
         let expandedChanged = configuredExpandedItemIDs
@@ -1247,6 +1252,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             && configuration.hasOlderServerPage == previousHasOlderServerPage
             && configuration.workLineByID == previousWorkLineByID
             && configuration.childTailByID == previousChildTailByID
+            && configuration.liveStreamByID == previousLiveStreamByID
             && !appearanceChanged
             && configuration.extensionHiddenThinkingLabel == previousHiddenThinkingLabel
 
@@ -1548,9 +1554,15 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             )
         )
         forceReconfigureIDs.append(
-            contentsOf: ChatTimelineApplyPlan.childTailReconfigureIDs(
+            contentsOf: ChatTimelineApplyPlan.payloadReconfigureIDs(
                 previous: previousChildTailByID,
                 next: configuration.childTailByID
+            )
+        )
+        forceReconfigureIDs.append(
+            contentsOf: ChatTimelineApplyPlan.payloadReconfigureIDs(
+                previous: previousLiveStreamByID,
+                next: configuration.liveStreamByID
             )
         )
         if configuration.extensionHiddenThinkingLabel != previousHiddenThinkingLabel {
@@ -1590,6 +1602,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         previousItemByID = applyPlan.nextItemByID
         previousWorkLineByID = applyPlan.nextWorkLineByID
         previousChildTailByID = configuration.childTailByID
+        previousLiveStreamByID = configuration.liveStreamByID
         previousStreamingAssistantID = configuration.streamingAssistantID
         previousHiddenCount = configuration.hiddenCount
             previousHasOlderServerPage = configuration.hasOlderServerPage
@@ -1778,10 +1791,12 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             // would steal the first tap of a fullscreen double-tap.
             return false
         }
-        // A child tail row owns its tap (it opens the child), like a full-row button.
+        // A child tail row owns its tap (it opens the child), like a full-row button, and a live
+        // stream row its view and Open button.
         return itemID != Self.loadMoreID
             && currentWorkLineByID[itemID] == nil
             && currentChildTailByID[itemID] == nil
+            && currentLiveStreamByID[itemID] == nil
     }
 
     func toggleQuietWorkLine(

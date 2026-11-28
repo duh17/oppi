@@ -1,0 +1,31 @@
+{
+  "name": "live-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Example Oppi plugin: an agent drives a private headless browser while the owner watches it live in the chat.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "oppi",
+    "oppi-plugin",
+    "computer-use",
+    "live-stream"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duh17/oppi.git",
+    "directory": "pi-extensions/live-browser"
+  },
+  "files": [
+    "server.ts",
+    "browser.ts",
+    "cdp.ts",
+    "live-view.ts",
+    "snapshot.ts",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "node ../../server/node_modules/vitest/vitest.mjs run --config vitest.config.ts"
+  }
+}

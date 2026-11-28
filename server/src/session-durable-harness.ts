@@ -1,7 +1,7 @@
 /**
  * The durable Harness of one SessionManager, loaded on first use. The manager passes what the
  * Harness calls back into; anything the server injects after construction (`sessionNaming`,
- * `notifyPort`, `liveVoiceSpeech`) is read at each use through a getter.
+ * `notifyPort`, `liveVoiceSpeech`, `liveStreams`) is read at each use through a getter.
  */
 import { isAbsolute, normalize, relative as relativePath } from "node:path";
 
@@ -9,6 +9,7 @@ import { isControlConversation } from "./control-session.js";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { plainRelativePath } from "./storage/pins-store.js";
 import { hasUrlScheme } from "./tool-mutations.js";
+import type { OppiLiveStreams } from "./durable-extension-api.js";
 import type { DurableHarness, DurableSessionNaming, SessionHost } from "./durable-harness.js";
 import type { DurableThreadsDeps } from "./durable-threads.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
@@ -32,6 +33,8 @@ export interface DurableHarnessOwner {
   sessionNaming: () => DurableSessionNaming | null;
   notifyPort: () => SessionNotifyPort | null;
   liveVoiceSpeech: () => LiveVoiceSpeech | null;
+  /** The server's live streams, what `oppiHost().liveStreams(env)` publishes into. */
+  liveStreams: () => OppiLiveStreams | null;
 }
 
 /**
@@ -132,6 +135,17 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
       speech.spoke(sessionId, text);
     },
   });
+  // Frozen: every plugin gets this one object, so none can replace a method under the others.
+  runtime.bindLiveStreams(
+    Object.freeze({
+      publish: async (name: string) => {
+        const streams = owner.liveStreams();
+        if (!streams) throw new Error("This Oppi server has no live streams");
+        return streams.publish(name);
+      },
+      viewers: (name: string) => owner.liveStreams()?.viewers(name) ?? 0,
+    }),
+  );
   runtime.bindControl(
     new DurableControlCli({
       dataDir: storage.getDataDir(),

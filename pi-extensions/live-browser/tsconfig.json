@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "types": ["node"],
+    "typeRoots": ["../../server/node_modules/@types"],
+    "paths": {
+      "oppi/v1": ["../../server/src/oppi-v1.ts"],
+      "oppi/v1/schema": ["../../server/src/oppi-v1-schema.ts"]
+    }
+  },
+  "files": ["server.ts", "browser.ts", "cdp.ts", "live-view.ts", "snapshot.ts"]
+}

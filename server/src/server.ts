@@ -787,6 +787,7 @@ export class Server {
       // A pinned stream's row says whether it is live: apps read the list again.
       changed: () => this.appEventStreamMux.emitLiveStreamsChanged(),
     });
+    this.sessions.liveStreams = this.liveStreams;
 
     // Server resource utilization sampler
     this.serverMetricsEnabled = storage.getConfig().serverMetrics?.enabled === true;
