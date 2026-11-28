@@ -1,0 +1,1 @@
+- **Server:** Removing a workspace's last MCP server deletes the emptied `.pi/mcp.json`, so that file no longer makes new sessions in the folder ask whether to trust it. A file that still holds other servers or settings stays.

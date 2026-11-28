@@ -14,6 +14,7 @@ import { McpCli, type McpCliProcess } from "./mcp-cli.js";
 import { McpAuthManager } from "./mcp-auth.js";
 import { isRecord } from "./json-shape.js";
 import {
+  deleteEmptyMcpConfig,
   elicitationOf,
   McpError,
   MCP_ELICITATIONS,
@@ -611,6 +612,9 @@ export class McpService {
         { timeoutMs: this.cliTimeoutMs },
       );
       if (result.code !== 0) throw new McpError(422, "Pi could not remove the MCP server");
+      // Only a project file: its mere presence makes sessions in the folder ask for trust.
+      // The global file asks nothing, so it keeps Pi's empty list.
+      if (scope.kind === "project") deleteEmptyMcpConfig(scope.path);
     });
   }
   /**

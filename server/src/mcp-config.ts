@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { HttpStatusError } from "./http-status-error.js";
 import { isRecord } from "./json-shape.js";
 import type { McpElicitation, McpPatchServerRequest, McpServerConfig } from "./types/mcp.js";
@@ -55,6 +55,30 @@ export function patchMcpConfig(path: string, name: string, patch: McpPatchServer
   }
   const indent = /^([ \t]+)\S/m.exec(text)?.[1] || "  ";
   writeFileSync(path, `${JSON.stringify(document, null, indent)}\n`);
+}
+/**
+ * Deletes an `mcp.json` that is exactly `{"mcpServers": {}}`: no server and no other
+ * top-level key. Pi's `mcp remove` writes that shape back after a file's last server, and in
+ * a project folder the file alone makes every new session there ask for trust. A file
+ * holding anything else, or one that does not parse, stays as it is. So does a symlink (a
+ * dotfiles-managed file, say): Pi wrote through it, and deleting it would break the link.
+ */
+export function deleteEmptyMcpConfig(path: string): void {
+  let document: Record<string, unknown>;
+  try {
+    if (lstatSync(path).isSymbolicLink()) return;
+    document = readMcpDocument(path);
+  } catch {
+    return;
+  }
+  const keys = Object.keys(document);
+  if (
+    keys.length === 1 &&
+    keys[0] === "mcpServers" &&
+    isRecord(document.mcpServers) &&
+    Object.keys(document.mcpServers).length === 0
+  )
+    rmSync(path, { force: true });
 }
 /** Only whole command references or values made exclusively of variable references and
  * non-secret header syntax pass through. Mixed literal secrets fail closed. */

@@ -1,6 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  lstatSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +26,7 @@ import {
 } from "../src/mcp-config.js";
 import type { McpAuthFlowSnapshot, McpServersResponse, Workspace } from "../src/types.js";
 import { makeTempDir } from "./harness/temp-dir.js";
+import { hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
 
 const echo = resolve("tests/fixtures/mcp-echo.cjs");
 const GLOBAL = "/mcp/scopes/global/servers";
@@ -897,6 +907,28 @@ describe("MCP routes through real bundled Pi", () => {
     ]);
     expect(JSON.stringify(snapshot)).not.toContain("codemode-deferred");
   }, 30_000);
+  it("keeps a project file that still holds a server or another key after a removal", async () => {
+    const { service, project, dir } = fixture();
+    const path = join(project, ".pi", "mcp.json");
+    const entry = { command: process.execPath, args: [echo] };
+    writeFileSync(path, JSON.stringify({ mcpServers: { one: entry, two: entry } }));
+    await service.remove("workspace-one", "one");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ mcpServers: { two: entry } });
+    writeFileSync(path, JSON.stringify({ imports: ["cursor"], mcpServers: { two: entry } }));
+    await service.remove("workspace-one", "two");
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      imports: ["cursor"],
+      mcpServers: {},
+    });
+    // A symlinked file (dotfiles, say) keeps its link; Pi empties the target through it.
+    const target = join(dir, "dotfiles-mcp.json");
+    writeFileSync(target, JSON.stringify({ mcpServers: { three: entry } }));
+    rmSync(path);
+    symlinkSync(target, path);
+    await service.remove("workspace-one", "three");
+    expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf8"))).toEqual({ mcpServers: {} });
+  }, 30_000);
   it("signs in a project-only OAuth server using its trusted workspace cwd", async () => {
     const { service, agentDir, project } = fixture();
     const remote = await oauthServer();
@@ -994,8 +1026,11 @@ describe("MCP routes through real bundled Pi", () => {
     expect(
       JSON.parse(readFileSync(join(agentDir, "mcp.json"), "utf8")).mcpServers.echo.enabled,
     ).toBeUndefined();
+    expect(hasTrustRequiringProjectResources(project)).toBe(true);
     await api(base, "/mcp/scopes/workspace-one/servers/remote", "DELETE");
-    expect(JSON.parse(readFileSync(join(project, ".pi/mcp.json"), "utf8")).mcpServers).toEqual({});
+    // The folder's last server took its file along, so new sessions there stop asking.
+    expect(existsSync(join(project, ".pi/mcp.json"))).toBe(false);
+    expect(hasTrustRequiringProjectResources(project)).toBe(false);
     await api(base, "/mcp/scopes/global/servers/echo", "DELETE");
     expect((await service.list("global")).scope.servers).toEqual([]);
     console.log(
