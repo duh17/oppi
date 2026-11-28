@@ -506,7 +506,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, cwd: string, scriptDir: strin
     if (gitRoot && existsSync(join(gitRoot, "clients", "apple"))) {
       oppiRoot = gitRoot;
     } else {
-      oppiRoot = env.PIOS_ROOT ?? join(homedir(), "workspace", "oppi");
+      oppiRoot = join(homedir(), "workspace", "oppi");
     }
   }
   const appleDir = join(oppiRoot, "clients", "apple");

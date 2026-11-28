@@ -36,7 +36,6 @@ function initCheckout(root: string): string {
 function prune(root: string, lockDir: string, args: string[]): ReturnType<typeof spawnSync> {
   const env: NodeJS.ProcessEnv = { ...process.env, OPPI_SIM_POOL_LOCK_DIR: lockDir };
   delete env.OPPI_ROOT;
-  delete env.PIOS_ROOT;
   return spawnSync("bun", [cli, "prune-cache", ...args], {
     cwd: root,
     env,
@@ -164,7 +163,6 @@ describe("sim-pool prune-cache", () => {
       OPPI_ROOT: "/tmp/oppi-prune-cache-other",
       OPPI_SIM_POOL_LOCK_DIR: lockDir,
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync("bun", [cli, "prune-cache", "--apply"], {
       cwd: root,
       env,

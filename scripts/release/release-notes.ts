@@ -11,8 +11,7 @@ export function defaultRepoRoot(moduleUrl = import.meta.url): string {
   return path.resolve(path.dirname(fileURLToPath(moduleUrl)), "../..");
 }
 
-const OPPI_ROOT =
-  process.env.OPPI_ROOT || process.env.PIOS_ROOT || defaultRepoRoot();
+const OPPI_ROOT = process.env.OPPI_ROOT || defaultRepoRoot();
 const PROJECT_YML = path.join(OPPI_ROOT, "clients", "apple", "project.yml");
 const RELEASE_NOTES_DIR = path.join(OPPI_ROOT, ".internal", "release-notes");
 const LEGACY_INTERNAL_DIR = path.join(

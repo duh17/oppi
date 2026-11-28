@@ -389,7 +389,6 @@ describe("sim-pool CLI", () => {
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -434,7 +433,6 @@ describe("sim-pool CLI", () => {
       OPPI_HEAVY_XCODE_BUILD: "1",
       OPPI_HEAVY_POLL: "0.1",
     };
-    delete env.PIOS_ROOT;
     delete env.OPPI_HEAVY_HELD;
     const apple = join(root, "clients", "apple");
     const calls = () =>
@@ -749,7 +747,6 @@ exec "${join(fx.root, "bin", "xcodebuild.real")}" "$@"
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync("bun", [cli, "run", "--", "xcodebuild", "-scheme", "Oppi", "test-without-building"], {
       cwd: join(root, "clients", "apple"),
       env,
@@ -811,7 +808,6 @@ exec "${join(fx.root, "bin", "xcodebuild.real")}" "$@"
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -875,7 +871,6 @@ exec "${join(fx.root, "bin", "xcodebuild.real")}" "$@"
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -966,7 +961,6 @@ sleep 30
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const child = spawn("bun", [cli, "run", "--", "xcodebuild", "-scheme", finished ? "OppiUnitTests" : "Oppi", finished ? "test" : "test-without-building", "-only-testing:OppiTests"], {
       cwd: join(root, "clients", "apple"),
       env,
@@ -1036,7 +1030,6 @@ exit 0
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1089,7 +1082,6 @@ exit 0
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     delete env.OPPI_ROOT;
     const result = spawnSync(
       "bun",
@@ -1137,7 +1129,6 @@ exit 0
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1190,7 +1181,6 @@ exec "${bin}/xcrun.real" "$@"
       OPPI_SIM_POOL_BOOT_TIMEOUT: "1",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1234,7 +1224,6 @@ exec "${bin}/xcrun.real" "$@"
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
       ...options.callerEnv,
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1312,7 +1301,6 @@ exec "${bin}/xcrun.real" "$@"
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-scheme", "Oppi", "test-without-building"],
@@ -1406,7 +1394,6 @@ sleep 30
       OPPI_SIM_POOL_HANG_RETRIES: "1",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-scheme", "Oppi", "test-without-building"],
@@ -1842,7 +1829,6 @@ sleep 30
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", xcode, "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1878,7 +1864,6 @@ sleep 30
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [
@@ -1931,7 +1916,6 @@ sleep 30
       OPPI_SIM_POOL_VIDEO_READY_TIMEOUT: "1",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -1969,7 +1953,6 @@ sleep 30
       OPPI_SIM_POOL_LOCK_DIR: join(root, "locks"),
       OPPI_SIM_POOL_COUNT: "1",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync("bun", [cli, "status"], {
       cwd: join(root, "clients", "apple"),
       env,
@@ -2055,7 +2038,6 @@ exec /usr/bin/pgrep "$@"
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -2142,7 +2124,6 @@ esac
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -2229,7 +2210,6 @@ esac
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
@@ -2270,7 +2250,6 @@ esac
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
-    delete env.PIOS_ROOT;
     const result = spawnSync(
       "bun",
       [cli, "run", "--", "xcodebuild", "-project", "Oppi.xcodeproj", "-scheme", "Oppi", "test-without-building"],
