@@ -216,17 +216,9 @@ final class OppiApp {
         // One AppState for the app; the window's navigation reads it as `app`.
         let navigation = SceneNavigation(app: AppState())
         let composerDraftStore = ComposerDraftStore()
-        // One Live Voice call for the app, shown by the system as a call. Removing its
-        // server ends it, and dictation anywhere waits while it holds the microphone.
-        let liveVoiceCalls = LiveVoiceCallCenter(
-            systemCall: LiveVoiceSystemCall(displayName: { [coordinator] key in
-                LiveVoiceSystemCall.displayName(
-                    for: key,
-                    locks: .shared,
-                    session: coordinator.connection(for: key.serverId)?.sessionStore.session(id: key.sessionId)
-                )
-            })
-        )
+        // One Live Voice call for the app. Removing its server ends it, and dictation
+        // anywhere waits while it holds the microphone.
+        let liveVoiceCalls = LiveVoiceCallCenter()
         coordinator.liveVoiceCalls = liveVoiceCalls
         navigation.app.onServerChosen = { AppPreferences.LastActiveServer.set($0) }
         VoiceInputManager.shared.liveVoiceCalls = liveVoiceCalls

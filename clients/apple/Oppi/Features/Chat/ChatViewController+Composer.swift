@@ -523,8 +523,8 @@ extension ChatViewController {
     }
 
     /// Live Voice talks to this chat's session: its agent hears the caller and answers out loud.
-    /// The app holds the call, so it keeps running when this chat leaves the screen, and the
-    /// system shows it as a call (`LiveVoiceCallCenter.startCall`).
+    /// The app holds the call, so it keeps running when this chat leaves the screen
+    /// (`LiveVoiceCallCenter.startCall`).
     func startLiveVoice() {
         // The call sends the caller's voice to the server's voice backend and their words to
         // the session's model provider.

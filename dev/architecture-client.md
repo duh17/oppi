@@ -135,7 +135,7 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 - `LiveVoiceCallCenter` (`Features/LiveVoice/`, `AppRootEnvironment.liveVoiceCalls`) owns at most one `LiveVoiceCallController`, keyed by server and session. A call belongs to the app, not a chat: only End, the server, or a dead link end it, and removing a server ends its call. `callStart(serverId:sessionId:)` is the one new-call policy and `startCall` the one start (a second start is refused); `placeCall` never takes over a live call.
 - The call's WebSocket (`ServerConnection.makeLiveVoiceWebSocketClient`) is untracked by the connection, so focus changes and server switches leave it alone.
 - A live or starting call owns the microphone app-wide (`ownsMicrophone`): no dictation, composer mic, or read-aloud.
-- `LiveVoiceSystemCall` owns the one `CXProvider`. CallKit gets only the session title ("Live Voice" under a scoped lock), and a refused CallKit never fails the call. Audio runs only while CallKit has the session active; the app never calls `setActive`.
+- A call is app audio, not a system call. `LiveVoiceAudioOwner` reports session interruptions; the controller holds on `began`, resumes on `ended` or activation; a refused resume fails after `ended`, keeps the hold on activation.
 - Barge-in is local first (`LiveVoiceBargeInDetector`); server side: [Barge-in](architecture-server.md#barge-in).
 - `WorkspaceShellController` owns the one call strip; `LiveVoiceCallStripContent.make` decides its content.
 

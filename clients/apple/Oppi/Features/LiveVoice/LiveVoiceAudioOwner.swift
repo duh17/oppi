@@ -2,6 +2,9 @@ import Accelerate
 @preconcurrency import AVFoundation
 import Foundation
 import Synchronization
+#if os(iOS)
+import UIKit
+#endif
 
 /// Duplex capture owner for Live Voice. Mute stops the input tap.
 ///
@@ -13,9 +16,12 @@ protocol LiveVoiceAudioOwning: AnyObject {
     var onPCM: (@MainActor (Data) -> Void)? { get set }
     /// True while the agent's reply is playing, false once it has gone quiet.
     var onPlaybackActiveChange: (@MainActor (Bool) -> Void)? { get set }
-    /// CallKit activates and deactivates the audio session (a system call): the audio only
-    /// configures it, and never calls `setActive` itself.
-    var systemActivatesSession: Bool { get set }
+    /// The system took the call's audio session (`true`: a phone call, Siri, an alarm) or
+    /// handed it back (`false`). Reported from the first `start()` until `stop()`, through
+    /// `suspend()`.
+    var onInterruption: (@MainActor (Bool) -> Void)? { get set }
+    /// The app became active again. Reported over the same span as `onInterruption`.
+    var onForeground: (@MainActor () -> Void)? { get set }
     func start() async throws
     func setMuted(_ muted: Bool)
     func play(_ pcm: Data)
@@ -29,7 +35,6 @@ protocol LiveVoiceAudioOwning: AnyObject {
 @MainActor
 protocol LiveVoiceCaptureEngine: AnyObject {
     var isCapturing: Bool { get }
-    var systemActivatesSession: Bool { get set }
     func start(onPCM: @escaping @Sendable (Data) -> Void) throws
     func stopCapture()
 }
@@ -50,22 +55,27 @@ final class LiveVoiceAudioOwner: LiveVoiceAudioOwning {
         get { playback?.onPlaybackActiveChange }
         set { playback?.onPlaybackActiveChange = newValue }
     }
-    var systemActivatesSession: Bool {
-        get { engine.systemActivatesSession }
-        set { engine.systemActivatesSession = newValue }
-    }
+    var onInterruption: (@MainActor (Bool) -> Void)?
+    var onForeground: (@MainActor () -> Void)?
 
     private let engine: LiveVoiceCaptureEngine
     private let playback: LiveVoicePlaybackEngine?
+    /// Where the audio session's interruptions arrive; tests post to their own.
+    private let systemEvents: NotificationCenter
     private var started = false
     private var muted = false
+    /// Interruption and foreground observers. They outlive `suspend()`: the interruption's end,
+    /// or the app becoming active, is what resumes a suspended call.
+    private var systemObservers: [NSObjectProtocol] = []
 
     init(
         engine: LiveVoiceCaptureEngine,
-        playback: LiveVoicePlaybackEngine? = nil
+        playback: LiveVoicePlaybackEngine? = nil,
+        systemEvents: NotificationCenter = .default
     ) {
         self.engine = engine
         self.playback = playback ?? (engine as? LiveVoicePlaybackEngine)
+        self.systemEvents = systemEvents
     }
 
     func start() async throws {
@@ -74,7 +84,35 @@ final class LiveVoiceAudioOwner: LiveVoiceAudioOwning {
         // Same process-wide claim dictation holds: read aloud and media autoplay
         // stay quiet while the call owns the microphone and speaker.
         AudioPlayerService.beginProcessCaptureInterruption(owner: self)
+        observeInterruptions()
         try beginCapture()
+    }
+
+    /// A phone call, Siri, or an alarm deactivates the session and stops the engine. The call
+    /// is not a system call, so nothing else tells it: it pauses on `began` and resumes
+    /// on `ended`, whether or not iOS sets `shouldResume`. A resume the system refuses fails
+    /// the call with the reason (`LiveVoiceCallController.startCaptureIfNeeded`). iOS does not
+    /// promise an `ended`, so the app becoming active is reported too (`onForeground`).
+    private func observeInterruptions() {
+        #if os(iOS)
+        guard systemObservers.isEmpty else { return }
+        systemObservers.append(systemEvents.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard let type = raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) else { return }
+            MainActor.assumeIsolated { self?.onInterruption?(type == .began) }
+        })
+        systemObservers.append(systemEvents.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onForeground?() }
+        })
+        #endif
     }
 
     func setMuted(_ muted: Bool) {
@@ -113,14 +151,15 @@ final class LiveVoiceAudioOwner: LiveVoiceAudioOwning {
         playback?.teardown()
         engine.stopCapture()
         isCapturing = false
+        for observer in systemObservers { systemEvents.removeObserver(observer) }
+        systemObservers.removeAll()
         let playbackRestored = AudioPlayerService.endProcessCaptureInterruption(owner: self)
         // Mirrors VoiceInputManager.releaseAudioSessionAfterCapture: free the session
         // (Music resumes, Bluetooth leaves HFP) only after a real call, and only when
         // no other capture or restored playback took it over. A stop with no call
-        // running must not cut off read-aloud or audio replies. A system call's session is
-        // CallKit's to deactivate once the call ends.
+        // running must not cut off read-aloud or audio replies.
         #if os(iOS)
-        if wasStarted, !playbackRestored, !engine.systemActivatesSession {
+        if wasStarted, !playbackRestored {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         #endif
@@ -351,7 +390,6 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
 
     private(set) var isCapturing = false
     var onPlaybackActiveChange: (@MainActor (Bool) -> Void)?
-    var systemActivatesSession = false
     private let meter: LiveVoiceAudioMeter
     private var reportedPlaying = false
     private var quietTask: Task<Void, Never>?
@@ -531,7 +569,9 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
     }
 
     /// AirPods connecting, a phone call or Siri, or a speaker change stops the engine, and no
-    /// more audio plays or records until it restarts. Restart it with the same graph.
+    /// more audio plays or records until it restarts. Restart it with the same graph. An
+    /// interruption's pause and resume are the call's (`LiveVoiceAudioOwner.onInterruption`,
+    /// which tears this engine down); this restart covers an `ended` whose `began` never came.
     private func observeAudioChanges(of engine: AVAudioEngine) {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
@@ -634,19 +674,9 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
         ClientLog.info("LiveVoice", "Call playback", flush: true)
     }
 
+    /// The call's category, mode, and rate, then the session on. The `audio` background mode
+    /// keeps a running call recording and playing with the app in the background or locked.
     private func activateSession() throws {
-        try Self.configureSession()
-        // CallKit activates a system call's session with call priority
-        // (`provider(_:didActivate:)`); the engine starts only after that.
-        guard !systemActivatesSession else { return }
-        #if os(iOS)
-        try AVAudioSession.sharedInstance().setActive(true)
-        #endif
-    }
-
-    /// The call's category, mode, and rate. `LiveVoiceSystemCall` sets them when CallKit
-    /// performs the start action, before the system activates the session.
-    static func configureSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(
@@ -655,6 +685,7 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
             options: [.defaultToSpeaker, .allowBluetoothHFP]
         )
         try session.setPreferredSampleRate(16_000)
+        try session.setActive(true)
         #endif
     }
 

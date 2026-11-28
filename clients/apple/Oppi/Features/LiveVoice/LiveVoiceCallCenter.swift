@@ -32,14 +32,8 @@ final class LiveVoiceCallCenter {
     /// server's call running detached until its TTL.
     @ObservationIgnored private var retiring: [LiveVoiceCallController] = []
     @ObservationIgnored private let makeController: @MainActor () -> LiveVoiceCallController
-    /// The calls as CallKit calls. Previews and tests start without CallKit.
-    @ObservationIgnored let systemCall: LiveVoiceSystemCall
 
-    init(
-        systemCall: LiveVoiceSystemCall = .withoutCallKit(),
-        makeController: @escaping @MainActor () -> LiveVoiceCallController = { LiveVoiceCallController() }
-    ) {
-        self.systemCall = systemCall
+    init(makeController: @escaping @MainActor () -> LiveVoiceCallController = { LiveVoiceCallController() }) {
         self.makeController = makeController
     }
 
@@ -107,7 +101,8 @@ final class LiveVoiceCallCenter {
     /// Nil unless `callStart` is `.available`. Otherwise the session's call is placed and starting when this
     /// returns: it holds the microphone and shows Connecting, and a second start is refused.
     /// The rest runs on in order: microphone access, read-aloud and dictation stopped, then the
-    /// system call (`LiveVoiceSystemCall`, or none when CallKit refuses), then the server call.
+    /// server call. It is the app's own call, not a system call: no system call UI,
+    /// and the `audio` background mode keeps it running in the background or locked.
     @discardableResult
     func startCall(
         serverId: String,
@@ -117,13 +112,9 @@ final class LiveVoiceCallCenter {
     ) -> LiveVoiceCallController? {
         guard let call = placeCall(serverId: serverId, sessionId: sessionId) else { return nil }
         call.beginStart()
-        let key = CallKey(serverId: serverId, sessionId: sessionId)
-        let systemCall = systemCall
         Task {
             guard await call.prepareStart(sessionId: sessionId, using: connection) else { return }
-            await systemCall.start(call, key: key) {
-                await call.start(sessionId: sessionId, routeScope: routeScope)
-            }
+            await call.start(sessionId: sessionId, routeScope: routeScope)
         }
         return call
     }
@@ -136,8 +127,8 @@ final class LiveVoiceCallCenter {
     }
 
     /// End & Call: ends the call the person agreed to end (`ending`, live or still starting),
-    /// waits for it to finish, then starts this session's through `startCall`, so it is a system
-    /// call like any other (a call ended before the server confirmed it retires in
+    /// waits for it to finish, then starts this session's through `startCall`, like any other
+    /// call (a call ended before the server confirmed it retires in
     /// `placeCall`). Only that call is ended: if another call holds the microphone by now, it
     /// is left alone and this returns nil, for the caller to ask again about that one.
     func replaceCall(

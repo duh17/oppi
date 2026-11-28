@@ -280,8 +280,7 @@ struct LiveVoiceCallStripTests {
     }
 }
 
-/// A call center whose every call talks to its own fake channel. Calls it starts run without
-/// CallKit (the center's default system call).
+/// A call center whose every call talks to its own fake channel.
 @MainActor
 private final class CallApp {
     private(set) var channels: [FakeLiveVoiceCallChannel] = []

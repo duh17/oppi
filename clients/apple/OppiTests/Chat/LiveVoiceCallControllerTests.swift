@@ -361,7 +361,7 @@ struct LiveVoiceCallControllerTests {
         #expect(harness.controller.lastError == nil)
     }
 
-    @Test("Hold clears a pending barge-in, so audio after unhold plays")
+    @Test("An audio interruption clears a pending barge-in, so audio after it ends plays")
     func holdClearsBargeInGate() async throws {
         let harness = try await startedHarness()
         harness.controller.meter.publishPlayback(.zero, dbfs: -20)
@@ -369,8 +369,8 @@ struct LiveVoiceCallControllerTests {
         for _ in 0..<6 { harness.audio.emit(Self.mic(amplitude: 8_000)) }
         await waitUntil { sentTypes(harness.channel.sent).contains("voice_call_barge_in") }
 
-        harness.controller.setOnHold(true)
-        harness.controller.setOnHold(false)
+        harness.audio.interrupt(began: true)
+        harness.audio.interrupt(began: false)
         await waitUntil { harness.audio.isCapturing }
         harness.channel.emitAudio(Data([8]))
         #expect(harness.audio.played == [Data([8])])
@@ -948,22 +948,30 @@ final class FakeLiveVoiceAudioOwner: LiveVoiceAudioOwning {
     private(set) var isCapturing = false
     var onPCM: (@MainActor (Data) -> Void)?
     var onPlaybackActiveChange: (@MainActor (Bool) -> Void)?
-    var systemActivatesSession = false
+    var onInterruption: (@MainActor (Bool) -> Void)?
+    var onForeground: (@MainActor () -> Void)?
     var startError: Error?
     private(set) var played: [Data] = []
     private(set) var playbackStops = 0
     private(set) var starts = 0
     private(set) var suspends = 0
-    /// The session owner each start ran with.
-    private(set) var startedWithSystemSession: [Bool] = []
 
     func start() async throws {
         if let startError {
             throw startError
         }
         starts += 1
-        startedWithSystemSession.append(systemActivatesSession)
         isCapturing = true
+    }
+
+    /// The system takes (`true`) or hands back (`false`) the call's audio session.
+    func interrupt(began: Bool) {
+        onInterruption?(began)
+    }
+
+    /// The app becomes active again.
+    func returnToForeground() {
+        onForeground?()
     }
 
     func suspend() {

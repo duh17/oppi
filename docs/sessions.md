@@ -94,7 +94,7 @@ Pin anything you open often: sessions, folders, files, web pages, [live streams]
 
 - **Dictation.** The composer's microphone dictates into the message. **Settings → Voice & Dictation → Dictation Engine** is **On-device** (Apple's speech recognition; audio stays on the device) or **Server** (audio streams to your server's [speech-to-text backend](server-admin.md#voice)). A phone call, Siri, or a lost microphone or connection stops dictation and keeps what you said in the message; tap the microphone to go on after it.
 - **Read aloud.** When the server has a [text-to-speech backend](server-admin.md#voice), a finished reply has a speaker button. Tap it again to stop.
-- **Live Voice** (an experiment; **Settings → Experiments → Live Voice**) starts a session as a voice call, from Control Center, the Action Button, or Siri ("Talk to Oppi"). It needs a [voice backend](server-admin.md#voice) on the server. The call continues with the screen locked or in another app. One call runs at a time, and dictation and read aloud are off while it runs.
+- **Live Voice** (an experiment; **Settings → Experiments → Live Voice**) starts a session as a voice call, from Control Center, the Action Button, or Siri ("Talk to Oppi"). It needs a [voice backend](server-admin.md#voice) on the server. The call runs inside Oppi, not as a phone-style system call, and continues with the screen locked or in another app; a phone call or Siri pauses it until they end. One call runs at a time, and dictation and read aloud are off while it runs.
 
 ## Durable sessions
 

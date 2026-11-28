@@ -1114,9 +1114,6 @@ final class VoiceInputManager {
         onInterrupted: (@MainActor (String) -> Void)? = nil
     ) async throws {
         try validateStartAdmission()
-        // A CallKit call iOS still lists after its Live Voice call ended keeps a Bluetooth
-        // headset in call mode, and this take would record near-silence through it.
-        liveVoiceCalls?.systemCall.endLeftoverCalls(phase: .dictationStart)
         captureFailure = nil
         interruptionHandler = onInterrupted
         nextStartRequestID += 1

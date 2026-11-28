@@ -101,7 +101,7 @@
       "Fallback: scan the attached pairing QR, valid until <FILL: QR expiry date>.",
       "",
       "OFF BY DEFAULT (Settings > Experiments)",
-      "- Live Voice: hands-free voice call with the agent. Turn it on, then touch and hold the composer's mic > Live Voice, or say \"Call Oppi\". It is an outgoing CallKit call, so audio continues while locked or in the background: the only use of voip. No incoming calls, PushKit, or Recents. While off, its control and Siri phrase open the new-session composer, which says so.",
+      "- Live Voice: hands-free voice call with the agent. Turn it on, then touch and hold the composer's mic > Live Voice, or say \"Call Oppi\". It runs inside the app, not as a system call (no CallKit or voip); the audio background mode keeps it going while locked or in the background. While off, its control and Siri phrase open the new-session composer, which says so.",
       "- Calendar Events: shows the device's calendar beside runs in Schedules; the only time Oppi asks for calendar access. Read-only. An event leaves the device only when the user schedules an agent for it.",
       "- Live Activity: a Lock Screen card with two counts (threads running, threads needing the user). Then turn it on per server in Server Settings > Notifications.",
       "",
@@ -132,7 +132,7 @@
     "customerPrice": "0.0"
   },
   "availability": {
-    "$comment": "Every territory except France (no French encryption declaration) and China mainland (CallKit is not allowed there).",
+    "$comment": "Every territory except France (no French encryption declaration) and China mainland (first excluded for CallKit, which Live Voice no longer uses; lifting it is an availability decision).",
     "availableInNewTerritories": true,
     "unavailableTerritories": [
       "FRA",

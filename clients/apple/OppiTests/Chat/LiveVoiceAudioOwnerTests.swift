@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 @Suite("LiveVoiceAudioOwner")
@@ -55,6 +56,68 @@ struct LiveVoiceAudioOwnerTests {
         #expect(owner.isCapturing)
         engine.emit(Data([5]))
         await waitUntil { forwarded == [Data([5])] }
+    }
+
+    @Test("The system's audio interruptions reach the call from start, through a suspend, until stop")
+    func reportsInterruptionsWhileTheCallHoldsAudio() async throws {
+        let events = NotificationCenter()
+        let owner = LiveVoiceAudioOwner(
+            engine: FakeLiveVoiceCaptureEngine(),
+            playback: FakeLiveVoicePlaybackEngine(),
+            systemEvents: events
+        )
+        var reported: [Bool] = []
+        owner.onInterruption = { reported.append($0) }
+
+        Self.postInterruption(.began, to: events)
+        #expect(reported.isEmpty, "No call audio yet, nothing to interrupt")
+
+        try await owner.start()
+        Self.postInterruption(.began, to: events)
+        owner.suspend()
+        Self.postInterruption(.ended, to: events)
+        await waitUntil { reported == [true, false] }
+        #expect(reported == [true, false])
+
+        try await owner.start()
+        owner.stop()
+        Self.postInterruption(.began, to: events)
+        await Task.yield()
+        #expect(reported == [true, false], "A stopped call hears no more interruptions")
+    }
+
+    @Test("The app becoming active reaches the call from start, through a suspend, until stop")
+    func reportsForegroundWhileTheCallHoldsAudio() async throws {
+        let events = NotificationCenter()
+        let owner = LiveVoiceAudioOwner(
+            engine: FakeLiveVoiceCaptureEngine(),
+            playback: FakeLiveVoicePlaybackEngine(),
+            systemEvents: events
+        )
+        var foregrounds = 0
+        owner.onForeground = { foregrounds += 1 }
+
+        events.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        #expect(foregrounds == 0, "No call audio yet")
+
+        try await owner.start()
+        owner.suspend()
+        events.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await waitUntil { foregrounds == 1 }
+        #expect(foregrounds == 1)
+
+        owner.stop()
+        events.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await Task.yield()
+        #expect(foregrounds == 1, "A stopped call hears no more foregrounds")
+    }
+
+    private static func postInterruption(_ type: AVAudioSession.InterruptionType, to events: NotificationCenter) {
+        events.post(
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue]
+        )
     }
 
     @Test("Owner never opens the dictation stream")
@@ -273,7 +336,6 @@ private final class FakeLiveVoicePlaybackEngine: LiveVoicePlaybackEngine {
 @MainActor
 private final class FakeLiveVoiceCaptureEngine: LiveVoiceCaptureEngine {
     private(set) var isCapturing = false
-    var systemActivatesSession = false
     private var handler: (@Sendable (Data) -> Void)?
 
     func start(onPCM: @escaping @Sendable (Data) -> Void) throws {

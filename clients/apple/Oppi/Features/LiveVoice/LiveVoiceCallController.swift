@@ -45,11 +45,12 @@ final class LiveVoiceCallController {
     private(set) var lastError: String?
     /// The agent's reply is playing.
     private(set) var isSpeaking = false
-    /// The system put the call on hold (a phone call answered over it, `LiveVoiceSystemCall`):
-    /// no mic audio goes out and nothing plays, but the server call and its keepalive go on.
+    /// The system took the call's audio (a phone call, Siri, an alarm; `setOnHold`): no mic
+    /// audio goes out and nothing plays, but the server call and its keepalive go on while the
+    /// app runs.
     private(set) var isOnHold = false
     /// From the tap (`beginStart`) until the call's stream opens (`isLive`): the permission
-    /// check, the system call's start, the server channel. The call already holds the
+    /// check and the server channel. The call already holds the
     /// microphone and shows Connecting, so a second start or a dictation take is refused.
     private(set) var isStarting = false
     /// When the server first confirmed this call: the call's duration counts from here. Nil
@@ -109,14 +110,8 @@ final class LiveVoiceCallController {
     @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
     @ObservationIgnored private var didConfirmCall = false
     @ObservationIgnored private var startSent = false
-    /// The failure text of a call the server ended; `LiveVoiceSystemCall` reports it to the
-    /// system as the other side hanging up, not as a failure.
-    static let endedText = "Live Voice ended."
-    /// CallKit activates and deactivates the audio session for a system call
-    /// (`LiveVoiceSystemCall`); the call's audio then waits for `setAudioSessionActive(true)`
-    /// and never activates or deactivates the session itself.
-    @ObservationIgnored private var systemActivatesAudioSession = false
-    @ObservationIgnored private var systemAudioSessionActive = false
+    /// The failure text of a call the server ended.
+    private static let endedText = "Live Voice ended."
     @ObservationIgnored private var pendingRequestId: String?
     /// Request id of an attach that rejoins a call (a remembered one, or this one after the
     /// stream reconnected). Until it answers the lease is unknown, so no keepalive goes out;
@@ -127,9 +122,6 @@ final class LiveVoiceCallController {
     @ObservationIgnored private var startGeneration: UInt64 = 0
     @ObservationIgnored private var startWaiter: StartWaiter?
     @ObservationIgnored private var captureStarted = false
-    /// Why the call could not run (`end(failing:)`), kept on the call surface through an end
-    /// that waits for the server's late confirmation.
-    @ObservationIgnored private var failureAfterEnd: String?
     /// Whether the microphone may be used; asks the first time.
     @ObservationIgnored private let microphoneAccess: @MainActor () async -> Bool
     /// A channel passed in is kept; otherwise each start binds its connection's own.
@@ -186,22 +178,14 @@ final class LiveVoiceCallController {
         startGeneration &+= 1
         isStarting = true
         lastError = nil
-        failureAfterEnd = nil
         statusText = "Connecting"
     }
 
-    /// The system ended the call while it was still starting (its End, a provider reset): the
-    /// start goes no further from this moment, before the `end()` that follows gets to run. A
-    /// start request failing meanwhile must not fall back to a call without CallKit.
-    func stopStarting() {
-        isStarting = false
-    }
-
-    /// Everything that must happen before the system call starts: microphone access (a denied
-    /// permission never shows a system call), the server channel, and quiet, with read-aloud
+    /// Everything that must happen before the call reaches the server: microphone access (a
+    /// denied permission opens no channel), the server channel, and quiet, with read-aloud
     /// and any dictation take stopped (cancelling a take deactivates the audio session, which
-    /// after CallKit activated it would cut the call's audio). False when the call cannot
-    /// start, or End was pressed meanwhile.
+    /// would cut the call's audio once it runs). False when the call cannot start, or End was
+    /// pressed meanwhile.
     func prepareStart(sessionId: String, using connection: ServerConnection) async -> Bool {
         let generation = startGeneration
         var stillStarting: Bool { isStarting && generation == startGeneration }
@@ -247,6 +231,12 @@ final class LiveVoiceCallController {
             self?.isSpeaking = active
             self?.bargeInDetector.setPlaying(active)
         }
+        audio?.onInterruption = { [weak self] began in
+            self?.setOnHold(began)
+        }
+        audio?.onForeground = { [weak self] in
+            self?.resumeHeldCallInForeground()
+        }
         channel.onInboundAudio = { [weak self] data in
             guard let self, self.mayRunAudio, self.admitsReplyAudio() else { return }
             self.audio?.play(data)
@@ -259,7 +249,6 @@ final class LiveVoiceCallController {
         startSent = false
         callState = nil
         lastError = nil
-        failureAfterEnd = nil
         statusText = "Connecting"
         connectedAt = nil
         isLive = true
@@ -284,20 +273,9 @@ final class LiveVoiceCallController {
         // for the server. A start it never confirmed is still ended when its snapshot lands
         // (`endsOrphanedCall`), and a call it already ended or no longer has is over either
         // way. So a failed call can always be hung up, even when its reason was on screen.
-        failureAfterEnd = nil
         lastError = nil
         if !isLive { statusText = Self.listening }
         await finishCall()
-    }
-
-    /// Ends the call as End does, then leaves `message` on the call surface until End: the
-    /// call could not run (`LiveVoiceSystemCall`: the system never gave it audio). The reason
-    /// stays through an end that waits for the server's late confirmation.
-    func end(failing message: String) async {
-        failureAfterEnd = message
-        await finishCall()
-        lastError = message
-        statusText = message
     }
 
     private func finishCall() async {
@@ -335,7 +313,6 @@ final class LiveVoiceCallController {
         setMuted(!isMuted)
     }
 
-    /// Mute as the system asked for it (`LiveVoiceSystemCall`): its in-call UI or a headset.
     func setMuted(_ muted: Bool) {
         guard isMuted != muted else { return }
         isMuted = muted
@@ -343,34 +320,33 @@ final class LiveVoiceCallController {
         audio?.setMuted(muted)
     }
 
-    // MARK: System call (CallKit)
+    // MARK: Audio interruptions
 
-    /// Who activates the audio session for the next start: CallKit for a system call, the
-    /// call's own audio otherwise. A system call's session starts out inactive.
-    func useSystemAudioSession(_ system: Bool) {
-        systemActivatesAudioSession = system
-        systemAudioSessionActive = false
-    }
-
-    /// CallKit activated (`provider(_:didActivate:)`) or took away (`didDeactivate`) the
-    /// session. Audio runs only while it is active; the server call is not touched.
-    func setAudioSessionActive(_ active: Bool) {
-        systemAudioSessionActive = active
-        updateAudioGate()
-    }
-
-    /// CallKit's hold: capture and playback stop without ending the call; unhold resumes them.
-    func setOnHold(_ held: Bool) {
+    /// The system took the call's audio session (`audio.onInterruption`): capture and playback
+    /// stop without ending the call. Its return resumes them, reactivating the session; a
+    /// resume iOS refuses fails the call with the reason.
+    private func setOnHold(_ held: Bool) {
         guard isOnHold != held else { return }
         isOnHold = held
         updateAudioGate()
     }
 
-    /// Whether the call's audio may run now: not on hold, and for a system call only while
-    /// CallKit has the session active.
-    private var mayRunAudio: Bool {
-        !isOnHold && (!systemActivatesAudioSession || systemAudioSessionActive)
+    /// Back in the foreground with the call still on hold. iOS does not promise an
+    /// interruption's end (an app suspended during a phone call may never get it), so the call
+    /// resumes as the end would. A refusal means the interruption is still active (the phone
+    /// call is still up): the call stays on hold for the end or the next return.
+    private func resumeHeldCallInForeground() {
+        guard isOnHold, isLive, callState?.lifecycle == .active, !captureStarted else { return }
+        isOnHold = false
+        Task { [weak self] in
+            // An interruption may have begun again before this ran.
+            guard let self, self.mayRunAudio, self.isLive, self.callState?.lifecycle == .active else { return }
+            await self.startCaptureIfNeeded(refusalKeepsHold: true)
+        }
     }
+
+    /// Whether the call's audio may run now: not while the system holds it.
+    private var mayRunAudio: Bool { !isOnHold }
 
     private func updateAudioGate() {
         guard mayRunAudio else {
@@ -711,10 +687,9 @@ final class LiveVoiceCallController {
         )
     }
 
-    private func startCaptureIfNeeded() async {
+    private func startCaptureIfNeeded(refusalKeepsHold: Bool = false) async {
         guard let audio, !captureStarted, mayRunAudio else { return }
         captureStarted = true
-        audio.systemActivatesSession = systemActivatesAudioSession
         audio.onPCM = { [weak self] data in
             self?.listenForBargeIn(data)
             Task { await self?.forwardAudio(data) }
@@ -724,6 +699,15 @@ final class LiveVoiceCallController {
             // A start (or a resume after hold) opens the mic; a muted call stays muted.
             if isMuted { audio.setMuted(true) }
         } catch {
+            if refusalKeepsHold {
+                ClientLog.info("LiveVoice", "Resume refused; call stays on hold", metadata: [
+                    "error_domain": (error as NSError).domain,
+                    "error_code": String((error as NSError).code),
+                ])
+                isOnHold = true
+                suspendCapture()
+                return
+            }
             let activeCall = callState
             if let activeCall, activeCall.lifecycle == .active {
                 await sendEnd(callState: activeCall)
@@ -854,9 +838,8 @@ final class LiveVoiceCallController {
         endsOrphanedCall = false
         rejoinRequestId = nil
         callState = nil
-        lastError = failureAfterEnd
-        statusText = failureAfterEnd ?? Self.listening
-        failureAfterEnd = nil
+        lastError = nil
+        statusText = Self.listening
         isLive = false
         isStarting = false
         connectedAt = nil
