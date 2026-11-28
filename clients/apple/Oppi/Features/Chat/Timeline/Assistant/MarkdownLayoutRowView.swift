@@ -133,6 +133,10 @@ final class MarkdownLayoutRowView: UIView {
         for cell in cells { cell.applier.stopVideoPlayback() }
     }
 
+    func revalidateFiles() {
+        for cell in cells { cell.applier.revalidateFiles() }
+    }
+
     /// Stops what the cells play before the row leaves the document.
     func prepareForRemoval() {
         for cell in cells { cell.applier.clear() }

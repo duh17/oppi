@@ -27,6 +27,7 @@ describe("plugin screens protocol fixture", () => {
       "choice",
       "field",
       "item",
+      "markdown",
       "text",
       "toggle",
       "value",

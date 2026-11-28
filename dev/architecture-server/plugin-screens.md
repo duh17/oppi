@@ -7,7 +7,8 @@ A built-in plugin can add a sidebar entry whose pages are list screens the app d
 - `server/src/plugin-screens.ts` (`oppi/v1`): the `Sidebar` registry, `defineScreen` (a `local` Chord object per `{ scope, page }` with a `page` document and an `act` method), and `checkScreenPage`, the one vocabulary and budget check (64 KB a page, 200 rows a section, page ids three segments deep).
 - `PluginHost` composes `Sidebar` in its core facet: built-ins' entries only, by `order`. A facet that contributes only to `Sidebar` has no extension; sessions and the extension lists never see it.
 - `server/src/screens-stream.ts` owns `WS /screens/stream`: one watch per page, the first value whole, then `diffRevisions` ops against the last value sent.
-- `/server/info` lists `sidebar` and `capabilities.screens.v` (`routes/identity.ts`) without waiting: its first request starts the plugins' load; the stream loads them on demand.
+- `/server/info` lists `sidebar` and `capabilities.screens` (`routes/identity.ts`) without waiting; the stream loads plugins on demand. `v` stays 1 (older apps list entries only while it equals theirs); watches name at most `max`.
+- A `markdown` row's data is files in its `folder`; `PluginScreenMarkdownCell` rereads them on a new `rev`.
 - An entry's `feature` names its server switch (`server-features.ts`); `ScreensStreamMux.featuresChanged` ends watches a save turns off. Scope `server` is the sidebar row; `workspace:<id>` is opened from Workspace Settings by that `feature`.
 - `server/plugins/mcp-screen`: MCP Servers over `oppiHost().mcp()`. `server/plugins/skills-screen`: Skills over `oppiHost().skills()`.
 - Apple: `PluginScreenStream`, `PluginScreenReplica` (`ChordDelta`), and `PluginScreenViewController` on `ListScreenController`; the sidebar root (`showsHost`) leads with the host row. An item's `file` opens through `HostFileScreen`, which picks the viewer by the edit origin the server names.

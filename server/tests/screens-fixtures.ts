@@ -14,7 +14,7 @@ import {
   skillPage,
   SKILLS_SIDEBAR_ENTRY,
 } from "../plugins/skills-screen/pages.js";
-import { SCREENS_VERSION } from "../src/plugin-screens.js";
+import { SCREENS_BASE_VERSION, SCREENS_VERSION } from "../src/plugin-screens.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -29,7 +29,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 /**
  * `protocol/screens.json`: the plugin screen vocabulary and `WS /screens/stream`, drawn from the
  * MCP Servers plugin's real pages over the `mcp-http.json` catalogs and the Skills plugin's over
- * a small catalog. Every row kind appears.
+ * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
+ * from its host folder). Every row kind appears.
  *
  * Only this serializer defines the bytes. `screens-fixtures.test.ts` rebuilds it in memory and
  * compares against the committed file; `npm run protocol:fixtures:update` writes it. Apple
@@ -68,6 +69,7 @@ export function buildScreensFixture() {
     signIn: signInPage(mcp.flows[1]),
     signInDone: signInPage(mcp.flows[2]),
     ...skillsPages(),
+    markdown: markdownPage(),
   };
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
@@ -78,7 +80,7 @@ export function buildScreensFixture() {
       entry: MCP_SIDEBAR_ENTRY.id,
       scope: "server",
       page: "list",
-      v: 1,
+      v: SCREENS_VERSION,
     },
     {
       type: "act",
@@ -109,7 +111,7 @@ export function buildScreensFixture() {
     {
       type: "failed",
       watch: "w1",
-      message: 'The page was refused: row kind "chart" is not one of the seven',
+      message: 'The page was refused: row kind "chart" is not one of the eight',
     },
     { type: "result", call: "c1", ok: true },
     { type: "result", call: "c2", ok: false, message: "Enter the server's URL." },
@@ -121,7 +123,7 @@ export function buildScreensFixture() {
   ];
   return {
     serverInfo: {
-      capabilities: { screens: { v: SCREENS_VERSION } },
+      capabilities: { screens: { v: SCREENS_BASE_VERSION, max: SCREENS_VERSION } },
       features: SERVER_FEATURE_PRESETS.all,
       sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY],
     },
@@ -146,6 +148,47 @@ function skillsPages() {
     skill: skillPage({ value: detail }, release.id),
     skillFiles: filesPage({ value: detail }, release.id, "") as ScreenPage,
     skillFolder: filesPage({ value: detail }, release.id, "scripts") as ScreenPage,
+  };
+}
+
+/** A `markdown` row: a chart and a two-column row over a CSV in the row's folder, and the table. */
+function markdownPage(): ScreenPage {
+  const chart = (y: string) =>
+    "```vega-lite\n" +
+    JSON.stringify({
+      title: y,
+      data: { url: "./load.csv" },
+      height: 110,
+      mark: "line",
+      encoding: {
+        x: { field: "t", type: "temporal", title: null },
+        y: { field: y, type: "quantitative", title: null },
+      },
+    }) +
+    "\n```";
+  return {
+    title: "Load",
+    sections: [
+      {
+        id: "charts",
+        rows: [
+          {
+            kind: "markdown",
+            id: "load",
+            folder: "/Users/alex/.config/oppi/screens/load",
+            rev: "1764316800000",
+            markdown: [
+              chart("cpu"),
+              "::: {layout-ncol=2}",
+              chart("memory"),
+              chart("disk"),
+              ":::",
+              "![[./load.csv]]",
+            ].join("\n\n"),
+          },
+        ],
+      },
+    ],
   };
 }
 

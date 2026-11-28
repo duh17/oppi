@@ -38,8 +38,17 @@ import type {
  * @public
  */
 
-/** The vocabulary version this server draws to (`capabilities.screens.v`). */
-export const SCREENS_VERSION = 1;
+/**
+ * The newest vocabulary version this server serves (`capabilities.screens.max`). A watch may name
+ * any version from `SCREENS_BASE_VERSION` up: an app that predates a row kind shows it as a
+ * notice to update the app.
+ */
+export const SCREENS_VERSION = 2;
+/**
+ * The version every app draws (`capabilities.screens.v`). It stays 1: an app before `max`
+ * existed lists plugin entries only while `v` equals its own version.
+ */
+export const SCREENS_BASE_VERSION = 1;
 
 /** A page's budget: what `checkScreenPage` refuses, never repairs. */
 export const SCREEN_PAGE_MAX_BYTES = 64 * 1024;
@@ -209,7 +218,7 @@ export function screenPageIdProblem(page: string): string | undefined {
 }
 
 /**
- * Why `value` is not a page the app can draw, or undefined. Checks the vocabulary (seven row
+ * Why `value` is not a page the app can draw, or undefined. Checks the vocabulary (eight row
  * kinds, their fields, ids unique in the page) and the budget; the page is refused whole.
  */
 export function checkScreenPage(value: unknown): string | undefined {
@@ -374,8 +383,12 @@ function checkRow(row: unknown): string | undefined {
           ["text", "secret", "number", "url", "multiline"].includes(input as string),
         )
       );
+    case "markdown":
+      return (
+        need("markdown", isString) ?? optional("folder", isHostPath) ?? optional("rev", isString)
+      );
     default:
-      return `row kind ${JSON.stringify(kind)} is not one of the seven`;
+      return `row kind ${JSON.stringify(kind)} is not one of the eight`;
   }
 }
 

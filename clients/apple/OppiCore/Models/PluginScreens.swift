@@ -3,12 +3,12 @@ import Foundation
 // Plugin screens: sidebar entries a server's built-in plugins add, each drawn by the app's one
 // generic list screen from a page the server watches for it (`WS /screens/stream`).
 // Mirrors `server/src/types/screens.ts`; contract `protocol/screens.json`
-// (`PluginScreenProtocolTests`). The vocabulary is closed: seven row kinds and a page around
+// (`PluginScreenProtocolTests`). The vocabulary is closed: eight row kinds and a page around
 // them, versioned as one integer.
 
 enum PluginScreens {
-    /// The vocabulary this app draws (`capabilities.screens.v`).
-    static let version = 1
+    /// The vocabulary this app draws: v2 adds the `markdown` row.
+    static let version = 2
 }
 
 /// A sidebar entry as `/server/info` lists it.
@@ -79,9 +79,9 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     var submit: Submit?
 }
 
-/// One row. A flat shape for all seven kinds (`item`, `value`, `text`, `toggle`, `choice`,
-/// `button`, `field`); each kind reads its own fields. A kind this app does not know decodes
-/// and draws as a notice to update the app.
+/// One row. A flat shape for all eight kinds (`item`, `value`, `text`, `toggle`, `choice`,
+/// `button`, `field`, `markdown`); each kind reads its own fields. A kind this app does not know
+/// decodes and draws as a notice to update the app.
 struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     struct Status: Decodable, Sendable, Equatable, Hashable {
         let text: String
@@ -128,6 +128,12 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var confirm: Confirm?
     var placeholder: String?
     var input: String?
+    /// A `markdown` row's document.
+    var markdown: String?
+    /// The absolute host folder a `markdown` row's relative data and embeds read from.
+    var folder: String?
+    /// Changes when the files in `folder` changed: they are read again.
+    var rev: String?
 
     var stringValue: String? {
         if case .string(let text) = value { return text }
@@ -153,7 +159,8 @@ struct PluginScreenValue: Codable, Sendable, Equatable {
 }
 
 enum PluginScreenClientMessage: Encodable, Equatable {
-    case watch(watch: String, entry: String, scope: String, page: String)
+    /// `v`: the vocabulary version the app draws on this server (`ScreensCapability.watchVersion`).
+    case watch(watch: String, entry: String, scope: String, page: String, v: Int)
     case unwatch(watch: String)
     case act(watch: String, call: String, action: String, row: String?, values: [PluginScreenValue]?)
 
@@ -162,13 +169,13 @@ enum PluginScreenClientMessage: Encodable, Equatable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         switch self {
-        case let .watch(watch, entry, scope, page):
+        case let .watch(watch, entry, scope, page, v):
             try container.encode("watch", forKey: .type)
             try container.encode(watch, forKey: .watch)
             try container.encode(entry, forKey: .entry)
             try container.encode(scope, forKey: .scope)
             try container.encode(page, forKey: .page)
-            try container.encode(PluginScreens.version, forKey: .v)
+            try container.encode(v, forKey: .v)
         case let .unwatch(watch):
             try container.encode("unwatch", forKey: .type)
             try container.encode(watch, forKey: .watch)

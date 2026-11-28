@@ -75,6 +75,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     }
 
     private var block: Block?
+    /// The reads of the file `block` embeds, kept to ask for it again.
+    private var access: MarkdownResourceAccess?
     private var palette: ThemePalette?
     private var loadTask: Task<Void, Never>?
     /// What the shown rows answer a selection with.
@@ -167,6 +169,18 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         }
         // A cached table is asked for again holding its version: an unchanged
         // file answers 304 and nothing redraws.
+        load(embed, access: access, block: next)
+    }
+
+    /// Asks again for an embedded table's file (a document that knows it changed):
+    /// a changed file replaces the table shown. A block still loading reads it anyway.
+    func revalidateFile() {
+        guard let block, case .file(let embed) = block.data, let access, loadTask == nil else { return }
+        load(embed, access: access, block: block)
+    }
+
+    private func load(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, block next: Block) {
+        self.access = access
         loadTask = Task { [weak self] in
             let result = await VegaLiteChartLoader.loadTable(embed, access: access)
             guard !Task.isCancelled, let self, self.block == next else { return }
@@ -205,6 +219,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         loadTask?.cancel()
         loadTask = nil
         block = nil
+        access = nil
         rows = nil
         shownTable = nil
         removeBody()

@@ -16,6 +16,7 @@ import { internalUrlViewSchemes } from "../internal-urls.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
 import {
   loadedScreens,
+  SCREENS_BASE_VERSION,
   SCREENS_VERSION,
   sidebarEntryInfo,
   sidebarEntryOn,
@@ -561,9 +562,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // `GET|POST …/sessions/{id}/internal-url[/stop]`: the app shows these schemes' URLs in
         // its viewer (a status, facts, a command, live output) and opens them from links.
         internalUrlViews: { version: 1, schemes: internalUrlViewSchemes() },
-        // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`,
-        // one integer for the whole vocabulary.
-        screens: { v: SCREENS_VERSION },
+        // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`.
+        // `v` is the version every app draws, `max` the newest a watch may name.
+        screens: { v: SCREENS_BASE_VERSION, max: SCREENS_VERSION },
         extensionNativeUI: {
           version: 1,
           capabilities: [...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES],

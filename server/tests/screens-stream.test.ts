@@ -66,7 +66,7 @@ export default defineFacet((host, self) => {
       if (args.action === "add") { words.push(String(args.values?.[0]?.value)); await put(page_({}), ctx); return { ok: true }; }
       if (args.action === "slow") { await new Promise((resolve) => setTimeout(resolve, 100)); words.push("slow"); await put(page_({}), ctx); return { ok: true }; }
       if (args.action === "huge") { await put(page_({ sections: [{ id: "main", rows: [{ kind: "text", id: "x", text: "x".repeat(${SCREEN_PAGE_MAX_BYTES}) }] }] }), ctx); return { ok: true }; }
-      if (args.action === "eighth") { await put(page_({ sections: [{ id: "main", rows: [{ kind: "chart", id: "c" }] }] }), ctx); return { ok: true }; }
+      if (args.action === "unknown-kind") { await put(page_({ sections: [{ id: "main", rows: [{ kind: "chart", id: "c" }] }] }), ctx); return { ok: true }; }
       if (args.action === "gone") { await put({ gone: true }, ctx); return { ok: true }; }
       if (args.action === "leave") return { ok: true, nav: { kind: "pop" } };
       return { ok: false, message: "No such action" };
@@ -224,7 +224,7 @@ describe("plugin screens", () => {
       loads += 1;
       return new Promise(() => undefined);
     });
-    expect(loading.capabilities.screens).toEqual({ v: 1 });
+    expect(loading.capabilities.screens).toEqual({ v: 1, max: 2 });
     expect(loading.sidebar).toEqual([]);
     await vi.waitFor(() => expect(loads).toBe(1));
 
@@ -361,9 +361,9 @@ describe("plugin screens", () => {
     c.send({ type: "act", watch: "w1", call: "c1", action: "huge" });
     expect((await c.frame("failed", seen)).message).toMatch(/budget is 65536/);
     seen = c.ws.sent.length;
-    c.send({ type: "act", watch: "w1", call: "c2", action: "eighth" });
+    c.send({ type: "act", watch: "w1", call: "c2", action: "unknown-kind" });
     expect((await c.frame("failed", seen)).message).toMatch(
-      /row kind "chart" is not one of the seven/,
+      /row kind "chart" is not one of the eight/,
     );
 
     // The app still holds the last good page; the next good one is diffed against it.
@@ -393,7 +393,7 @@ describe("plugin screens", () => {
 
     const seen = c.ws.sent.length;
     c.send(watch({ watch: "a", entry: "test.owned" }));
-    c.send(watch({ watch: "b", v: 2 }));
+    c.send(watch({ watch: "b", v: 3 }));
     c.send(watch({ watch: "c", scope: "workspace:w1" }));
     c.send(watch({ watch: "d", page: "a/b/c/d" }));
     await vi.waitFor(() => expect(c.ws.sent.length).toBe(seen + 4));
@@ -409,7 +409,8 @@ describe("plugin screens", () => {
 
   it("serves a workspace scope to an entry that has one, for a workspace that exists", async () => {
     const c = await connect();
-    c.send(watch({ entry: "test.first", scope: "workspace:ws1" }));
+    // An app that draws v2 watches with it; one that draws only v1 is served too (`watch()`).
+    c.send(watch({ entry: "test.first", scope: "workspace:ws1", v: 2 }));
     await c.settled("w1", { title: "list in workspace:ws1", sections: [{ id: "main", rows: [] }] });
     c.send(watch({ watch: "w2", entry: "test.first", scope: "workspace:gone" }));
     c.send(watch({ watch: "w3", entry: "test.first", scope: "workspace:" }));

@@ -189,6 +189,9 @@ final class NativeVegaLiteBlockView: UIView {
     /// a chart whose data is cached before returning (a static reader).
     /// `categoryColors` are the document's (`VegaLiteChartLoader.categoryColors`);
     /// `maxHeight` is the surface's cap (`VegaLiteInlinePresentation`).
+    /// `holdsDrawnChart` keeps a chart this block drew from the same source on
+    /// screen while a new spec loads and draws, instead of a loading frame: a
+    /// document that rewrites a chart in place (a plugin page's live title).
     func applyAsChart(
         code: String,
         source: VegaLiteChartLoader.Source,
@@ -196,10 +199,16 @@ final class NativeVegaLiteBlockView: UIView {
         categoryColors: VegaLiteCategoryColors? = nil,
         maxHeight: CGFloat = VegaLiteInlinePresentation.noteMaxHeight,
         availableWidth: CGFloat? = nil,
-        drawsSynchronously: Bool = false
+        drawsSynchronously: Bool = false,
+        holdsDrawnChart: Bool = false
     ) {
         if shows(code: code, source: source), self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
            document != nil || cardView != nil || loadTask != nil {
+            return
+        }
+        if holdsDrawnChart, holdsDrawing(from: source), self.palette?.uiCache === palette.uiCache,
+           self.maxHeight == maxHeight {
+            redrawInPlace(code: code, source: source, categoryColors: categoryColors)
             return
         }
         reset()
@@ -253,21 +262,76 @@ final class NativeVegaLiteBlockView: UIView {
             && self.source?.sourceDirectory == source.sourceDirectory
     }
 
+    /// Whether the block shows a drawn chart read through `source`'s identity and folder.
+    private func holdsDrawing(from source: VegaLiteChartLoader.Source) -> Bool {
+        document != nil && imageView.image != nil && cardView == nil
+            && self.source?.resourceAccess.identity == source.resourceAccess.identity
+            && self.source?.sourceDirectory == source.sourceDirectory
+    }
+
+    /// Loads a new spec while the drawn chart stays on screen; its raster replaces
+    /// the old one when ready. A spec that cannot draw shows its card.
+    private func redrawInPlace(code: String, source: VegaLiteChartLoader.Source, categoryColors: VegaLiteCategoryColors?) {
+        loadTask?.cancel()
+        filterTask?.cancel()
+        filterTask = nil
+        self.code = code
+        self.source = source
+        self.categoryColors = categoryColors
+        if let outcome = VegaLiteChartLoader.cached(code: code, source: source) {
+            loadTask = nil
+            replaceDrawing(with: outcome)
+            revalidate(code: code, source: source)
+            return
+        }
+        loadTask = Task { [weak self] in
+            let outcome = await VegaLiteChartLoader.load(code: code, source: source)
+            guard !Task.isCancelled, let self, self.shows(code: code, source: source) else { return }
+            self.loadTask = nil
+            self.replaceDrawing(with: outcome)
+        }
+    }
+
+    /// The new outcome of the block's spec: a chart replaces the drawn one when its
+    /// raster is ready, keeping the series the legend hides; a card replaces it now.
+    private func replaceDrawing(with outcome: VegaLiteBlockOutcome) {
+        guard case .chart(let document) = outcome, imageView.image != nil else {
+            let width = preparationWidth
+            let height = heightConstraint?.constant ?? Self.loadingHeight
+            reset()
+            preparationWidth = width
+            reservedHeight = height
+            show(outcome)
+            return
+        }
+        self.document = document
+        loadedDocument = document
+        adoptColors(of: document)
+        if !document.filterSelections(interactionView.selections).isEmpty {
+            refilter(interactionView.selections)
+        } else {
+            renderForCurrentWidth()
+        }
+    }
+
+    /// Asks again for the drawn chart's data files (a document that knows they
+    /// changed): a changed file draws again in place. A block still loading reads
+    /// them anyway.
+    func revalidateFiles() {
+        guard let code, let source, document != nil, loadTask == nil else { return }
+        revalidate(code: code, source: source)
+    }
+
     /// A cached chart's data files may have changed since it was drawn: ask
     /// for each holding the version drawn, and draw again only when one did,
-    /// holding the drawn height while it does.
+    /// keeping the drawn chart on screen until the new raster replaces it.
     private func revalidate(code: String, source: VegaLiteChartLoader.Source) {
         loadTask = Task { [weak self] in
             let fresh = await VegaLiteChartLoader.revalidated(code: code, source: source)
             guard !Task.isCancelled, let self, self.code == code else { return }
             self.loadTask = nil
             guard let fresh else { return }
-            let width = self.preparationWidth
-            let height = self.heightConstraint?.constant ?? Self.loadingHeight
-            self.reset()
-            self.preparationWidth = width
-            self.reservedHeight = height
-            self.show(fresh)
+            self.replaceDrawing(with: fresh)
         }
     }
 

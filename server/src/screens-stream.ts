@@ -31,6 +31,7 @@ import {
   screenPageIdProblem,
   screenScopeServed,
   sidebarEntryOn,
+  SCREENS_BASE_VERSION,
   SCREENS_VERSION,
   type ScreenHost,
   type ScreenReference,
@@ -188,7 +189,12 @@ class ScreensSocket {
     this.end(id);
     const ended = (reason: ScreenEndReason): void =>
       this.send({ type: "ended", watch: id, reason });
-    if (message.v !== SCREENS_VERSION || screenPageIdProblem(page)) return ended("unsupported");
+    if (
+      message.v < SCREENS_BASE_VERSION ||
+      message.v > SCREENS_VERSION ||
+      screenPageIdProblem(page)
+    )
+      return ended("unsupported");
     if (this.watches.size >= MAX_WATCHES_PER_SOCKET)
       return this.send({ type: "failed", watch: id, message: "Too many open screens" });
     // Counted now, so the limit holds while the plugins load; an unwatch meanwhile replaces it.

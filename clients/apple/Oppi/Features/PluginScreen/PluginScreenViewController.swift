@@ -2,8 +2,9 @@ import UIKit
 
 /// One page of a server plugin's sidebar entry, drawn from the page the server watches for it
 /// (`PluginScreenStream`, `protocol/screens.json`). The page is data in a closed vocabulary:
-/// sections of seven row kinds, the page's own state, up to two bar buttons, and an optional
-/// submit that makes it a form. Every row is the list kit's own (`ListScreenController`), so a
+/// sections of eight row kinds, the page's own state, up to two bar buttons, and an optional
+/// submit that makes it a form. A `markdown` row is a document drawn bare on the page
+/// (`PluginScreenMarkdownCell`): charts and tables reading host files in its folder. Every row is the list kit's own (`ListScreenController`), so a
 /// plugin page looks and reads like a native one, and nothing here knows which plugin it draws.
 ///
 /// The page watches while it is on screen: appearing watches again and takes the current value,
@@ -261,6 +262,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // A `markdown` row grows as its charts and tables draw.
+        collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
     }
@@ -515,6 +518,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return AnyHashable(failures[section.isEmpty ? Self.failureSection : section])
         }
         guard let (row, _) = locate(item) else { return AnyHashable(0) }
+        if row.kind == "markdown" {
+            // A document draws in the theme's own colours, and reads through the window's server.
+            return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(root.windowServerId)])
+        }
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
         return AnyHashable([AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item))])
     }
@@ -552,8 +559,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self?.configureSegmented(cell, id: id)
     }
 
+    private lazy var markdownCell = UICollectionView.CellRegistration<PluginScreenMarkdownCell, String> { [weak self] cell, _, id in
+        self?.configureMarkdown(cell, id: id)
+    }
+
     override func prepareRegistrations() {
-        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell)
+        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell)
     }
 
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -566,10 +577,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
         case "field":
             return collectionView.dequeueConfiguredReusableCell(using: fieldCell, for: indexPath, item: item)
-        case "choice" where (row.options?.count ?? 0) <= 3:
+        case "choice" where Self.isSegmented(row.options ?? []):
             return collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
         case "choice":
             return collectionView.dequeueConfiguredReusableCell(using: menuCell, for: indexPath, item: item)
+        case "markdown":
+            return collectionView.dequeueConfiguredReusableCell(using: markdownCell, for: indexPath, item: item)
         case "item", "button":
             return cardCell(for: item, at: indexPath)
         case "text" where isNote(row, in: section):
@@ -826,6 +839,28 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             guard options.indices.contains(index) else { return }
             self?.change(row.id, to: .string(options[index].value))
         }
+    }
+
+    /// A choice draws as a segmented control when its options fit one: up to three, or up to
+    /// five short ones (a range: 1h, 24h, 7d, 30d); else a menu.
+    static func isSegmented(_ options: [PluginScreenRow.Option]) -> Bool {
+        options.count <= 3 || (options.count <= 5 && options.allSatisfy { $0.title.count <= 6 })
+    }
+
+    /// A `markdown` row: its document, reading host files in its folder through the window's server.
+    private func configureMarkdown(_ cell: PluginScreenMarkdownCell, id: String) {
+        guard let (row, section) = locate(id) else { return }
+        let connection = root.windowConnection
+        let access = connection?.apiClient.map { api in
+            FileViewerFileAccess(
+                source: .hostFile, serverId: connection?.currentServerId, workspaceId: "", worktreeId: nil,
+                sessionId: nil, controlSessionId: nil, workspaceRuntime: nil
+            ).markdownResourceAccess(api: api, audioPlayer: nil)
+        }
+        cell.configure(
+            row, identifier: identifier(row.id, in: section), access: access ?? .empty,
+            themeID: ThemeRuntimeState.currentThemeID()
+        )
     }
 
     private func choice(of row: PluginScreenRow) -> String {

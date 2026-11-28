@@ -2,7 +2,8 @@
   "serverInfo": {
     "capabilities": {
       "screens": {
-        "v": 1
+        "v": 1,
+        "max": 2
       }
     },
     "features": {
@@ -1230,6 +1231,23 @@
           ]
         }
       ]
+    },
+    "markdown": {
+      "title": "Load",
+      "sections": [
+        {
+          "id": "charts",
+          "rows": [
+            {
+              "kind": "markdown",
+              "id": "load",
+              "folder": "/Users/alex/.config/oppi/screens/load",
+              "rev": "1764316800000",
+              "markdown": "```vega-lite\n{\"title\":\"cpu\",\"data\":{\"url\":\"./load.csv\"},\"height\":110,\"mark\":\"line\",\"encoding\":{\"x\":{\"field\":\"t\",\"type\":\"temporal\",\"title\":null},\"y\":{\"field\":\"cpu\",\"type\":\"quantitative\",\"title\":null}}}\n```\n\n::: {layout-ncol=2}\n\n```vega-lite\n{\"title\":\"memory\",\"data\":{\"url\":\"./load.csv\"},\"height\":110,\"mark\":\"line\",\"encoding\":{\"x\":{\"field\":\"t\",\"type\":\"temporal\",\"title\":null},\"y\":{\"field\":\"memory\",\"type\":\"quantitative\",\"title\":null}}}\n```\n\n```vega-lite\n{\"title\":\"disk\",\"data\":{\"url\":\"./load.csv\"},\"height\":110,\"mark\":\"line\",\"encoding\":{\"x\":{\"field\":\"t\",\"type\":\"temporal\",\"title\":null},\"y\":{\"field\":\"disk\",\"type\":\"quantitative\",\"title\":null}}}\n```\n\n:::\n\n![[./load.csv]]"
+            }
+          ]
+        }
+      ]
     }
   },
   "client": [
@@ -1239,7 +1257,7 @@
       "entry": "oppi.mcp",
       "scope": "server",
       "page": "list",
-      "v": 1
+      "v": 2
     },
     {
       "type": "act",
@@ -1432,7 +1450,7 @@
     {
       "type": "failed",
       "watch": "w1",
-      "message": "The page was refused: row kind \"chart\" is not one of the seven"
+      "message": "The page was refused: row kind \"chart\" is not one of the eight"
     },
     {
       "type": "result",

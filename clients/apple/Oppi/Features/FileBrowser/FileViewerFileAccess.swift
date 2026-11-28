@@ -167,84 +167,87 @@ struct FileViewerFileAccess {
                 audioPlayer: audioPlayer
             )
         }
+        return .fromText(text, filePath: sourcePath, resourceAccess: markdownResourceAccess(api: api, audioPlayer: audioPlayer))
+    }
+
+    /// The reads a Markdown document from this origin makes: its data, images, media, 3D
+    /// scenes, and captions, resolved where the file lives. A touched file routes per path
+    /// through its own origin (`fullScreenContent`).
+    func markdownResourceAccess(api: APIClient, audioPlayer: AudioPlayerService?) -> MarkdownResourceAccess {
         let access = self
-        return .fromText(
-            text,
-            filePath: sourcePath,
-            resourceAccess: MarkdownResourceAccess(
-                identity: MarkdownResourceAccess.Identity(
-                    serverID: serverId,
-                    workspaceID: workspaceId,
-                    worktreeId: worktreeId,
-                    sessionID: sessionId,
-                    workspaceRuntime: workspaceRuntime,
-                    serverBaseURL: api.baseURL,
-                    routesFileReferencesThroughSession: source.routesFileReferencesThroughSession
-                ),
-                fetchWorkspaceFile: { wsID, filePath, held in
-                    // The working tree, also beside a revision's blob.
-                    var current = access
-                    current.revision = nil
-                    if case .workspaceFile = access.source, !wsID.isEmpty {
-                        return try await api.currentFileRead(
-                            .workspace(workspaceId: wsID, worktreeId: access.worktreeId),
-                            path: filePath,
-                            holding: held
-                        )
-                    }
-                    return try await current.read(api: api, path: filePath, holding: held)
-                },
-                fetchSessionFile: { _, sourceSessionID, path, held in
-                    try await api.currentFileRead(.session(sessionId: sourceSessionID), path: path, holding: held)
-                },
-                fetchHostFile: { path, held in
-                    if case .sessionFile = access.source {
-                        return try await access.read(api: api, path: path, holding: held)
-                    }
-                    let route = MarkdownVideoMediaSourceRoute.resolve(
-                        filePath: path,
-                        kind: .hostFile,
-                        referenceWorkspaceID: access.workspaceId,
-                        workspaceID: access.workspaceId,
-                        sessionID: access.sessionId,
-                        worktreeID: access.worktreeId,
-                        workspaceRuntime: access.workspaceRuntime
+        return MarkdownResourceAccess(
+            identity: MarkdownResourceAccess.Identity(
+                serverID: serverId,
+                workspaceID: workspaceId,
+                worktreeId: worktreeId,
+                sessionID: sessionId,
+                workspaceRuntime: workspaceRuntime,
+                serverBaseURL: api.baseURL,
+                routesFileReferencesThroughSession: source.routesFileReferencesThroughSession
+            ),
+            fetchWorkspaceFile: { wsID, filePath, held in
+                // The working tree, also beside a revision's blob.
+                var current = access
+                current.revision = nil
+                if case .workspaceFile = access.source, !wsID.isEmpty {
+                    return try await api.currentFileRead(
+                        .workspace(workspaceId: wsID, worktreeId: access.worktreeId),
+                        path: filePath,
+                        holding: held
                     )
-                    guard let route else { throw CocoaError(.fileNoSuchFile) }
-                    return try await route.read(api: api, controlSessionId: access.controlSessionId, holding: held)
-                },
-                makeMarkdownVideoSource: { embed in
-                    try await access.markdownMediaSource(
-                        api: api, path: embed.filePath, reference: embed.reference,
-                        mimeType: MediaMimeType.videoMimeType(forPathExtension:)
-                    )
-                },
-                makeMarkdownAudioSource: { embed in
-                    try await access.markdownMediaSource(
-                        api: api, path: embed.filePath, reference: embed.reference,
-                        mimeType: MediaMimeType.audioMimeType(forPathExtension:)
-                    )
-                },
-                makeMarkdownUSDZFile: { embed in
-                    try await access.markdownUSDZFile(api: api, embed: embed)
-                },
-                makeTimedTextSidecar: { mediaPath, kind, reference in
-                    if case .sessionFile = access.source {
-                        return await access.loadTimedText(api: api, path: mediaPath, kind: kind)
-                    }
-                    return await TimedText.load(
-                        mediaPath: mediaPath,
-                        kind: kind,
-                        fileKind: reference.kind,
-                        workspaceID: reference.workspaceID ?? access.workspaceId,
-                        sessionID: access.sessionId,
-                        worktreeID: access.worktreeId,
-                        workspaceRuntime: access.workspaceRuntime,
-                        api: api
-                    )
-                },
-                audioPlayer: audioPlayer
-            )
+                }
+                return try await current.read(api: api, path: filePath, holding: held)
+            },
+            fetchSessionFile: { _, sourceSessionID, path, held in
+                try await api.currentFileRead(.session(sessionId: sourceSessionID), path: path, holding: held)
+            },
+            fetchHostFile: { path, held in
+                if case .sessionFile = access.source {
+                    return try await access.read(api: api, path: path, holding: held)
+                }
+                let route = MarkdownVideoMediaSourceRoute.resolve(
+                    filePath: path,
+                    kind: .hostFile,
+                    referenceWorkspaceID: access.workspaceId,
+                    workspaceID: access.workspaceId,
+                    sessionID: access.sessionId,
+                    worktreeID: access.worktreeId,
+                    workspaceRuntime: access.workspaceRuntime
+                )
+                guard let route else { throw CocoaError(.fileNoSuchFile) }
+                return try await route.read(api: api, controlSessionId: access.controlSessionId, holding: held)
+            },
+            makeMarkdownVideoSource: { embed in
+                try await access.markdownMediaSource(
+                    api: api, path: embed.filePath, reference: embed.reference,
+                    mimeType: MediaMimeType.videoMimeType(forPathExtension:)
+                )
+            },
+            makeMarkdownAudioSource: { embed in
+                try await access.markdownMediaSource(
+                    api: api, path: embed.filePath, reference: embed.reference,
+                    mimeType: MediaMimeType.audioMimeType(forPathExtension:)
+                )
+            },
+            makeMarkdownUSDZFile: { embed in
+                try await access.markdownUSDZFile(api: api, embed: embed)
+            },
+            makeTimedTextSidecar: { mediaPath, kind, reference in
+                if case .sessionFile = access.source {
+                    return await access.loadTimedText(api: api, path: mediaPath, kind: kind)
+                }
+                return await TimedText.load(
+                    mediaPath: mediaPath,
+                    kind: kind,
+                    fileKind: reference.kind,
+                    workspaceID: reference.workspaceID ?? access.workspaceId,
+                    sessionID: access.sessionId,
+                    worktreeID: access.worktreeId,
+                    workspaceRuntime: access.workspaceRuntime,
+                    api: api
+                )
+            },
+            audioPlayer: audioPlayer
         )
     }
 

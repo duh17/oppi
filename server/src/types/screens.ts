@@ -1,9 +1,13 @@
 // Plugin screens: sidebar entries a built-in plugin contributes (`oppi.sidebar`) and the list
 // pages it draws them with, one Chord document per `{ scope, page }`, watched over
-// `WS /screens/stream`. The vocabulary is closed and versioned as one integer
-// (`capabilities.screens.v`); the app draws it with its own list kit, so a page is data, never
-// code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
-// `PluginScreenProtocolTests`).
+// `WS /screens/stream`. The vocabulary is closed and versioned as one integer: `capabilities.screens`
+// names the base version every app draws (`v`, always 1) and the newest this server serves
+// (`max`), and a watch names the version the app draws. The app draws it with its own list kit,
+// so a page is data, never code. Fixtures: `protocol/screens.json` (server
+// `screens-fixtures.test.ts`, Apple `PluginScreenProtocolTests`).
+//
+// v2 adds the `markdown` row. An app that draws only v1 shows a row kind it does not know as a
+// notice to update the app.
 
 import type { ServerFeature } from "./config.js";
 import type { ConversationDocOp } from "./protocol.js";
@@ -70,7 +74,8 @@ export interface ScreenToggleRow {
 }
 
 /**
- * One of a few values; the app picks a menu or a segmented control. Acts or drafts as a toggle.
+ * One of a few values; the app picks a menu or a segmented control (up to 3 options, or up to 5
+ * whose titles are short). Acts or drafts as a toggle.
  * The chosen option's `footer` leads its section's footer, so a form explains what is picked as
  * the person picks it, without a round trip.
  */
@@ -113,6 +118,21 @@ export interface ScreenFieldRow {
   input?: "text" | "secret" | "number" | "url" | "multiline";
 }
 
+/**
+ * Chat Markdown drawn as a document on the page (v2): prose, ` ```vega-lite ` charts, ` ```csv `
+ * tables, `::: {layout-ncol=2}` rows. A chart's `data.url` and an embed's `![[...]]` read host
+ * files relative to `folder`, an absolute folder on the server's host; data travels as files
+ * there, never inline in the page (whose budget is 64 KB). `rev` changes when those files
+ * changed: the app reads them again and keeps each drawn block until its new one is ready.
+ */
+export interface ScreenMarkdownRow {
+  kind: "markdown";
+  id: string;
+  markdown: string;
+  folder?: string;
+  rev?: string;
+}
+
 export type ScreenRow =
   | ScreenItemRow
   | ScreenValueRow
@@ -120,7 +140,8 @@ export type ScreenRow =
   | ScreenToggleRow
   | ScreenChoiceRow
   | ScreenButtonRow
-  | ScreenFieldRow;
+  | ScreenFieldRow
+  | ScreenMarkdownRow;
 
 export type ScreenRowKind = ScreenRow["kind"];
 
@@ -214,7 +235,10 @@ export type ScreensClientMessage =
       /** `server`, or `workspace:<id>` for an entry whose scopes include `workspace`. */
       scope: string;
       page: string;
-      /** The vocabulary version the app draws (`capabilities.screens.v`). */
+      /**
+       * The vocabulary version the app draws: at least `capabilities.screens.v`, at most its
+       * `max` (or `v` on a server without `max`).
+       */
       v: number;
     }
   | { type: "unwatch"; watch: string }

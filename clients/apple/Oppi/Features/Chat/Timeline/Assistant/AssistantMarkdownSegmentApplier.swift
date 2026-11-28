@@ -324,6 +324,14 @@ final class AssistantMarkdownSegmentApplier {
         }
     }
 
+    /// The document's data files changed: each chart and embedded table asks for
+    /// its files again and redraws in place where one changed.
+    func revalidateFiles() {
+        for view in vegaLiteViews.values { view.revalidateFiles() }
+        for view in dataTableViews.values { view.revalidateFile() }
+        for row in layoutViews.values { row.revalidateFiles() }
+    }
+
     func stopVideoPlayback() {
         videoPlaybackVisible = false
         for view in videoViews.values {
@@ -1670,7 +1678,8 @@ final class AssistantMarkdownSegmentApplier {
             maxHeight: config.renderingMode == .live
                 ? VegaLiteInlinePresentation.chatMaxHeight : VegaLiteInlinePresentation.noteMaxHeight,
             availableWidth: preparationWidth,
-            drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously
+            drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously,
+            holdsDrawnChart: config.holdsDrawnCharts
         )
     }
 

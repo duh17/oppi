@@ -90,6 +90,10 @@ final class AssistantMarkdownContentView: UIView {
         /// Draws fenced code without its header toolbar and with tight padding, for
         /// capped previews that need the first lines of code, not chrome.
         let compactCodeBlocks: Bool
+        /// A chart whose spec changes keeps its drawn picture until the new one is
+        /// ready, for a document rewritten in place (a plugin page). Off where a
+        /// view is reused for another document (the timeline).
+        let holdsDrawnCharts: Bool
         /// `AppFont.revision` when the configuration was made. Rendered text
         /// bakes fonts in, so a font or Dynamic Type change must re-render.
         let typographyRevision = AppFont.revision
@@ -111,9 +115,11 @@ final class AssistantMarkdownContentView: UIView {
             perfSurface: MarkdownStreamingPerf.Surface? = nil,
             renderingMode: ContentRenderingMode = .live,
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
-            compactCodeBlocks: Bool = false
+            compactCodeBlocks: Bool = false,
+            holdsDrawnCharts: Bool = false
         ) {
             self.compactCodeBlocks = compactCodeBlocks
+            self.holdsDrawnCharts = holdsDrawnCharts
             self.content = content
             self.isStreaming = isStreaming
             self.themeID = themeID
@@ -149,7 +155,8 @@ final class AssistantMarkdownContentView: UIView {
             perfSurface: MarkdownStreamingPerf.Surface? = nil,
             renderingMode: ContentRenderingMode = .live,
             resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
-            compactCodeBlocks: Bool = false
+            compactCodeBlocks: Bool = false,
+            holdsDrawnCharts: Bool = false
         ) -> Self {
             Self(
                 content: content,
@@ -168,7 +175,8 @@ final class AssistantMarkdownContentView: UIView {
                 perfSurface: perfSurface,
                 renderingMode: renderingMode,
                 resourcePressure: resourcePressure,
-                compactCodeBlocks: compactCodeBlocks
+                compactCodeBlocks: compactCodeBlocks,
+                holdsDrawnCharts: holdsDrawnCharts
             )
         }
 
@@ -190,6 +198,7 @@ final class AssistantMarkdownContentView: UIView {
                 && lhs.renderingMode == rhs.renderingMode
                 && lhs.resourcePressure == rhs.resourcePressure
                 && lhs.compactCodeBlocks == rhs.compactCodeBlocks
+                && lhs.holdsDrawnCharts == rhs.holdsDrawnCharts
                 && lhs.typographyRevision == rhs.typographyRevision
         }
 
@@ -299,6 +308,12 @@ final class AssistantMarkdownContentView: UIView {
 
     func setVideoPlaybackVisible(_ visible: Bool) {
         segmentApplier.setVideoPlaybackVisible(visible)
+    }
+
+    /// The document's data files changed (its text did not): charts and embedded
+    /// tables ask for them again and redraw in place.
+    func revalidateFiles() {
+        segmentApplier.revalidateFiles()
     }
 
     func stopMarkdownVideoPlayback() {
