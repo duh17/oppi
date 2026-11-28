@@ -21,13 +21,18 @@
  * messages, room for a publish's commands. A message's buffer grows as its chunks arrive, never
  * to the length its header names before the bytes are there, and each payload byte is copied
  * once from the read into its message, so a large chunk costs no more to read than small ones.
+ *
+ * A connection refused or dropped before it publishes is one `server.live_stream_refused` event,
+ * by reason; a publish's end is the relay's `server.live_stream_publish`.
  */
 import { createServer, type Server, type Socket } from "node:net";
 import { randomBytes } from "node:crypto";
 import { createLogger } from "../logger.js";
+import type { EventTags } from "../telemetry/catalog.js";
+import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import { Amf0Error, decodeAmf0, encodeAmf0, type Amf0Encodable, type Amf0Value } from "./amf0.js";
 import { parseVideoTag } from "./flv-video.js";
-import type { LiveStreamRelay, PublishRefusal, PublishSink } from "./relay.js";
+import type { LiveStreamRelay, PublishEndReason, PublishRefusal, PublishSink } from "./relay.js";
 
 const log = createLogger({ base: { component: "live_streams" } });
 
@@ -82,6 +87,50 @@ const PUBLISH_STREAM_ID = 1;
 const EMPTY = Buffer.alloc(0);
 
 class ProtocolError extends Error {}
+
+type RefusalReason = EventTags<"server.live_stream_refused">["reason"];
+/** Why the ingest ends a connection; a socket that closed or failed on its own has none. */
+type CloseReason =
+  | "handshake_timeout"
+  | "connect_timeout"
+  | "publish_timeout"
+  | "idle_timeout"
+  | "stream_closed"
+  | "unsupported_video"
+  | "protocol_error"
+  | "play_refused"
+  | "server_restart";
+
+/** How a close ends a publish; a publisher that hung up or unpublished left. */
+function publishEndReason(reason: CloseReason | undefined): PublishEndReason {
+  switch (reason) {
+    case "idle_timeout":
+    case "stream_closed":
+    case "unsupported_video":
+    case "protocol_error":
+    case "server_restart":
+      return reason;
+    default:
+      return "publisher_left";
+  }
+}
+
+/**
+ * How a close refuses a connection that never published; none for a hang-up, a shutdown, or a
+ * refusal that counted itself when it answered (a bad key, a busy stream, a play request).
+ */
+function refusalReason(reason: CloseReason | undefined): RefusalReason | undefined {
+  switch (reason) {
+    case "handshake_timeout":
+    case "connect_timeout":
+    case "publish_timeout":
+      return "deadline";
+    case "protocol_error":
+      return reason;
+    default:
+      return undefined;
+  }
+}
 
 export function isLoopbackAddress(address: string | undefined): boolean {
   if (!address) return false;
@@ -144,12 +193,14 @@ export class RtmpIngest {
   private server: Server | undefined;
   private readonly connections = new Set<RtmpConnection>();
   private readonly refusals: RefusalLog;
+  private readonly metrics: ServerTelemetry | undefined;
 
   constructor(
     private readonly relay: Pick<LiveStreamRelay, "publish">,
-    options: { now?: () => number } = {},
+    options: { now?: () => number; metrics?: ServerTelemetry } = {},
   ) {
     this.refusals = new RefusalLog(options.now ?? Date.now);
+    this.metrics = options.metrics;
   }
 
   get listening(): boolean {
@@ -178,7 +229,7 @@ export class RtmpIngest {
   async close(): Promise<void> {
     const server = this.server;
     this.server = undefined;
-    for (const connection of this.connections) connection.destroy();
+    for (const connection of this.connections) connection.destroy("server_restart");
     if (!server) return;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -186,6 +237,11 @@ export class RtmpIngest {
   private accept(socket: Socket): void {
     if (!isLoopbackAddress(socket.remoteAddress)) {
       log.warn("live_stream.ingest_refused_remote", { address: socket.remoteAddress });
+      this.metrics?.record(
+        "server.live_stream_refused",
+        {},
+        { reason: "not_loopback", ingest: "rtmp" },
+      );
       socket.destroy();
       return;
     }
@@ -194,6 +250,7 @@ export class RtmpIngest {
       this.relay,
       (refusal) => this.refusals.record(refusal),
       () => this.connections.delete(connection),
+      this.metrics,
     );
     this.connections.add(connection);
   }
@@ -255,6 +312,7 @@ class RtmpConnection {
     private readonly relay: Pick<LiveStreamRelay, "publish">,
     private readonly refused: (refusal: PublishRefusal) => void,
     private readonly onClose: () => void,
+    private readonly metrics: ServerTelemetry | undefined,
   ) {
     socket.setNoDelay(true);
     this.arm("handshake_timeout", HANDSHAKE_DEADLINE_MS);
@@ -264,22 +322,27 @@ class RtmpConnection {
     socket.on("timeout", () => this.destroy("idle_timeout"));
   }
 
-  destroy(reason?: string): void {
+  destroy(reason?: CloseReason): void {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.deadline);
     if (reason) log.info("live_stream.ingest_closed", { reason, stream: this.sink?.name });
     if (this.sink) {
       log.info("live_stream.publish_ended", { stream: this.sink.name });
-      this.sink.end();
+      this.sink.end(publishEndReason(reason));
       this.sink = undefined;
+    } else {
+      const refusal = refusalReason(reason);
+      if (refusal) {
+        this.metrics?.record("server.live_stream_refused", {}, { reason: refusal, ingest: "rtmp" });
+      }
     }
     this.socket.destroy();
     this.onClose();
   }
 
   /** Ends the connection for `reason` unless it gets to its next step `ms` after accept. */
-  private arm(reason: string, ms: number): void {
+  private arm(reason: CloseReason, ms: number): void {
     clearTimeout(this.deadline);
     const left = Math.max(0, this.acceptedAt + ms - performance.now());
     this.deadline = setTimeout(() => this.destroy(reason), left);
@@ -305,7 +368,7 @@ class RtmpConnection {
         stream: this.sink?.name,
         error: detail ? (error as Error).message : String(error),
       });
-      this.destroy();
+      this.destroy("protocol_error");
     }
   }
 
@@ -621,7 +684,7 @@ class RtmpConnection {
       case "closeStream":
         if (this.sink) {
           log.info("live_stream.publish_ended", { stream: this.sink.name });
-          this.sink.end();
+          this.sink.end("publisher_left");
           this.sink = undefined;
         }
         return;
@@ -632,6 +695,11 @@ class RtmpConnection {
           "error",
           "NetStream.Play.Failed",
           "This server only takes publishes.",
+        );
+        this.metrics?.record(
+          "server.live_stream_refused",
+          {},
+          { reason: "play_refused", ingest: "rtmp" },
         );
         this.closeAfterWrite("play_refused");
         return;
@@ -644,9 +712,14 @@ class RtmpConnection {
     if (this.sink) throw new ProtocolError("A connection publishes once");
     // A publish name may carry a query (`key?vhost=…`); the key is the part before it.
     const key = typeof rawName === "string" ? (rawName.split("?")[0] ?? "") : "";
-    const sink = this.relay.publish(key, () => this.destroy("stream_closed"));
+    const sink = this.relay.publish(key, "rtmp", () => this.destroy("stream_closed"));
     if ("reason" in sink) {
       this.refused(sink);
+      this.metrics?.record(
+        "server.live_stream_refused",
+        {},
+        { reason: sink.reason, ingest: "rtmp" },
+      );
       const { code, description } = refusalStatus(sink);
       this.status(streamId, "error", code, description);
       this.closeAfterWrite();
@@ -724,7 +797,7 @@ class RtmpConnection {
    * with its later bytes unread, would reset the connection, and a reset can drop the answer
    * before the publisher reads it.
    */
-  private closeAfterWrite(reason?: string): void {
+  private closeAfterWrite(reason?: CloseReason): void {
     this.ending = true;
     this.socket.end();
     setTimeout(() => this.destroy(reason), REFUSAL_LINGER_MS).unref();

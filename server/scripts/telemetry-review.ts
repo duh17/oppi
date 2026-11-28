@@ -1054,7 +1054,7 @@ export function formatModelsReview(
 }
 
 export const HTTP_REVIEW_NOTE =
-  "server.http_request rows are raw events, not aggregated buckets. Fast successful routine routes are omitted, so the count is not request volume. error_rate is the share of requests with status_code >= 400. Response-byte p50/p90 use the same nearest-rank percentile as latency; max is the largest response; WebSocket upgrades and unmeasurable bodies carry no bytes.";
+  "server.http_request rows are raw events, not aggregated buckets. Fast successful routine routes are omitted, so the count is not request volume. A streamed response (response_body=streamed: spoken audio, a piped file) counts its first_byte_ms, the wait, not how long it streamed. error_rate is the share of requests with status_code >= 400. Response-byte p50/p90 use the same nearest-rank percentile as latency; max is the largest response; WebSocket upgrades and unmeasurable bodies carry no bytes.";
 
 export interface HttpRouteReviewRow {
   method: string;
@@ -1106,7 +1106,11 @@ export function reviewHttp(data: LoadResult, options: { days: number }): HttpRev
       row = { method, pathPattern, latency: [], errors: 0, bytes: [] };
       byRoute.set(key, row);
     }
-    const duration = record.fields.duration_ms;
+    // A streamed response lasts as long as it streams; its wait is the first byte.
+    const duration =
+      record.tags.response_body === "streamed"
+        ? record.fields.first_byte_ms
+        : record.fields.duration_ms;
     if (duration !== undefined) {
       row.latency.push(duration);
       if (httpStatusCode(record.tags) >= 400) row.errors += 1;

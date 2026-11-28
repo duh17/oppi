@@ -17,6 +17,8 @@ import {
   REFUSAL_LOG_INTERVAL_MS,
   RtmpIngest,
 } from "../src/live-streams/rtmp-ingest.js";
+import { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
+import type { TelemetryEventRecord } from "../src/types.js";
 
 /**
  * Publishes recorded from real ffmpeg 9.0.2 (`-f flv rtmp://…/live/<key>`), client to server: the
@@ -114,10 +116,13 @@ afterEach(async () => {
   await Promise.all(ingests.splice(0).map((ingest) => ingest.close()));
 });
 
-async function startIngest(key: string): Promise<{ relay: LiveStreamRelay; port: number }> {
-  const relay = new LiveStreamRelay();
+async function startIngest(
+  key: string,
+  metrics?: ServerTelemetry,
+): Promise<{ relay: LiveStreamRelay; port: number }> {
+  const relay = new LiveStreamRelay({ metrics });
   relay.define([{ name: "fixture", key }]);
-  const ingest = new RtmpIngest(relay);
+  const ingest = new RtmpIngest(relay, { metrics });
   ingests.push(ingest);
   return { relay, port: await ingest.listen(0) };
 }
@@ -330,6 +335,28 @@ describe("RTMP ingest", () => {
 
     const keyframe = viewer.media().at(-1)!;
     expect(keyframe.subarray(readMediaFrameHeader(keyframe).payloadOffset)).toEqual(idr);
+  });
+
+  it("records a publish's end and each refused connection by reason", async () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const { port } = await startIngest(FIXTURE_KEY, metrics);
+    const other = await startIngest("fixture-BBBBBBBBBBBBBBBBBBBBBB", metrics);
+
+    await replay(port, H264_PUBLISH);
+    await replay(other.port, H264_PUBLISH);
+    await replay(port, Buffer.from("GET / HTTP/1.1\r\nHost: x\r\n\r\n".padEnd(2000, "x")));
+    metrics.flush();
+
+    expect(written.map((record) => [record.name, record.tags])).toEqual([
+      [
+        "server.live_stream_publish",
+        { reason: "publisher_left", ingest: "rtmp", video_codec: "h264" },
+      ],
+      ["server.live_stream_refused", { reason: "unknown_key", ingest: "rtmp" }],
+      ["server.live_stream_refused", { reason: "protocol_error", ingest: "rtmp" }],
+    ]);
+    expect(written[0]?.fields.frames).toBe(12);
   });
 
   it("drops a connection that does not speak RTMP and keeps listening", async () => {

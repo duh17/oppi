@@ -199,6 +199,31 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
         )
     }
 
+    func interruptedEvent(
+        _ interruption: TelemetryTag.Interruption,
+        sessionMs: Int?,
+        keptText: Bool
+    ) -> AppDictationInterrupted {
+        AppDictationInterrupted(
+            sessionMs: sessionMs.map { Double(max(0, $0)) },
+            keptText: keptText,
+            voiceEngine: voiceEngine,
+            locale: locale,
+            trigger: trigger,
+            modelPath: modelPath,
+            sttProvider: provider.sttProvider,
+            sttProviderKind: provider.sttProviderKind,
+            sttBackend: provider.sttBackend,
+            sttModel: provider.sttModel,
+            audioCategory: route.category,
+            audioMode: route.mode,
+            audioInputs: route.inputs,
+            audioOutputs: route.outputs,
+            audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            interruption: interruption
+        )
+    }
+
     func cancelEvent() -> AppDictationCancel {
         AppDictationCancel(
             voiceEngine: voiceEngine,

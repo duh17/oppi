@@ -24,6 +24,10 @@ import Observation
 /// gone to the renderer for a second with no decode failure, which would have ended the socket.
 /// The renderer reports failures, never a decoded frame: its displayed pixel buffer outlives
 /// `clear()`, and stays empty while it is not on screen.
+///
+/// Each active period is one `app.live_stream_visit` event when it ends: the wait for its first
+/// picture, its reconnects and decode failures, Retry taps, and what it showed at the end. It
+/// never carries the stream's name.
 @MainActor
 @Observable
 final class LiveStreamPlayer {
@@ -57,6 +61,8 @@ final class LiveStreamPlayer {
     private static let playbackThatDecodes: Duration = .seconds(1)
 
     let name: String
+    /// Where the viewer shows (`viewer`, `inline`), for its telemetry.
+    let surface: String
     private(set) var phase: Phase = .idle
     /// The picture's size from the stream's own configuration; nil before one.
     private(set) var pictureSize: CGSize?
@@ -78,9 +84,37 @@ final class LiveStreamPlayer {
     /// only once it has, so a late one about an earlier socket's flushed samples does not.
     @ObservationIgnored private var playingSince: ContinuousClock.Instant?
     @ObservationIgnored private var active = false
+    /// The active period being measured; nil while inactive, or active on a final end.
+    @ObservationIgnored private var visit: Visit?
+    /// The codec of the last configuration frame.
+    @ObservationIgnored private var codec: LiveStreamCodec?
 
-    init(name: String, open: @escaping () -> LiveStreamClient?, isOffered: @escaping () -> Bool = { true }) {
+    /// One active period, for its `app.live_stream_visit` event.
+    private struct Visit {
+        let start: ContinuousClock.Instant
+        /// Where the wait for the first picture began: the period's start, or the moment the
+        /// stream went live after it showed not live. Nil while it is not live.
+        var waitingSince: ContinuousClock.Instant?
+        var firstFrameMs: Int?
+        var reconnects = 0
+        var decodeFailures = 0
+        var configureFailures = 0
+        var retries = 0
+
+        init(at start: ContinuousClock.Instant = .now) {
+            self.start = start
+            waitingSince = start
+        }
+    }
+
+    init(
+        name: String,
+        surface: String,
+        open: @escaping () -> LiveStreamClient?,
+        isOffered: @escaping () -> Bool = { true }
+    ) {
         self.name = name
+        self.surface = surface
         self.open = open
         self.isOffered = isOffered
     }
@@ -106,8 +140,12 @@ final class LiveStreamPlayer {
         guard isActive != active else { return }
         active = isActive
         if isActive {
-            if !isFinal { start() }
+            if !isFinal {
+                visit = Visit()
+                start()
+            }
         } else {
+            endVisit()
             stop(clearingPicture: true)
             if !isFinal { phase = .idle }
         }
@@ -117,7 +155,46 @@ final class LiveStreamPlayer {
     func retry() {
         attempt = 0
         decodeFailures = 0
-        if active { start() } else { phase = .idle }
+        guard active else {
+            phase = .idle
+            return
+        }
+        // A view that opened on a final end measures from its Retry.
+        if visit == nil { visit = Visit() }
+        visit?.retries += 1
+        start()
+    }
+
+    private func endVisit() {
+        guard let visit else { return }
+        self.visit = nil
+        Telemetry.record(AppLiveStreamVisit(
+            durationMs: Double(visit.start.elapsedMs()),
+            firstFrameMs: visit.firstFrameMs.map(Double.init),
+            reconnects: visit.reconnects,
+            decodeFailures: visit.decodeFailures,
+            configureFailures: visit.configureFailures,
+            retries: visit.retries,
+            result: Self.visitResult(phase),
+            surface: surface,
+            videoCodec: codec?.telemetryCodec
+        ))
+    }
+
+    /// What the viewer showed when a view ended. An active viewer is never idle; one that is
+    /// counts as still connecting.
+    private static func visitResult(_ phase: Phase) -> AppLiveStreamVisit.Result {
+        switch phase {
+        case .idle, .connecting: .connecting
+        case .waiting: .waiting
+        case .live: .live
+        case .notLive: .notLive
+        case .paused: .paused
+        case .reconnecting: .reconnecting
+        case .ended: .ended
+        case .unavailable: .unavailable
+        case .undecodable: .undecodable
+        }
     }
 
     private var isFinal: Bool {
@@ -171,6 +248,7 @@ final class LiveStreamPlayer {
     private func decodeFailed() {
         guard active, !isFinal, playingSince != nil else { return }
         decodeFailures += 1
+        visit?.decodeFailures += 1
         stop(clearingPicture: true)
         if decodeFailures >= Self.decodeFailureLimit {
             phase = .undecodable
@@ -186,11 +264,14 @@ final class LiveStreamPlayer {
             if paused {
                 picture?.clear()
                 phase = .paused
+                visit?.waitingSince = nil
             } else if live {
                 if phase != .live { phase = .waiting }
+                if visit?.waitingSince == nil { visit?.waitingSince = .now }
             } else {
                 picture?.clear()
                 phase = .notLive
+                visit?.waitingSince = nil
             }
         case .control(.ended(let reason)):
             stop(clearingPicture: true)
@@ -213,7 +294,13 @@ final class LiveStreamPlayer {
 
     private func show(_ header: LiveStreamFrameHeader, payload: Data) {
         if header.config {
-            if decoder.configure(codec: header.codec, record: payload) { pictureSize = decoder.dimensions }
+            codec = header.codec
+            if decoder.configure(codec: header.codec, record: payload) {
+                pictureSize = decoder.dimensions
+            } else {
+                // Its frames never decode: the view waits, and the visit says why.
+                visit?.configureFailures += 1
+            }
             return
         }
         guard let sample = decoder.sampleBuffer(header: header, payload: payload) else { return }
@@ -234,17 +321,30 @@ final class LiveStreamPlayer {
         }
         pictureSize = decoder.dimensions
         phase = .live
+        if let waitingSince = visit?.waitingSince, visit?.firstFrameMs == nil {
+            visit?.firstFrameMs = waitingSince.elapsedMs(until: now)
+        }
     }
 
     private func scheduleReconnect(_ current: Int) {
         guard active, current == generation else { return }
         attempt += 1
+        visit?.reconnects += 1
         phase = .reconnecting
         let delay = Self.reconnectDelay(attempt: attempt)
         reconnect = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, current == self.generation, self.active else { return }
             self.start()
+        }
+    }
+}
+
+private extension LiveStreamCodec {
+    var telemetryCodec: TelemetryTag.VideoCodec {
+        switch self {
+        case .h264: .h264
+        case .hevc: .hevc
         }
     }
 }

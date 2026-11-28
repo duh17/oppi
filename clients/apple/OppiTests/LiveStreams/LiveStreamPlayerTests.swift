@@ -11,7 +11,7 @@ import Testing
 @MainActor
 struct LiveStreamPlayerTests {
     private func makePlayer(_ sockets: ScriptedStreamSockets) -> LiveStreamPlayer {
-        LiveStreamPlayer(name: "sim", open: {
+        LiveStreamPlayer(name: "sim", surface: "viewer", open: {
             LiveStreamClient(
                 url: URL(string: "wss://127.0.0.1:7749/media/v1/streams/sim")!,
                 token: { "test-token" },
@@ -181,6 +181,48 @@ struct LiveStreamPlayerTests {
         NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
         #expect(await waitForMainActorCondition { player.phase == .undecodable })
         player.setActive(false)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func eachOnScreenPeriodRecordsOneVisitWithItsFirstPictureReconnectsAndEnd() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        player.attach(LiveStreamPictureView())
+        let frames = try ScriptedStreamSockets.h264Frames()
+        let capture = TelemetryCapture()
+        try await capture.run {
+            // A view that plays, loses its socket, and plays again before it leaves the screen.
+            player.setActive(true)
+            let first = try await sockets.socket(0)
+            first.yield(#"{"type":"hello","v":1,"name":"sim","live":true}"#)
+            for frame in frames { first.yield(frame) }
+            #expect(await waitForMainActorCondition { player.phase == .live })
+            first.close()
+            let second = try await sockets.socket(1)
+            second.yield(#"{"type":"hello","v":1,"name":"sim","live":true}"#)
+            for frame in frames.prefix(2) { second.yield(frame) }
+            #expect(await waitForMainActorCondition { player.phase == .live })
+            player.setActive(false)
+
+            // A view the server refuses: no picture, final until Retry.
+            player.setActive(true)
+            try await sockets.socket(2).close(status: 404)
+            #expect(await waitForMainActorCondition { player.phase == .unavailable })
+            player.setActive(false)
+        }
+
+        let visits = capture.events(named: AppLiveStreamVisit.name)
+        #expect(visits.count == 2)
+        let played = try #require(visits.first)
+        #expect(played.tags == ["result": "live", "surface": "viewer", "video_codec": "h264"])
+        #expect(played.fields["reconnects"] == 1)
+        #expect(played.fields["decode_failures"] == 0)
+        #expect(played.fields["configure_failures"] == 0)
+        let firstFrameMs = try #require(played.fields["first_frame_ms"])
+        #expect(firstFrameMs <= (played.fields["duration_ms"] ?? 0))
+        let refused = try #require(visits.last)
+        #expect(refused.tags?["result"] == "unavailable")
+        #expect(refused.fields["first_frame_ms"] == nil)
     }
 
     /// The renderer inside a picture view, whose failures the test posts as the system does.

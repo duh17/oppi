@@ -509,11 +509,13 @@ enum VegaLiteChartLoader {
     }
 
     private static func prepareAndStore(code: String, source: Source) async -> VegaLiteBlockOutcome {
+        let started = ContinuousClock.now
         let (outcome, files) = await prepare(code: code, source: source)
         // A cancelled native preparation stopped early; an engine scene ran to
         // its end, so it is kept for when the block shows again.
         let isEngineScene = if case .chart(let document) = outcome, case .scene = document.drawing { true } else { false }
         guard !Task.isCancelled || isEngineScene else { return outcome }
+        recordLoad(outcome, since: started)
         if case .fallback(let fallback) = outcome, case .unavailable = fallback.failure {
             // A file that could not be read may be there next time.
             return outcome
@@ -523,6 +525,29 @@ enum VegaLiteChartLoader {
         guard let files else { return outcome }
         cache.store.setObject(Entry(outcome, files: files), forKey: key(code: code, source: source), cost: cost(outcome))
         return outcome
+    }
+
+    /// One `app.chart_load` event: how a preparation drew, or why it fell back to its card.
+    private static func recordLoad(_ outcome: VegaLiteBlockOutcome, since started: ContinuousClock.Instant) {
+        let result: AppChartLoad.Result
+        var reason: AppChartLoad.Reason?
+        switch outcome {
+        case .chart(let document):
+            switch document.drawing {
+            case .native: result = .native
+            case .scene: result = .engine
+            }
+        case .fallback(let fallback):
+            result = .fallback
+            reason = switch fallback.failure {
+            case .invalid: .invalidContent
+            case .outside: .unsupportedContent
+            case .tooLarge: .overBudget
+            case .unavailable: .fileUnavailable
+            case .busy: .engineBusy
+            }
+        }
+        Telemetry.record(AppChartLoad(durationMs: Double(started.elapsedMs()), result: result, reason: reason))
     }
 
     private static func cost(_ outcome: VegaLiteBlockOutcome) -> Int {
@@ -998,7 +1023,9 @@ enum VegaLiteChartLoader {
         holding held: FileVersion?
     ) async -> Result<(text: String, version: FileVersion?), FetchFailure> {
         let noteFolder = embed.noteFolderPath.map { (kind: reference.kind, path: $0) }
-        switch await fetch(embed.filePath, reference: reference, source: source, holding: held, noteFolder: noteFolder) {
+        switch await fetch(
+            embed.filePath, kind: .map, reference: reference, source: source, holding: held, noteFolder: noteFolder
+        ) {
         case .failure(let failure):
             return .failure(failure)
         case .success(.notModified(let current)):
@@ -1035,7 +1062,9 @@ enum VegaLiteChartLoader {
         noteFolder: (kind: ResourceReferenceKind, path: String)? = nil
     ) async -> Result<DataFile, FetchFailure> {
         let read: FileRead
-        switch await fetch(request.url, reference: reference, source: source, holding: held, noteFolder: noteFolder) {
+        switch await fetch(
+            request.url, kind: .data, reference: reference, source: source, holding: held, noteFolder: noteFolder
+        ) {
         case .success(let value): read = value
         case .failure(let failure): return .failure(failure)
         }
@@ -1101,22 +1130,41 @@ enum VegaLiteChartLoader {
     /// has no such file: an agent writes a file beside a note the same way in an
     /// embed (`![[data/x.csv]]`, which reads from the root) and in a chart's
     /// `data.url` (which reads from the note), and both should draw it.
+    ///
+    /// Each fetch that was not cancelled is one `app.embed_file_read` event of `kind`.
     private static func fetch(
         _ url: String,
+        kind: TelemetryTag.EmbedKind,
         reference: (kind: ResourceReferenceKind, path: String),
         source: Source,
         holding held: FileVersion?,
         noteFolder: (kind: ResourceReferenceKind, path: String)? = nil
     ) async -> Result<FileRead, FetchFailure> {
+        let started = ContinuousClock.now
+        var retries = 0
         var read = await readOnce(url, reference: reference, source: source, holding: held)
         for delay in retryDelays {
             guard !Task.isCancelled, mayPass(read) else { break }
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { break }
+            retries += 1
             read = await readOnce(url, reference: reference, source: source, holding: held)
         }
+        var readNoteFolder = false
         if case .failure(let failure) = read, failure.isAbsent, let noteFolder, !Task.isCancelled {
+            readNoteFolder = true
             read = await readOnce(url, reference: noteFolder, source: source, holding: nil)
+        }
+        if !Task.isCancelled {
+            let failure: FetchFailure? = if case .failure(let failure) = read { failure } else { nil }
+            Telemetry.record(AppEmbedFileRead(
+                durationMs: Double(started.elapsedMs()),
+                retries: retries,
+                noteFolder: readNoteFolder,
+                embedKind: kind,
+                status: failure == nil ? .ok : .error,
+                reason: failure.map { $0.isAbsent ? .notFound : $0.isFinal ? .refused : .other }
+            ))
         }
         return read
     }

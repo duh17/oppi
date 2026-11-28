@@ -32,6 +32,7 @@ import {
   MAX_AUTH_RENEW_FRAME_BYTES,
   type RenewStreamAccess,
 } from "../stream-auth-renewal.js";
+import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import type {
   LiveStreamCreateResponse,
   LiveStreamIngestStatus,
@@ -84,6 +85,8 @@ export interface LiveStreamsOptions {
    * the device list (`GET /media/v1/streams`) is stale. Changes in one turn call it once.
    */
   changed?: () => void;
+  /** Where publishes and ingest refusals are recorded. */
+  metrics?: ServerTelemetry;
 }
 
 export class LiveStreams {
@@ -99,9 +102,12 @@ export class LiveStreams {
   private sweepTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly options: LiveStreamsOptions) {
-    this.relay = new LiveStreamRelay({ changed: () => this.queueChanged() });
+    this.relay = new LiveStreamRelay({
+      changed: () => this.queueChanged(),
+      metrics: options.metrics,
+    });
     this.store = new LiveStreamStore(options.dataDir);
-    this.ingest = new RtmpIngest(this.relay);
+    this.ingest = new RtmpIngest(this.relay, { metrics: options.metrics });
     try {
       this.relay.define(this.definitions());
     } catch (error) {
@@ -203,12 +209,17 @@ export class LiveStreams {
     if (!key || !this.relay.has(name)) throw new Error(`No live stream named ${name}`);
     // The relay takes the call that ends the publish before the publish exists.
     const owner: { publish?: ExtensionPublish } = {};
-    const result = this.relay.publish(key, () =>
+    const result = this.relay.publish(key, "plugin", () =>
       owner.publish?.closedByServer(
         !this.enabled ? "off" : this.relay.has(name) ? "closed" : "removed",
       ),
     );
-    if ("reason" in result)
+    if ("reason" in result) {
+      this.options.metrics?.record(
+        "server.live_stream_refused",
+        {},
+        { reason: result.reason, ingest: "plugin" },
+      );
       throw new Error(
         result.reason === "busy"
           ? `Live stream ${name} already has a publisher`
@@ -216,6 +227,7 @@ export class LiveStreams {
             ? `Live stream ${name} is stopped; it takes video again once someone resumes it`
             : `Live stream ${name} refused the publish (${result.reason})`,
       );
+    }
     const publish = (owner.publish = new ExtensionPublish(result));
     log.info("live_stream.extension_publish_started", { stream: name });
     void publish.ended.then((end) =>
@@ -424,14 +436,15 @@ export class ExtensionPublish {
   closedByServer(reason: ExtensionPublishEnd["reason"]): void {
     if (this.done) return;
     this.done = true;
-    queueMicrotask(() => this.sink.end());
+    queueMicrotask(() => this.sink.end("stream_closed"));
     this.settle({ reason });
   }
 
   private finish(end: ExtensionPublishEnd): void {
     if (this.done) return;
     this.done = true;
-    this.sink.end();
+    // An extension that stopped left; one whose bytes were not FLV broke the protocol.
+    this.sink.end(end.reason === "invalid" ? "protocol_error" : "publisher_left");
     this.settle(end);
   }
 }

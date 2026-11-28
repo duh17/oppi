@@ -28,7 +28,11 @@ import { SocketAccessDeadlines, type RenewStreamAccess } from "./stream-auth-ren
 import { RouteHandler } from "./routes/index.js";
 import { SdkBackend } from "./sdk-backend.js";
 import { normalizeRegisteredPathPattern } from "./routes/registry.js";
-import { httpRequestEvent, observeHttpResponseBody } from "./http-request-metrics.js";
+import {
+  httpRequestCountEvent,
+  httpRequestEvent,
+  observeHttpResponse,
+} from "./http-request-metrics.js";
 import { defaultModelRefFromGlobalSettings, ModelCatalog } from "./model-catalog.js";
 import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
 import type { ProgramStatusSync } from "./program-status.js";
@@ -786,6 +790,7 @@ export class Server {
       rtmpPort: () => this.storage.getConfig().liveStreams?.rtmpPort ?? DEFAULT_RTMP_PORT,
       // A pinned stream's row says whether it is live: apps read the list again.
       changed: () => this.appEventStreamMux.emitLiveStreamsChanged(),
+      metrics: this.opsMetrics,
     });
     this.sessions.liveStreams = this.liveStreams;
 
@@ -1339,11 +1344,12 @@ export class Server {
     this.sessionPushNotifier.stop();
     await this.scheduleRunner.stop();
     await this.serverUpdate.stop();
+    // Before the telemetry flush: stopping ends each live publish, which records its event.
+    await this.liveStreams.stop();
     this.opsMetrics.stop();
     this.resourceSampler.stop();
     this.stopBonjourAdvertisement();
     this.skillRegistry.stopWatching();
-    await this.liveStreams.stop();
 
     let shutdownError: unknown;
     try {
@@ -1915,7 +1921,7 @@ export class Server {
     // gating decision covers both. Routine health, stats, capability, session
     // poll, and telemetry upload routes are threshold-gated so they do not
     // dominate diagnostics volume while still surfacing slow/error cases.
-    const responseBytes = observeHttpResponseBody(req, res);
+    const response = observeHttpResponse(req, res, startTime);
     res.on("finish", () => {
       const durationMs = Date.now() - startTime;
       const pathPattern = normalizePathPattern(path);
@@ -1924,9 +1930,14 @@ export class Server {
         pathPattern,
         statusCode: res.statusCode,
         durationMs,
-        responseBytes: responseBytes(),
+        responseBytes: response.bytes(),
+        firstByteMs: response.firstByteMs(),
+        streamed: response.streamed(),
       });
       if (event) this.opsMetrics.record("server.http_request", event.fields, event.tags);
+      // Every request counts, so a route's request and error totals are real traffic.
+      const count = httpRequestCountEvent({ method, pathPattern, statusCode: res.statusCode });
+      this.opsMetrics.record("server.http_requests", count.fields, count.tags);
     });
 
     // The owner module's gate sees every network request, health and pairing included,

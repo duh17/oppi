@@ -1441,14 +1441,35 @@ final class VoiceInputManager {
             ClientLog.info("VoiceInput", "Dictation interrupted; finishing the take")
             let keep = interruptionHandler
             interruptionHandler = nil
+            let take = activeTake
+            let sessionMs = dictationSessionStart?.elapsedMs()
             let heard = await stopRecording()
             keep?(heard)
+            recordInterruption(.audioSession, take: take, sessionMs: sessionMs, kept: keep != nil ? heard : "")
         case .preparingModel:
             ClientLog.info("VoiceInput", "Dictation interrupted while starting")
+            let take = activeTake
             await cancelRecording()
+            recordInterruption(.audioSession, take: take, sessionMs: nil, kept: "")
         case .idle, .processing, .error:
             break
         }
+    }
+
+    /// A take that ended without its caller's Stop or Cancel: which kind, and whether words
+    /// went to the caller. `kept` is the text handed over, empty when none was.
+    private func recordInterruption(
+        _ interruption: TelemetryTag.Interruption,
+        take: VoiceTakeTelemetry?,
+        sessionMs: Int?,
+        kept: String
+    ) {
+        guard let take else { return }
+        let keptText = !kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Telemetry.record(
+            take.interruptedEvent(interruption, sessionMs: sessionMs, keptText: keptText),
+            sessionId: activeSessionId
+        )
     }
 
     // MARK: - Startup Timings (deferred telemetry)
@@ -1831,6 +1852,10 @@ final class VoiceInputManager {
         let keep = interruptionHandler
         interruptionHandler = nil
         keep?(heard)
+        recordInterruption(
+            .routeLost, take: activeTake, sessionMs: dictationSessionStart?.elapsedMs(),
+            kept: keep != nil ? heard : ""
+        )
         if let activeEngine {
             try? provider(for: activeEngine).cancelPreparation()
         }
@@ -2042,6 +2067,10 @@ final class VoiceInputManager {
             let keep = interruptionHandler
             interruptionHandler = nil
             keep?(heard)
+            recordInterruption(
+                .backendDrop, take: activeTake, sessionMs: dictationSessionStart?.elapsedMs(),
+                kept: keep != nil ? heard : ""
+            )
         }
         if wasPreparing, let activeEngine {
             try? provider(for: activeEngine).cancelPreparation()

@@ -7,6 +7,10 @@ import type { EventFields, EventTags } from "./telemetry/catalog.js";
  *
  * Fast successful routine/navigation/poll routes are omitted so they do not
  * dominate ops telemetry. Errors and slow requests still record.
+ *
+ * A response whose body goes out in several chunks is tagged `response_body: streamed`: its
+ * duration is how long it streamed (a spoken reply, a download), so readers judge its wait by
+ * `first_byte_ms` instead. The response decides, not a list of routes.
  */
 
 const ROUTINE_HTTP_METRIC_SLOW_MS = 50;
@@ -45,6 +49,9 @@ export function httpRequestEvent(input: {
   statusCode: number;
   durationMs: number;
   responseBytes: number | undefined;
+  /** Time to the first body byte; the wait of a streamed response. */
+  firstByteMs?: number;
+  streamed?: boolean;
 }):
   | { fields: EventFields<"server.http_request">; tags: EventTags<"server.http_request"> }
   | undefined {
@@ -55,12 +62,26 @@ export function httpRequestEvent(input: {
     fields: {
       duration_ms: input.durationMs,
       ...(input.responseBytes !== undefined ? { response_bytes: input.responseBytes } : {}),
+      ...(input.firstByteMs !== undefined ? { first_byte_ms: input.firstByteMs } : {}),
     },
     tags: {
       method: input.method,
       path_pattern: input.pathPattern,
       status_code: String(input.statusCode),
+      response_body: input.streamed ? "streamed" : "whole",
     },
+  };
+}
+
+/** The `server.http_requests` count for any finished request, routine ones included. */
+export function httpRequestCountEvent(input: {
+  method: string;
+  pathPattern: string;
+  statusCode: number;
+}): { fields: EventFields<"server.http_requests">; tags: EventTags<"server.http_requests"> } {
+  return {
+    fields: { requests: 1, errors: input.statusCode >= 400 ? 1 : 0 },
+    tags: { method: input.method, path_pattern: input.pathPattern },
   };
 }
 
@@ -85,18 +106,37 @@ function isWebSocketUpgrade(req: IncomingMessage): boolean {
   return typeof upgrade === "string" && upgrade.toLowerCase() === "websocket";
 }
 
+/** What a response's body did, read once the response has finished. */
+export interface HttpResponseObservation {
+  /** Body bytes written; undefined when the count would be garbage. */
+  bytes(): number | undefined;
+  /** Milliseconds from the request's start to its first body byte; undefined for no body. */
+  firstByteMs(): number | undefined;
+  /**
+   * The body went out in more than one chunk (speech audio, a file piped from disk): its
+   * duration is how long it streamed, and its first byte is the wait.
+   */
+  streamed(): boolean;
+}
+
 /**
- * Count body bytes passed to write/end. Returns undefined when the count would
- * be garbage: WebSocket upgrade, HTTP 101, or a chunk whose size cannot be
- * measured. Does not use socket.bytesWritten or Content-Length.
+ * Watch the body passed to write/end. Bytes are undefined when the count would be garbage:
+ * WebSocket upgrade, HTTP 101, or a chunk whose size cannot be measured. Does not use
+ * socket.bytesWritten or Content-Length. A WebSocket upgrade has no body to time.
  */
-export function observeHttpResponseBody(
+export function observeHttpResponse(
   req: IncomingMessage,
   res: ServerResponse,
-): () => number | undefined {
-  if (isWebSocketUpgrade(req)) return () => undefined;
+  startedAt: number,
+  now: () => number = Date.now,
+): HttpResponseObservation {
+  if (isWebSocketUpgrade(req)) {
+    return { bytes: () => undefined, firstByteMs: () => undefined, streamed: () => false };
+  }
 
   let bytes = 0;
+  let chunks = 0;
+  let firstByteAt: number | undefined;
   let unmeasurable = false;
   const add = (chunk: unknown, encoding: BufferEncoding | undefined): void => {
     const length = chunkByteLength(chunk, encoding);
@@ -104,7 +144,10 @@ export function observeHttpResponseBody(
       unmeasurable = true;
       return;
     }
+    if (length === 0) return;
     bytes += length;
+    chunks += 1;
+    firstByteAt ??= now();
   };
 
   const write = res.write.bind(res);
@@ -118,9 +161,14 @@ export function observeHttpResponseBody(
     return end(chunk as never, encodingOrCb as never, cb as never);
   }) as typeof res.end;
 
-  return () => {
-    if (unmeasurable || res.statusCode === 101) return undefined;
-    if (headerIncludes(res.getHeader("upgrade"), "websocket")) return undefined;
-    return bytes;
+  return {
+    bytes: () => {
+      if (unmeasurable || res.statusCode === 101) return undefined;
+      if (headerIncludes(res.getHeader("upgrade"), "websocket")) return undefined;
+      return bytes;
+    },
+    firstByteMs: () =>
+      firstByteAt === undefined ? undefined : Math.max(0, firstByteAt - startedAt),
+    streamed: () => chunks > 1,
   };
 }

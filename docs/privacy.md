@@ -182,7 +182,7 @@ Saved hosts (address, port, user name, sign-in method, Run on Connect command) a
 
 ## Live streams
 
-Live Streams is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video to disk, and Oppi sends none of it to a model provider or to diagnostics. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
+Live Streams is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video to disk, and Oppi sends none of it to a model provider or to diagnostics. Diagnostics count only how playback and publishing went (timings, frame and byte counts, the codec, and why a stream ended or was refused), never a stream's name, key, or pictures. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
 
 ## Network metadata
 
@@ -192,7 +192,7 @@ After pairing, Oppi uses authenticated HTTPS/WSS. Automatic routing evaluates ve
 
 Public release builds upload no Oppi diagnostics until you enable **Settings → Privacy & Security → Send Diagnostics**. The destination is the currently paired Oppi server, and no external crash-reporting service is linked in public iOS builds.
 
-Diagnostics can include bounded MetricKit summaries, crash, hang, CPU, disk, and app-launch information, app and OS/build details, the device's hardware model identifier (for example `iPhone17,1`), resource samples, connection and lifecycle outcomes, low-cardinality session, workspace, and app-instance identifiers, and redacted client logs. They exclude prompt text, assistant output, tool arguments, command output, dictation transcript text, relay URLs and hosts, IP addresses, tokens, tickets, node IDs, endpoint IDs, secrets, credentials, raw URLs, and local file paths.
+Diagnostics can include bounded MetricKit summaries, crash, hang, CPU, disk, and app-launch information, app and OS/build details, the device's hardware model identifier (for example `iPhone17,1`), resource samples, connection and lifecycle outcomes, how long charts, embedded files, and live streams took to load and why one failed, low-cardinality session, workspace, and app-instance identifiers, and redacted client logs. They exclude prompt text, assistant output, tool arguments, command output, dictation transcript text, relay URLs and hosts, IP addresses, tokens, tickets, node IDs, endpoint IDs, secrets, credentials, raw URLs, and local file paths.
 
 | Diagnostic data | Default retention | Operator override |
 | --- | ---: | --- |

@@ -80,6 +80,28 @@ struct VegaLiteChartLoaderTests {
         #expect(VegaLiteChartLoader.cachedTable(table, access: source.resourceAccess)?.count == 2)
     }
 
+    /// Each preparation is one load event: how it drew, or why its card shows. A cached
+    /// chart is not prepared again and records nothing.
+    @Test func eachPreparationRecordsHowItDrewOrWhyItFellBack() async throws {
+        let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
+        let drawn = source(reading: file)
+        let missing = source(reading: TestServedFile(nil))
+        let capture = TelemetryCapture()
+        await capture.run {
+            _ = await VegaLiteChartLoader.load(code: spec, source: drawn)
+            _ = await VegaLiteChartLoader.load(code: spec, source: drawn)
+            _ = await VegaLiteChartLoader.load(code: spec, source: missing)
+            _ = await VegaLiteChartLoader.load(code: #"{"mark": "bar", "data": "#, source: drawn)
+        }
+
+        let loads = capture.events(named: AppChartLoad.name).map { $0.tags ?? [:] }
+        #expect(loads == [
+            ["result": "native"],
+            ["result": "fallback", "reason": "file_unavailable"],
+            ["result": "fallback", "reason": "invalid_content"],
+        ])
+    }
+
     @Test func theSameVersionAnswers304AndDrawsNothingAgain() async throws {
         let file = TestServedFile(Data("week,km\n1,40\n2,52\n".utf8))
         let source = source(reading: file)
@@ -228,6 +250,28 @@ struct VegaLiteNoteFolderEmbedTests {
         case .failure(let failure): Issue.record("expected rows, got \(failure)")
         }
         #expect(reads.paths == ["data/x.csv"], "the note's copy is not read at all")
+    }
+
+    /// Each read is one file-read event of its kind: whether the note's folder was read after
+    /// the root had none, and whether that found the file.
+    @Test func eachReadRecordsItsKindOutcomeAndWhetherTheNotesFolderAnswered() async throws {
+        let route = Data(#"{"type":"FeatureCollection","features":[]}"#.utf8)
+        let map = try #require(embed(in: "![[route.geojson]]\n", sourceDirectory: "notes/sub"))
+        let table = try #require(embed(in: "![[data/x.csv]]\n", sourceDirectory: "notes/sub"))
+        let access = access(serving: ["notes/sub/route.geojson": route], reads: Reads())
+        let capture = TelemetryCapture()
+        await capture.run {
+            _ = await VegaLiteChartLoader.loadMap(map, access: access)
+            _ = await VegaLiteChartLoader.loadTable(table, access: access)
+        }
+
+        let reads = capture.events(named: AppEmbedFileRead.name)
+        #expect(reads.map { $0.tags ?? [:] } == [
+            ["embed_kind": "map", "status": "ok"],
+            ["embed_kind": "data", "status": "error", "reason": "not_found"],
+        ])
+        #expect(reads.map { $0.fields["note_folder"] } == [1, 1])
+        #expect(reads.map { $0.fields["retries"] } == [0, 0])
     }
 
     @Test func aFileInNeitherPlaceShowsTheCardAfterTwoReads() async throws {

@@ -739,4 +739,20 @@ describe("telemetry-review --http", () => {
     expect(result.routes[1]).toMatchObject({ pathPattern: "unregistered", errors: 1 });
     expect(formatHttpReview(result, { noColor: true })).toContain("25.0%");
   });
+
+  it("judges a streamed response by its first byte, not how long it streamed", () => {
+    const speech = (durationMs: number, firstByteMs: number): LoadedRecord => ({
+      ts: Date.now(),
+      name: "server.http_request",
+      fields: { duration_ms: durationMs, first_byte_ms: firstByteMs },
+      tags: {
+        method: "POST",
+        path_pattern: "/speech",
+        status_code: "200",
+        response_body: "streamed",
+      },
+    });
+    const result = reviewHttp(dataOf([speech(20_000, 300), speech(3_200, 250)]), { days: 1 });
+    expect(result.routes[0]).toMatchObject({ pathPattern: "/speech", p50: 250, p99: 300 });
+  });
 });

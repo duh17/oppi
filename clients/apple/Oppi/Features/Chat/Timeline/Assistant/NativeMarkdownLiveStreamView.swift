@@ -158,7 +158,7 @@ final class NativeMarkdownLiveStreamView: UIView {
         let showing = isShowingOnScreen && AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
         if showing, player == nil, let root = AppRootEnvironment.near(self),
            let serverID = embed.serverID ?? root.opener.windowServerId {
-            let player = root.liveStreamPlayer(serverId: serverID, name: embed.name)
+            let player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline")
             player.attach(picture)
             self.player = player
         }

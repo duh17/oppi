@@ -239,6 +239,16 @@ enum TelemetryTag {
         case resumed
         case attached
         case gaveUp = "gave_up"
+        case connecting
+        case waiting
+        case live
+        case paused
+        case reconnecting
+        case ended
+        case undecodable
+        case native
+        case engine
+        case fallback
     }
 
     /// Why the event happened; each event narrows it.
@@ -285,6 +295,22 @@ enum TelemetryTag {
         case pastDeadline = "past_deadline"
         case gateDenied = "gate_denied"
         case rateLimited = "rate_limited"
+        case unknownKey = "unknown_key"
+        case busy
+        case notLoopback = "not_loopback"
+        case deadline
+        case protocolError = "protocol_error"
+        case playRefused = "play_refused"
+        case publisherLeft = "publisher_left"
+        case streamClosed = "stream_closed"
+        case unsupportedVideo = "unsupported_video"
+        case paused
+        case invalidContent = "invalid_content"
+        case unsupportedContent = "unsupported_content"
+        case overBudget = "over_budget"
+        case fileUnavailable = "file_unavailable"
+        case engineBusy = "engine_busy"
+        case refused
     }
 
     /// Coarse error class, one vocabulary for every event. Never a platform type name, error text, or code.
@@ -625,6 +651,38 @@ enum TelemetryTag {
     enum SessionEngine: String, Sendable, CaseIterable {
         case classic
         case durable
+    }
+
+    /// Video codec of a live stream, from its publisher's configuration.
+    enum VideoCodec: String, Sendable, CaseIterable {
+        case h264
+        case hevc
+    }
+
+    /// What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.
+    enum Interruption: String, Sendable, CaseIterable {
+        case audioSession = "audio_session"
+        case routeLost = "route_lost"
+        case backendDrop = "backend_drop"
+    }
+
+    /// How a live-stream publisher reached the relay: the loopback RTMP listener, or an extension (plugin) publishing in process.
+    enum Ingest: String, Sendable, CaseIterable {
+        case rtmp
+        case plugin
+    }
+
+    /// How an HTTP response's body went out: in one chunk, or streamed in several (spoken audio, a file piped from disk).
+    enum ResponseBody: String, Sendable, CaseIterable {
+        case whole
+        case streamed
+    }
+
+    /// What a document read for a block: a chart's or embedded table's data file, an embedded map, or a 3D model.
+    enum EmbedKind: String, Sendable, CaseIterable {
+        case data
+        case map
+        case model
     }
 }
 
@@ -967,6 +1025,115 @@ struct AppTraceFetch: TelemetryEvent {
         var values: [String: String] = [:]
         values["status"] = status.rawValue
         if let errorKind { values["error_kind"] = errorKind.rawValue }
+        return values
+    }
+}
+
+/// How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? Cached charts and cancelled preparations are not recorded.
+struct AppChartLoad: TelemetryEvent {
+    static let name = "app.chart_load"
+
+    enum Result: String, Sendable, CaseIterable {
+        case native
+        case engine
+        case fallback
+    }
+
+    enum Reason: String, Sendable, CaseIterable {
+        case invalidContent = "invalid_content"
+        case unsupportedContent = "unsupported_content"
+        case overBudget = "over_budget"
+        case fileUnavailable = "file_unavailable"
+        case engineBusy = "engine_busy"
+    }
+
+    let durationMs: Double
+    let result: Result
+    let reason: Reason?
+
+    init(
+        durationMs: Double,
+        result: Result,
+        reason: Reason? = nil
+    ) {
+        self.durationMs = durationMs
+        self.result = result
+        self.reason = reason
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["duration_ms"] = durationMs
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["result"] = result.rawValue
+        if let reason { values["reason"] = reason.rawValue }
+        return values
+    }
+}
+
+/// How did reading a file a document draws go: a chart's or embedded table's data, an embedded map, or a 3D model? duration_ms includes the retries a file being written needed (retries). note_folder is 1 when the workspace root had no such file and the note's own folder was read instead; status then says whether that found it. Cancelled reads are not recorded.
+struct AppEmbedFileRead: TelemetryEvent {
+    static let name = "app.embed_file_read"
+
+    enum Status: String, Sendable, CaseIterable {
+        case ok
+        case error
+    }
+
+    enum Reason: String, Sendable, CaseIterable {
+        case notFound = "not_found"
+        case refused
+        case other
+    }
+
+    let durationMs: Double
+    let retries: Int?
+    let noteFolder: Bool?
+    let embedKind: TelemetryTag.EmbedKind
+    let status: Status
+    let reason: Reason?
+
+    init(
+        durationMs: Double,
+        retries: Int? = nil,
+        noteFolder: Bool? = nil,
+        embedKind: TelemetryTag.EmbedKind,
+        status: Status,
+        reason: Reason? = nil
+    ) {
+        self.durationMs = durationMs
+        self.retries = retries
+        self.noteFolder = noteFolder
+        self.embedKind = embedKind
+        self.status = status
+        self.reason = reason
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["duration_ms"] = durationMs
+        if let retries { values["retries"] = Double(retries) }
+        if let noteFolder { values["note_folder"] = noteFolder ? 1 : 0 }
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["embed_kind"] = embedKind.rawValue
+        values["status"] = status.rawValue
+        if let reason { values["reason"] = reason.rawValue }
         return values
     }
 }
@@ -2887,6 +3054,95 @@ struct AppDictationCancel: TelemetryEvent {
     }
 }
 
+/// Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.
+struct AppDictationInterrupted: TelemetryEvent {
+    static let name = "app.dictation_interrupted"
+    static let spansBackground = true
+
+    let sessionMs: Double?
+    let keptText: Bool
+    let voiceEngine: TelemetryTag.VoiceEngine
+    let locale: String?
+    let trigger: String?
+    let modelPath: TelemetryTag.ModelPath?
+    let sttProvider: String?
+    let sttProviderKind: TelemetryTag.SttProviderKind?
+    let sttBackend: String?
+    let sttModel: String?
+    let audioCategory: String?
+    let audioMode: String?
+    let audioInputs: String?
+    let audioOutputs: String?
+    let audioRoute: TelemetryTag.AudioRoute?
+    let interruption: TelemetryTag.Interruption
+
+    init(
+        sessionMs: Double? = nil,
+        keptText: Bool,
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String? = nil,
+        trigger: String? = nil,
+        modelPath: TelemetryTag.ModelPath? = nil,
+        sttProvider: String? = nil,
+        sttProviderKind: TelemetryTag.SttProviderKind? = nil,
+        sttBackend: String? = nil,
+        sttModel: String? = nil,
+        audioCategory: String? = nil,
+        audioMode: String? = nil,
+        audioInputs: String? = nil,
+        audioOutputs: String? = nil,
+        audioRoute: TelemetryTag.AudioRoute? = nil,
+        interruption: TelemetryTag.Interruption
+    ) {
+        self.sessionMs = sessionMs
+        self.keptText = keptText
+        self.voiceEngine = voiceEngine
+        self.locale = locale
+        self.trigger = trigger
+        self.modelPath = modelPath
+        self.sttProvider = sttProvider
+        self.sttProviderKind = sttProviderKind
+        self.sttBackend = sttBackend
+        self.sttModel = sttModel
+        self.audioCategory = audioCategory
+        self.audioMode = audioMode
+        self.audioInputs = audioInputs
+        self.audioOutputs = audioOutputs
+        self.audioRoute = audioRoute
+        self.interruption = interruption
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        if let sessionMs { values["session_ms"] = sessionMs }
+        values["kept_text"] = keptText ? 1 : 0
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["voice_engine"] = voiceEngine.rawValue
+        if let locale { values["locale"] = TelemetryName.sanitize(locale) }
+        if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        if let modelPath { values["model_path"] = modelPath.rawValue }
+        if let sttProvider { values["stt_provider"] = TelemetryName.sanitize(sttProvider) }
+        if let sttProviderKind { values["stt_provider_kind"] = sttProviderKind.rawValue }
+        if let sttBackend { values["stt_backend"] = TelemetryName.sanitize(sttBackend) }
+        if let sttModel { values["stt_model"] = TelemetryName.sanitize(sttModel) }
+        if let audioCategory { values["audio_category"] = TelemetryName.sanitize(audioCategory) }
+        if let audioMode { values["audio_mode"] = TelemetryName.sanitize(audioMode) }
+        if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
+        if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
+        if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        values["interruption"] = interruption.rawValue
+        return values
+    }
+}
+
 /// How smoothly did Live Voice call audio play?
 struct AppLiveVoiceCallPlayback: TelemetryEvent {
     static let name = "app.live_voice_call_playback"
@@ -3112,6 +3368,79 @@ struct AppMediaPlaybackError: TelemetryEvent {
         if let playbackSource { values["playback_source"] = TelemetryName.sanitize(playbackSource) }
         values["phase"] = phase.rawValue
         values["error_kind"] = errorKind.rawValue
+        return values
+    }
+}
+
+/// How did one on-screen view of a live stream go? One event per period the viewer was on screen in an active scene. first_frame_ms runs from the view's start, or from the stream going live if it was not, to the first picture sent to the renderer, and is absent when none was. reconnects counts sockets opened again after a drop or a decode failure; decode_failures counts frames the renderer failed, configure_failures configurations the device could not make a format from; retries counts Retry taps. result is what the viewer showed when the view ended: undecodable and unavailable are final until Retry.
+struct AppLiveStreamVisit: TelemetryEvent {
+    static let name = "app.live_stream_visit"
+    static let spansBackground = true
+
+    enum Result: String, Sendable, CaseIterable {
+        case connecting
+        case waiting
+        case live
+        case notLive = "not_live"
+        case paused
+        case reconnecting
+        case ended
+        case unavailable
+        case undecodable
+    }
+
+    let durationMs: Double
+    let firstFrameMs: Double?
+    let reconnects: Int
+    let decodeFailures: Int
+    let configureFailures: Int
+    let retries: Int
+    let result: Result
+    let surface: String?
+    let videoCodec: TelemetryTag.VideoCodec?
+
+    init(
+        durationMs: Double,
+        firstFrameMs: Double? = nil,
+        reconnects: Int,
+        decodeFailures: Int,
+        configureFailures: Int,
+        retries: Int,
+        result: Result,
+        surface: String? = nil,
+        videoCodec: TelemetryTag.VideoCodec? = nil
+    ) {
+        self.durationMs = durationMs
+        self.firstFrameMs = firstFrameMs
+        self.reconnects = reconnects
+        self.decodeFailures = decodeFailures
+        self.configureFailures = configureFailures
+        self.retries = retries
+        self.result = result
+        self.surface = surface
+        self.videoCodec = videoCodec
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["duration_ms"] = durationMs
+        if let firstFrameMs { values["first_frame_ms"] = firstFrameMs }
+        values["reconnects"] = Double(reconnects)
+        values["decode_failures"] = Double(decodeFailures)
+        values["configure_failures"] = Double(configureFailures)
+        values["retries"] = Double(retries)
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["result"] = result.rawValue
+        if let surface { values["surface"] = TelemetryName.sanitize(surface) }
+        if let videoCodec { values["video_codec"] = videoCodec.rawValue }
         return values
     }
 }

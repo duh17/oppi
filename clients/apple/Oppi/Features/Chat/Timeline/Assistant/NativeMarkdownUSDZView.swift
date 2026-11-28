@@ -148,8 +148,10 @@ final class NativeMarkdownUSDZView: UIView {
         }
 
         resolutionTask = Task { [weak self] in
+            let started = ContinuousClock.now
             do {
                 let handle = try await fileProvider(embed)
+                if !Task.isCancelled { Self.recordRead(since: started, error: nil) }
                 guard let self, !Task.isCancelled, self.currentIdentity == identity else {
                     await USDZLocalFileStore.shared.release(handle)
                     return
@@ -157,6 +159,7 @@ final class NativeMarkdownUSDZView: UIView {
                 self.currentHandle = handle
                 self.installScene(handle: handle)
             } catch {
+                if !Task.isCancelled, !(error is CancellationError) { Self.recordRead(since: started, error: error) }
                 guard let self, !Task.isCancelled, self.currentIdentity == identity else { return }
                 self.showFallback(
                     title: String(localized: "Unable to load 3D scene"),
@@ -313,6 +316,16 @@ final class NativeMarkdownUSDZView: UIView {
         openButton.isHidden = true
         chromeStack.isHidden = true
         accessibilityLabel = embed.displayLabel
+    }
+
+    /// One `app.embed_file_read` event for the model's file.
+    private static func recordRead(since started: ContinuousClock.Instant, error: Error?) {
+        Telemetry.record(AppEmbedFileRead(
+            durationMs: Double(started.elapsedMs()),
+            embedKind: .model,
+            status: error == nil ? .ok : .error,
+            reason: error.map { WorkspaceWikiLinkFileLookupPolicy.isDeterministicAbsence($0) ? .notFound : .other }
+        ))
     }
 
     private func showFallback(title: String, detail: String, actionable: Bool) {

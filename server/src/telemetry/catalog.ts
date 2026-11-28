@@ -198,6 +198,18 @@ const TAGS = {
       "resumed",
       "attached",
       "gave_up",
+      // app.live_stream_visit (the viewer's phase when the view ended)
+      "connecting",
+      "waiting",
+      "live",
+      "paused",
+      "reconnecting",
+      "ended",
+      "undecodable",
+      // app.chart_load
+      "native",
+      "engine",
+      "fallback",
     ],
     description: "Event-specific domain outcome; each event narrows it.",
   },
@@ -252,6 +264,25 @@ const TAGS = {
       "past_deadline",
       "gate_denied",
       "rate_limited",
+      // server.live_stream_refused, server.live_stream_publish
+      "unknown_key",
+      "busy",
+      "not_loopback",
+      "deadline",
+      "protocol_error",
+      "play_refused",
+      "publisher_left",
+      "stream_closed",
+      "unsupported_video",
+      "paused",
+      // app.chart_load
+      "invalid_content",
+      "unsupported_content",
+      "over_budget",
+      "file_unavailable",
+      "engine_busy",
+      // app.embed_file_read
+      "refused",
     ],
     description: "Why the event happened; each event narrows it.",
   },
@@ -615,6 +646,35 @@ const TAGS = {
     values: ["classic", "durable"],
     description: "Session engine chosen at launch.",
   },
+  video_codec: {
+    kind: "enum",
+    values: ["h264", "hevc"],
+    description: "Video codec of a live stream, from its publisher's configuration.",
+  },
+  interruption: {
+    kind: "enum",
+    values: ["audio_session", "route_lost", "backend_drop"],
+    description:
+      "What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.",
+  },
+  ingest: {
+    kind: "enum",
+    values: ["rtmp", "plugin"],
+    description:
+      "How a live-stream publisher reached the relay: the loopback RTMP listener, or an extension (plugin) publishing in process.",
+  },
+  response_body: {
+    kind: "enum",
+    values: ["whole", "streamed"],
+    description:
+      "How an HTTP response's body went out: in one chunk, or streamed in several (spoken audio, a file piped from disk).",
+  },
+  embed_kind: {
+    kind: "enum",
+    values: ["data", "map", "model"],
+    description:
+      "What a document read for a block: a chart's or embedded table's data file, an embedded map, or a 3D model.",
+  },
 } as const satisfies Readonly<Record<string, TagDef>>;
 
 export type TagKey = keyof typeof TAGS;
@@ -790,6 +850,35 @@ const EVENTS = {
     slo: [
       { field: "duration_ms", tm99: 1_500, label: "Trace fetch (ok)", where: { status: ["ok"] } },
     ],
+  },
+  "app.chart_load": {
+    description:
+      "How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? Cached charts and cancelled preparations are not recorded.",
+    group: "ux",
+    fields: { duration_ms: "ms" },
+    tags: {
+      result: { required: true, values: ["native", "engine", "fallback"] },
+      reason: {
+        values: [
+          "invalid_content",
+          "unsupported_content",
+          "over_budget",
+          "file_unavailable",
+          "engine_busy",
+        ],
+      },
+    },
+  },
+  "app.embed_file_read": {
+    description:
+      "How did reading a file a document draws go: a chart's or embedded table's data, an embedded map, or a 3D model? duration_ms includes the retries a file being written needed (retries). note_folder is 1 when the workspace root had no such file and the note's own folder was read instead; status then says whether that found it. Cancelled reads are not recorded.",
+    group: "ux",
+    fields: { duration_ms: "ms", retries: OPT_COUNT, note_folder: OPT_BOOL },
+    tags: {
+      embed_kind: { required: true },
+      status: { required: true, values: ["ok", "error"] },
+      reason: { values: ["not_found", "refused", "other"] },
+    },
   },
   "app.workspace_load": {
     description: "How long until the workspace screen was usable?",
@@ -1190,6 +1279,15 @@ const EVENTS = {
     fields: {},
     tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS },
   },
+  "app.dictation_interrupted": {
+    description:
+      "Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.",
+    group: "dictation_ux",
+    fields: { session_ms: OPT_MS, kept_text: "bool" },
+    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, interruption: { required: true } },
+    // Background audio keeps a take recording with the phone locked, where calls interrupt it.
+    spansBackground: true,
+  },
   "app.live_voice_call_playback": {
     description: "How smoothly did Live Voice call audio play?",
     group: "media",
@@ -1242,6 +1340,40 @@ const EVENTS = {
       phase: { required: true, values: ["source", "player_item", "player_state", "stall"] },
       error_kind: { required: true },
     },
+  },
+  "app.live_stream_visit": {
+    description:
+      "How did one on-screen view of a live stream go? One event per period the viewer was on screen in an active scene. first_frame_ms runs from the view's start, or from the stream going live if it was not, to the first picture sent to the renderer, and is absent when none was. reconnects counts sockets opened again after a drop or a decode failure; decode_failures counts frames the renderer failed, configure_failures configurations the device could not make a format from; retries counts Retry taps. result is what the viewer showed when the view ended: undecodable and unavailable are final until Retry.",
+    group: "media",
+    fields: {
+      duration_ms: "ms",
+      first_frame_ms: OPT_MS,
+      reconnects: "count",
+      decode_failures: "count",
+      configure_failures: "count",
+      retries: "count",
+    },
+    tags: {
+      result: {
+        required: true,
+        values: [
+          "connecting",
+          "waiting",
+          "live",
+          "not_live",
+          "paused",
+          "reconnecting",
+          "ended",
+          "unavailable",
+          "undecodable",
+        ],
+      },
+      surface: {},
+      video_codec: {},
+    },
+    // A view ends when its scene leaves the foreground, so it never spans the background; the
+    // flag only keeps one ending at that edge from being dropped.
+    spansBackground: true,
   },
   "app.ask_response": {
     description: "How long did a visible ask card block the agent before answer or ignore?",
@@ -1554,14 +1686,27 @@ const EVENTS = {
   // ─── Server: operations ───
   "server.http_request": {
     description:
-      "How long did an HTTP request take and how many body bytes did it write? Fast successful routine routes are omitted.",
+      "How long did an HTTP request take, how long until its first body byte, and how many body bytes did it write? A streamed response (spoken audio, a file piped from disk) lasts as long as it streams, so its wait is first_byte_ms, not duration_ms. Fast successful routine routes are omitted.",
     group: "server_ops",
-    fields: { duration_ms: "ms", response_bytes: { unit: "bytes", optional: true } },
+    fields: {
+      duration_ms: "ms",
+      first_byte_ms: OPT_MS,
+      response_bytes: { unit: "bytes", optional: true },
+    },
     tags: {
       method: { required: true },
       path_pattern: { required: true },
       status_code: { required: true },
+      response_body: {},
     },
+  },
+  "server.http_requests": {
+    description:
+      "How many HTTP requests did each route answer, and how many failed (status 400 or more)? Every request counts, the fast routine ones server.http_request leaves out included.",
+    group: "server_ops",
+    fields: { requests: "count", errors: "count" },
+    tags: { method: { required: true }, path_pattern: { required: true } },
+    storage: { aggregate: { requests: "sum", errors: "sum" } },
   },
   "server.mcp_connect": {
     description:
@@ -1649,6 +1794,63 @@ const EVENTS = {
     fields: {},
     tags: {
       reason: { required: true, values: ["dictation_unavailable", "unsupported_message"] },
+    },
+  },
+
+  // ─── Server: live streams ───
+  "server.live_stream_publish": {
+    description:
+      "How did one live-stream publish go, recorded when it ended: how long, the video frames the relay took from its publisher and their payload bytes, the viewers who joined and the most at once, the bytes relayed to them, and how often a slow viewer skipped ahead to the next keyframe? reader_* fields count local FLV readers (`oppi stream read`) the same way, apart from viewers. reason says why it ended: the publisher stopped or hung up, went idle, was closed by the server (the stream was removed or Live Streams turned off), sent video the relay does not carry, broke the protocol (for an extension, sent an invalid FLV stream), the stream was paused, or the server stopped. ingest says whether the publisher came over RTMP or was an extension (plugin).",
+    group: "media",
+    fields: {
+      duration_ms: "ms",
+      frames: "count",
+      ingest_bytes: "bytes",
+      viewer_joins: "count",
+      viewers_peak: "count",
+      sent_bytes: "bytes",
+      viewer_skips: "count",
+      reader_joins: "count",
+      readers_peak: "count",
+      read_bytes: "bytes",
+      reader_skips: "count",
+    },
+    tags: {
+      reason: {
+        required: true,
+        values: [
+          "publisher_left",
+          "idle_timeout",
+          "stream_closed",
+          "unsupported_video",
+          "protocol_error",
+          "paused",
+          "server_restart",
+        ],
+      },
+      ingest: { required: true },
+      video_codec: {},
+    },
+  },
+  "server.live_stream_refused": {
+    description:
+      "Why was a live-stream publisher refused, or an RTMP connection dropped before it published: an unknown publish key, a stream that already has a publisher, a paused stream, a connection from off this Mac, a step that missed its deadline, a protocol error, or a play request?",
+    group: "media",
+    fields: {},
+    tags: {
+      reason: {
+        required: true,
+        values: [
+          "unknown_key",
+          "busy",
+          "paused",
+          "not_loopback",
+          "deadline",
+          "protocol_error",
+          "play_refused",
+        ],
+      },
+      ingest: { required: true },
     },
   },
 

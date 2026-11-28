@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LiveStreams } from "../src/live-streams/live-streams.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import type { ViewerSocket } from "../src/live-streams/relay.js";
+import { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
+import type { TelemetryEventRecord } from "../src/types.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 /**
@@ -57,11 +59,15 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((streams) => streams.stop()));
 });
 
-function liveStreams(switchOn: { on: boolean } = { on: true }): LiveStreams {
+function liveStreams(
+  switchOn: { on: boolean } = { on: true },
+  metrics?: ServerTelemetry,
+): LiveStreams {
   const streams = new LiveStreams({
     dataDir: makeTempDir("oppi-live-stream-extension-"),
     enabled: () => switchOn.on,
     rtmpPort: () => 0,
+    metrics,
   });
   opened.push(streams);
   return streams;
@@ -121,6 +127,45 @@ describe("an extension's publish into a live stream", () => {
     const second = await streams.publish("browser");
     second.write(FLV);
     expect(viewer.log().slice(-FRAMES.length)).toEqual(FRAMES);
+  });
+
+  it("records each extension publish and refusal like an RTMP one, marked as an extension", async () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const streams = liveStreams({ on: true }, metrics);
+    const ended = await streams.publish("browser");
+    ended.write(FLV);
+    await expect(streams.publish("browser")).rejects.toThrow("already has a publisher");
+    ended.end();
+    const broken = await streams.publish("browser");
+    broken.write(Buffer.from("not an FLV stream at all"));
+    await broken.ended;
+    streams.setPaused("browser", true, true);
+    await expect(streams.publish("browser")).rejects.toThrow("is stopped");
+    metrics.flush();
+
+    expect(written.map((record) => [record.name, record.tags])).toEqual([
+      ["server.live_stream_refused", { reason: "busy", ingest: "plugin" }],
+      [
+        "server.live_stream_publish",
+        { reason: "publisher_left", ingest: "plugin", video_codec: "h264" },
+      ],
+      ["server.live_stream_publish", { reason: "protocol_error", ingest: "plugin" }],
+      ["server.live_stream_refused", { reason: "paused", ingest: "plugin" }],
+    ]);
+    expect(written[1]?.fields.frames).toBe(FRAMES.length);
+  });
+
+  it("records a publish that a pause ended as paused", async () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const streams = liveStreams({ on: true }, metrics);
+    const publish = await streams.publish("browser");
+    streams.setPaused("browser", true, true);
+    await publish.ended;
+    await Promise.resolve();
+    metrics.flush();
+    expect(written.map((record) => record.tags)).toEqual([{ reason: "paused", ingest: "plugin" }]);
   });
 
   it("takes one publisher per stream", async () => {

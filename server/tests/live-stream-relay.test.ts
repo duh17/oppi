@@ -11,7 +11,8 @@ import {
   type StreamReader,
   type ViewerSocket,
 } from "../src/live-streams/relay.js";
-import type { LiveStreamReadEndReason } from "../src/types.js";
+import { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
+import type { LiveStreamReadEndReason, TelemetryEventRecord } from "../src/types.js";
 
 /** A viewer socket whose backlog the test sets, as a slow network would. */
 class FakeViewer implements ViewerSocket {
@@ -58,7 +59,7 @@ const RECORD = Buffer.from([1, 0x64, 0, 0x1f, 0xff]);
 function relayWith(clock: { now: number }): { relay: LiveStreamRelay; sink: PublishSink } {
   const relay = new LiveStreamRelay({ now: () => clock.now });
   relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
-  const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
+  const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {});
   if ("reason" in sink) throw new Error(sink.reason);
   return { relay, sink };
 }
@@ -208,20 +209,80 @@ describe("LiveStreamRelay", () => {
   it("refuses an unknown key and a second publisher, and reports the publisher leaving", () => {
     const relay = new LiveStreamRelay();
     relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
-    expect(relay.publish("", () => {})).toEqual({ reason: "unknown_key" });
-    expect(relay.publish("sim-key-wrong", () => {})).toEqual({ reason: "unknown_key" });
-    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {});
+    expect(relay.publish("", "rtmp", () => {})).toEqual({ reason: "unknown_key" });
+    expect(relay.publish("sim-key-wrong", "rtmp", () => {})).toEqual({ reason: "unknown_key" });
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {});
     expect("reason" in sink).toBe(false);
-    expect(relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {})).toEqual({
+    expect(relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {})).toEqual({
       reason: "busy",
       name: "sim",
     });
 
     const viewer = new FakeViewer();
     relay.watch("sim", viewer);
-    (sink as PublishSink).end();
+    (sink as PublishSink).end("publisher_left");
     expect(viewer.log()).toEqual(["hello", "state:false"]);
     expect(relay.list()).toEqual([{ name: "sim", live: false, paused: false, viewers: 1 }]);
+  });
+
+  it("records each publish once when it ends: its frames, viewers, relayed bytes and skips", () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const clock = { now: 10_000 };
+    const relay = new LiveStreamRelay({ now: () => clock.now, metrics });
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    const early = new FakeViewer();
+    relay.watch("sim", early);
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
+    sink.config("h264", RECORD);
+    frame(sink, true, 1000);
+    const late = new FakeViewer();
+    relay.watch("sim", late);
+    frame(sink, false, 1000);
+    // The early viewer's link stalls past its cap: it skips to the next keyframe.
+    early.bufferedAmount = MIN_BACKLOG_BYTES;
+    frame(sink, false, 1000);
+    clock.now += 4_000;
+    sink.end("idle_timeout");
+    sink.end("publisher_left");
+    // The removal that follows has no publish left to record.
+    relay.define([]);
+    metrics.flush();
+
+    const publishes = written.filter((record) => record.name === "server.live_stream_publish");
+    expect(publishes).toHaveLength(1);
+    expect(publishes[0]?.tags).toEqual({
+      reason: "idle_timeout",
+      ingest: "rtmp",
+      video_codec: "h264",
+    });
+    expect(publishes[0]?.fields).toEqual({
+      duration_ms: 4_000,
+      frames: 3,
+      ingest_bytes: 3_000,
+      viewer_joins: 2,
+      viewers_peak: 2,
+      sent_bytes: early.mediaBytes() + late.mediaBytes(),
+      viewer_skips: 1,
+      reader_joins: 0,
+      readers_peak: 0,
+      read_bytes: 0,
+      reader_skips: 0,
+    });
+    expect(JSON.stringify(publishes[0])).not.toContain("sim");
+  });
+
+  it("records a publish the server closed when its stream is removed", () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const relay = new LiveStreamRelay({ metrics });
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "plugin", () => {});
+    relay.define([]);
+    metrics.flush();
+    expect(written.map((record) => [record.name, record.tags.reason])).toEqual([
+      ["server.live_stream_publish", "stream_closed"],
+    ]);
   });
 
   it("ends viewers and drops the publisher when a stream is removed or the switch goes off", () => {
@@ -231,7 +292,7 @@ describe("LiveStreamRelay", () => {
       { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
     ]);
     let dropped = 0;
-    relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => (dropped += 1));
+    relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => (dropped += 1));
     const simViewer = new FakeViewer();
     const deskViewer = new FakeViewer();
     relay.watch("sim", simViewer);
@@ -309,16 +370,16 @@ describe("LiveStreamRelay local readers", () => {
     relay.read("sim", reader);
 
     // A publish that ends before its configuration gave the reader nothing to end.
-    const empty = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
-    empty.end();
+    const empty = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
+    empty.end("publisher_left");
     expect(reader.ended).toBeUndefined();
 
-    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
     sink.config("h264", RECORD);
     at(sink, false, 0); // Not decodable without its keyframe: skipped.
     at(sink, true, 33);
     at(sink, false, 66);
-    sink.end();
+    sink.end("publisher_left");
     expect(reader.ended).toBe("ended");
     expect(reader.log()).toEqual(["config", "K33", "P66"]);
     expect(relay.readers("sim")).toBe(0);
@@ -361,7 +422,7 @@ describe("LiveStreamRelay local readers", () => {
       { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" },
       { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
     ]);
-    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", () => {}) as PublishSink;
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
     sink.config("h264", RECORD);
     const paused = new FakeReader();
     relay.read("sim", paused);
@@ -381,5 +442,33 @@ describe("LiveStreamRelay local readers", () => {
     expect(relay.read("sim", new FakeReader())).toBeUndefined();
     relay.endAll("off");
     expect(off.ended).toBe("off");
+  });
+
+  it("counts readers in the publish's totals apart from viewers", () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const relay = new LiveStreamRelay({ metrics });
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    const early = new FakeReader();
+    relay.read("sim", early);
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
+    sink.config("h264", RECORD);
+    at(sink, true, 0, 1000);
+    const late = new FakeReader();
+    relay.read("sim", late);
+    // The early reader stalls past its cap: it skips to the next keyframe.
+    early.backlog = MIN_BACKLOG_BYTES;
+    at(sink, false, 33, 1000);
+    sink.end("publisher_left");
+    metrics.flush();
+
+    const read = (r: FakeReader) => r.chunks.reduce((total, chunk) => total + chunk.length, 0);
+    expect(written[0]?.fields).toMatchObject({
+      viewer_joins: 0,
+      reader_joins: 2,
+      readers_peak: 2,
+      reader_skips: 1,
+      read_bytes: read(early) + read(late),
+    });
   });
 });

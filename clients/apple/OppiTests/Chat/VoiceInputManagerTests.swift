@@ -1615,6 +1615,54 @@ struct VoiceInputManagerTests {
         #expect(screen.content.text == "Typed first hello there general and more")
     }
 
+    /// Each way a take ends without Stop or Cancel is one interruption event that names it
+    /// and says the words went back to the composer.
+    @Test(arguments: [TelemetryTag.Interruption.audioSession, .routeLost, .backendDrop])
+    func aTakeEndedWithoutStopRecordsItsInterruption(_ interruption: TelemetryTag.Interruption) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let systemEvents = NotificationCenter()
+        // Its capture cannot be rebuilt, so a lost route ends the take.
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            systemEvents: systemEvents
+        )
+        var kept: String?
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { kept = $0 })
+            session.yieldEvent(.appendFinalTranscript("hello there"))
+            #expect(await waitForMainActorCondition { manager.currentTranscript.contains("hello there") })
+            switch interruption {
+            case .audioSession:
+                systemEvents.post(
+                    name: AVAudioSession.interruptionNotification, object: nil,
+                    userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+                )
+            case .routeLost:
+                await manager.handleLostBluetoothRoute(
+                    rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                    previousHadBluetooth: true
+                )
+            case .backendDrop:
+                session.finishEvents(throwing: VoiceInputError.internalError("Dictation connection lost"))
+            }
+            #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
+        }
+
+        #expect(kept?.contains("hello there") == true)
+        let events = capture.events(named: AppDictationInterrupted.name)
+        #expect(events.count == 1)
+        let event = try #require(events.first)
+        #expect(event.tags?["interruption"] == interruption.rawValue)
+        #expect(event.fields["kept_text"] == 1)
+        #expect(event.fields["session_ms"] != nil)
+    }
+
     @Test(arguments: [false, true], ["route", "overflow", "overflow_stop", "analyzer", "transport_stop"])
     func mountedComposerKeepsTheFailedTakeAndShowsItsNotice(expanded: Bool, failureKind: String) async throws {
         resetVoicePreferences()
