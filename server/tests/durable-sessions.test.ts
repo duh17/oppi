@@ -3843,7 +3843,7 @@ describe("durable-native threads", () => {
     // The child answers, settles and auto-stops; with nothing left the store closes too.
     await until(() => !f.manager.isActive(child.id), "the child to answer and stop");
     expect(childAborted).toBe(false);
-    const trace = (await f.manager.getServerDurableTrace(child.id, "full"))!;
+    const trace = (await f.manager.durableAccess.getServerDurableTrace(child.id, "full"))!;
     expect(trace.filter((event) => event.type === "assistant").at(-1)?.text).toBe("CHILD_ANSWER");
     expect(reported).toBe(false);
     expect(f.storage.getSession(f.parent.id)).toBeUndefined();
@@ -3900,7 +3900,7 @@ describe("durable-native threads", () => {
       expect(res.statusCode).toBe(200);
     };
     const transcript = async (sessionId: string) =>
-      ((await f.manager.getServerDurableTrace(sessionId, "full")) ?? [])
+      ((await f.manager.durableAccess.getServerDurableTrace(sessionId, "full")) ?? [])
         .filter((event) => event.type === "assistant")
         .map((event) => event.text);
 

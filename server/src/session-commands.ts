@@ -2,6 +2,7 @@ import {
   applyForwardedCommandResultToSession,
   runtimeCommandFailure,
   type RuntimeClientCommand,
+  type RuntimeCommand,
 } from "./agent-runtime-transport.js";
 import {
   navigationCreatedBranchSummary,
@@ -17,10 +18,8 @@ import {
 import {
   readOptionalBoolean,
   readOptionalString,
-  readRequiredString,
   readShareSessionAction,
   readShareSessionRedactionPolicy,
-  readThinkingLevel,
 } from "./session-command-parse.js";
 import { lifecyclePhase, turnRunning } from "./session-lifecycle-state.js";
 import { normalizeCommandError } from "./session-protocol.js";
@@ -28,6 +27,7 @@ import { shareSession } from "./session-share.js";
 import { composeModelId, type SessionStateActiveSession } from "./session-state.js";
 import { readSessionTreeFilterMode, serializeSessionTree } from "./session-tree.js";
 import type { AgentBackend } from "./agent-backend.js";
+import type { ThinkingLevel } from "./thinking-levels.js";
 import type { Session, ServerMessage } from "./types.js";
 import type { SessionRuntimeTransactionPermit } from "./session-runtime-transaction.js";
 
@@ -48,10 +48,28 @@ export interface SessionCommandCoordinatorDeps {
   reloadRuntimeConfig?: () => void;
 }
 
-type BackendCommandHandler = (
+type CommandType = RuntimeCommand["type"];
+
+/** The handler of one command type, given that type's parsed variant. */
+type CommandHandler<T extends CommandType> = (
   backend: AgentBackend,
-  cmd: Record<string, unknown>,
+  cmd: Extract<RuntimeCommand, { type: T }>,
 ) => unknown | Promise<unknown>;
+
+type CommandHandlers<T extends CommandType> = { readonly [K in T]: CommandHandler<K> };
+
+/** `table`'s handler for `command`, bound to it; undefined when the table has none. */
+function boundHandler(
+  table: Partial<CommandHandlers<CommandType>>,
+  command: RuntimeCommand,
+): ((backend: AgentBackend) => unknown) | undefined {
+  if (!Object.hasOwn(table, command.type)) return undefined;
+  // A lookup by a union's tag loses the pairing between the tag and its variant; the table's
+  // type keeps each handler on its own variant.
+  const handler = table[command.type] as
+    ((backend: AgentBackend, cmd: RuntimeCommand) => unknown) | undefined;
+  return handler && ((backend) => handler(backend, command));
+}
 
 interface QueuedCompactCommand {
   message: RuntimeClientCommand;
@@ -84,96 +102,94 @@ export class SessionCommandCoordinator {
     });
   }
 
-  private static readonly SERVER_LOGIC_HANDLERS = new Map<string, BackendCommandHandler>([
-    ["get_state", (backend) => backend.getStateSnapshot()],
-    ["get_session_stats", (backend) => backend.getSessionStats()],
-    [
-      "get_prompt_section",
-      (backend, cmd) => backend.promptSection(readRequiredString(cmd.key, "key")),
-    ],
+  // `parseClientCommand` has checked each command's required fields (a server-authored one
+  // passes the same check in `SessionManager.runCommand`); they are trimmed here, as the check
+  // trimmed them. Optional fields arrive as sent, so they are still read tolerantly.
+  private static readonly SERVER_LOGIC_HANDLERS: CommandHandlers<
+    | "get_state"
+    | "get_session_stats"
+    | "get_prompt_section"
+    | "set_model"
+    | "set_thinking_level"
+    | "reload"
+    | "set_session_name"
+  > = {
+    get_state: (backend) => backend.getStateSnapshot(),
+    get_session_stats: (backend) => backend.getSessionStats(),
+    get_prompt_section: (backend, cmd) => backend.promptSection(cmd.key.trim()),
 
-    [
-      "set_model",
-      async (backend, cmd) => {
-        const model = composeModelId(
-          readRequiredString(cmd.provider, "provider"),
-          readRequiredString(cmd.modelId, "modelId"),
-        );
-        const persist = readOptionalBoolean(cmd.persist) === true;
-        const result = await backend.setModel(model, persist ? { persist: true } : undefined);
-        if (!result.success) {
-          throw new Error(result.error);
-        }
-        return result;
-      },
-    ],
+    set_model: async (backend, cmd) => {
+      const model = composeModelId(cmd.provider.trim(), cmd.modelId.trim());
+      const result = await backend.setModel(
+        model,
+        cmd.persist === true ? { persist: true } : undefined,
+      );
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+      return result;
+    },
 
-    [
-      "set_thinking_level",
-      async (backend, cmd) => {
-        const level = readThinkingLevel(cmd.level);
-        if (readOptionalBoolean(cmd.persist) === true) {
-          await backend.setThinkingLevel(level, { persist: true });
-        } else {
-          await backend.setThinkingLevel(level);
-        }
-        return { level };
-      },
-    ],
+    set_thinking_level: async (backend, cmd) => {
+      // The parser accepted the trimmed value as a thinking level.
+      const level = cmd.level.trim() as ThinkingLevel;
+      if (cmd.persist === true) {
+        await backend.setThinkingLevel(level, { persist: true });
+      } else {
+        await backend.setThinkingLevel(level);
+      }
+      return { level };
+    },
 
-    ["reload", (backend) => backend.reloadResources()],
+    reload: (backend) => backend.reloadResources(),
 
-    [
-      "set_session_name",
-      (backend, cmd) => {
-        const name = readRequiredString(cmd.name, "name");
-        backend.setSessionName(name);
-        return { name };
-      },
-    ],
-  ]);
+    set_session_name: (backend, cmd) => {
+      const name = cmd.name.trim();
+      backend.setSessionName(name);
+      return { name };
+    },
+  };
 
-  private static readonly SESSION_PASSTHROUGH_HANDLERS = new Map<string, BackendCommandHandler>([
-    ["get_messages", (session) => session.messages()],
-    ["get_fork_messages", async (session) => ({ messages: await session.forkMessages() })],
-    [
-      "get_session_tree",
-      async (session, cmd) => {
-        const tree = session.branchTree ? await session.branchTree() : session.sessionTree?.();
-        if (!tree) throw new Error("This session has no tree");
-        return serializeSessionTree(tree, readSessionTreeFilterMode(cmd.filterMode));
-      },
-    ],
-    [
-      "navigate_tree",
-      (session, cmd) =>
-        session.navigateTree(readRequiredString(cmd.targetId, "targetId"), {
-          summarize: readOptionalBoolean(cmd.summarize),
-          customInstructions: readOptionalString(cmd.customInstructions),
-          replaceInstructions: readOptionalBoolean(cmd.replaceInstructions),
-          label: readOptionalString(cmd.label),
-        }),
-    ],
-    ["get_commands", (session) => session.commands()],
-    [
-      "share_session",
-      (session, cmd) =>
-        shareSession(
-          session,
-          {},
-          {
-            action: readShareSessionAction(cmd),
-            redactionPolicy: readShareSessionRedactionPolicy(cmd),
-          },
-        ),
-    ],
+  private static readonly SESSION_PASSTHROUGH_HANDLERS: CommandHandlers<
+    | "get_messages"
+    | "get_fork_messages"
+    | "get_session_tree"
+    | "navigate_tree"
+    | "get_commands"
+    | "share_session"
+    | "compact"
+  > = {
+    get_messages: (session) => session.messages(),
+    get_fork_messages: async (session) => ({ messages: await session.forkMessages() }),
+    get_session_tree: async (session, cmd) => {
+      const tree = session.branchTree ? await session.branchTree() : session.sessionTree?.();
+      if (!tree) throw new Error("This session has no tree");
+      return serializeSessionTree(tree, readSessionTreeFilterMode(cmd.filterMode));
+    },
+    navigate_tree: (session, cmd) =>
+      session.navigateTree(cmd.targetId.trim(), {
+        summarize: readOptionalBoolean(cmd.summarize),
+        customInstructions: readOptionalString(cmd.customInstructions),
+        replaceInstructions: readOptionalBoolean(cmd.replaceInstructions),
+        label: readOptionalString(cmd.label),
+      }),
+    get_commands: (session) => session.commands(),
+    share_session: (session, cmd) =>
+      shareSession(
+        session,
+        {},
+        {
+          action: readShareSessionAction(cmd),
+          redactionPolicy: readShareSessionRedactionPolicy(cmd),
+        },
+      ),
 
-    ["compact", (session, cmd) => session.compact(readOptionalString(cmd.customInstructions))],
-  ]);
+    compact: (session, cmd) => session.compact(readOptionalString(cmd.customInstructions)),
+  };
 
   private static readonly ALLOWED_COMMANDS = new Set<string>([
-    ...SessionCommandCoordinator.SERVER_LOGIC_HANDLERS.keys(),
-    ...SessionCommandCoordinator.SESSION_PASSTHROUGH_HANDLERS.keys(),
+    ...Object.keys(SessionCommandCoordinator.SERVER_LOGIC_HANDLERS),
+    ...Object.keys(SessionCommandCoordinator.SESSION_PASSTHROUGH_HANDLERS),
   ]);
 
   isAllowedCommand(commandType: string): boolean {
@@ -191,15 +207,14 @@ export class SessionCommandCoordinator {
     return this.routeSdkCommand(active.sdkBackend, command, permit, onPreflightAccepted);
   }
 
-  async sendCommandAsync(key: string, command: Record<string, unknown>): Promise<unknown> {
+  async sendCommandAsync(key: string, command: RuntimeCommand): Promise<unknown> {
     const active = this.deps.getActiveSession(key);
     if (!active) {
       throw new Error("Session not active");
     }
 
-    const type = command.type as string;
-    assertIdleForCommand(active, type);
-    return this.executeCommand(active, type, command);
+    assertIdleForCommand(active, command.type);
+    return this.executeCommand(active, command);
   }
 
   resumeQueuedCompactions(key: string): void {
@@ -277,24 +292,27 @@ export class SessionCommandCoordinator {
 
   private async executeCommand(
     active: CommandSessionState,
-    type: string,
-    command: Record<string, unknown>,
+    command: RuntimeCommand,
   ): Promise<unknown> {
+    const type = command.type;
     if (type === "reload") {
       return active.sdkBackend.reloadResources(this.deps.reloadRuntimeConfig);
     }
 
-    const backendHandler = SessionCommandCoordinator.SERVER_LOGIC_HANDLERS.get(type);
+    const backendHandler = boundHandler(SessionCommandCoordinator.SERVER_LOGIC_HANDLERS, command);
     if (backendHandler) {
-      return backendHandler(active.sdkBackend, command);
+      return backendHandler(active.sdkBackend);
     }
 
-    const sessionHandler = SessionCommandCoordinator.SESSION_PASSTHROUGH_HANDLERS.get(type);
+    const sessionHandler = boundHandler(
+      SessionCommandCoordinator.SESSION_PASSTHROUGH_HANDLERS,
+      command,
+    );
     if (!sessionHandler) {
       throw new Error(`Unhandled SDK command: ${type}`);
     }
 
-    const result = await sessionHandler(active.sdkBackend, command);
+    const result = await sessionHandler(active.sdkBackend);
     if (
       type === "navigate_tree" &&
       active.cacheMissTracker &&
@@ -309,7 +327,7 @@ export class SessionCommandCoordinator {
     key: string,
     message: RuntimeClientCommand,
     requestId: string | undefined,
-    sendCommandAsync: (key: string, command: Record<string, unknown>) => Promise<unknown>,
+    sendCommandAsync: (key: string, command: RuntimeCommand) => Promise<unknown>,
   ): Promise<void> {
     const active = this.deps.getActiveSession(key);
     if (!active) {

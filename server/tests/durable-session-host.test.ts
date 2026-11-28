@@ -492,7 +492,7 @@ describe("durable SessionHost stores", () => {
     const stored = f.storage.getSession(session.id)!;
     stored.worktreeId = "wt_removed";
     f.storage.saveSession(stored);
-    const page = await f.manager.getServerDurableTracePage(session.id, {});
+    const page = await f.manager.durableAccess.getServerDurableTracePage(session.id, {});
     expect(page).not.toBeNull();
     expect(page?.trace).toEqual([]);
   });
@@ -523,7 +523,7 @@ describe("durable SessionHost stores", () => {
     });
 
     // The page route stores the image and sends its reference, never the bytes.
-    const page = await f.manager.getServerDurableTracePage(session.id, {});
+    const page = await f.manager.durableAccess.getServerDurableTracePage(session.id, {});
     expect(page).not.toBeNull();
     const user = page?.trace.find((event) => event.type === "user");
     expect(user?.text).toBe("look at this");
@@ -587,7 +587,7 @@ describe("durable SessionHost stores", () => {
       managers.push(restarted);
       await restarted.resumeDurableSessions();
       expect(restarted.isActive(session.id)).toBe(false);
-      expect(await restarted.getServerDurableTracePage(session.id, {})).not.toBeNull();
+      expect(await restarted.durableAccess.getServerDurableTracePage(session.id, {})).not.toBeNull();
       const reopened = await (
         await (restarted as unknown as { durableHarness: Promise<DurableHarness> }).durableHarness
       ).openHost(session.id);

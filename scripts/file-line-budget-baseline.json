@@ -145,11 +145,6 @@
       "owner": "server CLI",
       "reason": "The help table is also the flag allow-list, so one file stays the source of truth; the plan keeps it whole."
     },
-    "server/src/sessions.ts": {
-      "budget": 1502,
-      "owner": "session lifecycle",
-      "reason": "Session start, stop, restart and the durable harness wiring. Frozen at 1502 rather than trimming unrelated lines: the one line over 1500 hands the built-in plugin catalog reader to durable subagent spawns."
-    },
     "server/src/routes/registry.ts": {
       "budget": 1503,
       "owner": "route registry",

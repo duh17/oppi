@@ -640,7 +640,7 @@ export class BoundSessionStreamMux {
       if (full)
         for (const [id, stream] of [...conversationStreams])
           if (stream.full) stopConversationStream(id);
-      const stop = await this.ctx.sessions.attachConversationStream(
+      const stop = await this.ctx.sessions.durableAccess.attachConversationStream(
         targetSession,
         conversationId,
         request,
@@ -1079,10 +1079,11 @@ export class BoundSessionStreamMux {
               }
               const targetSession = this.ctx.storage.getSession(sessionId) ?? session;
               try {
-                const conversationId = await this.ctx.sessions.conversationStreamTarget(
-                  targetSession,
-                  msg,
-                );
+                const conversationId =
+                  await this.ctx.sessions.durableAccess.conversationStreamTarget(
+                    targetSession,
+                    msg,
+                  );
                 // One stream per conversation; a new attach replaces it.
                 await startConversationStream(targetSession, conversationId, msg);
               } catch (error) {
@@ -1116,7 +1117,7 @@ export class BoundSessionStreamMux {
               }
               let frame: ConversationStreamServerMessage;
               try {
-                frame = await this.ctx.sessions.olderConversationEntries(
+                frame = await this.ctx.sessions.durableAccess.olderConversationEntries(
                   this.ctx.storage.getSession(sessionId) ?? session,
                   msg,
                 );

@@ -20,6 +20,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `stream.ts` + `ws-message-handler.ts` | focused session and audio framing, fan-out, client-message routing | workspace lists |
 | `runtime-router.ts` | ownership dispatch (`SessionRuntimes`) | projection semantics |
 | `sessions.ts` + `session-*` | managed lifecycle, queue, stop, event translation | HTTP shaping |
+| `durable-session-access.ts` | durable trace, stream, fork | live state |
 | `pi-tui-mirror-runtime.ts` | bridge registration, takeover, queue, command proxying | Apple transport |
 | `session-sqlite-store.ts` + `local-sessions.ts` | read models, local JSONL catalog | command delivery |
 

@@ -102,19 +102,19 @@ export class SessionRuntimes implements AgentRuntimeTransport {
     sessionId: string,
     entryId: string,
   ): Promise<{ output: string } | null> {
-    return this.oppi.getServerDurableInputCardOutput(sessionId, entryId);
+    return this.oppi.durableAccess.getServerDurableInputCardOutput(sessionId, entryId);
   }
 
   /** The app's view of internal URL `url` (`viewInternalUrl`); null with no durable conversation. */
   viewInternalUrl(sessionId: string, url: string, from?: number): Promise<InternalUrlView | null> {
-    return this.oppi.withDurableConversation(sessionId, (harness, id) =>
+    return this.oppi.durableAccess.withDurableConversation(sessionId, (harness, id) =>
       viewInternalUrl(url, harness, id, from),
     );
   }
 
   /** Stops what `url` names (`stopInternalUrl`); null with no durable conversation. */
   stopInternalUrl(sessionId: string, url: string): Promise<string | undefined | null> {
-    return this.oppi.withDurableConversation(sessionId, (harness, id) =>
+    return this.oppi.durableAccess.withDurableConversation(sessionId, (harness, id) =>
       stopInternalUrl(url, harness, id),
     );
   }
@@ -123,22 +123,22 @@ export class SessionRuntimes implements AgentRuntimeTransport {
     sessionId: string,
     options: TracePageOptions,
   ): Promise<TracePageResult | null> {
-    return this.oppi.getServerDurableTracePage(sessionId, options);
+    return this.oppi.durableAccess.getServerDurableTracePage(sessionId, options);
   }
 
   getServerDurableToolOutput(
     sessionId: string,
     toolCallId: string,
   ): Promise<{ text: string; isError: boolean } | null> {
-    return this.oppi.getServerDurableToolOutput(sessionId, toolCallId);
+    return this.oppi.durableAccess.getServerDurableToolOutput(sessionId, toolCallId);
   }
 
   getServerDurableTraceOutline(sessionId: string): Promise<TraceOutlineResult | null> {
-    return this.oppi.getServerDurableTraceOutline(sessionId);
+    return this.oppi.durableAccess.getServerDurableTraceOutline(sessionId);
   }
 
   getServerDurableTrace(sessionId: string, view: "context" | "full"): Promise<TraceEvent[] | null> {
-    return this.oppi.getServerDurableTrace(sessionId, view);
+    return this.oppi.durableAccess.getServerDurableTrace(sessionId, view);
   }
 
   /** Startup belongs to Oppi, including a disconnected mirror promoted during open. */

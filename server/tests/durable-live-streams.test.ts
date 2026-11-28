@@ -235,9 +235,9 @@ describe("oppiHost().sessionLiveStreams(api, context)", () => {
     const frames: string[] = [];
     const session = f.storage.getSession(f.session.id)!;
     const attach = { type: "attach" } as const;
-    const stop = await f.manager.attachConversationStream(
+    const stop = await f.manager.durableAccess.attachConversationStream(
       session,
-      await f.manager.conversationStreamTarget(session, attach),
+      await f.manager.durableAccess.conversationStreamTarget(session, attach),
       attach,
       (frame) => frames.push(JSON.stringify(frame)),
     );
@@ -294,7 +294,7 @@ const GATE_PLUGIN = [
   "",
 ].join("\n");
 
-describe("SessionManager.durableToolRows (oppi stream show|hide)", () => {
+describe("DurableSessionAccess.durableToolRows (oppi stream show|hide)", () => {
   it("shows a stream under the running call's row until it is hidden or the call ends", async () => {
     const f = await fixture({ name: "gate-probe", source: GATE_PLUGIN, tool: "long_work" });
     await f.manager.startSession(f.session.id, f.workspace);
@@ -308,16 +308,16 @@ describe("SessionManager.durableToolRows (oppi stream show|hide)", () => {
     const snapshot = async (): Promise<string> => {
       const frames: string[] = [];
       const attach = { type: "attach" } as const;
-      const stop = await f.manager.attachConversationStream(
+      const stop = await f.manager.durableAccess.attachConversationStream(
         session,
-        await f.manager.conversationStreamTarget(session, attach),
+        await f.manager.durableAccess.conversationStreamTarget(session, attach),
         attach,
         (frame) => frames.push(JSON.stringify(frame)),
       );
       stop();
       return frames[0] ?? "";
     };
-    const rows = await f.manager.durableToolRows(f.session.id);
+    const rows = await f.manager.durableAccess.durableToolRows(f.session.id);
     const vm = { name: "vm", label: "VM" };
     // Nothing runs yet: no row to show it under.
     expect(rows.showLiveStream(vm)).toBeUndefined();
@@ -347,10 +347,10 @@ describe("SessionManager.durableToolRows (oppi stream show|hide)", () => {
 
   it("refuses a session that is not running", async () => {
     const f = await fixture({ name: "gate-probe", source: GATE_PLUGIN, tool: "long_work" });
-    await expect(f.manager.durableToolRows(f.session.id)).rejects.toMatchObject({
+    await expect(f.manager.durableAccess.durableToolRows(f.session.id)).rejects.toMatchObject({
       status: 409,
       message: `Session ${f.session.id} is not a running durable session`,
     });
-    await expect(f.manager.durableToolRows("missing")).rejects.toMatchObject({ status: 404 });
+    await expect(f.manager.durableAccess.durableToolRows("missing")).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -252,9 +252,11 @@ function makeService(
     },
     sessions: {
       runCommand,
-      forkServerDurableConversation,
-      deleteUnusedServerDurableStore: vi.fn(async () => false),
-      abortServerDurableWork: vi.fn(async () => {}),
+      durableAccess: {
+        forkServerDurableConversation,
+        deleteUnusedServerDurableStore: vi.fn(async () => false),
+        abortServerDurableWork: vi.fn(async () => {}),
+      },
       sendPrompt,
       startSession,
       stopSession,

@@ -416,6 +416,22 @@ describe("turn delivery idempotency", () => {
     expect(sdkBackend.session.compact).toHaveBeenCalledOnce();
   });
 
+  it("refuses a server-authored command with a blank required field, as a client's is refused", async () => {
+    const { manager, sdkBackend } = makeManagerHarness("ready");
+    const setSessionName = vi.spyOn(sdkBackend, "setSessionName");
+
+    await expect(
+      manager.runCommand("s1", { type: "navigate_tree", targetId: "   " }),
+    ).rejects.toThrow("Invalid payload: expected targetId");
+    await expect(
+      manager.runCommand("s1", { type: "set_session_name", name: " " }),
+    ).rejects.toThrow("Invalid payload: expected name");
+    expect(setSessionName).not.toHaveBeenCalled();
+
+    await manager.runCommand("s1", { type: "set_session_name", name: "  Renamed  " });
+    expect(setSessionName).toHaveBeenCalledWith("Renamed");
+  });
+
   it("still rejects navigate_tree while the session is busy", async () => {
     const { manager, events } = makeManagerHarness("busy");
 

@@ -13,16 +13,18 @@
 import { EventEmitter } from "node:events";
 
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { AgentRuntimeTransport, RuntimeClientCommand } from "./agent-runtime-transport.js";
+import type {
+  AgentRuntimeTransport,
+  RuntimeClientCommand,
+  RuntimeCommand,
+} from "./agent-runtime-transport.js";
+import { parseClientCommand } from "./session-command-parse.js";
 import type { HeldTurnInput } from "./agent-runtime-transport.js";
 import type { BackendRunState } from "./agent-backend.js";
 import { SessionRestartHold } from "./session-restart-hold.js";
 import { abandonQueuedResume, openQueuedStores } from "./session-restart-resume.js";
 import type {
   ChatAttachmentRef,
-  ConversationStreamAttach,
-  ConversationStreamOlder,
-  ConversationStreamServerMessage,
   ExtensionUISurfaceActionMessage,
   MessageQueueState,
   PromptContextItem,
@@ -36,7 +38,6 @@ import { recordOwnerStop } from "./durable-ui.js";
 import { WorkspaceRuntime, resolveRuntimeLimits } from "./workspace-runtime.js";
 import { type SessionBackendEvent } from "./pi-events.js";
 import { MobileRendererRegistry } from "./mobile-renderer.js";
-import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
   createSessionCoordinatorBundle,
@@ -57,14 +58,12 @@ import {
   settleExtensionUIRequest,
   type ExtensionUIResponse,
 } from "./extension-ui-state.js";
-import type { DurableSearchSource, SearchIndex } from "./search-index.js";
+import type { SearchIndex } from "./search-index.js";
 import { updateSearchIndexForSessionEvent } from "./session-search-indexing.js";
 import type { SessionRuntimeTransactionPermit } from "./session-runtime-transaction.js";
 import { SDK_RUNTIME_LIFECYCLE_TIMEOUT_MS, SdkBackend } from "./sdk-backend.js";
-import type { LiveEntryRendererSet, TraceEvent } from "./trace.js";
+import type { LiveEntryRendererSet } from "./trace.js";
 import { noticeSource, type NoticeSource } from "./notices.js";
-import type { TracePageOptions, TracePageResult } from "./trace-paging.js";
-import type { TraceOutlineResult } from "./trace-outline.js";
 import type { SessionStopTimers } from "./session-stop.js";
 import { sessionEventRingCapacity } from "./session-runtime-state.js";
 import { notifySandboxWorkspaceActivity } from "./workspace-sandbox-lifecycle.js";
@@ -88,20 +87,17 @@ type ActiveSession = SessionStartActiveSession;
 // ─── Session Manager ───
 
 import type { DurableExtensionReport, DurableHarness, SessionHost } from "./durable-harness.js";
-import type { DurableToolRows } from "./durable-classic-events.js";
-import { HttpStatusError } from "./http-status-error.js";
+import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
 import { loadedScreens, type ScreenHost } from "./plugin-screens.js";
 import { loadDurableHarness } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
-import { createDurableSearchSource } from "./durable-search-source.js";
 import {
   durableSessionConversations,
   durableStoreId,
   hasServerDurableBinding,
-  requireDurableStoreId,
 } from "./session-runtime-capabilities.js";
-import type { ConversationId, EntryId, Harness } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 
 export class SessionManager extends EventEmitter implements AgentRuntimeTransport {
   private readonly loadDurableHarness: () => Promise<DurableHarness>;
@@ -168,6 +164,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   private readonly mobileRenderers: MobileRendererRegistry;
   private mobileRenderersLoadStarted = false;
 
+  /** The durable read side (trace, stream, tool rows, fork, delete cleanup); callers use it directly. */
+  readonly durableAccess: DurableSessionAccess;
+
   private readonly broadcaster: SessionCoordinatorBundle["broadcaster"];
   private readonly stateCoordinator: SessionCoordinatorBundle["stateCoordinator"];
   private readonly commandCoordinator: SessionCoordinatorBundle["commandCoordinator"];
@@ -204,7 +203,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
           withIncomingWork: (sessionId, workspace, submit) =>
             this.withIncomingWork(sessionId, workspace, submit),
           onCreated: (session) => this.emit("session_created", session),
-          trace: (sessionId) => this.getServerDurableTrace(sessionId, "context"),
+          trace: (sessionId) => this.durableAccess.getServerDurableTrace(sessionId, "context"),
           getBuiltinPluginFacts: builtinPluginFacts,
         },
         surfacesFor: (sessionId) => this.surfacesFor(sessionId),
@@ -217,6 +216,13 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     const runtimeManager = new WorkspaceRuntime(resolveRuntimeLimits(config));
     this.runtimeManager = runtimeManager;
     this.mobileRenderers = new MobileRendererRegistry();
+    this.durableAccess = new DurableSessionAccess({
+      storage,
+      harness: () => this.durableHarness,
+      renderers: this.mobileRenderers,
+      entryRenderers: (sessionId) => this.getEntryRenderers(sessionId),
+      notices: (sessionId) => this.getNotices(sessionId),
+    });
 
     const bundle = createSessionCoordinatorBundle({
       storage,
@@ -273,7 +279,6 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       isClosed: () => this.closed,
       sendCommand: (key, command, permit, onPreflightAccepted) =>
         this.sendCommand(key, command, permit, onPreflightAccepted),
-      sendCommandAsync: (key, command) => this.sendCommandAsync(key, command),
       broadcast: (key, message) => this.broadcast(key, message),
       stopSession: (sessionId) => this.stopSession(sessionId),
       autoStopSession: (sessionId, guard) => this.autoStopSession(sessionId, guard),
@@ -616,87 +621,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return this.stateCoordinator.refreshSessionState(key, active as SessionStateActiveSession);
   }
 
-  /** Conversation id when this session is bound to a durable conversation. */
-  private boundConversationId(sessionId: string): ConversationId | undefined {
-    const session = this.storage.getSession(sessionId);
-    if (!session || !hasServerDurableBinding(session)) return undefined;
-    return session.serverDurable.conversationId as ConversationId;
-  }
-
-  /** Runs `read` against the session's durable conversation; null without one. */
-  async withDurableConversation<T>(
-    sessionId: string,
-    read: (harness: Harness, conversationId: ConversationId) => Promise<T>,
-  ): Promise<T | null> {
-    const session = this.storage.getSession(sessionId);
-    const conversationId = this.boundConversationId(sessionId);
-    if (!session || conversationId === undefined) return null;
-    return (await this.durableHarness).withSession(session, (harness) =>
-      read(harness, conversationId),
-    );
-  }
-
   /** The owner's Stop of a durable session (`recordOwnerStop`); auto-stop does not call it. */
   async recordOwnerStop(sessionId: string): Promise<void> {
-    await this.withDurableConversation(sessionId, recordOwnerStop);
-  }
-
-  async getServerDurableInputCardOutput(
-    sessionId: string,
-    entryId: string,
-  ): Promise<{ output: string } | null> {
-    return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-input-cards.js").then(({ readDurableInputCardOutput }) =>
-        readDurableInputCardOutput(harness, conversationId, entryId),
-      ),
-    );
-  }
-
-  async getServerDurableTracePage(
-    sessionId: string,
-    options: TracePageOptions,
-  ): Promise<TracePageResult | null> {
-    return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-history.js").then(({ readDurableTracePage }) => {
-        // Same media scope the full trace and the stream use: the session bound to the
-        // conversation, which is where the bytes are stored.
-        const session = this.storage.getSession(sessionId);
-        const media = session ? this.messageMediaScope(session, conversationId) : undefined;
-        return readDurableTracePage(harness, conversationId, {
-          ...options,
-          ...(media
-            ? { attachmentDataDir: media.dataDir, attachmentSessionId: media.sessionId }
-            : {}),
-          entryRenderers: this.getEntryRenderers(sessionId),
-          notices: this.getNotices(sessionId),
-        });
-      }),
-    );
-  }
-
-  /** Tool call `toolCallId`'s stored result; null without a durable conversation or that result. */
-  async getServerDurableToolOutput(
-    sessionId: string,
-    toolCallId: string,
-  ): Promise<{ text: string; isError: boolean } | null> {
-    return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-history.js").then(({ readDurableToolOutput }) =>
-        readDurableToolOutput(harness, conversationId, toolCallId),
-      ),
-    );
-  }
-
-  async getServerDurableTraceOutline(sessionId: string): Promise<TraceOutlineResult | null> {
-    return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-history.js").then(({ readDurableTraceOutline }) =>
-        readDurableTraceOutline(
-          harness,
-          conversationId,
-          this.mobileRenderer,
-          this.getEntryRenderers(sessionId),
-        ),
-      ),
-    );
+    await this.durableAccess.withDurableConversation(sessionId, recordOwnerStop);
   }
 
   /**
@@ -788,191 +715,19 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
-   * The conversation an `attach` on `session`'s socket streams: the session's own, or in `live`
-   * mode any conversation it owns, directly or through its children. Fails for a session that
-   * is not bound to a durable conversation, or a request for another session or for a
-   * conversation outside that subtree.
+   * Run a server-authored command (a fork's `navigate_tree`, a durable extension's session
+   * name) against an active session and await its result. It passes the same field check a
+   * client's command passes at its boundary (`parseClientCommand`), with the same message.
    */
-  async conversationStreamTarget(
-    session: Session,
-    request: ConversationStreamAttach,
-  ): Promise<number> {
-    const bound = this.boundConversationId(session.id);
-    const runtime = this.durableHarness;
-    if (bound === undefined) throw new Error("The conversation stream requires a durable session");
-    if (request.sessionId !== undefined && request.sessionId !== session.id)
-      throw new Error(`The conversation stream cannot target session ${request.sessionId}`);
-    const target = (request.conversationId ?? bound) as ConversationId;
-    if (target === bound) return bound;
-    if (request.mode !== "live")
-      throw new Error(`Conversation ${target} is not this session's conversation`);
-    const harness = await runtime;
-    const host = await harness.openHost(requireDurableStoreId(session));
-    if (!(await harness.boundThreads?.ownsWithin(host, bound, target)))
-      throw new Error(`Conversation ${target} is not in this session's thread`);
-    return target;
-  }
-
-  /**
-   * Where the media of a conversation's user messages and tool results is stored: the session
-   * bound to it, in the server's data directory, with the local folders a tool may hand an
-   * audio clip over from. Absent only when a conversation has no session to own them.
-   */
-  private messageMediaScope(
-    session: Session,
-    conversationId: number,
-  ): { dataDir: string; sessionId: string; trustedSourceRoots: string[] } | undefined {
-    const owner = this.storage.findSessionByDurableConversation(
-      requireDurableStoreId(session),
-      conversationId,
-    );
-    if (!owner) return undefined;
-    const stored = { dataDir: this.storage.getDataDir(), sessionId: owner.id };
-    return { ...stored, trustedSourceRoots: trustedSessionAttachmentSourceRoots() };
-  }
-
-  /**
-   * Attach a socket to conversation `conversationId`, which `conversationStreamTarget` allowed
-   * for this request. Sends the first frame before resolving; the returned function ends the
-   * stream.
-   */
-  async attachConversationStream(
-    session: Session,
-    conversationId: number,
-    request: ConversationStreamAttach,
-    send: (frame: ConversationStreamServerMessage) => void,
-  ): Promise<() => void> {
-    const host = await (await this.durableHarness).openHost(requireDurableStoreId(session));
-    const media = this.messageMediaScope(session, conversationId);
-    return host.transcript(conversationId as ConversationId, {
-      renderers: this.mobileRenderers,
-      ...(media ? { media } : {}),
-      notices: () => this.getNotices(session.id),
-      mode: request.mode ?? "full",
-      ...(request.afterEntryId !== undefined ? { afterEntryId: request.afterEntryId } : {}),
-      send,
-    });
-  }
-
-  /**
-   * The tool rows of a running durable session's conversation (`oppi stream show|hide`): a 409
-   * for any other session, which has no rows to show a stream under.
-   */
-  async durableToolRows(sessionId: string): Promise<DurableToolRows> {
-    const session = this.storage.getSession(sessionId);
-    if (!session) throw new HttpStatusError(404, `No session ${sessionId}`);
-    const conversationId = this.boundConversationId(sessionId);
-    const host =
-      conversationId === undefined
-        ? undefined
-        : await (await this.durableHarness).openHost(requireDurableStoreId(session));
-    const rows = conversationId === undefined ? undefined : host?.toolRows.get(conversationId);
-    if (!rows)
-      throw new HttpStatusError(409, `Session ${sessionId} is not a running durable session`);
-    return rows;
-  }
-
-  /** The conversation stream's `older` frame for the session's durable conversation. */
-  async olderConversationEntries(
-    session: Session,
-    request: ConversationStreamOlder,
-  ): Promise<Extract<ConversationStreamServerMessage, { type: "older" }>> {
-    const conversationId = this.boundConversationId(session.id);
-    if (conversationId === undefined)
-      throw new Error("The conversation stream requires a durable session");
-    const host = await (await this.durableHarness).openHost(requireDurableStoreId(session));
-    const media = this.messageMediaScope(session, conversationId);
-    return host.olderEntries(conversationId, {
-      renderers: this.mobileRenderers,
-      ...(media ? { media } : {}),
-      notices: this.getNotices(session.id),
-      beforeEntryId: request.beforeEntryId,
-      ...(request.limit !== undefined ? { limit: request.limit } : {}),
-    });
-  }
-
-  durableSearchSource(): DurableSearchSource {
-    return createDurableSearchSource(this.storage, () => this.durableHarness);
-  }
-
-  async getServerDurableTrace(
-    sessionId: string,
-    view: "context" | "full",
-  ): Promise<TraceEvent[] | null> {
-    return this.withDurableConversation(sessionId, (harness, conversationId) =>
-      import("./durable-history.js").then(({ readDurableTrace }) => {
-        const session = this.storage.getSession(sessionId);
-        const media = session ? this.messageMediaScope(session, conversationId) : undefined;
-        return readDurableTrace(
-          harness,
-          conversationId,
-          view,
-          this.getEntryRenderers(sessionId),
-          media,
-          this.getNotices(sessionId),
-        );
-      }),
-    );
-  }
-
-  /**
-   * Fork a bound server durable conversation at a trace/fork-point entry id. Resolves the new
-   * conversation id, or `undefined` when the entry is not part of the source's history.
-   */
-  async forkServerDurableConversation(
-    sessionId: string,
-    entryId: string,
-  ): Promise<ConversationId | undefined> {
-    const conversationId = this.boundConversationId(sessionId);
-    if (conversationId === undefined) {
-      throw new Error("Server durable fork requires a bound conversation");
-    }
-    // Trace entry ids are the decimal Durable entry ids.
-    if (!/^[1-9]\d*$/.test(entryId) || !Number.isSafeInteger(Number(entryId))) return undefined;
-    const session = this.storage.getSession(sessionId);
-    if (!session) throw new Error("Server durable fork requires a bound conversation");
-    return (await this.durableHarness).withSession(session, async (_harness, host) =>
-      (await host.controller(conversationId)).fork(Number(entryId) as EntryId),
-    );
-  }
-
-  /**
-   * Delete's end of a durable session's work: every task of its conversations, background jobs
-   * and their runners included, so none reports into a conversation whose Session is gone and
-   * starts a turn nobody watches. A session that never ran durable has none.
-   */
-  async abortServerDurableWork(session: Session): Promise<void> {
-    const ids = durableSessionConversations(session) as ConversationId[];
-    if (!ids.length || !durableStoreId(session)) return;
-    await (
-      await this.durableHarness
-    ).withSession(session, (_harness, host) =>
-      host.abortConversations(new Set(ids), { background: true }),
-    );
-  }
-
-  /**
-   * Delete durable store `storeId` once no session names it. One store holds a whole session
-   * tree (its root, the children it spawned, and forks), so it goes with the tree's last
-   * session. Resolves whether the store was deleted.
-   */
-  async deleteUnusedServerDurableStore(storeId: string): Promise<boolean> {
-    if (this.storage.hasDurableStoreSessions(storeId)) return false;
-    await (await this.durableHarness).deleteStore(storeId);
-    return true;
-  }
-
-  /**
-   * Run a SDK command against an active session and await response.
-   * Used by HTTP workflows (e.g. server-orchestrated fork/session operations).
-   */
-  async runCommand(sessionId: string, command: Record<string, unknown>): Promise<unknown> {
+  async runCommand(sessionId: string, command: RuntimeCommand): Promise<unknown> {
     const key = this.sessionKey(sessionId);
     if (!this.active.has(key)) {
       throw new Error(`Session not active: ${sessionId}`);
     }
 
-    return this.sendCommandAsync(key, { ...command });
+    const parsed = parseClientCommand(command);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return this.sendCommandAsync(key, command);
   }
 
   // ─── SDK Command Handlers ───
@@ -1033,7 +788,8 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   // ─── SDK Commands ───
 
   /**
-   * Send a fire-and-forget command to the SDK backend.
+   * Send a fire-and-forget command (a turn input or `abort`) to the session's backend, classic
+   * or durable.
    */
   sendCommand(
     key: string,
@@ -1047,10 +803,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
-   * Send a command to the SDK backend and await the result.
-   * Dispatches through the declarative SDK_HANDLERS map.
+   * Send a command to the session's backend, classic or durable, and await the result.
+   * Dispatches through `SessionCommandCoordinator`'s `SERVER_LOGIC_HANDLERS` and
+   * `SESSION_PASSTHROUGH_HANDLERS`.
    */
-  async sendCommandAsync(key: string, command: Record<string, unknown>): Promise<unknown> {
+  async sendCommandAsync(key: string, command: RuntimeCommand): Promise<unknown> {
     return this.commandCoordinator.sendCommandAsync(key, command);
   }
 

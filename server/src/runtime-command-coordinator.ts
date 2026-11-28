@@ -1,9 +1,9 @@
 import {
   runtimeCommandFailure,
   runtimeCommandSuccess,
-  toSdkCommandBag,
   unsupportedRuntimeCommandError,
   type RuntimeClientCommand,
+  type RuntimeCommand,
 } from "./agent-runtime-transport.js";
 import type { ServerMessage } from "./types.js";
 
@@ -11,7 +11,7 @@ export interface RuntimeCommandExecutionContext {
   commandType: string;
   request: RuntimeClientCommand;
   data: unknown;
-  executeCommand: (command: Record<string, unknown>) => Promise<unknown>;
+  executeCommand: (command: RuntimeCommand) => Promise<unknown>;
 }
 
 export interface RuntimeCommandCoordinatorDeps {
@@ -39,7 +39,7 @@ export class RuntimeCommandCoordinator {
     sessionId: string,
     message: RuntimeClientCommand,
     requestId: string | undefined,
-    executeCommand: (command: Record<string, unknown>) => Promise<unknown>,
+    executeCommand: (command: RuntimeCommand) => Promise<unknown>,
   ): Promise<void> {
     const commandType = message.type;
 
@@ -60,7 +60,7 @@ export class RuntimeCommandCoordinator {
     }
 
     try {
-      const data = await executeCommand(toSdkCommandBag(message));
+      const data = await executeCommand(message);
       const context: RuntimeCommandExecutionContext = {
         commandType,
         request: message,

@@ -11,7 +11,7 @@ import {
 } from "./agent-launch-service.js";
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { HttpStatusError } from "./http-status-error.js";
-import { RuntimeDisconnectedError } from "./agent-runtime-transport.js";
+import { RuntimeDisconnectedError, type RuntimeCommand } from "./agent-runtime-transport.js";
 import { isControlConversation, newControlSessionRow } from "./control-session.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import {
@@ -27,6 +27,7 @@ import {
 import { safeErrorMessage } from "./log-utils.js";
 import { isRequiredModelUnavailableError } from "./model-resolution.js";
 import { createLogger } from "./logger.js";
+import type { DurableSessionAccess } from "./durable-session-access.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { forkPiSessionFrom, resolveSdkSessionCwdAsync } from "./sdk-backend.js";
 import { deleteSessionAttachments } from "./session-attachments.js";
@@ -160,10 +161,11 @@ export interface SessionLifecycleServiceDeps {
         requestId?: string;
       },
     ): Promise<unknown>;
-    runCommand(sessionId: string, command: Record<string, unknown>): Promise<unknown>;
-    forkServerDurableConversation(sessionId: string, entryId: string): Promise<number | undefined>;
-    deleteUnusedServerDurableStore(storeId: string): Promise<boolean>;
-    abortServerDurableWork(session: Session): Promise<void>;
+    runCommand(sessionId: string, command: RuntimeCommand): Promise<unknown>;
+    durableAccess: Pick<
+      DurableSessionAccess,
+      "forkServerDurableConversation" | "deleteUnusedServerDurableStore" | "abortServerDurableWork"
+    >;
     stopSession(sessionId: string): Promise<void>;
     recordOwnerStop(sessionId: string): Promise<void>;
   };
@@ -703,7 +705,7 @@ export class SessionLifecycleService {
       if (latestSource.serverDurable?.conversationId === undefined) {
         throw new SessionLifecycleError("Source session has no durable conversation to fork", 409);
       }
-      forkConversationId = await this.deps.sessions.forkServerDurableConversation(
+      forkConversationId = await this.deps.sessions.durableAccess.forkServerDurableConversation(
         latestSource.id,
         params.entryId,
       );
@@ -894,7 +896,7 @@ export class SessionLifecycleService {
     const storeId = durableStoreId(session);
     if (storeId !== undefined) {
       try {
-        await this.deps.sessions.abortServerDurableWork(session);
+        await this.deps.sessions.durableAccess.abortServerDurableWork(session);
       } catch (error: unknown) {
         log.error("sessions.delete.durable_work_abort_failed", {
           sessionId: session.id,
@@ -933,7 +935,7 @@ export class SessionLifecycleService {
     // Removed after the row, so a failure leaves only an unreferenced store behind.
     if (storeId !== undefined) {
       try {
-        if (await this.deps.sessions.deleteUnusedServerDurableStore(storeId))
+        if (await this.deps.sessions.durableAccess.deleteUnusedServerDurableStore(storeId))
           log.info("sessions.delete.durable_store_deleted", { sessionId: session.id, storeId });
       } catch (error: unknown) {
         log.error("sessions.delete.durable_store_delete_failed", {

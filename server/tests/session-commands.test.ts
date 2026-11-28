@@ -819,20 +819,6 @@ describe("SessionCommandCoordinator", () => {
     });
   });
 
-  it("rejects navigate_tree when targetId is missing or blank", async () => {
-    const navigateTree = vi.fn();
-    const { coordinator } = makeCoordinator({ navigateTree } as unknown as AgentSession);
-
-    await expect(
-      coordinator.sendCommandAsync("s1", {
-        type: "navigate_tree",
-        targetId: "   ",
-      }),
-    ).rejects.toThrow("Invalid payload: expected targetId");
-
-    expect(navigateTree).not.toHaveBeenCalled();
-  });
-
   it("refreshes get_state after navigate_tree to sync branch identity", async () => {
     const { coordinator, broadcast } = makeCoordinator({} as AgentSession);
 

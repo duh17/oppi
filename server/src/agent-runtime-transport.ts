@@ -36,10 +36,11 @@ export type RuntimeClientCommand = Extract<
   }
 >;
 
-/** Convert a typed runtime command to the bag Pi SDK execute still requires. */
-export function toSdkCommandBag(command: RuntimeClientCommand): Record<string, unknown> {
-  return { ...command };
-}
+/**
+ * What a runtime executes: a client's command, or the `get_state` refresh the server sends
+ * itself after a `navigate_tree`.
+ */
+export type RuntimeCommand = RuntimeClientCommand | Extract<ClientMessage, { type: "get_state" }>;
 
 export interface RuntimePromptOptions {
   attachments?: ChatAttachmentRef[];

@@ -92,7 +92,6 @@ export interface SessionCoordinatorBundleDeps {
     permit?: SessionRuntimeTransactionPermit,
     onPreflightAccepted?: () => void,
   ) => void | Promise<unknown>;
-  sendCommandAsync: (key: string, command: Record<string, unknown>) => Promise<unknown>;
   broadcast: (key: string, message: ServerMessage) => void;
   stopSession: (sessionId: string) => Promise<void>;
   autoStopSession: SessionLifecycleCoordinatorDeps["autoStopSession"];

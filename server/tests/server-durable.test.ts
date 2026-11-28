@@ -54,6 +54,7 @@ import type { GondolinVm } from "../src/gondolin-ops.js";
 import { DurableBackend, DurableNotSupportedError } from "../src/durable-backend.js";
 import { Storage } from "../src/storage.js";
 import { SessionManager } from "../src/sessions.js";
+import { SessionRuntimes } from "../src/runtime-router.js";
 import type { WorkspaceRuntime } from "../src/workspace-runtime.js";
 import {
   DurableHarness,
@@ -1420,7 +1421,7 @@ describe("server durable managed runtime", () => {
         event.text?.includes(errorText) === true);
 
     async function failureCards(manager: SessionManager): Promise<TraceEvent[]> {
-      const trace = await manager.getServerDurableTrace(f.session.id, "full");
+      const trace = await manager.durableAccess.getServerDurableTrace(f.session.id, "full");
       expect(trace).not.toBeNull();
       return trace!.filter(isFailureCard);
     }
@@ -1442,7 +1443,7 @@ describe("server durable managed runtime", () => {
     expect(liveErrors()).toEqual([
       expect.objectContaining({ type: "error", error: expect.stringContaining(errorText) }),
     ]);
-    const full = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const full = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     const userIndex = full.findIndex(
       (event) => event.type === "user" && event.text === "fail this turn",
     );
@@ -1453,7 +1454,7 @@ describe("server durable managed runtime", () => {
     const pages: TraceEvent[] = [];
     let cursor: string | undefined;
     do {
-      const page = await f.manager.getServerDurableTracePage(f.session.id, {
+      const page = await f.manager.durableAccess.getServerDurableTracePage(f.session.id, {
         targetEvents: 2,
         cursor,
       });
@@ -1464,7 +1465,7 @@ describe("server durable managed runtime", () => {
     } while (cursor);
     expect(pages.filter(isFailureCard)).toHaveLength(1);
 
-    const outline = await f.manager.getServerDurableTraceOutline(f.session.id);
+    const outline = await f.manager.durableAccess.getServerDurableTraceOutline(f.session.id);
     expect(outline).not.toBeNull();
     const outlineCards = outline!.outline.entries.filter(
       (entry) => entry.kind === "custom" && entry.summary === "Run failed",
@@ -1499,13 +1500,13 @@ describe("server durable managed runtime", () => {
     managers.push(restarted);
     await restarted.resumeDurableSessions();
     expect(await failureCards(restarted)).toHaveLength(1);
-    const restartedOutline = await restarted.getServerDurableTraceOutline(f.session.id);
+    const restartedOutline = await restarted.durableAccess.getServerDurableTraceOutline(f.session.id);
     expect(
       restartedOutline!.outline.entries.filter(
         (entry) => entry.kind === "custom" && entry.summary === "Run failed",
       ),
     ).toHaveLength(1);
-    const restartedPage = await restarted.getServerDurableTracePage(f.session.id, {
+    const restartedPage = await restarted.durableAccess.getServerDurableTracePage(f.session.id, {
       targetEvents: 20,
     });
     expect(restartedPage!.trace.filter(isFailureCard)).toHaveLength(1);
@@ -1533,7 +1534,7 @@ describe("server durable managed runtime", () => {
     observed.unsubscribe();
     expect(f.storage.getSession(f.session.id)!.piSessionFile).toBeFalsy();
 
-    const trace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const trace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     const traced = (id: string) =>
       trace.find((event) => event.type === "toolResult" && event.toolCallId === id)!;
     expect(traced("read-long").output).toContain(lines.at(-1));
@@ -1543,7 +1544,7 @@ describe("server durable managed runtime", () => {
       {
         storage: f.storage,
         sessions: f.manager,
-        sessionRuntimes: f.manager,
+        sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
         ensureSessionContextWindow: (session: Session) => session,
       } as unknown as RouteContext,
       createRouteHelpers(),
@@ -1630,9 +1631,9 @@ describe("server durable managed runtime", () => {
     const frames: string[] = [];
     const session = f.storage.getSession(f.session.id)!;
     const attach = { type: "attach" } as const;
-    const stop = await f.manager.attachConversationStream(
+    const stop = await f.manager.durableAccess.attachConversationStream(
       session,
-      await f.manager.conversationStreamTarget(session, attach),
+      await f.manager.durableAccess.conversationStreamTarget(session, attach),
       attach,
       (frame) => frames.push(JSON.stringify(frame)),
     );
@@ -1851,7 +1852,7 @@ describe("server durable managed runtime", () => {
       );
     expect(reconcileScans().some((scan) => scan.cursor === undefined)).toBe(true);
     expect(
-      (await f.manager.getServerDurableTrace(f.session.id, "full"))!.filter(isCard),
+      (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!.filter(isCard),
     ).toHaveLength(1);
 
     taskScans.length = 0;
@@ -1863,7 +1864,7 @@ describe("server durable managed runtime", () => {
     ]);
     expect((resumed[0]!.cursor as { after: number }).after).toBeGreaterThan(0);
     expect(
-      (await f.manager.getServerDurableTrace(f.session.id, "full"))!.filter(isCard),
+      (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!.filter(isCard),
     ).toHaveLength(1);
   }, 20_000);
 
@@ -1942,7 +1943,7 @@ describe("server durable managed runtime", () => {
       event.presentation?.title === "Task failed" &&
       event.presentation.accent === "error" &&
       event.presentation.body === body;
-    const trace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const trace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     for (const body of faults) expect(trace.filter(isCard(body))).toHaveLength(1);
     expect(reconcileScans().some((scan) => scan.cursor === undefined)).toBe(true);
     const examined = Math.max(...taskIds.map(Number));
@@ -1958,7 +1959,7 @@ describe("server durable managed runtime", () => {
       { query: { conversationId: conversation.id }, cursor: { after: mark!.taskId } },
     ]);
     expect((resumed[0]!.cursor as { after: number }).after).toBeGreaterThan(0);
-    const retrace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const retrace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     for (const body of faults) expect(retrace.filter(isCard(body))).toHaveLength(1);
     const after = await harness.snapshot(FailureCardsDoc, conversation.id, context);
     expect(after!.taskId).toBeGreaterThanOrEqual(mark!.taskId);
@@ -2424,7 +2425,7 @@ describe("server durable managed runtime", () => {
       errorMessage: expect.stringContaining("invalid summary request"),
     });
     const trace = async (): Promise<TraceEvent[]> =>
-      (await f.manager.getServerDurableTrace(f.session.id, "full"))!.filter(
+      (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!.filter(
         (event) => event.presentation?.title === "Run failed",
       );
     const deadline = Date.now() + 8_000;
@@ -2541,7 +2542,7 @@ describe("server durable managed runtime", () => {
       expect(ends).toHaveLength(1);
       const service = new SessionTraceService({
         storage: f.storage,
-        sessionRuntimes: f.manager,
+        sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
         ensureSessionContextWindow: (session) => session,
         mobileRenderers: f.manager.mobileRenderer,
       });
@@ -2721,7 +2722,7 @@ describe("server durable managed runtime", () => {
       // A stopped session is not in the resume queue, so startup does not open
       // its store. The leftover job is fenced on the next open.
       if (stopped)
-        expect(await restarted.getServerDurableTracePage(f.session.id, {})).not.toBeNull();
+        expect(await restarted.durableAccess.getServerDurableTracePage(f.session.id, {})).not.toBeNull();
       root = (await harness.conversation(id, context))!;
       await harness.waitForTask(job.taskId, context);
       await root.waitForIdle(context);
@@ -2895,7 +2896,7 @@ describe("server durable managed runtime", () => {
         {
           storage: f.storage,
           sessions: f.manager,
-          sessionRuntimes: f.manager,
+          sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
           ensureSessionContextWindow: (session: Session) => session,
         } as unknown as RouteContext,
         createRouteHelpers(),
@@ -3803,7 +3804,7 @@ describe("server durable managed runtime", () => {
         (message) => message.type === "message_end" && message.role === "user",
       ),
     ).toMatchObject({ content: "Please fix these.", context });
-    const trace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const trace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     const user = trace.find((event) => event.type === "user")!;
     expect(user).toMatchObject({ text: "Please fix these.", context });
     expect(JSON.stringify(user)).not.toContain("<pane-context>");
@@ -4033,7 +4034,7 @@ describe("server durable managed runtime", () => {
       };
     }
     const context_ = async (f: Awaited<ReturnType<typeof fixture>>) =>
-      (await f.manager.getServerDurableTrace(f.session.id, "context"))!
+      (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "context"))!
         .filter((event) => event.type === "user" || event.type === "assistant")
         .map((event) => `${event.type}:${event.text}`);
 
@@ -4925,7 +4926,7 @@ describe("server durable managed runtime", () => {
       "second question",
       "third question",
     ]);
-    const sourceTrace = (await f.manager.getServerDurableTrace(f.session.id, "full"))!;
+    const sourceTrace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
     expect(sourceTrace.filter((event) => event.type === "user").map((event) => event.id)).toEqual(
       forkPoints.map((point) => point.entryId),
     );
@@ -4936,7 +4937,7 @@ describe("server durable managed runtime", () => {
       {
         storage: f.storage,
         sessions: f.manager,
-        sessionRuntimes: f.manager,
+        sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
         ensureSessionContextWindow: (session: Session) => session,
       } as unknown as RouteContext,
       createRouteHelpers(),
@@ -4969,7 +4970,7 @@ describe("server durable managed runtime", () => {
     expect(forked.piSessionFile).toBeUndefined();
 
     const forkTrace = async (manager: SessionManager) =>
-      (await manager.getServerDurableTrace(forked.id, "full"))!
+      (await manager.durableAccess.getServerDurableTrace(forked.id, "full"))!
         .filter((event) => event.type === "user" || event.type === "assistant")
         .map((event) => `${event.type}:${event.text}`);
     expect(await forkTrace(f.manager)).toEqual(["user:first question", "assistant:ANSWER_ONE"]);
@@ -4982,7 +4983,7 @@ describe("server durable managed runtime", () => {
       "assistant:FORK_ANSWER",
     ]);
     // The source neither saw the fork's turn nor lost its own history, and still runs.
-    expect(JSON.stringify(await f.manager.getServerDurableTrace(f.session.id, "full"))).toBe(
+    expect(JSON.stringify(await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))).toBe(
       sourceBefore,
     );
     await ask(f.manager, f.session.id, "source follow-up");
@@ -4994,7 +4995,7 @@ describe("server durable managed runtime", () => {
     expect(freshRes.statusCode).toBe(201);
     const fresh = (JSON.parse(freshRes.body) as { session: Session }).session;
     expect(
-      (await f.manager.getServerDurableTrace(fresh.id, "full"))!.filter(
+      (await f.manager.durableAccess.getServerDurableTrace(fresh.id, "full"))!.filter(
         (e) => e.type === "user" || e.type === "assistant",
       ),
     ).toEqual([]);
@@ -5019,7 +5020,7 @@ describe("server durable managed runtime", () => {
     expect(freshState.runtime).toEqual({ kind: "host" });
     await ask(f.manager, fresh.id, "fresh question");
     expect(
-      (await f.manager.getServerDurableTrace(fresh.id, "full"))!
+      (await f.manager.durableAccess.getServerDurableTrace(fresh.id, "full"))!
         .filter((e) => e.type === "user" || e.type === "assistant")
         .map((e) => `${e.type}:${e.text}`),
     ).toEqual(["user:fresh question", "assistant:FRESH_FORK_ANSWER"]);
@@ -5207,7 +5208,7 @@ describe("server durable managed runtime", () => {
     const { messages: points } = (await f.manager.runCommand(f.session.id, {
       type: "get_fork_messages",
     })) as { messages: Array<{ entryId: string; text: string }> };
-    const userRows = (await f.manager.getServerDurableTrace(f.session.id, "full"))!.filter(
+    const userRows = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!.filter(
       (event) => event.type === "user",
     );
     expect(points.map((point) => point.entryId)).toEqual(userRows.map((event) => event.id));
@@ -5215,7 +5216,7 @@ describe("server durable managed runtime", () => {
     expect(JSON.stringify(points)).not.toContain(bytes);
 
     // Each listed point forks: the image-only message branches before itself.
-    const forkId = await f.manager.forkServerDurableConversation(f.session.id, points[1]!.entryId);
+    const forkId = await f.manager.durableAccess.forkServerDurableConversation(f.session.id, points[1]!.entryId);
     expect(forkId).toBeDefined();
     const fork = (await harness.conversation(forkId!, context))!;
     expect((await fork.entries({}, 10, undefined, context)).items.map((e) => e.id)).toEqual([
@@ -6427,7 +6428,7 @@ describe("server durable managed runtime", () => {
     }, context);
     const service = new SessionTraceService({
       storage: f.storage,
-      sessionRuntimes: f.manager,
+      sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
       ensureSessionContextWindow: (session) => session,
       mobileRenderers: f.manager.mobileRenderer,
     });
@@ -6500,7 +6501,7 @@ describe("server durable managed runtime", () => {
     const resume = vi.spyOn(harness, "resume");
     const service = new SessionTraceService({
       storage: f.storage,
-      sessionRuntimes: f.manager,
+      sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
       ensureSessionContextWindow: (session) => session,
       mobileRenderers: f.manager.mobileRenderer,
     });
@@ -6559,7 +6560,7 @@ describe("server durable managed runtime", () => {
     await f.manager.startSession(f.session.id, f.workspace);
     const service = new SessionTraceService({
       storage: f.storage,
-      sessionRuntimes: f.manager,
+      sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
       ensureSessionContextWindow: (session) => session,
       mobileRenderers: f.manager.mobileRenderer,
     });
@@ -6734,13 +6735,13 @@ describe("server durable managed runtime", () => {
 
     it("reads trace history and resumes the bound conversation on DurableBackend", async () => {
       const f = await boundThenFlagOff();
-      const full = await f.manager.getServerDurableTrace(f.session.id, "full");
+      const full = await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full");
       expect(full?.filter((event) => event.type === "user").map((event) => event.text)).toEqual([
         "bound prompt",
       ]);
-      const page = await f.manager.getServerDurableTracePage(f.session.id, { targetEvents: 50 });
+      const page = await f.manager.durableAccess.getServerDurableTracePage(f.session.id, { targetEvents: 50 });
       expect(page?.trace.some((event) => event.type === "user")).toBe(true);
-      await expect(f.manager.getServerDurableTraceOutline(f.session.id)).resolves.not.toBeNull();
+      await expect(f.manager.durableAccess.getServerDurableTraceOutline(f.session.id)).resolves.not.toBeNull();
 
       const sdkCreate = vi.spyOn(SdkBackend, "create");
       await f.manager.startSession(f.session.id, f.workspace);

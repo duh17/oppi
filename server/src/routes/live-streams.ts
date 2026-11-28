@@ -127,7 +127,7 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
           helpers.error(res, 400, "sessionId is required");
           return true;
         }
-        const rows = await ctx.sessions.durableToolRows(sessionId);
+        const rows = await ctx.sessions.durableAccess.durableToolRows(sessionId);
         if (row[2] === "hide") {
           helpers.json(res, { stream: name, sessionId, hidden: rows.hideLiveStream(name) });
           return true;
