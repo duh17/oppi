@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHttpHooks, VM } from "@earendil-works/gondolin";
 import {
   buildVmHttpHooks,
@@ -167,6 +167,7 @@ describe("defaultVmFactory", () => {
     const skillMount = {
       hostPath: "/tmp/oppi-skill-deep-research",
       guestPath: `${overlayGuestPath}/skills/deep-research`,
+      resolvedPath: "/tmp/oppi-skill-deep-research",
     };
 
     await defaultVmFactory({
@@ -200,6 +201,54 @@ describe("defaultVmFactory", () => {
 
     const mounts = vi.mocked(VM.create).mock.calls.at(-1)?.[0]?.vfs?.mounts ?? {};
     expect(Object.keys(mounts)).toEqual([guestWorkspacePath]);
+  });
+
+  it("mounts a Skill where its links led, and not one retargeted before the VM is built", async () => {
+    vi.mocked(VM.create).mockResolvedValue({
+      exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
+      close: vi.fn(async () => undefined),
+    } as never);
+    // Not canonical on macOS (`/var` is a link), as a typed workspace folder may not be.
+    const root = mkdtempSync(join(tmpdir(), "oppi-skill-mounts-root-"));
+    try {
+      const hostCwd = join(root, "workspace");
+      const skills = join(hostCwd, ".pi", "skills");
+      mkdirSync(skills, { recursive: true });
+      for (const name of ["direct", "chained", "racing", "raced"]) {
+        mkdirSync(join(root, "shared", name), { recursive: true });
+      }
+      mkdirSync(join(root, "lib"));
+      symlinkSync(join(root, "shared", "direct"), join(skills, "direct"));
+      // A link whose text enters a folder and leaves it again, then a second link.
+      symlinkSync("../../../lib/../alias", join(skills, "chained"));
+      symlinkSync("shared/chained", join(root, "alias"));
+      symlinkSync(join(root, "shared", "racing"), join(skills, "racing"));
+      const local = new GondolinManager(async (options) => {
+        // Between the manager's walk and the mount, as a second VM or a host process could.
+        rmSync(join(skills, "racing"));
+        symlinkSync(join(root, "shared", "raced"), join(skills, "racing"));
+        return defaultVmFactory(options);
+      });
+
+      await local.ensureWorkspaceVm(
+        makeWorkspace({ id: "w1" }),
+        hostCwd,
+        undefined,
+        undefined,
+        "/g",
+      );
+
+      const mounts = vi.mocked(VM.create).mock.calls.at(-1)?.[0]?.vfs?.mounts ?? {};
+      expect(Object.keys(mounts).sort()).toEqual([
+        "/g",
+        "/g/.pi",
+        "/g/.pi/skills/chained",
+        "/g/.pi/skills/direct",
+      ]);
+      await local.stopAll();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   describe("host folders a mount contains", () => {
@@ -631,10 +680,11 @@ describe("workspace VM fingerprint reuse", () => {
       const ws = makeWorkspace({ id: "w1" });
 
       const first = await manager.ensureWorkspaceVm(ws, hostCwd, undefined, undefined, "/g");
-      const expected = [
-        { hostPath: join(skills, "alpha"), guestPath: "/g/.pi/skills/alpha" },
-        { hostPath: join(skills, "linked"), guestPath: "/g/.pi/skills/linked" },
-      ];
+      const expected = ["alpha", "linked"].map((name) => ({
+        hostPath: join(skills, name),
+        guestPath: `/g/.pi/skills/${name}`,
+        resolvedPath: realpathSync(join(skills, name)),
+      }));
       expect(calls[0]?.readonlyMounts).toEqual(expected);
       expect(first.skillMounts).toEqual(expected);
 
@@ -722,6 +772,64 @@ describe("workspace VM fingerprint reuse", () => {
       mkdirSync(join(outside, "skill"));
       symlinkSync(outside, join(hostCwd, "lib", "nested"));
       expect(await mounted()).toEqual(["out", "out-twice"].map((name) => join(skills, name)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not mount a .pi/skills entry that another sandbox's guest can change", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-skill-mounts-cross-"));
+    try {
+      // Sandbox B shares Skills from a folder that sandbox A's workspace contains.
+      const a = join(root, "a");
+      const b = join(root, "b");
+      const skills = join(b, ".pi", "skills");
+      const outside = join(root, "outside");
+      for (const dir of [
+        join(skills, "local"),
+        join(b, "skills", "kept"),
+        join(a, "agent-skills", "skills", "covered"),
+        join(a, ".pi", "skills", "hidden"),
+        join(a, "sub", ".pi", "skills", "nested"),
+        join(outside, "skill"),
+        join(outside, "private"),
+      ]) {
+        mkdirSync(dir, { recursive: true });
+      }
+      symlinkSync("../../skills/kept", join(skills, "kept"));
+      symlinkSync(join(outside, "skill"), join(skills, "out"));
+      // Into A's folder: straight, through the owner's own link outside, into the `.pi` that
+      // A's guest cannot touch, and into a `.pi` below a folder that it can rename.
+      symlinkSync("../../../a/agent-skills/skills/covered", join(skills, "covered"));
+      symlinkSync(join(outside, "alias"), join(skills, "covered-twice"));
+      symlinkSync(join(a, "agent-skills", "skills", "covered"), join(outside, "alias"));
+      symlinkSync(join(a, ".pi", "skills", "hidden"), join(skills, "a-hidden"));
+      symlinkSync(join(a, "sub", ".pi", "skills", "nested"), join(skills, "a-nested"));
+      const wsB = makeWorkspace({ id: "b", runtime: "sandbox", hostMount: b });
+      const mounted = async (others: Workspace[]): Promise<string[]> => {
+        const { factory, calls } = makeFactory();
+        const local = new GondolinManager(factory);
+        await local.ensureWorkspaceVm(wsB, b, undefined, undefined, "/g", () => [...others, wsB]);
+        await local.stopAll();
+        return (calls[0]?.readonlyMounts ?? []).map((mount) => basename(mount.guestPath));
+      };
+      const sandboxA = makeWorkspace({ id: "a", runtime: "sandbox", hostMount: a });
+      const owners = ["a-hidden", "kept", "local", "out"];
+
+      expect(await mounted([sandboxA])).toEqual(owners);
+      // A host workspace on the same folder has no guest.
+      expect(await mounted([{ ...sandboxA, runtime: "host" }])).toEqual(
+        [...owners, "a-nested", "covered", "covered-twice"].sort(),
+      );
+
+      // What A's guest can do: swap the shared Skill for a link to any host folder.
+      rmSync(join(a, "agent-skills", "skills", "covered"), { recursive: true });
+      symlinkSync(join(outside, "private"), join(a, "agent-skills", "skills", "covered"));
+      expect(await mounted([sandboxA])).toEqual(owners);
+
+      // A sandbox whose folder holds B's whole workspace can replace that too.
+      const around = makeWorkspace({ id: "around", runtime: "sandbox", hostMount: root });
+      expect(await mounted([around])).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

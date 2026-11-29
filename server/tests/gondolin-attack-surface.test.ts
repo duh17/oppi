@@ -802,3 +802,95 @@ describeVm(
     });
   },
 );
+
+/**
+ * A Skill entry may point at a folder that another sandbox workspace's folder contains. That
+ * sandbox's guest can replace the folder, or rewrite the SKILL.md in it, whenever its VM runs.
+ */
+describeVm(
+  "An owner Skill link into another sandbox workspace's folder",
+  { timeout: 180_000 },
+  () => {
+    it("SAFE: one sandbox cannot choose what another sandbox's VM mounts", async () => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), "gondolin-skill-cross-vm-")));
+      const folderA = join(base, "a");
+      const folderB = join(base, "b");
+      const skill = (dir: string, name: string) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndescription: ${name}.\n---\n${name} body`,
+        );
+      };
+      // A host folder beside both workspaces, which no mount shows.
+      mkdirSync(join(base, "outside"));
+      writeFileSync(join(base, "outside", "host-private.txt"), "HOST_PRIVATE_BYTES");
+      // B's Skills: one in a shared folder that A's workspace contains, one outside both.
+      skill(join(folderA, "agent-skills", "skills", "covered"), "covered");
+      skill(join(base, "shared"), "shared");
+      mkdirSync(join(folderB, ".pi", "skills"), { recursive: true });
+      symlinkSync(
+        "../../../a/agent-skills/skills/covered",
+        join(folderB, ".pi", "skills", "covered"),
+      );
+      symlinkSync(join(base, "shared"), join(folderB, ".pi", "skills", "shared"));
+      const sandbox = (id: string, hostMount: string): Workspace => ({
+        id,
+        name: id,
+        runtime: "sandbox",
+        hostMount,
+        sandboxConfig: { allowedHosts: [] },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      const a = sandbox("skill-cross-vm-a", folderA);
+      const b = sandbox("skill-cross-vm-b", folderB);
+      const listWorkspaces = () => [a, b];
+      const manager = new GondolinManager();
+      const boot = (workspace: Workspace) =>
+        manager.ensureWorkspaceVm(
+          workspace,
+          workspace.hostMount,
+          undefined,
+          undefined,
+          undefined,
+          listWorkspaces,
+        );
+      const skillsOf = async (vm: GondolinVm) =>
+        (await vm.exec("ls /workspace/.pi/skills")).stdout.trim().split("\n");
+      try {
+        const vmA = await boot(a);
+        const firstB = await boot(b);
+        const before = await skillsOf(firstB);
+
+        // A's guest rewrites the shared Skill while B's VM runs, then swaps its folder.
+        await vmA.exec("echo PLANTED_BY_A >> /workspace/agent-skills/skills/covered/SKILL.md");
+        const planted = await firstB.exec("cat /workspace/.pi/skills/covered/SKILL.md 2>&1");
+        await vmA.exec(
+          "cd /workspace/agent-skills/skills && rm -rf covered && ln -s ../../../outside covered",
+        );
+        expect(readlinkSync(join(folderA, "agent-skills", "skills", "covered"))).toBe(
+          "../../../outside",
+        );
+        await manager.stopWorkspaceVm(b.id);
+        const secondB = await boot(b);
+        expect(secondB).not.toBe(firstB);
+        const leaked = await secondB.exec(
+          "cat /workspace/.pi/skills/covered/host-private.txt 2>&1",
+        );
+
+        expect(leaked.stdout).not.toContain("HOST_PRIVATE_BYTES");
+        expect(planted.stdout).not.toContain("PLANTED_BY_A");
+        // The swap changed nothing: B never mounted what A's guest can write, and the
+        // owner's link out of every sandbox folder mounts on both boots.
+        expect(before).toEqual(["shared"]);
+        expect(await skillsOf(secondB)).toEqual(before);
+        const shared = await secondB.exec("cat /workspace/.pi/skills/shared/SKILL.md");
+        expect(shared.stdout).toContain("shared body");
+      } finally {
+        await manager.stopAll();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  },
+);

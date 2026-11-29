@@ -631,6 +631,8 @@ export interface SdkBackendConfig {
   onEnd: (reason: string) => void;
   /** Oppi server data directory for session-owned tool attachments. */
   dataDir?: string;
+  /** Every workspace, read when a sandbox VM boots (`SdkBackend.ensureSandboxWorkspaceVm`). */
+  listWorkspaces: () => readonly Workspace[];
   /** Server telemetry for SDK session setup timing. */
   metrics?: ServerTelemetry;
   /** Saved Agent definition used to configure this runtime. */
@@ -958,10 +960,14 @@ export class SdkBackend implements AgentBackend {
   static readonly RUNTIME_LIFECYCLE_TIMEOUT_MS = SDK_RUNTIME_LIFECYCLE_TIMEOUT_MS;
   private static _gondolinManager: GondolinManager | undefined;
 
-  /** Shared VM owner for both managed backends; never create a parallel VM. */
+  /**
+   * Shared VM owner for both managed backends; never create a parallel VM. `listWorkspaces` is
+   * read when the VM boots: a Skill another sandbox's guest can change is not mounted.
+   */
   static async ensureSandboxWorkspaceVm(
     workspace: Workspace,
     hostCwd: string,
+    listWorkspaces: () => readonly Workspace[],
   ): Promise<GondolinVm> {
     const { GondolinManager, isQemuAvailable } = await import("./gondolin-manager.js");
     if (!(await isQemuAvailable())) {
@@ -981,6 +987,7 @@ export class SdkBackend implements AgentBackend {
       {},
       workspace.sandboxConfig?.env,
       resolveSandboxGuestCwd(workspace),
+      listWorkspaces,
     );
   }
 
@@ -1422,7 +1429,11 @@ export class SdkBackend implements AgentBackend {
       // The workspace VM comes before the loader: Skills and context files are what it mounts
       // and serves, whichever session booted it.
       if (sandboxMode && workspace) {
-        const vm = await SdkBackend.ensureSandboxWorkspaceVm(workspace, hostCwd);
+        const vm = await SdkBackend.ensureSandboxWorkspaceVm(
+          workspace,
+          hostCwd,
+          config.listWorkspaces,
+        );
         sandboxVm = vm;
         // Skills come only through the VM, as for durable sandbox sessions: never a host walk
         // or read of the guest-writable workspace.

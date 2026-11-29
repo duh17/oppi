@@ -13,7 +13,13 @@ import type { CreateHttpHooksOptions, CreateHttpHooksResult } from "@earendil-wo
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isCredentialPath, type ProtectedRoots } from "./credential-paths.js";
 import type { Workspace } from "./types.js";
-import { GUEST_WORKSPACE, type GondolinVm, type ReadonlyMount } from "./gondolin-ops.js";
+import {
+  GUEST_WORKSPACE,
+  type GondolinVm,
+  type ReadonlyMount,
+  type SkillMount,
+} from "./gondolin-ops.js";
+import { resolveHostPath } from "./host.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
@@ -190,8 +196,8 @@ function sandboxPiOverlayHostDir(): string {
  */
 export function withSandboxPiOverlayMounts(
   guestWorkspacePath: string,
-  skillMounts: readonly ReadonlyMount[],
-): readonly ReadonlyMount[] {
+  skillMounts: readonly SkillMount[],
+): readonly (ReadonlyMount & Partial<SkillMount>)[] {
   if (skillMounts.length === 0) return skillMounts;
   const piGuestPath = sandboxPiOverlayGuestPath(guestWorkspacePath);
   return [{ hostPath: sandboxPiOverlayHostDir(), guestPath: piGuestPath }, ...skillMounts];
@@ -200,34 +206,70 @@ export function withSandboxPiOverlayMounts(
 /** More symlinks than a real Skill path crosses; a longer chain is a loop. */
 const MAX_SKILL_LINK_HOPS = 40;
 
+/** A sandbox workspace's folder, canonical, with what its mount hides from its guest. */
+interface GuestMount {
+  root: string;
+  shadow: SandboxMountShadow;
+}
+
+function guestMount(hostCwd: string): GuestMount {
+  return {
+    root: canonicalRealPath(hostCwd) ?? resolve(hostCwd),
+    shadow: sandboxMountShadow(hostCwd),
+  };
+}
+
+/** Whether the guest of `mount` can replace the entry at `place`: below its root, not hidden. */
+function guestCanReplace(place: string, { root, shadow }: GuestMount): boolean {
+  return (
+    place !== root && isPathWithinRoot(place, root) && !shadow({ path: relative(root, place) })
+  );
+}
+
 /**
- * Whether resolving `path` crosses a symlink the guest can make or retarget: one that sits in
- * the workspace mount at `root` (canonical) where `shadow` does not hide it. Also true when
- * the path does not resolve. Each name is checked in turn, the folders on the way included,
- * since the guest can swap a folder for a link as easily as the last name.
+ * The folder `path` leads to, link-free, or null when a sandbox guest has a say in that. Each
+ * name is checked in turn, the folders on the way included:
+ *
+ * - a symlink that `own`'s guest can make or retarget, since it can swap a folder for a link
+ *   as easily as the last name. A real folder of its own workspace is fine: that guest is
+ *   stopped while its VM boots, and what the folder holds is its to write anyway;
+ * - any entry, link or folder, that the guest of one of `others` can replace. That VM may be
+ *   running now, and can swap the folder or rewrite its files at any time.
+ *
+ * Also null when the path does not resolve.
+ *
+ * The walk must resolve as Gondolin resolves a mount root, which is Node's JS `realpathSync`:
+ * a link's text is joined to the link's folder by name, so `lib/../skills/k` never visits
+ * `lib`, and the walk starts over from `/`. `defaultVmFactory` compares the two results. A
+ * runtime whose `realpathSync` is native (bun) follows `lib` first and would disagree.
  */
-function crossesGuestLink(path: string, root: string, shadow: SandboxMountShadow): boolean {
+function ownerResolvedPath(
+  path: string,
+  own: GuestMount,
+  others: readonly GuestMount[],
+): string | null {
   const names = (place: string): string[] => place.split(sep).filter(Boolean);
   let pending = names(resolve(path));
   // Always link-free, so a link's `..` can be resolved against it by name.
   let current: string = sep;
   for (let hops = 0; ;) {
     const name = pending.shift();
-    if (name === undefined) return false;
+    if (name === undefined) return current;
     const entry = join(current, name);
     try {
-      if (!lstatSync(entry).isSymbolicLink()) {
+      const isLink = lstatSync(entry).isSymbolicLink();
+      // Compared as the volume spells its folders: `hostCwd` may be typed in another case.
+      const place = join(canonicalRealPath(current) ?? current, name);
+      if (others.some((mount) => guestCanReplace(place, mount))) return null;
+      if (!isLink) {
         current = entry;
         continue;
       }
-      // Compared as the volume spells its folders: `hostCwd` may be typed in another case.
-      const place = join(canonicalRealPath(current) ?? current, name);
-      if (isPathWithinRoot(place, root) && !shadow({ path: relative(root, place) })) return true;
-      if (++hops > MAX_SKILL_LINK_HOPS) return true;
+      if (guestCanReplace(place, own) || ++hops > MAX_SKILL_LINK_HOPS) return null;
       pending = [...names(resolve(current, readlinkSync(entry))), ...pending];
       current = sep;
     } catch {
-      return true;
+      return null;
     }
   }
 }
@@ -242,14 +284,24 @@ function crossesGuestLink(path: string, root: string, shadow: SandboxMountShadow
  * Where an entry leads is the owner's only while every link on the way is. An entry that
  * points into the workspace (`.pi/skills/x -> ../../skills/x`) mounts while `skills/x` is a
  * real folder there. Once the guest has made `skills` or `skills/x` a link, to `/` or anywhere
- * else, the entry is not mounted (`crossesGuestLink`): the mount would show the guest whatever
+ * else, the entry is not mounted (`ownerResolvedPath`): the mount would show the guest whatever
  * host folder it named.
+ *
+ * The same holds across VMs. `otherSandboxFolders` are the folders of every other sandbox
+ * workspace, running or not: an entry that lies in one, or is reached through one, is not
+ * mounted, because that guest could point it at any host folder or write the SKILL.md this
+ * VM's model reads. Not covered: a sandbox workspace created, or moved onto a mounted Skill,
+ * after this VM booted, until the next boot; and other host processes.
  */
-function sandboxSkillMounts(hostCwd: string, guestWorkspacePath: string): ReadonlyMount[] {
+function sandboxSkillMounts(
+  hostCwd: string,
+  guestWorkspacePath: string,
+  otherSandboxFolders: readonly string[],
+): SkillMount[] {
   const piDir = join(hostCwd, ".pi");
   const skillsDir = join(piDir, "skills");
-  const root = canonicalRealPath(hostCwd) ?? resolve(hostCwd);
-  const shadow = sandboxMountShadow(hostCwd);
+  const own = guestMount(hostCwd);
+  const others = otherSandboxFolders.map(guestMount);
   let names: string[];
   try {
     // The listing is the owner's only while `.pi` and `.pi/skills` are real directories. A
@@ -269,11 +321,13 @@ function sandboxSkillMounts(hostCwd: string, guestWorkspacePath: string): Readon
       // A broken symlink.
       return [];
     }
-    if (crossesGuestLink(hostPath, root, shadow)) {
+    const resolvedPath = ownerResolvedPath(hostPath, own, others);
+    if (resolvedPath === null) {
       log.warn("gondolin.skill_mount.guest_link", { skill: name });
       return [];
     }
-    return [{ hostPath, guestPath: posix.join(guestWorkspacePath, ".pi", "skills", name) }];
+    const guestPath = posix.join(guestWorkspacePath, ".pi", "skills", name);
+    return [{ hostPath, guestPath, resolvedPath }];
   });
 }
 
@@ -291,7 +345,7 @@ export interface VmFactoryOptions {
   /** Secret definitions for host-mediated HTTP injection. Keys are env var names. */
   secrets?: Record<string, VmSecretDefinition>;
   /** Host paths to mount read-only at their guest paths: the workspace `.pi/skills` entries. */
-  readonlyMounts?: readonly ReadonlyMount[];
+  readonlyMounts?: readonly SkillMount[];
   /** Non-secret guest env such as PATH or LANG. Do not put provider credentials here. */
   extraEnv?: Record<string, string>;
   /** Shown by `gondolin list`. Prefer the workspace id. */
@@ -390,8 +444,35 @@ function operationQueue(): OperationQueue {
   };
 }
 
-/** Provider methods that answer at once, so they cannot wait in a queue. */
-const UNQUEUED_METHOD = /Sync$|^watch|^unwatchFile$/;
+/**
+ * The provider operations that wait in the queue: Gondolin's asynchronous ones. Any other
+ * method answers at once (the `Sync` twins, watchers, a provider's own helpers) and is passed
+ * through, so a synchronous method Gondolin adds later does not start returning a Promise.
+ */
+const QUEUED_METHODS: ReadonlySet<string> = new Set([
+  "open",
+  "stat",
+  "lstat",
+  "readdir",
+  "mkdir",
+  "rmdir",
+  "unlink",
+  "rename",
+  "link",
+  "symlink",
+  "readlink",
+  "realpath",
+  "access",
+  "chmod",
+  "truncate",
+  "statfs",
+  "readFile",
+  "writeFile",
+  "appendFile",
+  "exists",
+  "copyFile",
+  "close",
+]);
 
 /**
  * `provider` with every asynchronous operation run through `queue`, one at a time.
@@ -405,7 +486,7 @@ const UNQUEUED_METHOD = /Sync$|^watch|^unwatchFile$/;
  * check and its system call see no other operation of the VM in between.
  *
  * Not covered: another process on the host, and a second VM whose mount overlaps this one.
- * The synchronous methods run unqueued; no guest request uses them.
+ * Only `QUEUED_METHODS` wait; no guest request uses the synchronous ones.
  */
 function serializedProvider<P extends object>(provider: P, queue: OperationQueue): P {
   return new Proxy(provider, {
@@ -414,7 +495,7 @@ function serializedProvider<P extends object>(provider: P, queue: OperationQueue
       // behind the operation they are part of.
       const value: unknown = Reflect.get(target, key, target);
       if (typeof value !== "function") return value;
-      if (typeof key !== "string" || UNQUEUED_METHOD.test(key)) return value.bind(target);
+      if (typeof key !== "string" || !QUEUED_METHODS.has(key)) return value.bind(target);
       return (...args: unknown[]) => queue(async () => Reflect.apply(value, target, args));
     },
   });
@@ -460,12 +541,20 @@ export async function defaultVmFactory(
     workspaceGuestPath,
     options.readonlyMounts ?? [],
   );
-  for (const { hostPath, guestPath } of readonlyMounts) {
+  for (const mount of readonlyMounts) {
+    const real = new RealFSProvider(mount.hostPath);
+    // The provider resolved the entry's links again, after the walk that approved it
+    // (`ownerResolvedPath`). Something on the host may have retargeted one in between, so a
+    // root that is not the folder the walk reached is left out.
+    if (mount.resolvedPath !== undefined && real.rootPath !== mount.resolvedPath) {
+      log.warn("gondolin.skill_mount.root_moved", { guestPath: mount.guestPath });
+      continue;
+    }
     // Skill directories hide the same secret-bearing names the workspace does: a Skill
     // folder can hold `.env` or a key, or be the workspace root itself.
-    mounts[guestPath] = serializedProvider(
-      new ShadowProvider(new ReadonlyProvider(new RealFSProvider(hostPath)), {
-        shouldShadow: sandboxMountShadow(hostPath),
+    mounts[mount.guestPath] = serializedProvider(
+      new ShadowProvider(new ReadonlyProvider(real), {
+        shouldShadow: sandboxMountShadow(real.rootPath),
         writeMode: "deny",
       }),
       queue,
@@ -538,7 +627,8 @@ export class GondolinManager {
    * different workspace cwd/host/env fingerprint closes the old VM and boots a new one.
    * The VM's `.pi/skills` mounts (`sandboxSkillMounts`) are read at boot and recorded on the
    * VM as `skillMounts`; they are not part of that identity, so a Skill added later appears
-   * at the next boot.
+   * at the next boot. `listWorkspaces` is read at each boot: the other sandbox workspaces'
+   * folders decide which Skills mount.
    */
   async ensureWorkspaceVm(
     workspace: Workspace,
@@ -546,6 +636,7 @@ export class GondolinManager {
     secrets?: Record<string, VmSecretDefinition>,
     extraEnv?: Record<string, string>,
     guestWorkspacePath?: string,
+    listWorkspaces?: () => readonly Workspace[],
   ): Promise<GondolinVm> {
     const id = workspace.id;
     const fingerprint = workspaceVmFingerprint({
@@ -574,12 +665,17 @@ export class GondolinManager {
     if (inflightAfterStop) return inflightAfterStop;
 
     // The boot registers its VM itself, so a stop that waited on `starting` finds it in `vms`.
-    const promise = this.startVm(workspace, hostCwd, secrets, extraEnv, guestWorkspacePath).then(
-      (vm) => {
-        this.vms.set(id, { vm, fingerprint });
-        return vm;
-      },
-    );
+    const promise = this.startVm(
+      workspace,
+      hostCwd,
+      secrets,
+      extraEnv,
+      guestWorkspacePath,
+      listWorkspaces,
+    ).then((vm) => {
+      this.vms.set(id, { vm, fingerprint });
+      return vm;
+    });
     this.starting.set(id, promise);
 
     try {
@@ -683,9 +779,17 @@ export class GondolinManager {
     secrets?: Record<string, VmSecretDefinition>,
     extraEnv?: Record<string, string>,
     guestWorkspacePath?: string,
+    listWorkspaces?: () => readonly Workspace[],
   ): Promise<GondolinVm & { close(): Promise<void> }> {
     const allowedHosts = workspace.sandboxConfig?.allowedHosts;
-    const readonlyMounts = sandboxSkillMounts(hostCwd, guestWorkspacePath ?? GUEST_WORKSPACE);
+    const otherSandboxFolders = (listWorkspaces?.() ?? [])
+      .filter((other) => other.runtime === "sandbox" && other.id !== workspace.id)
+      .map((other) => resolveHostPath(other.hostMount));
+    const readonlyMounts = sandboxSkillMounts(
+      hostCwd,
+      guestWorkspacePath ?? GUEST_WORKSPACE,
+      otherSandboxFolders,
+    );
     log.info("gondolin.vm_starting", {
       workspaceId: workspace.id,
       cwd: hostCwd,

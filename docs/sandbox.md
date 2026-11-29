@@ -94,5 +94,5 @@ Gondolin does not defend against a malicious host, VM escape bugs, other local u
 
 - **A command cannot reach a host:** add the host to **Allowed Hosts** and start a new session.
 - **A command cannot read `.env` or `.ssh`:** expected. Secret paths are hidden.
-- **A `.pi/skills` Skill is missing:** its entry is a link that leads through another link inside the workspace folder, which the agent can point anywhere. Link the Skill to a folder outside the workspace, or replace the links on its path with real folders. It returns the next time the VM starts.
+- **A `.pi/skills` Skill is missing:** its entry leads somewhere a sandbox agent can change. Either it goes through another link inside the workspace folder, which the agent can point anywhere, or the Skill lies in another sandbox workspace's folder, where that workspace's agent can replace it or rewrite its `SKILL.md`. Link the Skill to a folder outside every sandbox workspace's folder, or replace the links on its path inside this workspace with real folders. It returns the next time the VM starts.
 - **A file tool cannot read `/etc/passwd`:** expected. Use `bash` for the VM's own files.

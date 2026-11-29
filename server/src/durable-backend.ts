@@ -188,6 +188,8 @@ interface DurableBackendOptions {
    */
   getBuiltinPluginFacts?: () => Promise<readonly AgentBuiltinPluginFact[] | null>;
   dataDir: string;
+  /** Every workspace, read when a sandbox VM boots (`SdkBackend.ensureSandboxWorkspaceVm`). */
+  listWorkspaces: () => readonly Workspace[];
   persistBinding: () => void;
   onEvent: (event: SessionBackendEvent) => void;
   /** The run state session status follows (`AgentBackend.reportsRunState`). */
@@ -370,7 +372,7 @@ export class DurableBackend implements AgentBackend {
     const hostExtensionIds = sandbox ? (workspace.sandboxConfig?.hostExtensions ?? []) : [];
     // A sandbox's VM comes first: its Skills and context files are what it mounts and reads.
     const sandboxEnv = sandbox
-      ? await DurableBackend.sandboxEnv(workspace, hostCwd, cwd)
+      ? await DurableBackend.sandboxEnv(workspace, hostCwd, cwd, options.listWorkspaces)
       : undefined;
     const sandboxMcp =
       sandbox && workspace
@@ -890,8 +892,9 @@ export class DurableBackend implements AgentBackend {
     workspace: Workspace,
     hostCwd: string,
     cwd: string,
+    listWorkspaces: () => readonly Workspace[],
   ): Promise<GondolinExecutionEnv> {
-    const vm = await SdkBackend.ensureSandboxWorkspaceVm(workspace, hostCwd);
+    const vm = await SdkBackend.ensureSandboxWorkspaceVm(workspace, hostCwd, listWorkspaces);
     const probe = await vm.exec(["/usr/bin/setsid", "/bin/true"]);
     if (!probe.ok) throw new Error("Durable sandbox execution requires guest setsid");
     return new GondolinExecutionEnv(vm, workspace.id, cwd);

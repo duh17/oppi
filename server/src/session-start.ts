@@ -185,6 +185,7 @@ export class SessionStartCoordinator {
                   onEvent: (event) => this.deps.onPiEvent(key, event),
                   onEnd: (reason) => this.deps.onSessionEnd(key, reason),
                   dataDir: this.deps.storage.getDataDir(),
+                  listWorkspaces: () => this.deps.storage.listWorkspaces(),
                   getMobileOutputGuideSettings: () =>
                     this.deps.storage.getMobileOutputGuideSettings(),
                   mcpEnabled: () => featureOn(this.deps.storage.getConfig(), "mcp"),
@@ -316,6 +317,7 @@ export class SessionStartCoordinator {
         ? { getBuiltinPluginFacts: this.deps.getBuiltinPluginFacts }
         : {}),
       dataDir: this.deps.storage.getDataDir(),
+      listWorkspaces: () => this.deps.storage.listWorkspaces(),
       persistBinding: () => this.deps.persistSessionNow(key, session),
       onEvent: (event) => this.deps.onPiEvent(key, event),
       onRunState: (state) => this.deps.onRunState(key, state),

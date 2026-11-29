@@ -65,6 +65,12 @@ export interface ReadonlyMount {
   guestPath: string;
 }
 
+/** A `.pi/skills` entry to mount, with the folder its links led to when it was approved. */
+export interface SkillMount extends ReadonlyMount {
+  /** Link-free, as `GondolinManager`'s walk left it. A root that resolves elsewhere is not mounted. */
+  resolvedPath: string;
+}
+
 export interface GondolinFs {
   access(path: string, options?: { signal?: AbortSignal }): Promise<void>;
   rename?(source: string, destination: string, options?: { signal?: AbortSignal }): Promise<void>;
