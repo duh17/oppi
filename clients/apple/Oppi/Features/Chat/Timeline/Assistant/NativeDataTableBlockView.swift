@@ -33,7 +33,7 @@ import UIKit
 /// the last column.
 ///
 /// Inside a `::: {.stats}` div the same rows draw as headline stats instead
-/// (`LiveDocumentStatsView`). A table of a `source:` path shows "Load live
+/// (`LiveDocumentStatsView`). A table of a `datasource:` path shows "Load live
 /// data" until its document's live data is loaded, asks again as its answer
 /// ages (`LiveSourceRefresh`), and keeps its rows on screen while a control's
 /// new value is read.

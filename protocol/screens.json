@@ -1278,7 +1278,7 @@
               "kind": "markdown",
               "id": "document",
               "loadsLiveData": true,
-              "markdown": "---\ncontrols:\n  range: {type: range, default: 24h, options: [1h, 24h, 7d]}\n---\n\n```vega-lite\n{\"data\":{\"url\":\"source:sample/series.csv\"},\"mark\":\"line\",\"encoding\":{\"x\":{\"field\":\"t\",\"type\":\"temporal\"},\"y\":{\"field\":\"value\",\"type\":\"quantitative\"}}}\n```"
+              "markdown": "---\ncontrols:\n  range: {type: range, default: 24h, options: [1h, 24h, 7d]}\n---\n\n```vega-lite\n{\"data\":{\"url\":\"datasource:sample/series.csv\"},\"mark\":\"line\",\"encoding\":{\"x\":{\"field\":\"t\",\"type\":\"temporal\"},\"y\":{\"field\":\"value\",\"type\":\"quantitative\"}}}\n```"
             }
           ]
         }

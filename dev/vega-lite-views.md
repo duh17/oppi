@@ -4,7 +4,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 ## The contract
 
-`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, the languages that draw as linked tables and maps (`MarkdownDataKind`), and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it before a block is sent. Change all three together.
+`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, the languages that draw as linked tables and maps (`MarkdownDataKind`), and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it too. Change all three together.
 
 Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
 
@@ -32,7 +32,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 - A fence is read by its language alone (`MarkdownFence.language`).
-- A `source:` path (in `data.url` or an embed) is a plugin's read: `server/src/source-reads.ts` serves `GET /sources/{source}/{file}`; grammar in `protocol/live-documents.json` (`LiveDocumentGrammar`, contract-tested), guide `docs/extensions/sources.md`. `LiveDocumentSourcePath` is the grammar check, and the only way a request is built (`APIClient.sourceRead`, through `MarkdownResourceAccess.fetchSource`); the loader reads it like a file version, keyed by server, path and defaults, with its `max-age` as expiry.
+- A `datasource:` path (in `data.url` or an embed) is a plugin's read: `server/src/source-reads.ts` serves `GET /data-sources/{source}/{file}`; grammar in `protocol/live-documents.json` (`LiveDocumentGrammar`, contract-tested), guide `docs/extensions/data-sources.md`. `oppi datasource list` names them, with params and columns. `LiveDocumentSourcePath` is the grammar check, and the only way a request is built (`APIClient.sourceRead`, through `MarkdownResourceAccess.fetchSource`); the loader reads it like a file version, keyed by server, path and defaults, with its `max-age` as expiry.
 - `LiveDocumentModel` owns one shown document's "Load live data" and control values, carried as `MarkdownResourceAccess.Identity.liveData`, so blocks, prefetch and export read alike. Its hosts (`LiveDocumentHost`): the reader body, `PluginScreenMarkdownCell`, and `AssistantMarkdownContentView` (chat). `LiveDocumentYAML` reads `controls` from tree-sitter's YAML tree, in step with `scripts/vega-lite/controls.ts` (cases: `document.frontMatter`); `LiveDocumentControlBar` draws them; `LiveSourceRefresh` asks a block again as its answer ages; `LiveDocumentStatsView` draws a `.stats` div's table. Marks: `usermeta` (`VegaLiteSpec`), `.live` (`FlatSegment.applying`).
 - An embedded table or map file takes every embed's path: `MarkdownWikiLinkRewriter` makes a `MarkdownDataEmbed` after the origin check (Org's bare `[[file:x]]` arrives as `![](x)`), `FlatSegment` a `.dataTable(.file)` or `.geoJSONMap(.file)`, read by `VegaLiteChartLoader.loadTable` or `loadMap` (versioned like `data.url`; a map capped at the JSON budget).
 
@@ -65,15 +65,16 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - **Oppi themes the chart.** Colours stay out unless they carry meaning (`mark.color`, a threshold `range`).
 - **Frame it in the spec.** A block holds its spec laid out with no rows while its data loads (`VegaLiteChartLoader.frameSize`); a set `height`, a colour `scale.domain`, and a facet `sort` list of its values make that the drawn height, so nothing moves when it draws.
 
-## Check a block
+## The checker
+
+A repo tool for tests and review (the built-in pages' tests run it), not a writing step:
 
 ```sh
 bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from the file's folder
 bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
-bun scripts/vega-lite/check-view.ts --sources                       # what the running server offers
 ```
 
-It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`. It reads a `source:` path from the running server with the CLI's owner credentials (`sources.ts`), sending the document's control defaults (`controls.ts`); a bad name, parameter, column or control fails with the source's description.
+It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`. It reads a `datasource:` path from the running server with the CLI's owner credentials (`sources.ts`), sending the document's control defaults (`controls.ts`); a bad name, parameter, column or control fails with the data source's description.
 
 ::: {layout-ncol=2}
 ![[./runs/miles.csv]]

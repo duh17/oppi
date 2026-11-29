@@ -21,9 +21,9 @@ my-feature/
 `definePlugin` takes what the plugin offers:
 
 - `extension`: what sessions get, from `defineExtension`: tools, prompt sections, hooks, tasks, and panels. Its name is the plugin's switch (`oppi extensions disable <name>`).
-- `dataSources` (optional): the [sources](sources.md) documents read, from `defineDataSource`. They follow the extension's switch.
+- `dataSources` (optional): the [data sources](data-sources.md) documents read, from `defineDataSource`. They follow the extension's switch.
 
-Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) by name and adds `definePlugin`, sources, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders. `definePlugin` returns a Chord facet; a plugin that must also run code as it loads writes its facet with `defineFacet` instead.
+Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) by name and adds `definePlugin`, data sources, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders. `definePlugin` returns a Chord facet; a plugin that must also run code as it loads writes its facet with `defineFacet` instead.
 
 ## Examples
 
@@ -35,7 +35,7 @@ Oppi ships five example plugins, off until you turn one on with `oppi extensions
 | [`example-bookmarks`](https://github.com/duh17/oppi/tree/main/server/plugins/example-bookmarks) | Two tools that keep state in a durable document |
 | [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | A panel with a pill, a drawer, and a button that saves ([A panel plugin](native-ui.md#a-panel-plugin)) |
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A panel of [tiles](native-ui.md#tiles), drawn by a hook |
-| [`example-source`](https://github.com/duh17/oppi/tree/main/server/plugins/example-source) | Two [sources](sources.md) a document charts: rows and a map |
+| [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Two [data sources](data-sources.md) a document charts: rows and a map |
 
 To start from one, copy its folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and any document `kind`. A copy that keeps a built-in's names fails to load.
 

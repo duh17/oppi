@@ -312,9 +312,9 @@ describe("plugins from Pi packages", () => {
       "oppi-cached-compaction",
       "oppi-example-board",
       "oppi-example-bookmarks",
+      "oppi-example-datasource",
       "oppi-example-release-notes",
       "oppi-example-shelf",
-      "oppi-example-source",
       "probe",
       "subagents",
     ]);

@@ -148,20 +148,20 @@ beforeEach(() => {
 
 describe("usage sources", () => {
   it("counts a session once, on its local day in the reader's zone, one model across providers", async () => {
-    expect(await table("/sources/usage/daily.csv?tz=America/Los_Angeles")).toEqual([
+    expect(await table("/data-sources/usage/daily.csv?tz=America/Los_Angeles")).toEqual([
       ["day", "model", "value"],
       ["2026-11-26", "gpt-5.5", "2"],
       ["2026-11-28", "opus-4-6", "1"],
       ["2026-11-29", "opus-4-6", "3"],
     ]);
     // In UTC both Opus sessions fall on the 29th, as one bar; the free model has no cost.
-    expect(await table("/sources/usage/daily.csv?tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/daily.csv?tz=UTC")).toEqual([
       ["day", "model", "value"],
       ["2026-11-26", "gpt-5.5", "2"],
       ["2026-11-29", "opus-4-6", "4"],
     ]);
     // All of time, by sessions: the free model counts, and so does the month-old session.
-    expect(await table("/sources/usage/daily.csv?range=all&metric=sessions&tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/daily.csv?range=all&metric=sessions&tz=UTC")).toEqual([
       ["day", "model", "value"],
       ["2026-10-20", "opus-4-6", "1"],
       ["2026-11-26", "gpt-5.5", "1"],
@@ -171,27 +171,27 @@ describe("usage sources", () => {
   });
 
   it("totals the range with the trend of its later days against its earlier ones", async () => {
-    expect(await table("/sources/usage/totals.csv")).toEqual([
+    expect(await table("/data-sources/usage/totals.csv")).toEqual([
       ["key", "value", "detail"],
       ["Sessions", "4", "↗ 200% vs. first half"],
       ["Cost", "$6.00", "↗ 100% vs. first half"],
       ["Tokens", "12K", "↗ 2140% vs. first half"],
     ]);
     // Every source narrows by model and workspace name alike.
-    expect(await table("/sources/usage/totals.csv?model=opus-4-6&workspace=oppi")).toEqual([
+    expect(await table("/data-sources/usage/totals.csv?model=opus-4-6&workspace=oppi")).toEqual([
       ["key", "value", "detail"],
       ["Sessions", "2", ""],
       ["Cost", "$4.00", ""],
       ["Tokens", "11K", ""],
     ]);
-    expect(await table("/sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
+    expect(await table("/data-sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
       ["workspace", "sessions", "cost"],
       ["kypu", "1", "2"],
     ]);
   });
 
   it("lists models by their share of the chosen metric, leaving out those with none of it", async () => {
-    const byTokens = await table("/sources/usage/models.csv?metric=tokens");
+    const byTokens = await table("/data-sources/usage/models.csv?metric=tokens");
     expect(byTokens.map((row) => row.slice(0, 3))).toEqual([
       ["model", "provider", "share"],
       ["opus-4-6", "anthropic, openrouter", "94"],
@@ -200,33 +200,33 @@ describe("usage sources", () => {
     ]);
     expect(byTokens[1]?.slice(3, 6)).toEqual(["4", "11K", "2"]);
     expect(byTokens[1]?.[6]).toMatch(/^\d+% · R 9K · W /);
-    const byCost = await table("/sources/usage/models.csv");
+    const byCost = await table("/data-sources/usage/models.csv");
     expect(byCost.map((row) => row[0])).toEqual(["model", "opus-4-6", "gpt-5.5"]);
     expect(byCost[2]).toEqual(["gpt-5.5", "openai-codex", "33.3", "2", "500", "1", ""]);
   });
 
   it("offers the range's days newest first, and draws the chosen day or else the newest", async () => {
-    expect(await table("/sources/usage/days.csv?tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/days.csv?tz=UTC")).toEqual([
       ["day", "title"],
       ["2026-11-29", "Sun, Nov 29 · $4.00"],
       ["2026-11-26", "Thu, Nov 26 · $2.00"],
     ]);
-    expect(await table("/sources/usage/headlines.csv?metric=tokens&tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/headlines.csv?metric=tokens&tz=UTC")).toEqual([
       ["key", "value", "detail"],
       ["range", "12K", "Tokens · last 7 days"],
       ["day", "11K", "Sunday, Nov 29 · 3 sessions · $4.00"],
     ]);
-    expect(await table("/sources/usage/hours.csv?tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/hours.csv?tz=UTC")).toEqual([
       ["hour", "model", "value"],
       ["6", "opus-4-6", "1"],
       ["19", "opus-4-6", "3"],
     ]);
-    expect(await table("/sources/usage/sessions.csv?tz=UTC&top=2")).toEqual([
+    expect(await table("/data-sources/usage/sessions.csv?tz=UTC&top=2")).toEqual([
       ["time", "name", "model", "cost", "tokens", "workspace"],
       ["7:00 PM", "Fix the chart", "opus-4-6", "3", "10K", "oppi"],
       ["6:00 AM", "Session b2222222", "opus-4-6", "1", "1K", "oppi"],
     ]);
-    expect(await table("/sources/usage/sessions.csv?day=2026-11-26&tz=UTC")).toEqual([
+    expect(await table("/data-sources/usage/sessions.csv?day=2026-11-26&tz=UTC")).toEqual([
       ["time", "name", "model", "cost", "tokens", "workspace"],
       ["8:00 PM", "Sync runs", "gpt-5.5", "2", "500", "kypu"],
     ]);
@@ -236,15 +236,15 @@ describe("usage sources", () => {
     const error = async (path: string) =>
       (JSON.parse((await read(path)).body ?? "{}") as { error: { code: string; message: string } })
         .error;
-    expect(await error("/sources/usage/totals.csv?range=24h")).toEqual({
+    expect(await error("/data-sources/usage/totals.csv?range=24h")).toEqual({
       code: "refused",
       message: "range 24h: write days, weeks, months or years (7d, 30d, 90d, 1y) or all",
     });
-    expect(await error("/sources/usage/sessions.csv?tz=Mars/Base")).toEqual({
+    expect(await error("/data-sources/usage/sessions.csv?tz=Mars/Base")).toEqual({
       code: "refused",
       message: "tz Mars/Base is not a time zone: write one like America/Los_Angeles",
     });
-    expect(await error("/sources/usage/hours.csv?day=2026-13-45")).toEqual({
+    expect(await error("/data-sources/usage/hours.csv?day=2026-13-45")).toEqual({
       code: "refused",
       message: "day 2026-13-45 is not a date: write one like 2026-11-29",
     });
@@ -252,9 +252,9 @@ describe("usage sources", () => {
 });
 
 describe("Usage as a document", () => {
-  /** The `source:` paths a text names, by dataset, without their own parameters. */
+  /** The `datasource:` paths a text names, by dataset, without their own parameters. */
   const sourceOf = (url: string): (typeof USAGE_SOURCES)[number] => {
-    const name = /^source:([a-z/]+)\.csv/.exec(url)?.[1];
+    const name = /^datasource:([a-z/]+)\.csv/.exec(url)?.[1];
     const source = USAGE_SOURCES.find((candidate) => candidate.name === name);
     expect(source, url).toBeDefined();
     return source!;
@@ -313,9 +313,9 @@ describe("Usage as a document", () => {
   it("titles the day and hour charts with rows the headlines source answers", async () => {
     const keys = [...USAGE_DOCUMENT.matchAll(/"headline":\{"url":"([^"]+)","key":"([^"]+)"\}/g)];
     expect(keys.map((match) => match[2])).toEqual(["range", "day"]);
-    const answered = (await table("/sources/usage/headlines.csv")).map((row) => row[0]);
+    const answered = (await table("/data-sources/usage/headlines.csv")).map((row) => row[0]);
     for (const [, url, key] of keys) {
-      expect(url).toBe("source:usage/headlines.csv");
+      expect(url).toBe("datasource:usage/headlines.csv");
       expect(answered).toContain(key);
     }
   });

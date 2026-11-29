@@ -483,7 +483,7 @@ export class PluginHost {
         return entries.sort((a, b) => a.order - b.order);
       },
     });
-    // Any plugin may add a source; it follows its plugin's extension switch, and a name another
+    // Any plugin may add a data source; it follows its plugin's extension switch, and a name another
     // plugin earlier in install order holds is a reported conflict.
     host.serve(DataSources, {
       compose: (table, { report }) => {
@@ -496,7 +496,7 @@ export class PluginHost {
           const extension = extensions.get(plugin);
           if (!Array.isArray(value)) {
             report({
-              message: "DataSources: a plugin contributes its sources as one list",
+              message: "DataSources: a plugin contributes its data sources as one list",
               plugins: [plugin],
             });
             continue;
@@ -510,7 +510,7 @@ export class PluginHost {
                 : undefined);
             if (problem)
               report({
-                message: `Source ${JSON.stringify((definition as Partial<DataSourceDefinition>)?.name)}: ${problem}`,
+                message: `Data source ${JSON.stringify((definition as Partial<DataSourceDefinition>)?.name)}: ${problem}`,
                 plugins: [plugin],
               });
             else sources.push({ definition, extension: extension as string });
@@ -1142,10 +1142,10 @@ function contributionOf(facet: Facet<chord.Principal>): {
   facet.setup(host, self);
   if (contributed === undefined) {
     if (!contributes) throw new Error("The facet contributes nothing");
-    // A source follows its extension's switch: without one it could never be turned off.
+    // A data source follows its extension's switch: without one it could never be turned off.
     if (contributesSource)
       throw new Error(
-        "A plugin that contributes a source must contribute its extension too (defineExtension), so it can be turned off",
+        "A plugin that contributes a data source must contribute its extension too (defineExtension), so it can be turned off",
       );
     return { runtimes: [] };
   }

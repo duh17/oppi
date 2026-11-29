@@ -18,7 +18,7 @@ struct LiveDocumentReaderTests {
         # Server load
 
         ```vega-lite
-        {"name": "cpu", "data": {"url": "source:metrics/series.csv"}, "height": 100, "mark": "line", "encoding": {"x": {"field": "t", "type": "temporal"}, "y": {"field": "host_cpu", "type": "quantitative"}}}
+        {"name": "cpu", "data": {"url": "datasource:metrics/series.csv"}, "height": 100, "mark": "line", "encoding": {"x": {"field": "t", "type": "temporal"}, "y": {"field": "host_cpu", "type": "quantitative"}}}
         ```
         """
 

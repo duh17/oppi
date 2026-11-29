@@ -2,20 +2,20 @@ import { listSources, SourceReader } from "../source-reads.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 /**
- * Live-document sources: `GET /sources` lists the enabled sources with their parameters and
- * columns, and `GET /sources/{source}/{file}` serves one read (`source-reads.ts`) as CSV or
- * GeoJSON, a 304, or `{ error: { code, message, param? } }`. Owner routes: the owner and paired
- * devices. A disabled extension's sources are absent from both.
+ * Data sources for live documents: `GET /data-sources` lists the enabled data sources with their
+ * parameters and columns, and `GET /data-sources/{source}/{file}` serves one read
+ * (`source-reads.ts`) as CSV or GeoJSON, a 304, or `{ error: { code, message, param? } }`. Owner
+ * routes: the owner and paired devices. A disabled extension's data sources are absent from both.
  */
 export function createSourceRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
   const reader = new SourceReader();
   return async ({ method, path, url, req, res }) => {
     if (method !== "GET") return false;
-    if (path === "/sources") {
+    if (path === "/data-sources") {
       helpers.compressedJson(req, res, listSources(await ctx.sessions.pluginSources()));
       return true;
     }
-    const match = /^\/sources\/([^/]+)\/([^/]+)$/.exec(path);
+    const match = /^\/data-sources\/([^/]+)\/([^/]+)$/.exec(path);
     if (!match) return false;
     const ifNoneMatch = req.headers["if-none-match"];
     const answer = await reader.read(await ctx.sessions.pluginSources(), {

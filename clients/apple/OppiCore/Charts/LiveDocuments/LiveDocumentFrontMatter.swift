@@ -1,7 +1,7 @@
 import Foundation
 
 /// One control of a live document: a named choice the person makes in the
-/// document's bar, whose value every `source:` read of the document sends as
+/// document's bar, whose value every `datasource:` read of the document sends as
 /// the default for the parameter of the same name (a block's own `?range=7d`
 /// wins). The three kinds are the whole vocabulary; nothing here knows a
 /// control by its name.
@@ -72,7 +72,7 @@ struct LiveDocumentControl: Equatable, Sendable {
 /// controls:
 ///   range:  {type: range, default: 24h, options: [1h, 24h, 7d, 30d]}
 ///   period: {type: period, default: auto, options: [1m, 5m, 1h]}
-///   model:  {type: pick, from: "source:usage/models.csv", value: id, title: name, all: All models}
+///   model:  {type: pick, from: "datasource:usage/models.csv", value: id, title: name, all: All models}
 /// ---
 /// ```
 ///

@@ -134,7 +134,7 @@ final class LiveDocumentControlBar: UIView {
             self?.model?.loadLiveData()
         })
         button.accessibilityIdentifier = "document.loadLiveData"
-        button.accessibilityHint = String(localized: "Reads this document's sources from the server")
+        button.accessibilityHint = String(localized: "Reads this document's data sources from the server")
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         loadButton = button
         return button

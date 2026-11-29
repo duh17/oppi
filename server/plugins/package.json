@@ -22,7 +22,7 @@
       "./example-bookmarks",
       "./example-board",
       "./example-shelf",
-      "./example-source",
+      "./example-datasource",
       "./example-release-notes"
     ]
   }

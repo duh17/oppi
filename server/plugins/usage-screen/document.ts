@@ -12,7 +12,7 @@ const fence = (json: object): string => "```vega-lite\n" + JSON.stringify(json) 
 
 /** A chart's headline: a row of `usage/headlines`, the range's total or the chosen day's. */
 const headline = (key: "range" | "day"): object => ({
-  headline: { url: "source:usage/headlines.csv", key },
+  headline: { url: "datasource:usage/headlines.csv", key },
 });
 
 /**
@@ -39,7 +39,7 @@ const DAILY = fence({
   name: "daily",
   title: "By day and model",
   usermeta: headline("range"),
-  data: { url: "source:usage/daily.csv" },
+  data: { url: "datasource:usage/daily.csv" },
   height: 220,
   mark: "bar",
   encoding: {
@@ -51,7 +51,7 @@ const DAILY = fence({
 const MODELS = fence({
   name: "models",
   title: "Share by model",
-  data: { url: "source:usage/models.csv" },
+  data: { url: "datasource:usage/models.csv" },
   height: 160,
   mark: "bar",
   encoding: {
@@ -73,7 +73,7 @@ const HOURLY = fence({
   name: "hours",
   title: "By hour and model",
   usermeta: headline("day"),
-  data: { url: "source:usage/hours.csv" },
+  data: { url: "datasource:usage/hours.csv" },
   height: 160,
   mark: "bar",
   encoding: {
@@ -100,20 +100,20 @@ export const USAGE_DOCUMENT =
       "controls:",
       "  range:     {type: range, default: 7d, options: [7d, 30d, 90d, 1y, all]}",
       "  metric:    {type: pick, default: cost, options: [cost, tokens, sessions]}",
-      '  model:     {type: pick, from: "source:usage/models.csv", value: model, all: All models}',
-      '  workspace: {type: pick, from: "source:usage/workspaces.csv", value: workspace, all: All workspaces}',
-      '  day:       {type: pick, from: "source:usage/days.csv", value: day, title: title}',
+      '  model:     {type: pick, from: "datasource:usage/models.csv", value: model, all: All models}',
+      '  workspace: {type: pick, from: "datasource:usage/workspaces.csv", value: workspace, all: All workspaces}',
+      '  day:       {type: pick, from: "datasource:usage/days.csv", value: day, title: title}',
       "---",
     ].join("\n"),
-    ["::: {.stats}", "![](source:usage/totals.csv)", ":::"].join("\n"),
+    ["::: {.stats}", "![](datasource:usage/totals.csv)", ":::"].join("\n"),
     DAILY,
     "### Models",
     MODELS,
-    "![](source:usage/models.csv)",
+    "![](datasource:usage/models.csv)",
     "### Workspaces",
-    "![](source:usage/workspaces.csv)",
+    "![](datasource:usage/workspaces.csv)",
     "### The Chosen Day",
     "The day the **Day** control picks: the newest day with a session until you choose another.",
     HOURLY,
-    "![](source:usage/sessions.csv)",
+    "![](datasource:usage/sessions.csv)",
   ].join("\n\n") + "\n";

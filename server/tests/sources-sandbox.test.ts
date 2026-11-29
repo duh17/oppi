@@ -73,7 +73,7 @@ describeVm("sources from a sandbox", { timeout: 120_000 }, () => {
     ];
     for (const host of targets) {
       const result = await vm.exec(
-        `curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://${host}:${port}/sources || true`,
+        `curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://${host}:${port}/data-sources || true`,
       );
       // No answer, or the sandbox's own refusal: never the host server's 200.
       expect(result.stdout.trim(), host).toMatch(/^(000|[45]\d\d)$/);

@@ -97,12 +97,12 @@ describe("sources in the plugin host", () => {
   });
 });
 
-describe("example-source, on and off", () => {
+describe("example-datasource, on and off", () => {
   it(
-    "is off by default, reads once enabled, and answers unknown_source again once disabled",
+    "is off by default, reads once enabled, and answers unknown_data_source again once disabled",
     async () => {
       const runtime = new DurableHarness(
-        join(makeTempDir("oppi-example-source-"), "data"),
+        join(makeTempDir("oppi-example-datasource-"), "data"),
         BUILT_IN_PLUGINS_DIR,
       );
       closers.push(() => runtime.closeAll());
@@ -141,19 +141,22 @@ describe("example-source, on and off", () => {
         return { status, body };
       };
 
-      const off = await get("/sources/example/waves.csv?range=1h");
+      const off = await get("/data-sources/example/waves.csv?range=1h");
       expect(off.status).toBe(404);
       expect(JSON.parse(off.body)).toEqual({
-        error: { code: "unknown_source", message: 'no source "example/waves" on this server' },
+        error: {
+          code: "unknown_data_source",
+          message: 'no data source "example/waves" on this server',
+        },
       });
       // The list holds the sources of every extension that is on: Server Metrics' and Usage's
       // ship on.
       const listed = async () =>
         (
-          JSON.parse((await get("/sources")).body) as {
-            sources: { name: string; extension: string }[];
+          JSON.parse((await get("/data-sources")).body) as {
+            dataSources: { name: string; extension: string }[];
           }
-        ).sources.map((source) => [source.name, source.extension]);
+        ).dataSources.map((source) => [source.name, source.extension]);
       const metrics = [
         ["metrics/now", "server-telemetry"],
         ["metrics/series", "server-telemetry"],
@@ -170,30 +173,30 @@ describe("example-source, on and off", () => {
       ].map((dataset) => [`usage/${dataset}`, "server-usage"]);
       expect(await listed()).toEqual([...metrics, ...usage]);
 
-      switches = { enabled: ["example-source"] };
+      switches = { enabled: ["example-datasource"] };
       expect(await listed()).toEqual([
-        ["example/places", "example-source"],
-        ["example/waves", "example-source"],
+        ["example/places", "example-datasource"],
+        ["example/waves", "example-datasource"],
         ...metrics,
         ...usage,
       ]);
       switches = {
-        enabled: ["example-source"],
+        enabled: ["example-datasource"],
         disabled: ["server-telemetry", "server-usage"],
       };
       expect((await listed()).map(([name]) => name)).toEqual(["example/places", "example/waves"]);
-      const on = await get("/sources/example/waves.csv?range=1h&period=5m");
+      const on = await get("/data-sources/example/waves.csv?range=1h&period=5m");
       expect(on.status).toBe(200);
       expect(on.body.split("\n")[0]).toBe("t,wave,trend");
       // An hour of 5-minute rows from a period boundary: 12, or 13 when now is mid-period.
       expect([13, 14]).toContain(on.body.trim().split("\n").length);
-      const refused = await get("/sources/example/waves.csv?range=1y");
+      const refused = await get("/data-sources/example/waves.csv?range=1y");
       expect(JSON.parse(refused.body)).toEqual({
         error: { code: "refused", message: "range 1y: at most 90d" },
       });
 
       switches = {};
-      expect((await get("/sources/example/waves.csv?range=1h")).status).toBe(404);
+      expect((await get("/data-sources/example/waves.csv?range=1h")).status).toBe(404);
     },
     DURABLE_BOOT_TIMEOUT_MS,
   );

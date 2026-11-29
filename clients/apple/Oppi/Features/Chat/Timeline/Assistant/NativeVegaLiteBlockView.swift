@@ -73,7 +73,7 @@ final class NativeVegaLiteBlockView: UIView {
     private var loadTask: Task<Void, Never>?
     /// A revalidation asked for while a read ran (`revalidateFiles`).
     private var revalidatesAfterLoad = false
-    /// Asks the chart's sources again as their answers age (`source:` data).
+    /// Asks the chart's sources again as their answers age (`datasource:` data).
     private let sourceRefresh = LiveSourceRefresh()
     private var rasterTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
@@ -903,7 +903,7 @@ final class VegaLiteFallbackCardView: UIView {
         stack.addArrangedSubview(codeView)
     }
 
-    /// The card a block of a `source:` path shows before the document's live data
+    /// The card a block of a `datasource:` path shows before the document's live data
     /// is loaded: what it would read, and "Load live data", which asks the
     /// document's host (`LiveDocumentHost`) for every source block at once. A
     /// document can name any source the server has enabled, so none is read
@@ -947,7 +947,7 @@ final class VegaLiteFallbackCardView: UIView {
         button.tintColor = palette.ui.syntaxKeyword
         button.contentHorizontalAlignment = .leading
         button.accessibilityIdentifier = "liveData.gate.load"
-        button.accessibilityHint = String(localized: "Reads this document's sources from the server")
+        button.accessibilityHint = String(localized: "Reads this document's data sources from the server")
 
         let stack = UIStackView(arrangedSubviews: [headingLabel, reason, button])
         stack.axis = .vertical

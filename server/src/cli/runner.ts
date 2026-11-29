@@ -3,6 +3,7 @@ import { safeErrorMessage } from "../log-utils.js";
 import { parseCliArgs, RUNNER_COMMANDS } from "./args.js";
 import { cmdAgent } from "./commands/agent.js";
 import { cmdConfig } from "./commands/config.js";
+import { cmdDataSource } from "./commands/datasource.js";
 import { cmdDictionary } from "./commands/dictionary.js";
 import { cmdExtensions } from "./commands/extensions.js";
 import { cmdMcp } from "./commands/mcp.js";
@@ -176,6 +177,9 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "stream":
       await cmdStream(connection, positional[0], positional.slice(1), flags);
+      return;
+    case "datasource":
+      await cmdDataSource(connection, positional[0], positional.slice(1), flags);
       return;
     case "extensions":
       await cmdExtensions(connection, positional[0], positional.slice(1), flags, options.signal);

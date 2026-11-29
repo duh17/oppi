@@ -1,0 +1,7 @@
+{
+  "name": "oppi-example-datasource",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi example plugin (off by default): two data sources for live documents, rows and a map, with parameters a document can set.",
+  "type": "module"
+}

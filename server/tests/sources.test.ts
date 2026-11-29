@@ -73,7 +73,7 @@ describe("source reads: parameters", () => {
     const reply = await read(
       new SourceReader(),
       hosted(definition),
-      "/sources/metrics/series.csv?top=10&hosts=a,b&default.range=7d&default.top=3&default.zone=x",
+      "/data-sources/metrics/series.csv?top=10&hosts=a,b&default.range=7d&default.top=3&default.zone=x",
     );
     expect(reply.status).toBe(200);
     const { signal: _signal, ...params } = calls[0]!;
@@ -104,11 +104,15 @@ describe("source reads: parameters", () => {
       [`?range=${"x".repeat(257)}`, "metrics/series: range is longer than 256 characters", "range"],
     ];
     for (const [query, message, param] of cases) {
-      const reply = await read(reader, sources, `/sources/metrics/series.csv${query}`);
+      const reply = await read(reader, sources, `/data-sources/metrics/series.csv${query}`);
       expect(reply.status, query).toBe(400);
       expect(errorOf(reply), query).toEqual({ code: "invalid_param", message, param });
     }
-    const long = await read(reader, sources, `/sources/metrics/series.csv?${"a=1&".repeat(600)}`);
+    const long = await read(
+      reader,
+      sources,
+      `/data-sources/metrics/series.csv?${"a=1&".repeat(600)}`,
+    );
     expect(errorOf(long)).toMatchObject({
       code: "invalid_param",
       message: expect.stringMatching(/^the path is 2,4\d\d bytes \(limit 2,048\)$/),
@@ -127,7 +131,7 @@ describe("source reads: parameters", () => {
     const reply = await read(
       new SourceReader(),
       hosted(definition),
-      "/sources/metrics/now.csv?stat=1",
+      "/data-sources/metrics/now.csv?stat=1",
     );
     expect(errorOf(reply).message).toBe(
       'metrics/now takes no parameters; "stat" is not one of them',
@@ -136,27 +140,27 @@ describe("source reads: parameters", () => {
 });
 
 describe("source reads: names and formats", () => {
-  it("answers unknown_source for a missing name, suggesting a close one, and for any path outside the grammar", async () => {
+  it("answers unknown_data_source for a missing name, suggesting a close one, and for any path outside the grammar", async () => {
     const { definition, calls } = rowsSource();
     const sources = hosted(definition);
     const reader = new SourceReader();
-    const typo = await read(reader, sources, "/sources/metric/series.csv");
+    const typo = await read(reader, sources, "/data-sources/metric/series.csv");
     expect(typo.status).toBe(404);
     expect(errorOf(typo)).toEqual({
-      code: "unknown_source",
-      message: 'no source "metric/series" on this server; did you mean "metrics/series"?',
+      code: "unknown_data_source",
+      message: 'no data source "metric/series" on this server; did you mean "metrics/series"?',
     });
     for (const path of [
-      "/sources/../series.csv",
-      "/sources/%2E%2E/series.csv",
-      "/sources/metrics/..%2Fseries.csv",
-      "/sources/metrics%2Fseries/x.csv",
-      "/sources/Metrics/series.csv",
-      "/sources/weather/today.csv",
+      "/data-sources/../series.csv",
+      "/data-sources/%2E%2E/series.csv",
+      "/data-sources/metrics/..%2Fseries.csv",
+      "/data-sources/metrics%2Fseries/x.csv",
+      "/data-sources/Metrics/series.csv",
+      "/data-sources/weather/today.csv",
     ]) {
       const reply = await read(reader, sources, path);
       expect(reply.status, path).toBe(404);
-      expect(errorOf(reply).code, path).toBe("unknown_source");
+      expect(errorOf(reply).code, path).toBe("unknown_data_source");
     }
     expect(calls).toEqual([]);
   });
@@ -171,12 +175,12 @@ describe("source reads: names and formats", () => {
       read: async () => ({ geojson: { type: "FeatureCollection", features: [] } }),
     });
     const reader = new SourceReader();
-    const asCsv = await read(reader, hosted(definition, map), "/sources/kypu/route.csv");
+    const asCsv = await read(reader, hosted(definition, map), "/data-sources/kypu/route.csv");
     expect(asCsv.status).toBe(406);
     expect(errorOf(asCsv).message).toBe("kypu/route is a map; write kypu/route.geojson");
-    const asJson = await read(reader, hosted(definition, map), "/sources/metrics/series.json");
+    const asJson = await read(reader, hosted(definition, map), "/data-sources/metrics/series.json");
     expect(errorOf(asJson).message).toBe("metrics/series is a table; write metrics/series.csv");
-    const geojson = await read(reader, hosted(definition, map), "/sources/kypu/route.geojson");
+    const geojson = await read(reader, hosted(definition, map), "/data-sources/kypu/route.geojson");
     expect(geojson.status).toBe(200);
     expect(geojson.headers["Content-Type"]).toBe("application/geo+json");
     expect(JSON.parse(geojson.body ?? "")).toEqual({ type: "FeatureCollection", features: [] });
@@ -192,7 +196,11 @@ describe("source reads: answers", () => {
         { t: "x", v: Number.NaN },
       ],
     }));
-    const reply = await read(new SourceReader(), hosted(definition), "/sources/metrics/series.csv");
+    const reply = await read(
+      new SourceReader(),
+      hosted(definition),
+      "/data-sources/metrics/series.csv",
+    );
     expect(reply.headers["Content-Type"]).toBe("text/csv; charset=utf-8");
     expect(reply.body).toBe('t,v\n"a, ""b""",1.5\n"line\nbreak",\nx,\n');
   });
@@ -202,7 +210,11 @@ describe("source reads: answers", () => {
     const refused = rowsSource(() => {
       throw new DataSourceError("Sampling is off. Turn it on in Server Settings.");
     });
-    const reply = await read(reader, hosted(refused.definition), "/sources/metrics/series.csv");
+    const reply = await read(
+      reader,
+      hosted(refused.definition),
+      "/data-sources/metrics/series.csv",
+    );
     expect(reply.status).toBe(422);
     expect(errorOf(reply)).toEqual({
       code: "refused",
@@ -212,20 +224,29 @@ describe("source reads: answers", () => {
     const broken = rowsSource(() => {
       throw new Error("ENOENT: /Users/someone/.config/secret.db");
     });
-    const failed = await read(reader, hosted(broken.definition), "/sources/metrics/series.csv");
+    const failed = await read(
+      reader,
+      hosted(broken.definition),
+      "/data-sources/metrics/series.csv",
+    );
     expect(failed.status).toBe(500);
     expect(failed.body).not.toContain("/Users");
     expect(errorOf(failed)).toEqual({ code: "failed", message: "metrics/series did not answer" });
 
     const malformed = rowsSource(() => ({ rows: [{ t: { nested: true } }] }) as never);
     expect(
-      errorOf(await read(reader, hosted(malformed.definition), "/sources/metrics/series.csv")).code,
+      errorOf(await read(reader, hosted(malformed.definition), "/data-sources/metrics/series.csv"))
+        .code,
     ).toBe("failed");
   });
 
   it("stops a read at its time limit and aborts its signal", async () => {
     const { definition, calls } = rowsSource(() => new Promise(() => undefined), { timeoutMs: 20 });
-    const reply = await read(new SourceReader(), hosted(definition), "/sources/metrics/series.csv");
+    const reply = await read(
+      new SourceReader(),
+      hosted(definition),
+      "/data-sources/metrics/series.csv",
+    );
     expect(reply.status).toBe(504);
     expect(errorOf(reply)).toEqual({
       code: "timeout",
@@ -239,7 +260,7 @@ describe("source reads: answers", () => {
     const many = rowsSource(() => ({
       rows: Array.from({ length: 10_001 }, () => ({ t: "a", v: 1 })),
     }));
-    const rows = await read(reader, hosted(many.definition), "/sources/metrics/series.csv");
+    const rows = await read(reader, hosted(many.definition), "/data-sources/metrics/series.csv");
     expect(rows.status).toBe(413);
     expect(errorOf(rows)).toEqual({
       code: "too_large",
@@ -248,7 +269,7 @@ describe("source reads: answers", () => {
     const wide = rowsSource(() => ({
       rows: Array.from({ length: 300 }, () => ({ t: "x".repeat(8_000) })),
     }));
-    const bytes = await read(reader, hosted(wide.definition), "/sources/metrics/series.csv");
+    const bytes = await read(reader, hosted(wide.definition), "/data-sources/metrics/series.csv");
     expect(errorOf(bytes)).toEqual({
       code: "too_large",
       message: "metrics/series: 2.3 MB (limit 2.0 MB)",
@@ -272,12 +293,14 @@ describe("source reads: load", () => {
     const sources = hosted(definition);
     const reader = new SourceReader();
     const stuck = await Promise.all(
-      [1, 2, 3, 4].map((top) => read(reader, sources, `/sources/metrics/series.csv?top=${top}`)),
+      [1, 2, 3, 4].map((top) =>
+        read(reader, sources, `/data-sources/metrics/series.csv?top=${top}`),
+      ),
     );
     expect(stuck.map((reply) => reply.status)).toEqual([504, 504, 504, 504]);
 
     // All four still run: a fifth waits its own limit for a place, then is refused unrun.
-    const fifth = await read(reader, sources, "/sources/metrics/series.csv?top=5");
+    const fifth = await read(reader, sources, "/data-sources/metrics/series.csv?top=5");
     expect(fifth.status).toBe(503);
     expect(errorOf(fifth)).toEqual({
       code: "busy",
@@ -286,7 +309,7 @@ describe("source reads: load", () => {
     expect(calls).toHaveLength(4);
 
     // A read that settles frees its place for one that waits.
-    const waiting = read(reader, sources, "/sources/metrics/series.csv?top=6");
+    const waiting = read(reader, sources, "/data-sources/metrics/series.csv?top=6");
     settle[0]?.();
     expect((await waiting).status).toBe(200);
     expect(calls).toHaveLength(5);
@@ -301,13 +324,13 @@ describe("source reads: load", () => {
     const sources = hosted(definition);
     const reader = new SourceReader();
     for (let top = 1; top <= 9; top++)
-      expect((await read(reader, sources, `/sources/metrics/series.csv?top=${top}`)).status).toBe(
-        200,
-      );
+      expect(
+        (await read(reader, sources, `/data-sources/metrics/series.csv?top=${top}`)).status,
+      ).toBe(200);
     expect(calls).toHaveLength(9);
-    await read(reader, sources, "/sources/metrics/series.csv?top=9");
+    await read(reader, sources, "/data-sources/metrics/series.csv?top=9");
     expect(calls).toHaveLength(9);
-    await read(reader, sources, "/sources/metrics/series.csv?top=1");
+    await read(reader, sources, "/data-sources/metrics/series.csv?top=1");
     expect(calls).toHaveLength(10);
   });
 });
@@ -315,7 +338,11 @@ describe("source reads: load", () => {
 describe("source reads: freshness", () => {
   it("serves no max-age past HTTP's ceiling", async () => {
     const { definition } = rowsSource(() => ({ rows: [], maxAge: 1e12 }));
-    const reply = await read(new SourceReader(), hosted(definition), "/sources/metrics/series.csv");
+    const reply = await read(
+      new SourceReader(),
+      hosted(definition),
+      "/data-sources/metrics/series.csv",
+    );
     expect(reply.headers["Cache-Control"]).toBe("private, max-age=2147483648");
   });
 
@@ -325,7 +352,7 @@ describe("source reads: freshness", () => {
     const { definition, calls } = rowsSource(() => ({ rows: [{ t: "a", v: value }], maxAge: 30 }));
     const sources = hosted(definition);
     const reader = new SourceReader(() => now);
-    const first = await read(reader, sources, "/sources/metrics/series.csv?range=1h&top=5");
+    const first = await read(reader, sources, "/data-sources/metrics/series.csv?range=1h&top=5");
     expect(first.headers["Cache-Control"]).toBe("private, max-age=30");
     const etag = first.headers.ETag!;
     expect(etag).toMatch(/^"[A-Za-z0-9_-]{27}"$/);
@@ -333,7 +360,12 @@ describe("source reads: freshness", () => {
     // The same read, its parameters in another order, ten seconds on: the kept answer.
     now += 10_000;
     value = 2;
-    const again = await read(reader, sources, "/sources/metrics/series.csv?top=5&range=1h", etag);
+    const again = await read(
+      reader,
+      sources,
+      "/data-sources/metrics/series.csv?top=5&range=1h",
+      etag,
+    );
     expect(again).toEqual({
       status: 304,
       headers: { ETag: etag, "Cache-Control": "private, max-age=20" },
@@ -342,7 +374,12 @@ describe("source reads: freshness", () => {
 
     // Past its maxAge the source runs again; new bytes are a new ETag.
     now += 21_000;
-    const fresh = await read(reader, sources, "/sources/metrics/series.csv?top=5&range=1h", etag);
+    const fresh = await read(
+      reader,
+      sources,
+      "/data-sources/metrics/series.csv?top=5&range=1h",
+      etag,
+    );
     expect(fresh.status).toBe(200);
     expect(fresh.headers.ETag).not.toBe(etag);
     expect(calls).toHaveLength(2);
@@ -354,15 +391,15 @@ describe("source reads: freshness", () => {
       () => new Promise<DataSourceAnswer>((resolve) => (release = resolve)),
     );
     const reader = new SourceReader();
-    const a = read(reader, hosted(definition), "/sources/metrics/series.csv");
-    const b = read(reader, hosted(definition), "/sources/metrics/series.csv");
+    const a = read(reader, hosted(definition), "/data-sources/metrics/series.csv");
+    const b = read(reader, hosted(definition), "/data-sources/metrics/series.csv");
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     release({ rows: [{ t: "a", v: 1 }] });
     const [first, second] = await Promise.all([a, b]);
     expect(second).toEqual(first);
     expect(first.headers["Cache-Control"]).toBe("private, no-cache");
     // Nothing kept without a maxAge.
-    void read(reader, hosted(definition), "/sources/metrics/series.csv");
+    void read(reader, hosted(definition), "/data-sources/metrics/series.csv");
     await vi.waitFor(() => expect(calls).toHaveLength(2));
   });
 });

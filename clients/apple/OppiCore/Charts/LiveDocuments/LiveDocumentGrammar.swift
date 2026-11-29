@@ -1,13 +1,14 @@
 import Foundation
 
-/// What a live document may say, by name: the `source:` path grammar, the
+/// What a live document may say, by name: the `datasource:` path grammar (a
+/// plugin's data source on the document's server), the
 /// document's controls and stats, and the limits the app keeps. The server and
 /// `scripts/vega-lite/check-view.ts` share it as `protocol/live-documents.json`
 /// (`LiveDocumentContractTests` compares); change all three together.
 enum LiveDocumentGrammar {
-    static let scheme = "source:"
-    /// `<source>/<dataset>`. A name outside it names no source, and is never
-    /// put into a URL: `source:../../host/contents` must not reach another route.
+    static let scheme = "datasource:"
+    /// `<source>/<dataset>`. A name outside it names no data source, and is never
+    /// put into a URL: `datasource:../../host/contents` must not reach another route.
     static let namePattern = "^[a-z][a-z0-9-]{0,31}/[a-z][a-z0-9_-]{0,63}$"
     /// A parameter's name, which is also the control that feeds it.
     static let paramPattern = "^[a-z][a-z0-9_]{0,31}$"
@@ -61,13 +62,13 @@ enum LiveDocumentGrammar {
     static func isDuration(_ text: String) -> Bool { matches(text, durationPattern) }
 }
 
-/// One `source:` data path as a document writes it, in a chart's `data.url`
-/// or an embed: `source:metrics/series.csv?range=7d`. A plugin's source on the
-/// document's server answers it (`GET /sources/{source}/{file}`).
+/// One `datasource:` data path as a document writes it, in a chart's `data.url`
+/// or an embed: `datasource:metrics/series.csv?range=7d`. A plugin's data source
+/// on the document's server answers it (`GET /data-sources/{source}/{file}`).
 ///
 /// Parsing is the grammar check: only a name inside `namePattern`, one of the
 /// two formats, and parameter names inside `paramPattern` make a value, so a
-/// request built from one can name nothing but a source read.
+/// request built from one can name nothing but a data source read.
 struct LiveDocumentSourcePath: Hashable, Sendable {
     /// What the answer is, by the path's extension.
     enum Format: String, Sendable {
@@ -80,7 +81,7 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
         let value: String
     }
 
-    /// Why a `source:` path is not one, in the words a card shows.
+    /// Why a `datasource:` path is not one, in the words a card shows.
     struct Problem: Error, Equatable {
         let reason: String
     }
@@ -98,12 +99,12 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
     init(_ url: String) throws(Problem) {
         let trimmed = url.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix(LiveDocumentGrammar.scheme) else {
-            throw Problem(reason: "`\(url)` is not a source path")
+            throw Problem(reason: "`\(url)` is not a data source path")
         }
         var rest = Substring(trimmed.dropFirst(LiveDocumentGrammar.scheme.count))
         // A URL would drop a `#…` part without a word, so a path that has one is refused.
         guard !rest.contains("#") else {
-            throw Problem(reason: "`\(trimmed)` has a `#` part; a source path takes none")
+            throw Problem(reason: "`\(trimmed)` has a `#` part; a data source path takes none")
         }
         let query: Substring?
         if let question = rest.firstIndex(of: "?") {
@@ -118,7 +119,7 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
         }
         let name = String(rest[..<dot])
         guard LiveDocumentGrammar.matches(name, LiveDocumentGrammar.namePattern) else {
-            throw Problem(reason: "`\(trimmed)` names no source; write source:<source>/<dataset>.\(format.rawValue)")
+            throw Problem(reason: "`\(trimmed)` names no data source; write datasource:<source>/<dataset>.\(format.rawValue)")
         }
         var params: [Param] = []
         for pair in (query ?? "").split(separator: "&", omittingEmptySubsequences: true) {
@@ -164,12 +165,12 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
             }
     }
 
-    /// The `source:` paths a chart spec's `data.url`s name, as written and in
+    /// The `datasource:` paths a chart spec's `data.url`s name, as written and in
     /// order: what its block would read. Read from the text, so a spec that is
     /// still broken JSON answers too.
     static func written(inSpec code: String) -> [String] {
         guard code.contains(LiveDocumentGrammar.scheme),
-              let pattern = try? NSRegularExpression(pattern: #""url"\s*:\s*"(source:[^"\\]*)""#) else { return [] }
+              let pattern = try? NSRegularExpression(pattern: #""url"\s*:\s*"(datasource:[^"\\]*)""#) else { return [] }
         let text = code as NSString
         return pattern.matches(in: code, range: NSRange(location: 0, length: text.length)).map {
             text.substring(with: $0.range(at: 1))
@@ -178,11 +179,11 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
 
     /// Names this read for a cache: the path and everything `query` sends.
     func cacheKey(defaults: [String: String]) -> String {
-        "source:\(displayName)?" + query(defaults: defaults).map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
+        "datasource:\(displayName)?" + query(defaults: defaults).map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
     }
 }
 
-/// What a document's `source:` paths may read, set by whoever shows the
+/// What a document's `datasource:` paths may read, set by whoever shows the
 /// document (`LiveDocumentModel`) and carried with its resource identity, so
 /// every block, prefetch and export of the document reads alike.
 enum LiveDocumentReads: Equatable, Sendable {

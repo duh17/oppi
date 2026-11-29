@@ -23,8 +23,8 @@ import type {
 const log = createLogger({ base: { component: "sources" } });
 
 /**
- * One read of a source for `GET /sources/{source}/{file}`: find it among the enabled sources,
- * take the path's own parameters and its `default.<name>` ones (a document's controls; the own
+ * One read of a data source for `GET /data-sources/{source}/{file}`: find it among the enabled
+ * ones, take the path's own parameters and its `default.<name>` ones (a document's controls; the own
  * value wins, and a default no parameter takes is ignored), check and coerce them against the
  * declaration, run `read` under its time limit, cap the answer, and serve CSV or GeoJSON with an
  * ETag and its freshness. Identical reads in flight share one run, and an answer is reused while
@@ -44,7 +44,7 @@ export interface SourceReply {
 
 /** HTTP status per error code. */
 export const SOURCE_ERROR_STATUS: Readonly<Record<SourceErrorCode, number>> = {
-  unknown_source: 404,
+  unknown_data_source: 404,
   invalid_param: 400,
   wrong_format: 406,
   refused: 422,
@@ -56,8 +56,9 @@ export const SOURCE_ERROR_STATUS: Readonly<Record<SourceErrorCode, number>> = {
 
 /** The words of every error core writes; `{name}` fills from the read. */
 export const SOURCE_REASONS = {
-  unknownSource: 'no source "{source}" on this server',
-  unknownSourceSuggestion: 'no source "{source}" on this server; did you mean "{suggestion}"?',
+  unknownDataSource: 'no data source "{source}" on this server',
+  unknownDataSourceSuggestion:
+    'no data source "{source}" on this server; did you mean "{suggestion}"?',
   wrongFormatRows: "{source} is a table; write {source}.csv",
   wrongFormatMap: "{source} is a map; write {source}.geojson",
   pathTooLong: "the path is {size} bytes (limit {cap})",
@@ -103,7 +104,7 @@ function bytesWords(size: number): string {
   return `${size} bytes`;
 }
 
-/** The description `GET /sources` lists. */
+/** The description `GET /data-sources` lists. */
 function describeSource(source: HostedSource): SourceDescription {
   const { definition } = source;
   return {
@@ -118,7 +119,7 @@ function describeSource(source: HostedSource): SourceDescription {
 
 export function listSources(sources: readonly HostedSource[]): SourceListResponse {
   return {
-    sources: [...sources]
+    dataSources: [...sources]
       .sort((a, b) => a.definition.name.localeCompare(b.definition.name))
       .map(describeSource),
   };
@@ -368,10 +369,10 @@ function findSource(
     );
     return {
       error: {
-        code: "unknown_source",
+        code: "unknown_data_source",
         message: suggestion
-          ? reason("unknownSourceSuggestion", { source: shown, suggestion })
-          : reason("unknownSource", { source: shown }),
+          ? reason("unknownDataSourceSuggestion", { source: shown, suggestion })
+          : reason("unknownDataSource", { source: shown }),
       },
     };
   }

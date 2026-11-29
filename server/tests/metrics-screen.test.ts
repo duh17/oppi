@@ -163,7 +163,7 @@ describe("Server Metrics plugin screen", () => {
     expect(row.loadsLiveData).toBe(true);
     expect(row.folder).toBeUndefined();
     expect(row.markdown).toContain("controls:\n  range:");
-    expect(row.markdown).toContain('"url":"source:metrics/series.csv"');
+    expect(row.markdown).toContain('"url":"datasource:metrics/series.csv"');
 
     // Sampling turned off elsewhere (Server Settings, the CLI) brings the switch back.
     sampler.enabled = false;

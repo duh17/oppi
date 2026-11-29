@@ -15,6 +15,7 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "mcp",
   "schedule",
   "stream",
+  "datasource",
   "wait",
   "config",
 ]);

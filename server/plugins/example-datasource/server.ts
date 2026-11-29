@@ -1,5 +1,5 @@
 /**
- * Example plugin: two live-document sources.
+ * Example plugin: two data sources for live documents.
  *
  * - `example/waves` answers rows: a made-up daily wave over the `range` a document asks for, one
  *   row per `period`, laid over now by `shift`. It reads no file and no service, so its rows are
@@ -7,9 +7,9 @@
  *   into the window to read.
  * - `example/places` answers a map: up to `limit` points as GeoJSON.
  *
- * A document charts them with `"data": {"url": "source:example/waves.csv?range=7d"}` and embeds
- * the map with `![](source:example/places.geojson)`. It ships off. Turn it on with
- * `oppi extensions enable example-source`; see README.md and docs/extensions/sources.md.
+ * A document charts them with `"data": {"url": "datasource:example/waves.csv?range=7d"}` and
+ * embeds the map with `![](datasource:example/places.geojson)`. It ships off. Turn it on with
+ * `oppi extensions enable example-datasource`; see README.md and docs/extensions/data-sources.md.
  */
 import { defineExtension, definePlugin, defineDataSource, timeWindow } from "oppi/v1";
 import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
@@ -78,7 +78,8 @@ const places = defineDataSource({
 });
 
 export default definePlugin({
-  // The extension is the sources' switch: `oppi extensions disable example-source` hides them.
-  extension: defineExtension({ name: "example-source" }),
+  // The extension is the data sources' switch: `oppi extensions disable example-datasource`
+  // hides them.
+  extension: defineExtension({ name: "example-datasource" }),
   dataSources: [waves, places],
 });

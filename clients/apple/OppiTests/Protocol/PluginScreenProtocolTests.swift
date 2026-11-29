@@ -81,7 +81,7 @@ struct PluginScreenProtocolTests {
         let live = try #require(pages["liveDocument"]?.sections.flatMap(\.rows).first { $0.kind == "markdown" })
         #expect(live.loadsLiveData == true)
         #expect(LiveDocumentFrontMatter(live.markdown ?? "")?.controls.map(\.name) == ["range"])
-        #expect(LiveDocumentSourcePath.written(inSpec: live.markdown ?? "") == ["source:sample/series.csv"])
+        #expect(LiveDocumentSourcePath.written(inSpec: live.markdown ?? "") == ["datasource:sample/series.csv"])
         let add = try #require(pages["add"])
         #expect(add.submit?.action == "add")
         #expect(add.submit?.requires?.isEmpty == false)

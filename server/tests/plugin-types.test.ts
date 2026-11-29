@@ -17,7 +17,7 @@ const EXAMPLES = [
   "example-bookmarks",
   "example-release-notes",
   "example-shelf",
-  "example-source",
+  "example-datasource",
 ];
 
 /** A folder outside the repository with the package installed as `oppi`, its types built. */

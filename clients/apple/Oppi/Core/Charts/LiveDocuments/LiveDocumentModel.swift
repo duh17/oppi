@@ -77,7 +77,7 @@ final class LiveDocumentModel {
 
     var controls: [LiveDocumentControl] { frontMatter?.controls ?? [] }
 
-    /// What the document's `source:` paths may read now.
+    /// What the document's `datasource:` paths may read now.
     var reads: LiveDocumentReads {
         isLoaded ? .loaded(defaults: defaults(excluding: nil), refreshes: refreshes) : .notLoaded
     }

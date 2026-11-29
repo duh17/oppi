@@ -10,7 +10,7 @@ import UIKit
 /// row's charts and tables for their files again, each redrawing only when its file changed.
 ///
 /// The row may be a live document: front matter `controls` draw as a bar above it
-/// (`LiveDocumentControlBar`), and its `source:` blocks read the page's server with the bar's
+/// (`LiveDocumentControlBar`), and its `datasource:` blocks read the page's server with the bar's
 /// values. The cell is the document's host (`LiveDocumentModel`): a row the server marks
 /// `loadsLiveData` reads as it opens, any other waits for "Load live data". The controls start
 /// at their defaults each time the page opens.

@@ -303,8 +303,8 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
 /// access after the origin checks every embed passes.
 ///
 /// Remote URLs and stored attachment IDs fail origin classification before
-/// an embed is constructed. The one path that is not a file is a `source:`
-/// one (`![](source:usage/models.csv?top=10)`), a plugin's source on the
+/// an embed is constructed. The one path that is not a file is a `datasource:`
+/// one (`![](datasource:usage/models.csv?top=10)`), a plugin's source on the
 /// document's server: its target is the path as written, and the loader reads
 /// it through the document's source access, never as a file.
 struct MarkdownDataEmbed: Hashable, Sendable {
@@ -340,12 +340,12 @@ struct MarkdownDataEmbed: Hashable, Sendable {
     }
 
     /// The file to read: a workspace-relative path, a host path when
-    /// `reference.kind` is `.hostFile`, or a `source:` path.
+    /// `reference.kind` is `.hostFile`, or a `datasource:` path.
     var filePath: String {
         reference.fileCandidatePath ?? reference.target
     }
 
-    /// The source it reads, when its path is a `source:` one.
+    /// The source it reads, when its path is a `datasource:` one.
     var sourcePath: LiveDocumentSourcePath? {
         try? LiveDocumentSourcePath(filePath)
     }

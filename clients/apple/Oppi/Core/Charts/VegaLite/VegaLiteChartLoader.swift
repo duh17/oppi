@@ -172,7 +172,7 @@ enum VegaLiteChartSyntax: Sendable, Equatable {
 /// draws the settled file instead of a card; a file the server says is not
 /// there, a refused one, and bytes over a budget are answered at once.
 ///
-/// A `source:` path reads a plugin's source on the document's server through
+/// A `datasource:` path reads a plugin's source on the document's server through
 /// the same versioned reads ("Sources" below): only once the document's live
 /// data is loaded, with its control values as defaults, and asked again as the
 /// answer's `max-age` passes.
@@ -999,7 +999,7 @@ enum VegaLiteChartLoader {
         }
     }
 
-    /// Where `url` reads from. A `source:` path is checked against the grammar
+    /// Where `url` reads from. A `datasource:` path is checked against the grammar
     /// here (`LiveDocumentSourcePath`), before any request is built from it; any
     /// other path is resolved like a Markdown file link.
     private static func location(of url: String, sourceDirectory: String?) -> Result<Location, FetchFailure> {
@@ -1122,7 +1122,7 @@ enum VegaLiteChartLoader {
             ))
         } catch APIError.server(404, _), APIError.codedServer(404, _, _) {
             // A server from before sources has no such route.
-            return .failure(FetchFailure(failure: .unavailable("this server has no sources", isFinal: true), isGone: true))
+            return .failure(FetchFailure(failure: .unavailable("this server has no data sources", isFinal: true), isGone: true))
         } catch {
             return .failure(FetchFailure(failure: .unavailable(
                 VegaLiteReason.fileUnreadable.text(["file": path.displayName]), isFinal: isFinalStatus(error)

@@ -462,7 +462,7 @@ export type {
   ScreensClientMessage,
   ScreensServerMessage,
 } from "./types/screens.js";
-/** Live-document sources: named read-only reads a document charts by a `source:` path. */
+/** Data sources: named read-only reads a document charts by a `datasource:` path. */
 export {
   defineDataSource,
   DataSourceError,
@@ -522,7 +522,7 @@ export interface PluginDefinition {
    * is the plugin's switch: `oppi extensions disable <name>` turns off its sources with it.
    */
   readonly extension: Extension;
-  /** Data sources a document reads by a `source:` path (`defineDataSource`). */
+  /** Data sources a document reads by a `datasource:` path (`defineDataSource`). */
   readonly dataSources?: readonly DataSourceDefinition[];
 }
 

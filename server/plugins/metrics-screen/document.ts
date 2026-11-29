@@ -25,11 +25,11 @@ const COLORS = {
 } as const;
 
 /** The rows every time chart reads: one path, so the app reads it once for all of them. */
-const SERIES = "source:metrics/series.csv";
+const SERIES = "datasource:metrics/series.csv";
 
 /** A chart's headline: the row of the latest sample with this key. One path for every chart. */
 const headline = (key: string): object => ({
-  headline: { url: "source:metrics/now.csv", key },
+  headline: { url: "datasource:metrics/now.csv", key },
 });
 
 const X = {

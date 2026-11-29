@@ -78,7 +78,7 @@ struct MarkdownResourceAccess {
         /// credential files out of them (`APIClient.excludesCredentialFiles`). What they read
         /// is cached apart from the reader's, which does show those files.
         private(set) var excludesCredentialFiles = false
-        /// What the document's `source:` paths may read: nothing until the person loads
+        /// What the document's `datasource:` paths may read: nothing until the person loads
         /// its live data, then with the document's control values (`LiveDocumentModel`).
         /// Part of the identity, so loading and a control change re-render the blocks.
         private(set) var liveData: LiveDocumentReads = .notLoaded
@@ -149,7 +149,7 @@ struct MarkdownResourceAccess {
         _ workspaceID: String, _ sessionID: String, _ path: String, _ held: FileVersion?
     ) async throws -> FileRead
     typealias FetchHostFile = (_ path: String, _ held: FileVersion?) async throws -> FileRead
-    /// One read of a plugin's source on the document's server (`source:` paths), with the
+    /// One read of a plugin's source on the document's server (`datasource:` paths), with the
     /// document's control values as defaults. Throws `LiveDocumentSourceError` for a refusal.
     typealias FetchSource = (
         _ path: LiveDocumentSourcePath, _ defaults: [String: String], _ held: FileVersion?

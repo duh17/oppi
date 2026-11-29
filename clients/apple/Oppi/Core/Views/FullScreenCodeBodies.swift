@@ -135,7 +135,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     /// Bound at construction. The reader never re-derives identity, and its
     /// providers are the ones its owner supplied for this document.
     private let resourceAccess: MarkdownResourceAccess
-    /// The document's live data, when it names a `source:` path or declares
+    /// The document's live data, when it names a `datasource:` path or declares
     /// controls: a note or file (it has a path) reads its front matter's
     /// controls, pinned as a bar over the page, and asks its sources again as
     /// they age; a chat reply opened here has neither and keeps what it read.

@@ -215,7 +215,7 @@ struct FileViewerFileAccess {
                 guard let route else { throw CocoaError(.fileNoSuchFile) }
                 return try await route.read(api: api, holding: held)
             },
-            // A `source:` path reads this file's server, whatever folder the file is in.
+            // A `datasource:` path reads this file's server, whatever folder the file is in.
             fetchSource: { path, defaults, held in
                 try await api.sourceRead(path, defaults: defaults, holding: held)
             },

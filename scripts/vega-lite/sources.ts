@@ -1,9 +1,9 @@
 /**
- * Live-document sources for `check-view.ts`: a `source:` data path names a read the running Oppi
- * server answers (`GET /sources/{source}/{file}`), and `GET /sources` describes every enabled
- * source with its parameters and columns. The checker asks the server once per document, over the
- * owner's local socket with the owner token, as the `oppi` CLI does, and checks a block against
- * the answers. `protocol/live-documents.json` is the grammar; the server owns the reads
+ * Data sources for `check-view.ts`: a `datasource:` data path names a read the running Oppi
+ * server answers (`GET /data-sources/{source}/{file}`), and `GET /data-sources` describes every
+ * enabled data source with its parameters and columns (what `oppi datasource list` prints). The
+ * checker asks the server once per document, over the owner's local socket with the owner token,
+ * as the `oppi` CLI does, and checks a block against the answers. `protocol/live-documents.json` is the grammar; the server owns the reads
  * (`server/src/source-reads.ts`).
  */
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { join } from "node:path";
 export interface LiveDocuments {
   path: { scheme: string; namePattern: string; paramPattern: string; defaultPrefix: string };
   formats: Record<string, { extension: string; contentType: string }>;
-  reasons: { unknownSource: string };
+  reasons: { unknownDataSource: string };
   /** What a document may say beyond its paths: the live and headline marks, its controls, stats. */
   document: {
     live: { usermetaKey: string; key: string; class: string };
@@ -63,7 +63,7 @@ export function loadLiveDocuments(path = LIVE_DOCUMENTS_PATH): LiveDocuments {
   return JSON.parse(readFileSync(path, "utf8")) as LiveDocuments;
 }
 
-/** One source as `GET /sources` describes it. */
+/** One data source as `GET /data-sources` describes it. */
 export interface SourceDescription {
   name: string;
   kind: string;
@@ -84,7 +84,7 @@ export interface SourceProbe {
   /** Why the server could not be asked; the paths are then unchecked. */
   unavailable?: string;
   catalog: SourceDescription[];
-  /** The answer for a path as written (`source:metrics/series.csv?range=7d`). */
+  /** The answer for a path as written (`datasource:metrics/series.csv?range=7d`). */
   answers: Map<string, SourceAnswer>;
 }
 
@@ -101,14 +101,14 @@ const ownKeys = (query: string): string[] =>
     .map((pair) => pair.split("=")[0] ?? "");
 
 /**
- * A `source:` path as the app reads it (`LiveDocumentSourcePath`): its name and extension, or
+ * A `datasource:` path as the app reads it (`LiveDocumentSourcePath`): its name and extension, or
  * why the app refuses it, in the app's words.
  */
 export function readSourcePath(url: string): { problem: string } | { name: string; extension: string } {
   const trimmed = url.replace(/^[ \t]+|[ \t]+$/g, "");
-  if (!trimmed.startsWith(grammar.path.scheme)) return { problem: `${url} is not a source path` };
+  if (!trimmed.startsWith(grammar.path.scheme)) return { problem: `${url} is not a data source path` };
   const rest = trimmed.slice(grammar.path.scheme.length);
-  if (rest.includes("#")) return { problem: `${trimmed} has a # part; a source path takes none` };
+  if (rest.includes("#")) return { problem: `${trimmed} has a # part; a data source path takes none` };
   const question = rest.indexOf("?");
   const file = question === -1 ? rest : rest.slice(0, question);
   const dot = file.lastIndexOf(".");
@@ -117,7 +117,7 @@ export function readSourcePath(url: string): { problem: string } | { name: strin
     return { problem: `${trimmed} must end in .csv for a table or .geojson for a map` };
   const name = file.slice(0, dot);
   if (!sourceName.test(name))
-    return { problem: `${trimmed} names no source; write source:<source>/<dataset>.${extension}` };
+    return { problem: `${trimmed} names no data source; write datasource:<source>/<dataset>.${extension}` };
   const bad = ownKeys(question === -1 ? "" : rest.slice(question + 1)).find((key) => !paramName.test(key));
   if (bad !== undefined)
     return { problem: `${trimmed} has a parameter ${bad}; a parameter is a lowercase name` };
@@ -127,10 +127,10 @@ export function readSourcePath(url: string): { problem: string } | { name: strin
 export const isSourcePath = (url: string): boolean => url.startsWith(grammar.path.scheme);
 
 /**
- * The `source:` path's name (`metrics/series`) and the route it reads. A name outside the grammar
+ * The `datasource:` path's name (`metrics/series`) and the route it reads. A name outside the grammar
  * has no route, and its name is the path as written: it names no source, and sent as written the
  * URL parser would resolve its `..` segments into another owner route
- * (`source:../../host/contents/…`), read with the owner token.
+ * (`datasource:../../host/contents/…`), read with the owner token.
  *
  * `defaults` are the document's control values: each travels as `default.<name>` unless the path
  * sets that parameter itself, as the app sends them. A path takes no `#` part (a URL would drop
@@ -145,7 +145,7 @@ export function sourceRequest(
   const rest = url.slice(grammar.path.scheme.length);
   const hash = rest.indexOf("#");
   if (hash !== -1)
-    return { name: rest.slice(0, hash), problem: `${url} has a # part; a source path takes none` };
+    return { name: rest.slice(0, hash), problem: `${url} has a # part; a data source path takes none` };
   const question = rest.indexOf("?");
   const file = question === -1 ? rest : rest.slice(0, question);
   const dot = file.lastIndexOf(".");
@@ -162,7 +162,7 @@ export function sourceRequest(
     .sort()
     .map((key) => `${encodeURIComponent(grammar.path.defaultPrefix + key)}=${encodeURIComponent(defaults[key] ?? "")}`);
   const query = [own, ...sent].filter(Boolean).join("&");
-  return { name, route: `/sources/${name}${extension}${query ? `?${query}` : ""}` };
+  return { name, route: `/data-sources/${name}${extension}${query ? `?${query}` : ""}` };
 }
 
 /**
@@ -193,9 +193,9 @@ export async function askServer(
       } as RequestInit);
       return { status: response.status, body: await response.text() };
     };
-    const list = await get("/sources");
-    if (list.status !== 200) throw new Error(`GET /sources answered ${list.status}`);
-    probe.catalog = (JSON.parse(list.body) as { sources: SourceDescription[] }).sources;
+    const list = await get("/data-sources");
+    if (list.status !== 200) throw new Error(`GET /data-sources answered ${list.status}`);
+    probe.catalog = (JSON.parse(list.body) as { dataSources: SourceDescription[] }).dataSources;
   } catch (error) {
     probe.unavailable = `the Oppi server was not reached (${(error as Error).message})`;
     return probe;
@@ -205,10 +205,10 @@ export async function askServer(
       const { name, route, problem } = sourceRequest(path, defaults);
       if (!route) {
         // The server's own answer for such a name, without sending it.
-        const message = problem ?? grammar.reasons.unknownSource.replaceAll("{source}", name);
+        const message = problem ?? grammar.reasons.unknownDataSource.replaceAll("{source}", name);
         probe.answers.set(path, {
           status: 404,
-          body: JSON.stringify({ error: { code: "unknown_source", message } }),
+          body: JSON.stringify({ error: { code: "unknown_data_source", message } }),
         });
         return;
       }
@@ -234,53 +234,4 @@ export function answerMessage(answer: SourceAnswer): string {
     // Not JSON: the status says enough.
   }
   return `the server answered ${answer.status}`;
-}
-
-/** A source in the lines `--sources` and an error print: its words, parameters, and columns. */
-export function describeSourceLines(source: SourceDescription): string[] {
-  const extension = grammar.formats[source.kind]?.extension ?? source.kind;
-  const lines = [`${source.name}.${extension}: ${source.description} (extension ${source.extension})`];
-  const properties = Object.entries(source.params.properties ?? {});
-  if (properties.length === 0) lines.push("  params: none");
-  for (const [name, schema] of properties) {
-    const facts = [paramType(schema)];
-    if (schema.default !== undefined) facts.push(`default ${String(schema.default)}`);
-    if (source.params.required?.includes(name)) facts.push("required");
-    const words = typeof schema.description === "string" ? `: ${schema.description}` : "";
-    lines.push(`  ?${name}= ${facts.join(", ")}${words}`);
-  }
-  const columns = Object.entries(source.columns);
-  if (columns.length > 0) {
-    lines.push("  columns:");
-    for (const [name, words] of columns) lines.push(`    ${name}: ${words}`);
-  }
-  return lines;
-}
-
-/** A parameter's values in words: `auto | 1m | 5m`, `whole number 1–100`, `list of text`. */
-function paramType(schema: Record<string, unknown>): string {
-  if (schema.type === "array") {
-    const items = schema.items;
-    return `comma-separated list of ${typeof items === "object" && items !== null ? paramType(items as Record<string, unknown>) : "values"}`;
-  }
-  if (Array.isArray(schema.enum)) return `one of ${schema.enum.map(String).join(" | ")}`;
-  const bounds =
-    schema.minimum !== undefined || schema.maximum !== undefined
-      ? ` ${schema.minimum ?? ""}–${schema.maximum ?? ""}`
-      : "";
-  switch (schema.type) {
-    case "integer":
-      return `whole number${bounds}`;
-    case "number":
-      return `number${bounds}`;
-    case "boolean":
-      return "true | false";
-    default: {
-      const facts = [
-        typeof schema.pattern === "string" ? `matching ${schema.pattern}` : "",
-        typeof schema.maxLength === "number" ? `up to ${schema.maxLength} characters` : "",
-      ].filter(Boolean);
-      return `text${facts.length > 0 ? ` ${facts.join(", ")}` : ""}`;
-    }
-  }
 }

@@ -2,6 +2,6 @@
   "name": "oppi-server-telemetry",
   "version": "0.0.0",
   "private": true,
-  "description": "Oppi built-in: Server Telemetry. The metrics sources a live document reads, and the Server Metrics screen, a live document over them.",
+  "description": "Oppi built-in: Server Telemetry. The metrics data sources a live document reads, and the Server Metrics screen, a live document over them.",
   "type": "module"
 }

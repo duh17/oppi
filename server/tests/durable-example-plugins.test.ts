@@ -298,12 +298,16 @@ describe("example plugins", () => {
       expect.objectContaining({ name: "oppi-example-board", source: "built-in", state: "off" }),
       expect.objectContaining({ name: "oppi-example-bookmarks", source: "built-in", state: "off" }),
       expect.objectContaining({
+        name: "oppi-example-datasource",
+        source: "built-in",
+        state: "off",
+      }),
+      expect.objectContaining({
         name: "oppi-example-release-notes",
         source: "built-in",
         state: "off",
       }),
       expect.objectContaining({ name: "oppi-example-shelf", source: "built-in", state: "off" }),
-      expect.objectContaining({ name: "oppi-example-source", source: "built-in", state: "off" }),
     ]);
     expect(examples.map((row) => row.plugin)).toEqual([
       expect.objectContaining({ required: false, enabled: false }),

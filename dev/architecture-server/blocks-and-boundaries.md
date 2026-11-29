@@ -14,7 +14,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `current-file.ts` | origin resolution, sandbox realpath confinement, servable limits, ranges, sidecars | HTTP status mapping |
 | `git-safe.ts` | the only place the host runs git: mount confinement, read-only shadow git dir, no sandbox worktrees | status/diff parsing |
 | `token-usage.ts` | static built-in pricing | lifecycle |
-| `sources.ts` + `source-reads.ts` | plugin sources (`defineDataSource`, `DataSources`): `GET /sources` reads, parameter checks, time limit, read slots, caps, ETag, answer cache. A plugin with a source must contribute its extension, whose switch is the source's | time arithmetic (`timeWindow` is a library), documents |
+| `sources.ts` + `source-reads.ts` | plugin data sources (`defineDataSource`, `DataSources`): `GET /data-sources` reads, parameter checks, time limit, read slots, caps, ETag, answer cache. A plugin with a data source must contribute its extension, whose switch is the data source's | time arithmetic (`timeWindow` is a library), documents |
 | `agent-launch-service.ts` | idempotent saved-Agent and schedule launches | HTTP mapping |
 | `agent-schedules.ts` + `agent-schedule-runner.ts` | schedule definitions, due runs, leases, run history | Apple UI |
 | `app-event-stream.ts` | app-event WebSocket and its allowlist | focused replay, commands |

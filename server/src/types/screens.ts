@@ -125,7 +125,7 @@ export interface ScreenFieldRow {
  * changed: the app reads them again and keeps each drawn block until its new one is ready.
  *
  * The document may be a live one (`protocol/live-documents.json`): YAML front matter whose
- * `controls` the app draws as a bar above it, and `source:` data paths this server's sources
+ * `controls` the app draws as a bar above it, and `datasource:` data paths this server's sources
  * answer. `loadsLiveData` says the document is the server's own page, so its sources read as it
  * opens; without it the app asks the person first ("Load live data"), as it does for a document
  * it cannot tell the author of.

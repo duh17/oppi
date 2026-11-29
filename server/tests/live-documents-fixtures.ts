@@ -24,10 +24,10 @@ import { FRONT_MATTER } from "./live-documents-front-matter.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
- * `protocol/live-documents.json`: the `source:` path grammar, the two answer formats, duration
+ * `protocol/live-documents.json`: the `datasource:` path grammar, the two answer formats, duration
  * units, the limits core enforces, every error code with its status and the reason templates,
- * and real answers of `GET /sources` and `GET /sources/{source}/{file}` from two sample sources
- * run through the server's own reader.
+ * and real answers of `GET /data-sources` and `GET /data-sources/{source}/{file}` from two sample
+ * data sources run through the server's own reader.
  *
  * Only this serializer defines the bytes. `live-documents-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
@@ -169,34 +169,38 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
   const reader = new SourceReader(() => NOW);
   const csv = await answer(
     reader,
-    "/sources/sample/series.csv?top=3&default.range=24h&default.zone=x",
+    "/data-sources/sample/series.csv?top=3&default.range=24h&default.zone=x",
   );
   const reads = [
     csv,
-    await answer(reader, "/sources/sample/series.csv?top=3&default.range=24h", csv.headers.ETag),
-    await answer(reader, "/sources/sample/route.geojson"),
-    await answer(reader, "/sources/sampel/series.csv"),
-    await answer(reader, "/sources/sample/series.csv?stat=avg"),
-    await answer(reader, "/sources/sample/series.csv?range=7d"),
-    await answer(reader, "/sources/sample/series.csv?top=9"),
-    await answer(reader, "/sources/sample/series.csv?host=$host"),
-    await answer(reader, "/sources/sample/route.csv"),
-    await answer(reader, "/sources/sample/series.csv?host=off"),
-    await answer(reader, "/sources/sample/slow.csv"),
+    await answer(
+      reader,
+      "/data-sources/sample/series.csv?top=3&default.range=24h",
+      csv.headers.ETag,
+    ),
+    await answer(reader, "/data-sources/sample/route.geojson"),
+    await answer(reader, "/data-sources/sampel/series.csv"),
+    await answer(reader, "/data-sources/sample/series.csv?stat=avg"),
+    await answer(reader, "/data-sources/sample/series.csv?range=7d"),
+    await answer(reader, "/data-sources/sample/series.csv?top=9"),
+    await answer(reader, "/data-sources/sample/series.csv?host=$host"),
+    await answer(reader, "/data-sources/sample/route.csv"),
+    await answer(reader, "/data-sources/sample/series.csv?host=off"),
+    await answer(reader, "/data-sources/sample/slow.csv"),
   ];
   return {
     _meta: {
       description:
-        "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
+        "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
       source: "server/src/sources.ts",
     },
     path: {
-      scheme: "source:",
-      form: "source:<source>/<dataset>.<extension>?<param>=<value>&…",
+      scheme: "datasource:",
+      form: "datasource:<source>/<dataset>.<extension>?<param>=<value>&…",
       namePattern: SOURCE_NAME_PATTERN,
       paramPattern: SOURCE_PARAM_PATTERN,
       columnPattern: SOURCE_COLUMN_PATTERN,
-      route: "/sources/<source>/<dataset>.<extension>",
+      route: "/data-sources/<source>/<dataset>.<extension>",
       defaultPrefix: SOURCE_DEFAULT_PREFIX,
       reservedValuePrefix: "$",
       listSeparator: ",",

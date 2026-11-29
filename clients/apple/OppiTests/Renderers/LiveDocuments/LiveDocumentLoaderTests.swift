@@ -37,7 +37,7 @@ private final class TestSources: @unchecked Sendable {
             asked.append(Asked(path: path.displayName, defaults: defaults, held: held != nil))
             return (answers[path.name], freshFor)
         }
-        guard let answer else { throw LiveDocumentSourceError(status: 404, code: "unknown_source", message: "no source \"\(path.name)\" on this server") }
+        guard let answer else { throw LiveDocumentSourceError(status: 404, code: "unknown_data_source", message: "no data source \"\(path.name)\" on this server") }
         let location = path.cacheKey(defaults: defaults)
         return LiveDocumentSourceRead(read: testFileRead(Data(try answer.get().utf8), at: location, holding: held), maxAge: maxAge)
     }
@@ -52,7 +52,7 @@ private final class TestSources: @unchecked Sendable {
     }
 }
 
-/// A `source:` path reads its document's server through the loader's versioned reads: only
+/// A `datasource:` path reads its document's server through the loader's versioned reads: only
 /// once the document's live data is loaded, with its control values as defaults, once however
 /// many blocks name it, and again as its answer ages.
 @MainActor
@@ -85,14 +85,14 @@ struct LiveDocumentLoaderTests {
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         let gated = sources.access(.notLoaded)
-        let chart = await VegaLiteChartLoader.load(code: spec("source:metrics/series.csv"), source: .init(resourceAccess: gated, sourceDirectory: nil))
+        let chart = await VegaLiteChartLoader.load(code: spec("datasource:metrics/series.csv"), source: .init(resourceAccess: gated, sourceDirectory: nil))
         #expect(reason(chart) == .unavailable(VegaLiteChartLoader.notLoadedReason, isFinal: true))
-        let table = await VegaLiteChartLoader.loadTable(embed("source:metrics/series.csv"), access: gated)
+        let table = await VegaLiteChartLoader.loadTable(embed("datasource:metrics/series.csv"), access: gated)
         #expect(table == .failure(.unavailable(VegaLiteChartLoader.notLoadedReason, isFinal: true)))
-        let map = await VegaLiteChartLoader.loadMap(embed("source:metrics/series.geojson", kind: .geojson), access: gated)
+        let map = await VegaLiteChartLoader.loadMap(embed("datasource:metrics/series.geojson", kind: .geojson), access: gated)
         #expect(map == .failure(.unavailable(VegaLiteChartLoader.notLoadedReason, isFinal: true)))
         await VegaLiteChartLoader.prefetch(
-            blocks: [.vegaLiteChart(code: spec("source:metrics/series.csv"), sourceDirectory: nil), .dataTable(.file(embed("source:metrics/series.csv")))],
+            blocks: [.vegaLiteChart(code: spec("datasource:metrics/series.csv"), sourceDirectory: nil), .dataTable(.file(embed("datasource:metrics/series.csv")))],
             access: gated
         )
         #expect(sources.reads.isEmpty)
@@ -105,11 +105,11 @@ struct LiveDocumentLoaderTests {
         let source = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "notes")
         // Both charts ask before either has an answer, and join one read; the table that
         // opens with them takes that answer.
-        let cpu = Task { await VegaLiteChartLoader.load(code: spec("source:metrics/series.csv"), source: source) }
-        let gpu = Task { await VegaLiteChartLoader.load(code: spec("source:metrics/series.csv", y: "gpu"), source: source) }
+        let cpu = Task { await VegaLiteChartLoader.load(code: spec("datasource:metrics/series.csv"), source: source) }
+        let gpu = Task { await VegaLiteChartLoader.load(code: spec("datasource:metrics/series.csv", y: "gpu"), source: source) }
         #expect(rows(await cpu.value) == 2)
         #expect(rows(await gpu.value) == 2)
-        #expect(try await VegaLiteChartLoader.loadTable(embed("source:metrics/series.csv"), access: access).get().count == 2)
+        #expect(try await VegaLiteChartLoader.loadTable(embed("datasource:metrics/series.csv"), access: access).get().count == 2)
         // One request: the control's value and the device's time zone travel as defaults.
         #expect(sources.reads == [
             .init(path: "metrics/series.csv", defaults: ["range": "24h", "tz": TimeZone.current.identifier], held: false),
@@ -120,7 +120,7 @@ struct LiveDocumentLoaderTests {
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         let server = UUID().uuidString
-        let code = spec("source:metrics/series.csv")
+        let code = spec("datasource:metrics/series.csv")
         let day = VegaLiteChartLoader.Source(resourceAccess: sources.access(Self.live, server: server), sourceDirectory: nil)
         #expect(rows(await VegaLiteChartLoader.load(code: code, source: day)) == 1)
 
@@ -139,7 +139,7 @@ struct LiveDocumentLoaderTests {
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         sources.maxAge = 0.2
-        let code = spec("source:metrics/series.csv")
+        let code = spec("datasource:metrics/series.csv")
         let source = VegaLiteChartLoader.Source(resourceAccess: sources.access(Self.live), sourceDirectory: nil)
         #expect(rows(await VegaLiteChartLoader.load(code: code, source: source)) == 1)
         let deadline = try #require(VegaLiteChartLoader.sourceRefreshDeadline(code: code, source: source))
@@ -169,8 +169,8 @@ struct LiveDocumentLoaderTests {
         let snapshot = VegaLiteChartLoader.Source(
             resourceAccess: sources.access(.loaded(defaults: [:], refreshes: false)), sourceDirectory: nil
         )
-        let code = spec("source:metrics/series.csv?range=6h")
-        let marked = spec("source:metrics/series.csv?range=6h", usermeta: #"{"live": true}"#)
+        let code = spec("datasource:metrics/series.csv?range=6h")
+        let marked = spec("datasource:metrics/series.csv?range=6h", usermeta: #"{"live": true}"#)
         #expect(rows(await VegaLiteChartLoader.load(code: code, source: snapshot)) == 1)
         #expect(rows(await VegaLiteChartLoader.load(code: marked, source: snapshot)) == 1)
         // The same read, so the same rows; only the marked block has an answer to age.
@@ -191,7 +191,7 @@ struct LiveDocumentLoaderTests {
         sources.answer("metrics/now", "key,value\nCPU,12%\n")
         sources.maxAge = 0.1
         let snapshot = sources.access(.loaded(defaults: [:], refreshes: false))
-        let plain = embed("source:metrics/now.csv")
+        let plain = embed("datasource:metrics/now.csv")
         var live = plain
         live.isLive = true
         #expect(try await VegaLiteChartLoader.loadTable(live, access: snapshot).get().count == 1)
@@ -217,11 +217,11 @@ struct LiveDocumentLoaderTests {
         sources.answer("metrics/now", "key,value,detail\nCPU,12%,32 cores\nDisk,1.4 TB of 1.8 TB,378 GB free\n")
         sources.maxAge = 0.1
         let source = VegaLiteChartLoader.Source(resourceAccess: sources.access(Self.live), sourceDirectory: nil)
-        let headline = { (key: String) in #"{"headline": {"url": "source:metrics/now.csv", "key": "\#(key)"}}"# }
-        let cpu = spec("source:metrics/series.csv", usermeta: headline("CPU"))
+        let headline = { (key: String) in #"{"headline": {"url": "datasource:metrics/now.csv", "key": "\#(key)"}}"# }
+        let cpu = spec("datasource:metrics/series.csv", usermeta: headline("CPU"))
         #expect(title(await VegaLiteChartLoader.load(code: cpu, source: source)) == ["12%", "CPU · 32 cores"])
         // A second chart of the same table reads nothing more; a key with no row shows a dash.
-        let gone = spec("source:metrics/series.csv", usermeta: headline("GPU"))
+        let gone = spec("datasource:metrics/series.csv", usermeta: headline("GPU"))
         #expect(title(await VegaLiteChartLoader.load(code: gone, source: source)) == ["—", "CPU"])
         #expect(sources.reads.map(\.path) == ["metrics/series.csv", "metrics/now.csv"])
 
@@ -232,8 +232,8 @@ struct LiveDocumentLoaderTests {
         #expect(title(await VegaLiteChartLoader.revalidated(code: cpu, source: source)) == ["48%", "CPU · 32 cores"])
 
         // A headline the server refuses is the chart's card, like a refused data path.
-        let refused = spec("source:metrics/series.csv", usermeta: #"{"headline": {"url": "source:kypu/now.csv", "key": "CPU"}}"#)
-        #expect(reason(await VegaLiteChartLoader.load(code: refused, source: source)) == .unavailable("no source \"kypu/now\" on this server", isFinal: true))
+        let refused = spec("datasource:metrics/series.csv", usermeta: #"{"headline": {"url": "datasource:kypu/now.csv", "key": "CPU"}}"#)
+        #expect(reason(await VegaLiteChartLoader.load(code: refused, source: source)) == .unavailable("no data source \"kypu/now\" on this server", isFinal: true))
     }
 
     @Test func aRefusalIsTheSourcesOwnWordsAndIsNotAskedAgain() async {
@@ -241,14 +241,14 @@ struct LiveDocumentLoaderTests {
         sources.refuse("metrics/series", status: 422, "Sampling is off. Turn it on in Server Settings.")
         let access = sources.access(Self.live)
         let source = VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: nil)
-        let refused = await VegaLiteChartLoader.load(code: spec("source:metrics/series.csv"), source: source)
+        let refused = await VegaLiteChartLoader.load(code: spec("datasource:metrics/series.csv"), source: source)
         #expect(reason(refused) == .unavailable("Sampling is off. Turn it on in Server Settings.", isFinal: true))
-        let unknown = await VegaLiteChartLoader.loadTable(embed("source:kypu/weekly.csv"), access: access)
-        #expect(unknown == .failure(.unavailable("no source \"kypu/weekly\" on this server", isFinal: true)))
+        let unknown = await VegaLiteChartLoader.loadTable(embed("datasource:kypu/weekly.csv"), access: access)
+        #expect(unknown == .failure(.unavailable("no data source \"kypu/weekly\" on this server", isFinal: true)))
         // The server answered for the read itself: no retry, and no second reading beside a note.
         #expect(sources.reads.count == 2)
         // A path outside the grammar never reaches the server.
-        let outside = await VegaLiteChartLoader.loadTable(embed("source:../../host/contents.csv"), access: access)
+        let outside = await VegaLiteChartLoader.loadTable(embed("datasource:../../host/contents.csv"), access: access)
         guard case .failure(.invalid) = outside else {
             Issue.record("a path outside the grammar is invalid, got \(outside)")
             return
@@ -290,7 +290,7 @@ struct LiveDocumentLoaderTests {
             ---
             controls:
               workspace: {type: pick, options: [oppi, kypu]}
-              session: {type: pick, from: "source:usage/sessions.csv", value: id, title: name}
+              session: {type: pick, from: "datasource:usage/sessions.csv", value: id, title: name}
             ---
             """))
         let sources = TestSources()
@@ -337,11 +337,11 @@ struct LiveDocumentLoaderTests {
         ---
 
         ::: {.stats}
-        ![](source:metrics/now.csv)
+        ![](datasource:metrics/now.csv)
         :::
 
         ```vega-lite
-        {"name": "cpu", "data": {"url": "source:metrics/series.csv"}, "height": 100, "mark": "line", "encoding": {"x": {"field": "t", "type": "temporal"}, "y": {"field": "host_cpu", "type": "quantitative"}}}
+        {"name": "cpu", "data": {"url": "datasource:metrics/series.csv"}, "height": 100, "mark": "line", "encoding": {"x": {"field": "t", "type": "temporal"}, "y": {"field": "host_cpu", "type": "quantitative"}}}
         ```
         """
 

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Oppi
 
-/// `GET /sources/{source}/{file}` as the app asks it, against the answers in
+/// `GET /data-sources/{source}/{file}` as the app asks it, against the answers in
 /// `protocol/live-documents.json`, which the server's own reader produced.
 @Suite("Source read API client", .serialized)
 struct SourceReadAPIClientTests {
@@ -36,8 +36,8 @@ struct SourceReadAPIClientTests {
     }
 
     @Test func aReadSendsItsParametersAndDefaultsAndKeepsTheAnswersVersionAndFreshness() async throws {
-        let rows = try Self.fixture("/sources/sample/series.csv?top=3&default.range=24h&default.zone=x")
-        let unchanged = try Self.fixture("/sources/sample/series.csv?top=3&default.range=24h (If-None-Match")
+        let rows = try Self.fixture("/data-sources/sample/series.csv?top=3&default.range=24h&default.zone=x")
+        let unchanged = try Self.fixture("/data-sources/sample/series.csv?top=3&default.range=24h (If-None-Match")
         let asked = OSAllocatedUnfairLockBox<[URLRequest]>([])
         let scope = TestURLProtocol.routeScope { request in
             asked.withLock { $0.append(request) }
@@ -45,11 +45,11 @@ struct SourceReadAPIClientTests {
         }
         defer { scope.end() }
         let client = makeTestURLProtocolClient()
-        let path = try LiveDocumentSourcePath("source:sample/series.csv?top=3")
+        let path = try LiveDocumentSourcePath("datasource:sample/series.csv?top=3")
 
         let first = try await client.sourceRead(path, defaults: ["range": "24h", "zone": "a+b c"])
         let url = try #require(asked.withLock { $0.first?.url })
-        #expect(url.path == "/sources/sample/series.csv")
+        #expect(url.path == "/data-sources/sample/series.csv")
         // The path's own parameter, then each default under its prefix; a `+` stays a plus.
         #expect(url.query(percentEncoded: true) == "top=3&default.range=24h&default.zone=a%2Bb%20c")
         guard case .modified(let data, let version) = first.read else {
@@ -73,11 +73,11 @@ struct SourceReadAPIClientTests {
     }
 
     @Test(arguments: [
-        ("/sources/sampel/series.csv", 404, "unknown_source"),
-        ("/sources/sample/series.csv?stat=avg", 400, "invalid_param"),
-        ("/sources/sample/route.csv", 406, "wrong_format"),
-        ("/sources/sample/series.csv?host=off", 422, "refused"),
-        ("/sources/sample/slow.csv", 504, "timeout"),
+        ("/data-sources/sampel/series.csv", 404, "unknown_data_source"),
+        ("/data-sources/sample/series.csv?stat=avg", 400, "invalid_param"),
+        ("/data-sources/sample/route.csv", 406, "wrong_format"),
+        ("/data-sources/sample/series.csv?host=off", 422, "refused"),
+        ("/data-sources/sample/slow.csv", 504, "timeout"),
     ])
     func aRefusalCarriesTheServersCodeAndWords(_ request: String, status: Int, code: String) async throws {
         let read = try Self.fixture(request)
@@ -89,7 +89,7 @@ struct SourceReadAPIClientTests {
             return
         }
         await #expect(throws: LiveDocumentSourceError(status: status, code: code, message: message)) {
-            _ = try await makeTestURLProtocolClient().sourceRead(try LiveDocumentSourcePath("source:sample/series.csv"), defaults: [:])
+            _ = try await makeTestURLProtocolClient().sourceRead(try LiveDocumentSourcePath("datasource:sample/series.csv"), defaults: [:])
         }
     }
 
@@ -101,7 +101,7 @@ struct SourceReadAPIClientTests {
         }
         defer { scope.end() }
         do {
-            _ = try await makeTestURLProtocolClient().sourceRead(try LiveDocumentSourcePath("source:a/b.csv"), defaults: [:])
+            _ = try await makeTestURLProtocolClient().sourceRead(try LiveDocumentSourcePath("datasource:a/b.csv"), defaults: [:])
             Issue.record("a 404 throws")
         } catch APIError.server(let status, _) {
             #expect(status == 404)

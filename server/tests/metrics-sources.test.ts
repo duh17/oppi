@@ -113,7 +113,7 @@ describe("metrics/series", () => {
       [NOW - 8.5 * MINUTE, { host_cpu_pct: 30, host_mem_used_mb: 128 * 1024, sessions_total: 5 }],
       [NOW - 2 * MINUTE, { host_cpu_pct: 50, rss_mb: 300.126, ws_connections: 7 }],
     ]);
-    const reply = await read("/sources/metrics/series.csv?range=1h&period=5m");
+    const reply = await read("/data-sources/metrics/series.csv?range=1h&period=5m");
     expect(reply.status).toBe(200);
     const table = rows(reply);
     expect(table[0]).toEqual([
@@ -171,22 +171,24 @@ describe("metrics/series", () => {
   });
 
   it("picks the page's buckets for auto, and stays fresh for one sampler interval at least", async () => {
-    const hour = await read("/sources/metrics/series.csv?range=1h");
+    const hour = await read("/data-sources/metrics/series.csv?range=1h");
     expect(rows(hour)).toHaveLength(1 + 61);
     expect(hour.headers["Cache-Control"]).toBe("private, max-age=60");
-    const day = await read("/sources/metrics/series.csv?default.range=24h&default.period=auto");
+    const day = await read(
+      "/data-sources/metrics/series.csv?default.range=24h&default.period=auto",
+    );
     expect(rows(day)).toHaveLength(1 + 289);
     expect(day.headers["Cache-Control"]).toBe("private, max-age=300");
     // Before this run's first sample the machine's totals are unknown, so the shares are
     // empty: such an answer is asked again soon, not kept for a period.
     sampler.latest = null;
-    const early = await read("/sources/metrics/series.csv?range=24h");
+    const early = await read("/data-sources/metrics/series.csv?range=24h");
     expect(early.headers["Cache-Control"]).toBe("private, max-age=5");
   });
 
   it("reads an earlier window for shift and lays it over now", async () => {
     writeSamples([[NOW - 7 * 24 * 60 * MINUTE - 2 * MINUTE, { host_cpu_pct: 77 }]]);
-    const table = rows(await read("/sources/metrics/series.csv?range=1h&period=5m&shift=7d"));
+    const table = rows(await read("/data-sources/metrics/series.csv?range=1h&period=5m&shift=7d"));
     expect(table.at(-1)?.slice(0, 2)).toEqual(["2026-11-28T12:05:00.000Z", "77"]);
   });
 
@@ -194,15 +196,15 @@ describe("metrics/series", () => {
     const error = async (path: string) =>
       (JSON.parse((await read(path)).body ?? "{}") as { error: { code: string; message: string } })
         .error;
-    expect(await error("/sources/metrics/series.csv?range=1y")).toEqual({
+    expect(await error("/data-sources/metrics/series.csv?range=1y")).toEqual({
       code: "refused",
       message: "range 1y: at most 30d",
     });
-    expect((await error("/sources/metrics/series.csv?period=10m")).message).toBe(
+    expect((await error("/data-sources/metrics/series.csv?period=10m")).message).toBe(
       'metrics/series: period is "10m"; choose auto, 1m, 5m, 30m or 2h',
     );
     sampler.enabled = false;
-    for (const path of ["/sources/metrics/series.csv", "/sources/metrics/now.csv"])
+    for (const path of ["/data-sources/metrics/series.csv", "/data-sources/metrics/now.csv"])
       expect(await error(path)).toEqual({
         code: "refused",
         message: "Sampling is off. Turn it on in Server Settings.",
@@ -212,7 +214,7 @@ describe("metrics/series", () => {
 
 describe("metrics/now", () => {
   it("answers the latest sample in words, warning near a limit, without a GPU row where there is none", async () => {
-    const reply = await read("/sources/metrics/now.csv");
+    const reply = await read("/data-sources/metrics/now.csv");
     expect(reply.headers["Cache-Control"]).toBe("private, max-age=30");
     // No history yet: the sample now is the range's peak.
     expect(rows(reply)).toEqual([
@@ -243,21 +245,21 @@ describe("metrics/now", () => {
         memLimited: true,
       },
     };
-    expect(rows(await read("/sources/metrics/now.csv"))[2]).toEqual([
+    expect(rows(await read("/data-sources/metrics/now.csv"))[2]).toEqual([
       "Memory",
       "3.0 GB of 4.0 GB",
       "75% used of the container limit · excluding file cache",
       "neutral",
     ]);
     sampler.latest = { ...sampler.latest!, host: { scope: "container", cpu: 95, cpuCores: 2 } };
-    expect(rows(await read("/sources/metrics/now.csv")).map((row) => row[0])).toEqual([
+    expect(rows(await read("/data-sources/metrics/now.csv")).map((row) => row[0])).toEqual([
       "key",
       "CPU",
       "Oppi CPU",
       "Oppi Memory",
       "Sessions",
     ]);
-    expect(rows(await read("/sources/metrics/now.csv"))[1]).toEqual([
+    expect(rows(await read("/data-sources/metrics/now.csv"))[1]).toEqual([
       "CPU",
       "95%",
       "2 cores · peak 95%",
@@ -275,15 +277,17 @@ describe("metrics/now", () => {
       Object.fromEntries(rows(await read(path)).map(([key, , detail]) => [key, detail]));
 
     // The range control's value feeds `range`, as it does every source of the page.
-    const week = await details("/sources/metrics/now.csv?default.range=7d&default.period=auto");
+    const week = await details(
+      "/data-sources/metrics/now.csv?default.range=7d&default.period=auto",
+    );
     expect(week.CPU).toBe("32 cores · load 16.31 · peak 47%");
     expect(week.GPU).toBe("40 cores · 19 MB in use · peak 90%");
     expect(week["Oppi CPU"]).toBe("share of one core · peak 150%");
-    const day = await details("/sources/metrics/now.csv");
+    const day = await details("/data-sources/metrics/now.csv");
     expect(day.CPU).toBe("32 cores · load 16.31 · peak 47%");
     expect(day["Oppi CPU"]).toBe("share of one core · peak 3%");
     // An hour holds no sample above now's CPU: the sample now is the peak.
-    const hour = await details("/sources/metrics/now.csv?range=1h");
+    const hour = await details("/data-sources/metrics/now.csv?range=1h");
     expect(hour.CPU).toBe("32 cores · load 16.31 · peak 8%");
     expect(hour.GPU).toBe("40 cores · 19 MB in use · peak 90%");
 
@@ -294,22 +298,22 @@ describe("metrics/now", () => {
       [NOW - 3 * 24 * 60 * MINUTE, { cpu_total_pct: 150 }],
       [NOW - MINUTE, { host_cpu_pct: 99 }],
     ]);
-    expect((await details("/sources/metrics/now.csv")).CPU).toBe(
+    expect((await details("/data-sources/metrics/now.csv")).CPU).toBe(
       "32 cores · load 16.31 · peak 47%",
     );
     vi.setSystemTime(NOW + 5 * MINUTE);
-    expect((await details("/sources/metrics/now.csv")).CPU).toBe(
+    expect((await details("/data-sources/metrics/now.csv")).CPU).toBe(
       "32 cores · load 16.31 · peak 99%",
     );
 
     expect(
-      JSON.parse((await read("/sources/metrics/now.csv?range=1y")).body ?? "{}").error,
+      JSON.parse((await read("/data-sources/metrics/now.csv?range=1y")).body ?? "{}").error,
     ).toEqual({ code: "refused", message: "range 1y: at most 30d" });
   });
 
   it("answers no rows, to ask again soon, before the first sample", async () => {
     sampler.latest = null;
-    const reply = await read("/sources/metrics/now.csv");
+    const reply = await read("/data-sources/metrics/now.csv");
     expect(reply.body).toBe("key,value,detail,tone\n");
     expect(reply.headers["Cache-Control"]).toBe("private, max-age=5");
   });
@@ -348,10 +352,10 @@ describe("Server Metrics as a document", () => {
       ),
     ];
     expect(new Set(headlines.map((match) => match[1]))).toEqual(
-      new Set(["source:metrics/now.csv"]),
+      new Set(["datasource:metrics/now.csv"]),
     );
     // Every key is a row the source answers; a chart whose row is missing shows a dash.
-    const keys = rows(await read("/sources/metrics/now.csv")).map((row) => row[0]);
+    const keys = rows(await read("/data-sources/metrics/now.csv")).map((row) => row[0]);
     expect(headlines.map((match) => match[2])).toEqual(keys.slice(1));
   });
 });

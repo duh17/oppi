@@ -1,4 +1,4 @@
-// Usage as live-document sources: the server's token and cost usage (`oppiHost().usage()`, what
+// Usage as data sources: the server's token and cost usage (`oppiHost().usage()`, what
 // `GET /server/stats` aggregates) as the rows a document charts, tables and picks from
 // (`document.ts`). A session counts once, on the local day it was created, in the reader's time
 // zone (`tz`, which the app sends). A model is named as the app names it, without its provider,

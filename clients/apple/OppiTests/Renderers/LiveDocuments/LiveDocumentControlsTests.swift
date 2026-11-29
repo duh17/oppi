@@ -12,7 +12,7 @@ struct LiveDocumentControlsTests {
         controls:
           range:  {type: range, default: 7d, options: [24h, 7d, all]}
           period: {type: period, options: [1h, 1d]}
-          model:  {type: pick, from: "source:usage/models.csv?top=5", value: id, title: name, all: All models}
+          model:  {type: pick, from: "datasource:usage/models.csv?top=5", value: id, title: name, all: All models}
           top:    {type: pick, options: [5, 10], default: 10}
         ---
 
@@ -76,7 +76,7 @@ struct LiveDocumentControlsTests {
                   - 24h
               model:
                 type: "pick"
-                from: 'source:usage/models.csv?top=5'
+                from: 'datasource:usage/models.csv?top=5'
                 all: "All: models, #1 \\u00e9"
               top: {type: pick, options: [5, 1.0, "it's", 'it''s'], default: 1.0}
             ---
@@ -87,7 +87,7 @@ struct LiveDocumentControlsTests {
         #expect(frontMatter.controls.map(\.name) == ["range", "model", "top"])
         #expect(frontMatter.controls[0].choices.map(\.value) == ["1h", "24h"])
         #expect(frontMatter.controls[0].defaultValue == "24h")
-        #expect(frontMatter.controls[1].optionsSource?.written == "source:usage/models.csv?top=5")
+        #expect(frontMatter.controls[1].optionsSource?.written == "datasource:usage/models.csv?top=5")
         #expect(frontMatter.controls[1].choices == [.init(value: nil, title: "All: models, #1 é")])
         // A value is its text as written: `1.0` is not the number one.
         #expect(frontMatter.controls[2].choices.map(\.value) == ["5", "1.0", "it's", "it's"])
@@ -134,7 +134,7 @@ struct LiveDocumentControlsTests {
             "  range: {type: range, options: [1h, soon]}",
             "  period: {type: period, default: 10m, options: [1m, 5m]}",
             "  pick: {type: pick}",
-            "  from: {type: pick, from: \"source:../x.csv\"}",
+            "  from: {type: pick, from: \"datasource:../x.csv\"}",
         ]
         lines += (0 ..< 7).map { "  c\($0): {type: pick, options: [a]}" }
         lines += ["---", "text"]
@@ -146,7 +146,7 @@ struct LiveDocumentControlsTests {
             "control \"range\": option \"soon\" is not a duration (1h, 24h, 7d, 3mo)",
             "control \"period\": its default \"10m\" is not one of its options",
             "control \"pick\": a pick needs options or from",
-            "control \"from\": from source:../x.csv names no source; write source:<source>/<dataset>.csv",
+            "control \"from\": from datasource:../x.csv names no data source; write datasource:<source>/<dataset>.csv",
             "control \"c6\": a document has at most 6 controls",
         ])
     }

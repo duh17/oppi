@@ -12,7 +12,7 @@ struct LiveDocumentStatsTests {
     @Test func aStatsDivDrawsItsTablesAsStats() throws {
         let built = segments("""
             ::: {.stats}
-            ![](source:metrics/now.csv)
+            ![](datasource:metrics/now.csv)
 
             ```csv
             key,value
@@ -20,7 +20,7 @@ struct LiveDocumentStatsTests {
             ```
             :::
 
-            ![](source:metrics/now.csv)
+            ![](datasource:metrics/now.csv)
 
             ```csv
             key,value
@@ -50,16 +50,16 @@ struct LiveDocumentStatsTests {
     @Test func aLiveDivMarksItsEmbeddedTablesAndMapsLive() {
         let built = segments("""
             ::: {.live}
-            ![](source:metrics/now.csv)
+            ![](datasource:metrics/now.csv)
 
-            ![](source:example/places.geojson)
+            ![](datasource:example/places.geojson)
             :::
 
             ::: {.stats .live}
-            ![](source:metrics/now.csv)
+            ![](datasource:metrics/now.csv)
             :::
 
-            ![](source:metrics/now.csv)
+            ![](datasource:metrics/now.csv)
             """)
         guard built.count == 4,
               case .dataTable(.file(let table)) = built[0],

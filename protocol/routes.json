@@ -1062,21 +1062,21 @@
     },
     {
       "method": "GET",
-      "path": "/sources",
+      "path": "/data-sources",
       "params": [],
-      "operationId": "listSources",
+      "operationId": "listDataSources",
       "surface": "core",
       "auth": "owner",
       "transport": "http"
     },
     {
       "method": "GET",
-      "path": "/sources/{source}/{file}",
+      "path": "/data-sources/{source}/{file}",
       "params": [
         "source",
         "file"
       ],
-      "operationId": "readSource",
+      "operationId": "readDataSource",
       "surface": "core",
       "auth": "owner",
       "transport": "http"

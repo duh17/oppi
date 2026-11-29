@@ -25,7 +25,7 @@ struct VegaLiteSpec: Equatable, Sendable {
     var root: View
 
     /// A chart's headline: the row with `key` in the stats table read from `url`
-    /// (a file or a `source:` path). The chart's own title says what it measures;
+    /// (a file or a `datasource:` path). The chart's own title says what it measures;
     /// the row's value draws large above it, as a number that leads its history.
     struct Headline: Equatable, Sendable {
         let url: String

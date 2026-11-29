@@ -114,9 +114,9 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "oppi-cached-compaction",
   "oppi-example-board",
   "oppi-example-bookmarks",
+  "oppi-example-datasource",
   "oppi-example-release-notes",
   "oppi-example-shelf",
-  "oppi-example-source",
 ]);
 
 /** Offers `subagent`; a session selects it only when it may spawn. */

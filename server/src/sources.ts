@@ -4,11 +4,12 @@ import { isRecord } from "./json-shape.js";
 import type { DataSourceKind } from "./types/sources.js";
 
 /**
- * Live-document sources, the author's side (`oppi/v1`): a plugin contributes a named, read-only,
- * parameterised read whose answer is rows (served as CSV) or one GeoJSON document. A document
- * names it by a data path, `source:metrics/series.csv?range=7d`; the server checks the path's
- * parameters against `params` before `read` runs, then bounds, caches and serves the answer
- * (`source-reads.ts`). Core does no time arithmetic: `timeWindow` is a library a source calls.
+ * Data sources for live documents, the author's side (`oppi/v1`): a plugin contributes a named,
+ * read-only, parameterised read whose answer is rows (served as CSV) or one GeoJSON document. A
+ * document names it by a data path, `datasource:metrics/series.csv?range=7d`; the server checks
+ * the path's parameters against `params` before `read` runs, then bounds, caches and serves the
+ * answer (`source-reads.ts`). Core does no time arithmetic: `timeWindow` is a library a data
+ * source calls.
  *
  * ```ts
  * const cpu = defineDataSource({
@@ -24,10 +25,10 @@ import type { DataSourceKind } from "./types/sources.js";
  * });
  * ```
  *
- * The plugin's extension is its sources' switch: a disabled extension's sources answer
- * `unknown_source`, and a `defineFacet` plugin that contributes sources without an extension
- * fails to load.
- * Public guide: `docs/extensions/sources.md`.
+ * The plugin's extension is its data sources' switch: a disabled extension's data sources answer
+ * `unknown_data_source`, and a `defineFacet` plugin that contributes data sources without an
+ * extension fails to load.
+ * Public guide: `docs/extensions/data-sources.md`.
  * @public
  */
 
@@ -137,7 +138,7 @@ export function defineDataSource<S extends Schema<Record<string, unknown>>>(sour
     read: source.read,
   };
   const problem = sourceProblem(definition);
-  if (problem) throw new Error(`Source ${JSON.stringify(source.name)}: ${problem}`);
+  if (problem) throw new Error(`Data source ${JSON.stringify(source.name)}: ${problem}`);
   return Object.freeze(definition);
 }
 
@@ -164,7 +165,7 @@ export function sourceProblem(value: unknown): string | undefined {
   if (!isRecord(columns)) return "its columns must be an object";
   const names = Object.keys(columns);
   if (value.kind === "geojson") {
-    if (names.length > 0) return "a geojson source has no columns";
+    if (names.length > 0) return "a geojson data source has no columns";
   } else {
     if (names.length === 0) return "it declares no columns";
     const pattern = new RegExp(SOURCE_COLUMN_PATTERN);

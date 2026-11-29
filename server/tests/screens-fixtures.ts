@@ -233,7 +233,7 @@ function liveDocumentPage(): ScreenPage {
               "---\ncontrols:\n  range: {type: range, default: 24h, options: [1h, 24h, 7d]}\n---",
               "```vega-lite\n" +
                 JSON.stringify({
-                  data: { url: "source:sample/series.csv" },
+                  data: { url: "datasource:sample/series.csv" },
                   mark: "line",
                   encoding: {
                     x: { field: "t", type: "temporal" },

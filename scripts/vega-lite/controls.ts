@@ -2,12 +2,12 @@
  * A live document's controls for `check-view.ts`: the `controls` map in a note's YAML front
  * matter, read and checked by the rules the app keeps (`LiveDocumentFrontMatter` in
  * `clients/apple/OppiCore/Charts/LiveDocuments/`, `protocol/live-documents.json`). A control is a
- * default parameter: its value travels with every `source:` read of the document as
+ * default parameter: its value travels with every `datasource:` read of the document as
  * `default.<name>`, and a block's own `?name=value` wins. The checker asks the server with each
  * control's default, so a document is checked as it opens.
  *
  * The app reads the front matter with its tree-sitter YAML grammar and takes only a stated part
- * of YAML for `controls` (`docs/extensions/sources.md`, "In a document"); this reader takes the
+ * of YAML for `controls` (`docs/extensions/data-sources.md`, "In a document"); this reader takes the
  * same part from the text, so it refuses what the app refuses and keeps every value as written
  * (`1.0` stays `1.0`). `Bun.YAML` only says whether the block is YAML at all, as the app's parse
  * does. `protocol/live-documents.json` holds the cases both are tested against
@@ -488,7 +488,7 @@ export function readControls(text: string): ControlsReport | undefined {
   return report;
 }
 
-/** The values a document opens at: what every `source:` read of it sends as `default.<name>`. */
+/** The values a document opens at: what every `datasource:` read of it sends as `default.<name>`. */
 export function controlDefaults(report: ControlsReport | undefined): Record<string, string> {
   const defaults: Record<string, string> = {};
   for (const control of report?.controls ?? [])
@@ -511,7 +511,7 @@ export function checkControlsAgainst(
   const described = catalog.filter((source) => read.includes(source.name));
   for (const control of report.controls) {
     if (described.length > 0 && !described.some((source) => control.name in (source.params.properties ?? {})))
-      report.warnings.push(`control "${control.name}": no source on this page takes "${control.name}"`);
+      report.warnings.push(`control "${control.name}": no data source on this page takes "${control.name}"`);
     if (control.from === undefined) continue;
     const from = catalog.find((source) => source.name === sourceName(control.from ?? ""));
     if (!from) continue;

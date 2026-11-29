@@ -1,7 +1,7 @@
-// Server Metrics as live-document sources: the sampler's history bucketed for whatever range,
+// Server Metrics as data sources: the sampler's history bucketed for whatever range,
 // period and shift a document asks (`metrics/series`), and its latest sample as headline values
 // with each reading's peak over the range (`metrics/now`): the rows of a stats block, or a
-// chart's headline. A document charts them with `source:metrics/series.csv` (`document.ts`);
+// chart's headline. A document charts them with `datasource:metrics/series.csv` (`document.ts`);
 // nothing here knows the page that draws them.
 import { arch, platform } from "node:os";
 import {

@@ -773,18 +773,18 @@ describe("check-view live sources", () => {
 
   test("finds every source path a document reads, in specs at any depth and in embeds", () => {
     const doc =
-      chart("source:metrics/series.csv?range=7d", cpu, {
-        layer: [{ data: { url: "source:metrics/series.csv?shift=7d" }, mark: "line" }],
-      }) + "\n![](source:example/places.geojson)\n\n![[laps.csv]]\n";
+      chart("datasource:metrics/series.csv?range=7d", cpu, {
+        layer: [{ data: { url: "datasource:metrics/series.csv?shift=7d" }, mark: "line" }],
+      }) + "\n![](datasource:example/places.geojson)\n\n![[laps.csv]]\n";
     expect(sourcePaths(doc, subset)).toEqual([
-      "source:metrics/series.csv?range=7d",
-      "source:metrics/series.csv?shift=7d",
-      "source:example/places.geojson",
+      "datasource:metrics/series.csv?range=7d",
+      "datasource:metrics/series.csv?shift=7d",
+      "datasource:example/places.geojson",
     ]);
   });
 
   test("a source the server answers is data: its rows count and its columns are the chart's fields", () => {
-    const url = "source:metrics/series.csv?range=7d";
+    const url = "datasource:metrics/series.csv?range=7d";
     const [ok] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
     expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
 
@@ -793,7 +793,7 @@ describe("check-view live sources", () => {
     const [bad] = checkView(chart(url, wrong), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
     expect(bad?.verdict).toBe("invalid");
     expect(bad?.errors).toEqual(['spec.encoding.y.field: "cpu_pct" is not a column of metrics/series (t, host_cpu)']);
-    expect(bad?.describe?.[0]).toBe("metrics/series.csv: Samples. (extension metrics)");
+    expect(bad?.describe?.[0]).toBe("datasource:metrics/series.csv");
 
     // A field a transform makes is the chart's own.
     const derived = chart(url, { ...cpu, y: { field: "cpu_pct", type: "quantitative" } }, {
@@ -803,7 +803,7 @@ describe("check-view live sources", () => {
   });
 
   test("the server's refusal is the block's error, with the source's parameters and columns", () => {
-    const url = "source:metrics/series.csv?period=10m";
+    const url = "datasource:metrics/series.csv?period=10m";
     const body = JSON.stringify({
       error: { code: "invalid_param", message: 'metrics/series: period is "10m"; choose auto, 1m or 5m', param: "period" },
     });
@@ -811,18 +811,21 @@ describe("check-view live sources", () => {
     expect(result?.verdict).toBe("invalid");
     expect(result?.errors).toEqual(['spec.data: metrics/series: period is "10m"; choose auto, 1m or 5m']);
     expect(result?.describe).toEqual([
-      "metrics/series.csv: Samples. (extension metrics)",
-      "  ?range= text, default 24h: How far back.",
-      "  ?period= one of auto | 1m | 5m, default auto",
+      "datasource:metrics/series.csv",
+      "  Samples.",
+      "  table (CSV) · extension metrics",
+      "  params:",
+      "    range   text; default 24h — How far back.",
+      "    period  one of auto | 1m | 5m; default auto",
       "  columns:",
-      "    t: Time",
-      "    host_cpu: Host CPU, %",
+      "    t         Time",
+      "    host_cpu  Host CPU, %",
     ]);
   });
 
   test("usermeta marks a chart live and names its headline, whose table is checked like its data", () => {
-    const url = "source:metrics/series.csv";
-    const now = "source:metrics/now.csv";
+    const url = "datasource:metrics/series.csv";
+    const now = "datasource:metrics/now.csv";
     const answers = { [url]: { status: 200, body: csv }, [now]: { status: 200, body: "key,value\nCPU,12%\n" } };
     const marked = (usermeta: object): string => chart(url, cpu, { usermeta });
     const doc = marked({ live: true, headline: { url: now, key: "CPU" } });
@@ -831,10 +834,10 @@ describe("check-view live sources", () => {
     expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
 
     // A headline the server refuses is the chart's card, as a refused data path is.
-    const refused = JSON.stringify({ error: { code: "unknown_source", message: 'no source "metrics/now" on this server' } });
+    const refused = JSON.stringify({ error: { code: "unknown_data_source", message: 'no data source "metrics/now" on this server' } });
     const [bad] = checkView(doc, subset, probe({}), (path) => path, undefined, server({ ...answers, [now]: { status: 404, body: refused } }));
     expect(bad?.verdict).toBe("invalid");
-    expect(bad?.errors).toEqual(['spec.usermeta.headline: no source "metrics/now" on this server']);
+    expect(bad?.errors).toEqual(['spec.usermeta.headline: no data source "metrics/now" on this server']);
 
     // A mark of the wrong shape is not read; the chart draws without it.
     const [loose] = checkView(marked({ live: "yes", headline: { url: now }, note: "mine" }), subset, probe({}), (path) => path, undefined, server(answers));
@@ -846,35 +849,35 @@ describe("check-view live sources", () => {
   });
 
   test("a path whose name is outside the grammar is never sent to the server", () => {
-    expect(sourceRequest("source:metrics/series.csv?range=7d")).toEqual({
+    expect(sourceRequest("datasource:metrics/series.csv?range=7d")).toEqual({
       name: "metrics/series",
-      route: "/sources/metrics/series.csv?range=7d",
+      route: "/data-sources/metrics/series.csv?range=7d",
     });
     // Sent as written, the dot segments would reach another owner route with the owner token.
     for (const path of [
-      "source:../../host/contents/etc/hosts",
-      "source:../../files/current?path=/etc/hosts",
-      "source:metrics/../../server/info.csv",
-      "source:metrics/series.x/../../y",
+      "datasource:../../host/contents/etc/hosts",
+      "datasource:../../files/current?path=/etc/hosts",
+      "datasource:metrics/../../server/info.csv",
+      "datasource:metrics/series.x/../../y",
     ])
       expect(sourceRequest(path).route).toBeUndefined();
     // An extension holding a slash stays one segment: the server answers wrong_format.
-    expect(sourceRequest("source:metrics/series.x/y").route).toBe("/sources/metrics/series.x%2Fy");
+    expect(sourceRequest("datasource:metrics/series.x/y").route).toBe("/data-sources/metrics/series.x%2Fy");
   });
 
   test("an unknown source lists what the server offers; an unreachable server leaves the path unchecked", () => {
-    const url = "source:metric/series.csv";
-    const body = JSON.stringify({ error: { code: "unknown_source", message: 'no source "metric/series" on this server; did you mean "metrics/series"?' } });
+    const url = "datasource:metric/series.csv";
+    const body = JSON.stringify({ error: { code: "unknown_data_source", message: 'no data source "metric/series" on this server; did you mean "metrics/series"?' } });
     const [unknown] = checkDocument(`![](${url})\n`, {});
     expect(unknown?.warnings[0]).toMatch(/is not checked/);
     const [embed] = checkView(`![](${url})\n`, subset, probe({}), (path) => path, undefined, server({ [url]: { status: 404, body } }));
-    expect(embed?.errors).toEqual(['no source "metric/series" on this server; did you mean "metrics/series"?']);
+    expect(embed?.errors).toEqual(['no data source "metric/series" on this server; did you mean "metrics/series"?']);
     expect(embed?.describe).toEqual(["the server offers: metrics/series"]);
     const away: SourceProbe = { unavailable: "the Oppi server was not reached (no socket)", catalog: [], answers: new Map() };
     const [unchecked] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, away);
     expect(unchecked).toMatchObject({ verdict: "ok", errors: [] });
     expect(unchecked?.warnings).toEqual([
-      "spec.data: source:metric/series.csv is not checked: the Oppi server was not reached (no socket)",
+      "spec.data: datasource:metric/series.csv is not checked: the Oppi server was not reached (no socket)",
     ]);
   });
 });
@@ -904,7 +907,7 @@ describe("check-view live document controls", () => {
         [
           "  range:  {type: range, default: 7d, options: [24h, 7d, all]}",
           "  period: {type: period, options: [1h, 1d]}",
-          '  model:  {type: pick, from: "source:usage/models.csv", value: id, title: name, all: All models}',
+          '  model:  {type: pick, from: "datasource:usage/models.csv", value: id, title: name, all: All models}',
           "  top:    {type: pick, options: [5, 10]}",
         ].join("\n"),
       ),
@@ -915,7 +918,7 @@ describe("check-view live document controls", () => {
       // A period always offers auto, and opens at its first choice when none is written.
       { name: "period", type: "period", options: ["auto", "1h", "1d"], default: "auto" },
       // `all` sends nothing, so a picker with one opens at nothing.
-      { name: "model", type: "pick", options: [], all: "All models", from: "source:usage/models.csv", value: "id", title: "name", default: undefined },
+      { name: "model", type: "pick", options: [], all: "All models", from: "datasource:usage/models.csv", value: "id", title: "name", default: undefined },
       { name: "top", type: "pick", options: ["5", "10"], default: "5" },
     ]);
     expect(controlDefaults(report)).toEqual({ range: "7d", period: "auto", top: "5" });
@@ -952,35 +955,35 @@ describe("check-view live document controls", () => {
 
   test("sends each control's default with a read, unless the path sets that parameter itself", () => {
     const defaults = { range: "7d", model: "opus 5" };
-    expect(sourceRequest("source:usage/daily.csv", defaults).route).toBe(
-      "/sources/usage/daily.csv?default.model=opus%205&default.range=7d",
+    expect(sourceRequest("datasource:usage/daily.csv", defaults).route).toBe(
+      "/data-sources/usage/daily.csv?default.model=opus%205&default.range=7d",
     );
-    expect(sourceRequest("source:usage/daily.csv?range=24h", defaults).route).toBe(
-      "/sources/usage/daily.csv?range=24h&default.model=opus%205",
+    expect(sourceRequest("datasource:usage/daily.csv?range=24h", defaults).route).toBe(
+      "/data-sources/usage/daily.csv?range=24h&default.model=opus%205",
     );
   });
 
   test("a path takes no # part: it is refused, never sent", () => {
-    expect(sourceRequest("source:usage/daily.csv?range=24h#live")).toEqual({
+    expect(sourceRequest("datasource:usage/daily.csv?range=24h#live")).toEqual({
       name: "usage/daily.csv?range=24h",
-      problem: "source:usage/daily.csv?range=24h#live has a # part; a source path takes none",
+      problem: "datasource:usage/daily.csv?range=24h#live has a # part; a data source path takes none",
     });
   });
 
   test("a path's own keys are parameter names: a control's default is never written into one", () => {
     // The server would read `default.range` as a control's value; the app refuses the path.
-    for (const path of ["source:usage/daily.csv?default.range=7d", "source:usage/daily.csv?range=7d&Model=x"]) {
+    for (const path of ["datasource:usage/daily.csv?default.range=7d", "datasource:usage/daily.csv?range=7d&Model=x"]) {
       const request = sourceRequest(path);
       expect(request.route).toBeUndefined();
       expect(request.problem).toMatch(/has a parameter (default\.range|Model); a parameter is a lowercase name$/);
     }
-    expect(sourceRequest("source:usage/daily.csv?range=7d&model=x").problem).toBeUndefined();
+    expect(sourceRequest("datasource:usage/daily.csv?range=7d&model=x").problem).toBeUndefined();
     // The words the app says of a path, for a control's `from`.
-    expect(readSourcePath("usage/models.csv")).toEqual({ problem: "usage/models.csv is not a source path" });
-    expect(readSourcePath("source:usage/models.json")).toEqual({
-      problem: "source:usage/models.json must end in .csv for a table or .geojson for a map",
+    expect(readSourcePath("usage/models.csv")).toEqual({ problem: "usage/models.csv is not a data source path" });
+    expect(readSourcePath("datasource:usage/models.json")).toEqual({
+      problem: "datasource:usage/models.json must end in .csv for a table or .geojson for a map",
     });
-    expect(readSourcePath(" source:usage/models.csv?top=5 ")).toEqual({ name: "usage/models", extension: "csv" });
+    expect(readSourcePath(" datasource:usage/models.csv?top=5 ")).toEqual({ name: "usage/models", extension: "csv" });
   });
 
   // The app reads front matter from its tree-sitter YAML tree and this checker from the text.
@@ -1019,13 +1022,13 @@ describe("check-view live document controls", () => {
         [
           "  range: {type: range, options: [24h, 7d]}",
           "  host:  {type: pick, options: [a, b]}",
-          '  model: {type: pick, from: "source:usage/models.csv", value: slug, title: name}',
+          '  model: {type: pick, from: "datasource:usage/models.csv", value: slug, title: name}',
         ].join("\n"),
       ),
     )!;
     checkControlsAgainst(report, ["usage/daily", "usage/models"], [usage, models], (path) => sourceRequest(path).name);
     // A control no source of the page takes feeds nothing; a picker's columns must exist.
-    expect(report.warnings).toEqual(['control "host": no source on this page takes "host"']);
+    expect(report.warnings).toEqual(['control "host": no data source on this page takes "host"']);
     expect(report.errors).toEqual(['control "model": value "slug" is not a column of usage/models (id, name)']);
   });
 });

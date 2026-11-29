@@ -731,7 +731,7 @@ extension APIClientEndpoint {
         },
         // A live document's source read.
         APIClientEndpoint("sourceRead") { client in
-            guard let path = try? LiveDocumentSourcePath("source:metrics/series.csv?range=7d") else { return }
+            guard let path = try? LiveDocumentSourcePath("datasource:metrics/series.csv?range=7d") else { return }
             _ = try? await client.sourceRead(path, defaults: ["period": "auto"])
         },
     ]

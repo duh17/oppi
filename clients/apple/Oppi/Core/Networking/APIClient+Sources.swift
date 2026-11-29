@@ -1,6 +1,6 @@
 import Foundation
 
-/// One answer of a source read: the bytes (CSV or GeoJSON) with their version,
+/// One answer of a data source read: the bytes (CSV or GeoJSON) with their version,
 /// or `304` to the version held, and how long the answer stays fresh.
 struct LiveDocumentSourceRead: Sendable {
     let read: FileRead
@@ -10,8 +10,8 @@ struct LiveDocumentSourceRead: Sendable {
     let maxAge: TimeInterval?
 }
 
-/// A source read the server answered with a refusal: its status, its code
-/// (`unknown_source`, `invalid_param`, `refused`, …) and the words it wrote for
+/// A data source read the server answered with a refusal: its status, its code
+/// (`unknown_data_source`, `invalid_param`, `refused`, …) and the words it wrote for
 /// the person reading the document (`protocol/live-documents.json`).
 struct LiveDocumentSourceError: Error, Equatable {
     let status: Int
@@ -20,10 +20,10 @@ struct LiveDocumentSourceError: Error, Equatable {
 }
 
 extension APIClient {
-    /// `GET /sources/{source}/{file}`: one read of a plugin's source, with the
+    /// `GET /data-sources/{source}/{file}`: one read of a plugin's data source, with the
     /// path's own parameters and `defaults` (the document's control values) as
     /// `default.<name>`. `path` passed the grammar when it was parsed, so the
-    /// request can name only a source read. Holding `held`, an unchanged answer
+    /// request can name only a data source read. Holding `held`, an unchanged answer
     /// comes back as `.notModified` with its new freshness.
     func sourceRead(
         _ path: LiveDocumentSourcePath,
@@ -31,7 +31,7 @@ extension APIClient {
         holding held: FileVersion? = nil
     ) async throws -> LiveDocumentSourceRead {
         let url = try makeURL(
-            pathSegments: ["sources", path.source, path.file],
+            pathSegments: ["data-sources", path.source, path.file],
             queryItems: path.query(defaults: defaults)
         )
         let ifNoneMatch = held?.ifNoneMatch(for: url)

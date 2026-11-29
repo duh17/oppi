@@ -242,7 +242,7 @@ final class AssistantMarkdownContentView: UIView {
 
     private var currentConfig: Configuration?
     /// The configuration as its owner gave it, and the message's live data when it
-    /// names a `source:` path and nobody above this view shows it as a document: a
+    /// names a `datasource:` path and nobody above this view shows it as a document: a
     /// chat reply has no front matter, reads its sources only after "Load live
     /// data", and keeps what it read (`LiveDocumentModel`, `refreshes: false`).
     private var givenConfig: Configuration?

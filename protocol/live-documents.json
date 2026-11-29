@@ -1,15 +1,15 @@
 {
   "_meta": {
-    "description": "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
+    "description": "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
     "source": "server/src/sources.ts"
   },
   "path": {
-    "scheme": "source:",
-    "form": "source:<source>/<dataset>.<extension>?<param>=<value>&…",
+    "scheme": "datasource:",
+    "form": "datasource:<source>/<dataset>.<extension>?<param>=<value>&…",
     "namePattern": "^[a-z][a-z0-9-]{0,31}/[a-z][a-z0-9_-]{0,63}$",
     "paramPattern": "^[a-z][a-z0-9_]{0,31}$",
     "columnPattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
-    "route": "/sources/<source>/<dataset>.<extension>",
+    "route": "/data-sources/<source>/<dataset>.<extension>",
     "defaultPrefix": "default.",
     "reservedValuePrefix": "$",
     "listSeparator": ","
@@ -46,7 +46,7 @@
     "maxAgeSeconds": 2147483648
   },
   "errors": {
-    "unknown_source": 404,
+    "unknown_data_source": 404,
     "invalid_param": 400,
     "wrong_format": 406,
     "refused": 422,
@@ -56,8 +56,8 @@
     "busy": 503
   },
   "reasons": {
-    "unknownSource": "no source \"{source}\" on this server",
-    "unknownSourceSuggestion": "no source \"{source}\" on this server; did you mean \"{suggestion}\"?",
+    "unknownDataSource": "no data source \"{source}\" on this server",
+    "unknownDataSourceSuggestion": "no data source \"{source}\" on this server; did you mean \"{suggestion}\"?",
     "wrongFormatRows": "{source} is a table; write {source}.csv",
     "wrongFormatMap": "{source} is a map; write {source}.geojson",
     "pathTooLong": "the path is {size} bytes (limit {cap})",
@@ -159,7 +159,7 @@
       "cases": [
         {
           "name": "one control per line, in braces",
-          "yaml": "title: Usage\n# what the page reads\ncontrols:\n  range:  {type: range, default: 7d, options: [24h, 7d, all]}\n  period: {type: period, options: [1h, 1d]}  # auto is always offered\n  model:  {type: pick, from: \"source:usage/models.csv?top=5\", value: id, title: name, all: All models}\n  top:    {type: pick, options: [5, 10], default: 10}\n",
+          "yaml": "title: Usage\n# what the page reads\ncontrols:\n  range:  {type: range, default: 7d, options: [24h, 7d, all]}\n  period: {type: period, options: [1h, 1d]}  # auto is always offered\n  model:  {type: pick, from: \"datasource:usage/models.csv?top=5\", value: id, title: name, all: All models}\n  top:    {type: pick, options: [5, 10], default: 10}\n",
           "reads": {
             "controls": [
               {
@@ -187,7 +187,7 @@
                 "type": "pick",
                 "default": null,
                 "options": [],
-                "from": "source:usage/models.csv?top=5",
+                "from": "datasource:usage/models.csv?top=5",
                 "all": "All models"
               },
               {
@@ -354,7 +354,7 @@
         },
         {
           "name": "a picker from a source opens at what is written, and its own options are not read",
-          "yaml": "controls:\n  session: {type: pick, from: \"source:usage/sessions.csv\", default: s1, options: [ignored]}\n  model: {type: pick, from: \"source:usage/models.csv\"}\n",
+          "yaml": "controls:\n  session: {type: pick, from: \"datasource:usage/sessions.csv\", default: s1, options: [ignored]}\n  model: {type: pick, from: \"datasource:usage/models.csv\"}\n",
           "reads": {
             "controls": [
               {
@@ -362,14 +362,14 @@
                 "type": "pick",
                 "default": "s1",
                 "options": [],
-                "from": "source:usage/sessions.csv"
+                "from": "datasource:usage/sessions.csv"
               },
               {
                 "name": "model",
                 "type": "pick",
                 "default": null,
                 "options": [],
-                "from": "source:usage/models.csv"
+                "from": "datasource:usage/models.csv"
               }
             ],
             "problems": []
@@ -414,7 +414,7 @@
         },
         {
           "name": "a control that breaks a rule is left out and named",
-          "yaml": "controls:\n  Range: {type: range, options: [1h]}\n  kind: {type: slider}\n  range: {type: range, options: [1h, soon]}\n  period: {type: period, default: 10m, options: [1m, 5m]}\n  pick: {type: pick}\n  from: {type: pick, from: \"source:../x.csv\"}\n  map: {type: pick, from: \"source:example/places.geojson\"}\n  param: {type: pick, from: \"source:usage/models.csv?default.range=7d\"}\n  text: pick\n  list: [a, b]\n  none:\n  c0: {type: pick, options: [a]}\n  c1: {type: pick, options: [a]}\n  c2: {type: pick, options: [a]}\n  c3: {type: pick, options: [a]}\n  c4: {type: pick, options: [a]}\n  c5: {type: pick, options: [a]}\n  c6: {type: pick, options: [a]}\n",
+          "yaml": "controls:\n  Range: {type: range, options: [1h]}\n  kind: {type: slider}\n  range: {type: range, options: [1h, soon]}\n  period: {type: period, default: 10m, options: [1m, 5m]}\n  pick: {type: pick}\n  from: {type: pick, from: \"datasource:../x.csv\"}\n  map: {type: pick, from: \"datasource:example/places.geojson\"}\n  param: {type: pick, from: \"datasource:usage/models.csv?default.range=7d\"}\n  text: pick\n  list: [a, b]\n  none:\n  c0: {type: pick, options: [a]}\n  c1: {type: pick, options: [a]}\n  c2: {type: pick, options: [a]}\n  c3: {type: pick, options: [a]}\n  c4: {type: pick, options: [a]}\n  c5: {type: pick, options: [a]}\n  c6: {type: pick, options: [a]}\n",
           "reads": {
             "controls": [
               {
@@ -472,9 +472,9 @@
               "control \"range\": option \"soon\" is not a duration (1h, 24h, 7d, 3mo)",
               "control \"period\": its default \"10m\" is not one of its options",
               "control \"pick\": a pick needs options or from",
-              "control \"from\": from source:../x.csv names no source; write source:<source>/<dataset>.csv",
+              "control \"from\": from datasource:../x.csv names no data source; write datasource:<source>/<dataset>.csv",
               "control \"map\": from must be a table (.csv)",
-              "control \"param\": from source:usage/models.csv?default.range=7d has a parameter default.range; a parameter is a lowercase name",
+              "control \"param\": from datasource:usage/models.csv?default.range=7d has a parameter default.range; a parameter is a lowercase name",
               "control \"text\": write {type: range|period|pick, …}",
               "control \"list\": write {type: range|period|pick, …}",
               "control \"none\": write {type: range|period|pick, …}",
@@ -753,7 +753,7 @@
         },
         {
           "name": "a colon in plain text",
-          "yaml": "controls:\n  model: {type: pick, from: source:usage/models.csv}\n",
+          "yaml": "controls:\n  model: {type: pick, from: datasource:usage/models.csv}\n",
           "reads": {
             "controls": [],
             "problems": [
@@ -825,7 +825,7 @@
     }
   },
   "list": {
-    "sources": [
+    "dataSources": [
       {
         "name": "sample/route",
         "kind": "geojson",
@@ -891,7 +891,7 @@
   },
   "reads": [
     {
-      "request": "GET /sources/sample/series.csv?top=3&default.range=24h&default.zone=x",
+      "request": "GET /data-sources/sample/series.csv?top=3&default.range=24h&default.zone=x",
       "status": 200,
       "headers": {
         "ETag": "\"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\"",
@@ -901,7 +901,7 @@
       "body": "t,value,note\n2026-11-27T12:00:00.000Z,10,\"first, \"\"quoted\"\"\"\n2026-11-27T13:00:00.000Z,,\n2026-11-27T14:00:00.000Z,12,\n"
     },
     {
-      "request": "GET /sources/sample/series.csv?top=3&default.range=24h (If-None-Match: \"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\")",
+      "request": "GET /data-sources/sample/series.csv?top=3&default.range=24h (If-None-Match: \"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\")",
       "status": 304,
       "headers": {
         "ETag": "\"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\"",
@@ -909,7 +909,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/route.geojson",
+      "request": "GET /data-sources/sample/route.geojson",
       "status": 200,
       "headers": {
         "ETag": "\"ghHc809lByThqxrKps0TeGb1nlT\"",
@@ -935,7 +935,7 @@
       }
     },
     {
-      "request": "GET /sources/sampel/series.csv",
+      "request": "GET /data-sources/sampel/series.csv",
       "status": 404,
       "headers": {
         "Content-Type": "application/json",
@@ -943,13 +943,13 @@
       },
       "body": {
         "error": {
-          "code": "unknown_source",
-          "message": "no source \"sampel/series\" on this server; did you mean \"sample/series\"?"
+          "code": "unknown_data_source",
+          "message": "no data source \"sampel/series\" on this server; did you mean \"sample/series\"?"
         }
       }
     },
     {
-      "request": "GET /sources/sample/series.csv?stat=avg",
+      "request": "GET /data-sources/sample/series.csv?stat=avg",
       "status": 400,
       "headers": {
         "Content-Type": "application/json",
@@ -964,7 +964,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/series.csv?range=7d",
+      "request": "GET /data-sources/sample/series.csv?range=7d",
       "status": 400,
       "headers": {
         "Content-Type": "application/json",
@@ -979,7 +979,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/series.csv?top=9",
+      "request": "GET /data-sources/sample/series.csv?top=9",
       "status": 400,
       "headers": {
         "Content-Type": "application/json",
@@ -994,7 +994,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/series.csv?host=$host",
+      "request": "GET /data-sources/sample/series.csv?host=$host",
       "status": 400,
       "headers": {
         "Content-Type": "application/json",
@@ -1009,7 +1009,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/route.csv",
+      "request": "GET /data-sources/sample/route.csv",
       "status": 406,
       "headers": {
         "Content-Type": "application/json",
@@ -1023,7 +1023,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/series.csv?host=off",
+      "request": "GET /data-sources/sample/series.csv?host=off",
       "status": 422,
       "headers": {
         "Content-Type": "application/json",
@@ -1037,7 +1037,7 @@
       }
     },
     {
-      "request": "GET /sources/sample/slow.csv",
+      "request": "GET /data-sources/sample/slow.csv",
       "status": 504,
       "headers": {
         "Content-Type": "application/json",

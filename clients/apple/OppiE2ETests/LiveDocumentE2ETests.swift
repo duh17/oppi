@@ -96,7 +96,7 @@ final class LiveDocumentE2ETests: E2ETestCase, LiveDocumentJourney {
     Host CPU over the last hour, from the server's own sampler:
 
     ```vega-lite
-    {"name": "reply-cpu", "title": "Host CPU, last hour", "data": {"url": "source:metrics/series.csv?range=1h"}, "height": 120,
+    {"name": "reply-cpu", "title": "Host CPU, last hour", "data": {"url": "datasource:metrics/series.csv?range=1h"}, "height": 120,
      "mark": {"type": "line", "strokeWidth": 1.5},
      "encoding": {"x": {"field": "t", "type": "temporal", "title": null},
                   "y": {"field": "host_cpu", "type": "quantitative", "title": null, "scale": {"domain": [0, 100]}}}}
@@ -115,17 +115,17 @@ final class LiveDocumentE2ETests: E2ETestCase, LiveDocumentJourney {
     A note anyone could have written: it reads this server's sampler, so it asks first.
 
     ::: {.stats}
-    ![](source:metrics/now.csv)
+    ![](datasource:metrics/now.csv)
     :::
 
     ```vega-lite
-    {"name": "note-cpu", "title": "Host CPU", "data": {"url": "source:metrics/series.csv"}, "height": 120,
+    {"name": "note-cpu", "title": "Host CPU", "data": {"url": "datasource:metrics/series.csv"}, "height": 120,
      "mark": {"type": "line", "strokeWidth": 1.5},
      "encoding": {"x": {"field": "t", "type": "temporal", "title": null},
                   "y": {"field": "host_cpu", "type": "quantitative", "title": null, "scale": {"domain": [0, 100]}}}}
     ```
 
-    ![](source:metrics/series.csv?range=1h&period=5m)
+    ![](datasource:metrics/series.csv?range=1h&period=5m)
     """
 }
 

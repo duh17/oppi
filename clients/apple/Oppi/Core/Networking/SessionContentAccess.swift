@@ -416,7 +416,7 @@ final class SessionContentAccess {
                 workspaceRuntime: source.runtime
             )
         }
-        // A `source:` path reads the session's server, a sandbox session's too: sources
+        // A `datasource:` path reads the session's server, a sandbox session's too: sources
         // are the server's, never a workspace's files.
         let readSource: MarkdownResourceAccess.FetchSource = { path, defaults, held in
             try await self.waitForAPIClient().sourceRead(path, defaults: defaults, holding: held)

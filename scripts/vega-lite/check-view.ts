@@ -8,14 +8,13 @@
  * Contributor and agent guidance is `dev/vega-lite-views.md`.
  *
  *   bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]
- *   bun scripts/vega-lite/check-view.ts --sources [--json]   what the running server offers
  *
- * Live sources: a `source:` data path (`source:metrics/series.csv?range=7d`, in `data.url` or an
- * embed) is a read the running Oppi server answers. The checker asks it, as the `oppi` CLI does
- * (`sources.ts`), reads each path, and reports the server's own words for a bad name or parameter
- * with the source's description (parameters, their values, columns); a chart field that is not a
- * column of its source is invalid too. A server it cannot reach leaves the paths unchecked, a
- * warning.
+ * Data sources: a `datasource:` data path (`datasource:metrics/series.csv?range=7d`, in
+ * `data.url` or an embed) is a read the running Oppi server answers. The checker asks it, as the
+ * `oppi` CLI does (`sources.ts`), reads each path, and reports the server's own words for a bad
+ * name or parameter with the data source's description as `oppi datasource list` prints it
+ * (parameters, their values, columns); a chart field that is not a column of its data source is
+ * invalid too. A server it cannot reach leaves the paths unchecked, a warning.
  *
  * A live document's `controls` (YAML front matter; `controls.ts`) are checked by the app's rules
  * and listed with what each opens at; the server is asked with those defaults, as the app sends
@@ -71,10 +70,10 @@ import { createContext, runInContext } from "node:vm";
 
 import { checkControlsAgainst, controlDefaults, readControls } from "./controls.ts";
 import { analyzeLinks, type LinkGroup } from "./links.ts";
+import { dataSourceLines } from "../../server/src/cli/data-source-lines.ts";
 import {
   answerMessage,
   askServer,
-  describeSourceLines,
   isSourcePath,
   loadLiveDocuments,
   sourceRequest,
@@ -626,7 +625,7 @@ function checkFile(
   }
 }
 
-/** What the server said about one `source:` path, as a block reports it. */
+/** What the server said about one `datasource:` path, as a block reports it. */
 interface SourceCheck {
   error?: string;
   warning?: string;
@@ -647,11 +646,11 @@ function checkSourcePath(url: string, sources: SourceProbe | undefined): SourceC
     return {
       error: answerMessage(answer),
       describe: description
-        ? describeSourceLines(description)
+        ? dataSourceLines(description)
         : [
             sources.catalog.length > 0
               ? `the server offers: ${sources.catalog.map((source) => source.name).join(", ")}`
-              : "the server offers no sources (an extension that adds them may be off: oppi extensions list)",
+              : "the server offers no data sources (an extension that adds them may be off: oppi extensions list)",
           ],
     };
   const map = description?.kind === "geojson";
@@ -1116,7 +1115,7 @@ function checkBlock(
     const description = sources?.catalog.find((entry) => entry.name === source.name);
     if (description && !described.has(source.name)) {
       described.add(source.name);
-      (result.describe ??= []).push(...describeSourceLines(description));
+      (result.describe ??= []).push(...dataSourceLines(description));
     }
   };
   const view = (
@@ -1365,7 +1364,7 @@ export function checkViewWithLinks(
   files: FileProbe,
   resolvePath: (path: string) => string,
   resolveWikiPath: (path: string) => string = resolvePath,
-  /** What the running server answered for the document's `source:` paths (`sourcePaths`). */
+  /** What the running server answered for the document's `datasource:` paths (`sourcePaths`). */
   sources?: SourceProbe,
 ): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[]; pathWarnings: PathWarning[] } {
   const all = fencedBlocks(text);
@@ -1436,7 +1435,7 @@ export function checkViewWithLinks(
   return { blocks: results, links: report.groups, layouts: layoutDivs(text), pathWarnings };
 }
 
-/** Every `source:` path a document reads: a chart's `data.url` at any depth, and its embeds. */
+/** Every `datasource:` path a document reads: a chart's `data.url` at any depth, and its embeds. */
 export function sourcePaths(text: string, subset: Subset): string[] {
   const paths = new Set<string>();
   const visit = (value: Json): void => {
@@ -1474,19 +1473,6 @@ function checkoutRoot(dir: string): string | undefined {
 
 async function main(args: string[]): Promise<number> {
   const json = args.includes("--json");
-  if (args.includes("--sources")) {
-    // Discovery: what the running server offers, described as an error describes one.
-    const probe = await askServer([]);
-    if (probe.unavailable) {
-      console.error(`check-view --sources: ${probe.unavailable}`);
-      return 1;
-    }
-    if (json) console.log(JSON.stringify({ sources: probe.catalog }, null, 1));
-    else if (probe.catalog.length === 0)
-      console.log("The server offers no sources. An extension that adds them may be off: oppi extensions list");
-    else for (const source of probe.catalog) console.log(describeSourceLines(source).join("\n"));
-    return 0;
-  }
   const rootIndex = args.indexOf("--root");
   const root = rootIndex >= 0 ? args[rootIndex + 1] : undefined;
   const targets = args.filter(
@@ -1497,7 +1483,7 @@ async function main(args: string[]): Promise<number> {
   const target = targets[0];
   if (!target || targets.length > 1) {
     console.error(
-      "usage: bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]\n       bun scripts/vega-lite/check-view.ts --sources [--json]",
+      "usage: bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]\n       (what the running server offers: oppi datasource list)",
     );
     return 2;
   }
@@ -1518,7 +1504,7 @@ async function main(args: string[]): Promise<number> {
   // A live document's controls (YAML front matter): each one's default travels with every read.
   const controls = readControls(text);
   const froms = (controls?.controls ?? []).flatMap((control) => (control.from ? [control.from] : []));
-  // The running server answers `source:` paths; it is asked only when the document has one.
+  // The running server answers `datasource:` paths; it is asked only when the document has one.
   const paths = [...new Set([...sourcePaths(text, subset), ...froms])];
   const sources = paths.length > 0 ? await askServer(paths, controlDefaults(controls)) : undefined;
   if (controls && sources && !sources.unavailable) {
