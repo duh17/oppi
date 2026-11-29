@@ -135,6 +135,18 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
     /// Bound at construction. The reader never re-derives identity, and its
     /// providers are the ones its owner supplied for this document.
     private let resourceAccess: MarkdownResourceAccess
+    /// The document's live data, when it names a `source:` path or declares
+    /// controls: a note or file (it has a path) reads its front matter's
+    /// controls, pinned as a bar over the page, and asks its sources again as
+    /// they age; a chat reply opened here has neither and keeps what it read.
+    /// Either reads a source only after "Load live data".
+    private let liveDocument: LiveDocumentModel?
+    private lazy var controlBar = LiveDocumentControlBar()
+    private var controlBarSides: [NSLayoutConstraint] = []
+    /// `resourceAccess` reading the document's live data as it stands now.
+    private var documentAccess: MarkdownResourceAccess {
+        liveDocument.map { resourceAccess.reading($0.reads) } ?? resourceAccess
+    }
     let sourceFilePath: String?
     /// Set when the reader can save the document: its checkboxes, Org states
     /// and dates then work.
@@ -246,6 +258,18 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         deferredInitialRenderByteThreshold: Int = NativeFullScreenMarkdownBody.defaultDeferredInitialRenderByteThreshold,
         mergeAdjacentTextSegments: Bool = true
     ) {
+        // A file's front matter that declares controls is the document's bar, not
+        // its text: its lines are emptied, so every line keeps its number.
+        let frontMatter = sourceFormat == .markdown && sourceFilePath != nil ? LiveDocumentFrontMatter(content) : nil
+        let content = frontMatter?.body ?? content
+        liveDocument = frontMatter != nil || content.contains(LiveDocumentGrammar.scheme)
+            ? LiveDocumentModel(
+                frontMatter: frontMatter,
+                refreshes: sourceFilePath != nil,
+                loadsOnOpen: false,
+                key: LiveDocumentModel.key(identity: resourceAccess.identity, sourceFilePath: sourceFilePath, document: content)
+            )
+            : nil
         self.sourceFormat = sourceFormat
         self.mergesAdjacentTextSegments = mergeAdjacentTextSegments
         self.deferredInitialRenderByteThreshold = deferredInitialRenderByteThreshold
@@ -343,12 +367,29 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         blockProgress.translatesAutoresizingMaskIntoConstraints = false
         addSubview(blockProgress)
 
+        // A document with controls pins their bar over the page: the page then
+        // starts under the bar instead of under the navigation bar.
+        let pinsControls = LiveDocumentControlBar.isNeeded(for: liveDocument)
+        if pinsControls {
+            controlBar.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(controlBar)
+            // Its sides follow the reading column (`prepareLazyDocumentLayout`).
+            controlBarSides = [
+                controlBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                trailingAnchor.constraint(equalTo: controlBar.trailingAnchor, constant: 12),
+            ]
+            NSLayoutConstraint.activate(controlBarSides + [controlBar.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor)])
+        }
+        liveDocument?.onChange = { [weak self] in self?.liveDataChanged() }
+        liveDocument?.onChoicesChange = { [weak self] in self?.applyControls() }
+        applyControls()
+
         NSLayoutConstraint.activate([
             blockProgress.centerXAnchor.constraint(equalTo: centerXAnchor),
             blockProgress.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -12),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collectionView.topAnchor.constraint(equalTo: topAnchor),
+            collectionView.topAnchor.constraint(equalTo: pinsControls ? controlBar.bottomAnchor : topAnchor),
             collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             lineAnchorHighlightView.leadingAnchor.constraint(equalTo: collectionView.leadingAnchor),
@@ -666,7 +707,7 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
             textSelectionEnabled: textSelectionEnabled,
             reviewCommentSelectionRouter: reviewCommentSelectionRouter,
             reviewCommentSourceContext: reviewCommentSourceContext,
-            resourceAccess: resourceAccess,
+            resourceAccess: documentAccess,
             sourceFilePath: sourceFilePath,
             lineAnchor: lineAnchor,
             readerPreferences: readerPreferences,
@@ -731,6 +772,24 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         }
 
         viewportOwner.scheduleFollowTail()
+    }
+
+    /// The bar at the document's current values, and each picker's options asked
+    /// with them.
+    private func applyControls() {
+        guard let liveDocument, LiveDocumentControlBar.isNeeded(for: liveDocument) else { return }
+        controlBar.apply(model: liveDocument, palette: themeID.palette)
+        liveDocument.loadChoices(access: documentAccess)
+    }
+
+    /// "Load live data", or a control's new value: every block draws again
+    /// reading the document's live data as it now stands. A chart or table keeps
+    /// what it shows until its new rows are read.
+    private func liveDataChanged() {
+        applyControls()
+        needsSnapshotReconfiguration = true
+        render(snapshot: latestSnapshot)
+        setNeedsLayout()
     }
 
     /// Reads and prepares the note's charts and embedded table and map files
@@ -1208,6 +1267,9 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
         readingColumn = centersReadingColumn
             ? ReaderReadingColumn(proseFontSize: AppFont.messageBody.pointSize * readerPreferences.textScale)
             : nil
+        // The controls start and end where the prose under them does.
+        let barInset = 12 + (readingColumn?.proseInset(in: canonicalWidth) ?? 0)
+        for side in controlBarSides where side.constant != barInset { side.constant = barInset }
         heightFlushGeneration &+= 1
         pendingHeightFlush = false
         scheduledRenderAheadFirstVisibleItem = nil
@@ -2313,6 +2375,12 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
 }
 
 extension NativeFullScreenMarkdownBody: VegaLiteSelectionScope {}
+
+extension NativeFullScreenMarkdownBody: LiveDocumentHost {
+    func loadLiveData() {
+        liveDocument?.loadLiveData()
+    }
+}
 
 extension NativeFullScreenMarkdownBody: ReaderBody {
     var viewportIntent: FullScreenMarkdownViewportIntent? {

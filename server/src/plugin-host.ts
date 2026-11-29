@@ -55,9 +55,9 @@ import { isPathWithinRoot } from "./path-utils.js";
 import {
   serveSources,
   sourceProblem,
-  Sources,
+  DataSources,
   type HostedSource,
-  type SourceDefinition,
+  type DataSourceDefinition,
 } from "./sources.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import * as oppiV1Schema from "./oppi-v1-schema.js";
@@ -485,7 +485,7 @@ export class PluginHost {
     });
     // Any plugin may add a source; it follows its plugin's extension switch, and a name another
     // plugin earlier in install order holds is a reported conflict.
-    host.serve(Sources, {
+    host.serve(DataSources, {
       compose: (table, { report }) => {
         const { order, extensions } = this.composition;
         const sources: HostedSource[] = [];
@@ -494,7 +494,14 @@ export class PluginHost {
         );
         for (const { plugin, value } of sorted) {
           const extension = extensions.get(plugin);
-          for (const definition of Array.isArray(value) ? value : [value]) {
+          if (!Array.isArray(value)) {
+            report({
+              message: "DataSources: a plugin contributes its sources as one list",
+              plugins: [plugin],
+            });
+            continue;
+          }
+          for (const definition of value) {
             const problem =
               sourceProblem(definition) ??
               (extension === undefined ? "its plugin contributes no extension" : undefined) ??
@@ -503,7 +510,7 @@ export class PluginHost {
                 : undefined);
             if (problem)
               report({
-                message: `Source ${JSON.stringify((definition as Partial<SourceDefinition>)?.name)}: ${problem}`,
+                message: `Source ${JSON.stringify((definition as Partial<DataSourceDefinition>)?.name)}: ${problem}`,
                 plugins: [plugin],
               });
             else sources.push({ definition, extension: extension as string });
@@ -797,7 +804,7 @@ export class PluginHost {
         const value = await host.registry(Extensions, BACKGROUND_CONTEXT);
         this.reader = withOverlay(registryReader(value, BACKGROUND_CONTEXT), this.overlay);
         this.sidebar = await host.registry(Sidebar, BACKGROUND_CONTEXT);
-        this.composedSources = await host.registry(Sources, BACKGROUND_CONTEXT);
+        this.composedSources = await host.registry(DataSources, BACKGROUND_CONTEXT);
         serveSources(() => this.sources());
         serveScreens(this.screens());
       } else {
@@ -1129,7 +1136,7 @@ function contributionOf(facet: Facet<chord.Principal>): {
     contribute: (registry, value) => {
       contributes = true;
       if (registry.name === Extensions.name) contributed = value;
-      if (registry.name === Sources.name) contributesSource = true;
+      if (registry.name === DataSources.name) contributesSource = true;
     },
   };
   facet.setup(host, self);

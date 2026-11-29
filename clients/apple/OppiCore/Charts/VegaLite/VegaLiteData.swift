@@ -113,6 +113,8 @@ struct VegaLiteTable: Equatable, Sendable {
     /// csv, tsv, or json, from the format or the file's extension.
     static func formatType(path: String, format: VegaLiteSpec.DataFormat) -> String {
         if let type = format.type?.lowercased() { return type == "dsv" ? "csv" : type }
+        // A source path's extension comes before its parameters.
+        if let source = try? LiveDocumentSourcePath(path) { return source.format == .csv ? "csv" : "json" }
         let ext = (path as NSString).pathExtension.lowercased()
         switch ext {
         case "tsv", "tab": return "tsv"

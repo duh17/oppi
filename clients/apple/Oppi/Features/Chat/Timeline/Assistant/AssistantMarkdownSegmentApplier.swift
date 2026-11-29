@@ -1614,7 +1614,7 @@ final class AssistantMarkdownSegmentApplier {
         // tiles to draw off screen and captures as an empty box.
         let stillWidth = config.renderingMode == .export ? preparationWidth ?? 0 : nil
         switch data {
-        case .fence(let kind, let code):
+        case .fence(let kind, let code), .statsFence(let kind, let code):
             if isOpen {
                 mapView.applyAsCode(language: kind.rawValue, code: code, palette: palette, isOpen: true)
                 return

@@ -3,10 +3,13 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import {
+  defineExtension,
   defineFacet,
   defineScreen,
+  Extensions,
   oppiHost,
   Sidebar,
+  DataSources,
   SCREEN_REFRESH_ACTION,
   sleep,
   type Context,
@@ -19,14 +22,17 @@ import type { ScreenPage } from "../../src/types/screens.js";
 import {
   csvFileName,
   DEFAULT_RANGE,
+  DOCUMENT_PAGE,
   LIVE_RANGES,
   metricsCsv,
+  metricsDocumentPage,
   metricsPage,
   RANGES,
   SERVER_METRICS_ENTRY,
   SERVER_METRICS_SCREEN_ID,
   type MetricsRead,
 } from "./pages.js";
+import { metricsNow, metricsSeries } from "./sources.js";
 
 /**
  * Server Metrics as a plugin screen: the server's resource sampler drawn as charts by the app's
@@ -38,6 +44,11 @@ import {
  * files, so they read again on a pull.
  *
  * The range is the page object's own: devices watching the page together share it.
+ *
+ * The same samples are also live-document sources (`sources.ts`), and the `document` page draws
+ * Server Metrics from them as one static document (`document.ts`), pushed from the charts
+ * page's bar so the two can be compared. That page only follows the sampling switch: the app
+ * asks the sources itself, with the range and period the person picks on their own device.
  */
 const Screen = defineScreen(SERVER_METRICS_SCREEN_ID);
 
@@ -67,8 +78,17 @@ async function writeAtomically(folder: string, name: string, text: string): Prom
   }
 }
 
+/** The sources' switch: `oppi extensions disable server-telemetry` hides them from documents. */
+const SERVER_TELEMETRY_EXTENSION = "server-telemetry";
+
 export default defineFacet((host, self) => {
   self.contribute(Sidebar, { ...SERVER_METRICS_ENTRY, listed: false, screen: Screen });
+  // It offers a session nothing (no tool, no prompt text), so it is safe in either runtime.
+  self.contribute(
+    Extensions,
+    defineExtension({ name: SERVER_TELEMETRY_EXTENSION, runtimes: ["host", "sandbox"] }),
+  );
+  self.contribute(DataSources, [metricsSeries, metricsNow]);
 
   host.serve(Screen.contract, ({ page }, self) => {
     const doc = self.state(Screen.document);
@@ -81,8 +101,13 @@ export default defineFacet((host, self) => {
       }, context);
 
     const read = async (context: Context): Promise<void> => {
-      if (page !== "list") return put({ gone: true }, context);
       const metrics = sampler();
+      if (page === DOCUMENT_PAGE)
+        return put(
+          metricsDocumentPage({ enabled: metrics.isEnabled(), intervalMs: metrics.intervalMs }),
+          context,
+        );
+      if (page !== "list") return put({ gone: true }, context);
       const base = {
         range,
         enabled: metrics.isEnabled(),
@@ -112,7 +137,9 @@ export default defineFacet((host, self) => {
       await read(context);
       while (!context.abortSignal?.aborted) {
         await sleep(sampler().intervalMs, context);
-        if (LIVE_RANGES.has(range) || !sampler().isEnabled()) await read(context);
+        // The document page reads no samples: it only follows the sampling switch.
+        if (page === DOCUMENT_PAGE || LIVE_RANGES.has(range) || !sampler().isEnabled())
+          await read(context);
       }
     });
 

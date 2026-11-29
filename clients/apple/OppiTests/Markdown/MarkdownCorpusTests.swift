@@ -213,7 +213,8 @@ enum MarkdownCorpus {
     private static func dataBlock(_ data: MarkdownDataBlock) -> String {
         switch data {
         case .fence(_, let code): oneLine(code)
-        case .file(let embed): "FILE[\(embed.kind.rawValue)](\(embed.filePath))"
+        case .statsFence(_, let code): "STATS " + oneLine(code)
+        case .file(let embed): "FILE[\(embed.kind.rawValue)](\(embed.filePath))" + (embed.style == .stats ? " STATS" : "")
         }
     }
 

@@ -29,13 +29,13 @@ function write(path: string, text: string): void {
 /** A facet that contributes `sources` (names), with an extension unless `extension` is false. */
 function sourcesFacet(sources: string[], extension: string | false): string {
   return [
-    'import { defineExtension, defineFacet, defineSource, Extensions, Sources } from "oppi/v1";',
+    'import { defineExtension, defineFacet, defineDataSource, Extensions, DataSources } from "oppi/v1";',
     'import { obj } from "oppi/v1/schema";',
     "export default defineFacet((_host, self) => {",
     extension
       ? `  self.contribute(Extensions, defineExtension({ name: ${JSON.stringify(extension)} }));`
       : "",
-    `  self.contribute(Sources, ${JSON.stringify(sources)}.map((name) => defineSource({ name, description: ${JSON.stringify(extension || "none")}, params: obj({}), columns: { t: "T" }, read: async () => ({ rows: [] }) })));`,
+    `  self.contribute(DataSources, ${JSON.stringify(sources)}.map((name) => defineDataSource({ name, description: ${JSON.stringify(extension || "none")}, params: obj({}), columns: { t: "T" }, read: async () => ({ rows: [] }) })));`,
     "});",
   ].join("\n");
 }
@@ -49,13 +49,21 @@ describe("sources in the plugin host", () => {
       JSON.stringify({
         name: "built-ins",
         private: true,
-        chord: { plugins: ["./a", "./b", "./bare"] },
+        chord: { plugins: ["./a", "./b", "./bare", "./single"] },
       }),
     );
     for (const [dir, source] of [
       ["a", sourcesFacet(["alpha/one", "shared/name"], "ext-a")],
       ["b", sourcesFacet(["shared/name", "beta/two"], "ext-b")],
       ["bare", sourcesFacet(["bare/rows"], false)],
+      // One definition in place of the list a plugin contributes: none of it is served.
+      [
+        "single",
+        sourcesFacet(["single/rows"], "ext-single").replace(
+          "read: async () => ({ rows: [] }) })));",
+          "read: async () => ({ rows: [] }) }))[0]);",
+        ),
+      ],
     ] as const) {
       write(join(builtInDir, dir, "package.json"), JSON.stringify({ name: dir }));
       write(join(builtInDir, dir, "server.ts"), source);
@@ -138,16 +146,27 @@ describe("example-source, on and off", () => {
       expect(JSON.parse(off.body)).toEqual({
         error: { code: "unknown_source", message: 'no source "example/waves" on this server' },
       });
-      expect(JSON.parse((await get("/sources")).body)).toEqual({ sources: [] });
+      // The list holds the sources of every extension that is on: Server Metrics' ship on.
+      const listed = async () =>
+        (
+          JSON.parse((await get("/sources")).body) as {
+            sources: { name: string; extension: string }[];
+          }
+        ).sources.map((source) => [source.name, source.extension]);
+      const metrics = [
+        ["metrics/now", "server-telemetry"],
+        ["metrics/series", "server-telemetry"],
+      ];
+      expect(await listed()).toEqual(metrics);
 
       switches = { enabled: ["example-source"] };
-      const listed = JSON.parse((await get("/sources")).body) as {
-        sources: { name: string; extension: string }[];
-      };
-      expect(listed.sources.map((source) => [source.name, source.extension])).toEqual([
+      expect(await listed()).toEqual([
         ["example/places", "example-source"],
         ["example/waves", "example-source"],
+        ...metrics,
       ]);
+      switches = { enabled: ["example-source"], disabled: ["server-telemetry"] };
+      expect((await listed()).map(([name]) => name)).toEqual(["example/places", "example/waves"]);
       const on = await get("/sources/example/waves.csv?range=1h&period=5m");
       expect(on.status).toBe(200);
       expect(on.body.split("\n")[0]).toBe("t,wave,trend");

@@ -126,7 +126,9 @@ extension FileShareService {
             },
             fetchHostFile: access.fetchHostFile.map { fetch in
                 { path, held in try await leavingCredentialsOut { try await fetch(path, held) } }
-            }
+            },
+            // A source's rows are not a file: the export draws what the document reads.
+            fetchSource: access.fetchSource
         )
     }
 

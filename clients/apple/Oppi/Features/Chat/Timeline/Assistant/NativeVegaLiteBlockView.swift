@@ -67,6 +67,8 @@ final class NativeVegaLiteBlockView: UIView {
     private var loadTask: Task<Void, Never>?
     /// A revalidation asked for while a read ran (`revalidateFiles`).
     private var revalidatesAfterLoad = false
+    /// Asks the chart's sources again as their answers age (`source:` data).
+    private let sourceRefresh = LiveSourceRefresh()
     private var rasterTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
     /// The chart as loaded, before any `filter {param}` selection.
@@ -127,6 +129,7 @@ final class NativeVegaLiteBlockView: UIView {
             statusLabel.trailingAnchor.constraint(equalTo: chartView.trailingAnchor, constant: -14),
             statusLabel.centerYAnchor.constraint(equalTo: chartView.centerYAnchor),
         ])
+        sourceRefresh.onFire = { [weak self] in self?.revalidateFiles(fresh: false) }
         interactionView.onOpenFullScreen = { [weak self] in _ = self?.openFullScreen() }
         interactionView.onFilterSelectionsChange = { [weak self] selections in self?.refilter(selections) }
         interactionView.onSummaryChange = { [weak self] in self?.updateAccessibilityValue() }
@@ -163,6 +166,7 @@ final class NativeVegaLiteBlockView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        sourceRefresh.resume()
         interactionView.attach(to: enclosingVegaLiteSelections ?? ownSelections)
         if let loadedDocument, !loadedDocument.filterSelections(interactionView.selections).isEmpty {
             refilter(interactionView.selections)
@@ -208,7 +212,9 @@ final class NativeVegaLiteBlockView: UIView {
            document != nil || cardView != nil || loadTask != nil {
             return
         }
-        if holdsDrawnChart, holdsDrawing(from: source), self.palette?.uiCache === palette.uiCache,
+        // The same spec whose document's live data changed (a control's value) draws
+        // again in place too: only its rows are new.
+        if holdsDrawnChart || self.code == code, holdsDrawing(from: source), self.palette?.uiCache === palette.uiCache,
            self.maxHeight == maxHeight {
             redrawInPlace(code: code, source: source, categoryColors: categoryColors)
             return
@@ -221,6 +227,16 @@ final class NativeVegaLiteBlockView: UIView {
         self.maxHeight = maxHeight
         preparationWidth = availableWidth.flatMap { $0 > 0 ? $0 : nil }
         codeBlockView.isHidden = true
+        if source.resourceAccess.identity.liveData == .notLoaded,
+           let path = LiveDocumentSourcePath.written(inSpec: code).first {
+            // Nothing reads a source before the person asks for the document's live data.
+            chartView.isHidden = true
+            heightConstraint?.isActive = false
+            install(VegaLiteFallbackCardView(
+                liveDataGate: path, title: VegaLiteSpec.previewTitle(code), palette: palette
+            ))
+            return
+        }
         if let outcome = VegaLiteChartLoader.cached(code: code, source: source) {
             var drewInPlace = false
             if drawsSynchronously, case .chart(let document) = outcome, document.filterParams.isEmpty {
@@ -264,10 +280,11 @@ final class NativeVegaLiteBlockView: UIView {
             && self.source?.sourceDirectory == source.sourceDirectory
     }
 
-    /// Whether the block shows a drawn chart read through `source`'s identity and folder.
+    /// Whether the block shows a drawn chart read from `source`'s origin and folder,
+    /// whatever each one's live data.
     private func holdsDrawing(from source: VegaLiteChartLoader.Source) -> Bool {
         document != nil && imageView.image != nil && cardView == nil
-            && self.source?.resourceAccess.identity == source.resourceAccess.identity
+            && self.source?.resourceAccess.identity.hasSameOrigin(as: source.resourceAccess.identity) == true
             && self.source?.sourceDirectory == source.sourceDirectory
     }
 
@@ -298,6 +315,9 @@ final class NativeVegaLiteBlockView: UIView {
     /// may have answered before the files changed.
     private func finishLoad() {
         loadTask = nil
+        if let code, let source {
+            sourceRefresh.schedule(at: VegaLiteChartLoader.sourceRefreshDeadline(code: code, source: source), for: self)
+        }
         guard revalidatesAfterLoad else { return }
         revalidatesAfterLoad = false
         revalidateFiles()
@@ -328,15 +348,16 @@ final class NativeVegaLiteBlockView: UIView {
     /// Asks again for the chart's data files (a document that knows they changed),
     /// past any answer the loader shares for a moment: a changed file draws again in
     /// place, and a card for a file that was not there gives way to the chart once it
-    /// is. A block still reading asks again when that read ends.
-    func revalidateFiles() {
+    /// is. A block still reading asks again when that read ends. Without `fresh`
+    /// (a source's answer aged), an answer another block just got stands.
+    func revalidateFiles(fresh: Bool = true) {
         guard let code, let source else { return }
         guard loadTask == nil else {
             revalidatesAfterLoad = true
             return
         }
         if document != nil {
-            revalidate(code: code, source: source, fresh: true)
+            revalidate(code: code, source: source, fresh: fresh)
         } else if cardView != nil {
             reloadAfterCard(code: code, source: source)
         }
@@ -374,6 +395,7 @@ final class NativeVegaLiteBlockView: UIView {
         loadTask?.cancel()
         loadTask = nil
         revalidatesAfterLoad = false
+        sourceRefresh.cancel()
         rasterTask?.cancel()
         rasterTask = nil
         filterTask?.cancel()
@@ -484,23 +506,26 @@ final class NativeVegaLiteBlockView: UIView {
             chartView.isHidden = true
             heightConstraint?.isActive = false
             let canSendToAgent = reviewCommentSelectionRouter != nil && reviewCommentSourceContext != nil
-            let card = VegaLiteFallbackCardView(
+            install(VegaLiteFallbackCardView(
                 fallback: fallback,
                 language: source?.syntax == .mermaid ? "mermaid" : "json",
                 palette: palette,
                 sendToAgent: canSendToAgent ? { [weak self] in self?.sendToAgent(fallback) } : nil
-            )
-            card.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(card)
-            NSLayoutConstraint.activate([
-                card.topAnchor.constraint(equalTo: topAnchor),
-                card.leadingAnchor.constraint(equalTo: leadingAnchor),
-                card.trailingAnchor.constraint(equalTo: trailingAnchor),
-                card.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-            cardView = card
-            invalidateHost()
+            ))
         }
+    }
+
+    private func install(_ card: VegaLiteFallbackCardView) {
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: topAnchor),
+            card.leadingAnchor.constraint(equalTo: leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        cardView = card
+        invalidateHost()
     }
 
     override func layoutSubviews() {
@@ -840,6 +865,65 @@ final class VegaLiteFallbackCardView: UIView {
         stack.addArrangedSubview(codeView)
     }
 
+    /// The card a block of a `source:` path shows before the document's live data
+    /// is loaded: what it would read, and "Load live data", which asks the
+    /// document's host (`LiveDocumentHost`) for every source block at once. A
+    /// document can name any source the server has enabled, so none is read
+    /// until the person asks.
+    init(liveDataGate path: String, title: String?, subject: Subject = .chart, palette: ThemePalette) {
+        super.init(frame: .zero)
+        backgroundColor = palette.ui.bgHighlight
+        layer.cornerRadius = 8
+        clipsToBounds = true
+        accessibilityIdentifier = "liveData.gate"
+
+        let headingLabel = UILabel()
+        headingLabel.font = AppFont.systemFeedback
+        headingLabel.textColor = palette.ui.fg
+        headingLabel.numberOfLines = 0
+        headingLabel.text = [title, String(localized: "Live data")].compactMap { $0 }.joined(separator: " · ")
+        let reason = UILabel()
+        reason.font = AppFont.systemSmall
+        reason.textColor = palette.ui.comment
+        reason.numberOfLines = 0
+        let name = (try? LiveDocumentSourcePath(path))?.name ?? path
+        reason.text = switch subject {
+        case .chart: String(localized: "This chart reads \(name) from the server.")
+        case .table: String(localized: "This table reads \(name) from the server.")
+        case .map: String(localized: "This map reads \(name) from the server.")
+        }
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "Load live data")
+        configuration.image = UIImage(systemName: "arrow.down.circle")
+        configuration.imagePadding = 6
+        configuration.contentInsets = .zero
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFontMetrics(forTextStyle: .footnote)
+                .scaledFont(for: .systemFont(ofSize: 13, weight: .semibold))
+            return attributes
+        }
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            self?.enclosingLiveDocumentHost?.loadLiveData()
+        })
+        button.tintColor = palette.ui.syntaxKeyword
+        button.contentHorizontalAlignment = .leading
+        button.accessibilityIdentifier = "liveData.gate.load"
+        button.accessibilityHint = String(localized: "Reads this document's sources from the server")
+
+        let stack = UIStackView(arrangedSubviews: [headingLabel, reason, button])
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+        ])
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
@@ -867,7 +951,9 @@ final class VegaLiteFallbackCardView: UIView {
         case (.tooLarge, .chart): return String(localized: "The chart's data is over this device's budget: \(reason).")
         case (.tooLarge, .table): return String(localized: "The table's file is over this device's budget: \(reason).")
         case (.tooLarge, .map): return String(localized: "The map's file is over this device's budget: \(reason).")
-        case (.invalid, _), (.unavailable, _), (.busy, _): return reason.prefix(1).uppercased() + reason.dropFirst() + "."
+        // A source's own words may already end their sentence.
+        case (.invalid, _), (.unavailable, _), (.busy, _):
+            return reason.prefix(1).uppercased() + reason.dropFirst() + (reason.last.map { ".!?".contains($0) } == true ? "" : ".")
         }
     }
 }

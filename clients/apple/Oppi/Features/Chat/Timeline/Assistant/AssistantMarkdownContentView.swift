@@ -51,7 +51,7 @@ final class AssistantMarkdownContentView: UIView {
         /// Bound source identity and resource providers. Only the identity takes part
         /// in equality: a fresh provider set with the same identity must not re-render,
         /// yet every apply hands the newest providers to the segment views it builds.
-        let resourceAccess: MarkdownResourceAccess
+        private(set) var resourceAccess: MarkdownResourceAccess
         /// Path of the source markdown file in the workspace (e.g. "docs/readme.md").
         /// Used to resolve relative image paths against the file's directory.
         let sourceFilePath: String?
@@ -202,6 +202,13 @@ final class AssistantMarkdownContentView: UIView {
                 && lhs.typographyRevision == rhs.typographyRevision
         }
 
+        /// This document reading its live data as `reads` (`LiveDocumentModel.reads`).
+        func reading(_ reads: LiveDocumentReads) -> Self {
+            var copy = self
+            copy.resourceAccess = resourceAccess.reading(reads)
+            return copy
+        }
+
         @MainActor
         func decorativeDecision(
             for work: StreamingRenderPolicy.DecorativeWork
@@ -234,6 +241,12 @@ final class AssistantMarkdownContentView: UIView {
     }()
 
     private var currentConfig: Configuration?
+    /// The configuration as its owner gave it, and the message's live data when it
+    /// names a `source:` path and nobody above this view shows it as a document: a
+    /// chat reply has no front matter, reads its sources only after "Load live
+    /// data", and keeps what it read (`LiveDocumentModel`, `refreshes: false`).
+    private var givenConfig: Configuration?
+    private var liveData: (key: String, model: LiveDocumentModel)?
     /// The finished message's charts and file tables read ahead, with one line of progress.
     private let blockPrefetch = DocumentBlockPrefetch()
     /// The message's chart selections: its Vega-Lite blocks share params by name.
@@ -352,6 +365,8 @@ final class AssistantMarkdownContentView: UIView {
         segmentSource.reset()
         segmentApplier.clear()
         currentConfig = nil
+        givenConfig = nil
+        liveData = nil
         vegaLiteSelections.reset()
         blockPrefetch.cancel()
         stackView.invalidateIntrinsicContentSize()
@@ -359,7 +374,29 @@ final class AssistantMarkdownContentView: UIView {
         setNeedsLayout()
     }
 
-    func apply(configuration config: Configuration) {
+    /// `given` with this message's own live data, when it has any to decide. A
+    /// document host above (a plugin page's row) has decided already, and a
+    /// message still streaming waits for its last word before it can be loaded.
+    private func readingLiveData(_ given: Configuration) -> Configuration {
+        guard given.resourceAccess.identity.liveData == .notLoaded, !given.isStreaming,
+              given.content.contains(LiveDocumentGrammar.scheme) else {
+            liveData = nil
+            return given
+        }
+        let key = LiveDocumentModel.key(
+            identity: given.resourceAccess.identity, sourceFilePath: given.sourceFilePath, document: given.content
+        )
+        if liveData?.key != key {
+            liveData = (key, LiveDocumentModel(frontMatter: nil, refreshes: false, loadsOnOpen: false, key: key))
+        }
+        return liveData.map { given.reading($0.model.reads) } ?? given
+    }
+
+    func apply(configuration given: Configuration) {
+        // The same message as last time: nothing to decide or draw again.
+        if given == givenConfig, currentConfig != nil { return }
+        givenConfig = given
+        let config = readingLiveData(given)
         guard config != currentConfig else { return }
         // Another message in a reused view starts with nothing selected; a
         // streaming message keeps its selections as it grows.
@@ -645,6 +682,21 @@ enum MarkdownLinkInteractionSupport {
 // MARK: - UITextViewDelegate (deep link routing)
 
 extension AssistantMarkdownContentView: VegaLiteSelectionScope {}
+
+extension AssistantMarkdownContentView: LiveDocumentHost {
+    /// "Load live data" in one of the message's blocks: the document host above
+    /// loads its document, else this message loads its own and draws again.
+    func loadLiveData() {
+        if let outer = enclosingLiveDocumentHost {
+            outer.loadLiveData()
+            return
+        }
+        guard let liveData, let given = givenConfig else { return }
+        liveData.model.loadLiveData()
+        givenConfig = nil
+        apply(configuration: given)
+    }
+}
 
 extension AssistantMarkdownContentView: UITextViewDelegate {
     /// Classify a URL for tap/long-press behavior. Exposed for testing.

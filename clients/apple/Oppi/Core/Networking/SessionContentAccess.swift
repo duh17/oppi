@@ -416,6 +416,11 @@ final class SessionContentAccess {
                 workspaceRuntime: source.runtime
             )
         }
+        // A `source:` path reads the session's server, a sandbox session's too: sources
+        // are the server's, never a workspace's files.
+        let readSource: MarkdownResourceAccess.FetchSource = { path, defaults, held in
+            try await self.waitForAPIClient().sourceRead(path, defaults: defaults, holding: held)
+        }
         let identity = MarkdownResourceAccess.Identity(
             serverID: serverID,
             workspaceID: workspaceID,
@@ -429,6 +434,7 @@ final class SessionContentAccess {
                 identity: identity,
                 fetchWorkspaceFile: readWorkspaceFile,
                 fetchHostFile: readHostFile,
+                fetchSource: readSource,
                 audioPlayer: audioPlayer
             )
         }
@@ -436,6 +442,7 @@ final class SessionContentAccess {
             identity: identity,
             fetchWorkspaceFile: readWorkspaceFile,
             fetchHostFile: readHostFile,
+            fetchSource: readSource,
             makeMarkdownVideoSource: { [source] embed in
                 try await self.makeMarkdownVideoMediaSource(
                     embed: embed,

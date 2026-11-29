@@ -732,6 +732,11 @@ extension APIClientEndpoint {
         APIClientEndpoint("saveServerMetricsSettings") {
             _ = try? await $0.saveServerMetricsSettings(enabled: true)
         },
+        // A live document's source read.
+        APIClientEndpoint("sourceRead") { client in
+            guard let path = try? LiveDocumentSourcePath("source:metrics/series.csv?range=7d") else { return }
+            _ = try? await client.sourceRead(path, defaults: ["period": "auto"])
+        },
     ]
 
     // MARK: Server resources

@@ -3,29 +3,31 @@ import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 
 import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import {
-  defineSource,
-  SourceError,
+  defineDataSource,
+  DataSourceError,
   timeWindow,
   type HostedSource,
-  type SourceAnswer,
-  type SourceDefinition,
+  type DataSourceAnswer,
+  type DataSourceDefinition,
 } from "../src/sources.js";
 
-const hosted = (...definitions: SourceDefinition<never>[]): HostedSource[] =>
+const hosted = (...definitions: DataSourceDefinition<never>[]): HostedSource[] =>
   definitions.map((definition) => ({
-    definition: definition as unknown as SourceDefinition,
+    definition: definition as unknown as DataSourceDefinition,
     extension: "test",
   }));
 
 /** A rows source whose read records the params it got and answers `answer(params)`. */
 function rowsSource(
-  answer: (params: Record<string, unknown>) => SourceAnswer | Promise<SourceAnswer> = () => ({
+  answer: (
+    params: Record<string, unknown>,
+  ) => DataSourceAnswer | Promise<DataSourceAnswer> = () => ({
     rows: [{ t: "a", v: 1 }],
   }),
   options: { timeoutMs?: number } = {},
 ) {
   const calls: Record<string, unknown>[] = [];
-  const definition = defineSource({
+  const definition = defineDataSource({
     name: "metrics/series",
     description: "Samples.",
     params: obj({
@@ -93,6 +95,9 @@ describe("source reads: parameters", () => {
       ["?period=10m", 'metrics/series: period is "10m"; choose auto, 1m or 5m', "period"],
       ["?top=500", 'metrics/series: top is "500"; at most 100', "top"],
       ["?top=many", 'metrics/series: top is "many"; write a whole number', "top"],
+      // Coercion alone would read an empty number as 0.
+      ["?top=", 'metrics/series: top is ""; write a whole number', "top"],
+      ["?default.top=", 'metrics/series: top is ""; write a whole number', "top"],
       ["?range=123456789", 'metrics/series: range is "123456789"; at most 8 characters', "range"],
       ["?range=$range", 'metrics/series: range starts with "$", which is reserved', "range"],
       ["?top=1&top=2", "metrics/series: top is given twice", "top"],
@@ -112,7 +117,7 @@ describe("source reads: parameters", () => {
   });
 
   it("names a source with no parameters as taking none", async () => {
-    const definition = defineSource({
+    const definition = defineDataSource({
       name: "metrics/now",
       description: "Now.",
       params: obj({}),
@@ -158,7 +163,7 @@ describe("source reads: names and formats", () => {
 
   it("answers wrong_format with the path to write", async () => {
     const { definition } = rowsSource();
-    const map = defineSource({
+    const map = defineDataSource({
       name: "kypu/route",
       kind: "geojson",
       description: "A track.",
@@ -195,7 +200,7 @@ describe("source reads: answers", () => {
   it("serves a refusal in the source's words, and any other throw without its detail", async () => {
     const reader = new SourceReader();
     const refused = rowsSource(() => {
-      throw new SourceError("Sampling is off. Turn it on in Server Settings.");
+      throw new DataSourceError("Sampling is off. Turn it on in Server Settings.");
     });
     const reply = await read(reader, hosted(refused.definition), "/sources/metrics/series.csv");
     expect(reply.status).toBe(422);
@@ -251,7 +256,69 @@ describe("source reads: answers", () => {
   });
 });
 
+describe("source reads: load", () => {
+  it("bounds one source's running reads, counting a read past its limit until it settles", async () => {
+    const settle: (() => void)[] = [];
+    // The first four ignore their abort signal, as a careless source does; later reads answer.
+    const { definition, calls } = rowsSource(
+      () =>
+        settle.length < 4
+          ? new Promise<DataSourceAnswer>((resolve) =>
+              settle.push(() => resolve({ rows: [{ t: "a" }] })),
+            )
+          : { rows: [{ t: "b" }] },
+      { timeoutMs: 20 },
+    );
+    const sources = hosted(definition);
+    const reader = new SourceReader();
+    const stuck = await Promise.all(
+      [1, 2, 3, 4].map((top) => read(reader, sources, `/sources/metrics/series.csv?top=${top}`)),
+    );
+    expect(stuck.map((reply) => reply.status)).toEqual([504, 504, 504, 504]);
+
+    // All four still run: a fifth waits its own limit for a place, then is refused unrun.
+    const fifth = await read(reader, sources, "/sources/metrics/series.csv?top=5");
+    expect(fifth.status).toBe(503);
+    expect(errorOf(fifth)).toEqual({
+      code: "busy",
+      message: "metrics/series is busy; ask again in a moment",
+    });
+    expect(calls).toHaveLength(4);
+
+    // A read that settles frees its place for one that waits.
+    const waiting = read(reader, sources, "/sources/metrics/series.csv?top=6");
+    settle[0]?.();
+    expect((await waiting).status).toBe(200);
+    expect(calls).toHaveLength(5);
+  });
+
+  it("bounds the kept answers by their bytes, dropping the oldest", async () => {
+    // About 1.9 MB an answer: nine of them pass the 16 MB the cache holds.
+    const { definition, calls } = rowsSource(() => ({
+      rows: Array.from({ length: 240 }, () => ({ t: "x".repeat(8_000) })),
+      maxAge: 600,
+    }));
+    const sources = hosted(definition);
+    const reader = new SourceReader();
+    for (let top = 1; top <= 9; top++)
+      expect((await read(reader, sources, `/sources/metrics/series.csv?top=${top}`)).status).toBe(
+        200,
+      );
+    expect(calls).toHaveLength(9);
+    await read(reader, sources, "/sources/metrics/series.csv?top=9");
+    expect(calls).toHaveLength(9);
+    await read(reader, sources, "/sources/metrics/series.csv?top=1");
+    expect(calls).toHaveLength(10);
+  });
+});
+
 describe("source reads: freshness", () => {
+  it("serves no max-age past HTTP's ceiling", async () => {
+    const { definition } = rowsSource(() => ({ rows: [], maxAge: 1e12 }));
+    const reply = await read(new SourceReader(), hosted(definition), "/sources/metrics/series.csv");
+    expect(reply.headers["Cache-Control"]).toBe("private, max-age=2147483648");
+  });
+
   it("answers 304 to its own ETag, and reuses an answer only while its maxAge lasts", async () => {
     let now = 1_000_000;
     let value = 1;
@@ -282,9 +349,9 @@ describe("source reads: freshness", () => {
   });
 
   it("shares one run between identical reads in flight, and says no-cache without a maxAge", async () => {
-    let release: (answer: SourceAnswer) => void = () => undefined;
+    let release: (answer: DataSourceAnswer) => void = () => undefined;
     const { definition, calls } = rowsSource(
-      () => new Promise<SourceAnswer>((resolve) => (release = resolve)),
+      () => new Promise<DataSourceAnswer>((resolve) => (release = resolve)),
     );
     const reader = new SourceReader();
     const a = read(reader, hosted(definition), "/sources/metrics/series.csv");
@@ -300,23 +367,23 @@ describe("source reads: freshness", () => {
   });
 });
 
-describe("defineSource", () => {
+describe("defineDataSource", () => {
   it("refuses a declaration core could not check or serve", () => {
     const base = { description: "d", columns: { t: "T" }, read: async () => ({ rows: [] }) };
-    expect(() => defineSource({ ...base, name: "../etc", params: obj({}) })).toThrow(
+    expect(() => defineDataSource({ ...base, name: "../etc", params: obj({}) })).toThrow(
       /name must match/,
     );
-    expect(() => defineSource({ ...base, name: "a/b", params: obj({}, { open: true }) })).toThrow(
-      /reject names/,
-    );
     expect(() =>
-      defineSource({ ...base, name: "a/b", params: obj({ q: opt(obj({ x: str() })) }) }),
+      defineDataSource({ ...base, name: "a/b", params: obj({}, { open: true }) }),
+    ).toThrow(/reject names/);
+    expect(() =>
+      defineDataSource({ ...base, name: "a/b", params: obj({ q: opt(obj({ x: str() })) }) }),
     ).toThrow(/param "q" must be/);
-    expect(() => defineSource({ ...base, name: "a/b", params: obj({}), columns: {} })).toThrow(
+    expect(() => defineDataSource({ ...base, name: "a/b", params: obj({}), columns: {} })).toThrow(
       /no columns/,
     );
     expect(() =>
-      defineSource({ ...base, name: "a/b", params: obj({}), timeoutMs: 60_000 }),
+      defineDataSource({ ...base, name: "a/b", params: obj({}), timeoutMs: 60_000 }),
     ).toThrow(/timeoutMs/);
   });
 });
@@ -342,17 +409,25 @@ describe("timeWindow", () => {
 
   it("refuses in words what it cannot read", () => {
     expect(() => timeWindow({ range: "2y" }, options)).toThrow(
-      new SourceError("range 2y: at most 30d"),
+      new DataSourceError("range 2y: at most 30d"),
     );
     expect(() => timeWindow({ range: "soon" }, options)).toThrow(/is not a duration/);
     expect(() => timeWindow({}, options)).toThrow(/range is missing/);
     expect(() => timeWindow({ range: "1h", period: "10m" }, options)).toThrow(
-      new SourceError("period 10m: choose auto, 1m, 5m, 30m or 2h"),
+      new DataSourceError("period 10m: choose auto, 1m, 5m, 30m or 2h"),
     );
     expect(() =>
       timeWindow({ range: "30d", period: "1m" }, { ...options, maxRange: "90d" }),
     ).toThrow(
-      new SourceError("period 1m over 30d is 43,200 rows (limit 10,000); choose a longer period"),
+      new DataSourceError(
+        "period 1m over 30d is 43,200 rows (limit 10,000); choose a longer period",
+      ),
+    );
+    // `auto` falls back to the longest period, which may still be too many rows.
+    expect(() => timeWindow({ range: "30d" }, { ...options, periods: ["1m"] })).toThrow(
+      new DataSourceError(
+        "period 1m over 30d is 43,200 rows (limit 10,000); choose a longer period",
+      ),
     );
   });
 });

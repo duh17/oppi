@@ -46,6 +46,20 @@ struct MarkdownDivFence: Equatable, Sendable {
         markup = text.trimmingCharacters(in: .whitespaces)
     }
 
+    /// Whether the div is a stats one: `::: {.stats}`, or the bare class
+    /// `::: stats`. Its tables draw as headline stats (`LiveDocumentStats`).
+    var isStats: Bool { hasClass(LiveDocumentGrammar.statsClass) }
+
+    /// Whether the div is a live one: `::: {.live}`, or `::: live`. Its embedded
+    /// tables and maps ask their source again as the answer ages.
+    var isLive: Bool { hasClass(LiveDocumentGrammar.liveClass) }
+
+    private func hasClass(_ name: String) -> Bool {
+        guard let attributes else { return false }
+        guard attributes.first == "{" else { return attributes == name }
+        return attributes.dropFirst().dropLast().split(whereSeparator: \.isWhitespace).contains { $0 == "." + name }
+    }
+
     /// Quarto's `layout-ncol=N` among the braced attributes (`N` may be
     /// quoted): the number of columns the div's blocks sit in. Nil for a
     /// closing fence, a bare class, or no positive `N`.

@@ -14,9 +14,9 @@
 import {
   defineExtension,
   defineFacet,
-  defineSource,
+  defineDataSource,
   Extensions,
-  Sources,
+  DataSources,
   timeWindow,
 } from "oppi/v1";
 import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
@@ -24,7 +24,7 @@ import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
 const PERIODS = ["5m", "1h", "1d"];
 const DAY_MS = 86_400_000;
 
-const waves = defineSource({
+const waves = defineDataSource({
   name: "example/waves",
   description: "A made-up daily wave and its slow trend, one row per period.",
   params: obj({
@@ -39,7 +39,7 @@ const waves = defineSource({
   },
   async read(params) {
     // `auto` is the shortest period that keeps the range within 300 rows: 24h → 5m, 7d → 1h.
-    // A range past 90d is refused in words (`SourceError`), which the block shows.
+    // A range past 90d is refused in words (`DataSourceError`), which the block shows.
     const window = timeWindow(params, { periods: PERIODS, points: 300, maxRange: "90d" });
     const rows = [];
     for (let ts = window.from; ts < window.to; ts += window.periodMs) {
@@ -63,7 +63,7 @@ const PLACES: { name: string; lon: number; lat: number }[] = [
   { name: "Oslo", lon: 10.75, lat: 59.91 },
 ];
 
-const places = defineSource({
+const places = defineDataSource({
   name: "example/places",
   kind: "geojson",
   description: "Up to five Baltic capitals as GeoJSON points.",
@@ -87,5 +87,5 @@ const places = defineSource({
 export default defineFacet((_host, self) => {
   // The extension is the sources' switch: `oppi extensions disable example-source` hides them.
   self.contribute(Extensions, defineExtension({ name: "example-source" }));
-  self.contribute(Sources, [waves, places]);
+  self.contribute(DataSources, [waves, places]);
 });

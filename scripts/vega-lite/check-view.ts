@@ -17,6 +17,14 @@
  * column of its source is invalid too. A server it cannot reach leaves the paths unchecked, a
  * warning.
  *
+ * A live document's `controls` (YAML front matter; `controls.ts`) are checked by the app's rules
+ * and listed with what each opens at; the server is asked with those defaults, as the app sends
+ * them. A control the app would leave out fails the check; one no source of the page takes, and a
+ * key a control does not read, are warnings. `::: {.stats}` around a table draws its rows as
+ * stats. A chart whose spec says `"usermeta": {"live": true}`, and an embedded table or map
+ * inside `::: {.live}`, asks again as its answer ages; `"usermeta": {"headline": {url, key}}`
+ * titles a chart with a stats row's value, and its table is checked like the chart's data.
+ *
  * Paths resolve like the app resolves them. A `data.url`, a Markdown embed `![](laps.csv)` and a
  * wiki embed starting `./` or `../` read from the document's folder, or `--root` (the workspace
  * root, for chat Markdown and stdin); any other wiki embed `![[laps.csv]]` reads from `--root`,
@@ -61,15 +69,20 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
+import { checkControlsAgainst, controlDefaults, readControls } from "./controls.ts";
 import { analyzeLinks, type LinkGroup } from "./links.ts";
 import {
   answerMessage,
   askServer,
   describeSourceLines,
   isSourcePath,
+  loadLiveDocuments,
   sourceRequest,
   type SourceProbe,
 } from "./sources.ts";
+
+/** What a spec's `usermeta` may say to Oppi (`protocol/live-documents.json`). */
+const documentMarks = loadLiveDocuments().document;
 
 export type Verdict = "ok" | "vega" | "card" | "invalid";
 
@@ -912,6 +925,25 @@ function checkBlock(
       error(`${where}: ${reason(subset, "dataNeedsSource")}`);
     }
   };
+  /**
+   * What Oppi reads from the spec's `usermeta`: the live mark and the headline. A value of the
+   * wrong shape is not read; any other key is the author's own.
+   */
+  const usermeta = (value: Json, where: string): void => {
+    if (!isObject(value)) return;
+    const live = value[documentMarks.live.key];
+    if (live !== undefined && typeof live !== "boolean")
+      warn(`${where}.${documentMarks.live.key}: not true or false, so the app does not read it`);
+    const headline = value[documentMarks.headline.key];
+    if (headline === undefined) return;
+    const at = `${where}.${documentMarks.headline.key}`;
+    if (!isObject(headline) || documentMarks.headline.keys.some((key) => typeof headline[key] !== "string"))
+      return warn(
+        `${at}: needs ${documentMarks.headline.keys.map((key) => `\`${key}\``).join(" and ")} as text, so the app does not read it`,
+      );
+    // The headline's table is one more file of the chart: a read that fails is the chart's card.
+    data({ url: headline.url }, at);
+  };
   /** Data in views the native walk does not visit: concat, facet and repeat views, lookups. */
   const nestedData = (value: Json, where: string): void => {
     if (Array.isArray(value)) {
@@ -1098,7 +1130,9 @@ function checkBlock(
       COMPOUND_KEYS.some((key) => value[key] !== undefined) ||
       FACET_CHANNELS.some((key) => encoding[key] !== undefined);
     for (const key of Object.keys(value)) {
-      if (ignored.has(key)) {
+      if (isTop && key === documentMarks.live.usermetaKey) {
+        usermeta(value[key], `${where}.${key}`);
+      } else if (ignored.has(key)) {
         if (isTop) warn(`${where}.${key} ignored (Oppi theme)`);
         else outside(`${where}.${key} inside a layer`);
       } else if (!top.has(key)) {
@@ -1481,9 +1515,26 @@ async function main(args: string[]): Promise<number> {
           ? join(process.env.HOME ?? "", path.slice(2))
           : resolve(dir, path);
   const subset = loadSubset();
+  // A live document's controls (YAML front matter): each one's default travels with every read.
+  const controls = readControls(text);
+  const froms = (controls?.controls ?? []).flatMap((control) => (control.from ? [control.from] : []));
   // The running server answers `source:` paths; it is asked only when the document has one.
-  const paths = sourcePaths(text, subset);
-  const sources = paths.length > 0 ? await askServer(paths) : undefined;
+  const paths = [...new Set([...sourcePaths(text, subset), ...froms])];
+  const sources = paths.length > 0 ? await askServer(paths, controlDefaults(controls)) : undefined;
+  if (controls && sources && !sources.unavailable) {
+    checkControlsAgainst(
+      controls,
+      paths.map((path) => sourceRequest(path).name),
+      sources.catalog,
+      (path) => (isSourcePath(path) ? sourceRequest(path).name : undefined),
+    );
+    // A picker's options are a read like any other: the server's words for a bad one.
+    for (const control of controls.controls) {
+      const answer = control.from ? sources.answers.get(control.from) : undefined;
+      if (answer && answer.status !== 200)
+        controls.errors.push(`control "${control.name}": from ${control.from}: ${answerMessage(answer)}`);
+    }
+  }
   const { blocks: results, links, layouts, pathWarnings } = checkViewWithLinks(
     text,
     subset,
@@ -1494,7 +1545,11 @@ async function main(args: string[]): Promise<number> {
   );
   if (json) {
     console.log(
-      JSON.stringify({ file: target, blocks: results, links, layouts, pathWarnings }, null, 1),
+      JSON.stringify(
+        { file: target, blocks: results, links, layouts, pathWarnings, ...(controls ? { controls } : {}) },
+        null,
+        1,
+      ),
     );
   } else {
     const count = (verdict: Verdict): number =>
@@ -1514,6 +1569,16 @@ async function main(args: string[]): Promise<number> {
       for (const message of result.outside) console.log(`    → ${message}`);
       for (const message of result.warnings) console.log(`    · ${message}`);
       for (const line of result.describe ?? []) console.log(`      ${line}`);
+    }
+    // The document's bar: each control's choices and what it opens at.
+    if (controls) {
+      console.log("  controls:");
+      for (const control of controls.controls)
+        console.log(
+          `    ${control.name}: ${control.type}, opens at ${control.default ?? "nothing"}${control.from ? `, options from ${control.from}` : ` of ${control.options.join(", ")}`}`,
+        );
+      for (const message of controls.errors) console.log(`    ✗ ${message}`);
+      for (const message of controls.warnings) console.log(`    · ${message}`);
     }
     // Blocks link through a column they share: a chart's x or category, or an id-like column.
     if (links.length > 0) console.log("  links:");
@@ -1535,7 +1600,7 @@ async function main(args: string[]): Promise<number> {
   }
   return results.every(
     (result) => result.verdict === "ok" || result.verdict === "vega",
-  )
+  ) && (controls?.errors.length ?? 0) === 0
     ? 0
     : 1;
 }

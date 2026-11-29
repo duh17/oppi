@@ -17,7 +17,40 @@ struct VegaLiteSpec: Equatable, Sendable {
     var titleFontSize: Double?
     /// Plot height in points, when the spec gives one.
     var height: Double?
+    /// `usermeta.live`: the chart asks its sources again as their answers age,
+    /// in a chat reply too (`LiveDocumentReads.asking`).
+    var isLive = false
+    /// `usermeta.headline`: the stats row whose value is the chart's title.
+    var headline: Headline?
     var root: View
+
+    /// A chart's headline: the row with `key` in the stats table read from `url`
+    /// (a file or a `source:` path). The chart's own title says what it measures;
+    /// the row's value draws large above it, as a number that leads its history.
+    struct Headline: Equatable, Sendable {
+        let url: String
+        let key: String
+    }
+
+    /// The size a headline value draws at when the spec's title names none.
+    static let headlineFontSize: Double = 24
+
+    /// Makes `stat`'s value the title, over the chart's own title and the stat's
+    /// detail as the subtitle. With no stat (its table not read yet, or no such
+    /// row) the value is a dash, so the chart's frame is the same either way.
+    mutating func applyHeadline(_ stat: LiveDocumentStats.Stat?) {
+        let label = title
+        title = stat.flatMap { $0.value.isEmpty ? nil : $0.value } ?? "—"
+        subtitle = [label, subtitle, stat?.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        titleFontSize = titleFontSize ?? Self.headlineFontSize
+    }
+
+    /// Whether a spec is marked `"usermeta": {"live": true}`, read without the
+    /// subset check: a chart the Vega engine draws is marked the same way.
+    static func isMarkedLive(_ source: String) -> Bool {
+        guard source.contains(LiveDocumentGrammar.usermetaKey) else { return false }
+        return OrderedJSON.parse(source)?[LiveDocumentGrammar.usermetaKey]?[LiveDocumentGrammar.liveKey]?.boolValue == true
+    }
 
     enum Issue: Error, Equatable, Sendable {
         /// Not valid Vega-Lite for any renderer.
@@ -56,6 +89,13 @@ struct VegaLiteSpec: Equatable, Sendable {
                 spec.subtitle = title["subtitle"].flatMap(SpecParser.lines)
                 if let size = title["fontSize"]?.doubleValue, size > 0 { spec.titleFontSize = size }
             default: throw .invalid("title must be text or an object")
+            }
+        }
+        if let usermeta = json[LiveDocumentGrammar.usermetaKey] {
+            spec.isLive = usermeta[LiveDocumentGrammar.liveKey]?.boolValue == true
+            if let headline = usermeta[LiveDocumentGrammar.headlineKey],
+               case .string(let url)? = headline["url"], case .string(let key)? = headline["key"] {
+                spec.headline = Headline(url: url, key: key)
             }
         }
         spec.height = root.height
@@ -660,8 +700,16 @@ private struct SpecParser {
 
     func dataSource(_ json: OrderedJSON) throws(Issue) -> Spec.DataSource {
         if case .string(let url)? = json["url"] {
-            if let scheme = url.split(separator: ":", maxSplits: 1).first, url.contains(":"),
-               scheme.allSatisfy({ $0.isLetter }), scheme.count > 1 {
+            if LiveDocumentSourcePath.isSource(url) {
+                // The one scheme that is not a file: a source on the document's
+                // server. A path outside the grammar is broken for every renderer.
+                do throws(LiveDocumentSourcePath.Problem) {
+                    _ = try LiveDocumentSourcePath(url)
+                } catch {
+                    throw .invalid(error.reason)
+                }
+            } else if let scheme = url.split(separator: ":", maxSplits: 1).first, url.contains(":"),
+                      scheme.allSatisfy({ $0.isLetter }), scheme.count > 1 {
                 throw .outside(VegaLiteReason.notLocalFile.text(["url": url]))
             }
             var format = Spec.DataFormat()

@@ -13,7 +13,14 @@ import {
   sourcePaths,
   type FileProbe,
 } from "./check-view.ts";
-import { sourceRequest, type SourceDescription, type SourceProbe } from "./sources.ts";
+import { checkControlsAgainst, controlDefaults, readControls } from "./controls.ts";
+import {
+  loadLiveDocuments,
+  readSourcePath,
+  sourceRequest,
+  type SourceDescription,
+  type SourceProbe,
+} from "./sources.ts";
 
 const subset = loadSubset();
 
@@ -813,6 +820,31 @@ describe("check-view live sources", () => {
     ]);
   });
 
+  test("usermeta marks a chart live and names its headline, whose table is checked like its data", () => {
+    const url = "source:metrics/series.csv";
+    const now = "source:metrics/now.csv";
+    const answers = { [url]: { status: 200, body: csv }, [now]: { status: 200, body: "key,value\nCPU,12%\n" } };
+    const marked = (usermeta: object): string => chart(url, cpu, { usermeta });
+    const doc = marked({ live: true, headline: { url: now, key: "CPU" } });
+    expect(sourcePaths(doc, subset)).toEqual([url, now]);
+    const [ok] = checkView(doc, subset, probe({}), (path) => path, undefined, server(answers));
+    expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
+
+    // A headline the server refuses is the chart's card, as a refused data path is.
+    const refused = JSON.stringify({ error: { code: "unknown_source", message: 'no source "metrics/now" on this server' } });
+    const [bad] = checkView(doc, subset, probe({}), (path) => path, undefined, server({ ...answers, [now]: { status: 404, body: refused } }));
+    expect(bad?.verdict).toBe("invalid");
+    expect(bad?.errors).toEqual(['spec.usermeta.headline: no source "metrics/now" on this server']);
+
+    // A mark of the wrong shape is not read; the chart draws without it.
+    const [loose] = checkView(marked({ live: "yes", headline: { url: now }, note: "mine" }), subset, probe({}), (path) => path, undefined, server(answers));
+    expect(loose?.verdict).toBe("ok");
+    expect(loose?.warnings).toEqual([
+      "spec.usermeta.live: not true or false, so the app does not read it",
+      "spec.usermeta.headline: needs `url` and `key` as text, so the app does not read it",
+    ]);
+  });
+
   test("a path whose name is outside the grammar is never sent to the server", () => {
     expect(sourceRequest("source:metrics/series.csv?range=7d")).toEqual({
       name: "metrics/series",
@@ -844,5 +876,156 @@ describe("check-view live sources", () => {
     expect(unchecked?.warnings).toEqual([
       "spec.data: source:metric/series.csv is not checked: the Oppi server was not reached (no socket)",
     ]);
+  });
+});
+
+describe("check-view live document controls", () => {
+  const usage: SourceDescription = {
+    name: "usage/daily",
+    kind: "rows",
+    description: "Cost per day.",
+    params: { properties: { range: { type: "string" }, model: { type: "string" } } },
+    columns: { day: "Day", cost: "Cost" },
+    extension: "usage",
+  };
+  const models: SourceDescription = {
+    name: "usage/models",
+    kind: "rows",
+    description: "Models.",
+    params: { properties: { range: { type: "string" } } },
+    columns: { id: "Model id", name: "Name" },
+    extension: "usage",
+  };
+  const document = (controls: string): string => `---\ntitle: Usage\ncontrols:\n${controls}\n---\n\n# Usage\n`;
+
+  test("reads the controls a document opens with, as the app does", () => {
+    const report = readControls(
+      document(
+        [
+          "  range:  {type: range, default: 7d, options: [24h, 7d, all]}",
+          "  period: {type: period, options: [1h, 1d]}",
+          '  model:  {type: pick, from: "source:usage/models.csv", value: id, title: name, all: All models}',
+          "  top:    {type: pick, options: [5, 10]}",
+        ].join("\n"),
+      ),
+    );
+    expect(report?.errors).toEqual([]);
+    expect(report?.controls).toEqual([
+      { name: "range", type: "range", options: ["24h", "7d", "all"], default: "7d" },
+      // A period always offers auto, and opens at its first choice when none is written.
+      { name: "period", type: "period", options: ["auto", "1h", "1d"], default: "auto" },
+      // `all` sends nothing, so a picker with one opens at nothing.
+      { name: "model", type: "pick", options: [], all: "All models", from: "source:usage/models.csv", value: "id", title: "name", default: undefined },
+      { name: "top", type: "pick", options: ["5", "10"], default: "5" },
+    ]);
+    expect(controlDefaults(report)).toEqual({ range: "7d", period: "auto", top: "5" });
+    // Front matter without controls, and a document without front matter, are not live documents.
+    expect(readControls("---\ntitle: Note\n---\n# Note\n")).toBeUndefined();
+    expect(readControls("# Note\n\ncontrols:\n  range: {type: range}\n")).toBeUndefined();
+  });
+
+  test("names each control the app would leave out", () => {
+    const report = readControls(
+      document(
+        [
+          "  Range: {type: range, options: [1h]}",
+          "  kind: {type: slider}",
+          "  range: {type: range, options: [1h, soon]}",
+          "  period: {type: period, default: 10m, options: [1m, 5m]}",
+          "  pick: {type: pick}",
+          "  ok: {type: pick, options: [a, b], label: Pick}",
+        ].join("\n"),
+      ),
+    );
+    expect(report?.errors).toEqual([
+      'control "Range": a control\'s name is a lowercase parameter name',
+      'control "kind": its type is range, period or pick',
+      'control "range": option "soon" is not a duration (1h, 24h, 7d, 3mo)',
+      'control "period": its default "10m" is not one of its options',
+      'control "pick": a pick needs options or from',
+    ]);
+    expect(report?.controls.map((control) => control.name)).toEqual(["ok"]);
+    expect(report?.warnings).toEqual(['control "ok": "label" is not read (a pick takes type, default, options, from, value, title, all)']);
+    const many = readControls(document(Array.from({ length: 7 }, (_, i) => `  c${i}: {type: pick, options: [a]}`).join("\n")));
+    expect(many?.errors).toEqual(['control "c6": a document has at most 6 controls']);
+  });
+
+  test("sends each control's default with a read, unless the path sets that parameter itself", () => {
+    const defaults = { range: "7d", model: "opus 5" };
+    expect(sourceRequest("source:usage/daily.csv", defaults).route).toBe(
+      "/sources/usage/daily.csv?default.model=opus%205&default.range=7d",
+    );
+    expect(sourceRequest("source:usage/daily.csv?range=24h", defaults).route).toBe(
+      "/sources/usage/daily.csv?range=24h&default.model=opus%205",
+    );
+  });
+
+  test("a path takes no # part: it is refused, never sent", () => {
+    expect(sourceRequest("source:usage/daily.csv?range=24h#live")).toEqual({
+      name: "usage/daily.csv?range=24h",
+      problem: "source:usage/daily.csv?range=24h#live has a # part; a source path takes none",
+    });
+  });
+
+  test("a path's own keys are parameter names: a control's default is never written into one", () => {
+    // The server would read `default.range` as a control's value; the app refuses the path.
+    for (const path of ["source:usage/daily.csv?default.range=7d", "source:usage/daily.csv?range=7d&Model=x"]) {
+      const request = sourceRequest(path);
+      expect(request.route).toBeUndefined();
+      expect(request.problem).toMatch(/has a parameter (default\.range|Model); a parameter is a lowercase name$/);
+    }
+    expect(sourceRequest("source:usage/daily.csv?range=7d&model=x").problem).toBeUndefined();
+    // The words the app says of a path, for a control's `from`.
+    expect(readSourcePath("usage/models.csv")).toEqual({ problem: "usage/models.csv is not a source path" });
+    expect(readSourcePath("source:usage/models.json")).toEqual({
+      problem: "source:usage/models.json must end in .csv for a table or .geojson for a map",
+    });
+    expect(readSourcePath(" source:usage/models.csv?top=5 ")).toEqual({ name: "usage/models", extension: "csv" });
+  });
+
+  // The app reads front matter from its tree-sitter YAML tree and this checker from the text.
+  // Both are run over the same documents (`LiveDocumentContractTests` in the app), so a
+  // document the checker passes is one the app reads the same way.
+  test("reads every front-matter case as the contract says, as the app does", () => {
+    const cases = loadLiveDocuments().document.frontMatter.cases;
+    expect(cases.length).toBeGreaterThanOrEqual(40);
+    for (const item of cases) {
+      const report = readControls(`---\n${item.yaml}---\nbody\n`);
+      const read = report && {
+        controls: report.controls.map((control) => ({
+          name: control.name,
+          type: control.type,
+          default: control.default ?? null,
+          options: control.from === undefined ? control.options : [],
+          ...(control.from === undefined ? {} : { from: control.from }),
+          ...(control.all === undefined ? {} : { all: control.all }),
+        })),
+        problems: report.errors,
+      };
+      expect({ name: item.name, read: read ?? null }).toEqual({ name: item.name, read: item.reads });
+    }
+  });
+
+  test("says where the controls leave the YAML that is read", () => {
+    const report = readControls(document("  range: &r {type: range, options: [1h]}\n  other: *r"));
+    expect(report?.controls).toEqual([]);
+    expect(report?.errors).toEqual(["controls: written in YAML a live document does not read"]);
+    expect(report?.warnings).toEqual(["line 4: plain or quoted text is expected"]);
+  });
+
+  test("checks the controls against the sources the page reads", () => {
+    const report = readControls(
+      document(
+        [
+          "  range: {type: range, options: [24h, 7d]}",
+          "  host:  {type: pick, options: [a, b]}",
+          '  model: {type: pick, from: "source:usage/models.csv", value: slug, title: name}',
+        ].join("\n"),
+      ),
+    )!;
+    checkControlsAgainst(report, ["usage/daily", "usage/models"], [usage, models], (path) => sourceRequest(path).name);
+    // A control no source of the page takes feeds nothing; a picker's columns must exist.
+    expect(report.warnings).toEqual(['control "host": no source on this page takes "host"']);
+    expect(report.errors).toEqual(['control "model": value "slug" is not a column of usage/models (id, name)']);
   });
 });

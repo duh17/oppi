@@ -2,13 +2,13 @@
 // grammar, limits, error codes and reason templates are `protocol/live-documents.json`.
 
 /** What a source answers: rows, as CSV with its declared columns, or one GeoJSON document. */
-export type SourceKind = "rows" | "geojson";
+export type DataSourceKind = "rows" | "geojson";
 
 /** One source as `GET /sources` lists it. */
 export interface SourceDescription {
   /** `<source>/<dataset>`: `metrics/series`. */
   name: string;
-  kind: SourceKind;
+  kind: DataSourceKind;
   description: string;
   /** The JSON Schema of its parameters: an object of optional scalars and lists. */
   params: Record<string, unknown>;
@@ -29,7 +29,8 @@ export type SourceErrorCode =
   | "refused"
   | "too_large"
   | "timeout"
-  | "failed";
+  | "failed"
+  | "busy";
 
 /** A read that did not answer rows: the words a block shows in place of its chart. */
 export interface SourceErrorBody {

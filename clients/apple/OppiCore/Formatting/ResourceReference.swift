@@ -303,10 +303,23 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
 /// access after the origin checks every embed passes.
 ///
 /// Remote URLs and stored attachment IDs fail origin classification before
-/// an embed is constructed.
+/// an embed is constructed. The one path that is not a file is a `source:`
+/// one (`![](source:usage/models.csv?top=10)`), a plugin's source on the
+/// document's server: its target is the path as written, and the loader reads
+/// it through the document's source access, never as a file.
 struct MarkdownDataEmbed: Hashable, Sendable {
+    /// How the rows draw: a grid, or headline stats inside a `::: {.stats}` div.
+    enum Style: Hashable, Sendable {
+        case table
+        case stats
+    }
+
     let reference: ResourceReference
     let kind: MarkdownDataKind
+    var style: Style = .table
+    /// Inside a `::: {.live}` div: a source's rows are asked for again as their
+    /// answer ages, in a chat reply too (`LiveDocumentReads.asking`).
+    var isLive = false
     /// The same file read from the note's own folder, for a bare wiki path in a
     /// workspace note (`![[data/x.csv]]` beside a note in `notes/` is also
     /// `notes/data/x.csv`): the loader asks for it once when the workspace root has
@@ -326,10 +339,20 @@ struct MarkdownDataEmbed: Hashable, Sendable {
         return reference.target
     }
 
-    /// The file to read: a workspace-relative path, or a host path when
-    /// `reference.kind` is `.hostFile`.
+    /// The file to read: a workspace-relative path, a host path when
+    /// `reference.kind` is `.hostFile`, or a `source:` path.
     var filePath: String {
         reference.fileCandidatePath ?? reference.target
+    }
+
+    /// The source it reads, when its path is a `source:` one.
+    var sourcePath: LiveDocumentSourcePath? {
+        try? LiveDocumentSourcePath(filePath)
+    }
+
+    /// What a card or a title calls it: the file's name, or `metrics/now.csv`.
+    var fileName: String {
+        sourcePath?.displayName ?? (filePath as NSString).lastPathComponent
     }
 }
 
@@ -339,12 +362,42 @@ enum MarkdownDataBlock: Hashable, Sendable {
     /// A ` ```csv ` or ` ```geojson ` fence and its text.
     case fence(MarkdownDataKind, code: String)
     case file(MarkdownDataEmbed)
+    /// A ` ```csv ` fence inside a `::: {.stats}` div: its rows as stats.
+    case statsFence(MarkdownDataKind, code: String)
 
     var kind: MarkdownDataKind {
         switch self {
-        case .fence(let kind, _): kind
+        case .fence(let kind, _), .statsFence(let kind, _): kind
         case .file(let embed): embed.kind
         }
+    }
+
+    /// Whether the rows draw as stats (`LiveDocumentStats`).
+    var drawsStats: Bool {
+        switch self {
+        case .statsFence: true
+        case .file(let embed): embed.style == .stats
+        case .fence: false
+        }
+    }
+
+    /// This table inside a `::: {.stats}` div.
+    var asStats: Self {
+        switch self {
+        case .fence(let kind, let code): return .statsFence(kind, code: code)
+        case .file(var embed):
+            embed.style = .stats
+            return .file(embed)
+        case .statsFence: return self
+        }
+    }
+
+    /// This table or map inside a `::: {.live}` div. A fence has its rows in
+    /// the document, so there is nothing to ask again.
+    var asLive: Self {
+        guard case .file(var embed) = self else { return self }
+        embed.isLive = true
+        return .file(embed)
     }
 }
 

@@ -67,10 +67,17 @@ struct PluginScreenProtocolTests {
         let kinds = Set(pages.values.flatMap { $0.sections.flatMap { $0.rows.map(\.kind) } })
         #expect(kinds == ["item", "value", "text", "toggle", "choice", "button", "field", "markdown"])
         // A document read from a host folder, which says when its files changed.
-        let markdown = try #require(pages.values.flatMap { $0.sections.flatMap(\.rows) }.first { $0.kind == "markdown" })
+        let markdown = try #require(pages["markdown"]?.sections.flatMap(\.rows).first { $0.kind == "markdown" })
         #expect(markdown.markdown?.contains("```vega-lite") == true)
         #expect(markdown.folder?.hasPrefix("/") == true)
         #expect(markdown.rev?.isEmpty == false)
+        #expect(markdown.loadsLiveData == nil)
+        // A live document of the server's own: controls in its front matter, a chart over a
+        // source, and its sources read as the page opens.
+        let live = try #require(pages["liveDocument"]?.sections.flatMap(\.rows).first { $0.kind == "markdown" })
+        #expect(live.loadsLiveData == true)
+        #expect(LiveDocumentFrontMatter(live.markdown ?? "")?.controls.map(\.name) == ["range"])
+        #expect(LiveDocumentSourcePath.written(inSpec: live.markdown ?? "") == ["source:sample/series.csv"])
         let add = try #require(pages["add"])
         #expect(add.submit?.action == "add")
         #expect(add.submit?.requires?.isEmpty == false)

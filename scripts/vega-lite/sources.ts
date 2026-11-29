@@ -11,9 +11,50 @@ import { join } from "node:path";
 
 /** `protocol/live-documents.json`, the parts the checker reads. */
 export interface LiveDocuments {
-  path: { scheme: string; namePattern: string };
+  path: { scheme: string; namePattern: string; paramPattern: string; defaultPrefix: string };
   formats: Record<string, { extension: string; contentType: string }>;
   reasons: { unknownSource: string };
+  /** What a document may say beyond its paths: the live and headline marks, its controls, stats. */
+  document: {
+    live: { usermetaKey: string; key: string; class: string };
+    headline: { key: string; keys: string[] };
+    controls: {
+      key: string;
+      max: number;
+      namePattern: string;
+      durationPattern: string;
+      types: Record<"range" | "period" | "pick", { keys: string[] }>;
+      pickOptions: number;
+    };
+    stats: { class: string; columns: string[]; tones: string[] };
+    /** The front matter a document's controls are read from, and the cases the readers share. */
+    frontMatter: {
+      maxBytes: number;
+      problems: { outside: string; inline: string; twice: string; keyTwice: string };
+      cases: FrontMatterCase[];
+    };
+  };
+}
+
+/** One document's front matter and what both the app and the checker read from it. */
+export interface FrontMatterCase {
+  name: string;
+  /** The YAML between the `---` lines. */
+  yaml: string;
+  /** Null for a document that is not a live document. */
+  reads: null | {
+    controls: {
+      name: string;
+      type: string;
+      /** What it opens at; null sends nothing. */
+      default: string | null;
+      /** The values it offers, as written; a picker's `all` and its source's rows are not among them. */
+      options: string[];
+      from?: string;
+      all?: string;
+    }[];
+    problems: string[];
+  };
 }
 
 export const LIVE_DOCUMENTS_PATH = join(import.meta.dir, "..", "..", "protocol", "live-documents.json");
@@ -49,6 +90,39 @@ export interface SourceProbe {
 
 const grammar = loadLiveDocuments();
 const sourceName = new RegExp(grammar.path.namePattern);
+const paramName = new RegExp(grammar.path.paramPattern);
+const extensions = Object.values(grammar.formats).map((format) => format.extension);
+
+/** The keys a path's own query sets, as written. */
+const ownKeys = (query: string): string[] =>
+  query
+    .split("&")
+    .filter(Boolean)
+    .map((pair) => pair.split("=")[0] ?? "");
+
+/**
+ * A `source:` path as the app reads it (`LiveDocumentSourcePath`): its name and extension, or
+ * why the app refuses it, in the app's words.
+ */
+export function readSourcePath(url: string): { problem: string } | { name: string; extension: string } {
+  const trimmed = url.replace(/^[ \t]+|[ \t]+$/g, "");
+  if (!trimmed.startsWith(grammar.path.scheme)) return { problem: `${url} is not a source path` };
+  const rest = trimmed.slice(grammar.path.scheme.length);
+  if (rest.includes("#")) return { problem: `${trimmed} has a # part; a source path takes none` };
+  const question = rest.indexOf("?");
+  const file = question === -1 ? rest : rest.slice(0, question);
+  const dot = file.lastIndexOf(".");
+  const extension = file.slice(dot + 1);
+  if (dot === -1 || !extensions.includes(extension))
+    return { problem: `${trimmed} must end in .csv for a table or .geojson for a map` };
+  const name = file.slice(0, dot);
+  if (!sourceName.test(name))
+    return { problem: `${trimmed} names no source; write source:<source>/<dataset>.${extension}` };
+  const bad = ownKeys(question === -1 ? "" : rest.slice(question + 1)).find((key) => !paramName.test(key));
+  if (bad !== undefined)
+    return { problem: `${trimmed} has a parameter ${bad}; a parameter is a lowercase name` };
+  return { name, extension };
+}
 
 export const isSourcePath = (url: string): boolean => url.startsWith(grammar.path.scheme);
 
@@ -57,24 +131,49 @@ export const isSourcePath = (url: string): boolean => url.startsWith(grammar.pat
  * has no route, and its name is the path as written: it names no source, and sent as written the
  * URL parser would resolve its `..` segments into another owner route
  * (`source:../../host/contents/…`), read with the owner token.
+ *
+ * `defaults` are the document's control values: each travels as `default.<name>` unless the path
+ * sets that parameter itself, as the app sends them. A path takes no `#` part (a URL would drop
+ * it without a word), and each key of its own query is a parameter name (`default.range=7d`
+ * written into a path would be read as a control's value): either is `problem`, as the app
+ * refuses it.
  */
-export function sourceRequest(url: string): { name: string; route?: string } {
+export function sourceRequest(
+  url: string,
+  defaults: Readonly<Record<string, string>> = {},
+): { name: string; route?: string; problem?: string } {
   const rest = url.slice(grammar.path.scheme.length);
+  const hash = rest.indexOf("#");
+  if (hash !== -1)
+    return { name: rest.slice(0, hash), problem: `${url} has a # part; a source path takes none` };
   const question = rest.indexOf("?");
   const file = question === -1 ? rest : rest.slice(0, question);
-  const query = question === -1 ? "" : rest.slice(question);
   const dot = file.lastIndexOf(".");
   const name = dot === -1 ? file : file.slice(0, dot);
   if (!sourceName.test(name)) return { name: file };
   const extension = dot === -1 ? "" : `.${encodeURIComponent(file.slice(dot + 1))}`;
-  return { name, route: `/sources/${name}${extension}${query}` };
+  const own = question === -1 ? "" : rest.slice(question + 1);
+  const bad = ownKeys(own).find((key) => !paramName.test(key));
+  if (bad !== undefined)
+    return { name, problem: `${url} has a parameter ${bad}; a parameter is a lowercase name` };
+  const set = new Set(ownKeys(own));
+  const sent = Object.keys(defaults)
+    .filter((key) => !set.has(key))
+    .sort()
+    .map((key) => `${encodeURIComponent(grammar.path.defaultPrefix + key)}=${encodeURIComponent(defaults[key] ?? "")}`);
+  const query = [own, ...sent].filter(Boolean).join("&");
+  return { name, route: `/sources/${name}${extension}${query ? `?${query}` : ""}` };
 }
 
 /**
  * Asks the running server for its sources and for each path in `paths`, with the owner token
  * from the server's config (`OPPI_DATA_DIR`, else `~/.config/oppi`) over its local socket.
+ * `defaults` are the document's control values at their defaults (`controls.ts`).
  */
-export async function askServer(paths: readonly string[]): Promise<SourceProbe> {
+export async function askServer(
+  paths: readonly string[],
+  defaults: Readonly<Record<string, string>> = {},
+): Promise<SourceProbe> {
   const probe: SourceProbe = { catalog: [], answers: new Map() };
   let get: (route: string) => Promise<SourceAnswer>;
   try {
@@ -103,10 +202,10 @@ export async function askServer(paths: readonly string[]): Promise<SourceProbe> 
   }
   await Promise.all(
     [...new Set(paths)].map(async (path) => {
-      const { name, route } = sourceRequest(path);
+      const { name, route, problem } = sourceRequest(path, defaults);
       if (!route) {
         // The server's own answer for such a name, without sending it.
-        const message = grammar.reasons.unknownSource.replaceAll("{source}", name);
+        const message = problem ?? grammar.reasons.unknownSource.replaceAll("{source}", name);
         probe.answers.set(path, {
           status: 404,
           body: JSON.stringify({ error: { code: "unknown_source", message } }),

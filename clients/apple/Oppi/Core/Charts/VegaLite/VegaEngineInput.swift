@@ -119,7 +119,8 @@ struct VegaEngineInput {
 
     /// A URL with a scheme other than `file:` names something off the device.
     private static func isRemote(_ url: String) -> Bool {
-        guard let colon = url.firstIndex(of: ":") else { return false }
+        // A source on the document's server reads through the loader like a file.
+        guard !LiveDocumentSourcePath.isSource(url), let colon = url.firstIndex(of: ":") else { return false }
         let scheme = url[..<colon]
         return scheme.count > 1 && scheme.allSatisfy(\.isLetter) && scheme.lowercased() != "file"
     }

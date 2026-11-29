@@ -143,6 +143,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var folder: String?
     /// Changes when the files in `folder` changed: they are read again.
     var rev: String?
+    /// A `markdown` row that is the server's own live document: its `source:` blocks read
+    /// as the page opens, without "Load live data" first (`LiveDocumentModel`).
+    var loadsLiveData: Bool?
 
     var stringValue: String? {
         if case .string(let text) = value { return text }

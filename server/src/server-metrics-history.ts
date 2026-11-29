@@ -96,12 +96,23 @@ export interface ServerMetricsSeries {
   max: Array<number | null>;
 }
 
-export interface ServerMetricsHistory {
-  range: ServerMetricsRange;
+/** Samples bucketed over one window. */
+export interface ServerMetricsBuckets {
   bucketMs: number;
   /** Bucket start times, ms since epoch, oldest first. */
   ts: number[];
   series: Record<ServerMetricSeriesKey, ServerMetricsSeries>;
+}
+
+export interface ServerMetricsHistory extends ServerMetricsBuckets {
+  range: ServerMetricsRange;
+}
+
+/** A window to bucket: `from` starts a bucket, `to` is its end (now, or earlier). */
+export interface ServerMetricsWindow {
+  from: number;
+  to: number;
+  bucketMs: number;
 }
 
 interface Stat {
@@ -190,12 +201,29 @@ export async function readServerMetricsHistory(
   now: number = Date.now(),
 ): Promise<ServerMetricsHistory> {
   const spec = SERVER_METRICS_RANGES[range];
-  const firstBucket = bucketStart(now - spec.durationMs, spec.bucketMs) + spec.bucketMs;
-  const lastBucket = bucketStart(now, spec.bucketMs);
+  const from = bucketStart(now - spec.durationMs, spec.bucketMs) + spec.bucketMs;
+  return {
+    range,
+    ...(await readServerMetricsWindow(dir, { from, to: now, bucketMs: spec.bucketMs })),
+  };
+}
+
+/**
+ * The samples of one window, one bucket per `bucketMs` from the bucket holding `from` to the one
+ * holding `to`: what a named range reads, and what the `metrics/series` source reads for any
+ * range, period and shift a document asks for.
+ */
+export async function readServerMetricsWindow(
+  dir: string,
+  window: ServerMetricsWindow,
+): Promise<ServerMetricsBuckets> {
+  const spec = window;
+  const firstBucket = bucketStart(window.from, spec.bucketMs);
+  const lastBucket = bucketStart(window.to, spec.bucketMs);
   const buckets = new Map<number, Bucket>();
 
   // Files are UTC days; read every day the window touches, oldest first.
-  for (let day = bucketStart(firstBucket, DAY_MS); day <= now; day += DAY_MS) {
+  for (let day = bucketStart(firstBucket, DAY_MS); day <= window.to; day += DAY_MS) {
     for (const sample of await readResourceSamples(dir, day)) {
       const start = bucketStart(sample.ts, spec.bucketMs);
       if (start < firstBucket || start > lastBucket) continue;
@@ -221,7 +249,7 @@ export async function readServerMetricsHistory(
       series[key].max.push(stat ? stat.max : null);
     }
   }
-  return { range, bucketMs: spec.bucketMs, ts, series };
+  return { bucketMs: spec.bucketMs, ts, series };
 }
 
 /**
@@ -239,6 +267,8 @@ export interface OppiServerMetricsHost {
   isEnabled(): boolean;
   latestSample(): ServerResourceRecord | null;
   history(range: ServerMetricsRange): Promise<ServerMetricsHistory>;
+  /** The samples of any window, bucketed: what the `metrics/series` source reads. */
+  window(window: ServerMetricsWindow): Promise<ServerMetricsBuckets>;
   /** Saves `serverMetrics.enabled` as Server Settings does, and starts or stops the sampler. */
   setEnabled(enabled: boolean): void;
 }
@@ -269,6 +299,7 @@ export function serveServerMetricsToPlugins(
     isEnabled: () => sampler.isEnabled(),
     latestSample: () => sampler.latestSample(),
     history: (range) => readServerMetricsHistory(sampler.telemetryDir, range),
+    window: (window) => readServerMetricsWindow(sampler.telemetryDir, window),
     setEnabled: (enabled) => void sampler.apply({ enabled }, undefined),
   };
 }

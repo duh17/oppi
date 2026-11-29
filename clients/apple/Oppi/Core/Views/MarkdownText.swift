@@ -659,8 +659,9 @@ enum FlatSegment: Sendable {
         }
 
         // Divs open at the top level whose blocks flow on as plain blocks; a
-        // layout div inside one is plain too.
-        var plainDivs = 0
+        // layout div inside one is plain too. A `.stats` or `.live` div holds
+        // where its segments start (`FlatSegment.applying`).
+        var openDivs: [DivClasses?] = []
         var blockIndex = 0
         while blockIndex < blocks.count {
             let block = blocks[blockIndex]
@@ -677,11 +678,12 @@ enum FlatSegment: Sendable {
                 // one row of cells; any other div's blocks flow on as if its
                 // fences were not there.
                 guard fence.isOpening else {
-                    plainDivs = max(0, plainDivs - 1)
+                    if case let div?? = openDivs.popLast() { result = Self.applying(div, to: result) }
                     continue
                 }
-                guard plainDivs == 0, let columns = fence.layoutColumns else {
-                    plainDivs += 1
+                guard openDivs.isEmpty, let columns = fence.layoutColumns else {
+                    if fence.isStats || fence.isLive { flushPendingText() }
+                    openDivs.append(DivClasses(fence, start: result.count))
                     continue
                 }
                 let opener = blockIndex - 1

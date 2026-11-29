@@ -129,7 +129,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func load() async throws {
-        if watchId != nil, loadTrigger == .ask { return await perform("refresh", row: nil, section: nil) }
+        if watchId != nil, loadTrigger == .ask {
+            // A pull also asks a document row's sources and files again.
+            for case let cell as PluginScreenMarkdownCell in collectionView.visibleCells { cell.revalidateFiles() }
+            return await perform("refresh", row: nil, section: nil)
+        }
         // The host page waits for the chosen server's client before it watches there.
         if showsHost, stream == nil, let serverId = root.windowServerId {
             _ = await coordinator.apiClientReady(for: serverId)
@@ -252,8 +256,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
+    /// A page pushed from one of the server menu's destinations is still that
+    /// destination: it keeps the menu's pill, so its server stays named.
     private func open(page: String) {
-        Router.push(PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root, connection: pinned), from: self)
+        let screen = PluginScreenViewController(
+            entry: entry, scope: scope, page: page, title: "", root: root, serverMenu: serverMenu, connection: pinned
+        )
+        Router.push(screen, from: self)
     }
 
     private func present(page: String) {

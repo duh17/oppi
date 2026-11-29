@@ -76,6 +76,7 @@ export function buildScreensFixture() {
     signInDone: signInPage(mcp.flows[2]),
     ...skillsPages(),
     markdown: markdownPage(),
+    liveDocument: liveDocumentPage(),
     ...dictionaryPages(),
   };
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
@@ -191,6 +192,41 @@ function markdownPage(): ScreenPage {
               chart("disk"),
               ":::",
               "![[./load.csv]]",
+            ].join("\n\n"),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * A `markdown` row that is a live document of the server's own: a control in its front matter,
+ * a chart over a source, and `loadsLiveData`, so the app reads the source as the page opens.
+ */
+function liveDocumentPage(): ScreenPage {
+  return {
+    title: "Load",
+    sections: [
+      {
+        id: "document",
+        rows: [
+          {
+            kind: "markdown",
+            id: "document",
+            loadsLiveData: true,
+            markdown: [
+              "---\ncontrols:\n  range: {type: range, default: 24h, options: [1h, 24h, 7d]}\n---",
+              "```vega-lite\n" +
+                JSON.stringify({
+                  data: { url: "source:sample/series.csv" },
+                  mark: "line",
+                  encoding: {
+                    x: { field: "t", type: "temporal" },
+                    y: { field: "value", type: "quantitative" },
+                  },
+                }) +
+                "\n```",
             ].join("\n\n"),
           },
         ],

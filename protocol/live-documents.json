@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar.",
+    "description": "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
     "source": "server/src/sources.ts"
   },
   "path": {
@@ -39,7 +39,11 @@
     "bytes": 2097152,
     "timeoutMs": 5000,
     "maxTimeoutMs": 30000,
-    "cachedAnswers": 64
+    "cachedAnswers": 64,
+    "cachedBytes": 16777216,
+    "readsPerSource": 4,
+    "reads": 16,
+    "maxAgeSeconds": 2147483648
   },
   "errors": {
     "unknown_source": 404,
@@ -48,7 +52,8 @@
     "refused": 422,
     "too_large": 413,
     "timeout": 504,
-    "failed": 500
+    "failed": 500,
+    "busy": 503
   },
   "reasons": {
     "unknownSource": "no source \"{source}\" on this server",
@@ -67,7 +72,757 @@
     "tooManyRows": "{source}: {rows} rows (limit {cap}); narrow its parameters",
     "tooLarge": "{source}: {size} (limit {cap})",
     "timeout": "{source} did not answer ({seconds} s)",
-    "failed": "{source} did not answer"
+    "failed": "{source} did not answer",
+    "busy": "{source} is busy; ask again in a moment"
+  },
+  "document": {
+    "live": {
+      "usermetaKey": "usermeta",
+      "key": "live",
+      "class": "live"
+    },
+    "headline": {
+      "key": "headline",
+      "keys": [
+        "url",
+        "key"
+      ]
+    },
+    "refreshFloorSeconds": 5,
+    "deviceDefaults": [
+      "tz"
+    ],
+    "controls": {
+      "key": "controls",
+      "max": 6,
+      "namePattern": "^[a-z][a-z0-9_]{0,31}$",
+      "durationPattern": "^([1-9][0-9]{0,5})(mo|m|h|d|w|y)$",
+      "types": {
+        "range": {
+          "keys": [
+            "type",
+            "default",
+            "options"
+          ],
+          "alsoOffers": [
+            "all"
+          ]
+        },
+        "period": {
+          "keys": [
+            "type",
+            "default",
+            "options"
+          ],
+          "alwaysOffers": [
+            "auto"
+          ]
+        },
+        "pick": {
+          "keys": [
+            "type",
+            "default",
+            "options",
+            "from",
+            "value",
+            "title",
+            "all"
+          ]
+        }
+      },
+      "pickOptions": 200
+    },
+    "stats": {
+      "class": "stats",
+      "columns": [
+        "key",
+        "value",
+        "detail",
+        "tone"
+      ],
+      "tones": [
+        "neutral",
+        "accent",
+        "success",
+        "warning",
+        "danger"
+      ]
+    },
+    "frontMatter": {
+      "maxBytes": 4096,
+      "problems": {
+        "outside": "controls: written in YAML a live document does not read",
+        "inline": "controls: write each control on its own line under it",
+        "twice": "it is written twice",
+        "keyTwice": "\"{key}\" is written twice"
+      },
+      "cases": [
+        {
+          "name": "one control per line, in braces",
+          "yaml": "title: Usage\n# what the page reads\ncontrols:\n  range:  {type: range, default: 7d, options: [24h, 7d, all]}\n  period: {type: period, options: [1h, 1d]}  # auto is always offered\n  model:  {type: pick, from: \"source:usage/models.csv?top=5\", value: id, title: name, all: All models}\n  top:    {type: pick, options: [5, 10], default: 10}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "7d",
+                "options": [
+                  "24h",
+                  "7d",
+                  "all"
+                ]
+              },
+              {
+                "name": "period",
+                "type": "period",
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "1h",
+                  "1d"
+                ]
+              },
+              {
+                "name": "model",
+                "type": "pick",
+                "default": null,
+                "options": [],
+                "from": "source:usage/models.csv?top=5",
+                "all": "All models"
+              },
+              {
+                "name": "top",
+                "type": "pick",
+                "default": "10",
+                "options": [
+                  "5",
+                  "10"
+                ]
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "a control as indented lines, a list as items",
+          "yaml": "controls:\n  range:\n    type: range\n    default: 24h\n    options:\n      - 1h\n      - 24h\n  period:\n    type: period\n    options: [5m, 1h]\n  model:\n    type: pick\n    options:\n    - opus   # items may stand under their key\n    - \"haiku 4\"\n    all: Every model\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "24h",
+                "options": [
+                  "1h",
+                  "24h"
+                ]
+              },
+              {
+                "name": "period",
+                "type": "period",
+                "default": "auto",
+                "options": [
+                  "auto",
+                  "5m",
+                  "1h"
+                ]
+              },
+              {
+                "name": "model",
+                "type": "pick",
+                "default": null,
+                "options": [
+                  "opus",
+                  "haiku 4"
+                ],
+                "all": "Every model"
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "a value is text as written, whatever YAML would make of it",
+          "yaml": "controls:\n  top: {type: pick, default: 1.0, options: [5, 1.0, 0x10, 010, 1e3, true, ~, null, 2026-11-28, -5, +5, .5]}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "top",
+                "type": "pick",
+                "default": "1.0",
+                "options": [
+                  "5",
+                  "1.0",
+                  "0x10",
+                  "010",
+                  "1e3",
+                  "true",
+                  "~",
+                  "null",
+                  "2026-11-28",
+                  "-5",
+                  "+5",
+                  ".5"
+                ]
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "quoted text holds anything, with YAML's escapes",
+          "yaml": "controls:\n  who: {type: pick, default: \"a: b, #1\", options: [\"a: b, #1\", 'it''s {here}', \"tab\\there \\u00e9 \\\"q\\\" \\x41\", \"\"]}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "who",
+                "type": "pick",
+                "default": "a: b, #1",
+                "options": [
+                  "a: b, #1",
+                  "it's {here}",
+                  "tab\there é \"q\" A",
+                  ""
+                ]
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "plain text in any language",
+          "yaml": "controls:\n  who: {type: pick, options: [Äiti, 全部, a-b c], all: Kaikki ✓}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "who",
+                "type": "pick",
+                "default": null,
+                "options": [
+                  "Äiti",
+                  "全部",
+                  "a-b c"
+                ],
+                "all": "Kaikki ✓"
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "the other keys may be any YAML; comments, blank lines and unread keys are passed over",
+          "yaml": "aliases: &names [a, b]\ndescription: |\n  Any YAML\n  may stand in the other keys.\nnested: {deep: [1, [2, {three: *names}]]}\n\ncontrols :   # the bar\n    # the window\n\n    range: {type: range, options: [ 1h , 24h, ], default: 24h, }   # opens at a day\n    label : {type: pick, options: [a], label: Unread}\ntags:\n  - live\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "24h",
+                "options": [
+                  "1h",
+                  "24h"
+                ]
+              },
+              {
+                "name": "label",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "carriage returns end lines too",
+          "yaml": "controls:\r\n  range: {type: range, options: [1h]}\r\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "1h",
+                "options": [
+                  "1h"
+                ]
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "a picker from a source opens at what is written, and its own options are not read",
+          "yaml": "controls:\n  session: {type: pick, from: \"source:usage/sessions.csv\", default: s1, options: [ignored]}\n  model: {type: pick, from: \"source:usage/models.csv\"}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "session",
+                "type": "pick",
+                "default": "s1",
+                "options": [],
+                "from": "source:usage/sessions.csv"
+              },
+              {
+                "name": "model",
+                "type": "pick",
+                "default": null,
+                "options": [],
+                "from": "source:usage/models.csv"
+              }
+            ],
+            "problems": []
+          }
+        },
+        {
+          "name": "a period always offers auto, first unless written; a range may offer all",
+          "yaml": "controls:\n  range: {type: range, options: [all, 7d]}\n  period: {type: period, options: [1h, auto]}\n  bucket: {type: period}\n  window: {type: range}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "all",
+                "options": [
+                  "all",
+                  "7d"
+                ]
+              },
+              {
+                "name": "period",
+                "type": "period",
+                "default": "1h",
+                "options": [
+                  "1h",
+                  "auto"
+                ]
+              },
+              {
+                "name": "bucket",
+                "type": "period",
+                "default": "auto",
+                "options": [
+                  "auto"
+                ]
+              }
+            ],
+            "problems": [
+              "control \"window\": it has no options"
+            ]
+          }
+        },
+        {
+          "name": "a control that breaks a rule is left out and named",
+          "yaml": "controls:\n  Range: {type: range, options: [1h]}\n  kind: {type: slider}\n  range: {type: range, options: [1h, soon]}\n  period: {type: period, default: 10m, options: [1m, 5m]}\n  pick: {type: pick}\n  from: {type: pick, from: \"source:../x.csv\"}\n  map: {type: pick, from: \"source:example/places.geojson\"}\n  param: {type: pick, from: \"source:usage/models.csv?default.range=7d\"}\n  text: pick\n  list: [a, b]\n  none:\n  c0: {type: pick, options: [a]}\n  c1: {type: pick, options: [a]}\n  c2: {type: pick, options: [a]}\n  c3: {type: pick, options: [a]}\n  c4: {type: pick, options: [a]}\n  c5: {type: pick, options: [a]}\n  c6: {type: pick, options: [a]}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "c0",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              },
+              {
+                "name": "c1",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              },
+              {
+                "name": "c2",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              },
+              {
+                "name": "c3",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              },
+              {
+                "name": "c4",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              },
+              {
+                "name": "c5",
+                "type": "pick",
+                "default": "a",
+                "options": [
+                  "a"
+                ]
+              }
+            ],
+            "problems": [
+              "control \"Range\": a control's name is a lowercase parameter name",
+              "control \"kind\": its type is range, period or pick",
+              "control \"range\": option \"soon\" is not a duration (1h, 24h, 7d, 3mo)",
+              "control \"period\": its default \"10m\" is not one of its options",
+              "control \"pick\": a pick needs options or from",
+              "control \"from\": from source:../x.csv names no source; write source:<source>/<dataset>.csv",
+              "control \"map\": from must be a table (.csv)",
+              "control \"param\": from source:usage/models.csv?default.range=7d has a parameter default.range; a parameter is a lowercase name",
+              "control \"text\": write {type: range|period|pick, …}",
+              "control \"list\": write {type: range|period|pick, …}",
+              "control \"none\": write {type: range|period|pick, …}",
+              "control \"c6\": a document has at most 6 controls"
+            ]
+          }
+        },
+        {
+          "name": "a name written twice keeps the first",
+          "yaml": "controls:\n  range: {type: range, options: [1h]}\n  range: {type: range, options: [7d]}\n",
+          "reads": {
+            "controls": [
+              {
+                "name": "range",
+                "type": "range",
+                "default": "1h",
+                "options": [
+                  "1h"
+                ]
+              }
+            ],
+            "problems": [
+              "control \"range\": it is written twice"
+            ]
+          }
+        },
+        {
+          "name": "a key written twice in a control",
+          "yaml": "controls:\n  range: {type: range, type: period, options: [1h]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "control \"range\": \"type\" is written twice"
+            ]
+          }
+        },
+        {
+          "name": "controls in braces on the key's own line",
+          "yaml": "controls: {range: {type: range, options: [1h]}}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: write each control on its own line under it"
+            ]
+          }
+        },
+        {
+          "name": "an unclosed list is not YAML",
+          "yaml": "controls:\n  range: {type: range, options: [1h, 24h\n",
+          "reads": null
+        },
+        {
+          "name": "no controls key",
+          "yaml": "title: Note\ntags: [a, b]\n",
+          "reads": null
+        },
+        {
+          "name": "controls is a list",
+          "yaml": "controls:\n  - range\n",
+          "reads": null
+        },
+        {
+          "name": "controls is text",
+          "yaml": "controls: range\n",
+          "reads": null
+        },
+        {
+          "name": "controls is empty",
+          "yaml": "controls:\ntitle: Note\n",
+          "reads": null
+        },
+        {
+          "name": "the front matter is a list",
+          "yaml": "- controls\n",
+          "reads": null
+        },
+        {
+          "name": "the front matter is in braces",
+          "yaml": "{controls: {range: {type: range, options: [1h]}}}\n",
+          "reads": null
+        },
+        {
+          "name": "controls written twice",
+          "yaml": "controls:\n  range: {type: range, options: [1h]}\ncontrols:\n  period: {type: period}\n",
+          "reads": null
+        },
+        {
+          "name": "an alias that names no anchor",
+          "yaml": "tags: *missing\ncontrols:\n  range: {type: range, options: [1h]}\n",
+          "reads": null
+        },
+        {
+          "name": "a second document",
+          "yaml": "controls:\n  range: {type: range, options: [1h]}\n--- more\n",
+          "reads": null
+        },
+        {
+          "name": "an anchor on the controls line",
+          "yaml": "controls: &bar\n  range: {type: range, options: [1h]}\n",
+          "reads": null
+        },
+        {
+          "name": "an alias for the controls",
+          "yaml": "base: &bar\n  range: {type: range, options: [1h]}\ncontrols: *bar\n",
+          "reads": null
+        },
+        {
+          "name": "an alias under the controls key",
+          "yaml": "base: &bar {range: {type: range, options: [1h]}}\ncontrols:\n  *bar\n",
+          "reads": null
+        },
+        {
+          "name": "more front matter than is parsed",
+          "yaml": "controls:\n  range: {type: range, options: [1h]}\nnotes: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n",
+          "reads": null
+        },
+        {
+          "name": "an anchor and an alias",
+          "yaml": "controls:\n  range: &r {type: range, options: [1h]}\n  other: *r\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a tag",
+          "yaml": "controls:\n  range: {type: !!str range, options: [1h]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "an anchor under the controls key",
+          "yaml": "controls:\n  &bar\n  range: {type: range, options: [1h]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "controls in braces under the key",
+          "yaml": "controls:\n  {range: {type: range, options: [1h]}}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a mapping over two lines",
+          "yaml": "controls:\n  pick: {type: pick,\n    options: [a]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a list over two lines",
+          "yaml": "controls:\n  pick:\n    type: pick\n    options: [a,\n      b]\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "text over two lines",
+          "yaml": "controls:\n  pick:\n    type: pick\n    all: Every\n      one\n    options: [a]\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a block of text",
+          "yaml": "controls:\n  pick:\n    type: pick\n    all: |\n      Everything\n    options: [a]\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a list in a list",
+          "yaml": "controls:\n  pick: {type: pick, options: [[a], b]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a mapping in a list",
+          "yaml": "controls:\n  pick: {type: pick, options: [a: b]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a mapping in a control",
+          "yaml": "controls:\n  pick:\n    type: pick\n    options:\n      a: b\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a list of lists as items",
+          "yaml": "controls:\n  pick:\n    type: pick\n    options:\n      - - a\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a control that is a list of items",
+          "yaml": "controls:\n  pick:\n    - a\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "quoted keys",
+          "yaml": "controls:\n  pick: {\"type\": \"pick\", \"options\": [\"a\"]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a quoted name",
+          "yaml": "controls:\n  \"pick\": {type: pick, options: [a]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a key that is a question",
+          "yaml": "controls:\n  ? pick\n  : {type: pick, options: [a]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a colon in plain text",
+          "yaml": "controls:\n  model: {type: pick, from: source:usage/models.csv}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a hash in plain text",
+          "yaml": "controls:\n  pick: {type: pick, options: [a#b]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "no space after a colon",
+          "yaml": "controls:\n  pick: {type:pick}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a key alone in braces",
+          "yaml": "controls:\n  pick: {type: pick, options}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a key without a value",
+          "yaml": "controls:\n  pick:\n    type: pick\n    default:\n    options: [a]\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a tab between a key and its value",
+          "yaml": "controls:\n  pick: {type:\tpick, options: [a]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        },
+        {
+          "name": "a control's value under its name",
+          "yaml": "controls:\n  pick:\n    {type: pick, options: [a]}\n",
+          "reads": {
+            "controls": [],
+            "problems": [
+              "controls: written in YAML a live document does not read"
+            ]
+          }
+        }
+      ]
+    }
   },
   "list": {
     "sources": [

@@ -42,6 +42,9 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// identity it reads through; nil for a fence.
     private var file: (embed: MarkdownDataEmbed, identity: MarkdownResourceAccess.Identity)?
     private var loadTask: Task<Void, Never>?
+    /// Asks an embedded source again as its answer ages, through `reload`.
+    private let sourceRefresh = LiveSourceRefresh()
+    private var reload: (() -> Void)?
     /// "Loading map…" or the card, in the map's place.
     private var placeholder: UIView?
     /// The still an export shows instead of the live map (`applyAsStill`).
@@ -112,8 +115,19 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             self.categories = categories
             return
         }
+        // The same map whose document's live data changed (a control's value)
+        // stays drawn until the new one is read.
+        let holdsMap = isShowingMap && file?.embed == embed && file?.identity.hasSameOrigin(as: access.identity) == true
         forgetFile()
         file = (embed, access.identity)
+        if access.identity.liveData == .notLoaded, embed.sourcePath != nil {
+            // Nothing reads a source before the person asks for the document's live data.
+            showPlaceholder(
+                VegaLiteFallbackCardView(liveDataGate: embed.filePath, title: nil, subject: .map, palette: palette),
+                keepsMapHeight: false
+            )
+            return
+        }
         let kind: GeoJSONViewerPlan.Kind = embed.kind == .topojson ? .topojson : .geojson
         let draw = { [weak self] (text: String) in
             guard let self else { return }
@@ -127,15 +141,33 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
             // cannot wait, so the block shows the card now.
             showCard(failure, embed: embed, palette: palette)
             return
-        } else {
+        } else if !holdsMap {
             showLoading(palette: palette)
+        }
+        sourceRefresh.onFire = { [weak self] in self?.reload?() }
+        reload = { [weak self] in
+            guard let self, self.loadTask == nil, self.shows(embed, access: access) else { return }
+            self.loadTask = Task { [weak self] in
+                let result = await VegaLiteChartLoader.loadMap(embed, access: access)
+                guard !Task.isCancelled, let self, self.shows(embed, access: access) else { return }
+                self.loadTask = nil
+                if case .success(let text) = result, text != self.currentCode { draw(text) }
+                self.sourceRefresh.schedule(at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self)
+            }
         }
         loadTask = Task { [weak self] in
             let result = await VegaLiteChartLoader.loadMap(embed, access: access)
             guard !Task.isCancelled, let self, self.shows(embed, access: access) else { return }
             // Held through the settle wait too, so a block reused for another
             // file (`forgetFile`) cancels the whole load.
-            defer { if !Task.isCancelled { self.loadTask = nil } }
+            defer {
+                if !Task.isCancelled {
+                    self.loadTask = nil
+                    self.sourceRefresh.schedule(
+                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self
+                    )
+                }
+            }
             switch result {
             case .success(let text):
                 if text != self.currentCode || placeholder != nil { draw(text) }
@@ -165,6 +197,8 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private func forgetFile() {
         loadTask?.cancel()
         loadTask = nil
+        sourceRefresh.cancel()
+        reload = nil
         file = nil
         removePlaceholder()
     }
@@ -210,6 +244,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        sourceRefresh.resume()
         let store = enclosingVegaLiteSelections ?? ownSelections
         guard store !== self.store else { return }
         self.store?.removeObserver(self)
@@ -387,7 +422,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
 
     private func showCard(_ failure: VegaLiteFailure, embed: MarkdownDataEmbed, palette: ThemePalette) {
         let card = VegaLiteFallbackCardView(
-            fallback: VegaLiteFallback(title: VegaLiteTable.fileName(embed.filePath), failure: failure, source: ""),
+            fallback: VegaLiteFallback(title: embed.fileName, failure: failure, source: ""),
             subject: .map, language: embed.kind.rawValue, palette: palette
         )
         showPlaceholder(card, keepsMapHeight: false)
@@ -424,7 +459,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     @discardableResult
     private func openMapPreview() -> Bool {
         guard let code = currentCode, isShowingMap else { return false }
-        let content = FullScreenCodeContent.document(.geoJSON(text: code, filePath: file?.embed.filePath))
+        let content = FullScreenCodeContent.document(.geoJSON(text: code, filePath: file?.embed.sourcePath == nil ? file?.embed.filePath : nil))
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
             content,
             from: self,

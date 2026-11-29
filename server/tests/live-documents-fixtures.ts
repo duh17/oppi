@@ -10,15 +10,17 @@ import {
   SourceReader,
 } from "../src/source-reads.js";
 import {
-  defineSource,
+  defineDataSource,
+  DURATION_PATTERN,
   DURATION_UNITS_MS,
   SOURCE_COLUMN_PATTERN,
   SOURCE_LIMITS,
   SOURCE_NAME_PATTERN,
   SOURCE_PARAM_PATTERN,
-  SourceError,
+  DataSourceError,
   type HostedSource,
 } from "../src/sources.js";
+import { FRONT_MATTER } from "./live-documents-front-matter.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
@@ -29,14 +31,58 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  *
  * Only this serializer defines the bytes. `live-documents-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
- * `scripts/vega-lite/check-view.ts` reads the grammar, and the app's data path (slice 2) decodes
- * the answers.
+ * `scripts/vega-lite/check-view.ts` reads the grammar, and the app's `LiveDocumentGrammar` is
+ * tested against it and its answers (`LiveDocumentContractTests`).
  */
 export const LIVE_DOCUMENTS_SNAPSHOT_FILE = join(PROTOCOL_DIR, "live-documents.json");
 
 const NOW = Date.UTC(2026, 10, 28, 12, 0, 0);
 
-const series = defineSource({
+/**
+ * What a document may say beyond its paths. Only the app and the checker read a document (the
+ * server never parses one), so these values are defined here and both are tested against them.
+ */
+const DOCUMENT = {
+  /**
+   * A block that asks again as its answer ages, wherever it is drawn: a chart whose spec says
+   * `"usermeta": {"live": true}` (standard Vega-Lite, which other renderers ignore), and an
+   * embedded table or map inside `::: {.live}`. A path takes no `#` part.
+   */
+  live: { usermetaKey: "usermeta", key: "live", class: "live" },
+  /**
+   * `"usermeta": {"headline": {"url": …, "key": …}}`: the chart's title is the value of the row
+   * with that key in the stats table at `url`, over the chart's own title and the row's detail.
+   */
+  headline: { key: "headline", keys: ["url", "key"] },
+  /** The app never asks one path again sooner than this, whatever `max-age` says. */
+  refreshFloorSeconds: 5,
+  /** A parameter the app fills from the device for every read, as a default. */
+  deviceDefaults: ["tz"],
+  controls: {
+    /** The front matter key holding them: name → control, drawn in order. */
+    key: "controls",
+    max: 6,
+    namePattern: SOURCE_PARAM_PATTERN,
+    durationPattern: DURATION_PATTERN,
+    types: {
+      range: { keys: ["type", "default", "options"], alsoOffers: ["all"] },
+      period: { keys: ["type", "default", "options"], alwaysOffers: ["auto"] },
+      pick: { keys: ["type", "default", "options", "from", "value", "title", "all"] },
+    },
+    /** Rows of a `from` source read as a picker's options. */
+    pickOptions: 200,
+  },
+  stats: {
+    /** `::: {.stats}` around a table draws its rows as stats. */
+    class: "stats",
+    columns: ["key", "value", "detail", "tone"],
+    tones: ["neutral", "accent", "success", "warning", "danger"],
+  },
+  /** The front matter `controls` are read from, and the documents both readers are tested on. */
+  frontMatter: FRONT_MATTER,
+} as const;
+
+const series = defineDataSource({
   name: "sample/series",
   description: "One row per hour.",
   params: obj({
@@ -46,7 +92,8 @@ const series = defineSource({
   }),
   columns: { t: "Hour start, UTC ISO time", value: "Mean, %", note: "Words" },
   async read({ range, top, host }) {
-    if (host === "off") throw new SourceError("Sampling is off. Turn it on in Server Settings.");
+    if (host === "off")
+      throw new DataSourceError("Sampling is off. Turn it on in Server Settings.");
     const hours = range === "24h" ? 24 : 6;
     const rows = Array.from({ length: Math.min(hours, top ?? hours) }, (_, index) => ({
       t: new Date(NOW - (hours - index) * 3_600_000).toISOString(),
@@ -57,7 +104,7 @@ const series = defineSource({
   },
 });
 
-const route = defineSource({
+const route = defineDataSource({
   name: "sample/route",
   kind: "geojson",
   description: "A track.",
@@ -79,7 +126,7 @@ const route = defineSource({
   },
 });
 
-const slow = defineSource({
+const slow = defineDataSource({
   name: "sample/slow",
   description: "Never answers in time.",
   params: obj({}),
@@ -140,7 +187,7 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
   return {
     _meta: {
       description:
-        "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar.",
+        "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
       source: "server/src/sources.ts",
     },
     path: {
@@ -159,6 +206,7 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
     limits: SOURCE_LIMITS,
     errors: SOURCE_ERROR_STATUS,
     reasons: SOURCE_REASONS,
+    document: DOCUMENT,
     list: listSources(SOURCES),
     reads,
   };

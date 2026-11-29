@@ -185,7 +185,7 @@ private enum Block {
         guard case .map(let data, let size) = self else { return nil }
         let text: String
         switch data {
-        case .fence(_, let code): text = code
+        case .fence(_, let code), .statsFence(_, let code): text = code
         case .file(let embed):
             guard let read = VegaLiteChartLoader.cachedMap(embed, access: access) else { return nil }
             text = read

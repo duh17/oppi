@@ -18,7 +18,7 @@ my-feature/
   index.ts       the classic Pi extension (classic sessions, terminal Pi)
 ```
 
-Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `defineFacet`, the `Extensions` registry, [sources](sources.md) for live documents (`defineSource`, `Sources`), and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders.
+Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `defineFacet`, the `Extensions` registry, [sources](sources.md) for live documents (`defineDataSource`, `DataSources`), and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders.
 
 ## Examples
 

@@ -9,7 +9,14 @@ import type {
   ServerMetricsRange,
   ServerResourceRecord,
 } from "../../src/server-metrics-history.js";
-import type { ScreenPage, ScreenRow, ScreenSidebarEntry } from "../../src/types/screens.js";
+import type {
+  ScreenPage,
+  ScreenRow,
+  ScreenSection,
+  ScreenSidebarEntry,
+} from "../../src/types/screens.js";
+import { COLORS } from "./colors.js";
+import { SERVER_METRICS_DOCUMENT } from "./document.js";
 
 export const SERVER_METRICS_SCREEN_ID = "oppi.server-metrics";
 
@@ -112,9 +119,9 @@ export function metricsCsv(history: ServerMetricsHistory): string {
 // Words
 // ---------------------------------------------------------------------------------------------
 
-const percent = (value: number): string => `${Math.round(value)}%`;
+export const percent = (value: number): string => `${Math.round(value)}%`;
 
-function cores(value: number): string {
+export function cores(value: number): string {
   const number = Number.isInteger(value) ? String(value) : value.toFixed(1);
   return value === 1 ? "1 core" : `${number} cores`;
 }
@@ -129,7 +136,7 @@ export function megabytes(value: number): string {
   return `${Math.round(value)} MB`;
 }
 
-function duration(seconds: number): string {
+export function duration(seconds: number): string {
   const minutes = Math.floor(Math.max(0, seconds) / 60);
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
@@ -137,7 +144,7 @@ function duration(seconds: number): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-function platformName(platform: string, arch: string): string {
+export function platformName(platform: string, arch: string): string {
   const name =
     { darwin: "macOS", linux: "Linux", win32: "Windows" }[platform as "darwin"] ?? platform;
   return `${name} ${arch}`;
@@ -170,22 +177,6 @@ interface ChartSpec {
   /** What follows each y label: `%`, ` GB`. */
   readonly unit: string;
 }
-
-/**
- * Each chart's own colour, as the native page gave its cards (the dark theme's accents): a
- * meaning per chart, so set in the spec rather than left to the document's palette, which
- * runs out of distinct colours before nine series. A second line is a quiet grey.
- */
-const COLORS = {
-  blue: "#7AA2F7",
-  yellow: "#D4B06A",
-  purple: "#A08FD4",
-  orange: "#D8A86C",
-  green: "#8FBE78",
-  cyan: "#78C8F2",
-  red: "#E07A8C",
-  grey: "#98A4C4",
-} as const;
 
 /** The headline value's size against Vega-Lite's 13 pt title: about the native card's number. */
 const VALUE_FONT_SIZE = 24;
@@ -467,32 +458,65 @@ function rangeRow(range: ServerMetricsRange): ScreenRow {
   };
 }
 
+/** A document cannot act, so both pages lead with the switch while sampling is off. */
+const SAMPLING_OFF: ScreenSection = {
+  id: "off",
+  header: "Sampling Is Off",
+  rows: [
+    {
+      kind: "text",
+      id: "explain",
+      text: "Turn on to sample this server's CPU, memory, disk, and GPU every 30 seconds. Samples stay on the server.",
+    },
+    {
+      kind: "toggle",
+      id: "sampling",
+      label: "Sample This Server",
+      value: false,
+      action: "sampling",
+    },
+  ],
+};
+
+const footer = (intervalMs: number): string =>
+  `Sampled every ${Math.round(intervalMs / 1000)}s and kept 30 days on the server. Turn sampling off in Server Settings.`;
+
+/** The page that draws Server Metrics as a live document, pushed from the charts page's bar. */
+export const DOCUMENT_PAGE = "document";
+
+/**
+ * Server Metrics as a live document (`document.ts`): one static `markdown` row whose blocks
+ * read the `metrics/*` sources, with its range and period as the document's own controls. The
+ * page never changes while sampling is on: the app asks the sources again as their answers age.
+ */
+export function metricsDocumentPage(read: {
+  readonly enabled: boolean;
+  readonly intervalMs: number;
+}): ScreenPage {
+  if (!read.enabled) return { title: TITLE, sections: [SAMPLING_OFF] };
+  return {
+    title: TITLE,
+    sections: [
+      {
+        id: "document",
+        rows: [
+          {
+            kind: "markdown",
+            id: "document",
+            markdown: SERVER_METRICS_DOCUMENT,
+            // The server's own page: its sources read as it opens.
+            loadsLiveData: true,
+          },
+        ],
+        footer: footer(read.intervalMs),
+      },
+    ],
+  };
+}
+
 /** The page for `read`: sampling off with its switch, the charts, or why there are none. */
 export function metricsPage(read: MetricsRead): ScreenPage {
-  if (!read.enabled)
-    return {
-      title: TITLE,
-      sections: [
-        {
-          id: "off",
-          header: "Sampling Is Off",
-          rows: [
-            {
-              kind: "text",
-              id: "explain",
-              text: "Turn on to sample this server's CPU, memory, disk, and GPU every 30 seconds. Samples stay on the server.",
-            },
-            {
-              kind: "toggle",
-              id: "sampling",
-              label: "Sample This Server",
-              value: false,
-              action: "sampling",
-            },
-          ],
-        },
-      ],
-    };
+  if (!read.enabled) return { title: TITLE, sections: [SAMPLING_OFF] };
   if (read.error)
     return {
       title: TITLE,
@@ -501,9 +525,10 @@ export function metricsPage(read: MetricsRead): ScreenPage {
     };
   if (!read.history || !read.folder)
     return { title: TITLE, state: { kind: "loading", message: "Reading samples…" }, sections: [] };
-  const interval = Math.round(read.intervalMs / 1000);
   return {
     title: TITLE,
+    // The same page as a live document, to compare side by side.
+    bar: [{ id: "document", title: "Live Document", symbol: "doc.text", push: DOCUMENT_PAGE }],
     sections: [
       { id: "range", rows: [rangeRow(read.range)] },
       {
@@ -517,7 +542,7 @@ export function metricsPage(read: MetricsRead): ScreenPage {
             ...(read.rev ? { rev: read.rev } : {}),
           },
         ],
-        footer: `Sampled every ${interval}s and kept 30 days on the server. Turn sampling off in Server Settings.`,
+        footer: footer(read.intervalMs),
       },
     ],
   };

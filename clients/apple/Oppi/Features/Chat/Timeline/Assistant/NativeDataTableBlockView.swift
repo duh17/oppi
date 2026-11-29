@@ -31,6 +31,12 @@ import UIKit
 /// fit the space the block is given; columns that do not fit fill it and scroll
 /// sideways (`cardWidth(content:available:)`), so no background ever shows past
 /// the last column.
+///
+/// Inside a `::: {.stats}` div the same rows draw as headline stats instead
+/// (`LiveDocumentStatsView`). A table of a `source:` path shows "Load live
+/// data" until its document's live data is loaded, asks again as its answer
+/// ages (`LiveSourceRefresh`), and keeps its rows on screen while a control's
+/// new value is read.
 @MainActor
 final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private let codeBlockView = NativeCodeBlockView()
@@ -48,6 +54,10 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         return stack
     }()
     private var gridView: DelimitedTableRenderView?
+    /// The rows as stats, for a block inside a `::: {.stats}` div.
+    private var statsView: LiveDocumentStatsView?
+    /// Asks an embedded source again as its answer ages.
+    private let sourceRefresh = LiveSourceRefresh()
     /// Holds the grid at its own width: the stack fills every arranged subview,
     /// so the card cannot hug inside it (`updateGridWidth()`).
     private let gridHolder = UIView()
@@ -70,7 +80,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         /// The file's name, for a table read from one.
         var fileName: String? {
             guard case .file(let embed) = data else { return nil }
-            return VegaLiteTable.fileName(embed.filePath)
+            return embed.fileName
         }
     }
 
@@ -109,6 +119,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         stack.isHidden = true
+        sourceRefresh.onFire = { [weak self] in self?.revalidateFile(fresh: false) }
     }
 
     @available(*, unavailable)
@@ -117,6 +128,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        sourceRefresh.resume()
         attach(to: enclosingVegaLiteSelections ?? ownSelections)
     }
 
@@ -146,19 +158,40 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         palette: ThemePalette
     ) {
         let next = Block(data: data, identity: access.identity, categories: categories)
-        if next == block, self.palette?.uiCache === palette.uiCache, gridView != nil || cardView != nil || loadTask != nil { return }
-        reset()
+        let showsRows = gridView != nil || statsView != nil
+        if next == block, self.palette?.uiCache === palette.uiCache, showsRows || cardView != nil || loadTask != nil { return }
+        // The same table whose document's live data changed (a control's value)
+        // keeps its rows on screen until the new ones are read.
+        let holdsRows = showsRows && block?.data == data && self.palette?.uiCache === palette.uiCache
+            && block?.identity.hasSameOrigin(as: access.identity) == true
+        if holdsRows {
+            loadTask?.cancel()
+            loadTask = nil
+            revalidatesAfterLoad = false
+            sourceRefresh.cancel()
+        } else {
+            reset()
+        }
         block = next
         self.palette = palette
         codeBlockView.isHidden = true
         stack.isHidden = false
         let embed: MarkdownDataEmbed
         switch data {
-        case .fence(let kind, let code):
+        case .fence(let kind, let code), .statsFence(let kind, let code):
             show(Self.inlineTable(code, language: kind.rawValue))
             return
         case .file(let file):
             embed = file
+        }
+        if access.identity.liveData == .notLoaded, embed.sourcePath != nil {
+            // Nothing reads a source before the person asks for the document's live data.
+            removeBody()
+            let card = VegaLiteFallbackCardView(liveDataGate: embed.filePath, title: nil, subject: .table, palette: palette)
+            stack.addArrangedSubview(card)
+            cardView = card
+            invalidateHost()
+            return
         }
         if let cached = VegaLiteChartLoader.cachedTable(embed, access: access) {
             show(.success(cached))
@@ -166,27 +199,33 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             // An export prepared this table and could not read it: its draw
             // cannot wait, so the block shows the card now.
             show(.failure(failure))
-        } else {
+        } else if !holdsRows {
             showStatus(String(localized: "Loading table…"))
         }
         // A cached table is asked for again holding its version: an unchanged
         // file answers 304 and nothing redraws.
-        load(embed, access: access, block: next)
+        load(embed, access: access, block: next, replacesRows: holdsRows)
     }
 
     /// Asks again for an embedded table's file (a document that knows it changed),
     /// past any answer the loader shares for a moment: a changed file replaces the
     /// table or card shown. A block still reading asks again when that read ends.
-    func revalidateFile() {
+    /// Without `fresh` (a source's answer aged), an answer another block just got stands.
+    func revalidateFile(fresh: Bool = true) {
         guard let block, case .file(let embed) = block.data, let access else { return }
         guard loadTask == nil else {
             revalidatesAfterLoad = true
             return
         }
-        load(embed, access: access, block: block, fresh: true)
+        load(embed, access: access, block: block, fresh: fresh)
     }
 
-    private func load(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, block next: Block, fresh: Bool = false) {
+    /// `replacesRows`: the rows shown were read for other control values, so a
+    /// refusal of the new ones takes their place instead of leaving them.
+    private func load(
+        _ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, block next: Block, fresh: Bool = false,
+        replacesRows: Bool = false
+    ) {
         self.access = access
         loadTask = Task { [weak self] in
             let result = await VegaLiteChartLoader.loadTable(embed, access: access, fresh: fresh)
@@ -197,6 +236,9 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             defer {
                 if !Task.isCancelled {
                     self.loadTask = nil
+                    self.sourceRefresh.schedule(
+                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self
+                    )
                     if self.revalidatesAfterLoad {
                         self.revalidatesAfterLoad = false
                         self.revalidateFile()
@@ -204,7 +246,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
                 }
             }
             if case .success(let table) = result, table == self.shownTable { return }
-            if case .failure(.unavailable) = result, self.shownTable != nil { return }
+            if case .failure(.unavailable(_, let isFinal)) = result, self.shownTable != nil, !(replacesRows && isFinal) { return }
             self.show(result)
             // A card for a file a write got in the way of gives way to the
             // settled file; one that stays unreadable keeps it, and one the
@@ -237,6 +279,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         block = nil
         access = nil
         revalidatesAfterLoad = false
+        sourceRefresh.cancel()
         rows = nil
         shownTable = nil
         removeBody()
@@ -247,6 +290,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         gridWidth = nil
         gridView?.removeFromSuperview()
         gridView = nil
+        statsView?.removeFromSuperview()
+        statsView = nil
         gridHolder.removeFromSuperview()
         allRowsButton?.removeFromSuperview()
         allRowsButton = nil
@@ -275,7 +320,10 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         case .failure(let failure):
             rows = nil
             shownTable = nil
-            let code = if case .fence(_, let code) = block.data { code } else { "" }
+            let code = switch block.data {
+            case .fence(_, let code), .statsFence(_, let code): code
+            case .file: ""
+            }
             let card = VegaLiteFallbackCardView(
                 fallback: VegaLiteFallback(title: block.fileName, failure: failure, source: code),
                 subject: .table, language: block.data.kind.rawValue, palette: palette
@@ -283,6 +331,14 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             stack.addArrangedSubview(card)
             cardView = card
             invalidateHost()
+        case .success(let table) where block.data.drawsStats:
+            shownTable = table
+            rows = nil
+            let stats = LiveDocumentStatsView()
+            stats.apply(LiveDocumentStats(table: table), palette: palette)
+            stack.addArrangedSubview(stats)
+            statsView = stats
+            setBodyHeight(stats.height(atWidth: statsWidth), for: stats)
         case .success(let table):
             shownTable = table
             let shown = table.count > Self.maxRows ? VegaLiteTable(fields: table.fields, rows: Array(table.rows.prefix(Self.maxRows))) : table
@@ -413,6 +469,20 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     override func layoutSubviews() {
         super.layoutSubviews()
         updateGridWidth()
+        // Stats wrap to the width: their height follows it.
+        if let statsView, let bodyHeight, bounds.width > 0 {
+            let height = statsView.height(atWidth: bounds.width)
+            if abs(bodyHeight.constant - height) > 0.5 {
+                bodyHeight.constant = height
+                invalidateHost()
+            }
+        }
+    }
+
+    /// The width stats are first measured at, before the block has bounds of its own.
+    private var statsWidth: CGFloat {
+        if bounds.width > 0 { return bounds.width }
+        return superview?.bounds.width ?? 320
     }
 
     /// The grid's columns are measured once (`DelimitedTableRenderView`), so the

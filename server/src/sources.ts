@@ -1,7 +1,7 @@
 import { defineRegistry } from "@earendil-works/chord";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import { isRecord } from "./json-shape.js";
-import type { SourceKind } from "./types/sources.js";
+import type { DataSourceKind } from "./types/sources.js";
 
 /**
  * Live-document sources, the author's side (`oppi/v1`): a plugin contributes a named, read-only,
@@ -11,7 +11,7 @@ import type { SourceKind } from "./types/sources.js";
  * (`source-reads.ts`). Core does no time arithmetic: `timeWindow` is a library a source calls.
  *
  * ```ts
- * const cpu = defineSource({
+ * const cpu = defineDataSource({
  *   name: "metrics/cpu",
  *   description: "Host CPU, one row per bucket.",
  *   params: obj({ range: opt(oneOf(["1h", "24h"], { default: "24h" })) }),
@@ -20,7 +20,7 @@ import type { SourceKind } from "./types/sources.js";
  * });
  * export default defineFacet((_host, self) => {
  *   self.contribute(Extensions, defineExtension({ name: "my-metrics" }));
- *   self.contribute(Sources, [cpu]);
+ *   self.contribute(DataSources, [cpu]);
  * });
  * ```
  *
@@ -50,8 +50,17 @@ export const SOURCE_LIMITS = {
   /** A read's time limit when the source sets none, and the most it may set. */
   timeoutMs: 5_000,
   maxTimeoutMs: 30_000,
-  /** Answers kept for their `maxAge`, across every source. */
+  /** Answers kept for their `maxAge`, across every source: at most this many, and these bytes. */
   cachedAnswers: 64,
+  cachedBytes: 16 * 1024 * 1024,
+  /**
+   * Reads running at once, of one source and of all of them. A read counts until its `read`
+   * settles, so one that ran past its time limit and ignored the abort still holds its place.
+   */
+  readsPerSource: 4,
+  reads: 16,
+  /** The longest `maxAge` served, in seconds: HTTP's own ceiling for `max-age` (RFC 9111). */
+  maxAgeSeconds: 2_147_483_648,
 } as const;
 
 /** Duration units `timeWindow` reads: minutes, hours, days, weeks, months (30 d), years (365 d). */
@@ -65,30 +74,30 @@ export const DURATION_UNITS_MS: Readonly<Record<string, number>> = {
 };
 
 /** One CSV cell; `null` (or a missing key) is an empty cell, a gap in a chart. */
-export type SourceCell = string | number | boolean | null;
-export type SourceRow = Readonly<Record<string, SourceCell | undefined>>;
+export type DataSourceCell = string | number | boolean | null;
+export type DataSourceRow = Readonly<Record<string, DataSourceCell | undefined>>;
 
 /** What a read answers. `maxAge` (seconds) is how long the answer stays fresh. */
-export type SourceAnswer =
-  | { readonly rows: readonly SourceRow[]; readonly maxAge?: number }
+export type DataSourceAnswer =
+  | { readonly rows: readonly DataSourceRow[]; readonly maxAge?: number }
   | { readonly geojson: object; readonly maxAge?: number };
 
-export interface SourceReadContext {
+export interface DataSourceReadContext {
   /** Aborted when the read runs past its time limit. */
   readonly signal: AbortSignal;
 }
 
-/** A source as `defineSource` returns it and `Sources` holds it. */
-export interface SourceDefinition<Params = Record<string, unknown>> {
+/** A source as `defineDataSource` returns it and `DataSources` holds it. */
+export interface DataSourceDefinition<Params = Record<string, unknown>> {
   readonly name: string;
   readonly description: string;
-  readonly kind: SourceKind;
+  readonly kind: DataSourceKind;
   /** An `obj()` of scalars and lists of scalars, each optional unless the source cannot read without it. */
   readonly params: Schema<Params>;
   /** Column name → what it holds; the CSV header in this order. Empty for `geojson`. */
   readonly columns: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
-  read(params: Params, context: SourceReadContext): Promise<SourceAnswer>;
+  read(params: Params, context: DataSourceReadContext): Promise<DataSourceAnswer>;
 }
 
 /**
@@ -97,10 +106,10 @@ export interface SourceDefinition<Params = Record<string, unknown>> {
  * not answer", with the detail in the server log.
  * @public
  */
-export class SourceError extends Error {
+export class DataSourceError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "SourceError";
+    this.name = "DataSourceError";
   }
 }
 
@@ -108,15 +117,15 @@ export class SourceError extends Error {
  * Declares a source. Throws when the declaration breaks a rule, which is the plugin's load error.
  * @public
  */
-export function defineSource<S extends Schema<Record<string, unknown>>>(source: {
+export function defineDataSource<S extends Schema<Record<string, unknown>>>(source: {
   readonly name: string;
   readonly description: string;
-  readonly kind?: SourceKind;
+  readonly kind?: DataSourceKind;
   readonly params: S;
   readonly columns?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
-  read(params: Static<S>, context: SourceReadContext): Promise<SourceAnswer>;
-}): SourceDefinition<Static<S>> {
+  read(params: Static<S>, context: DataSourceReadContext): Promise<DataSourceAnswer>;
+}): DataSourceDefinition<Static<S>> {
   const definition = {
     name: source.name,
     description: source.description,
@@ -199,14 +208,14 @@ function isScalarSchema(schema: unknown): boolean {
  * list (Chord takes one contribution per registry from a facet); the plugin host composes them
  * by name (first in install order wins) and keeps each with its extension's name.
  */
-export const Sources = defineRegistry<readonly SourceDefinition[], readonly HostedSource[]>(
+export const DataSources = defineRegistry<readonly DataSourceDefinition[], readonly HostedSource[]>(
   "oppi.sources",
   { version: 1 },
 );
 
 /** A composed source: its definition and the extension whose switch it follows. */
 export interface HostedSource {
-  readonly definition: SourceDefinition;
+  readonly definition: DataSourceDefinition;
   readonly extension: string;
 }
 
@@ -225,9 +234,12 @@ export function enabledSources(enabled: (extension: string) => boolean): HostedS
   return (loaded?.() ?? []).filter((source) => enabled(source.extension));
 }
 
+/** A duration as written: `<n>` and a unit. A document's range and period controls offer these. */
+export const DURATION_PATTERN = "^([1-9][0-9]{0,5})(mo|m|h|d|w|y)$";
+
 /** A duration in milliseconds: `<n>` and a unit (`m h d w mo y`), or undefined when it is not one. */
 function parseDuration(text: string): number | undefined {
-  const match = /^([1-9][0-9]{0,5})(mo|m|h|d|w|y)$/.exec(text);
+  const match = new RegExp(DURATION_PATTERN).exec(text);
   if (!match) return undefined;
   return Number(match[1]) * (DURATION_UNITS_MS[match[2] as string] as number);
 }
@@ -247,7 +259,7 @@ export interface TimeWindow {
  * Turns a document's `range`, `period` and `shift` (as written: `24h`, `auto`, `7d`) into the
  * window a source reads. `auto` (or no period) is the shortest of `periods` that keeps the range
  * within `points` rows, else the longest; `all` is `maxRange`. Months are 30 days, years 365.
- * Throws `SourceError` for a value it cannot read, a range past `maxRange`, a period outside
+ * Throws `DataSourceError` for a value it cannot read, a range past `maxRange`, a period outside
  * `periods`, or one that makes more rows than core serves.
  * @public
  */
@@ -274,44 +286,47 @@ export function timeWindow(
   periods.sort((a, b) => a.ms - b.ms);
 
   const range = params.range;
-  if (typeof range !== "string") throw new SourceError("range is missing: write range=24h");
+  if (typeof range !== "string") throw new DataSourceError("range is missing: write range=24h");
   let rangeMs: number;
   if (range === "all") {
-    if (maxRangeMs === undefined) throw new SourceError("range all is not offered here");
+    if (maxRangeMs === undefined) throw new DataSourceError("range all is not offered here");
     rangeMs = maxRangeMs;
   } else {
     const parsed = parseDuration(range);
     if (parsed === undefined)
-      throw new SourceError(`range ${range} is not a duration: write 1h, 24h, 7d, 3mo or 1y`);
+      throw new DataSourceError(`range ${range} is not a duration: write 1h, 24h, 7d, 3mo or 1y`);
     if (maxRangeMs !== undefined && parsed > maxRangeMs)
-      throw new SourceError(`range ${range}: at most ${options.maxRange}`);
+      throw new DataSourceError(`range ${range}: at most ${options.maxRange}`);
     rangeMs = parsed;
   }
 
   const period = params.period;
-  let periodMs: number;
+  let chosen: { period: string; ms: number };
   if (period === undefined || period === "auto") {
-    const longest = periods[periods.length - 1] as { ms: number };
-    periodMs = (periods.find((entry) => rangeMs / entry.ms <= options.points) ?? longest).ms;
+    const longest = periods[periods.length - 1] as { period: string; ms: number };
+    chosen = periods.find((entry) => rangeMs / entry.ms <= options.points) ?? longest;
   } else {
-    const chosen = periods.find((entry) => entry.period === period);
-    if (!chosen)
-      throw new SourceError(
+    const named = periods.find((entry) => entry.period === period);
+    if (!named)
+      throw new DataSourceError(
         `period ${String(period)}: choose auto, ${listWords(periods.map((entry) => entry.period))}`,
       );
-    periodMs = chosen.ms;
-    const rows = Math.ceil(rangeMs / periodMs);
-    if (rows > SOURCE_LIMITS.rows)
-      throw new SourceError(
-        `period ${chosen.period} over ${range} is ${rows.toLocaleString("en-US")} rows (limit ${SOURCE_LIMITS.rows.toLocaleString("en-US")}); choose a longer period`,
-      );
+    chosen = named;
   }
+  const periodMs = chosen.ms;
+  // Also for `auto`: when no period keeps the range within `points`, the longest may still make
+  // more rows than core serves.
+  const rows = Math.ceil(rangeMs / periodMs);
+  if (rows > SOURCE_LIMITS.rows)
+    throw new DataSourceError(
+      `period ${chosen.period} over ${range} is ${rows.toLocaleString("en-US")} rows (limit ${SOURCE_LIMITS.rows.toLocaleString("en-US")}); choose a longer period`,
+    );
 
   let shiftMs = 0;
   if (params.shift !== undefined) {
     const parsed = typeof params.shift === "string" ? parseDuration(params.shift) : undefined;
     if (parsed === undefined)
-      throw new SourceError(`shift ${String(params.shift)} is not a duration: write 1d or 7d`);
+      throw new DataSourceError(`shift ${String(params.shift)} is not a duration: write 1d or 7d`);
     shiftMs = parsed;
   }
 

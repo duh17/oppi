@@ -78,6 +78,10 @@ struct MarkdownResourceAccess {
         /// credential files out of them (`APIClient.excludesCredentialFiles`). What they read
         /// is cached apart from the reader's, which does show those files.
         private(set) var excludesCredentialFiles = false
+        /// What the document's `source:` paths may read: nothing until the person loads
+        /// its live data, then with the document's control values (`LiveDocumentModel`).
+        /// Part of the identity, so loading and a control change re-render the blocks.
+        private(set) var liveData: LiveDocumentReads = .notLoaded
 
         init(
             serverID: String? = nil,
@@ -106,6 +110,19 @@ struct MarkdownResourceAccess {
             return identity
         }
 
+        /// This source with its document's live data as `liveData`.
+        func reading(_ liveData: LiveDocumentReads) -> Self {
+            var identity = self
+            identity.liveData = liveData
+            return identity
+        }
+
+        /// Whether `other` reads the same files from the same place, whatever each one's
+        /// live data: a block redraws in place when only a control's value changed.
+        func hasSameOrigin(as other: Self) -> Bool {
+            reading(.notLoaded) == other.reading(.notLoaded)
+        }
+
         /// The folder a document at `filePath` reads its relative links and images from.
         ///
         /// A document inside the workspace mount is a workspace file however it is
@@ -132,6 +149,11 @@ struct MarkdownResourceAccess {
         _ workspaceID: String, _ sessionID: String, _ path: String, _ held: FileVersion?
     ) async throws -> FileRead
     typealias FetchHostFile = (_ path: String, _ held: FileVersion?) async throws -> FileRead
+    /// One read of a plugin's source on the document's server (`source:` paths), with the
+    /// document's control values as defaults. Throws `LiveDocumentSourceError` for a refusal.
+    typealias FetchSource = (
+        _ path: LiveDocumentSourcePath, _ defaults: [String: String], _ held: FileVersion?
+    ) async throws -> LiveDocumentSourceRead
 
     let identity: Identity
     /// Workspace-relative file bytes for `(workspaceID, path)`.
@@ -140,6 +162,8 @@ struct MarkdownResourceAccess {
     let fetchSessionFile: FetchSessionFile?
     /// Owner-host file bytes. Sandbox owners remap guest POSIX paths.
     let fetchHostFile: FetchHostFile?
+    /// A source read on the document's server; nil where no server is known.
+    let fetchSource: FetchSource?
     let makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider?
     let makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider?
     let makeMarkdownUSDZFile: MarkdownUSDZFileProvider?
@@ -152,6 +176,7 @@ struct MarkdownResourceAccess {
         fetchWorkspaceFile: FetchWorkspaceFile? = nil,
         fetchSessionFile: FetchSessionFile? = nil,
         fetchHostFile: FetchHostFile? = nil,
+        fetchSource: FetchSource? = nil,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
@@ -162,6 +187,7 @@ struct MarkdownResourceAccess {
         self.fetchWorkspaceFile = fetchWorkspaceFile
         self.fetchSessionFile = fetchSessionFile
         self.fetchHostFile = fetchHostFile
+        self.fetchSource = fetchSource
         self.makeMarkdownVideoSource = makeMarkdownVideoSource
         self.makeMarkdownAudioSource = makeMarkdownAudioSource
         self.makeMarkdownUSDZFile = makeMarkdownUSDZFile
@@ -171,4 +197,21 @@ struct MarkdownResourceAccess {
 
     /// No source and no providers: exports and plain files.
     static var empty: Self { Self() }
+
+    /// The same providers reading the document's live data as `liveData`.
+    func reading(_ liveData: LiveDocumentReads) -> Self {
+        guard liveData != identity.liveData else { return self }
+        return Self(
+            identity: identity.reading(liveData),
+            fetchWorkspaceFile: fetchWorkspaceFile,
+            fetchSessionFile: fetchSessionFile,
+            fetchHostFile: fetchHostFile,
+            fetchSource: fetchSource,
+            makeMarkdownVideoSource: makeMarkdownVideoSource,
+            makeMarkdownAudioSource: makeMarkdownAudioSource,
+            makeMarkdownUSDZFile: makeMarkdownUSDZFile,
+            makeTimedTextSidecar: makeTimedTextSidecar,
+            audioPlayer: audioPlayer
+        )
+    }
 }

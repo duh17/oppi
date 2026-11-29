@@ -123,6 +123,12 @@ export interface ScreenFieldRow {
  * files relative to `folder`, an absolute folder on the server's host; data travels as files
  * there, never inline in the page (whose budget is 64 KB). `rev` changes when those files
  * changed: the app reads them again and keeps each drawn block until its new one is ready.
+ *
+ * The document may be a live one (`protocol/live-documents.json`): YAML front matter whose
+ * `controls` the app draws as a bar above it, and `source:` data paths this server's sources
+ * answer. `loadsLiveData` says the document is the server's own page, so its sources read as it
+ * opens; without it the app asks the person first ("Load live data"), as it does for a document
+ * it cannot tell the author of.
  */
 export interface ScreenMarkdownRow {
   kind: "markdown";
@@ -130,6 +136,7 @@ export interface ScreenMarkdownRow {
   markdown: string;
   folder?: string;
   rev?: string;
+  loadsLiveData?: boolean;
 }
 
 export type ScreenRow =

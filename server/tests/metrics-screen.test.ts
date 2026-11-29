@@ -90,6 +90,9 @@ const metricsHost: OppiServerMetricsHost = {
     sampler.reads.push(range);
     return history(range, sampler.cpu);
   },
+  window: async () => {
+    throw new Error("the charts page reads a named range");
+  },
   setEnabled: (enabled) => {
     sampler.enabled = enabled;
   },
@@ -151,7 +154,7 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-function connect() {
+function connect(watched = "list") {
   const mux = new ScreensStreamMux({
     screens: async () => host.screens(),
     features: () => SERVER_FEATURE_PRESETS.all,
@@ -187,7 +190,7 @@ function connect() {
     watch: "w1",
     entry: SERVER_METRICS_SCREEN_ID,
     scope: "server",
-    page: "list",
+    page: watched,
     v: SCREENS_VERSION,
   });
   return { ws, send, page, act };
@@ -251,6 +254,34 @@ describe("Server Metrics plugin screen", () => {
       (match) => match[1],
     );
     expect(new Set(colors).size).toBe(7);
+  });
+
+  it("offers the same page as a live document, which reads no samples itself", async () => {
+    sampler.enabled = true;
+    const charts = connect();
+    await vi.waitFor(() => expect(markdownRow(charts.page())).toBeDefined());
+    expect(charts.page()!.bar).toEqual([
+      { id: "document", title: "Live Document", symbol: "doc.text", push: "document" },
+    ]);
+    sampler.reads = [];
+
+    const c = connect("document");
+    await vi.waitFor(() => expect(markdownRow(c.page())).toBeDefined());
+    const row = markdownRow(c.page())!;
+    expect(checkScreenPage(c.page()!)).toBeUndefined();
+    // A static document over the plugin's sources, which the app reads as the page opens.
+    expect(row.loadsLiveData).toBe(true);
+    expect(row.folder).toBeUndefined();
+    expect(row.markdown).toContain("controls:\n  range:");
+    expect(row.markdown).toContain('"url":"source:metrics/series.csv"');
+    expect(sampler.reads).toEqual([]);
+
+    // It cannot act, so sampling off shows the switch here too, and on brings the document back.
+    sampler.enabled = false;
+    expect(await c.act("refresh", "refresh", true)).toMatchObject({ ok: true });
+    expect(c.page()!.sections.map((section) => section.id)).toEqual(["off"]);
+    expect(await c.act("sampling", "sampling", true)).toMatchObject({ ok: true });
+    expect(markdownRow(c.page())).toBeDefined();
   });
 
   it("leaves the GPU out where the host has none, and names a container's own section", async () => {

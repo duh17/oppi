@@ -438,6 +438,24 @@ enum MarkdownWikiLinkRewriter {
                     ? .fileLink(.link(children: [.text(visibleLabel)], destination: MarkdownStreamEmbed.link(name)))
                     : .stream(name: name)
             }
+            if LiveDocumentSourcePath.isSource(trimmed) {
+                // A plugin's source on the document's server: a table or a map by its
+                // extension. The loader checks the path's grammar before it asks, and a
+                // path outside it draws its card, so the embed is made either way.
+                guard !context.embedsAsLinks else { return .fileLink(.text(visibleLabel)) }
+                let file = trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? trimmed
+                return .data(MarkdownDataEmbed(
+                    reference: ResourceReference(
+                        target: trimmed,
+                        sourceServerID: context.serverID,
+                        workspaceID: context.workspaceID,
+                        sourceSessionID: context.sessionID,
+                        fileCandidatePath: trimmed,
+                        visibleLabel: visibleLabel
+                    ),
+                    kind: file.hasSuffix(".geojson") ? .geojson : .csv
+                ))
+            }
             return .failClosed
         }
 

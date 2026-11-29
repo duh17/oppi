@@ -400,7 +400,10 @@ function checkRow(row: unknown): string | undefined {
       );
     case "markdown":
       return (
-        need("markdown", isString) ?? optional("folder", isHostPath) ?? optional("rev", isString)
+        need("markdown", isString) ??
+        optional("folder", isHostPath) ??
+        optional("rev", isString) ??
+        optional("loadsLiveData", isBool)
       );
     default:
       return `row kind ${JSON.stringify(kind)} is not one of the eight`;

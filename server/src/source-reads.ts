@@ -7,16 +7,16 @@ import {
   listWords,
   SOURCE_LIMITS,
   SOURCE_NAME_PATTERN,
-  SourceError,
+  DataSourceError,
   type HostedSource,
-  type SourceAnswer,
-  type SourceDefinition,
+  type DataSourceAnswer,
+  type DataSourceDefinition,
 } from "./sources.js";
 import type {
   SourceDescription,
   SourceErrorBody,
   SourceErrorCode,
-  SourceKind,
+  DataSourceKind,
   SourceListResponse,
 } from "./types/sources.js";
 
@@ -28,8 +28,11 @@ const log = createLogger({ base: { component: "sources" } });
  * value wins, and a default no parameter takes is ignored), check and coerce them against the
  * declaration, run `read` under its time limit, cap the answer, and serve CSV or GeoJSON with an
  * ETag and its freshness. Identical reads in flight share one run, and an answer is reused while
- * its `maxAge` lasts. Every message a device sees is built here from `SOURCE_REASONS`; a source's
- * own words come only through `SourceError`, and anything else it throws stays in the log.
+ * its `maxAge` lasts. Runs are bounded per source and in all (`ReadSlots`), whichever connection
+ * asks: a read past its time limit that ignores the abort keeps its place until it settles, so
+ * such reads cannot pile up. Every message a device sees is built here from `SOURCE_REASONS`; a
+ * source's own words come only through `DataSourceError`, and anything else it throws stays in the
+ * log.
  */
 
 /** The response's status, headers and body; `body` is absent for a 304. */
@@ -48,6 +51,7 @@ export const SOURCE_ERROR_STATUS: Readonly<Record<SourceErrorCode, number>> = {
   too_large: 413,
   timeout: 504,
   failed: 500,
+  busy: 503,
 };
 
 /** The words of every error core writes; `{name}` fills from the read. */
@@ -69,11 +73,12 @@ export const SOURCE_REASONS = {
   tooLarge: "{source}: {size} (limit {cap})",
   timeout: "{source} did not answer ({seconds} s)",
   failed: "{source} did not answer",
+  busy: "{source} is busy; ask again in a moment",
 } as const;
 
 /** The two answer formats: the path's extension and the content type it is served as. */
 export const SOURCE_FORMATS: Readonly<
-  Record<SourceKind, { extension: string; contentType: string }>
+  Record<DataSourceKind, { extension: string; contentType: string }>
 > = {
   rows: { extension: "csv", contentType: "text/csv; charset=utf-8" },
   geojson: { extension: "geojson", contentType: "application/geo+json" },
@@ -132,6 +137,8 @@ export interface SourceReadRequest {
 /** A finished answer: its bytes and how long it stays fresh. */
 interface Answer {
   readonly body: string;
+  /** Bytes of `body`. */
+  readonly size: number;
   readonly etag: string;
   readonly contentType: string;
   readonly maxAge?: number;
@@ -140,18 +147,20 @@ interface Answer {
 type Outcome = { readonly answer: Answer } | { readonly error: SourceErrorBody["error"] };
 
 interface Cached {
-  readonly definition: SourceDefinition;
+  readonly definition: DataSourceDefinition;
   readonly answer: Answer;
   readonly expiresAt: number;
 }
 
 export class SourceReader {
-  private readonly validators = new WeakMap<SourceDefinition, CoercingValidator>();
+  private readonly validators = new WeakMap<DataSourceDefinition, CoercingValidator>();
   private readonly flights = new Map<
     string,
-    { definition: SourceDefinition; outcome: Promise<Outcome> }
+    { definition: DataSourceDefinition; outcome: Promise<Outcome> }
   >();
   private readonly cache = new Map<string, Cached>();
+  private cachedBytes = 0;
+  private readonly slots = new ReadSlots();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -176,7 +185,7 @@ export class SourceReader {
     }
     let flight = this.flights.get(key);
     if (!flight || flight.definition !== definition) {
-      const outcome = run(definition, params.value).finally(() => {
+      const outcome = run(definition, params.value, this.slots).finally(() => {
         if (this.flights.get(key)?.outcome === outcome) this.flights.delete(key);
       });
       flight = { definition, outcome };
@@ -191,22 +200,34 @@ export class SourceReader {
     return reply(outcome.answer, request.ifNoneMatch);
   }
 
-  private remember(key: string, definition: SourceDefinition, answer: Answer): void {
+  /**
+   * Keeps `answer` for its `maxAge`. The cache drops what has expired, then its oldest answers
+   * until it is within `cachedAnswers` and `cachedBytes`: answers are up to 2 MB each, so a
+   * count alone would hold far more than any page reads.
+   */
+  private remember(key: string, definition: DataSourceDefinition, answer: Answer): void {
+    const now = this.now();
+    this.forget(key);
+    for (const [kept, entry] of this.cache) if (entry.expiresAt <= now) this.forget(kept);
+    this.cache.set(key, { definition, answer, expiresAt: now + (answer.maxAge ?? 0) * 1000 });
+    this.cachedBytes += answer.size;
+    while (
+      this.cache.size > SOURCE_LIMITS.cachedAnswers ||
+      this.cachedBytes > SOURCE_LIMITS.cachedBytes
+    )
+      this.forget(this.cache.keys().next().value as string);
+  }
+
+  private forget(key: string): void {
+    const entry = this.cache.get(key);
+    if (!entry) return;
     this.cache.delete(key);
-    this.cache.set(key, {
-      definition,
-      answer,
-      expiresAt: this.now() + (answer.maxAge ?? 0) * 1000,
-    });
-    while (this.cache.size > SOURCE_LIMITS.cachedAnswers) {
-      const oldest = this.cache.keys().next().value as string;
-      this.cache.delete(oldest);
-    }
+    this.cachedBytes -= entry.answer.size;
   }
 
   /** The read's parameters, checked and coerced, with each declared default filled in. */
   private params(
-    definition: SourceDefinition,
+    definition: DataSourceDefinition,
     query: URLSearchParams,
   ): { value: Record<string, unknown> } | { error: { message: string; param?: string } } {
     const name = definition.name;
@@ -257,6 +278,19 @@ export class SourceReader {
         continue;
       }
       raw[param] = value;
+      // Coercion reads "" as 0: a number left empty is a mistake, never a zero.
+      if (value === "" && (property.type === "integer" || property.type === "number"))
+        return {
+          error: {
+            param,
+            message: reason("invalidValue", {
+              source: name,
+              param,
+              value,
+              problem: problemWords("type", "", property),
+            }),
+          },
+        };
       input[param] = property.type === "array" ? (value === "" ? [] : value.split(",")) : value;
     }
     const parsed = this.validator(definition).parse(input);
@@ -293,7 +327,7 @@ export class SourceReader {
     };
   }
 
-  private validator(definition: SourceDefinition): CoercingValidator {
+  private validator(definition: DataSourceDefinition): CoercingValidator {
     let validator = this.validators.get(definition);
     if (!validator) {
       validator = compile(definition.params, { coerce: true });
@@ -352,22 +386,87 @@ function findSource(
   return hosted;
 }
 
+/**
+ * Places for running reads: `readsPerSource` of one source and `reads` in all, for the whole
+ * server. A read waits for a place at most its own time limit, in arrival order.
+ */
+class ReadSlots {
+  private readonly running = new Map<string, number>();
+  private total = 0;
+  private waiting: { name: string; take: () => void }[] = [];
+
+  /** A place for one read of `name`: its release, or undefined when none came free in `waitMs`. */
+  acquire(name: string, waitMs: number): Promise<(() => void) | undefined> {
+    if (this.isFree(name)) return Promise.resolve(this.take(name));
+    return new Promise((resolve) => {
+      const waiter = {
+        name,
+        take: () => {
+          clearTimeout(timer);
+          resolve(this.take(name));
+        },
+      };
+      const timer = setTimeout(() => {
+        this.waiting = this.waiting.filter((entry) => entry !== waiter);
+        resolve(undefined);
+      }, waitMs);
+      this.waiting.push(waiter);
+    });
+  }
+
+  private isFree(name: string): boolean {
+    return (
+      this.total < SOURCE_LIMITS.reads &&
+      (this.running.get(name) ?? 0) < SOURCE_LIMITS.readsPerSource
+    );
+  }
+
+  private take(name: string): () => void {
+    this.total++;
+    this.running.set(name, (this.running.get(name) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.total--;
+      const left = (this.running.get(name) ?? 1) - 1;
+      if (left > 0) this.running.set(name, left);
+      else this.running.delete(name);
+      // The first waiter the freed place fits; one of another source may still be blocked.
+      const next = this.waiting.find((entry) => this.isFree(entry.name));
+      if (!next) return;
+      this.waiting = this.waiting.filter((entry) => entry !== next);
+      next.take();
+    };
+  }
+}
+
 /** Runs one read under its time limit and turns its answer into served bytes. */
 async function run(
-  definition: SourceDefinition,
+  definition: DataSourceDefinition,
   params: Record<string, unknown>,
+  slots: ReadSlots,
 ): Promise<Outcome> {
   const name = definition.name;
+  const release = await slots.acquire(name, definition.timeoutMs);
+  if (!release) {
+    log.warn("sources.read_busy", { source: name });
+    return { error: { code: "busy", message: reason("busy", { source: name }) } };
+  }
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const timedOut = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), definition.timeoutMs);
   });
-  let answer: SourceAnswer | "timeout";
+  // The place is the read's until `read` itself settles, however long past its limit.
+  const reading = (async () => definition.read(params, { signal: controller.signal }))();
+  void reading.then(release, release);
+  let answer: DataSourceAnswer | "timeout";
   try {
-    answer = await Promise.race([definition.read(params, { signal: controller.signal }), timedOut]);
+    answer = await Promise.race([reading, timedOut]);
   } catch (error) {
-    if (error instanceof SourceError) return { error: { code: "refused", message: error.message } };
+    if (error instanceof DataSourceError)
+      return { error: { code: "refused", message: error.message } };
     log.error("sources.read_failed", { source: name, message: safeErrorMessage(error) });
     return { error: { code: "failed", message: reason("failed", { source: name }) } };
   } finally {
@@ -395,7 +494,7 @@ async function run(
 class TooLarge extends Error {}
 
 /** The answer's bytes in its kind's format, within the caps. Throws on a malformed answer. */
-function serve(definition: SourceDefinition, answer: unknown): Answer {
+function serve(definition: DataSourceDefinition, answer: unknown): Answer {
   const name = definition.name;
   if (!isRecord(answer)) throw new Error("read() did not answer an object");
   let body: string;
@@ -424,10 +523,11 @@ function serve(definition: SourceDefinition, answer: unknown): Answer {
     );
   const maxAge =
     typeof answer.maxAge === "number" && Number.isFinite(answer.maxAge) && answer.maxAge > 0
-      ? Math.ceil(answer.maxAge)
+      ? Math.min(Math.ceil(answer.maxAge), SOURCE_LIMITS.maxAgeSeconds)
       : undefined;
   return {
     body,
+    size,
     etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`,
     contentType: SOURCE_FORMATS[definition.kind].contentType,
     ...(maxAge ? { maxAge } : {}),

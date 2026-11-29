@@ -1,7 +1,7 @@
 {
-  "name": "oppi-metrics-screen",
+  "name": "oppi-server-telemetry",
   "version": "0.0.0",
   "private": true,
-  "description": "Oppi built-in: Server Metrics as a plugin screen, charts drawn by the app's generic list screen.",
+  "description": "Oppi built-in: Server Telemetry. The Server Metrics screen, drawn by the app's generic list screen, and the metrics sources a live document reads.",
   "type": "module"
 }
