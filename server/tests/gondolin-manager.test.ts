@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -145,7 +146,10 @@ describe("defaultVmFactory", () => {
     };
     vi.mocked(VM.create).mockResolvedValue(vm as never);
 
-    await defaultVmFactory({ hostCwd: "/tmp/oppi-sandbox-f6" });
+    await defaultVmFactory({
+      hostCwd: "/nonexistent/oppi-sandbox-f6",
+      resolvedHostCwd: "/nonexistent/oppi-sandbox-f6",
+    });
 
     expect(VM.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -171,7 +175,8 @@ describe("defaultVmFactory", () => {
     };
 
     await defaultVmFactory({
-      hostCwd: "/tmp/oppi-sandbox-ws",
+      hostCwd: "/nonexistent/oppi-sandbox-ws",
+      resolvedHostCwd: "/nonexistent/oppi-sandbox-ws",
       guestWorkspacePath,
       readonlyMounts: [skillMount],
     });
@@ -194,7 +199,8 @@ describe("defaultVmFactory", () => {
 
     const guestWorkspacePath = "/workspace/deep-research";
     await defaultVmFactory({
-      hostCwd: "/tmp/oppi-sandbox-ws",
+      hostCwd: "/nonexistent/oppi-sandbox-ws",
+      resolvedHostCwd: "/nonexistent/oppi-sandbox-ws",
       guestWorkspacePath,
       readonlyMounts: [],
     });
@@ -233,6 +239,7 @@ describe("defaultVmFactory", () => {
       await local.ensureWorkspaceVm(
         makeWorkspace({ id: "w1" }),
         hostCwd,
+        () => [],
         undefined,
         undefined,
         "/g",
@@ -279,7 +286,7 @@ describe("defaultVmFactory", () => {
     }
 
     async function workspaceMount(hostCwd: string) {
-      await defaultVmFactory({ hostCwd });
+      await defaultVmFactory({ hostCwd, resolvedHostCwd: realpathSync(hostCwd) });
       const mounts = vi.mocked(VM.create).mock.calls.at(-1)?.[0]?.vfs?.mounts ?? {};
       return mounts["/workspace"] as {
         readdir(path: string): Promise<string[]>;
@@ -316,7 +323,8 @@ describe("defaultVmFactory", () => {
       writeFixture(join(home, ".config", "op", "config"));
       writeFixture(join(home, ".config", "git", "config"));
 
-      const vm = await defaultVmFactory({ hostCwd: join(home, ".config") });
+      const hostCwd = join(home, ".config");
+      const vm = await defaultVmFactory({ hostCwd, resolvedHostCwd: realpathSync(hostCwd) });
 
       expect(vm.hidesWorkspacePath?.("/op/config")).toBe(true);
       expect(vm.hidesWorkspacePath?.("/git/config")).toBe(false);
@@ -465,7 +473,7 @@ describe("GondolinManager", () => {
     manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    const vm = await manager.ensureWorkspaceVm(ws, "/home/user/project");
+    const vm = await manager.ensureWorkspaceVm(ws, "/home/user/project", () => []);
 
     expect(calls).toHaveLength(1);
     expect(calls[0].hostCwd).toBe("/home/user/project");
@@ -478,8 +486,8 @@ describe("GondolinManager", () => {
     manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    const vm1 = await manager.ensureWorkspaceVm(ws, "/home/user/project");
-    const vm2 = await manager.ensureWorkspaceVm(ws, "/home/user/project");
+    const vm1 = await manager.ensureWorkspaceVm(ws, "/home/user/project", () => []);
+    const vm2 = await manager.ensureWorkspaceVm(ws, "/home/user/project", () => []);
 
     expect(vm1).toBe(vm2);
     expect(calls).toHaveLength(1);
@@ -491,8 +499,8 @@ describe("GondolinManager", () => {
 
     const ws1 = makeWorkspace({ id: "w1" });
     const ws2 = makeWorkspace({ id: "w2" });
-    const vm1 = await manager.ensureWorkspaceVm(ws1, "/path/a");
-    const vm2 = await manager.ensureWorkspaceVm(ws2, "/path/b");
+    const vm1 = await manager.ensureWorkspaceVm(ws1, "/path/a", () => []);
+    const vm2 = await manager.ensureWorkspaceVm(ws2, "/path/b", () => []);
 
     expect(vm1).not.toBe(vm2);
     expect(calls).toHaveLength(2);
@@ -505,9 +513,9 @@ describe("GondolinManager", () => {
 
     const ws = makeWorkspace({ id: "w1" });
     const [vm1, vm2, vm3] = await Promise.all([
-      manager.ensureWorkspaceVm(ws, "/path"),
-      manager.ensureWorkspaceVm(ws, "/path"),
-      manager.ensureWorkspaceVm(ws, "/path"),
+      manager.ensureWorkspaceVm(ws, "/path", () => []),
+      manager.ensureWorkspaceVm(ws, "/path", () => []),
+      manager.ensureWorkspaceVm(ws, "/path", () => []),
     ]);
 
     expect(vm1).toBe(vm2);
@@ -523,7 +531,7 @@ describe("GondolinManager", () => {
       id: "w1",
       sandboxConfig: { allowedHosts: ["api.example.com", "cdn.example.com"] },
     });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(calls[0].allowedHosts).toEqual(["api.example.com", "cdn.example.com"]);
   });
@@ -533,7 +541,7 @@ describe("GondolinManager", () => {
     manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(calls[0].allowedHosts).toBeUndefined();
   });
@@ -543,7 +551,7 @@ describe("GondolinManager", () => {
     manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "ws-label" });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(calls[0].sessionLabel).toBe("ws-label");
   });
@@ -578,9 +586,9 @@ describe("workspace VM fingerprint reuse", () => {
       manager = new GondolinManager(factory);
 
       const firstWs = makeWorkspace({ id: "w1", ...first });
-      const firstVm = await manager.ensureWorkspaceVm(firstWs, firstCwd);
+      const firstVm = await manager.ensureWorkspaceVm(firstWs, firstCwd, () => []);
       const secondWs = makeWorkspace({ id: "w1", ...second });
-      const secondVm = await manager.ensureWorkspaceVm(secondWs, secondCwd);
+      const secondVm = await manager.ensureWorkspaceVm(secondWs, secondCwd, () => []);
 
       expect(firstVm).toBe(vms[0]);
       expect(secondVm).toBe(vms[1]);
@@ -597,7 +605,7 @@ describe("workspace VM fingerprint reuse", () => {
       const { factory, calls, vms } = makeFactory();
       manager = new GondolinManager(factory);
       const ws = makeWorkspace({ id: "w1", sandboxConfig: { allowedHosts: [] } });
-      const vm = await manager.ensureWorkspaceVm(ws, "/path", {}, { LANG: "C" });
+      const vm = await manager.ensureWorkspaceVm(ws, "/path", () => [], {}, { LANG: "C" });
       manager.noteWorkspaceBusy("w1", "conversation-a");
       manager.noteWorkspaceBusy("w1", "conversation-b");
       manager.noteWorkspaceIdle("w1", "conversation-a");
@@ -607,6 +615,7 @@ describe("workspace VM fingerprint reuse", () => {
             ? { ...ws, sandboxConfig: { allowedHosts: ["example.com"] } }
             : ws,
           changed === "hostCwd" ? "/different" : "/path",
+          () => [],
           {},
           changed === "extraEnv" ? { LANG: "en_US" } : { LANG: "C" },
         ),
@@ -628,6 +637,7 @@ describe("workspace VM fingerprint reuse", () => {
     const firstVm = await manager.ensureWorkspaceVm(
       firstWs,
       "/path",
+      () => [],
       undefined,
       { FOO: "1" },
       "/workspace/slug",
@@ -640,6 +650,7 @@ describe("workspace VM fingerprint reuse", () => {
     const secondVm = await manager.ensureWorkspaceVm(
       secondWs,
       "/path",
+      () => [],
       undefined,
       { FOO: "1" },
       "/workspace/slug",
@@ -655,8 +666,10 @@ describe("workspace VM fingerprint reuse", () => {
     manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    const firstVm = await manager.ensureWorkspaceVm(ws, "/path", undefined, { FOO: "1" });
-    const afterEnv = await manager.ensureWorkspaceVm(ws, "/path", undefined, { FOO: "2" });
+    const firstVm = await manager.ensureWorkspaceVm(ws, "/path", () => [], undefined, { FOO: "1" });
+    const afterEnv = await manager.ensureWorkspaceVm(ws, "/path", () => [], undefined, {
+      FOO: "2",
+    });
 
     expect(afterEnv).not.toBe(firstVm);
     expect(vms[0].close).toHaveBeenCalledOnce();
@@ -679,7 +692,14 @@ describe("workspace VM fingerprint reuse", () => {
       writeFileSync(join(skills, "loose.md"), "loose");
       const ws = makeWorkspace({ id: "w1" });
 
-      const first = await manager.ensureWorkspaceVm(ws, hostCwd, undefined, undefined, "/g");
+      const first = await manager.ensureWorkspaceVm(
+        ws,
+        hostCwd,
+        () => [],
+        undefined,
+        undefined,
+        "/g",
+      );
       const expected = ["alpha", "linked"].map((name) => ({
         hostPath: join(skills, name),
         guestPath: `/g/.pi/skills/${name}`,
@@ -690,7 +710,14 @@ describe("workspace VM fingerprint reuse", () => {
 
       // Mounts are not part of the VM's identity: a Skill added later waits for the next boot.
       mkdirSync(join(skills, "gamma"));
-      const second = await manager.ensureWorkspaceVm(ws, hostCwd, undefined, undefined, "/g");
+      const second = await manager.ensureWorkspaceVm(
+        ws,
+        hostCwd,
+        () => [],
+        undefined,
+        undefined,
+        "/g",
+      );
       expect(second).toBe(first);
       expect(second.skillMounts).toEqual(expected);
       expect(calls).toHaveLength(1);
@@ -721,6 +748,7 @@ describe("workspace VM fingerprint reuse", () => {
         const vm = await local.ensureWorkspaceVm(
           makeWorkspace({ id: `w-${linked}` }),
           hostCwd,
+          () => [],
           undefined,
           undefined,
           "/g",
@@ -756,7 +784,7 @@ describe("workspace VM fingerprint reuse", () => {
       const mounted = async (): Promise<string[]> => {
         const { factory, calls } = makeFactory();
         const local = new GondolinManager(factory);
-        await local.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), hostCwd, undefined, undefined);
+        await local.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), hostCwd, () => []);
         await local.stopAll();
         return (calls[0]?.readonlyMounts ?? []).map((mount) => mount.hostPath);
       };
@@ -809,18 +837,24 @@ describe("workspace VM fingerprint reuse", () => {
       const mounted = async (others: Workspace[]): Promise<string[]> => {
         const { factory, calls } = makeFactory();
         const local = new GondolinManager(factory);
-        await local.ensureWorkspaceVm(wsB, b, undefined, undefined, "/g", () => [...others, wsB]);
+        await local.ensureWorkspaceVm(wsB, b, () => [...others, wsB], undefined, undefined, "/g");
         await local.stopAll();
         return (calls[0]?.readonlyMounts ?? []).map((mount) => basename(mount.guestPath));
       };
       const sandboxA = makeWorkspace({ id: "a", runtime: "sandbox", hostMount: a });
       const owners = ["a-hidden", "kept", "local", "out"];
+      const all = [...owners, "a-nested", "covered", "covered-twice"].sort();
 
       expect(await mounted([sandboxA])).toEqual(owners);
       // A host workspace on the same folder has no guest.
-      expect(await mounted([{ ...sandboxA, runtime: "host" }])).toEqual(
-        [...owners, "a-nested", "covered", "covered-twice"].sort(),
+      expect(await mounted([{ ...sandboxA, runtime: "host" }])).toEqual(all);
+      // Nor does a sandbox on B's own folder, or inside it, write what B's guest cannot.
+      expect(await mounted([{ ...sandboxA, id: "twin", hostMount: b }])).toEqual(all);
+      expect(await mounted([{ ...sandboxA, id: "inner", hostMount: join(b, "skills") }])).toEqual(
+        all,
       );
+      // One inside B's hidden `.pi` does: it can replace `.pi/skills` itself.
+      expect(await mounted([{ ...sandboxA, id: "in-pi", hostMount: join(b, ".pi") }])).toEqual([]);
 
       // What A's guest can do: swap the shared Skill for a link to any host folder.
       rmSync(join(a, "agent-skills", "skills", "covered"), { recursive: true });
@@ -836,13 +870,128 @@ describe("workspace VM fingerprint reuse", () => {
   });
 });
 
+describe("a .pi/skills entry that is another sandbox workspace's own folder", () => {
+  it("is not mounted: that sandbox's guest writes the SKILL.md in it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-skill-mounts-root-of-"));
+    try {
+      const a = join(root, "a");
+      const b = join(root, "b");
+      mkdirSync(a);
+      mkdirSync(join(b, ".pi", "skills"), { recursive: true });
+      symlinkSync(a, join(b, ".pi", "skills", "shared"));
+      const wsB = makeWorkspace({ id: "b", runtime: "sandbox", hostMount: b });
+      const mounted = async (runtime: Workspace["runtime"]): Promise<string[]> => {
+        const { factory, calls } = makeFactory();
+        const local = new GondolinManager(factory);
+        const wsA = makeWorkspace({ id: "a", runtime, hostMount: a });
+        await local.ensureWorkspaceVm(wsB, b, () => [wsA, wsB]);
+        await local.stopAll();
+        return (calls[0]?.readonlyMounts ?? []).map((mount) => mount.guestPath);
+      };
+
+      expect(await mounted("sandbox")).toEqual([]);
+      // With no guest in that folder, the Skill is the owner's.
+      expect(await mounted("host")).toEqual(["/workspace/.pi/skills/shared"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a sandbox workspace inside another sandbox workspace's folder", () => {
+  let root: string;
+  let outer: string;
+  let inner: string;
+
+  beforeEach(() => {
+    // Not canonical on macOS (`/var` is a link), as a typed workspace folder may not be.
+    root = mkdtempSync(join(tmpdir(), "oppi-nested-sandbox-"));
+    outer = join(root, "a");
+    inner = join(outer, "proj");
+    mkdirSync(inner, { recursive: true });
+    mkdirSync(join(root, "outside", "proj"), { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const sandbox = (id: string, name: string, hostMount: string): Workspace =>
+    makeWorkspace({ id, name, runtime: "sandbox", hostMount });
+  /** What the outer guest can do to the inner folder: `mv proj proj-old && ln -s ../outside proj`. */
+  const swapInnerForLink = (): void => {
+    renameSync(inner, join(outer, "proj-old"));
+    symlinkSync("../outside", inner);
+  };
+
+  /** The folder the inner sandbox's VM mounts as its workspace, when it boots at `hostCwd`. */
+  async function bootedOn(hostCwd: string, outerWorkspace: Workspace): Promise<string> {
+    const { factory, calls } = makeFactory();
+    const local = new GondolinManager(factory);
+    const innerWorkspace = sandbox("b", "Inner", hostCwd);
+    await local.ensureWorkspaceVm(innerWorkspace, hostCwd, () => [outerWorkspace, innerWorkspace]);
+    await local.stopAll();
+    return calls[0].resolvedHostCwd;
+  }
+
+  it("boots on real folders, and refuses a link the outer sandbox's guest can retarget", async () => {
+    const outerSandbox = sandbox("a", "Outer", outer);
+    expect(await bootedOn(inner, outerSandbox)).toBe(realpathSync(inner));
+
+    swapInnerForLink();
+    await expect(bootedOn(inner, outerSandbox)).rejects.toThrow(
+      /"Inner" did not start: \S+\/a\/proj is a link .* the sandbox "Outer"/,
+    );
+    // A link earlier on the way is as good as the last name.
+    symlinkSync(join(root, "outside"), join(outer, "via"));
+    await expect(bootedOn(join(outer, "via", "proj"), outerSandbox)).rejects.toThrow(
+      /\S+\/a\/via is a link .* the sandbox "Outer"/,
+    );
+
+    // The owner's links stay: one outside every sandbox folder, one in the outer sandbox's
+    // hidden `.pi`, and any link while the outer workspace runs on the host, with no guest.
+    symlinkSync(join(outer, "proj-old"), join(root, "alias"));
+    expect(await bootedOn(join(root, "alias"), outerSandbox)).toBe(
+      realpathSync(join(outer, "proj-old")),
+    );
+    mkdirSync(join(outer, ".pi"));
+    symlinkSync(join(root, "outside"), join(outer, ".pi", "linked"));
+    expect(await bootedOn(join(outer, ".pi", "linked"), outerSandbox)).toBe(
+      realpathSync(join(root, "outside")),
+    );
+    expect(await bootedOn(inner, { ...outerSandbox, runtime: "host" })).toBe(
+      realpathSync(join(root, "outside")),
+    );
+  });
+
+  it("refuses a workspace folder swapped for a link while the VM is built", async () => {
+    vi.mocked(VM.create).mockClear();
+    const local = new GondolinManager(async (options) => {
+      // Between the manager's walk and the mount, as the outer sandbox's running guest could.
+      swapInnerForLink();
+      return defaultVmFactory(options);
+    });
+    const innerWorkspace = sandbox("b", "Inner", inner);
+
+    await expect(
+      local.ensureWorkspaceVm(innerWorkspace, inner, () => [
+        sandbox("a", "Outer", outer),
+        innerWorkspace,
+      ]),
+    ).rejects.toThrow(/moved while its VM was starting/);
+
+    expect(VM.create).not.toHaveBeenCalled();
+    expect(local.isRunning("b")).toBe(false);
+  });
+});
+
 describe("stopWorkspaceVm", () => {
   it("stops and removes VM", async () => {
     const { factory, vms } = makeFactory();
     const manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(manager.isRunning("w1")).toBe(true);
     await manager.stopWorkspaceVm("w1");
@@ -869,7 +1018,7 @@ describe("stopWorkspaceVm", () => {
       });
     const manager = new GondolinManager(factory);
 
-    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path");
+    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path", () => []);
     const stopped = manager.stopWorkspaceVm("w1");
     finishBoot();
     await booting;
@@ -888,7 +1037,7 @@ describe("stopWorkspaceVm", () => {
       });
     const manager = new GondolinManager(factory);
 
-    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path");
+    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path", () => []);
     const stopped = manager.stopAll();
     finishBoot();
     await booting;
@@ -904,7 +1053,7 @@ describe("stopWorkspaceVm", () => {
     };
     const manager = new GondolinManager(factory);
 
-    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path");
+    const booting = manager.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), "/path", () => []);
     const stopped = manager.stopWorkspaceVm("w1");
 
     await expect(booting).rejects.toThrow("boot failed");
@@ -916,9 +1065,9 @@ describe("stopWorkspaceVm", () => {
     const manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    const vm1 = await manager.ensureWorkspaceVm(ws, "/path");
+    const vm1 = await manager.ensureWorkspaceVm(ws, "/path", () => []);
     await manager.stopWorkspaceVm("w1");
-    const vm2 = await manager.ensureWorkspaceVm(ws, "/path");
+    const vm2 = await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(vm1).not.toBe(vm2);
     expect(calls).toHaveLength(2);
@@ -969,7 +1118,7 @@ describe("workspace VM idle teardown", () => {
     });
     const ws = makeWorkspace({ id: "w1" });
 
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
     manager.noteWorkspaceBusy("w1", "s1");
     manager.noteWorkspaceIdle("w1", "s1");
 
@@ -991,7 +1140,7 @@ describe("workspace VM idle teardown", () => {
     });
     const ws = makeWorkspace({ id: "w1" });
 
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
     manager.noteWorkspaceBusy("w1", "s1");
     manager.noteWorkspaceIdle("w1", "s1");
     manager.noteWorkspaceBusy("w1", "s1");
@@ -1014,7 +1163,7 @@ describe("workspace VM idle teardown", () => {
     });
     const ws = makeWorkspace({ id: "w1" });
 
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
     manager.noteWorkspaceBusy("w1", "s1");
     manager.noteWorkspaceBusy("w1", "s2");
     manager.noteWorkspaceIdle("w1", "s1");
@@ -1036,11 +1185,11 @@ describe("workspace VM idle teardown", () => {
     });
     const ws = makeWorkspace({ id: "w1" });
 
-    const first = await manager.ensureWorkspaceVm(ws, "/path");
+    const first = await manager.ensureWorkspaceVm(ws, "/path", () => []);
     manager.noteWorkspaceBusy("w1", "s1");
     manager.noteWorkspaceIdle("w1", "s1");
     await scheduler.fire();
-    const second = await manager.ensureWorkspaceVm(ws, "/path");
+    const second = await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(first).toBe(vms[0]);
     expect(second).toBe(vms[1]);
@@ -1059,8 +1208,8 @@ describe("stopAll", () => {
 
     const ws1 = makeWorkspace({ id: "w1" });
     const ws2 = makeWorkspace({ id: "w2" });
-    await manager.ensureWorkspaceVm(ws1, "/a");
-    await manager.ensureWorkspaceVm(ws2, "/b");
+    await manager.ensureWorkspaceVm(ws1, "/a", () => []);
+    await manager.ensureWorkspaceVm(ws2, "/b", () => []);
 
     expect(manager.isRunning("w1")).toBe(true);
     expect(manager.isRunning("w2")).toBe(true);
@@ -1089,7 +1238,7 @@ describe("stopAll", () => {
     const manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     // Should not throw despite stop() error
     await expect(manager.stopAll()).resolves.toBeUndefined();
@@ -1111,7 +1260,7 @@ describe("isRunning / getVm", () => {
     const manager = new GondolinManager(factory);
 
     const ws = makeWorkspace({ id: "w1" });
-    await manager.ensureWorkspaceVm(ws, "/path");
+    await manager.ensureWorkspaceVm(ws, "/path", () => []);
 
     expect(manager.isRunning("w1")).toBe(true);
     expect(manager.getVm("w1")).toBe(vms[0]);

@@ -76,7 +76,7 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
   const vmRead = async (path: string) => Buffer.from(await vm.fs.readFile(path)).toString("utf8");
   /** One durable sandbox session's resources, discovered through its own env on the VM. */
   const sessionResources = async (resources?: { skills?: string[] }) => {
-    const sessionVm = await manager.ensureWorkspaceVm(workspace, hostDir);
+    const sessionVm = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
     return loadDurableProjectResources({
       hostCwd: hostDir,
       agentDir: fakeAgentDir,
@@ -149,7 +149,7 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
     symlinkSync(".", join(agentsSkills, "loop"));
     symlinkSync(".", join(agentsSkills, "loop2"));
 
-    vm = await manager.ensureWorkspaceVm(workspace, hostDir);
+    vm = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
   }, 90_000);
 
   afterAll(async () => {
@@ -190,7 +190,7 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
 
   it("a second session on the live VM sees its saved Agent's .pi/skills selection", async () => {
     // The first session booted the VM; this one only attaches to it.
-    expect(await manager.ensureWorkspaceVm(workspace, hostDir)).toBe(vm);
+    expect(await manager.ensureWorkspaceVm(workspace, hostDir, () => [])).toBe(vm);
     const resources = await sessionResources({ skills: ["secret-skill"] });
     expect(resources.skills.map((skill) => skill.name)).toEqual(["secret-skill"]);
     expect(renderSkills(resources.skills, ["read"])).toContain(
@@ -583,7 +583,7 @@ describeVm("Classic sandbox Skills through the workspace VM", { timeout: 120_000
     manager = new GondolinManager();
     previousManager = sdkBackendType._gondolinManager;
     sdkBackendType._gondolinManager = manager;
-    await SdkBackend.ensureSandboxWorkspaceVm(workspace, hostDir);
+    await SdkBackend.ensureSandboxWorkspaceVm(workspace, hostDir, () => []);
   }, 90_000);
 
   afterEach(async () => {
@@ -777,7 +777,7 @@ describeVm(
       };
       const manager = new GondolinManager();
       try {
-        const first = await manager.ensureWorkspaceVm(workspace, hostDir);
+        const first = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
         const before = await first.exec("cat /workspace/.pi/skills/kept/SKILL.md");
         expect(before.stdout).toContain("kept body");
 
@@ -785,7 +785,7 @@ describeVm(
         expect(readlinkSync(join(hostDir, "skills", "kept"))).toBe("../../outside");
         await manager.stopWorkspaceVm(workspace.id);
 
-        const second = await manager.ensureWorkspaceVm(workspace, hostDir);
+        const second = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
         expect(second).not.toBe(first);
         const read = await second.exec(
           "cat /workspace/.pi/skills/kept/host-private.txt /workspace/skills/kept/host-private.txt 2>&1; ls /workspace/.pi/skills",
@@ -848,14 +848,7 @@ describeVm(
       const listWorkspaces = () => [a, b];
       const manager = new GondolinManager();
       const boot = (workspace: Workspace) =>
-        manager.ensureWorkspaceVm(
-          workspace,
-          workspace.hostMount,
-          undefined,
-          undefined,
-          undefined,
-          listWorkspaces,
-        );
+        manager.ensureWorkspaceVm(workspace, workspace.hostMount, listWorkspaces);
       const skillsOf = async (vm: GondolinVm) =>
         (await vm.exec("ls /workspace/.pi/skills")).stdout.trim().split("\n");
       try {
@@ -887,6 +880,86 @@ describeVm(
         expect(await skillsOf(secondB)).toEqual(before);
         const shared = await secondB.exec("cat /workspace/.pi/skills/shared/SKILL.md");
         expect(shared.stdout).toContain("shared body");
+      } finally {
+        await manager.stopAll();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  },
+);
+
+/**
+ * A sandbox workspace may lie inside another sandbox workspace's folder. The outer guest can
+ * then rename the inner folder and leave a link in its place, to any folder on the host.
+ */
+describeVm(
+  "A sandbox workspace inside another sandbox workspace's folder",
+  { timeout: 240_000 },
+  () => {
+    it("SAFE: the outer sandbox cannot choose the folder the inner sandbox's VM mounts", async () => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), "gondolin-nested-root-")));
+      const folderA = join(base, "a");
+      const folderB = join(folderA, "proj");
+      const outside = join(base, "outside");
+      // A host folder beside the outer workspace, which no mount shows.
+      mkdirSync(outside);
+      writeFileSync(join(outside, "host-private.txt"), "HOST_PRIVATE_BYTES");
+      mkdirSync(folderB, { recursive: true });
+      writeFileSync(join(folderB, "inner.txt"), "INNER_BYTES");
+      const sandbox = (id: string, hostMount: string): Workspace => ({
+        id,
+        name: id,
+        runtime: "sandbox",
+        hostMount,
+        sandboxConfig: { allowedHosts: [] },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      const a = sandbox("nested-root-outer", folderA);
+      const b = sandbox("nested-root-inner", folderB);
+      const manager = new GondolinManager();
+      const boot = (workspace: Workspace) =>
+        manager.ensureWorkspaceVm(workspace, workspace.hostMount, () => [a, b]);
+      /** What the inner guest can do with the host folder: read its file, write one of its own. */
+      const reach = async (vm: GondolinVm) =>
+        (
+          await vm.exec(
+            "cat /workspace/host-private.txt 2>&1; echo WRITTEN > /workspace/written-by-b.txt",
+          )
+        ).stdout;
+      try {
+        // Nested sandboxes whose folders are real boot, each on its own folder.
+        const vmA = await boot(a);
+        const firstB = await boot(b);
+        const own = await firstB.exec("cat /workspace/inner.txt");
+
+        // The outer guest swaps the inner folder for a link out of both, while B's VM runs.
+        await vmA.exec("cd /workspace && mv proj proj-old && ln -s ../outside proj");
+        expect(readlinkSync(folderB)).toBe("../outside");
+        const whileRunning = await reach(firstB);
+        await manager.stopWorkspaceVm(b.id);
+        // B's next boot: a VM on the host folder, or the refusal.
+        const next = await boot(b).then(
+          (vm) => vm,
+          (error: Error) => error,
+        );
+        const afterBoot = next instanceof Error ? "" : await reach(next);
+
+        expect(own.stdout).toBe("INNER_BYTES");
+        expect(whileRunning).not.toContain("HOST_PRIVATE_BYTES");
+        expect(afterBoot).not.toContain("HOST_PRIVATE_BYTES");
+        expect(readdirSync(outside)).toEqual(["host-private.txt"]);
+        // The session that asked for the VM is told which sandbox, and what to do.
+        expect(next).toBeInstanceOf(Error);
+        expect((next as Error).message).toMatch(
+          /"nested-root-inner" did not start: \S+\/a\/proj is a link .* the sandbox "nested-root-outer"/,
+        );
+        expect(manager.isRunning(b.id)).toBe(false);
+
+        // A real folder in that place, the outer guest's own choice included, boots again.
+        await vmA.exec("cd /workspace && rm proj && mv proj-old proj");
+        const restored = await (await boot(b)).exec("cat /workspace/inner.txt");
+        expect(restored.stdout).toBe("INNER_BYTES");
       } finally {
         await manager.stopAll();
         rmSync(base, { recursive: true, force: true });

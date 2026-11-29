@@ -560,6 +560,7 @@ export default function (pi) {
       const backend = await SdkBackend.create({
         session: makeSession(),
         workspace,
+        listWorkspaces: () => [],
         onEvent: vi.fn(),
         onEnd: vi.fn(),
       });

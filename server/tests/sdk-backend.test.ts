@@ -470,7 +470,7 @@ describe("SdkBackend sandbox", () => {
         buildMobileOutputGuide(),
       );
       expect(manager.ensureWorkspaceVm).toHaveBeenCalled();
-      expect(manager.ensureWorkspaceVm.mock.calls[0][2]).toEqual({});
+      expect(manager.ensureWorkspaceVm.mock.calls[0][3]).toEqual({});
 
       const runtime = (
         backend as unknown as {

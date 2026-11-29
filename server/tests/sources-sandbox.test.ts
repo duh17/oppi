@@ -49,7 +49,7 @@ describeVm("sources from a sandbox", { timeout: 120_000 }, () => {
       updatedAt: Date.now(),
     };
     manager = new GondolinManager();
-    vm = await manager.ensureWorkspaceVm(workspace, hostDir);
+    vm = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
   }, 90_000);
 
   afterAll(async () => {

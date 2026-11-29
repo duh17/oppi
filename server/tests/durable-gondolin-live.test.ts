@@ -53,6 +53,7 @@ describeVm("Durable shared guest security", { timeout: 30_000 }, () => {
         updatedAt: 1,
       },
       host,
+      () => [],
       {},
       {},
       root,

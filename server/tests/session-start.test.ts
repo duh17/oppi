@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.restoreAllMocks());
@@ -53,6 +56,7 @@ function makeDeps(session: Session): SessionStartCoordinatorDeps & {
     getSession: vi.fn(() => session),
     listSessions: vi.fn(() => [session]),
     getDataDir: vi.fn(() => TEST_CONFIG.dataDir),
+    listWorkspaces: vi.fn((): Workspace[] => []),
     getConfig: vi.fn(() => TEST_CONFIG),
     getMobileOutputGuideSettings: vi.fn((): RevisionedEnabled => ({
       enabled: false,
@@ -205,6 +209,43 @@ describe("SessionStartCoordinator status persistence", () => {
       expect(session.status).toBe("stopped");
     },
   );
+
+  it("names the outer sandbox when a sandbox's folder is that sandbox's link to nothing", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-session-start-nested-"));
+    try {
+      // What the outer guest can do: `rm -r proj && ln -s ../missing proj`. Making the folder
+      // through that link fails with `ENOENT: mkdir`, which names no one.
+      const outer: Workspace = {
+        ...makeWorkspace(),
+        id: "outer",
+        name: "Outer",
+        runtime: "sandbox",
+        hostMount: join(root, "a"),
+      };
+      mkdirSync(outer.hostMount);
+      symlinkSync("../missing", join(outer.hostMount, "proj"));
+      const inner: Workspace = {
+        ...makeWorkspace(),
+        name: "Inner",
+        runtime: "sandbox",
+        hostMount: join(outer.hostMount, "proj"),
+      };
+      const session = makeSession();
+      const deps = makeDeps(session);
+      vi.mocked(deps.storage.listWorkspaces).mockReturnValue([outer, inner]);
+      // The real backend, up to the folder: it makes the folder first, then boots the VM.
+      const create = vi.spyOn(SdkBackend, "create");
+
+      await expect(
+        new SessionStartCoordinator(deps).startSessionInner("key", session.id, inner),
+      ).rejects.toThrow(/"Inner" did not start: \S+\/a\/proj is a link .* the sandbox "Outer"/);
+
+      expect(create).not.toHaveBeenCalled();
+      expect(session.status).toBe("stopped");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it("keeps an error row an error when SDK startup fails", async () => {
     const session = makeSession({ status: "error" });

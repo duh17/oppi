@@ -63,7 +63,7 @@ describeVm("Gondolin live VM", { timeout: 120_000 }, () => {
       updatedAt: Date.now(),
     };
 
-    vm = await manager.ensureWorkspaceVm(workspace, hostDir);
+    vm = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
   }, 90_000); // VM boot can take up to 60s on first run
 
   afterAll(async () => {
@@ -281,7 +281,7 @@ describeVm("Gondolin live VM", { timeout: 120_000 }, () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    const vm2 = await manager.ensureWorkspaceVm(workspace, hostDir);
+    const vm2 = await manager.ensureWorkspaceVm(workspace, hostDir, () => []);
     expect(vm2).toBe(vm);
   });
 });
@@ -313,6 +313,7 @@ describeVm("Gondolin live skill overlay", { timeout: 120_000 }, () => {
         updatedAt: Date.now(),
       },
       hostDir,
+      () => [],
       undefined,
       undefined,
       "/workspace/live-skills",

@@ -416,7 +416,7 @@ describe("GondolinManager secret forwarding", () => {
       ANTHROPIC_API_KEY: { value: "sk-ant-xxx", hosts: ["api.anthropic.com"] },
     };
 
-    await manager.ensureWorkspaceVm(workspace, "/tmp/ws", secrets);
+    await manager.ensureWorkspaceVm(workspace, "/tmp/ws", () => [], secrets);
 
     expect(factoryArgs).toHaveLength(1);
     expect(factoryArgs[0].secrets).toEqual(secrets);
@@ -444,6 +444,7 @@ describe("GondolinManager secret forwarding", () => {
     await manager.ensureWorkspaceVm(
       workspace,
       "/tmp/ws",
+      () => [],
       undefined,
       undefined,
       "/workspace/guest-path",
@@ -470,7 +471,7 @@ describe("GondolinManager secret forwarding", () => {
       updatedAt: Date.now(),
     };
 
-    await manager.ensureWorkspaceVm(workspace, "/tmp/ws");
+    await manager.ensureWorkspaceVm(workspace, "/tmp/ws", () => []);
 
     expect(factoryArgs[0].secrets).toBeUndefined();
     expect(factoryArgs[0].allowedHosts).toBeUndefined(); // Gondolin default allow-all

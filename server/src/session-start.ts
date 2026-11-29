@@ -27,6 +27,7 @@ import type { SessionNotifyPort } from "./session-push-notifier.js";
 import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import { applyLifecycle, isStopping } from "./session-lifecycle-state.js";
 import type { SessionMessageQueueStore } from "./session-queue.js";
+import { workspaceMountRoot } from "./session-work-root.js";
 import type { Storage } from "./storage.js";
 import type { Session, Workspace } from "./types.js";
 import type { WorkspaceRuntime, WorkspaceSessionIdentity } from "./workspace-runtime.js";
@@ -152,6 +153,15 @@ export class SessionStartCoordinator {
         const useDurable = usesDurableEngine(session);
         if (useDurable && durableStoreId(session) === undefined) {
           throw new Error(DURABLE_STORE_MISSING);
+        }
+        // Before anything below makes the sandbox's folder or boots its VM on it.
+        if (workspace?.runtime === "sandbox") {
+          const { assertSandboxWorkspaceFolder } = await import("./gondolin-manager.js");
+          assertSandboxWorkspaceFolder(
+            workspace,
+            workspaceMountRoot(workspace, { create: false }),
+            () => this.deps.storage.listWorkspaces(),
+          );
         }
         const durableHarness = useDurable ? await this.deps.durableHarness() : undefined;
         const DurableBackend = useDurable

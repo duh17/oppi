@@ -962,7 +962,8 @@ export class SdkBackend implements AgentBackend {
 
   /**
    * Shared VM owner for both managed backends; never create a parallel VM. `listWorkspaces` is
-   * read when the VM boots: a Skill another sandbox's guest can change is not mounted.
+   * read when the VM boots: a Skill another sandbox's guest can change is not mounted, and a
+   * workspace folder another sandbox's guest can retarget refuses the boot.
    */
   static async ensureSandboxWorkspaceVm(
     workspace: Workspace,
@@ -984,10 +985,10 @@ export class SdkBackend implements AgentBackend {
     return SdkBackend._gondolinManager.ensureWorkspaceVm(
       workspace,
       hostCwd,
+      listWorkspaces,
       {},
       workspace.sandboxConfig?.env,
       resolveSandboxGuestCwd(workspace),
-      listWorkspaces,
     );
   }
 
