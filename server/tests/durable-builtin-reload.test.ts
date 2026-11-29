@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { BUILT_IN_PLUGINS_DIR, DurableHarness } from "../src/durable-harness.js";
+import { DurableHarness } from "../src/durable-harness.js";
+import { BUILT_IN_PLUGINS_DIR } from "../src/durable-plugin-catalog.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 
 // The first durable runtime in a worker imports every built-in plugin and what they share; boot

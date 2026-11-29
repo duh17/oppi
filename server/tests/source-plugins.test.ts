@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 
-import { BUILT_IN_PLUGINS_DIR, DurableHarness } from "../src/durable-harness.js";
+import { DurableHarness } from "../src/durable-harness.js";
+import { BUILT_IN_PLUGINS_DIR } from "../src/durable-plugin-catalog.js";
 import { PluginHost } from "../src/plugin-host.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createSourceRoutes } from "../src/routes/sources.js";
@@ -98,7 +99,7 @@ describe("example-source, on and off", () => {
       );
       closers.push(() => runtime.closeAll());
       let switches: DurableExtensionSwitches = {};
-      runtime.bindExtensionSwitches(() => switches);
+      runtime.bind({ extensionSwitches: () => switches });
       await runtime.ensureShared();
       const ctx = {
         // As `SessionManager.pluginSources` asks: the loaded sources, by the harness's switch.

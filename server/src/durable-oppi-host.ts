@@ -1,0 +1,202 @@
+/**
+ * What Oppi's built-in plugins get from `oppiHost()` (`durable-extension-api.ts`): one host object
+ * for every durable runtime of the process, bound once before the first plugin loads. A new
+ * built-in screen or service adds its member to `durableHost` here.
+ *
+ * A tool call reaches its conversation through the execution env it runs in (`envConversation`);
+ * a hook or task has no env, so it reaches its Oppi Session through `DurableSessionDoc` and the
+ * process-wide naming and records ports below.
+ */
+import type { Context } from "@earendil-works/chord/context";
+import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import {
+  bindOppiHost,
+  type OppiDurableHost,
+  type OppiSessionActivity,
+  type OppiToolLiveStream,
+} from "./durable-extension-api.js";
+import { fileToolsHost } from "./durable-file-tools-host.js";
+import type { DurableHarness, SessionHost } from "./durable-harness.js";
+import { DurableSessionDoc } from "./durable-session-doc.js";
+import { mcpForPlugins } from "./mcp-service.js";
+import { serverMetricsForPlugins } from "./server-metrics-history.js";
+import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
+import type { SurfaceLoop } from "./session-surfaces.js";
+
+/**
+ * The Session bound to a store's conversation: which Session a conversation's host bash reports,
+ * which Session `notify` sends for, and what `oppiHost().surfaces` publishes into.
+ */
+export interface DurableSessionBinding {
+  sessionIdOf(storeId: string, conversationId: ConversationId): string | undefined;
+  surfacesFor(storeId: string, conversationId: ConversationId): SurfaceLoop | undefined;
+}
+
+/**
+ * What `oppiHost().sessionActivity` and `sessionSurfaces` read of an Oppi Session: the files it
+ * changed (relative to its working folder) and its subagent Sessions, and its store.
+ */
+export interface DurableSessionRecords {
+  activity(sessionId: string): Promise<OppiSessionActivity | undefined>;
+  storeIdOf(sessionId: string): string | undefined;
+}
+
+/** What `oppiHost().sessionName` reads and writes: the name of an Oppi Session. */
+export interface DurableSessionNaming {
+  name(sessionId: string): string | undefined;
+  setName(sessionId: string, name: string): Promise<void>;
+}
+
+/** The store and conversation each execution env the server made runs; one env, one conversation. */
+const conversationsByEnv = new WeakMap<
+  ExecutionEnv,
+  { host: SessionHost; conversationId: ConversationId }
+>();
+
+/** Record that `env` runs `conversationId` of `host`, so `oppiHost()` finds it from a tool call. */
+export function bindEnvConversation(
+  env: ExecutionEnv,
+  host: SessionHost,
+  conversationId: ConversationId,
+): void {
+  conversationsByEnv.set(env, { host, conversationId });
+}
+
+/** The session host and conversation `env` runs, when the server made it. */
+function conversationOfEnv(
+  env: ExecutionEnv | undefined,
+): { host: SessionHost; conversationId: ConversationId } | undefined {
+  return env ? conversationsByEnv.get(env) : undefined;
+}
+
+/** The one naming port of the process, like the host that exposes it. */
+let boundSessionNaming: DurableSessionNaming | undefined;
+/** The one activity port of the process and the runtime whose loops it hands out. */
+let boundSessionActivity: { records: DurableSessionRecords; runtime: DurableHarness } | undefined;
+let durableHostBound = false;
+
+/**
+ * Session names for `oppiHost().sessionName`. A hook or task has no execution env to find its
+ * runtime by, so the host reads one process-wide binding: the latest server's.
+ */
+export function bindHostSessionNaming(naming: DurableSessionNaming): void {
+  boundSessionNaming = naming;
+}
+
+/** Session records for `oppiHost().sessionActivity` and `sessionSurfaces`, process-wide like naming. */
+export function bindHostSessionRecords(
+  records: DurableSessionRecords,
+  runtime: DurableHarness,
+): void {
+  boundSessionActivity = { records, runtime };
+}
+
+/** Resolve the open store host for a conversation's Oppi Session, via `DurableSessionDoc`. */
+async function sessionHostOf(
+  api: DocumentReader & { readonly conversationId: ConversationId },
+  context: Context,
+): Promise<SessionHost | undefined> {
+  const bound = boundSessionActivity;
+  if (!bound) return undefined;
+  const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))?.sessionId;
+  const storeId = sessionId ? bound.records.storeIdOf(sessionId) : undefined;
+  return storeId ? bound.runtime.host(storeId) : undefined;
+}
+
+/**
+ * What Oppi's built-ins get from `oppiHost()`: the subagent host scoped to the
+ * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
+ * every runtime of the process, bound once before the first package loads.
+ */
+const durableHost: OppiDurableHost = {
+  mcp: mcpForPlugins,
+  skills: skillsForPlugins,
+  dictionary: dictionaryForPlugins,
+  serverMetrics: serverMetricsForPlugins,
+  sessions: (env) => {
+    const caller = conversationOfEnv(env);
+    return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
+  },
+  notify: (env) => {
+    const caller = conversationOfEnv(env);
+    if (!caller) return undefined;
+    const { runtime } = caller.host;
+    const port = runtime.boundNotify;
+    const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
+    return port && sessionId ? (input) => port.notify(sessionId, input) : undefined;
+  },
+  surfaces: (env) => {
+    const caller = conversationOfEnv(env);
+    return caller?.host.surfacesFor(caller.conversationId);
+  },
+  liveVoice: (env) => {
+    const caller = conversationOfEnv(env);
+    if (!caller) return undefined;
+    const { runtime } = caller.host;
+    const port = runtime.boundLiveVoice;
+    const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
+    return port && sessionId ? (text) => port.spoke(sessionId, text) : undefined;
+  },
+  liveStreams: (env) => conversationOfEnv(env)?.host.runtime.boundLiveStreams,
+  sessionName: async (api, context) => {
+    const naming = boundSessionNaming;
+    if (!naming) return undefined;
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    return sessionId
+      ? {
+          sessionId,
+          get: () => naming.name(sessionId),
+          set: (name) => naming.setName(sessionId, name),
+        }
+      : undefined;
+  },
+  sessionActivity: async (api, context) => {
+    const bound = boundSessionActivity;
+    if (!bound) return undefined;
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    const activity = sessionId ? await bound.records.activity(sessionId) : undefined;
+    // Only the documented fields: nothing a binding adds reaches a plugin.
+    return activity
+      ? {
+          sessionId: activity.sessionId,
+          changedFiles: activity.changedFiles,
+          children: activity.children,
+        }
+      : undefined;
+  },
+  sessionSurfaces: async (api, context) =>
+    (await sessionHostOf(api, context))?.surfacesFor(api.conversationId),
+  sessionLiveStreams: async (api, context) => {
+    const host = await sessionHostOf(api, context);
+    const streams = host?.runtime.boundLiveStreams;
+    const rows = host?.toolRows.get(api.conversationId);
+    if (!streams || !rows) return undefined;
+    const { publish, viewers } = streams;
+    return Object.freeze({
+      publish,
+      viewers,
+      showOnRunningCall: ({ name, label }: OppiToolLiveStream) =>
+        rows.showLiveStream({ name: String(name), ...(label ? { label: String(label) } : {}) }),
+    });
+  },
+  wakeSession: async (api, submit, context) => {
+    const threads = boundSessionActivity?.runtime.boundThreads;
+    if (!threads) return undefined;
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    return sessionId ? threads.activate(sessionId, submit) : undefined;
+  },
+  storeClosedCleanly: async (api, context) =>
+    (await sessionHostOf(api, context))?.closedCleanly ?? false,
+  files: fileToolsHost,
+};
+
+/** Bind `durableHost` as `oppiHost()`. Once, before any plugin loads (built-ins read it when evaluated); it cannot be rebound. */
+export function bindDurableHost(): void {
+  if (durableHostBound) return;
+  bindOppiHost(durableHost);
+  durableHostBound = true;
+}

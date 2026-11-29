@@ -45,7 +45,7 @@ export function createDurableSearchSource(
       return host.retain("search-index");
     },
     storeModifiedAtMs: async (storeId) => {
-      const { durableStoreSqlitePath } = await import("./durable-harness.js");
+      const { durableStoreSqlitePath } = await import("./durable-store.js");
       const sqlite = durableStoreSqlitePath(storage.getDataDir(), storeId);
       const mtime = (path: string, missing: number): Promise<number> =>
         stat(path).then(

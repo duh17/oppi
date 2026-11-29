@@ -47,13 +47,8 @@ import { collected } from "./helpers/collected.js";
 import { OppiAgentDoc } from "../src/durable-agent.js";
 import { createWorkspaceWorktree, listWorkspaceWorktrees } from "../src/worktrees.js";
 import { DurableThreads } from "../src/durable-threads.js";
-import {
-  DurableHarness,
-  DurableRuntime,
-  SessionHost,
-  durableStoreDir,
-  durableStoreSqlitePath,
-} from "../src/durable-harness.js";
+import { DurableHarness, DurableRuntime, SessionHost } from "../src/durable-harness.js";
+import { durableStoreDir, durableStoreSqlitePath } from "../src/durable-store.js";
 import { ProjectContextDoc } from "../plugins/project-context/contract.js";
 import { AgentLaunchService, DelegationPolicyError } from "../src/agent-launch-service.js";
 import { createAgentRoutes } from "../src/routes/agents.js";

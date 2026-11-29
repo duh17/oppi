@@ -12,7 +12,8 @@ import {
 import { Harness, type Conversation } from "@earendil-works/pi-durable";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
 import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
-import { DurableHarness, DurableRuntime, durableStoreDir } from "../src/durable-harness.js";
+import { DurableHarness, DurableRuntime } from "../src/durable-harness.js";
+import { durableStoreDir } from "../src/durable-store.js";
 import { DurableSessionDoc } from "../src/durable-session-doc.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
 import { featuresOn } from "./harness/durable-features.js";
@@ -78,10 +79,12 @@ async function fixture(responses: FauxResponseStep[]) {
   const openStore = async (dataDir = dir) => {
     const owner = new DurableHarness(dataDir);
     // Background jobs ship off: these tests turn them on.
-    owner.bindExtensionSwitches(featuresOn);
-    owner.bindSessionRecords({
-      activity: async () => undefined,
-      storeIdOf: (id) => (id === SESSION_ID ? STORE_ID : undefined),
+    owner.bind({
+      extensionSwitches: featuresOn,
+      sessionRecords: {
+        activity: async () => undefined,
+        storeIdOf: (id) => (id === SESSION_ID ? STORE_ID : undefined),
+      },
     });
     owners.add(owner);
     const host = await owner.openHost(STORE_ID, { cwd: dir });

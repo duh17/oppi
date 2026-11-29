@@ -69,7 +69,7 @@ import { sessionEventRingCapacity } from "./session-runtime-state.js";
 import { notifySandboxWorkspaceActivity } from "./workspace-sandbox-lifecycle.js";
 import { StartingRegistry } from "./session-starting.js";
 import type { OppiLiveStreams } from "./durable-extension-api.js";
-import type { DurableSessionNaming } from "./durable-harness.js";
+import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import type { LayoutFiles } from "./layout-files.js";
 import { SessionSurfaces, type SessionMessageSubscriber } from "./session-surfaces.js";
@@ -86,7 +86,8 @@ type ActiveSession = SessionStartActiveSession;
 
 // ─── Session Manager ───
 
-import type { DurableExtensionReport, DurableHarness, SessionHost } from "./durable-harness.js";
+import type { DurableHarness, SessionHost } from "./durable-harness.js";
+import type { DurableExtensionReport } from "./durable-plugin-catalog.js";
 import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
 import { loadedScreens, type ScreenHost } from "./plugin-screens.js";

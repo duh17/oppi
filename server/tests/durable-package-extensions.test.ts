@@ -17,11 +17,8 @@ import {
 import { GenerationTask, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { WordsOwner } from "../plugins/working-words/contract.js";
 import { ConfigStore } from "../src/storage/config-store.js";
-import {
-  DurableHarness,
-  SessionHost,
-  type DurableExtensionReport,
-} from "../src/durable-harness.js";
+import { DurableHarness, SessionHost } from "../src/durable-harness.js";
+import type { DurableExtensionReport } from "../src/durable-plugin-catalog.js";
 import {
   ServerResourceService,
   type ServerExtensionSummary,

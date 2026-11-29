@@ -9,7 +9,8 @@ import { sessionWorkRoot } from "./session-work-root.js";
 import { plainRelativePath } from "./storage/pins-store.js";
 import { hasUrlScheme } from "./tool-mutations.js";
 import type { OppiLiveStreams } from "./durable-extension-api.js";
-import type { DurableHarness, DurableSessionNaming, SessionHost } from "./durable-harness.js";
+import type { DurableHarness, SessionHost } from "./durable-harness.js";
+import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { DurableThreadsDeps } from "./durable-threads.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
@@ -75,66 +76,66 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
   const runtime = new DurableHarness(storage.getDataDir());
   runtime.onHostOpened = (host) => owner.fenceStopped([host]);
   runtime.onHostRecovered = (host, failure) => owner.recoverSessions(host, failure);
-  runtime.bindExtensionSwitches(() => storage.getConfig().experimental?.durableExtensions ?? {});
-  runtime.bindThreads(new DurableThreads({ runtime, storage, ...owner.threads }));
-  runtime.bindSessions({
-    sessionIdOf: (storeId, conversationId) =>
-      storage.findSessionByDurableConversation(storeId, conversationId)?.id,
-    // What `oppiHost().surfaces(env)` hands a durable plugin: the surface loop of the Session
-    // bound to the conversation its tool call runs.
-    surfacesFor: (storeId, conversationId) => {
-      const sessionId = storage.findSessionByDurableConversation(storeId, conversationId)?.id;
-      return sessionId ? owner.surfacesFor(sessionId)?.publisher : undefined;
-    },
-  });
-  runtime.bindSessionNaming({
-    name: (sessionId) => owner.sessionNaming()?.name(sessionId),
-    setName: async (sessionId, name) => {
-      const naming = owner.sessionNaming();
-      if (naming) await naming.setName(sessionId, name);
-    },
-  });
   // A running Session's record is newer than the stored one until it is saved.
   const sessionOf = (sessionId: string): Session | undefined =>
     owner.activeSession(sessionId) ?? storage.getSession(sessionId);
-  runtime.bindSessionRecords({
-    storeIdOf: (sessionId) => sessionOf(sessionId)?.serverDurable?.storeId,
-    activity: async (sessionId) => {
-      const session = sessionOf(sessionId);
-      if (!session?.serverDurable?.storeId) return undefined;
-      const root = await sessionWorkRoot(session, storage, { create: false });
-      return {
-        sessionId,
-        changedFiles: relativeChangedFiles(
-          session.changeStats?.changedFiles ?? [],
-          root.kind === "ok" ? root.root : undefined,
-        ),
-        children: storage
-          .listChildSessions(sessionId)
-          .sort((a, b) => a.createdAt - b.createdAt)
-          .map((child) => (child.name ? { id: child.id, name: child.name } : { id: child.id })),
-      };
+  runtime.bind({
+    extensionSwitches: () => storage.getConfig().experimental?.durableExtensions ?? {},
+    threads: new DurableThreads({ runtime, storage, ...owner.threads }),
+    sessions: {
+      sessionIdOf: (storeId, conversationId) =>
+        storage.findSessionByDurableConversation(storeId, conversationId)?.id,
+      // What `oppiHost().surfaces(env)` hands a durable plugin: the surface loop of the Session
+      // bound to the conversation its tool call runs.
+      surfacesFor: (storeId, conversationId) => {
+        const sessionId = storage.findSessionByDurableConversation(storeId, conversationId)?.id;
+        return sessionId ? owner.surfacesFor(sessionId)?.publisher : undefined;
+      },
     },
-  });
-  runtime.bindNotify({
-    offersNotify: (sessionId) => owner.notifyPort()?.offersNotify(sessionId) ?? false,
-    notify: async (sessionId, input) => {
-      const port = owner.notifyPort();
-      return port ? port.notify(sessionId, input) : { status: "off" };
+    sessionNaming: {
+      name: (sessionId) => owner.sessionNaming()?.name(sessionId),
+      setName: async (sessionId, name) => {
+        const naming = owner.sessionNaming();
+        if (naming) await naming.setName(sessionId, name);
+      },
     },
-  });
-  runtime.bindLiveVoice({
-    attachRuntime: (sessionId, activate) =>
-      owner.liveVoiceSpeech()?.attachRuntime(sessionId, activate) ?? (() => {}),
-    spoke: (sessionId, text) => {
-      const speech = owner.liveVoiceSpeech();
-      if (!speech) throw new Error("Live Voice is not available");
-      speech.spoke(sessionId, text);
+    sessionRecords: {
+      storeIdOf: (sessionId) => sessionOf(sessionId)?.serverDurable?.storeId,
+      activity: async (sessionId) => {
+        const session = sessionOf(sessionId);
+        if (!session?.serverDurable?.storeId) return undefined;
+        const root = await sessionWorkRoot(session, storage, { create: false });
+        return {
+          sessionId,
+          changedFiles: relativeChangedFiles(
+            session.changeStats?.changedFiles ?? [],
+            root.kind === "ok" ? root.root : undefined,
+          ),
+          children: storage
+            .listChildSessions(sessionId)
+            .sort((a, b) => a.createdAt - b.createdAt)
+            .map((child) => (child.name ? { id: child.id, name: child.name } : { id: child.id })),
+        };
+      },
     },
-  });
-  // Frozen: every plugin gets this one object, so none can replace a method under the others.
-  runtime.bindLiveStreams(
-    Object.freeze({
+    notify: {
+      offersNotify: (sessionId) => owner.notifyPort()?.offersNotify(sessionId) ?? false,
+      notify: async (sessionId, input) => {
+        const port = owner.notifyPort();
+        return port ? port.notify(sessionId, input) : { status: "off" };
+      },
+    },
+    liveVoice: {
+      attachRuntime: (sessionId, activate) =>
+        owner.liveVoiceSpeech()?.attachRuntime(sessionId, activate) ?? (() => {}),
+      spoke: (sessionId, text) => {
+        const speech = owner.liveVoiceSpeech();
+        if (!speech) throw new Error("Live Voice is not available");
+        speech.spoke(sessionId, text);
+      },
+    },
+    // Frozen: every plugin gets this one object, so none can replace a method under the others.
+    liveStreams: Object.freeze({
       publish: async (name: string) => {
         const streams = owner.liveStreams();
         if (!streams) throw new Error("This Oppi server has no live streams");
@@ -142,6 +143,6 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
       },
       viewers: (name: string) => owner.liveStreams()?.viewers(name) ?? 0,
     }),
-  );
+  });
   return runtime;
 }

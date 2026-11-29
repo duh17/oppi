@@ -60,7 +60,7 @@ export interface LiveVoiceSpeechSink {
 /**
  * What a session runtime of either engine needs from Live Voice: to hear when a call attaches or
  * detaches, and to say the `speak` tool's words. A durable runtime reaches it through
- * `DurableHarness.bindLiveVoice`.
+ * `DurableHarness.bind({ liveVoice })`.
  */
 export interface LiveVoiceRuntimePort {
   /**

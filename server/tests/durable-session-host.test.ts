@@ -10,13 +10,13 @@ import {
   type FauxResponseStep,
 } from "@earendil-works/pi-ai/providers/faux";
 import { InboxDoc, type ConversationId } from "@earendil-works/pi-durable";
+import { DurableHarness } from "../src/durable-harness.js";
 import {
-  DurableHarness,
   durableSessionsRoot,
   durableStoreDir,
   durableStoreLockPath,
   durableStoreSqlitePath,
-} from "../src/durable-harness.js";
+} from "../src/durable-store.js";
 import { DurableInputCards } from "../src/durable-ui.js";
 import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
 import { SANDBOX_RESOURCE_MAX_BYTES } from "../src/gondolin-ops.js";

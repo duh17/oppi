@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   ModelRegistry,
   ModelRuntime,
@@ -16,7 +16,6 @@ import {
   type HarnessSettings,
   type Conversation,
   type ConversationId,
-  type DocumentReader,
   type EntryId,
   type RegistryReader,
   type ReportInfo,
@@ -27,41 +26,53 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { CodingTools, FitImages } from "./coding-tools.js";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { durableCodemode } from "./durable-prompt-sections.js";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   SESSION_REPORTER_TASK,
-  bindOppiHost,
   wakingTasks,
-  type OppiDurableHost,
   type OppiLiveStreams,
-  type OppiSessionActivity,
-  type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
-import { fileToolsHost } from "./durable-file-tools-host.js";
-import { cancelAllUI } from "./durable-ui.js";
-import { writeFileAtomic } from "./storage/atomic-file.js";
-import type { PluginRuntime } from "./oppi-v1.js";
 import {
-  PluginHost,
-  type LoadedPlugin,
-  type PluginCatalog,
-  type PluginIssue,
-} from "./plugin-host.js";
+  bindDurableHost,
+  bindEnvConversation,
+  bindHostSessionNaming,
+  bindHostSessionRecords,
+  type DurableSessionBinding,
+  type DurableSessionNaming,
+  type DurableSessionRecords,
+} from "./durable-oppi-host.js";
+import {
+  BUILT_IN_PLUGINS_DIR,
+  DurablePluginCatalog,
+  type DurableExtensionReport,
+} from "./durable-plugin-catalog.js";
+import {
+  LOCK_DIR,
+  STORAGE_FILE,
+  assertDurableStoreId,
+  durableStoreDir,
+  hasCleanCloseMarker,
+  readStoreMeta,
+  removeDurableStore,
+  setCleanClose,
+  writeStoreMeta,
+  type DurableStoreMeta,
+} from "./durable-store.js";
+import { cancelAllUI } from "./durable-ui.js";
+import type { PluginRuntime } from "./oppi-v1.js";
+import type { LoadedPlugin, PluginCatalog } from "./plugin-host.js";
 import type { DurableMcp } from "./durable-mcp.js";
 import { DurableAgentController } from "./durable-agent-controller.js";
-import { OppiAgentDoc, pluginAllowedIn } from "./durable-agent.js";
+import { OppiAgentDoc } from "./durable-agent.js";
 import {
   attachConversationStream,
   readOlderConversationEntries,
@@ -78,15 +89,9 @@ import type { SessionNotifyPort } from "./session-push-notifier.js";
 import { surfaceConversation, type SurfacePublisher } from "./durable-surface.js";
 import type { SurfaceLoop } from "./session-surfaces.js";
 import type { LiveVoiceRuntimePort } from "./live-voice-speech.js";
-import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
-import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import { OPPI_CALLER_SESSION_ID_ENV } from "./session-caller-identity.js";
 import { properLockfile } from "./pi-lockfile.js";
 import { DURABLE_STORE_LOCK_STALE_MS } from "./durable-store-lock.js";
-import { DurableSessionDoc } from "./durable-session-doc.js";
-import { mcpForPlugins } from "./mcp-service.js";
-import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
-import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { requireDurableStoreId } from "./session-runtime-capabilities.js";
 import type {
   ConversationStreamServerMessage,
@@ -117,7 +122,6 @@ export const DurableRuntime = defineDoc<{
 
 const log = createLogger({ base: { component: "durable_harness" } });
 
-const STORE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /**
  * Waits before each reopen of a store whose Harness failed. pi-durable fails the Harness on any
  * storage error and does not retry; commits are atomic, so a reopen recovers what was committed.
@@ -128,381 +132,9 @@ const RECOVERY_DELAYS_MS = [0, 1_000, 5_000];
 const CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 /** Codemode script VMs running at once on this server, across every durable session. */
 const MAX_CODEMODE_SCRIPTS = 8;
-const METADATA_FILE = "meta.json";
-const STORAGE_FILE = "session.sqlite";
-/**
- * The store's proper-lockfile directory, inside the store directory. As a `<storeId>.lock`
- * sibling it was the newest entry under the sessions root (each refresh touches its mtime), so
- * a reader that opened `session.sqlite` in "the latest store" created that file inside the live
- * lock: the next refresh saw a changed mtime and the store lost its lock.
- */
-const LOCK_DIR = ".lock";
-/**
- * Present in a closed store's directory only when `SessionHost.close` finished killing every
- * running invocation and cleaning up every sandbox env without error. Removed when the store next
- * opens, so a crash or failed guest kill leaves it absent.
- */
-const CLEAN_CLOSE_FILE = ".clean-close";
-
-function setCleanClose(directory: string, storeId: string, present: boolean): void {
-  const path = join(directory, CLEAN_CLOSE_FILE);
-  try {
-    if (present) writeFileSync(path, "", { mode: 0o600 });
-    else rmSync(path, { force: true });
-  } catch (error) {
-    log.warn(
-      present ? "durable_store.clean_close_write_failed" : "durable_store.clean_close_clear_failed",
-      {
-        storeId,
-        error: safeErrorMessage(error),
-      },
-    );
-  }
-}
-
-/** The store and conversation each execution env the server made runs; one env, one conversation. */
-const conversationsByEnv = new WeakMap<
-  ExecutionEnv,
-  { host: SessionHost; conversationId: ConversationId }
->();
-
-/** The session host and conversation `env` runs, when the server made it. */
-export function conversationOfEnv(
-  env: ExecutionEnv | undefined,
-): { host: SessionHost; conversationId: ConversationId } | undefined {
-  return env ? conversationsByEnv.get(env) : undefined;
-}
-
-export function durableSessionsRoot(dataDir: string): string {
-  return join(dataDir, "durable", "sessions");
-}
-
-export function durableStoreDir(dataDir: string, storeId: string): string {
-  return join(durableSessionsRoot(dataDir), storeId);
-}
-
-export function durableStoreSqlitePath(dataDir: string, storeId: string): string {
-  return join(durableStoreDir(dataDir, storeId), STORAGE_FILE);
-}
-
-export function durableStoreLockPath(dataDir: string, storeId: string): string {
-  return join(durableStoreDir(dataDir, storeId), LOCK_DIR);
-}
-
-export function assertDurableStoreId(storeId: string): void {
-  if (!STORE_ID.test(storeId)) throw new Error(`Invalid durable store id: ${storeId}`);
-}
-
-/** Remove closed store `storeId`: its SQLite file, with every conversation in it, and meta.json. */
-export async function removeDurableStore(dataDir: string, storeId: string): Promise<void> {
-  assertDurableStoreId(storeId);
-  await rm(durableStoreDir(dataDir, storeId), { recursive: true, force: true });
-}
-
-export interface DurableStoreMeta {
-  createdAt: number;
-  cwd: string;
-  name?: string;
-  workspaceId?: string;
-  agent?: { id: string; version: number };
-}
-
-export function durableStoreMetaFromSession(session: Session, cwd: string): DurableStoreMeta {
-  const agent =
-    session.launch?.agentId !== undefined
-      ? {
-          id: session.launch.agentId,
-          version: session.launch.agentVersion ?? 0,
-        }
-      : undefined;
-  return {
-    createdAt: session.createdAt,
-    cwd,
-    ...(session.name ? { name: session.name } : {}),
-    ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}),
-    ...(agent ? { agent } : {}),
-  };
-}
-
-/** A plugin's durable extension, by its extension name. */
-export interface DurableExtensionSummary {
-  /** The plugin's name, as its row on the extension list has it. */
-  name: string;
-  /** The plugin's facet file. */
-  entry: string;
-  runtimes: readonly PluginRuntime[];
-  tools: string[];
-  /** One of Oppi's built-in plugins rather than one of the owner's. */
-  builtIn: boolean;
-  /** A built-in the server cannot run without: it cannot be disabled. */
-  required: boolean;
-}
-
-/** A plugin, folder, or file that failed to load, or was left out on purpose. */
-export interface DurableExtensionIssue {
-  /** The file or folder that failed. */
-  entry: string;
-  message: string;
-  /** The plugin's name, when the issue is one plugin's. */
-  plugin?: string;
-}
-
-/** What one load of the plugins did to the registry. */
-export interface DurableExtensionReport {
-  /** Installed from this load; a name that was already installed was replaced in place. */
-  loaded: DurableExtensionSummary[];
-  /** Failed to load this time; the previously loaded code stays installed. */
-  kept: DurableExtensionSummary[];
-  /** Installed before, and no longer provided by any plugin: uninstalled. */
-  removed: string[];
-  skipped: DurableExtensionIssue[];
-  errors: DurableExtensionIssue[];
-}
-
-function summarize(loaded: LoadedPlugin): DurableExtensionSummary {
-  return {
-    name: loaded.name,
-    entry: loaded.facet,
-    runtimes: loaded.runtimes,
-    tools: (loaded.extension.tools ?? []).map((tool) => tool.name),
-    builtIn: loaded.source === "built-in",
-    required: loaded.required,
-  };
-}
-
-function issueOf(issue: PluginIssue): DurableExtensionIssue {
-  return {
-    entry: issue.path,
-    message: issue.message,
-    ...(issue.plugin ? { plugin: issue.plugin } : {}),
-  };
-}
-
-/** Oppi's built-in plugins (`server/plugins`), next to `src/` in the source tree and the build. */
-export const BUILT_IN_PLUGINS_DIR = fileURLToPath(new URL("../plugins/", import.meta.url));
-
-/**
- * The core: the built-in plugins a durable session needs to match plain Pi (`ls`, `find`, `grep`;
- * AGENTS.md, Skills and Oppi's appends). They load first or the runtime does not open, are always
- * on, and cannot be removed or replaced. Every other built-in is a feature: the code that names
- * one (`subagent`, `speak`) works without it, and the owner may turn it
- * off, remove it, or replace it with a plugin of their own.
- */
-const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-project-context"]);
-
-/**
- * Built-in plugins that ship off, by plugin name: a bare session is plain Pi, so every feature that
- * adds a tool or prompt text is opted into: `ask`, background jobs (without it `bash` is Pi's),
- * `subagent`, the SQL explorer, the examples plugin authors copy, and `cached-compaction`, which
- * changes how compactions are summarized. Without a saved Agent a session selects one only while
- * `experimental.durableExtensions.enabled` lists its extension; `disabled` is for every other
- * plugin. A saved Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not
- * one: it follows push, on for a top-level session while a device takes agent messages. A
- * config.json from before these shipped off keeps the ones it had on (`storage/config-store.ts`).
- */
-const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
-  "ask",
-  "background-jobs",
-  "subagents",
-  "oppi-sql-explorer",
-  "oppi-cached-compaction",
-  "oppi-example-board",
-  "oppi-example-bookmarks",
-  "oppi-example-release-notes",
-  "oppi-example-shelf",
-  "oppi-example-source",
-]);
-
-/** Offers `subagent`; a session selects it only when it may spawn. */
-const SESSIONS_EXTENSION = "oppi.sessions";
-/** Offers `ask`. */
-const ASK_EXTENSION = "ask";
-/**
- * Built-ins no default selection carries: `oppi.live-voice`, which `DurableBackend` enrolls only
- * while a Live Voice call is attached.
- */
-const NEVER_DEFAULT = new Set([LIVE_VOICE_EXTENSION]);
-
-/**
- * The Session bound to a store's conversation: which Session a conversation's host bash reports,
- * which Session `notify` sends for, and what `oppiHost().surfaces` publishes into.
- */
-export interface DurableSessionBinding {
-  sessionIdOf(storeId: string, conversationId: ConversationId): string | undefined;
-  surfacesFor(storeId: string, conversationId: ConversationId): SurfaceLoop | undefined;
-}
 
 /** The publisher handed out for each Session loop: one object per loop, so panels can key by it. */
 const loopPublishers = new WeakMap<SurfaceLoop, SurfacePublisher>();
-
-/**
- * What `oppiHost().sessionActivity` and `sessionSurfaces` read of an Oppi Session: the files it
- * changed (relative to its working folder) and its subagent Sessions, and its store.
- */
-export interface DurableSessionRecords {
-  activity(sessionId: string): Promise<OppiSessionActivity | undefined>;
-  storeIdOf(sessionId: string): string | undefined;
-}
-
-/** What `oppiHost().sessionName` reads and writes: the name of an Oppi Session. */
-export interface DurableSessionNaming {
-  name(sessionId: string): string | undefined;
-  setName(sessionId: string, name: string): Promise<void>;
-}
-
-/** Resolve the open store host for a conversation's Oppi Session, via `DurableSessionDoc`. */
-async function sessionHostOf(
-  api: DocumentReader & { readonly conversationId: ConversationId },
-  context: Context,
-): Promise<SessionHost | undefined> {
-  const bound = boundSessionActivity;
-  if (!bound) return undefined;
-  const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))?.sessionId;
-  const storeId = sessionId ? bound.records.storeIdOf(sessionId) : undefined;
-  return storeId ? bound.runtime.host(storeId) : undefined;
-}
-
-/**
- * What Oppi's built-ins get from `oppiHost()`: the subagent host scoped to the
- * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
- * every runtime of the process, bound once before the first package loads.
- */
-const durableHost: OppiDurableHost = {
-  mcp: mcpForPlugins,
-  skills: skillsForPlugins,
-  dictionary: dictionaryForPlugins,
-  serverMetrics: serverMetricsForPlugins,
-  sessions: (env) => {
-    const caller = conversationOfEnv(env);
-    return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
-  },
-  notify: (env) => {
-    const caller = conversationOfEnv(env);
-    if (!caller) return undefined;
-    const { runtime } = caller.host;
-    const port = runtime.boundNotify;
-    const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
-    return port && sessionId ? (input) => port.notify(sessionId, input) : undefined;
-  },
-  surfaces: (env) => {
-    const caller = conversationOfEnv(env);
-    return caller?.host.surfacesFor(caller.conversationId);
-  },
-  liveVoice: (env) => {
-    const caller = conversationOfEnv(env);
-    if (!caller) return undefined;
-    const { runtime } = caller.host;
-    const port = runtime.boundLiveVoice;
-    const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
-    return port && sessionId ? (text) => port.spoke(sessionId, text) : undefined;
-  },
-  liveStreams: (env) => conversationOfEnv(env)?.host.runtime.boundLiveStreams,
-  sessionName: async (api, context) => {
-    const naming = boundSessionNaming;
-    if (!naming) return undefined;
-    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
-      ?.sessionId;
-    return sessionId
-      ? {
-          sessionId,
-          get: () => naming.name(sessionId),
-          set: (name) => naming.setName(sessionId, name),
-        }
-      : undefined;
-  },
-  sessionActivity: async (api, context) => {
-    const bound = boundSessionActivity;
-    if (!bound) return undefined;
-    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
-      ?.sessionId;
-    const activity = sessionId ? await bound.records.activity(sessionId) : undefined;
-    // Only the documented fields: nothing a binding adds reaches a plugin.
-    return activity
-      ? {
-          sessionId: activity.sessionId,
-          changedFiles: activity.changedFiles,
-          children: activity.children,
-        }
-      : undefined;
-  },
-  sessionSurfaces: async (api, context) =>
-    (await sessionHostOf(api, context))?.surfacesFor(api.conversationId),
-  sessionLiveStreams: async (api, context) => {
-    const host = await sessionHostOf(api, context);
-    const streams = host?.runtime.boundLiveStreams;
-    const rows = host?.toolRows.get(api.conversationId);
-    if (!streams || !rows) return undefined;
-    const { publish, viewers } = streams;
-    return Object.freeze({
-      publish,
-      viewers,
-      showOnRunningCall: ({ name, label }: OppiToolLiveStream) =>
-        rows.showLiveStream({ name: String(name), ...(label ? { label: String(label) } : {}) }),
-    });
-  },
-  wakeSession: async (api, submit, context) => {
-    const threads = boundSessionActivity?.runtime.boundThreads;
-    if (!threads) return undefined;
-    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
-      ?.sessionId;
-    return sessionId ? threads.activate(sessionId, submit) : undefined;
-  },
-  storeClosedCleanly: async (api, context) =>
-    (await sessionHostOf(api, context))?.closedCleanly ?? false,
-  files: fileToolsHost,
-};
-/** The one naming port of the process, like the host that exposes it. */
-let boundSessionNaming: DurableSessionNaming | undefined;
-/** The one activity port of the process and the runtime whose loops it hands out. */
-let boundSessionActivity: { records: DurableSessionRecords; runtime: DurableHarness } | undefined;
-let durableHostBound = false;
-
-function readStoreMeta(directory: string): DurableStoreMeta | undefined {
-  const path = join(directory, METADATA_FILE);
-  if (!existsSync(path)) return undefined;
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    throw new Error("Durable store meta.json is invalid", { cause: error });
-  }
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Durable store meta.json is invalid");
-  }
-  const record = value as { createdAt?: unknown; cwd?: unknown };
-  if (typeof record.createdAt !== "number" || typeof record.cwd !== "string") {
-    throw new Error("Durable store meta.json is invalid");
-  }
-  const meta: DurableStoreMeta = { createdAt: record.createdAt, cwd: record.cwd };
-  const name = (value as { name?: unknown }).name;
-  if (typeof name === "string") meta.name = name;
-  const workspaceId = (value as { workspaceId?: unknown }).workspaceId;
-  if (typeof workspaceId === "string") meta.workspaceId = workspaceId;
-  const agent = (value as { agent?: unknown }).agent;
-  if (
-    typeof agent === "object" &&
-    agent !== null &&
-    typeof (agent as { id?: unknown }).id === "string" &&
-    typeof (agent as { version?: unknown }).version === "number"
-  ) {
-    meta.agent = {
-      id: (agent as { id: string }).id,
-      version: (agent as { version: number }).version,
-    };
-  }
-  return meta;
-}
-
-function writeStoreMeta(directory: string, meta: DurableStoreMeta): void {
-  const body: Record<string, unknown> = { createdAt: meta.createdAt, cwd: meta.cwd };
-  if (meta.name !== undefined) body.name = meta.name;
-  if (meta.workspaceId !== undefined) body.workspaceId = meta.workspaceId;
-  if (meta.agent !== undefined) body.agent = meta.agent;
-  // Durable: without meta.json a store the server just created cannot be opened again.
-  writeFileAtomic(join(directory, METADATA_FILE), `${JSON.stringify(body, null, "\t")}\n`, {
-    durable: true,
-  });
-}
 
 /**
  * One socket's transcript stream; re-attached from its cursor when the store recovers or its
@@ -634,7 +266,7 @@ export class SessionHost {
   bindSandboxEnv(id: ConversationId, env: ExecutionEnv): void {
     // A stopped projection can reattach while conversation-owned jobs still run.
     if (!this.sandboxEnvs.has(id)) this.sandboxEnvs.set(id, env);
-    conversationsByEnv.set(env, { host: this, conversationId: id });
+    bindEnvConversation(env, this, id);
   }
 
   async unbindSandboxEnv(id: ConversationId, force = false): Promise<void> {
@@ -1057,13 +689,13 @@ export class SessionHost {
                   ? { shellEnv: { [OPPI_CALLER_SESSION_ID_ENV]: callerSessionId } }
                   : {}),
               });
-              conversationsByEnv.set(env, { host: this, conversationId });
+              bindEnvConversation(env, this, conversationId);
               return env;
             }
             const env = this.sandboxEnvs.get(conversationId);
             if (!env)
               throw new Error("Durable sandbox workspace is not attached; refusing host execution");
-            conversationsByEnv.set(env, { host: this, conversationId });
+            bindEnvConversation(env, this, conversationId);
             return env;
           },
         },
@@ -1073,7 +705,7 @@ export class SessionHost {
       if (this.closed) throw await this.discardSealedOpen(harness);
       await this.watchTaskGraph(harness);
       if (this.closed) throw await this.discardSealedOpen(harness);
-      this.previousCloseClean = existsSync(join(this.directory, CLEAN_CLOSE_FILE));
+      this.previousCloseClean = hasCleanCloseMarker(this.directory);
       if (this.previousCloseClean) setCleanClose(this.directory, this.storeId, false);
       this.watchFailure(harness);
       return this.opened(harness, shared.models);
@@ -1613,6 +1245,24 @@ export class SessionHost {
   }
 }
 
+/** What the server injects into its durable runtime after constructing it, each read at use. */
+export interface DurableHarnessBindings {
+  /** The server config's durable extension switches, read at each use. */
+  extensionSwitches?: () => DurableExtensionSwitches;
+  threads?: DurableThreads;
+  notify?: SessionNotifyPort;
+  /** Live Voice for `speak` and for each attachment's call-state toggle. */
+  liveVoice?: LiveVoiceRuntimePort;
+  /** The server's live streams, for `oppiHost().liveStreams(env)`. */
+  liveStreams?: OppiLiveStreams;
+  /** The Session each store's conversations belong to (caller identity and `notify`'s target). */
+  sessions?: DurableSessionBinding;
+  /** Session names for `oppiHost().sessionName`; process-wide (`bindHostSessionNaming`). */
+  sessionNaming?: DurableSessionNaming;
+  /** Session records for `oppiHost().sessionActivity` and `sessionSurfaces`, process-wide too. */
+  sessionRecords?: DurableSessionRecords;
+}
+
 /** Process-owned durable runtime. A disabled server never creates this owner. */
 export class DurableHarness {
   private closed = false;
@@ -1624,14 +1274,7 @@ export class DurableHarness {
   private runSettings?: HarnessSettings;
   /** The manager `runSettings` reads live. Writes reach every conversation and persist to user settings. */
   private runPolicy?: SettingsManager;
-  /** The plugin host; set when the runtime opens. */
-  private pluginHost?: PluginHost;
-  private threads?: DurableThreads;
-  private notifyBinding?: SessionNotifyPort;
-  private liveVoiceBinding?: LiveVoiceRuntimePort;
-  private liveStreamsBinding?: OppiLiveStreams;
-  private sessionBinding?: DurableSessionBinding;
-  private extensionSwitches: () => DurableExtensionSwitches = () => ({});
+  private bindings: DurableHarnessBindings = {};
   private shared?: Promise<{
     models: ModelRuntime;
     registry: RegistryReader;
@@ -1682,6 +1325,11 @@ export class DurableHarness {
   readonly codemode: Extension = durableCodemode(
     createCodemodeExtension({ sandbox: this.codemodeSandbox, models: false }),
   );
+  /** The plugins of every session and which of them each selects. */
+  private readonly plugins = new DurablePluginCatalog(
+    () => this.bindings.extensionSwitches?.() ?? {},
+    this.codemode,
+  );
 
   /**
    * @param builtInDir Oppi's built-in plugin root; a test points it at a copy to reload.
@@ -1691,242 +1339,105 @@ export class DurableHarness {
     private readonly builtInDir = BUILT_IN_PLUGINS_DIR,
   ) {}
 
-  /** Installed built-in plugins, in install order. */
-  private get bundled(): readonly LoadedPlugin[] {
-    return (this.pluginHost?.plugins ?? []).filter((plugin) => plugin.source === "built-in");
-  }
-
-  /** Installed owner plugins, in install order. */
-  private get packageExtensions(): readonly LoadedPlugin[] {
-    return (this.pluginHost?.plugins ?? []).filter((plugin) => plugin.source === "owner");
-  }
-
-  /**
-   * The installed extension `name`: a built-in's, or the owner plugin's that replaces it. None
-   * while the owner removed it or its plugin fails to load.
-   */
-  private installed(name: string): Extension | undefined {
-    return this.pluginHost?.plugins.find((plugin) => plugin.extension.name === name)?.extension;
-  }
-
-  /** The installed `oppi.sessions`, which offers `subagent`; none while it is removed. */
+  // The plugin catalog and selection policy; `DurablePluginCatalog` documents each member.
   get sessionsExtension(): Extension | undefined {
-    return this.installed(SESSIONS_EXTENSION);
+    return this.plugins.sessionsExtension;
   }
-
-  /** The installed `oppi.notify`, which offers `notify`; none while its plugin fails to load. */
   get notifyExtension(): Extension | undefined {
-    return this.installed(NOTIFY_EXTENSION);
+    return this.plugins.notifyExtension;
   }
-
-  /** The installed `ask`, which a saved Agent's `ask` switch selects; none while it is removed. */
   get askExtension(): Extension | undefined {
-    return this.installed(ASK_EXTENSION);
+    return this.plugins.askExtension;
   }
-
-  /** The installed `oppi.live-voice`, which offers `speak`; none while it is removed. */
   get liveVoiceExtension(): Extension | undefined {
-    return this.installed(LIVE_VOICE_EXTENSION);
+    return this.plugins.liveVoiceExtension;
   }
-
-  /** Whether `sessionId` selects `oppi.notify` now: top-level, while push is on. */
-  offersNotify(sessionId: string): boolean {
-    return this.notifyBinding?.offersNotify(sessionId) ?? false;
-  }
-
-  /**
-   * The Harness default selection: CodingTools, `fit-images`, every built-in but live voice, in
-   * install order, and codemode.
-   * A conversation whose stored selection is an `{ add }` edit starts from it, so it never picks
-   * up another session's MCP extension from the registry.
-   */
   get defaultExtensions(): Extension[] {
-    return [
-      CodingTools,
-      FitImages,
-      ...this.bundled
-        .filter(
-          (builtIn) =>
-            !NEVER_DEFAULT.has(builtIn.extension.name) &&
-            this.isExtensionEnabled(builtIn.extension.name),
-        )
-        .map((builtIn) => builtIn.extension),
-      this.codemode,
-    ];
+    return this.plugins.defaultExtensions;
   }
-
-  /**
-   * What a new session of `runtime` starts from: CodingTools, `fit-images`, the enabled built-ins
-   * it allows, and codemode. Which of their Pi tools it offers is the Pi Tools setting's (`toolAllowed`).
-   */
   builtInsFor(runtime: PluginRuntime): Extension[] {
-    return [
-      CodingTools,
-      FitImages,
-      ...this.bundled
-        .filter(
-          (builtIn) =>
-            builtIn.runtimes.includes(runtime) &&
-            !NEVER_DEFAULT.has(builtIn.extension.name) &&
-            this.isExtensionEnabled(builtIn.extension.name),
-        )
-        .map((builtIn) => builtIn.extension),
-      this.codemode,
-    ];
+    return this.plugins.builtInsFor(runtime);
   }
-
-  /**
-   * Whether workspace sessions select the durable extension `name`, built-in or from a Pi package
-   * (`experimental.durableExtensions.disabled`, read at each use). A disabled extension stays
-   * installed, so its pending tasks still find their definition; new sessions leave it out and a
-   * bound one drops it at its next attach. A required built-in is always on; one that ships off is on only while `enabled` lists it.
-   */
   isExtensionEnabled(name: string): boolean {
-    const builtIn = this.bundled.find((plugin) => plugin.extension.name === name);
-    if (builtIn?.required) return true;
-    const switches = this.extensionSwitches();
-    if (builtIn && OFF_BY_DEFAULT_PLUGINS.has(builtIn.name))
-      return switches.enabled?.includes(name) ?? false;
-    return !(switches.disabled ?? []).includes(name);
+    return this.plugins.isExtensionEnabled(name);
   }
-
-  /**
-   * Whether a saved Agent that names the extension `name` gets it. A built-in that ships off has
-   * one switch, `enabled`, for sessions without an Agent; an Agent gets it while it is installed
-   * (only `removed` takes it away). Any other extension: unless `disabled` names it.
-   */
   isExtensionAllowed(name: string): boolean {
-    const builtIn = this.bundled.find((plugin) => plugin.extension.name === name);
-    if (builtIn?.required || (builtIn && OFF_BY_DEFAULT_PLUGINS.has(builtIn.name))) return true;
-    return !(this.extensionSwitches().disabled ?? []).includes(name);
+    return this.plugins.isExtensionAllowed(name);
   }
-
-  /**
-   * The built-in feature plugins: every installed built-in that offers a tool, but the core and
-   * Live Voice's (a call's, not an Agent's). A saved Agent selects exactly the
-   * ones it names (`resolveDurableAgent`).
-   */
   get featureBuiltIns(): readonly LoadedPlugin[] {
-    return this.bundled.filter(
-      (plugin) =>
-        !plugin.required &&
-        !NEVER_DEFAULT.has(plugin.extension.name) &&
-        (plugin.extension.tools?.length ?? 0) > 0,
-    );
+    return this.plugins.featureBuiltIns;
   }
-
-  /**
-   * Whether `name` is the extension of a built-in that ships off (`OFF_BY_DEFAULT_PLUGINS`):
-   * `experimental.durableExtensions.enabled` turns it on, where `disabled` turns others off.
-   */
   offByDefault(name: string): boolean {
-    return this.bundled.some(
-      (plugin) => plugin.extension.name === name && OFF_BY_DEFAULT_PLUGINS.has(plugin.name),
-    );
+    return this.plugins.offByDefault(name);
   }
-
-  /**
-   * Every plugin: the installed ones in install order (built-ins first), each with why its last
-   * load failed if it did, then those that failed and have no code installed. With them, the
-   * classic extensions whose package was skipped as one of the built-ins.
-   */
   listPlugins(): PluginCatalog {
-    return {
-      plugins: this.pluginHost?.listings((name) => this.isExtensionEnabled(name)) ?? [],
-      linkedBuiltIns: this.pluginHost?.classic.linkedBuiltIns ?? new Map(),
-    };
+    return this.plugins.listPlugins();
   }
-
-  /**
-   * The built-ins a bound conversation's `{ add }` edit enrolls on every attach, in install order:
-   * those every runtime allows, with `oppi.sessions` only when the session may spawn and
-   * `oppi.notify` only when it is offered. A saved Agent's session gets of the feature built-ins
-   * exactly those it chose (`chosen`, its `oppi.agent` document's `builtIns`). One launched before
-   * Agents chose built-ins (`"allowed"`) keeps what it had then: every one the owner left on.
-   */
   attachedBuiltIns(
     spawn: boolean,
     notifies: boolean,
     chosen?: readonly string[] | "allowed",
   ): Extension[] {
-    const features = new Set(this.featureBuiltIns);
-    const selected = (builtIn: LoadedPlugin): boolean => {
-      const name = builtIn.extension.name;
-      if (!chosen || !features.has(builtIn)) return this.isExtensionEnabled(name);
-      return (chosen === "allowed" || chosen.includes(name)) && this.isExtensionAllowed(name);
-    };
-    return this.bundled
-      .filter(
-        (builtIn) =>
-          builtIn.runtimes.includes("host") &&
-          builtIn.runtimes.includes("sandbox") &&
-          builtIn.extension.name !== LIVE_VOICE_EXTENSION &&
-          selected(builtIn) &&
-          (spawn || builtIn.extension.name !== SESSIONS_EXTENSION) &&
-          (notifies || builtIn.extension.name !== NOTIFY_EXTENSION),
-      )
-      .map((builtIn) => builtIn.extension);
+    return this.plugins.attachedBuiltIns(spawn, notifies, chosen);
+  }
+  packageExtensionsFor(
+    runtime: PluginRuntime,
+    hostExtensionIds: readonly string[] = [],
+  ): Extension[] {
+    return this.plugins.packageExtensionsFor(runtime, hostExtensionIds);
+  }
+  /** Every loaded owner plugin, with the classic IDs saved Agents select it by. */
+  get loadedPackages(): readonly LoadedPlugin[] {
+    return this.plugins.packageExtensions;
+  }
+  installedTask(name: string): AnyTask {
+    return this.plugins.installedTask(name);
+  }
+  /** Install a session's own extension (its MCP) next to the plugins, outside them. */
+  installExtension(extension: Extension): void {
+    this.plugins.install(extension);
+  }
+  uninstallExtension(extension: Extension): void {
+    this.plugins.uninstall(extension);
+  }
+
+  /** Whether `sessionId` selects `oppi.notify` now: top-level, while push is on. */
+  offersNotify(sessionId: string): boolean {
+    return this.bindings.notify?.offersNotify(sessionId) ?? false;
   }
 
   get isClosed(): boolean {
     return this.closed;
   }
 
-  bindThreads(threads: DurableThreads): void {
-    this.threads = threads;
-  }
-  /** The server config's durable extension switches, read at each use. */
-  bindExtensionSwitches(read: () => DurableExtensionSwitches): void {
-    this.extensionSwitches = read;
-  }
-  bindNotify(binding: SessionNotifyPort): void {
-    this.notifyBinding = binding;
-  }
-  /**
-   * Session names for `oppiHost().sessionName`. A hook or task has no execution env to find its
-   * runtime by, so the host reads one process-wide binding: the latest server's.
-   */
-  bindSessionNaming(binding: DurableSessionNaming): void {
-    boundSessionNaming = binding;
-  }
-  /** Session records for `oppiHost().sessionActivity` and `sessionSurfaces`, process-wide like naming. */
-  bindSessionRecords(records: DurableSessionRecords): void {
-    boundSessionActivity = { records, runtime: this };
-  }
-  /** Live Voice for `speak` and for each attachment's call-state toggle. */
-  bindLiveVoice(binding: LiveVoiceRuntimePort): void {
-    this.liveVoiceBinding = binding;
+  /** Bind what the server injects after construction; a later call replaces only what it names. */
+  bind(bindings: DurableHarnessBindings): void {
+    this.bindings = { ...this.bindings, ...bindings };
+    if (bindings.sessionNaming) bindHostSessionNaming(bindings.sessionNaming);
+    if (bindings.sessionRecords) bindHostSessionRecords(bindings.sessionRecords, this);
   }
   get boundLiveVoice(): LiveVoiceRuntimePort | undefined {
-    return this.liveVoiceBinding;
-  }
-  /** The server's live streams, for `oppiHost().liveStreams(env)`. */
-  bindLiveStreams(binding: OppiLiveStreams): void {
-    this.liveStreamsBinding = binding;
+    return this.bindings.liveVoice;
   }
   get boundLiveStreams(): OppiLiveStreams | undefined {
-    return this.liveStreamsBinding;
-  }
-  /** The Session each store's conversations belong to (caller identity and `notify`'s target). */
-  bindSessions(binding: DurableSessionBinding): void {
-    this.sessionBinding = binding;
+    return this.bindings.liveStreams;
   }
   /**
    * The Session bound to `conversationId` of `storeId`; undefined when no row is bound, and then
    * the env attributes nothing.
    */
   sessionIdOf(storeId: string, conversationId: ConversationId): string | undefined {
-    return this.sessionBinding?.sessionIdOf(storeId, conversationId);
+    return this.bindings.sessions?.sessionIdOf(storeId, conversationId);
   }
   /** What `oppiHost().surfaces(env)` publishes into: the loop of the Session bound to a conversation. */
   surfacesFor(storeId: string, conversationId: ConversationId): SurfaceLoop | undefined {
-    return this.sessionBinding?.surfacesFor(storeId, conversationId);
+    return this.bindings.sessions?.surfacesFor(storeId, conversationId);
   }
   get boundNotify(): SessionNotifyPort | undefined {
-    return this.notifyBinding;
+    return this.bindings.notify;
   }
   get boundThreads(): DurableThreads | undefined {
-    return this.threads;
+    return this.bindings.threads;
   }
 
   get retrySettings(): HarnessSettings["retry"] {
@@ -1943,29 +1454,6 @@ export class DurableHarness {
   }
 
   /**
-   * Extensions loaded from Pi packages that a session of this runtime selects next to the
-   * built-ins: those allowed in it (`pluginAllowedIn`), with a sandbox workspace's opted-in
-   * `hostExtensions`.
-   */
-  packageExtensionsFor(
-    runtime: PluginRuntime,
-    hostExtensionIds: readonly string[] = [],
-  ): Extension[] {
-    return this.packageExtensions
-      .filter(
-        (loaded) =>
-          pluginAllowedIn(loaded, runtime, hostExtensionIds) &&
-          this.isExtensionEnabled(loaded.extension.name),
-      )
-      .map((loaded) => loaded.extension);
-  }
-
-  /** Every loaded owner plugin, with the classic IDs saved Agents select it by. */
-  get loadedPackages(): readonly LoadedPlugin[] {
-    return this.packageExtensions;
-  }
-
-  /**
    * Discover and load every plugin again (`PluginHost.reload`): a plugin's new code replaces its
    * extension in place, so running tool calls finish on their old code and the next task phase,
    * request, or call uses the new code. A plugin that fails to load keeps its previous code; an
@@ -1974,15 +1462,7 @@ export class DurableHarness {
    */
   async reloadExtensions(): Promise<DurableExtensionReport> {
     await this.ensureShared();
-    if (!this.pluginHost) throw new Error("Server durable runtime is not open");
-    const report = await this.pluginHost.reload();
-    return {
-      loaded: report.loaded.map(summarize),
-      kept: report.kept.map(summarize),
-      removed: [...report.removed],
-      skipped: report.skipped.map(issueOf),
-      errors: report.errors.map(issueOf),
-    };
+    return this.plugins.reload();
   }
 
   /**
@@ -1997,22 +1477,6 @@ export class DurableHarness {
           .map((issue) => `${issue.plugin ?? issue.entry}: ${issue.message}`)
           .join("; ")}`,
       );
-  }
-
-  /** The installed definition of task `name`; pi-durable resolves tasks by name, so the current code. */
-  installedTask(name: string): AnyTask {
-    const task = this.pluginHost?.registry().snapshot().task(name);
-    if (!task) throw new Error(`Durable task ${name} is not installed`);
-    return task;
-  }
-
-  /** Install a session's own extension (its MCP) next to the plugins, outside them. */
-  installExtension(extension: Extension): void {
-    if (!this.pluginHost) throw new Error("Server durable runtime is not open");
-    this.pluginHost.install(extension);
-  }
-  uninstallExtension(extension: Extension): void {
-    this.pluginHost?.uninstall(extension);
   }
 
   /** Production open must not invent a runtime that skipped extension provider discovery. */
@@ -2059,23 +1523,8 @@ export class DurableHarness {
       }));
     const settings = SettingsManager.create(homedir(), agentDir, { projectTrusted: false });
     this.runPolicy = settings;
-    // Once, before any plugin loads (built-ins read it when evaluated); it cannot be rebound.
-    if (!durableHostBound) {
-      bindOppiHost(durableHost);
-      durableHostBound = true;
-    }
-    const plugins = new PluginHost({
-      builtInDir: this.builtInDir,
-      agentDir,
-      required: REQUIRED_PLUGINS,
-      removed: () => new Set(this.extensionSwitches().removed ?? []),
-      // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
-      // `fit-images` goes first, so a later extension's `afterTool` hook would see fitted images.
-      core: { first: [FitImages, CodingTools], afterBuiltIns: [this.codemode] },
-    });
-    await plugins.load();
-    this.pluginHost = plugins;
-    const registry = plugins.registry();
+    bindDurableHost();
+    const registry = await this.plugins.load(this.builtInDir, agentDir);
     this.runSettings = harnessSettings(settings, () => this.defaultExtensions);
     return { models, registry, settings: this.runSettings };
   }
@@ -2208,7 +1657,7 @@ export class DurableHarness {
     const hosts = [...this.hosts.values()];
     const results = await Promise.allSettled(hosts.map((host) => host.close()));
     await this.codemodeSandbox.close();
-    await this.pluginHost?.close();
+    await this.plugins.close();
     const failed = results.find(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );

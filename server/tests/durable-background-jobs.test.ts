@@ -232,10 +232,12 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
     );
   const bindRecords = (runtime: DurableHarness) => {
     // Background jobs ship off: these tests turn them on.
-    runtime.bindExtensionSwitches(featuresOn);
-    runtime.bindSessionRecords({
-      activity: async () => undefined,
-      storeIdOf: (id) => (id === "jobs-session" ? "jobs-host" : undefined),
+    runtime.bind({
+      extensionSwitches: featuresOn,
+      sessionRecords: {
+        activity: async () => undefined,
+        storeIdOf: (id) => (id === "jobs-session" ? "jobs-host" : undefined),
+      },
     });
   };
   let owner = new DurableHarness(dir);

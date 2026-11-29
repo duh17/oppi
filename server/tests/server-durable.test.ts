@@ -56,13 +56,8 @@ import { Storage } from "../src/storage.js";
 import { SessionManager } from "../src/sessions.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import type { WorkspaceRuntime } from "../src/workspace-runtime.js";
-import {
-  DurableHarness,
-  DurableRuntime,
-  SessionHost,
-  durableStoreDir,
-  durableStoreLockPath,
-} from "../src/durable-harness.js";
+import { DurableHarness, DurableRuntime, SessionHost } from "../src/durable-harness.js";
+import { durableStoreDir, durableStoreLockPath } from "../src/durable-store.js";
 import { OppiAgentDoc } from "../src/durable-agent.js";
 import {
   DURABLE_FAILURE_ENTRY_KIND,
@@ -377,7 +372,7 @@ function mockDurableOpen(harness: Harness, models: ModelRuntime) {
 async function backend(harness: Harness, models: ModelRuntime, session: Session, dataDir: string) {
   const runtime = new DurableHarness(dataDir);
   // Background jobs and `ask` ship off: these tests turn them on, as the fixture's config does.
-  runtime.bindExtensionSwitches(featuresOn);
+  runtime.bind({ extensionSwitches: featuresOn });
   const host = await attachHost(
     runtime,
     harness,

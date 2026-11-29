@@ -9,7 +9,8 @@
  * its own, with its own explicit budget.
  */
 import { join } from "node:path";
-import { BUILT_IN_PLUGINS_DIR, DurableHarness } from "../../src/durable-harness.js";
+import { DurableHarness } from "../../src/durable-harness.js";
+import { BUILT_IN_PLUGINS_DIR } from "../../src/durable-plugin-catalog.js";
 import { makeTempDir } from "./temp-dir.js";
 
 /**

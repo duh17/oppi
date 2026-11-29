@@ -156,9 +156,9 @@
       "reason": "Launch resolution, the classic-event facade, and the MCP/UI attachment of one backend; the cache miss notice reads the attach's Pi settings beside the Pi Tools setting in the same file. Raised 200 for Agents v2: an Agent's compile sits beside the launch it configures, and what a durable session could not give it is recorded on the same row (durable-agent-warnings.ts holds the wording)."
     },
     "server/src/durable-harness.ts": {
-      "budget": 2100,
+      "budget": 1730,
       "owner": "SV2 durable session host and extension registry",
-      "reason": "Two classes in one file; the session host and the extension registry come out with SV2."
+      "reason": "Two classes in one file; the session host comes out with SV2. Store layout, the plugin catalog, and the oppiHost() binding moved to durable-store.ts, durable-plugin-catalog.ts, and durable-oppi-host.ts."
     },
     "server/src/pi-tui-mirror-runtime.ts": {
       "budget": 2200,

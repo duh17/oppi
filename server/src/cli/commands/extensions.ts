@@ -1,5 +1,5 @@
 import * as c from "../../ansi.js";
-import type { DurableExtensionReport } from "../../durable-harness.js";
+import type { DurableExtensionReport } from "../../durable-plugin-catalog.js";
 import type { ServerExtensionSummary } from "../../server-resource-service.js";
 import { createLocalApiCommandContext } from "../command-support.js";
 import type { LocalApiConnection } from "../local-api-client.js";

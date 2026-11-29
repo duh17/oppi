@@ -163,7 +163,7 @@ export class SessionStartCoordinator {
           const cwd = await resolveSdkSessionCwdAsync(workspace, session, {
             dataDir: this.deps.storage.getDataDir(),
           });
-          const { durableStoreMetaFromSession } = await import("./durable-harness.js");
+          const { durableStoreMetaFromSession } = await import("./durable-store.js");
           durableHost = await durableHarness.openHost(
             requireDurableStoreId(session),
             durableStoreMetaFromSession(session, cwd),

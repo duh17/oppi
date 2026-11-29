@@ -8,9 +8,9 @@ export type RouteTransport = "http" | "websocket";
 
 /**
  * Every route the server answers. `RouteHandler` refuses an HTTP request that matches no row here,
- * so an HTTP handler without its row is unreachable. WebSocket upgrades and `/health` are answered
- * in `server.ts` before `RouteHandler`; the auth integration test is what keeps their rows, and
- * every row's `auth`, true to the server.
+ * so an HTTP handler without its row is unreachable. WebSocket upgrades (`server.ts`) and `/health`
+ * (`http-request-gate.ts`) are answered before `RouteHandler`; the auth integration test is what
+ * keeps their rows, and every row's `auth`, true to the server.
  */
 export interface ApiRouteSpec {
   method: HttpMethod;

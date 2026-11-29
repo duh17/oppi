@@ -45,7 +45,7 @@ const DURABLE_DEFAULT_CONFIG_VERSION = 4;
 /**
  * The extensions of the built-in features that shipped on before version 3: `ask`, background
  * jobs, `subagent`'s `oppi.sessions` and the SQL explorer (`OFF_BY_DEFAULT_PLUGINS` in
- * `durable-harness.ts`).
+ * `durable-plugin-catalog.ts`).
  */
 const FORMERLY_DEFAULT_EXTENSIONS = ["ask", "background-jobs", "oppi.sessions", "sql-explorer"];
 const RETIRED_DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
