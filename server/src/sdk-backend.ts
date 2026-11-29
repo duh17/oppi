@@ -1278,6 +1278,14 @@ export class SdkBackend implements AgentBackend {
         const warning = `This sandbox's host extensions are not installed or are turned off: ${sandboxExtensions.unavailable.join(", ")}. Fix the workspace's sandboxConfig.hostExtensions.`;
         session.warnings = [...new Set([...(session.warnings ?? []), warning])];
       }
+      if (sandboxExtensions?.inWorkspace.length) {
+        // Otherwise the extension is just missing: its package says it runs in a sandbox.
+        const skipped = sandboxExtensions.inWorkspace
+          .map((extension) => `${extension.package} (${extension.id})`)
+          .join(", ");
+        const warning = `This sandbox did not load extensions that are inside its workspace folder, where the agent can change their code: ${skipped}. To load one on the host, add its ID to the workspace's sandboxConfig.hostExtensions.`;
+        session.warnings = [...new Set([...(session.warnings ?? []), warning])];
+      }
       // A sandbox gets only the global servers its owner picked, with stdio servers
       // run inside the VM. Servers connect at session_start, after the VM exists below.
       let sandboxVm: GondolinVm | undefined;

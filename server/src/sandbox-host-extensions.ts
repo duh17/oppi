@@ -1,11 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
-import {
-  DefaultPackageManager,
-  type ResolvedResource,
-  type SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
 
 import { BUILTIN_EXTENSION_PATH_PREFIX, type McpBuiltinName } from "./host-mcp-extensions.js";
 import { createLogger } from "./logger.js";
@@ -65,21 +61,13 @@ function inSandboxMount(path: string, mountRoots: readonly string[]): boolean {
 const SANDBOX_EXTENSION_SCOPES = new Set(["user", "project"]);
 
 /**
- * The runtimes a classic Pi extension declares it is safe in: its Pi package's
+ * The runtimes the Pi package at `root` declares its classic extensions are safe in: its
  * `package.json` `"oppi": { "classicRuntimes": [...] }`, read like a durable extension's
  * `runtimes`. Absent means `["host"]`. A package adds `"sandbox"` only when its classic tools
  * act on nothing of the host (no host commands, files, or network), such as a tool that only
- * asks the user. A single-file extension has no package, so it is host-only. So is one whose
- * package or entry is in the sandbox's own folder (`inSandboxMount`): the guest could have
- * written the declaration and its own code.
+ * asks the user.
  */
-async function classicRuntimes(
-  resource: ResolvedResource,
-  mountRoots: readonly string[],
-): Promise<readonly PluginRuntime[]> {
-  const root = piPackageRoot(resource.path, resource.metadata);
-  if (!root || inSandboxMount(root, mountRoots) || inSandboxMount(resource.path, mountRoots))
-    return ["host"];
+async function classicRuntimes(root: string): Promise<readonly PluginRuntime[]> {
   let manifest: unknown;
   try {
     manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -99,6 +87,29 @@ async function classicRuntimes(
   }
 }
 
+/**
+ * Whether a sandbox session loads a classic extension, of the package at `root`
+ * (`piPackageRoot`), without an opt-in:
+ *
+ * - `sandbox`: yes, its package declares the `sandbox` runtime (`classicRuntimes`);
+ * - `host`: no. A single-file extension has no package, so it is always this;
+ * - `workspace`: no, although its package declares `sandbox`. The package or its entry is in
+ *   the sandbox's own folder (`inSandboxMount`), where the guest could have written the
+ *   declaration and its own code.
+ */
+type SandboxFit = "sandbox" | "host" | "workspace";
+
+async function sandboxFit(
+  path: string,
+  root: string | undefined,
+  mountRoots: readonly string[],
+): Promise<SandboxFit> {
+  if (!root || !(await classicRuntimes(root)).includes("sandbox")) return "host";
+  return inSandboxMount(root, mountRoots) || inSandboxMount(path, mountRoots)
+    ? "workspace"
+    : "sandbox";
+}
+
 export interface SandboxExtensions {
   /** What the session's resource loader loads, as `additionalExtensionPaths` with `noExtensions`. */
   readonly paths: string[];
@@ -106,6 +117,11 @@ export interface SandboxExtensions {
   readonly hostSide: ReadonlySet<string>;
   /** `hostExtensions` IDs that name no enabled extension. */
   readonly unavailable: string[];
+  /**
+   * Enabled extensions left out although their package declares `sandbox`, because it is in
+   * the workspace folder: the package's folder name and the ID that opts it in.
+   */
+  readonly inWorkspace: { package: string; id: string }[];
 }
 
 /**
@@ -114,7 +130,8 @@ export interface SandboxExtensions {
  * loads only the MCP built-ins and enabled extensions whose package declares the `sandbox`
  * runtime (`classicRuntimes`). A saved Agent's exact selection (`selectedPaths`) is the opt-in
  * for its extensions; otherwise the workspace's `sandboxConfig.hostExtensions` IDs are, for
- * enabled extensions. Every opted-in extension that does not declare `sandbox` is host-side.
+ * enabled extensions. Every opted-in extension that does not declare `sandbox`, or declares it
+ * from the workspace folder, is host-side.
  */
 export async function resolveSandboxExtensions(input: {
   cwd: string;
@@ -139,8 +156,6 @@ export async function resolveSandboxExtensions(input: {
   const mountRoots = [resolve(input.cwd), canonicalRealPath(input.cwd) ?? resolve(input.cwd)].map(
     (root) => root.toLowerCase(),
   );
-  const sandboxSafe = async (resource: ResolvedResource): Promise<boolean> =>
-    (await classicRuntimes(resource, mountRoots)).includes("sandbox");
 
   if (input.selectedPaths !== undefined) {
     const byPath = new Map(
@@ -150,23 +165,35 @@ export async function resolveSandboxExtensions(input: {
       if (path.startsWith(BUILTIN_EXTENSION_PATH_PREFIX)) continue;
       const canonical = canonicalServerResourcePath(path);
       const resource = byPath.get(canonical);
-      if (!resource || !(await sandboxSafe(resource))) hostSide.add(canonical);
+      const root = resource && piPackageRoot(resource.path, resource.metadata);
+      if (!resource || (await sandboxFit(resource.path, root, mountRoots)) !== "sandbox")
+        hostSide.add(canonical);
     }
-    return { paths: [...input.selectedPaths], hostSide, unavailable: [] };
+    return { paths: [...input.selectedPaths], hostSide, unavailable: [], inWorkspace: [] };
   }
 
   const optedIn = new Set(input.hostExtensionIds);
   const found = new Set<string>();
   const paths = input.builtinNames.map((name) => `${BUILTIN_EXTENSION_PATH_PREFIX}${name}`);
+  const inWorkspace: SandboxExtensions["inWorkspace"] = [];
   for (const resource of resolved) {
     if (!resource.enabled) continue;
     const id = serverResourceId("extension", resource.path);
-    const safe = await sandboxSafe(resource);
+    const root = piPackageRoot(resource.path, resource.metadata);
+    const fit = await sandboxFit(resource.path, root, mountRoots);
     if (optedIn.has(id)) {
       found.add(id);
-      if (!safe) hostSide.add(canonicalServerResourcePath(resource.path));
-    } else if (!safe) continue;
+      if (fit !== "sandbox") hostSide.add(canonicalServerResourcePath(resource.path));
+    } else if (fit !== "sandbox") {
+      if (fit === "workspace" && root) inWorkspace.push({ package: basename(root), id });
+      continue;
+    }
     paths.push(resource.path);
   }
-  return { paths, hostSide, unavailable: [...optedIn].filter((id) => !found.has(id)) };
+  return {
+    paths,
+    hostSide,
+    unavailable: [...optedIn].filter((id) => !found.has(id)),
+    inWorkspace,
+  };
 }

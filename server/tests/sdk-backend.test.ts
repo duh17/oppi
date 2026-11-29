@@ -1140,7 +1140,7 @@ describe("SdkBackend sandbox", () => {
       }
 
       it("loads no host extension into a sandbox session without an opt-in", async () => {
-        const { backend, cleanup } = await start((agentDir) => {
+        const { backend, session, cleanup } = await start((agentDir) => {
           writeGlobalExtension(agentDir, "host-shell", "host_shell");
           writeGlobalExtension(agentDir, "user-only", "user_only", ["host", "sandbox"]);
           return { runtime: "sandbox" };
@@ -1153,6 +1153,8 @@ describe("SdkBackend sandbox", () => {
           // A package that declares the sandbox runtime still loads.
           expect(active).toContain("user_only");
           expect(backend.session.systemPrompt).not.toContain("## Host tools");
+          // A host-only extension is left out by design, without a warning.
+          expect(session.warnings ?? []).toEqual([]);
         } finally {
           await cleanup();
         }
@@ -1189,7 +1191,8 @@ describe("SdkBackend sandbox", () => {
       });
 
       it("does not take a sandbox declaration from a package the guest can write", async () => {
-        const { backend, cleanup } = await start((_agentDir, cwd) => {
+        let optInId = "";
+        const { backend, session, cleanup } = await start((_agentDir, cwd) => {
           // The owner's project settings load a package from the workspace folder, the VM's
           // writable mount, where the guest can add the declaration and its own code.
           const root = join(cwd, "tools", "guest-pkg");
@@ -1211,10 +1214,18 @@ describe("SdkBackend sandbox", () => {
             join(cwd, ".pi", "settings.json"),
             JSON.stringify({ packages: ["../tools/guest-pkg"] }),
           );
+          optInId = serverResourceId("extension", join(root, "index.ts"));
           return { runtime: "sandbox" };
         });
         try {
           expect(backend.session.getToolDefinition("guest_tool")).toBeUndefined();
+          // The package says it runs in a sandbox, so the session says why it is missing and
+          // which ID opts it in.
+          expect(session.warnings).toEqual([
+            expect.stringMatching(
+              new RegExp(`guest-pkg \\(${optInId}\\).*sandboxConfig\\.hostExtensions`),
+            ),
+          ]);
         } finally {
           await cleanup();
         }

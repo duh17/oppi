@@ -64,7 +64,7 @@ oppi workspace update research --definition /tmp/sandbox.json
 
 Send `"hostExtensions": []` to clear the list. The session's prompt tells the agent which of its tools run on the host.
 
-A package inside the workspace folder, the folder's `.pi` included, loads only by opt-in, whatever it declares. Outside `.pi`, the guest can then change code that runs on the host.
+A package inside the workspace folder, the folder's `.pi` included, loads only by opt-in, whatever it declares. Outside `.pi`, the guest can then change code that runs on the host. When a session leaves out such a package although it declares the sandbox runtime, the session's warnings name it and the ID that opts it in.
 
 ## MCP servers in a sandbox
 
@@ -94,4 +94,5 @@ Gondolin does not defend against a malicious host, VM escape bugs, other local u
 
 - **A command cannot reach a host:** add the host to **Allowed Hosts** and start a new session.
 - **A command cannot read `.env` or `.ssh`:** expected. Secret paths are hidden.
+- **A `.pi/skills` Skill is missing:** its entry is a link that leads through another link inside the workspace folder, which the agent can point anywhere. Link the Skill to a folder outside the workspace, or replace the links on its path with real folders. It returns the next time the VM starts.
 - **A file tool cannot read `/etc/passwd`:** expected. Use `bash` for the VM's own files.

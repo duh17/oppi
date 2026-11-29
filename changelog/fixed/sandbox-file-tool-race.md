@@ -1,0 +1,1 @@
+- **Server:** A sandbox agent's file tools and the VM's own file operations now run one at a time. A rename inside the VM could land between a tool's path check and its write, and put the file in a folder the sandbox hides.

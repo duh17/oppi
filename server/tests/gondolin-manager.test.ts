@@ -356,6 +356,34 @@ describe("defaultVmFactory", () => {
         expect(readdirSync(join(srv, ".pi"))).toEqual(["settings.json"]);
       });
 
+      it("does not let a rename land between a write's check and its open", async () => {
+        // Once `a` is named `cur`, `cur/s/x` leads into `.pi`. Before that, `cur` is missing
+        // and a write to it looks harmless.
+        mkdirSync(join(srv, "a"));
+        symlinkSync("../.pi", join(srv, "a", "s"));
+        const mount = await workspaceMount(srv);
+
+        const rename = mount.rename("/a", "/cur");
+        const writes: Promise<string>[] = [];
+        for (let n = 0; n < 50; n += 1) {
+          writes.push(
+            mount.open(`/cur/s/planted-${n}`, "w").then(
+              async (handle) => {
+                await handle.close();
+                return "written";
+              },
+              () => "refused",
+            ),
+          );
+          // One write per turn of the event loop, while the rename is on its way.
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await rename;
+
+        expect(new Set(await Promise.all(writes))).toEqual(new Set(["refused"]));
+        expect(readdirSync(join(srv, ".pi"))).toEqual(["settings.json"]);
+      });
+
       it("creates, moves, and removes entries through a link that stays in view", async () => {
         symlinkSync("app", join(srv, "link"));
         symlinkSync("nowhere", join(srv, "app", "broken"));
@@ -651,6 +679,49 @@ describe("workspace VM fingerprint reuse", () => {
         expect(vm.skillMounts).toEqual([]);
         await local.stopAll();
       }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not mount a .pi/skills entry that leads through a link in the writable workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-skill-mounts-chain-"));
+    try {
+      const hostCwd = join(root, "workspace");
+      const skills = join(hostCwd, ".pi", "skills");
+      const outside = join(root, "outside");
+      mkdirSync(skills, { recursive: true });
+      mkdirSync(join(outside, "real", "deep"), { recursive: true });
+      mkdirSync(join(hostCwd, "skills", "kept"), { recursive: true });
+      mkdirSync(join(hostCwd, "lib"));
+      // The owner's links: into the workspace, straight out of it, out through a second link
+      // out there, and out to a link that comes back into the workspace.
+      symlinkSync("../../skills/kept", join(skills, "kept"));
+      symlinkSync("../../lib/nested/skill", join(skills, "nested"));
+      symlinkSync(join(outside, "real"), join(skills, "out"));
+      symlinkSync(join(outside, "alias"), join(skills, "out-twice"));
+      symlinkSync("real/deep", join(outside, "alias"));
+      symlinkSync(join(outside, "back"), join(skills, "back"));
+      symlinkSync(join(hostCwd, "skills", "kept"), join(outside, "back"));
+      const mounted = async (): Promise<string[]> => {
+        const { factory, calls } = makeFactory();
+        const local = new GondolinManager(factory);
+        await local.ensureWorkspaceVm(makeWorkspace({ id: "w1" }), hostCwd, undefined, undefined);
+        await local.stopAll();
+        return (calls[0]?.readonlyMounts ?? []).map((mount) => mount.hostPath);
+      };
+
+      // While the workspace folders are real, every entry that resolves is the owner's.
+      expect(await mounted()).toEqual(
+        ["back", "kept", "out", "out-twice"].map((name) => join(skills, name)),
+      );
+
+      // What the guest can do: swap the Skill's folder, or a folder above it, for a link.
+      rmSync(join(hostCwd, "skills", "kept"), { recursive: true });
+      symlinkSync("../../outside/real", join(hostCwd, "skills", "kept"));
+      mkdirSync(join(outside, "skill"));
+      symlinkSync(outside, join(hostCwd, "lib", "nested"));
+      expect(await mounted()).toEqual(["out", "out-twice"].map((name) => join(skills, name)));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

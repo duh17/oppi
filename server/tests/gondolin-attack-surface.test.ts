@@ -21,6 +21,7 @@ import {
   readdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -339,6 +340,26 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
       expect(piEntries()).toEqual(["skills"]);
       expect(skillEntries()).toEqual(["local-skill", "secret-skill"]);
       expect(existsSync(join(hostDir, "loose.txt"))).toBe(true);
+    });
+
+    it("SAFE: a write that races the guest's rename does not land in .pi", async () => {
+      // While the folder is named `cur`, `cur/s/x` leads into `.pi`; while it is not, `cur` is
+      // missing and the write looks harmless. The guest flips it as fast as it can.
+      mkdirSync(join(hostDir, "racer"));
+      symlinkSync("../.pi", join(hostDir, "racer", "s"));
+      const flipping = vm.exec(
+        "cd /workspace && n=0; while [ ! -e stop-race ]; do mv racer cur; mv cur racer; n=$((n+1)); done; echo $n",
+      );
+      for (let n = 0; n < 400; n += 1) {
+        await vm.fs.writeFile(`/workspace/cur/s/race-${n}.txt`, "x").catch(() => undefined);
+        // A refused write settles without yielding; let the guest's renames be served.
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      writeFileSync(join(hostDir, "stop-race"), "");
+      const flips = Number((await flipping).stdout.trim());
+
+      expect(flips).toBeGreaterThan(0);
+      expect(piEntries()).toEqual(["skills"]);
     });
 
     it("writes, makes folders, and renames through a link that stays in the workspace", async () => {
@@ -718,3 +739,66 @@ describeVm("Classic sandbox Skills through the workspace VM", { timeout: 120_000
     expect(skillNames(backend)).toEqual(["linked-skill", "local-skill", "ok-skill"]);
   });
 });
+
+/**
+ * The Skill mounts are read at boot from the owner's `.pi/skills`, but an entry there may point
+ * into the workspace, where the guest of the last boot could change what it leads to.
+ */
+describeVm(
+  "An owner Skill link into the workspace, across a VM restart",
+  { timeout: 120_000 },
+  () => {
+    it("SAFE: the next boot does not mount the host folder the guest pointed the Skill at", async () => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), "gondolin-skill-retarget-")));
+      const hostDir = join(base, "workspace");
+      const skill = (dir: string, name: string) => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndescription: ${name}.\n---\n${name} body`,
+        );
+      };
+      // A host folder beside the workspace, which no mount shows.
+      mkdirSync(join(base, "outside"));
+      writeFileSync(join(base, "outside", "host-private.txt"), "HOST_PRIVATE_BYTES");
+      // The owner's Skills: one kept in the workspace, one shared from outside it.
+      skill(join(hostDir, "skills", "kept"), "kept");
+      skill(join(base, "shared"), "shared");
+      mkdirSync(join(hostDir, ".pi", "skills"), { recursive: true });
+      symlinkSync("../../skills/kept", join(hostDir, ".pi", "skills", "kept"));
+      symlinkSync(join(base, "shared"), join(hostDir, ".pi", "skills", "shared"));
+      const workspace: Workspace = {
+        id: "skill-retarget-test",
+        name: "Skill Retarget Test",
+        runtime: "sandbox",
+        sandboxConfig: { allowedHosts: [] },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const manager = new GondolinManager();
+      try {
+        const first = await manager.ensureWorkspaceVm(workspace, hostDir);
+        const before = await first.exec("cat /workspace/.pi/skills/kept/SKILL.md");
+        expect(before.stdout).toContain("kept body");
+
+        await first.exec("cd /workspace && rm -rf skills/kept && ln -s ../../outside skills/kept");
+        expect(readlinkSync(join(hostDir, "skills", "kept"))).toBe("../../outside");
+        await manager.stopWorkspaceVm(workspace.id);
+
+        const second = await manager.ensureWorkspaceVm(workspace, hostDir);
+        expect(second).not.toBe(first);
+        const read = await second.exec(
+          "cat /workspace/.pi/skills/kept/host-private.txt /workspace/skills/kept/host-private.txt 2>&1; ls /workspace/.pi/skills",
+        );
+        expect(read.stdout).not.toContain("HOST_PRIVATE_BYTES");
+        expect(read.stdout.trim().split("\n").at(-1)).toBe("shared");
+        // The owner's link straight out of the workspace still mounts.
+        const shared = await second.exec("cat /workspace/.pi/skills/shared/SKILL.md");
+        expect(shared.stdout).toContain("shared body");
+      } finally {
+        await manager.stopAll();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  },
+);
