@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Testing
 import UIKit
+import WebKit
 @testable import Oppi
 
 /// Layout regression tests for AssistantMarkdownContentView self-sizing.
@@ -217,7 +218,8 @@ struct AssistantMarkdownLayoutTests {
     /// Regression: inline markdown images render asynchronously after the
     /// assistant row is first measured. If the enclosing collection view layout
     /// is not invalidated when the image appears, following rows can overlap it.
-    @Test func asyncSVGImageRenderReflowsTimelineWithoutUserTouch() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func asyncSVGImageRenderReflowsTimelineWithoutUserTouch() async throws {
         let layout = ChatTimelineController.makeTestLayout()
         let collectionView = UICollectionView(
             frame: CGRect(x: 0, y: 0, width: 393, height: 852),
@@ -284,34 +286,30 @@ struct AssistantMarkdownLayoutTests {
         let secondIP = IndexPath(item: 1, section: 0)
         let initialSecondMinY = try #require(collectionView.layoutAttributesForItem(at: secondIP)?.frame.minY)
 
-        let imageRendered = await waitForTimelineCondition(timeoutMs: 10_000) {
-            await MainActor.run {
-                window.layoutIfNeeded()
-                guard let firstCell = collectionView.cellForItem(at: firstIP),
-                      let imageView = timelineFirstView(ofType: NativeMarkdownImageView.self, in: firstCell.contentView) else {
-                    return false
-                }
-                return timelineAllViews(in: imageView).contains {
-                    String(describing: type(of: $0)).contains("ReviewCommentWKWebView") && !$0.isHidden
-                }
-            }
+        var renderer: ReviewCommentWKWebView?
+        let rendererCreated = await waitForMainActorCondition(timeout: .seconds(10)) {
+            window.layoutIfNeeded()
+            renderer = collectionView.cellForItem(at: firstIP)
+                .flatMap { timelineFirstView(ofType: NativeMarkdownImageView.self, in: $0.contentView) }
+                .flatMap { timelineFirstView(ofType: ReviewCommentWKWebView.self, in: $0) }
+            return renderer != nil
         }
+        try #require(rendererCreated, "SVG fixture never created its web renderer")
 
-        #expect(imageRendered, "SVG fixture did not render in time")
+        let imageRendered = await svgRendererShows(try #require(renderer))
+        #expect(imageRendered, "SVG fixture did not render before the time limit")
 
-        let layoutReflowedWithoutTouch = await waitForTimelineCondition(timeoutMs: 1_400) {
-            await MainActor.run {
-                window.layoutIfNeeded()
-                guard let firstFrame = collectionView.layoutAttributesForItem(at: firstIP)?.frame,
-                      let secondFrame = collectionView.layoutAttributesForItem(at: secondIP)?.frame else {
-                    return false
-                }
-
-                let rowsSeparated = secondFrame.minY >= firstFrame.maxY - 0.5
-                let secondRowMovedDown = secondFrame.minY > initialSecondMinY + 4
-                let initialLayoutReservedUsefulSpace = initialSecondMinY >= firstFrame.maxY - 24
-                return rowsSeparated && (secondRowMovedDown || initialLayoutReservedUsefulSpace)
+        let layoutReflowedWithoutTouch = await waitForMainActorCondition(timeout: .milliseconds(1_400)) {
+            window.layoutIfNeeded()
+            guard let firstFrame = collectionView.layoutAttributesForItem(at: firstIP)?.frame,
+                  let secondFrame = collectionView.layoutAttributesForItem(at: secondIP)?.frame else {
+                return false
             }
+
+            let rowsSeparated = secondFrame.minY >= firstFrame.maxY - 0.5
+            let secondRowMovedDown = secondFrame.minY > initialSecondMinY + 4
+            let initialLayoutReservedUsefulSpace = initialSecondMinY >= firstFrame.maxY - 24
+            return rowsSeparated && (secondRowMovedDown || initialLayoutReservedUsefulSpace)
         }
 
         #expect(layoutReflowedWithoutTouch, "Timeline did not keep SVG rows separated after async render")
@@ -1598,6 +1596,63 @@ private func assistantMarkdownTextView(containing needle: String, in root: UIVie
     }
 
     return nil
+}
+
+/// Waits until WebKit finishes the SVG page and the image view shows it. The
+/// first page a test process loads launches WebKit's GPU, content and
+/// networking processes, which took up to 10 s on a loaded gate machine, so
+/// the wait follows the navigation, not a clock; the test's time limit bounds it.
+@MainActor
+private func svgRendererShows(_ renderer: ReviewCommentWKWebView) async -> Bool {
+    let relay = NavigationFinishRelay(forwardingTo: renderer.navigationDelegate)
+    renderer.navigationDelegate = relay
+    defer { renderer.navigationDelegate = relay.forwardee }
+    if !renderer.isHidden { return true }
+    for await _ in relay.finished where !renderer.isHidden {
+        return true
+    }
+    return false
+}
+
+/// Stands in as a WKWebView's navigation delegate: passes each callback to the
+/// delegate it replaced, then reports a finished navigation.
+@MainActor
+private final class NavigationFinishRelay: NSObject, WKNavigationDelegate {
+    let finished: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    weak var forwardee: (any WKNavigationDelegate)?
+
+    init(forwardingTo forwardee: (any WKNavigationDelegate)?) {
+        (finished, continuation) = AsyncStream.makeStream(of: Void.self)
+        self.forwardee = forwardee
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        if forwardee?.webView?(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler) == nil {
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        forwardee?.webView?(webView, didFinish: navigation)
+        continuation.yield()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        forwardee?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        forwardee?.webView?(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        forwardee?.webViewWebContentProcessDidTerminate?(webView)
+    }
 }
 
 /// Opens once; every `wait()` before or after `open()` returns after it.
