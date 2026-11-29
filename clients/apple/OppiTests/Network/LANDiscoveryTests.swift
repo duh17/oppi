@@ -4,6 +4,19 @@ import Testing
 
 @Suite("LANDiscovery")
 struct LANDiscoveryTests {
+    /// A real browse. Each NetService call waits on mDNSResponder, about half a second on a
+    /// simulator, so the caller (the main thread, at launch and for every app intent read)
+    /// must not make them.
+    @MainActor @Test func startingABrowseDoesNotWaitForBonjour() {
+        let discovery = LANDiscovery()
+        let clock = ContinuousClock()
+        let started = clock.now
+        discovery.start()
+        let elapsed = clock.now - started
+        discovery.stop()
+        #expect(elapsed < .milliseconds(100))
+    }
+
     @Test func parseTXTRecordDataDecodesUTF8Fields() {
         let txtData = NetService.data(fromTXTRecord: [
             "v": Data("1".utf8),

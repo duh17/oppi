@@ -46,21 +46,12 @@ enum ServerTransportAPIClient {
     }
 
     @MainActor
-    private static func discoverLANCandidate(
-        for credentials: ServerCredentials,
-        timeout: Duration = .milliseconds(300)
-    ) async -> LANDiscoveredEndpoint? {
-        let discovery = LANDiscovery()
-        discovery.start()
-        defer { discovery.stop() }
-        let startedAt = ContinuousClock.now
-        while ContinuousClock.now - startedAt < timeout {
-            if let endpoint = discovery.endpoints.first(where: {
+    private static func discoverLANCandidate(for credentials: ServerCredentials) async -> LANDiscoveredEndpoint? {
+        await IntentLANDiscovery.shared.endpoint { endpoints in
+            endpoints.first {
                 LANEndpointSelection.select(credentials: credentials, discoveredEndpoint: $0)?.transportPath == .lan
-            }) { return endpoint }
-            try? await Task.sleep(for: .milliseconds(25))
+            }
         }
-        return nil
     }
 
     private static func makeHTTPClient(for server: PairedServer, selection: EndpointSelection) throws -> APIClient {
@@ -87,5 +78,72 @@ enum ServerTransportAPIClient {
         )
         client.attachAuthSession(session)
         return client
+    }
+}
+
+/// LAN discovery for the short-lived clients above.
+///
+/// Reads that come while a browse runs share it, so the reads of one Siri refresh (an Agent
+/// read and three workspace reads, each to every paired server) find a server once instead of
+/// each starting and stopping a browse of its own. A read waits for its server until `window`
+/// after the browse began, and the browse stops `linger` after the last read ends.
+@MainActor
+final class IntentLANDiscovery {
+    static let shared = IntentLANDiscovery()
+
+    /// How long a browse may take to find a server before reads use its paired address.
+    static let window: Duration = .milliseconds(300)
+    /// How long a browse waits after its last read for the next one: the system's calls for one
+    /// refresh, and an intent's own reads, come moments apart.
+    static let linger: Duration = .seconds(5)
+
+    private let window: Duration
+    private let makeDiscovery: @MainActor () -> LANDiscovery
+    private let lingerSleep: @Sendable (Duration) async throws -> Void
+    private var discovery: LANDiscovery?
+    private var reads = 0
+    private var stopAfterLinger: Task<Void, Never>?
+
+    init(
+        window: Duration = IntentLANDiscovery.window,
+        makeDiscovery: @escaping @MainActor () -> LANDiscovery = { LANDiscovery() },
+        lingerSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.window = window
+        self.makeDiscovery = makeDiscovery
+        self.lingerSleep = lingerSleep
+    }
+
+    /// The first endpoint `select` takes, or nil once the window has passed or the read is
+    /// cancelled (the Siri list limit cancels a slow server's read).
+    func endpoint(where select: @escaping LANDiscovery.UpdateSelection) async -> LANDiscoveredEndpoint? {
+        stopAfterLinger?.cancel()
+        stopAfterLinger = nil
+        let discovery = self.discovery ?? startBrowse()
+        reads += 1
+        defer {
+            reads -= 1
+            if reads == 0 { stopAfterTheLinger() }
+        }
+        let elapsed = ContinuousClock.now - (discovery.browseStartedAt ?? .now)
+        return await discovery.waitForEndpoint(deadline: .after(max(.zero, window - elapsed)), select: select)
+    }
+
+    private func startBrowse() -> LANDiscovery {
+        let discovery = makeDiscovery()
+        discovery.start()
+        self.discovery = discovery
+        return discovery
+    }
+
+    private func stopAfterTheLinger() {
+        let lingerSleep = lingerSleep
+        stopAfterLinger = Task { [weak self] in
+            do { try await lingerSleep(Self.linger) } catch { return }
+            guard !Task.isCancelled, let self, self.reads == 0 else { return }
+            self.discovery?.stop()
+            self.discovery = nil
+            self.stopAfterLinger = nil
+        }
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "LANDiscovery")
 
@@ -8,17 +9,17 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "LAND
 /// Uses `NetServiceBrowser` for discovery and `NetService` resolve for TXT
 /// record retrieval. NWBrowser has a known issue where TXT records arrive
 /// as `.none` metadata for `dns-sd -R` registrations — NetService handles
-/// this correctly.
+/// this correctly. The NetService objects run on their own thread
+/// (`BonjourBrowse`); this side keeps the endpoints and their waiters.
 @MainActor @Observable
-final class LANDiscovery: NSObject {
+final class LANDiscovery {
     typealias UpdateHandler = ([LANDiscoveredEndpoint]) -> Void
 
     private(set) var endpoints: [LANDiscoveredEndpoint] = []
 
     var onUpdate: UpdateHandler?
 
-    private var netServiceBrowser: NetServiceBrowser?
-    private var discoveredServices: [NetService] = []
+    @ObservationIgnored private var browse: BonjourBrowse?
     private(set) var browseStartedAt: ContinuousClock.Instant?
     private var waiters: [UUID: (select: UpdateSelection, continuation: CheckedContinuation<LANDiscoveredEndpoint?, Never>)] = [:]
     typealias UpdateSelection = @MainActor ([LANDiscoveredEndpoint]) -> LANDiscoveredEndpoint?
@@ -58,29 +59,34 @@ final class LANDiscovery: NSObject {
 
     init(browsesBonjour: Bool = true) {
         self.browsesBonjour = browsesBonjour
-        super.init()
+    }
+
+    /// A discovery dropped while browsing stops its browse on the Bonjour thread.
+    isolated deinit {
+        browse?.stop()
     }
 
     func start() {
-        guard netServiceBrowser == nil else { return }
+        guard browse == nil else { return }
         browseStartedAt = .now
         guard browsesBonjour else { return }
 
-        let browser = NetServiceBrowser()
-        browser.delegate = self
-        netServiceBrowser = browser
-
-        logger.info("Starting NetServiceBrowser for _oppi._tcp")
-        browser.searchForServices(ofType: "_oppi._tcp.", inDomain: "local.")
+        let browse = BonjourBrowse()
+        self.browse = browse
+        browse.start { [weak self, weak browse] next in
+            // The main queue keeps the lists in order; a stopped browse's late list is dropped.
+            DispatchQueue.main.async { [weak self, weak browse] in
+                MainActor.assumeIsolated {
+                    guard let self, let browse, self.browse === browse else { return }
+                    self.publish(next)
+                }
+            }
+        }
     }
 
     func stop() {
-        netServiceBrowser?.stop()
-        netServiceBrowser = nil
-        for service in discoveredServices {
-            service.stop()
-        }
-        discoveredServices.removeAll()
+        browse?.stop()
+        browse = nil
         publish([])
         for id in Array(waiters.keys) { finishWaiter(id, endpoint: nil) }
     }
@@ -102,59 +108,6 @@ final class LANDiscovery: NSObject {
     #if DEBUG
     func publishForTesting(_ endpoints: [LANDiscoveredEndpoint]) { publish(endpoints) }
     #endif
-
-    /// Rebuild the endpoint list from all resolved services.
-    private func rebuildEndpoints() {
-        var deduped: [String: LANDiscoveredEndpoint] = [:]
-
-        for service in discoveredServices {
-            guard let txtData = service.txtRecordData() else { continue }
-            let txt = Self.parseTXTRecordData(txtData)
-            guard let endpoint = Self.endpoint(fromTXTRecord: txt) else { continue }
-            deduped[endpoint.serverFingerprintPrefix] = endpoint
-        }
-
-        let next = deduped.values.sorted {
-            if $0.serverFingerprintPrefix == $1.serverFingerprintPrefix {
-                return $0.host < $1.host
-            }
-            return $0.serverFingerprintPrefix < $1.serverFingerprintPrefix
-        }
-
-        publish(next)
-    }
-
-    // MARK: - NetService Delegate Trampolines
-
-    fileprivate func handleServiceFound(_ service: NetService) {
-        logger.debug("Service found: \(service.name, privacy: .public)")
-
-        service.delegate = self
-        discoveredServices.append(service)
-        service.resolve(withTimeout: 5.0)
-        service.startMonitoring()
-    }
-
-    fileprivate func handleServiceRemoved(_ service: NetService) {
-        logger.debug("Service removed: \(service.name, privacy: .public)")
-        service.stop()
-        discoveredServices.removeAll { $0 == service }
-        rebuildEndpoints()
-    }
-
-    fileprivate func handleServiceResolved(_ service: NetService) {
-        guard service.txtRecordData() != nil else {
-            logger.warning("Resolved but no TXT data: \(service.name, privacy: .public)")
-            return
-        }
-        logger.debug("Service resolved: \(service.name, privacy: .public) host=\(service.hostName ?? "nil", privacy: .public)")
-        rebuildEndpoints()
-    }
-
-    fileprivate func handleTXTRecordUpdate(_: Data, name: String) {
-        logger.debug("TXT record updated: \(name, privacy: .public)")
-        rebuildEndpoints()
-    }
 
     // MARK: - Parsing
 
@@ -195,15 +148,79 @@ final class LANDiscovery: NSObject {
     }
 }
 
+// MARK: - Bonjour thread
+
+/// The NetService half of `LANDiscovery`, used only on `BonjourThread`. Each NetService call
+/// (search, resolve, TXT monitoring) waits on mDNSResponder, about half a second per call on
+/// a simulator, and reports on the run loop of the thread that made it. On the main thread
+/// every server found froze the UI for about a second.
+private final class BonjourBrowse: NSObject, @unchecked Sendable {
+    typealias ChangeHandler = @Sendable ([LANDiscoveredEndpoint]) -> Void
+
+    private var browser: NetServiceBrowser?
+    private var services: [NetService] = []
+    private var onChange: ChangeHandler?
+
+    func start(onChange: @escaping ChangeHandler) {
+        BonjourThread.shared.perform { [self] in
+            self.onChange = onChange
+            let browser = NetServiceBrowser()
+            browser.delegate = self
+            self.browser = browser
+            logger.info("Starting NetServiceBrowser for _oppi._tcp")
+            browser.searchForServices(ofType: "_oppi._tcp.", inDomain: "local.")
+        }
+    }
+
+    func stop() {
+        BonjourThread.shared.perform { [self] in
+            onChange = nil
+            browser?.stop()
+            browser = nil
+            for service in services {
+                service.stop()
+            }
+            services.removeAll()
+        }
+    }
+
+    /// Rebuild the endpoint list from all resolved services.
+    private func rebuildEndpoints() {
+        var deduped: [String: LANDiscoveredEndpoint] = [:]
+
+        for service in services {
+            guard let txtData = service.txtRecordData() else { continue }
+            let txt = LANDiscovery.parseTXTRecordData(txtData)
+            guard let endpoint = LANDiscovery.endpoint(fromTXTRecord: txt) else { continue }
+            deduped[endpoint.serverFingerprintPrefix] = endpoint
+        }
+
+        let next = deduped.values.sorted {
+            if $0.serverFingerprintPrefix == $1.serverFingerprintPrefix {
+                return $0.host < $1.host
+            }
+            return $0.serverFingerprintPrefix < $1.serverFingerprintPrefix
+        }
+
+        onChange?(next)
+    }
+}
+
 // MARK: - NetServiceBrowserDelegate
 
-extension LANDiscovery: @preconcurrency NetServiceBrowserDelegate {
+extension BonjourBrowse: NetServiceBrowserDelegate {
     func netServiceBrowser(
         _ browser: NetServiceBrowser,
         didFind service: NetService,
         moreComing: Bool
     ) {
-        handleServiceFound(service)
+        guard browser === self.browser else { return }
+        logger.debug("Service found: \(service.name, privacy: .public)")
+
+        service.delegate = self
+        services.append(service)
+        service.resolve(withTimeout: 5.0)
+        service.startMonitoring()
     }
 
     func netServiceBrowser(
@@ -211,7 +228,10 @@ extension LANDiscovery: @preconcurrency NetServiceBrowserDelegate {
         didRemove service: NetService,
         moreComing: Bool
     ) {
-        handleServiceRemoved(service)
+        logger.debug("Service removed: \(service.name, privacy: .public)")
+        service.stop()
+        services.removeAll { $0 == service }
+        rebuildEndpoints()
     }
 
     func netServiceBrowser(
@@ -229,9 +249,14 @@ extension LANDiscovery: @preconcurrency NetServiceBrowserDelegate {
 
 // MARK: - NetServiceDelegate
 
-extension LANDiscovery: @preconcurrency NetServiceDelegate {
+extension BonjourBrowse: NetServiceDelegate {
     func netServiceDidResolveAddress(_ sender: NetService) {
-        handleServiceResolved(sender)
+        guard sender.txtRecordData() != nil else {
+            logger.warning("Resolved but no TXT data: \(sender.name, privacy: .public)")
+            return
+        }
+        logger.debug("Service resolved: \(sender.name, privacy: .public) host=\(sender.hostName ?? "nil", privacy: .public)")
+        rebuildEndpoints()
     }
 
     func netService(
@@ -246,6 +271,57 @@ extension LANDiscovery: @preconcurrency NetServiceDelegate {
         _ sender: NetService,
         didUpdateTXTRecord data: Data
     ) {
-        handleTXTRecordUpdate(data, name: sender.name)
+        logger.debug("TXT record updated: \(sender.name, privacy: .public)")
+        rebuildEndpoints()
+    }
+}
+
+/// One thread whose run loop carries every Bonjour browse in the process.
+private final class BonjourThread: Sendable {
+    static let shared = BonjourThread()
+
+    /// CFRunLoop's perform and wake-up calls are safe from any thread.
+    private struct RunLoopHandle: @unchecked Sendable {
+        let runLoop: CFRunLoop
+    }
+
+    private struct State {
+        var handle: RunLoopHandle?
+        /// Work asked for before the thread reached its run loop, in order.
+        var pending: [@Sendable () -> Void] = []
+    }
+
+    private let state = Mutex(State())
+
+    private init() {
+        let thread = Thread { [self] in run() }
+        thread.name = "LANDiscovery.Bonjour"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    /// Runs `work` on the Bonjour thread, after the work asked for before it.
+    func perform(_ work: @escaping @Sendable () -> Void) {
+        let handle = state.withLock { state -> RunLoopHandle? in
+            if state.handle == nil { state.pending.append(work) }
+            return state.handle
+        }
+        guard let runLoop = handle?.runLoop else { return }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue, work)
+        CFRunLoopWakeUp(runLoop)
+    }
+
+    private func run() {
+        // The port keeps the run loop waiting while no browse is scheduled on it.
+        RunLoop.current.add(NSMachPort(), forMode: .default)
+        let pending = state.withLock { state in
+            state.handle = RunLoopHandle(runLoop: CFRunLoopGetCurrent())
+            defer { state.pending.removeAll() }
+            return state.pending
+        }
+        for work in pending { work() }
+        while true {
+            _ = RunLoop.current.run(mode: .default, before: .distantFuture)
+        }
     }
 }
