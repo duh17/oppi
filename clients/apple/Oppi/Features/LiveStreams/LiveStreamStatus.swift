@@ -20,7 +20,9 @@ struct LiveStreamStatus: Equatable {
 
     /// `inPictureInPicture`: the stream plays in the Picture in Picture window, which shows its
     /// state; here it says only where the stream went, with no Retry or Resume.
-    init(_ phase: LiveStreamPlayer.Phase, name: String, inPictureInPicture: Bool = false) {
+    /// `waitsForAgent`: the view shows while an agent's turn runs (a tool row's live view), so a
+    /// publish that ended there comes back with the agent's next step, and its pause says so.
+    init(_ phase: LiveStreamPlayer.Phase, name: String, inPictureInPicture: Bool = false, waitsForAgent: Bool = false) {
         pill = nil
         message = nil
         detail = nil
@@ -30,7 +32,7 @@ struct LiveStreamStatus: Equatable {
         stops = false
         coversPicture = inPictureInPicture
         switch phase {
-        case .connecting, .waiting, .live, .notLive, .reconnecting, .undecodable:
+        case .connecting, .waiting, .live, .notLive, .frozen, .reconnecting, .undecodable:
             stops = true
         case .idle, .paused, .ended, .unavailable:
             break
@@ -49,6 +51,9 @@ struct LiveStreamStatus: Equatable {
         case .notLive:
             message = String(localized: "Not live")
             detail = String(localized: "Nothing is publishing to \(name) right now.")
+        case .frozen:
+            // The last picture stays; only the pill says it is not moving.
+            pill = waitsForAgent ? String(localized: "Paused · waiting for the agent") : String(localized: "Paused")
         case .paused:
             message = String(localized: "Stopped")
             detail = String(localized: "Nothing can publish to \(name) until it’s resumed.")
@@ -80,6 +85,17 @@ struct LiveStreamStatus: Equatable {
         }
     }
 
+    /// What the Picture in Picture window draws in place of the picture
+    /// (`LiveStreamPictureView.showCard`): a phase's words, and Paused for a frozen picture,
+    /// because the window shows no pill. Nil while the picture is all there is to show.
+    static func pictureInPictureCard(_ phase: LiveStreamPlayer.Phase, name: String) -> (title: String, detail: String?)? {
+        if phase == .frozen {
+            return (String(localized: "Paused"), String(localized: "Nothing is publishing to \(name) right now."))
+        }
+        let status = Self(phase, name: name)
+        return status.message.map { ($0, status.detail) }
+    }
+
     /// The phase as a word for accessibility values and test automation.
     static func kind(_ phase: LiveStreamPlayer.Phase) -> String {
         switch phase {
@@ -88,6 +104,7 @@ struct LiveStreamStatus: Equatable {
         case .waiting: "waiting"
         case .live: "live"
         case .notLive: "notLive"
+        case .frozen: "frozen"
         case .paused: "paused"
         case .reconnecting: "reconnecting"
         case .ended(let reason): "ended.\(reason.rawValue)"

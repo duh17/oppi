@@ -2,7 +2,8 @@ import UIKit
 
 /// The live view under a tool row (`TimelineLiveStreamTail`): the stream the running turn's
 /// tool names, as a Markdown stream embed draws it (it connects only while it shows), its label,
-/// and Open, which opens the stream's viewer beside the chat where there is room.
+/// and Open, which opens the stream's viewer beside the chat where there is room. It shows only
+/// while the turn runs, so a publish that ends here waits for the agent's next step.
 struct LiveStreamTimelineRowConfiguration: UIContentConfiguration {
     let tail: TimelineLiveStreamTail
 
@@ -29,6 +30,7 @@ final class LiveStreamTimelineRowContentView: UIView, UIContentView {
         caption.font = UIFont.preferredFont(forTextStyle: .caption1)
         caption.adjustsFontForContentSizeCategory = true
         caption.isAccessibilityElement = false
+        live.waitsForAgent = true
         openButton.addAction(UIAction { [weak self] _ in self?.live.openViewer() }, for: .primaryActionTriggered)
         // The label and Open sit at the view's leading edge; the spacer takes the rest of the row.
         let spacer = UIView()

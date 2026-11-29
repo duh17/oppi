@@ -18,6 +18,12 @@ import Observation
 /// `hello` and `state`, and says so again when the stream is resumed, so every viewer of it
 /// follows a Resume from anywhere.
 ///
+/// A publish that ends while the picture holds a frame this viewer showed leaves that frame up
+/// (`frozen`) until the next publish's first frame replaces it, so a producer that goes quiet
+/// between bursts (a tool that stops publishing while its agent thinks) does not blank the view.
+/// The frame lives only in the picture's renderer: going inactive still removes it, and so does
+/// a pause, which does not end by itself. A viewer that never showed a frame says not live.
+///
 /// A socket that closes on its own reconnects with capped backoff while active. Three ends are
 /// final until Retry: `ended` from the server (the stream was removed, or Live Streams turned
 /// off), a refused upgrade (no such stream for this device), and a stream this device cannot
@@ -44,8 +50,10 @@ final class LiveStreamPlayer {
         case waiting
         /// Pictures are showing.
         case live
-        /// Connected, with no publisher.
+        /// Connected, with no publisher, and no picture from this viewer.
         case notLive
+        /// Connected, with no publisher, and the last picture this viewer showed still up.
+        case frozen
         /// Connected, and the stream is stopped: nothing publishes until it is resumed.
         case paused
         /// The socket dropped; another opens after a pause.
@@ -89,6 +97,8 @@ final class LiveStreamPlayer {
     @ObservationIgnored private var attempt = 0
     /// Decode failures since the stream last played.
     @ObservationIgnored private var decodeFailures = 0
+    /// The picture holds a frame this player showed: a publish that ends freezes it.
+    @ObservationIgnored private var holdsPicture = false
     /// When this socket first handed the renderer a sample; nil before. A decode failure counts
     /// only once it has, so a late one about an earlier socket's flushed samples does not.
     @ObservationIgnored private var playingSince: ContinuousClock.Instant?
@@ -154,7 +164,7 @@ final class LiveStreamPlayer {
     }
 
     /// Picture in Picture started or closed. Closed, it lets go of the stream unless its view
-    /// shows it, and forgets its pause. Its time is a visit of its own (`surface` `pip`): the
+    /// shows it, forgets its pause, and drops the picture its pause or a card kept. Its time is a visit of its own (`surface` `pip`): the
     /// view's visit ends where it starts, and a view that still shows the stream when it closes
     /// starts another.
     func setPictureInPicture(_ isOn: Bool) {
@@ -163,6 +173,14 @@ final class LiveStreamPlayer {
         isInPictureInPicture = isOn
         if !isOn { isPlaybackPaused = false }
         updateActive()
+        if !isOn, !active || picture?.showsCard == true {
+            // What the window kept goes with it: its pause kept the last picture for a view that
+            // is gone, and its card stood in for the frame. A view that still shows the stream
+            // then has no frame to freeze on. A playing stream is left alone: a flush mid-stream
+            // fails the frames after it.
+            clearPicture()
+            if phase == .frozen { phase = .notLive }
+        }
         if active, !isFinal, visit == nil { visit = Visit() }
     }
 
@@ -227,7 +245,7 @@ final class LiveStreamPlayer {
         case .idle, .connecting: .connecting
         case .waiting: .waiting
         case .live: .live
-        case .notLive: .notLive
+        case .notLive, .frozen: .notLive
         case .paused: .paused
         case .reconnecting: .reconnecting
         case .ended: .ended
@@ -247,7 +265,7 @@ final class LiveStreamPlayer {
     private func start() {
         stop(clearingPicture: false)
         guard isOffered() else {
-            picture?.clear()
+            clearPicture()
             phase = .ended(.off)
             return
         }
@@ -278,7 +296,12 @@ final class LiveStreamPlayer {
         client = nil
         decoder.reset()
         playingSince = nil
-        if clearingPicture { picture?.clear() }
+        if clearingPicture { clearPicture() }
+    }
+
+    private func clearPicture() {
+        picture?.clear()
+        holdsPicture = false
     }
 
     /// The renderer failed this socket's frames: it needs a flush, and a new socket, after the
@@ -301,14 +324,19 @@ final class LiveStreamPlayer {
         case .control(.hello(_, let live, let paused)), .control(.state(let live, let paused)):
             decoder.reset()
             if paused {
-                picture?.clear()
+                clearPicture()
                 phase = .paused
                 visit?.waitingSince = nil
             } else if live {
                 if phase != .live { phase = .waiting }
                 if visit?.waitingSince == nil { visit?.waitingSince = .now }
+            } else if holdsPicture {
+                // No flush: the next publish starts at a keyframe (the decoder was reset), as a
+                // new socket's does, and its first frame replaces this one.
+                phase = .frozen
+                visit?.waitingSince = nil
             } else {
-                picture?.clear()
+                clearPicture()
                 phase = .notLive
                 visit?.waitingSince = nil
             }
@@ -359,6 +387,7 @@ final class LiveStreamPlayer {
             return
         }
         pictureSize = decoder.dimensions
+        holdsPicture = picture != nil
         phase = .live
         if let waitingSince = visit?.waitingSince, visit?.firstFrameMs == nil {
             visit?.firstFrameMs = waitingSince.elapsedMs(until: now)

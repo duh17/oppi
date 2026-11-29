@@ -35,7 +35,8 @@ enum LiveStreamEmbedLayout {
 /// A live stream in a Markdown document, `![Simulator](stream:sim)`: a compact live view of the
 /// document's server's stream. It connects only while it shows on screen in an active, unlocked
 /// scene; scrolled away or under its scroll view's bars or composer, inside a hidden view,
-/// backgrounded or removed, its socket closes. "Not live" while nothing publishes. A tap opens
+/// backgrounded or removed, its socket closes. "Not live" while nothing publishes; when a
+/// publish it showed ends, its last picture stays, marked Paused, until the next one. A tap opens
 /// the stream's viewer, beside the chat where there is room. Its hold menu's Picture in Picture
 /// hands the stream to the floating window (`LiveStreamPictureInPicture`), which keeps it playing
 /// when the embed scrolls away or is reused for another stream; it has no menu where the device
@@ -59,6 +60,9 @@ final class NativeMarkdownLiveStreamView: UIView {
     private var displayWidth: CGFloat = 320
     private var player: LiveStreamPlayer?
     private var scrollObservation: NSKeyValueObservation?
+    /// The host shows this view only while an agent's turn runs (a tool row's live view): a
+    /// paused picture waits for the agent (`LiveStreamStatus`).
+    var waitsForAgent = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -188,7 +192,9 @@ final class NativeMarkdownLiveStreamView: UIView {
         guard let player else { return }
         player.setActive(showing)
         overlay.apply(
-            LiveStreamStatus(player.phase, name: embed.name, inPictureInPicture: player.isInPictureInPicture),
+            LiveStreamStatus(
+                player.phase, name: embed.name, inPictureInPicture: player.isInPictureInPicture, waitsForAgent: waitsForAgent
+            ),
             showsDetail: box.bounds.height >= 140
         )
         accessibilityValue = LiveStreamStatus.kind(player.phase)

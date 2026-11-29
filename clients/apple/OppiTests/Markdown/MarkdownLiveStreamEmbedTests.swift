@@ -182,6 +182,76 @@ struct MarkdownLiveStreamEmbedTests {
         scope.end()
     }
 
+    /// A tool row's live view keeps the last picture when the publish ends while the agent works,
+    /// says so over it at the same height, and plays the next publish by itself.
+    @Test(.timeLimit(.minutes(1)))
+    func aToolRowsLiveViewKeepsItsLastPictureWhileNothingPublishes() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            try mockJSONResponse(status: 404, json: #"{"error":"Not found"}"#, for: request)
+        }
+        let sockets = ScriptedStreamSockets()
+        let serverId = "sha256:embed-frozen"
+        let root = try await makeLiveStreamTestRoot(serverId: serverId, sockets: sockets)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.traitOverrides.appRootEnvironment = root
+        window.isHidden = false
+        let row = LiveStreamTimelineRowContentView(configuration: LiveStreamTimelineRowConfiguration(
+            tail: TimelineLiveStreamTail(stream: ToolLiveStream(name: "sim", label: "Simulator"), serverID: serverId)
+        ))
+        window.addSubview(row)
+        let view = try #require(row.allSubviews(of: NativeMarkdownLiveStreamView.self).first)
+        // The row at the height the timeline measures for it, as a self-sizing cell is.
+        func measuredHeight() -> CGFloat {
+            row.systemLayoutSizeFitting(
+                CGSize(width: 390, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        func layOut() {
+            row.frame = CGRect(x: 0, y: 100, width: 390, height: measuredHeight())
+            row.layoutIfNeeded()
+            view.setNeedsUpdateProperties()
+            view.updatePropertiesIfNeeded()
+        }
+        func settles(_ value: String) async -> Bool {
+            await waitForMainActorCondition(timeout: .seconds(5)) {
+                layOut()
+                return view.accessibilityValue == value
+            }
+        }
+        func shownWords() -> [String] {
+            view.allSubviews(of: UILabel.self).filter { label in
+                sequence(first: label as UIView, next: { $0 === view ? nil : $0.superview }).allSatisfy { !$0.isHidden }
+            }.compactMap(\.text)
+        }
+        let frames = try ScriptedStreamSockets.h264Frames()
+        layOut()
+
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true)
+        for frame in frames { socket.yield(frame) }
+        #expect(await settles("live"))
+        let liveHeight = measuredHeight()
+
+        socket.state(live: false)
+        #expect(await settles("frozen"))
+        #expect(shownWords() == ["Paused · waiting for the agent"], "\(shownWords())")
+        #expect(view.allSubviews(of: LiveStreamPictureView.self).allSatisfy { !$0.isHidden })
+        #expect(measuredHeight() == liveHeight, "the row keeps its height")
+
+        socket.state(live: true)
+        for frame in frames.prefix(2) { socket.yield(frame) }
+        #expect(await settles("live"))
+        #expect(shownWords() == ["Live"], "\(shownWords())")
+        #expect(sockets.count == 1)
+
+        row.removeFromSuperview()
+        hideTestWindow(window)
+        _ = await scope.settle()
+        scope.end()
+    }
+
     @Test func tappingAnEmbedOpensItsStreamOnTheDocumentsServer() {
         let (root, recorder) = makeRecordingAppRoot()
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

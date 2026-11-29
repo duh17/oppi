@@ -9,8 +9,8 @@ import UIKit
 /// lets go of the stream, which disconnects unless its view shows it.
 ///
 /// The window shows only the pictures the layer gets, so a state with words in place of a
-/// picture (Not live, Stopped, Can't play) draws them as a still (`LiveStreamPictureView
-/// .showCard`). Restore returns to the view it started from while that still shows the stream,
+/// picture (Paused, Not live, Stopped, Can't play) draws them as a still (`LiveStreamPictureView
+/// .showCard`): the window has no pill, so a frozen picture there says Paused in its place. Restore returns to the view it started from while that still shows the stream,
 /// and opens the stream's viewer otherwise.
 @MainActor
 final class LiveStreamPictureInPicture: NSObject {
@@ -104,9 +104,7 @@ final class LiveStreamPictureInPicture: NSObject {
         guard self.session === session else { return }
         self.session = nil
         session.starting?.cancel()
-        // A card stays only while no frame has replaced it; a playing stream is left alone,
-        // because a flush mid-stream fails the frames after it.
-        if session.picture.showsCard { session.picture.clear() }
+        // The player lets go of what the window kept: a card, or a paused picture no view shows.
         session.player.setPictureInPicture(false)
     }
 
@@ -119,9 +117,8 @@ final class LiveStreamPictureInPicture: NSObject {
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow(current) }
         }
-        let status = LiveStreamStatus(phase, name: session.player.name)
-        if let message = status.message {
-            session.picture.showCard(title: message, detail: status.detail, shape: session.player.pictureSize)
+        if let card = LiveStreamStatus.pictureInPictureCard(phase, name: session.player.name) {
+            session.picture.showCard(title: card.title, detail: card.detail, shape: session.player.pictureSize)
         }
     }
 }

@@ -27,22 +27,85 @@ struct LiveStreamPlayerTests {
         })
     }
 
+    /// A stream that was never live here says Not live in place of the picture. A publish that
+    /// ends after its pictures showed leaves the last one up with a word over it, through a
+    /// dropped socket too, and the next publish plays by itself.
     @Test(.timeLimit(.minutes(1)))
-    func aPublishShowsLiveAndItsEndSaysNotLive() async throws {
+    func aPublishThatEndsAfterItsPicturesShowedFreezesTheLastUntilTheNext() async throws {
         let sockets = ScriptedStreamSockets()
         let player = makePlayer(sockets)
+        // The player holds its picture weakly, as a view's: the test owns it.
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        let frames = try ScriptedStreamSockets.h264Frames()
         player.setActive(true)
         let socket = try await sockets.socket(0)
-        socket.hello(live: true)
+        socket.hello(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .notLive })
+        #expect(LiveStreamStatus(player.phase, name: "sim").message != nil, "words in place of a picture it never had")
+
+        socket.state(live: true)
         #expect(await waitForMainActorCondition { player.phase == .waiting })
-        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        for frame in frames { socket.yield(frame) }
         #expect(await waitForMainActorCondition { player.phase == .live })
         #expect(player.pictureSize == CGSize(width: 64, height: 64))
+
         socket.state(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .frozen })
+        let frozen = LiveStreamStatus(player.phase, name: "sim")
+        #expect(frozen.message == nil && frozen.pill != nil && !frozen.live, "the picture stays, with a word over it")
+        #expect(player.pictureSize == CGSize(width: 64, height: 64), "its box keeps the picture's shape")
+
+        // The socket drops while nothing publishes: the next one still finds the picture up.
+        socket.close()
+        #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        let second = try await sockets.socket(1)
+        second.hello(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .frozen })
+
+        second.state(live: true)
+        for frame in frames.prefix(2) { second.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        #expect(sockets.count == 2)
+        player.setActive(false)
+        #expect(second.closeCode == .goingAway)
+        #expect(player.phase == .idle)
+    }
+
+    /// The frozen picture goes with the view: back on screen while nothing publishes, it says
+    /// Not live. A pause by the owner does not end by itself, so it says Stopped rather than
+    /// keeping the picture as if it waited.
+    @Test(.timeLimit(.minutes(1)))
+    func goingOffScreenOrAPauseDropsTheFrozenPicture() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        let frames = try ScriptedStreamSockets.h264Frames()
+        player.setActive(true)
+        let first = try await sockets.socket(0)
+        first.hello(live: true)
+        for frame in frames { first.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        first.state(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .frozen })
+
+        player.setActive(false)
+        player.setActive(true)
+        let second = try await sockets.socket(1)
+        second.hello(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .notLive })
+
+        second.state(live: true)
+        for frame in frames.prefix(2) { second.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        second.state(live: false, paused: true)
+        #expect(await waitForMainActorCondition { player.phase == .paused })
+        second.state(live: false)
         #expect(await waitForMainActorCondition { player.phase == .notLive })
         player.setActive(false)
-        #expect(socket.closeCode == .goingAway)
-        #expect(player.phase == .idle)
     }
 
     /// A pause ends the publish but not the socket: the viewer says Stopped, holds no other
@@ -249,6 +312,63 @@ struct LiveStreamPlayerTests {
         #expect(socket.closeCode == .goingAway)
         #expect(player.phase == .idle)
         #expect(!player.isInPictureInPicture)
+    }
+
+    /// Picture in Picture's pause keeps the last picture for its window, not for a view that has
+    /// gone: closed with nothing showing the stream, it lets the picture go, so the view back on
+    /// screen says Not live rather than freezing on a frame from before it left.
+    @Test(.timeLimit(.minutes(1)))
+    func closingAPausedPictureInPictureLetsItsLastPictureGo() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let first = try await sockets.socket(0)
+        first.hello(live: true)
+        for frame in try ScriptedStreamSockets.h264Frames() { first.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+
+        player.setPictureInPicture(true)
+        player.setActive(false)
+        player.setPlaybackPaused(true)
+        player.setPictureInPicture(false)
+        player.setActive(true)
+        let second = try await sockets.socket(1)
+        second.hello(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .notLive })
+        player.setActive(false)
+    }
+
+    /// The window has no pill, so it says a frozen picture is paused on a card in its place.
+    /// Closed while the view still shows the stream, the card goes and leaves no frame to freeze
+    /// on: the view says Not live on the same socket.
+    @Test(.timeLimit(.minutes(1)))
+    func closingPictureInPictureOnItsPausedCardLeavesTheViewNotLive() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true)
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        player.setPictureInPicture(true)
+        socket.state(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .frozen })
+
+        // What the window draws for it (`LiveStreamPictureInPicture.follow`).
+        let card = try #require(LiveStreamStatus.pictureInPictureCard(player.phase, name: "sim"))
+        picture.showCard(title: card.title, detail: card.detail, shape: player.pictureSize)
+        #expect(picture.showsCard)
+        player.setPictureInPicture(false)
+        #expect(player.phase == .notLive)
+        #expect(!picture.showsCard)
+        #expect(sockets.count == 1 && socket.closeCode == nil)
+        player.setActive(false)
     }
 
     /// Picture in Picture's time is a visit of its own: the view's visit ends where it starts, and

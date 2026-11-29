@@ -45,7 +45,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - The stream is the one on the server the reply or note came from.
 - A tool that streams its work names the stream on its row, and an agent can put a stream under the call it runs with `oppi stream show <name>`. While the turn runs, the chat shows the stream live under the newest row that names it, with **Open**; when the turn ends, the view goes.
 - **Stop Stream**, in the viewer's **…** menu, asks first, then stops the stream on the server: the program publishing to it is disconnected and refused until someone resumes it. Every viewer of it shows **Stopped**, and the viewer offers **Resume**. A stop or resume from any device, or from `oppi stream pause|resume`, shows on every screen that shows the stream.
-- **Picture in Picture**, the button beside **…** in the viewer and an item in a live view's hold menu, plays the stream in a floating window over other sessions and other apps. Pause in the window disconnects and keeps the last picture; play connects again. The window says **Not live**, **Stopped** or **Can't play this stream** in place of the picture. Its restore button returns to the viewer, or opens it again. Closing the window disconnects. One stream plays in Picture in Picture at a time: starting another replaces it. A Mac without Picture in Picture offers neither.
+- **Picture in Picture**, the button beside **…** in the viewer and an item in a live view's hold menu, plays the stream in a floating window over other sessions and other apps. Pause in the window disconnects and keeps the last picture; play connects again. The window says **Paused**, **Not live**, **Stopped** or **Can't play this stream** in place of the picture. Its restore button returns to the viewer, or opens it again. Closing the window disconnects. One stream plays in Picture in Picture at a time: starting another replaces it. A Mac without Picture in Picture offers neither.
 - **Pin Stream**, in the same menu, keeps the stream on the **Pinned** screen, which says whether it is **Live**, **Not live**, or **Stopped**. A tap opens it. A stream link's hold menu and an iPad pane's menu pin it too.
 
 | It says | Meaning |
@@ -53,12 +53,13 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | **Live** | Pictures are arriving |
 | **Connecting…**, **Starting…** | The stream is opening, or waiting for its first picture |
 | **Reconnecting…** | The connection dropped, or a picture did not decode; Oppi tries again after a pause |
-| **Not live** | Nothing is publishing to the stream right now |
-| **Stopped** | The stream is paused: nothing can publish to it until **Resume** in the viewer, or `oppi stream resume <name>` |
+| **Paused** | The publish ended after this view showed it: the last picture stays until the next publish, which plays by itself. Under a tool row it says **Paused · waiting for the agent**. |
+| **Not live** | Nothing is publishing to the stream right now, and this view has no picture of it |
+| **Stopped** | The stream is stopped (`oppi stream pause`): nothing can publish to it until **Resume** in the viewer, or `oppi stream resume <name>` |
 | **Can't play this stream** | The device failed to decode the stream three times in a row, as with 10-bit or 4:4:4 HEVC. **Retry** tries again. |
 | **Stream removed**, **No stream named …**, **Live Streams is off** | Nothing to show. **Retry** tries again. |
 
-A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing. A stream in Picture in Picture stays connected until you close its window, even with the app in the background or locked. An image or PDF export of a reply or note shows a card with the stream's name instead.
+A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing, so a paused picture is gone when it comes back. A stream in Picture in Picture stays connected until you close its window, even with the app in the background or locked. An image or PDF export of a reply or note shows a card with the stream's name instead.
 
 ## Read a stream
 
