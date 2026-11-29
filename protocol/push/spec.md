@@ -55,26 +55,35 @@ All lengths are bytes. Base64url is RFC 4648 §5 without padding.
 
 | Offset | Length | Field |
 | --- | --- | --- |
-| 0 | 1 | `version` = `0x01` |
+| 0 | 1 | `version`, which names the AEAD suite: `0x01` ChaCha20-Poly1305, `0x02` AES-256-GCM |
 | 1 | 16 | `kid` |
 | 17 | 32 | `enc`: HPKE encapsulated key (the sender's ephemeral X25519 public key) |
 | 49 | 528 | `ct`: HPKE ciphertext of the 512-byte padded plaintext plus a 16-byte tag |
 | 577 | 64 | `sig`: Ed25519 signature |
 
 Total: **641 bytes**, **855** base64url characters. Every v1 envelope has exactly this
-length, so size reveals nothing about content.
+length, so size reveals nothing about content. Both suites append a 16-byte tag, so the
+layout and the length are the same whichever one sealed the envelope; the signature covers
+`version`, so nothing on the way can swap the suite.
 
 ### 2.1 Encryption
 
-HPKE (RFC 9180) base mode, single shot, with ciphersuite:
+HPKE (RFC 9180) base mode, single shot, with the ciphersuite `version` names:
 
 - KEM: DHKEM(X25519, HKDF-SHA256), `0x0020`.
 - KDF: HKDF-SHA256, `0x0001`.
-- AEAD: ChaCha20-Poly1305, `0x0003`.
+- AEAD: ChaCha20-Poly1305 `0x0003` for `version` `0x01`, AES-256-GCM `0x0002` for `version`
+  `0x02`.
 
-CryptoKit names this suite `HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`. The push public
-key is the raw 32-byte X25519 key (`Curve25519.KeyAgreement.PublicKey.rawRepresentation`).
-Both ends reject an all-zero X25519 shared secret (RFC 9180 §7.1.4).
+The server seals AES-256-GCM only: Bun's `node:crypto` has `aes-256-gcm` and no
+ChaCha20-Poly1305, so the server's suite cannot be the other one. The app opens both, so an
+app and a server that drifted apart still read each other's pushes: envelopes sealed before
+the switch are `0x01`. CryptoKit spells `0x01`
+`HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`, and `0x02` has no named constant there:
+`HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)`. The
+push public key is the raw 32-byte X25519 key
+(`Curve25519.KeyAgreement.PublicKey.rawRepresentation`). Both ends reject an all-zero X25519
+shared secret (RFC 9180 §7.1.4).
 
 - `info` = UTF-8 `oppi-push-envelope-v1`
 - `aad` = envelope bytes `[0, 17)` (`version || kid`)
@@ -148,12 +157,13 @@ state, and replay protection uses the envelope's `enc` (§2.5 step 7).
 
 In order. Any failure shows the fixed fallback (§4) and nothing from the push.
 
-1. `e` in the APNs payload decodes to exactly 641 bytes with `version` `0x01`.
+1. `e` in the APNs payload decodes to exactly 641 bytes with a `version` this app opens
+   (`0x01` or `0x02`).
 2. A push key with this `kid` exists on the phone. Its record names the paired server and
    holds that server's Ed25519 public key, checked against the pinned fingerprint when
    stored.
 3. `sig` verifies with that server's public key.
-4. HPKE open succeeds.
+4. HPKE open succeeds with the ciphersuite `version` names.
 5. Padding and JSON are valid and `v` is `1`.
 6. Freshness: `ts` is no more than 3,900 s old (relay TTL 3,600 s plus 300 s clock skew) and
    no more than 300 s in the future.
@@ -324,9 +334,9 @@ was revoked, or its registration was deleted.
 { "envelope": "<855 base64url chars>", "collapseId": "<22 base64url chars>", "ttl": 3600 }
 ```
 
-- `envelope`: required; must decode to exactly 641 bytes starting with `0x01`
-  (`413 envelope_size` otherwise, `400 bad_envelope` for a wrong version or alphabet). The
-  relay does not and cannot open it.
+- `envelope`: required; must decode to exactly 641 bytes starting with `0x01` or `0x02`
+  (`413 envelope_size` otherwise, `400 bad_envelope` for another byte or the wrong
+  alphabet). The relay does not and cannot open it.
 - `collapseId`: optional; keyed hash chosen by the server (§5).
 - `ttl`: optional seconds, 0-3600, default 3600.
 
@@ -566,7 +576,8 @@ removes them from Notification Center when it becomes active: they open nothing.
   "issuedAt": 1760000000000,
   "signature": "<base64url 64-byte P-256 r||s>",
   "liveActivity": true,
-  "events": ["blocked", "error", "notify", "pairing_approval", "device_enrolled"]
+  "events": ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+  "suites": ["chacha20-poly1305", "aes-256-gcm"]
 }
 ```
 
@@ -595,6 +606,15 @@ removes them from Notification Center when it becomes active: they open nothing.
   not know, and a stored registration without `events` is dropped until the phone registers
   again. Like `liveActivity`, it is outside the signature: removing an event only withholds
   pushes, as dropping them would.
+  `suites` (optional array of strings, `400` otherwise) lists the envelope AEAD suites the
+  app can open (§2.1). The server seals with `aes-256-gcm` and sends no alert to a device that
+  did not list it: the registration, its key, and its send token stay, so the phone gets
+  alerts again at its next registration, which it makes on every connection. An app older
+  than this field names no suite and therefore gets no alerts until it updates; the server
+  cannot seal the suite that app could read. Names the server does not know are dropped (a
+  newer app may list one), and omitting `suites` means none. Like `events`, it is outside
+  the signature: leaving a suite out only withholds alerts. Live Activity pushes carry no
+  envelope, so they do not depend on it.
 - **`DELETE /me/push-registration`** forgets the calling device's registration and asks
   the relay to delete its permission.
 - Revoking a device or rotating the owner token removes its registration in the same
@@ -739,7 +759,8 @@ per-device-and-session linkability; the attested flag; registration and permissi
 
 **Post-quantum:** out of scope for v1. The KEM is classical X25519, so someone who records
 envelopes today could read them with a future quantum computer. A post-quantum or hybrid KEM
-can return later as a new envelope `version`. The Ed25519 signature is classical too;
+can return later as a new envelope `version` (a new suite byte; the app already picks the
+ciphersuite from it). The Ed25519 signature is classical too;
 forging it would need a quantum computer at the time of the attack, so there is nothing to
 harvest.
 
@@ -759,21 +780,27 @@ another cloud, and the independent cryptographic review.
 (`cd server && npm run push:vectors:update`, which runs
 `protocol/push/scripts/generate-vectors.sh`, and `npm run push:canary -- --write-capture`):
 
-- `cryptokit-hpke.json`: HPKE ciphertexts sealed by CryptoKit to a test X25519 key; the server
-  suite opens them.
+- `cryptokit-hpke.json`: HPKE ciphertexts sealed by CryptoKit to a test X25519 key, in the
+  suite the server seals with (AES-256-GCM); the server suite opens them, and its
+  `recipient`/`other` test keys are the ones the canary run seals to.
 - `server-envelopes.json`: envelopes sealed and signed by the server code; the Apple tests
   verify and open them and check that each negative case fails for its named reason. Also the
   registration-signature bytes both sides must build.
 - `canary-capture.json`: APNs payloads the Node relay produced in the canary run; the Apple
   tests decrypt them back to the canaries and check that tampered, replayed, wrong-key, and
   oversized copies show the fallback. The last payload was sealed after the server forgot the
-  registration and the phone registered the same push key again; it must open too.
+  registration and the phone registered the same push key again; it must open too. These were
+  captured before the server moved to AES-256-GCM, so they are `version` `0x01`, and they stay
+  that way: they are the Apple tests' proof that the app still opens a suite the server no
+  longer seals with.
 
 Ordinary tests never rewrite them.
 
 The server's HPKE code (`server/src/push/hpke.ts`, Node's built-in `crypto` only) is also
-checked against RFC 9180 Appendix A.2.1, the official vector for this suite in base mode
-(`server/tests/fixtures/hpke-rfc9180-a2.json`).
+checked against the CFRG's published vector for this suite in base mode, mode 0, kem 32, kdf
+1, aead 2 (`server/tests/fixtures/hpke-cfrg-x25519-aes256gcm.json`). RFC 9180 Appendix A
+carries no X25519/AES-256-GCM vector (A.1 is X25519/AES-128-GCM, A.6 is P-521/AES-256-GCM);
+the fixture's source is the file the RFC's own appendix values come from.
 
 ## 8. Canary proof
 

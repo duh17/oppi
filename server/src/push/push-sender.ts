@@ -13,6 +13,7 @@ import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 type PushNotificationKind = EventTags<"server.push">["notification"];
 import type { PushEvent, PushRegistration, ServerConfig } from "../types.js";
 import { type PushPlaintext, type PushSubject, sealPushEnvelope } from "./envelope.js";
+import { PUSH_SEAL_SUITE } from "./suites.js";
 import {
   type LiveActivityPush,
   type LiveActivitySendResult,
@@ -319,18 +320,26 @@ export class PushSender {
 
   /**
    * Registrations that can receive pushes now: none while push is off. With `event`, only the
-   * phones that listed it.
+   * phones that listed it and can open this server's envelope suite, so a caller that offers an
+   * alert (the notify tool) never offers one only an older app could get. Live Activity pushes
+   * carry no envelope and list without `event`.
    */
   registrations(event?: PushEvent): PushRegistration[] {
     if (!this.relays()) return [];
     const registrations = this.storage.getPushRegistrations();
-    return event ? registrations.filter((entry) => entry.events.includes(event)) : registrations;
+    return event
+      ? registrations.filter(
+          (entry) => entry.events.includes(event) && entry.suites.includes(PUSH_SEAL_SUITE),
+        )
+      : registrations;
   }
 
   /**
    * Seal and send to one device within its budget. Prunes the registration when the primary
    * relay answers `410`. Never throws. Null, sending nothing, for a phone that did not list
-   * the event: it could show only the fixed fallback, so the relay never carries it.
+   * the event (it could show only the fixed fallback) or cannot open this server's envelope
+   * suite (an app that predates the suite; it registers again to get alerts), so the relay
+   * never carries a push that phone would show as the fallback.
    */
   async send(
     registration: PushRegistration,
@@ -340,6 +349,7 @@ export class PushSender {
     if (
       !relays ||
       !registration.events.includes(notification.event) ||
+      !registration.suites.includes(PUSH_SEAL_SUITE) ||
       !this.isCurrent(registration)
     ) {
       return null;

@@ -1,6 +1,6 @@
 /**
  * Relay API v1 (protocol/push/spec.md §3), adapter-agnostic: a WHATWG `Request` in, a
- * `Response` out. The relay checks envelope size and version and never opens one; it holds
+ * `Response` out. The relay checks envelope size and suite byte and never opens one; it holds
  * no decryption code. Live Activity pushes (spec §3.6) carry two validated counts in a fixed
  * template and nothing else.
  */
@@ -39,7 +39,12 @@ import { parseCertificate, pemToDer, type Certificate } from "./x509.js";
 
 export const ENVELOPE_BYTES = 641;
 export const ENVELOPE_BASE64URL_LENGTH = 855;
-const ENVELOPE_VERSION = 0x01;
+/**
+ * Byte 0 names the envelope's HPKE AEAD suite (protocol/push/spec.md §2.1): 0x01
+ * ChaCha20-Poly1305, 0x02 AES-256-GCM. Both tags are 16 bytes, so the size never varies. The
+ * relay knows the bytes and not their meaning, and cannot open either.
+ */
+const ENVELOPE_SUITE_BYTES: ReadonlySet<number> = new Set([0x01, 0x02]);
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_TTL_SECONDS = 3600;
 /** Pushes one client address may send a minute, before any send token is looked up. */
@@ -514,12 +519,15 @@ export function createRelayHandler(deps: RelayDeps): (
     ) {
       throw new HttpError(400, "bad_request");
     }
-    // Shape only: exact length and version byte. The relay cannot open the envelope.
+    // Shape only: exact length and a known suite byte. The relay cannot open the envelope.
     if (envelope.length !== ENVELOPE_BASE64URL_LENGTH) throw new HttpError(413, "envelope_size");
     const envelopeBytes = base64urlDecode(envelope);
     if (!envelopeBytes) throw new HttpError(400, "bad_envelope");
     if (envelopeBytes.length !== ENVELOPE_BYTES) throw new HttpError(413, "envelope_size");
-    if (envelopeBytes[0] !== ENVELOPE_VERSION) throw new HttpError(400, "bad_envelope");
+    const suite = envelopeBytes[0];
+    if (suite === undefined || !ENVELOPE_SUITE_BYTES.has(suite)) {
+      throw new HttpError(400, "bad_envelope");
+    }
 
     const authorization = await store.authorizePush(
       token.registrationId,

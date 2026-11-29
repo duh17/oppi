@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 import { verifyDeviceSignature } from "../storage/device-auth.js";
-import type { DevicePublicKey, PushEvent, PushRegistrationRequest } from "../types.js";
+import type { DevicePublicKey, PushEvent, PushRegistrationRequest, PushSuite } from "../types.js";
 import { PUSH_PUBLIC_KEY_BYTES, pushKeyId } from "./envelope.js";
 import { SettingValidationError, validateSetting } from "../settings/registry.js";
 
@@ -22,6 +22,7 @@ export type PushRegistrationCheck =
       sendToken: string;
       liveActivity: boolean;
       events: PushEvent[];
+      suites: PushSuite[];
     }
   | { ok: false; status: 400 | 401 | 409; error: string };
 
@@ -62,9 +63,11 @@ export function checkPushRegistration(input: {
   const { keyId, publicKey, sendToken, relay, issuedAt, signature } = body;
   let liveActivity: boolean;
   let events: PushEvent[];
+  let suites: PushSuite[];
   try {
     liveActivity = validateSetting("pushLiveActivity", body.liveActivity);
     events = validateSetting("pushEvents", body.events);
+    suites = validateSetting("pushSuites", body.suites);
   } catch (error) {
     if (!(error instanceof SettingValidationError)) throw error;
     return { ok: false, status: 400, error: error.message };
@@ -117,9 +120,10 @@ export function checkPushRegistration(input: {
   if (relay !== input.primaryRelay) {
     return { ok: false, status: 409, error: "relay_mismatch" };
   }
-  // `liveActivity` and `events` are outside the signature on purpose: flipping the card on
-  // gets refused at the relay, which holds the real tokens, and dropping the card or an event
-  // only withholds pushes, which a proxy could already do by dropping the request.
+  // `liveActivity`, `events`, and `suites` are outside the signature on purpose: flipping the
+  // card on gets refused at the relay, which holds the real tokens, and dropping the card, an
+  // event, or a suite only withholds pushes, which a proxy could already do by dropping the
+  // request.
   return {
     ok: true,
     keyId,
@@ -127,5 +131,6 @@ export function checkPushRegistration(input: {
     sendToken,
     liveActivity,
     events,
+    suites,
   };
 }

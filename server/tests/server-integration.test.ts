@@ -1544,6 +1544,7 @@ describe("push registration API", () => {
       issuedAt,
       signature: signature.toString("base64url"),
       events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+      suites: ["aes-256-gcm"],
     };
   }
 
@@ -1598,6 +1599,22 @@ describe("push registration API", () => {
     expect(liveActivity()).toBeUndefined();
     expect(
       (await put("/me/push-registration", { ...signedRegistration(), liveActivity: "yes" })).status,
+    ).toBe(400);
+  });
+
+  it("records the envelope suites the app opens, and rejects a non-array", async () => {
+    const suites = () =>
+      storage.getPushRegistrations().find((entry) => entry.deviceId === deviceId)?.suites;
+    expect((await put("/me/push-registration", signedRegistration())).status).toBe(200);
+    expect(suites()).toEqual(["aes-256-gcm"]);
+    // An app that names none is stored: the server just sends it no alert.
+    expect(
+      (await put("/me/push-registration", { ...signedRegistration(), suites: [] })).status,
+    ).toBe(200);
+    expect(suites()).toEqual([]);
+    expect(
+      (await put("/me/push-registration", { ...signedRegistration(), suites: "aes-256-gcm" }))
+        .status,
     ).toBe(400);
   });
 

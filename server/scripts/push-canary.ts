@@ -399,6 +399,7 @@ async function runCanary(
         publicKey: vectors.recipient.publicKey,
         sendToken: phone.sendToken,
         events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+        suites: ["aes-256-gcm"],
       });
       return phone;
     };

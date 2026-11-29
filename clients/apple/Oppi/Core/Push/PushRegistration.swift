@@ -370,7 +370,8 @@ final class PushRegistration {
             issuedAt: issuedAt,
             signature: signature.base64URLEncodedString,
             liveActivity: liveActivity,
-            events: PushPlaintext.Event.allCases.map(\.rawValue)
+            events: PushPlaintext.Event.allCases.map(\.rawValue),
+            suites: PushEnvelope.suites
         ))
         guard Self.isEnabled(serverId: serverId) else {
             // Turned off while the server heard this, maybe after `disable` told it to forget:
@@ -615,6 +616,10 @@ struct PushRegistrationRequest: Encodable, Equatable, Sendable {
     /// The plaintext events this app can open; the server sends no other. Outside the signature:
     /// leaving one out only withholds alerts.
     let events: [String]
+    /// The envelope AEAD suites this app can open; the server seals with one of them and sends no
+    /// alert to a device that did not name it. Outside the signature: leaving one out only
+    /// withholds alerts.
+    let suites: [String]
 }
 
 struct PushRegistrationResponse: Decodable, Equatable, Sendable {

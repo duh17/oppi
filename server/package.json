@@ -119,7 +119,6 @@
     "@earendil-works/pi-mcp": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
-    "@noble/ciphers": "2.4.0",
     "jiti": "2.7.0",
     "ws": "8.23.0"
   },

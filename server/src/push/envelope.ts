@@ -1,6 +1,6 @@
 /**
- * Push envelope v1 (protocol/push/spec.md §2): HPKE (DHKEM(X25519), HKDF-SHA256,
- * ChaCha20-Poly1305) encryption to the phone's push key, signed with the server's Ed25519
+ * Push envelope v1 (protocol/push/spec.md §2): HPKE (DHKEM(X25519), HKDF-SHA256, and the AEAD
+ * suite that byte 0 names) encryption to the phone's push key, signed with the server's Ed25519
  * identity key.
  *
  * `SealedPushEnvelope` is the only thing the relay client sends, and only
@@ -8,10 +8,19 @@
  */
 
 import { createHash, sign as signEd25519, type KeyObject } from "node:crypto";
-import type { ProgramStatusKind, SessionPushEvent } from "../types.js";
+import type { ProgramStatusKind, PushSuite, SessionPushEvent } from "../types.js";
 import { HPKE_TAG_BYTES, HPKE_X25519_KEY_BYTES, hpkeSeal } from "./hpke.js";
+import { PUSH_SEAL_SUITE } from "./suites.js";
 
-export const PUSH_ENVELOPE_VERSION = 0x01;
+/**
+ * Envelope byte 0: the HPKE AEAD suite (spec §2.1). ChaCha20-Poly1305 and AES-256-GCM both
+ * append a 16-byte tag, so the layout and the 641-byte length are the same for both. The
+ * signature covers this byte, so nothing on the way can swap a suite.
+ */
+export const PUSH_ENVELOPE_SUITE_BYTES: Record<PushSuite, number> = {
+  "chacha20-poly1305": 0x01,
+  "aes-256-gcm": 0x02,
+};
 export const PUSH_KEY_ID_BYTES = 16;
 /** Raw X25519 push public key and HPKE `enc`. */
 export const PUSH_PUBLIC_KEY_BYTES = HPKE_X25519_KEY_BYTES;
@@ -23,7 +32,7 @@ const PUSH_SIGNATURE_BYTES = 64;
 export const PUSH_HEADER_BYTES = 1 + PUSH_KEY_ID_BYTES;
 export const PUSH_CIPHERTEXT_OFFSET = PUSH_HEADER_BYTES + PUSH_ENC_BYTES;
 export const PUSH_SIGNED_BYTES = PUSH_CIPHERTEXT_OFFSET + PUSH_CIPHERTEXT_BYTES;
-/** 641 bytes: `version || kid || enc || ct || sig`. */
+/** 641 bytes: `suite || kid || enc || ct || sig`. */
 export const PUSH_ENVELOPE_BYTES = PUSH_SIGNED_BYTES + PUSH_SIGNATURE_BYTES;
 
 export const PUSH_HPKE_INFO = Buffer.from("oppi-push-envelope-v1", "utf8");
@@ -172,7 +181,7 @@ export function sealPaddedPlaintext(input: {
   }
 
   const header = Buffer.alloc(PUSH_HEADER_BYTES);
-  header[0] = PUSH_ENVELOPE_VERSION;
+  header[0] = PUSH_ENVELOPE_SUITE_BYTES[PUSH_SEAL_SUITE];
   Buffer.from(pushKeyId(recipientPublicKey), "base64url").copy(header, 1);
 
   const { enc, ciphertext } = hpkeSeal({

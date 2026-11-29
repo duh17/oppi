@@ -182,6 +182,7 @@ struct PushSendPermissionTests {
         private var _registrations = 0
         private var _sentTokens: [String] = []
         private var _sentEvents: [[String]] = []
+        private var _sentSuites: [[String]] = []
         private var _sentLiveActivity: [Bool] = []
         private var _deletedPermissions: [String] = []
         private var _deletedRegistrations: [String] = []
@@ -198,6 +199,7 @@ struct PushSendPermissionTests {
         var registrations: Int { lock.withLock { _registrations } }
         var sentTokens: [String] { lock.withLock { _sentTokens } }
         var sentEvents: [[String]] { lock.withLock { _sentEvents } }
+        var sentSuites: [[String]] { lock.withLock { _sentSuites } }
         /// Each registration's `liveActivity`: whether the server should drive this phone's card.
         var sentLiveActivity: [Bool] { lock.withLock { _sentLiveActivity } }
         var deletedPermissions: [String] { lock.withLock { _deletedPermissions } }
@@ -260,9 +262,11 @@ struct PushSendPermissionTests {
                 let json = try JSONSerialization.jsonObject(with: Self.body(of: request)) as? [String: Any]
                 let token = json?["sendToken"] as? String ?? ""
                 let events = json?["events"] as? [String] ?? []
+                let suites = json?["suites"] as? [String] ?? []
                 let refused = lock.withLock {
                     _sentTokens.append(token)
                     _sentEvents.append(events)
+                    _sentSuites.append(suites)
                     _sentLiveActivity.append(json?["liveActivity"] as? Bool ?? false)
                     return _everySendTokenGone || _goneSendTokens.contains(token)
                 }
@@ -458,6 +462,17 @@ struct PushSendPermissionTests {
             try await connect()
 
             #expect(backend.sentEvents == [["blocked", "error", "notify", "pairing_approval", "device_enrolled"]])
+        }
+    }
+
+    /// The server seals with the suite the phone names (spec section 5), so a phone that forgot
+    /// to name the one the server uses would get no alerts at all.
+    @Test func registrationListsEveryEnvelopeSuiteTheExtensionOpens() async throws {
+        try await withBackend {
+            try storeRelayRegistration("r_A")
+            try await connect()
+
+            #expect(backend.sentSuites == [["chacha20-poly1305", "aes-256-gcm"]])
         }
     }
 

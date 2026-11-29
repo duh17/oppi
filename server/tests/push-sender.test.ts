@@ -71,6 +71,7 @@ describe("PushSender", () => {
       publicKey: vectors.recipient.publicKey,
       sendToken: "osp1.r_a.p_a.secret-a",
       events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+      suites: ["aes-256-gcm"],
     });
   });
 
@@ -157,6 +158,37 @@ describe("PushSender", () => {
     ).toBeNull();
     expect(calls).toHaveLength(0);
     expect(await push.send(registration, notification)).toEqual({ status: "delivered" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("seals and relays nothing for a registration that cannot open the server's suite", async () => {
+    storage.mutateConfig(() => ({ push: { mode: "relay", relays: [PRIMARY] } }));
+    const [registered] = storage.getPushRegistrations();
+    if (!registered) throw new Error("missing registration");
+    // An app older than the suites field, or one that only lists ChaCha20-Poly1305.
+    storage.setPushRegistration({ ...registered, suites: [] });
+    const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+    const push = sender(fetchImpl);
+    const [chachaOnly] = push.registrations();
+    if (!chachaOnly) throw new Error("missing registration");
+    // Alert callers list no such phone, so nothing offers it an alert (the notify tool).
+    expect(push.registrations(notification.event)).toEqual([]);
+    expect(await push.send(chachaOnly, notification)).toBeNull();
+    expect(calls).toHaveLength(0);
+
+    storage.setPushRegistration({ ...registered, suites: ["chacha20-poly1305"] });
+    const [unsupported] = push.registrations();
+    if (!unsupported) throw new Error("missing registration");
+    expect(push.registrations(notification.event)).toEqual([]);
+    expect(await push.send(unsupported, notification)).toBeNull();
+    expect(calls).toHaveLength(0);
+
+    // Naming the suite the server seals with is enough.
+    storage.setPushRegistration({ ...registered, suites: ["aes-256-gcm"] });
+    const [supported] = push.registrations();
+    if (!supported) throw new Error("missing registration");
+    expect(push.registrations(notification.event)).toEqual([supported]);
+    expect(await push.send(supported, notification)).toEqual({ status: "delivered" });
     expect(calls).toHaveLength(1);
   });
 
@@ -337,6 +369,7 @@ describe("PushSender", () => {
         sendToken: "osp1.r_a.p_a.secret-a",
         liveActivity: true,
         events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+        suites: ["aes-256-gcm"],
       });
       return new PushSender(storage, {
         signingKey: signing.privateKey,
@@ -546,6 +579,7 @@ describe("PushSender", () => {
         sendToken: "osp1.r_a.p_a.secret-a",
         ...(liveActivity ? { liveActivity: true } : {}),
         events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+        suites: ["aes-256-gcm"],
       });
       return new PushSender(storage, {
         signingKey: signing.privateKey,

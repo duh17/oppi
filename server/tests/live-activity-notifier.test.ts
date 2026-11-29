@@ -20,6 +20,7 @@ const phone: PushRegistration = {
   registeredAt: 0,
   liveActivity: true,
   events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+  suites: ["aes-256-gcm"],
 };
 
 const ipad: PushRegistration = { ...phone, deviceId: "d_ipad", sendToken: "osp1.r.p.i" };

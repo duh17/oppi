@@ -68,10 +68,67 @@ struct PushEnvelopeTests {
         let key = try Self.keyLookup(vectors)
         #expect(!vectors.valid.isEmpty)
         for vector in vectors.valid {
+            let bytes = try #require(Data(base64URLEncoded: vector.envelope))
+            // The server seals AES-256-GCM now; byte 0 says so, and the signature covers it.
+            #expect(bytes[bytes.startIndex] == PushEnvelope.Suite.aes256Gcm.rawValue, "\(vector.name)")
             let opened = try PushEnvelopeOpener.open(base64url: vector.envelope, now: Self.now(vectors), key: key)
             #expect(opened.plaintext == (try Self.expectedPlaintext(vector.name)), "\(vector.name)")
             #expect(opened.serverId == Self.serverId)
         }
+    }
+
+    /// App and server versions drift: envelopes sealed before the server moved to AES-256-GCM
+    /// are still ChaCha20-Poly1305, and byte 0 picks the suite rather than the app assuming one.
+    @Test func opensBothSuitesTheEnvelopeCanName() throws {
+        struct Capture: Decodable {
+            let now: Double
+            let serverPublicKey: String
+            let apnsPayloads: [String]
+        }
+        let capture = try JSONDecoder().decode(
+            Capture.self,
+            from: ProtocolFixtures.data("push/vectors/canary-capture.json")
+        )
+        struct Payload: Decodable { let e: String }
+        let chacha = try JSONDecoder().decode(
+            Payload.self,
+            from: Data(try #require(capture.apnsPayloads.first).utf8)
+        ).e
+        let chachaBytes = try #require(Data(base64URLEncoded: chacha))
+        // This capture is the only ChaCha20-Poly1305 envelope the tests hold: regenerating it
+        // (push:canary --write-capture) makes it AES-256-GCM and this test lose its other suite.
+        #expect(
+            chachaBytes[chachaBytes.startIndex] == PushEnvelope.Suite.chacha20Poly1305.rawValue,
+            "the canary capture must stay ChaCha20-Poly1305 while the app still opens version 0x01"
+        )
+
+        let aes = try #require(try Self.vectors().valid.first).envelope
+        let aesBytes = try #require(Data(base64URLEncoded: aes))
+        #expect(aesBytes[aesBytes.startIndex] == PushEnvelope.Suite.aes256Gcm.rawValue)
+
+        let chachaKeyId = try #require(Data(base64URLEncoded: try Self.vectors().recipient.keyId))
+        let chachaMaterial = PushKeyMaterial(
+            privateKey: try #require(
+                Data(base64URLEncoded: try Self.vectors().recipient.privateKey)
+            ),
+            serverPublicKey: try #require(Data(base64URLEncoded: capture.serverPublicKey)),
+            serverId: Self.serverId
+        )
+        let openedChaCha = try PushEnvelopeOpener.open(
+            base64url: chacha,
+            now: Date(timeIntervalSince1970: capture.now / 1000),
+            key: { $0 == chachaKeyId ? chachaMaterial : nil }
+        )
+        #expect(openedChaCha.plaintext.v == 1)
+        let vectors = try Self.vectors()
+        let openedAES = try PushEnvelopeOpener.open(
+            base64url: aes,
+            now: Self.now(vectors),
+            key: try Self.keyLookup(vectors)
+        )
+        #expect(openedAES.plaintext.v == 1)
+        // The wire names the server knows (server/src/push/suites.ts).
+        #expect(Set(PushEnvelope.suites) == ["chacha20-poly1305", "aes-256-gcm"])
     }
 
     @Test func rejectsEveryInvalidEnvelopeForItsReason() throws {

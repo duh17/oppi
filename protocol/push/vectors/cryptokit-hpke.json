@@ -1,26 +1,26 @@
 {
   "_meta" : {
-    "description" : "HPKE DHKEM(X25519)/HKDF-SHA256/ChaCha20-Poly1305 messages sealed by CryptoKit with the push envelope v1 info. Test keys only.",
+    "description" : "HPKE DHKEM(X25519)/HKDF-SHA256/AES-256-GCM messages sealed by CryptoKit with the push envelope v1 info. Test keys only.",
     "generator" : "protocol/push/scripts/cryptokit-vectors.swift",
-    "suite" : "Curve25519_SHA256_ChachaPoly"
+    "suite" : "Curve25519_HKDF_SHA256/HKDF_SHA256/AES_GCM_256"
   },
   "cases" : [
     {
       "aad" : "Ae7diD2gqUUVk9wKOOWD-3c",
-      "ciphertext" : "UxVzaLW0y4hW1_wFEpP9SN6d9ptgj3nOi9lL7_L08DO6kBKoo_P20FoQkf9l7eqJRmGyOQ",
-      "enc" : "kTAELIrq2BDwdyX7CKWYlDeTBKymUSKv6FiT6uF80jo",
+      "ciphertext" : "eGtS2OuxKe-YsXObVLpFnfyhK7QyaYKoSeE_SB4T1hXhRjs_7YqSC0oLCX4UJeeWXBjuzg",
+      "enc" : "sgHcqn7Z4xI3FmvlJW8te0QM4JZsJYgcyye1trM5Dhg",
       "plaintext" : "eyJ2IjoxLCJub3RlIjoic2VhbGVkIGJ5IENyeXB0b0tpdCJ9"
     },
     {
       "aad" : "Ae7diD2gqUUVk9wKOOWD-3c",
-      "ciphertext" : "NnO9-pPXZQbGw0cOMqa1RqMoaWl0",
-      "enc" : "2rM-MAEBAEdoxDmLMj9Omx7Tf-yi1WbQ0uCvQ7WOmHM",
+      "ciphertext" : "OS98b__JwraFpHJq8nZksVGWccZl",
+      "enc" : "qV9hF8I5FDsUiBYqtwnRZUXFTOce8pfsal9EsWdmUHQ",
       "plaintext" : "c2hvcnQ"
     },
     {
       "aad" : "Ae7diD2gqUUVk9wKOOWD-3c",
-      "ciphertext" : "oNJ4UfWJaiYubpP9qumaak90WhAOagPSqAc0gD_iBw2JTdRmPYU6UwafZDkc9BeY9taTbP4bKzSQRwqjIBxsUj-Cf8caEftRSvm6qEomwcSwheS14uLdT8OfXPKmoKOqzwloECwZseHAFgBpAhA48oLuofby-GDlKRjTuMbHaeKlhj_d8M3eG8u6bivgIbV1uVLzE47Se1dXvTIWTSZfFQRMlejhQQ4dZcWsKSOxPh4jGZdzj8ncBXz9nclhsDmauWpZRoveugVsrm5oSjgwCSJsCxgD7-w3pcXv56ZF8bE3di1CSeM6vl_b8EoktW8Z7iavaqbmeHlz8salar1jb0U-ByQntoKbbrkvPB6nSqZV6xYnMgxQl9wZ9VfNaFHtDY6pVGdwEuxDP8Wojbig3TRcPrJtIc6QGPf04MehXcETFBtRb00DjPajTXzUdTv-4AOjGDEE4a-fOL5eo_WPlJNY2HKAXWJTgJMIt2CJsGrjaOvfrzfaLdIxfoVnVvlHZn-FGYHmnUzWTXrvvIEnWRHu4zFpLxB8YK0v3e8WtlDZOjqcj2RfRFeTs2AZL4vh48KSKFK2fhGTle_Dr_wu-cMRIw-vHX22kwBd9rwWR6qKwLWQTiVxXVz7gIY0wf2n-kUhzVDvuaIN17ryCAlY18G2M3lG7JEF6Tm3EpbuLgtd3Eh9QmoMU6LHMqE1on01",
-      "enc" : "HZvyc7CXi5jEZgW0h4_XRtII5Sq6rCLIh7Ted4DlVjw",
+      "ciphertext" : "MLOJb-o-157bT8DfnQSiXZ8m7fkJDI9PBes1Aqriw_HnRK_iRR_qmdgCJl7XVuPTLC7VajtK_8y0zgntc4Vfh1x8vmUbCKB_aHbt_avzk_FHXP4W0UJ4p6bGm_4IUwLbLn52QBxCtTdN274bc1JD9ykZW6cS_pMnuyJ1N_y8FcIMfOH429j03pWnYBELxPtg9hxbeknMEIAmLcpiN43Gf8B66vYFzYHWImVVkUbZAjjk-uX0NeMCo9mWi9XGAU5ENOtSHs7MYwIqrPB1qEzevXRbYiWbi-LFncs8WxCKeYemhLqtadDAFoRWHeT-f78-sLdKEtft19lmbfHKK2J_HJidgvo3Ni6Iz6mxmuPUvcl6GHE_yc2Crve9vvvShRxPeTK4CerLwqxZAvoeHRYfLmRspl1vfm1j7xV8NS6JIP-K-LRljc2H0bgs_nd48jIL5HXI-gkNijTfbw-O8MpVVxA5qcqhBiDtIoyYS0fZvcUK6xG259xRHrGmLkNA5BuQLhYI5w2CQcftvQNXPU6gSGeKXHoXRKrZjzS83Af_otNNruRf6r8iVYOSML0gMSKrFB_13n4QXUQol6hgDGyX1BpwOlB1rW6XQe3Ox1cD0Z_9IGX4UjtBwBHUL5yhBmQtjm9Q1Kfji1AyL01oOq3j2tOi1fWT6f7Jb3wNiUCKp4ODDMxbfklJS3hmYaqWgGRq",
+      "enc" : "aw7JpihoC5uXPVpR748vn18RPuOuTsY3FtpTgtIJmUE",
       "plaintext" : "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg"
     }
   ],

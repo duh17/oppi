@@ -61,6 +61,23 @@ describe("push registration signature", () => {
     ).toMatchObject({ ok: true, events: ["notify", "blocked"] });
   });
 
+  it("keeps the suites this server knows and ignores the rest", () => {
+    expect(
+      signedRegistration({
+        events: ["blocked"],
+        suites: ["aes-256-gcm", "rot13", "aes-256-gcm", "chacha20-poly1305"],
+      }),
+    ).toMatchObject({ ok: true, suites: ["aes-256-gcm", "chacha20-poly1305"] });
+  });
+
+  it("accepts a registration that names no suites, which then gets no alert", () => {
+    expect(signedRegistration({ events: ["blocked"] })).toMatchObject({ ok: true, suites: [] });
+    expect(signedRegistration({ events: ["blocked"], suites: "aes-256-gcm" })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+  });
+
   it("refuses a registration that does not list its events", () => {
     expect(signedRegistration()).toMatchObject({ ok: false, status: 400 });
     expect(signedRegistration({ events: "blocked" })).toMatchObject({ ok: false, status: 400 });
@@ -131,6 +148,7 @@ describe("push registration storage", () => {
       publicKey: "pk",
       sendToken,
       events: ["blocked"],
+      suites: ["aes-256-gcm"],
     });
   }
 

@@ -74,9 +74,9 @@ export async function call(
   };
 }
 
-export function fakeEnvelope(version = 0x01, length = 641): string {
+export function fakeEnvelope(suite = 0x02, length = 641): string {
   const bytes = randomBytes(length);
-  bytes[0] = version;
+  bytes[0] = suite;
   return bytes.toString("base64url");
 }
 
@@ -334,12 +334,21 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
       expect(Number(sent?.headers["apns-expiration"])).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) + 3590);
     });
 
+    it("relays an envelope sealed with either suite byte", async () => {
+      // A push sealed before the server moved to AES-256-GCM must still reach the phone.
+      const sendToken = await mintSendToken(harness, await registerUnattested(harness));
+      for (const suite of [0x01, 0x02]) {
+        const res = await call(harness, "POST", "/v1/push", { bearer: sendToken, body: { envelope: fakeEnvelope(suite) } });
+        expect(res.status).toBe(200);
+      }
+    });
+
     it("accepts only exact v1 envelopes and known fields", async () => {
       const sendToken = await mintSendToken(harness, await registerUnattested(harness));
       const push = (body: unknown) => call(harness, "POST", "/v1/push", { bearer: sendToken, body });
-      expect((await push({ envelope: fakeEnvelope(0x01, 642) })).json.error).toBe("envelope_size");
-      expect((await push({ envelope: fakeEnvelope(0x01, 640) })).json.error).toBe("envelope_size");
-      expect((await push({ envelope: fakeEnvelope(0x02) })).json.error).toBe("bad_envelope");
+      expect((await push({ envelope: fakeEnvelope(0x02, 642) })).json.error).toBe("envelope_size");
+      expect((await push({ envelope: fakeEnvelope(0x02, 640) })).json.error).toBe("envelope_size");
+      expect((await push({ envelope: fakeEnvelope(0x03) })).json.error).toBe("bad_envelope");
       expect((await push({ envelope: `+${fakeEnvelope().slice(1)}` })).json.error).toBe("bad_envelope");
       expect((await push({ envelope: fakeEnvelope(), title: "plaintext" })).json.error).toBe("unknown_field");
       expect((await push({ envelope: fakeEnvelope(), ttl: 3601 })).status).toBe(400);

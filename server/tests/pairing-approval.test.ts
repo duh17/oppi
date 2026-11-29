@@ -512,6 +512,7 @@ describe("new-device alerts", () => {
       publicKey: vectors[which].publicKey,
       sendToken,
       events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+      suites: ["aes-256-gcm"],
     });
   }
 

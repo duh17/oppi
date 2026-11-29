@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   PUSH_ENVELOPE_BYTES,
+  PUSH_ENVELOPE_SUITE_BYTES,
   PUSH_MAX_PLAINTEXT_JSON_BYTES,
   encodePushPlaintextJSON,
   pushKeyId,
@@ -12,6 +13,7 @@ import {
   type PushPlaintext,
 } from "../src/push/envelope.js";
 import { hpkeOpen } from "../src/push/hpke.js";
+import { PUSH_SEAL_SUITE } from "../src/push/suites.js";
 import { openPushEnvelopeForTest } from "./helpers/push-envelope-open.js";
 
 const vectorsDir = path.resolve(
@@ -81,6 +83,9 @@ describe("sealPushEnvelope", () => {
     });
     expect(Buffer.from(short, "base64url")).toHaveLength(PUSH_ENVELOPE_BYTES);
     expect(Buffer.from(long, "base64url")).toHaveLength(PUSH_ENVELOPE_BYTES);
+    // Byte 0 names the AEAD suite; both suites append a 16-byte tag, so the length never moves.
+    expect(Buffer.from(short, "base64url")[0]).toBe(PUSH_ENVELOPE_SUITE_BYTES[PUSH_SEAL_SUITE]);
+    expect(PUSH_SEAL_SUITE).toBe("aes-256-gcm");
 
     const opened = openPushEnvelopeForTest(short, { recipientPrivateKey, serverPublicKey });
     expect(opened).toEqual(plaintext({ subtitle: "a" }));

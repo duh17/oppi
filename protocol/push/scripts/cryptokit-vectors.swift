@@ -1,6 +1,8 @@
 // CryptoKit side of the push test vectors (protocol/push/spec.md §7).
-// Seals HPKE messages with the envelope v1 parameters to a fixed test X25519 key.
-// The server suite must open them. Run through generate-vectors.sh.
+// Seals HPKE messages with the envelope v1 parameters to a fixed test X25519 key, using the
+// suite the server seals with (byte 0 = 0x02, AES-256-GCM). The server must open them. The
+// app's other suite, ChaCha20-Poly1305, is covered by the older canary capture.
+// Run through generate-vectors.sh.
 import CryptoKit
 import Foundation
 
@@ -14,7 +16,9 @@ func base64url(_ data: Data) -> String {
 // Test-only private keys. Never use these keys outside tests.
 let recipientRaw = Data((0..<32).map { UInt8($0) })
 let otherRaw = Data((0..<32).map { UInt8(0xff - $0) })
-let suite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
+// DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM. CryptoKit has no named constant
+// for this pair; the initializer builds it.
+let suite = HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)
 let info = Data("oppi-push-envelope-v1".utf8)
 
 func keyId(_ publicKey: Data) -> Data { Data(SHA256.hash(data: publicKey).prefix(16)) }
@@ -39,9 +43,9 @@ for message in ["{\"v\":1,\"note\":\"sealed by CryptoKit\"}", "short", String(re
 
 let output: [String: Any] = [
     "_meta": [
-        "description": "HPKE DHKEM(X25519)/HKDF-SHA256/ChaCha20-Poly1305 messages sealed by CryptoKit with the push envelope v1 info. Test keys only.",
+        "description": "HPKE DHKEM(X25519)/HKDF-SHA256/AES-256-GCM messages sealed by CryptoKit with the push envelope v1 info. Test keys only.",
         "generator": "protocol/push/scripts/cryptokit-vectors.swift",
-        "suite": "Curve25519_SHA256_ChachaPoly",
+        "suite": "Curve25519_HKDF_SHA256/HKDF_SHA256/AES_GCM_256",
     ],
     "info": base64url(info),
     "recipient": [

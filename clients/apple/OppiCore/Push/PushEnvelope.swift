@@ -2,11 +2,45 @@ import CryptoKit
 import Foundation
 
 /// Push envelope v1 (protocol/push/spec.md §2): HPKE ciphertext (DHKEM(X25519), HKDF-SHA256,
-/// ChaCha20-Poly1305) signed by the paired
+/// and the AEAD suite byte 0 names) signed by the paired
 /// server's Ed25519 identity key. Opened only on this device, by the Notification Service
 /// Extension; the relay and APNs carry it without the key.
 enum PushEnvelope {
-    static let version: UInt8 = 0x01
+    /// Byte 0: the envelope's version, which also names the HPKE AEAD suite (spec §2.1). Both
+    /// suites append a 16-byte tag, so an envelope is 641 bytes either way, and the signature
+    /// covers this byte. A server and an app that drifted apart still read each other's pushes.
+    enum Suite: UInt8, CaseIterable, Sendable {
+        /// Every envelope sealed before the server moved to AES-256-GCM.
+        case chacha20Poly1305 = 0x01
+        case aes256Gcm = 0x02
+
+        var ciphersuite: HPKE.Ciphersuite {
+            switch self {
+            case .chacha20Poly1305:
+                return .Curve25519_SHA256_ChachaPoly
+            case .aes256Gcm:
+                // CryptoKit has no named constant for X25519 with AES-GCM; the initializer
+                // builds DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM.
+                return HPKE.Ciphersuite(
+                    kem: .Curve25519_HKDF_SHA256,
+                    kdf: .HKDF_SHA256,
+                    aead: .AES_GCM_256
+                )
+            }
+        }
+
+        /// Its name in `PUT /me/push-registration` `suites`.
+        var name: String {
+            switch self {
+            case .chacha20Poly1305: "chacha20-poly1305"
+            case .aes256Gcm: "aes-256-gcm"
+            }
+        }
+    }
+
+    /// The suites this app opens, as the registration lists them.
+    static var suites: [String] { Suite.allCases.map(\.name) }
+
     static let keyIdLength = 16
     static let encapsulatedKeyLength = 32
     static let paddedPlaintextLength = 512
@@ -18,7 +52,6 @@ enum PushEnvelope {
 
     static let hpkeInfo = Data("oppi-push-envelope-v1".utf8)
     static let signatureLabel = Data("oppi-push-envelope-v1-sig".utf8) + Data([0])
-    static let ciphersuite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
 
     /// Pushes older than the relay's longest TTL, plus clock skew, are stale.
     static let maxAge: TimeInterval = 3600 + 300
@@ -259,9 +292,9 @@ enum PushEnvelopeOpener {
         guard let bytes = Data(base64URLEncoded: envelope), bytes.count == PushEnvelope.length else {
             throw .size
         }
-        guard bytes[bytes.startIndex] == PushEnvelope.version else { throw .version }
-
         let base = bytes.startIndex
+        guard let suite = PushEnvelope.Suite(rawValue: bytes[base]) else { throw .version }
+
         let header = bytes[base..<(base + PushEnvelope.headerLength)]
         let keyId = Data(bytes[(base + 1)..<(base + PushEnvelope.headerLength)])
         let encStart = base + PushEnvelope.headerLength
@@ -283,7 +316,7 @@ enum PushEnvelopeOpener {
             let privateKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: material.privateKey)
             var recipient = try HPKE.Recipient(
                 privateKey: privateKey,
-                ciphersuite: PushEnvelope.ciphersuite,
+                ciphersuite: suite.ciphersuite,
                 info: PushEnvelope.hpkeInfo,
                 encapsulatedKey: encapsulatedKey
             )

@@ -917,6 +917,7 @@ describe("PUT /me/push-registration after the relay retired a send token", () =>
           issuedAt,
           signature: signature.toString("base64url"),
           events: ["blocked"],
+          suites: ["aes-256-gcm"],
         }) as never,
         res: res as never,
         principal: { kind: "device", deviceId: enrolled!.deviceId, tokenClass: "at_" },

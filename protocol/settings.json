@@ -136,6 +136,15 @@
       "revisioned": false
     },
     {
+      "key": "pushSuites",
+      "scope": "device",
+      "storage": "push-registration",
+      "type": "string[]",
+      "default": [],
+      "validation": "Optional on PUT /me/push-registration: an array of strings naming the envelope AEAD suites the app can open; names the server does not know are dropped, and omitted means none, so the server sends that device no alert.",
+      "revisioned": false
+    },
+    {
       "key": "workspace.name",
       "scope": "workspace",
       "storage": "workspace",

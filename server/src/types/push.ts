@@ -6,6 +6,12 @@ export type SessionPushEvent = "blocked" | "error" | "notify";
 /** Every alert event (spec §2.4). */
 export type PushEvent = SessionPushEvent | "pairing_approval" | "device_enrolled";
 
+/**
+ * An HPKE AEAD suite a push envelope can carry (spec §2.1). `chacha20-poly1305` is the suite
+ * every envelope used before the server moved to `aes-256-gcm`, which Bun's `node:crypto` has.
+ */
+export type PushSuite = "chacha20-poly1305" | "aes-256-gcm";
+
 /** `relay` (default): end-to-end-encrypted pushes through a push relay. `off`: no pushes. */
 export type PushMode = "off" | "relay";
 
@@ -39,6 +45,12 @@ export interface PushRegistrationRequest {
    * `liveActivity`: changing it only withholds alerts, which a proxy could do by dropping them.
    */
   events: string[];
+  /**
+   * The envelope AEAD suites this app can open. The server seals with one of them and sends no
+   * alert to a device that did not list it; omitted means none. Outside the signature, like
+   * `events`: leaving one out only withholds alerts.
+   */
+  suites?: string[];
 }
 
 /**
@@ -57,4 +69,10 @@ export interface PushRegistration {
   liveActivity?: boolean;
   /** The listed events this server sends (`PushRegistrationRequest.events`). */
   events: PushEvent[];
+  /**
+   * The listed envelope suites this phone can open (`PushRegistrationRequest.suites`). Empty
+   * for a registration made before the app named them: it gets no alert until it registers
+   * again, because the server cannot seal one it could read.
+   */
+  suites: PushSuite[];
 }

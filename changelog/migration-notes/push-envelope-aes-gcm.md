@@ -1,0 +1,1 @@
+- **Compatibility:** Push alerts are sealed with AES-256-GCM now, and a server sends them only to an app that names that suite when it registers. Update the app and the server together: an older app gets no push alerts until it updates, and an older server keeps sealing ChaCha20-Poly1305, which this app still opens.

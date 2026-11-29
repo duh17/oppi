@@ -89,6 +89,7 @@ describe("Storage pairing", () => {
           sendToken: "push-rotation-fixture-secret",
           registeredAt: 1,
           events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+          suites: ["aes-256-gcm"],
         },
       ],
     }));

@@ -2689,6 +2689,7 @@ struct APIClientTests {
             #expect(json?["issuedAt"] as? Int64 == 1_760_000_000_000)
             #expect(json?["liveActivity"] as? Bool == true)
             #expect(json?["events"] as? [String] == ["blocked", "notify"])
+            #expect(json?["suites"] as? [String] == ["aes-256-gcm"])
             return self.mockResponse(json: #"{"serverPublicKey":"spk","keyId":"kid"}"#)
         }
 
@@ -2700,7 +2701,8 @@ struct APIClientTests {
             issuedAt: 1_760_000_000_000,
             signature: "sig",
             liveActivity: true,
-            events: ["blocked", "notify"]
+            events: ["blocked", "notify"],
+            suites: ["aes-256-gcm"]
         ))
         #expect(response == PushRegistrationResponse(serverPublicKey: "spk", keyId: "kid"))
     }

@@ -60,6 +60,7 @@ describe("oppi config", () => {
           sendToken: secrets.push,
           registeredAt: 1,
           events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+          suites: ["aes-256-gcm"],
         },
       ],
       runtimeEnv: { OPENAI_API_KEY: secrets.runtime },

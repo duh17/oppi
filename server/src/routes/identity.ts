@@ -674,13 +674,14 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       sendToken: check.sendToken,
       ...(check.liveActivity ? { liveActivity: true } : {}),
       events: check.events,
+      suites: check.suites,
     });
     if (replaced === false) {
       helpers.error(res, 403, "Unknown or revoked device");
       return;
     }
     if (replaced) push.sender.releasePermission(replaced);
-    log.info("identity.push.registered", { device: device.id });
+    log.info("identity.push.registered", { device: device.id, suites: check.suites });
     helpers.json(res, { serverPublicKey: push.serverPublicKey, keyId: check.keyId });
   }
 

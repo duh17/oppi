@@ -583,7 +583,8 @@ extension APIClientEndpoint {
                     issuedAt: 0,
                     signature: "sig",
                     liveActivity: false,
-                    events: ["needs_you"]
+                    events: ["needs_you"],
+                    suites: ["aes-256-gcm"]
                 )
             )
         },

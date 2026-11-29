@@ -177,9 +177,10 @@ addInvalid("future", seal(base({ ts: NOW + 301_000 })), "stale");
 addInvalid("oversize", Buffer.concat([blocked, Buffer.alloc(1)]), "size");
 addInvalid("truncated", blocked.subarray(0, PUSH_ENVELOPE_BYTES - 1), "size");
 
-const wrongVersion = Buffer.from(blocked);
-wrongVersion[0] = 0x02;
-addInvalid("wrong-version", resign(wrongVersion), "version");
+// Byte 0 names the AEAD suite (0x01 ChaCha20-Poly1305, 0x02 AES-256-GCM); 0x03 is neither.
+const unknownSuite = Buffer.from(blocked);
+unknownSuite[0] = 0x03;
+addInvalid("unknown-suite", resign(unknownSuite), "version");
 
 const nonzeroPadding = padPushPlaintext(encodePushPlaintextJSON(base()));
 nonzeroPadding[PUSH_PADDED_PLAINTEXT_BYTES - 1] = 0x01;
@@ -220,11 +221,11 @@ const registrationMessage = [
 const output = {
   _meta: {
     description:
-      "Push envelope v1 vectors sealed and signed by server/src/push/envelope.ts. Test keys only.",
+      "Push envelope v1 vectors sealed and signed by server/src/push/envelope.ts. Every valid envelope uses byte 0 = 0x02 (AES-256-GCM); the app still opens 0x01 (ChaCha20-Poly1305) envelopes captured before the switch in canary-capture.json. Test keys only.",
     generator: "server/scripts/generate-push-vectors.ts",
     reasons: {
       size: `not exactly ${PUSH_ENVELOPE_BYTES} bytes`,
-      version: "version byte is not 0x01",
+      version: "byte 0 names no AEAD suite this app opens",
       unknownKey: "no push key with this kid",
       signature: "Ed25519 signature does not verify",
       decrypt: "HPKE open fails",

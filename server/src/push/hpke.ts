@@ -1,18 +1,21 @@
 /**
  * HPKE (RFC 9180) base mode, single shot, for exactly one ciphersuite:
- * DHKEM(X25519, HKDF-SHA256) 0x0020, HKDF-SHA256 0x0001, ChaCha20-Poly1305 0x0003.
- * CryptoKit calls it `HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`.
+ * DHKEM(X25519, HKDF-SHA256) 0x0020, HKDF-SHA256 0x0001, AES-256-GCM 0x0002. CryptoKit has no
+ * named constant for that pair; PushEnvelope.swift builds it with
+ * `HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)`.
  *
- * `node:crypto` X25519 and HMAC-SHA256 plus @noble/ciphers' audited ChaCha20-Poly1305, composed
- * as the RFC specifies; no primitive math here. The AEAD is not `node:crypto` because Bun's
- * `createCipheriv` has no "chacha20-poly1305", and WebCrypto's ChaCha20-Poly1305 is async,
- * experimental in Node 24 and missing in Node 22. Checked against RFC 9180 Appendix A.2.1 in
+ * `node:crypto` X25519, HMAC-SHA256, and AES-256-GCM, composed as the RFC specifies; no
+ * primitive math here. The AEAD is `createCipheriv("aes-256-gcm")`, which Bun and Node both
+ * have: Bun's has no ChaCha20-Poly1305, which is why the envelope's older suite could not stay
+ * on the server once the third-party cipher went. Checked against the CFRG's test vector for
+ * this suite (RFC 9180 Appendix A has no X25519/AES-256-GCM vector) in
  * tests/push-hpke.test.ts. Single shot means sequence number 0, so the nonce is `base_nonce`
  * (§5.2) and no context outlives one call.
  */
 
-import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import {
+  createCipheriv,
+  createDecipheriv,
   createHmac,
   createPrivateKey,
   createPublicKey,
@@ -23,14 +26,14 @@ import {
 
 /** Npk, Nsk, Nenc, and Nsecret of DHKEM(X25519, HKDF-SHA256) (§7.1). */
 export const HPKE_X25519_KEY_BYTES = 32;
-const HPKE_KEY_BYTES = 32; // Nk for ChaCha20-Poly1305 (§7.3)
+const HPKE_KEY_BYTES = 32; // Nk for AES-256-GCM (§7.3)
 const HPKE_NONCE_BYTES = 12; // Nn
 export const HPKE_TAG_BYTES = 16; // Nt
 
 const MODE_BASE = 0x00;
 const KEM_ID = 0x0020;
 const KDF_ID = 0x0001;
-const AEAD_ID = 0x0003;
+const AEAD_ID = 0x0002;
 const LABEL_VERSION = Buffer.from("HPKE-v1", "ascii");
 
 function i2osp(value: number, length: number): Buffer {
@@ -155,10 +158,28 @@ function keySchedule(sharedSecret: Buffer, info: Uint8Array): { key: Buffer; non
   };
 }
 
+/** §6.1 SealBase for AES-256-GCM: ciphertext ‖ tag, as §5.2 Seal returns it. */
+function aeadSeal(key: Buffer, nonce: Buffer, aad: Uint8Array, plaintext: Uint8Array): Buffer {
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(aad);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return Buffer.concat([ciphertext, cipher.getAuthTag()]);
+}
+
+/** §6.1 OpenBase for AES-256-GCM; `final` rejects a wrong key, `enc`, aad, or ciphertext. */
+function aeadOpen(key: Buffer, nonce: Buffer, aad: Uint8Array, sealed: Uint8Array): Buffer {
+  if (sealed.length < HPKE_TAG_BYTES) throw new Error("HPKE ciphertext too short");
+  const split = sealed.length - HPKE_TAG_BYTES;
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce);
+  decipher.setAAD(aad);
+  decipher.setAuthTag(sealed.subarray(split));
+  return Buffer.concat([decipher.update(sealed.subarray(0, split)), decipher.final()]);
+}
+
 /**
  * §6.1 SealBase: `enc` (32 bytes) and the ciphertext (plaintext length + 16).
- * `ephemeralPrivateKey` is fixed only by the RFC known-answer test; production omits it and
- * gets a fresh key (§4.1 Encap, GenerateKeyPair).
+ * `ephemeralPrivateKey` is fixed only by a known-answer test; production omits it and gets a
+ * fresh key (§4.1 Encap, GenerateKeyPair).
  */
 export function hpkeSeal(input: {
   recipientPublicKey: Uint8Array;
@@ -177,12 +198,7 @@ export function hpkeSeal(input: {
   const sharedSecret = extractAndExpand(dh(skE, pkR), kemContext);
 
   const { key, nonce } = keySchedule(sharedSecret, input.info);
-  // Ciphertext followed by the 16-byte tag, as §5.2 Seal returns it.
-  const ciphertext = chacha20poly1305(key, nonce, input.aad).encrypt(input.plaintext);
-  return {
-    enc,
-    ciphertext: Buffer.from(ciphertext.buffer, ciphertext.byteOffset, ciphertext.length),
-  };
+  return { enc, ciphertext: aeadSeal(key, nonce, input.aad, input.plaintext) };
 }
 
 /** §6.1 OpenBase. Throws when the key, `enc`, or ciphertext is wrong. Tests and tools only. */
@@ -198,8 +214,6 @@ export function hpkeOpen(input: {
   const kemContext = Buffer.concat([input.enc, rawPublicKey(skR)]);
   const sharedSecret = extractAndExpand(dh(skR, x25519Public(input.enc)), kemContext);
 
-  if (input.ciphertext.length < HPKE_TAG_BYTES) throw new Error("HPKE ciphertext too short");
   const { key, nonce } = keySchedule(sharedSecret, input.info);
-  const plaintext = chacha20poly1305(key, nonce, input.aad).decrypt(input.ciphertext);
-  return Buffer.from(plaintext.buffer, plaintext.byteOffset, plaintext.length);
+  return aeadOpen(key, nonce, input.aad, input.ciphertext);
 }

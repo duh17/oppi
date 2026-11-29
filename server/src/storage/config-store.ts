@@ -22,6 +22,7 @@ import { writeFileAtomic } from "./atomic-file.js";
 import { extractAutoTitle, hasAutoTitle } from "./auto-title-extension-migration.js";
 import { carryOverLegacyMobileOutputGuide } from "./mobile-output-guide-migration.js";
 import { parsePushEvents } from "../push/events.js";
+import { parsePushSuites } from "../push/suites.js";
 import { isRevision } from "../settings/revision.js";
 import { parseRelayOrigins } from "../push/relay-origin.js";
 import { parseFeaturePatch } from "../server-features.js";
@@ -186,6 +187,9 @@ function normalizePushRegistration(value: unknown): PushRegistration | undefined
       : 0;
   const events = parsePushEvents(value.events);
   if (!events) return undefined;
+  // A registration made before the app named its suites keeps an empty list: it is stored, and
+  // gets no alert until the phone registers again, because the server cannot seal one it reads.
+  const suites = parsePushSuites(value.suites) ?? [];
   return {
     deviceId: value.deviceId as string,
     keyId: value.keyId as string,
@@ -194,6 +198,7 @@ function normalizePushRegistration(value: unknown): PushRegistration | undefined
     registeredAt,
     ...(value.liveActivity === true ? { liveActivity: true } : {}),
     events,
+    suites,
   };
 }
 
