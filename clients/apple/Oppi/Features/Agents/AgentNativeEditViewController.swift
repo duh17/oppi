@@ -212,7 +212,7 @@ final class AgentNativeEditViewController: ListScreenController<
     }
 
     private var toolsFooter: String {
-        "Pi Tools chooses the tools this Agent's sessions start with. Ask me, Notify me, and Delegate decide whether it can ask you a question, send a push when it is done, and start child sessions; each is off until turned on."
+        "Pi Tools chooses the tools this Agent's sessions start with. Ask me, Notify me, and Subagents set whether it can ask you a question, send a push when it is done, and start child sessions; each is off until turned on."
     }
 
     /// The draft values a row is drawn from. A pass reconfigures only the rows
@@ -289,7 +289,7 @@ final class AgentNativeEditViewController: ListScreenController<
                 self?.draft.canNotify = $0
             }
         case .delegate:
-            toggleRow(cell, title: "Delegate", isOn: draft.canDelegate, identifier: "agent.nativeEdit.delegate") { [weak self] in
+            toggleRow(cell, title: "Subagents", isOn: draft.canDelegate, identifier: "agent.nativeEdit.delegate") { [weak self] in
                 self?.draft.canDelegate = $0
             }
         case .contextFiles:

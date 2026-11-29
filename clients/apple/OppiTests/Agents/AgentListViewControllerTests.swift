@@ -469,7 +469,7 @@ enum AgentsLoadStateTests {
             defer { AgentListViewControllerTests.hide(window) }
 
             let values = await waitForValues(
-                ["Pi Tools", "Edits files", "Ask me", "Notify me", "Delegate", "Plugins",
+                ["Pi Tools", "Edits files", "Ask me", "Notify me", "Subagents", "Plugins",
                  "MCP Servers", "Read AGENTS.md", "Read past sessions", "Skills"],
                 in: screen
             )
@@ -477,7 +477,7 @@ enum AgentsLoadStateTests {
             #expect(values["Edits files"] == "No")
             #expect(values["Ask me"] == "Yes")
             #expect(values["Notify me"] == "No")
-            #expect(values["Delegate"] == "No")
+            #expect(values["Subagents"] == "No")
             #expect(values["Plugins"] == "notebook")
             #expect(values["MCP Servers"] == "coros: all tools, gmail: 2 tools")
             #expect(values["Read AGENTS.md"] == "No")

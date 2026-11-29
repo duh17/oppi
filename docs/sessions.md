@@ -117,7 +117,7 @@ In a durable session, **Outline → Tree** shows the branches: pick an earlier m
 
 ### Subagents
 
-With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agent's **Delegate** switch on, a durable session can start child sessions with its `subagent` tool. Each child is a session in the parent's [thread](#threads). The **Subagents** pill above the composer shows while a child works or needs you; open it for **Needs You**, **Working**, and **Recent**. Touch and hold a row for **Open**, **Copy Branch**, **Copy Session ID**, and **Stop**.
+With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agent's **Subagents** switch on, a durable session can start child sessions with its `subagent` tool. Each child is a session in the parent's [thread](#threads). The **Subagents** pill above the composer shows while a child works or needs you; open it for **Needs You**, **Working**, and **Recent**. Touch and hold a row for **Open**, **Copy Branch**, **Copy Session ID**, and **Stop**.
 
 A child can work in a Git worktree of its own, so it never edits its parent's checkout.
 

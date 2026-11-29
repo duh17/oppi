@@ -24,7 +24,7 @@ A session without an Agent is plain Pi: Pi's tools and prompt, with your Pi sett
 A new Agent is plain Pi. It reaches only what you name:
 
 - **Pi Tools:** **Pi defaults** (what **Agents → Pi → Tools** sets for the server) or an exact set, including the optional `codemode` and `tool_search`.
-- **Ask me**, **Notify me**, **Delegate:** whether it can ask you a question, send a push when a result is ready, and start subagents. All off until you turn them on.
+- **Ask me**, **Notify me**, **Subagents:** whether it can ask you a question, send a push when a result is ready, and start child sessions. All off until you turn them on.
 - **Plugins** and **MCP Servers:** lists you choose, **None** until you pick. An Agent gets a plugin it names even while that plugin is off for other sessions. An MCP server can be narrowed to some of its tools.
 - **Skills:** **All** (what Pi finds) or a list you choose.
 

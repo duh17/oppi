@@ -1,0 +1,1 @@
+- **Client:** An Agent's **Delegate** switch now reads **Subagents** everywhere it shows: in the Agent's Tools section, in its definition, and in the Agent editor's switches and footer, matching the **Subagents** pill in chat.

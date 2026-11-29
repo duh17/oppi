@@ -311,7 +311,7 @@ final class AgentDetailViewController: ListScreenController<AgentDetailViewContr
             ),
             .value(title: "Ask me", value: Self.yesNo(capabilities.canAsk)),
             .value(title: "Notify me", value: Self.yesNo(capabilities.canNotify)),
-            .value(title: "Delegate", value: Self.yesNo(capabilities.canDelegate)),
+            .value(title: "Subagents", value: Self.yesNo(capabilities.canDelegate)),
             .resourceList(title: "Plugins", value: Self.pluginSummary(capabilities.plugins)),
             .resourceList(title: "MCP Servers", value: Self.mcpSummary(capabilities.mcp)),
         ]
@@ -623,7 +623,7 @@ final class AgentDetailViewController: ListScreenController<AgentDetailViewContr
             "- **Edits files:** \(Self.yesNo(capabilities.canEditFiles))",
             "- **Ask me:** \(Self.yesNo(capabilities.canAsk))",
             "- **Notify me:** \(Self.yesNo(capabilities.canNotify))",
-            "- **Delegate:** \(Self.yesNo(capabilities.canDelegate))",
+            "- **Subagents:** \(Self.yesNo(capabilities.canDelegate))",
             "- **Plugins:** \(Self.pluginSummary(capabilities.plugins))",
             "- **MCP Servers:** \(Self.mcpSummary(capabilities.mcp))",
             "",
