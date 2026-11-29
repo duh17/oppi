@@ -13,16 +13,16 @@ struct AudioPlayerServiceLifecycleTests {
     }
 
     @Test func audioPlayerKeepsCurrentPlaybackButSuppressesNewAutoplayDuringCapture() {
+        let restoreReplyMode = Self.allowReplyAutoplay()
         let player = AudioPlayerService()
         player._startPCMStreamForTesting(id: "voice-current")
-
-        #expect(player.shouldAutoplayAudioMessage(itemID: "voice-1", playbackBehavior: .playNow))
         #expect(player.isPlaybackActiveForCapture)
 
         player.beginCaptureInterruption()
         #expect(player.playingItemID == "audio-stream-voice-current")
         #expect(player.hasActivePlayback)
-        #expect(!player.shouldAutoplayAudioMessage(itemID: "voice-2", playbackBehavior: .playNow))
+        Self.offerLiveReply(player, id: "voice-late")
+        #expect(player.playingItemID == "audio-stream-voice-current", "A late reply must not replace playback during capture")
 
         let audioSession = AVAudioSession.sharedInstance()
         let previousCategory = audioSession.category
@@ -31,13 +31,14 @@ struct AudioPlayerServiceLifecycleTests {
         defer {
             player.stop()
             try? audioSession.setCategory(previousCategory, mode: previousMode, options: previousOptions)
+            restoreReplyMode()
         }
         try? audioSession.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
 
         player.endCaptureInterruption()
-        #expect(player.shouldAutoplayAudioMessage(itemID: "voice-3", playbackBehavior: .playNow))
         #expect(player.playingItemID == "audio-stream-voice-current")
         #expect(audioSession.category == .playback)
+        #expect(Self.startsNewPlayback(player))
     }
 
     @Test func pausedPlaybackItemDoesNotReassertExclusiveSessionAfterCapture() {
@@ -229,30 +230,37 @@ struct AudioPlayerServiceLifecycleTests {
     @Test func audioPlayerUsesSessionReplyModeOverrideForAutoplay() {
         let player = AudioPlayerService()
         let sessionId = "session-voice-override"
-        let previousReplyMode = AppPreferences.Voice.replyMode
+        let restoreReplyMode = Self.allowReplyAutoplay()
         let previousSessionReplyMode = AppPreferences.Voice.sessionReplyMode(for: sessionId)
         defer {
-            AppPreferences.Voice.setReplyMode(previousReplyMode)
+            player.stop()
+            restoreReplyMode()
             AppPreferences.Voice.setSessionReplyMode(previousSessionReplyMode, for: sessionId)
         }
-
-        AppPreferences.Voice.setReplyMode(.autoplay)
         AppPreferences.Voice.setSessionReplyMode(.manual, for: sessionId)
 
-        #expect(!player.shouldAutoplayAudioMessage(itemID: "voice-session-manual", playbackBehavior: .tapToPlay, sessionId: sessionId))
-        #expect(!player.shouldAutoplayAudioMessage(itemID: "voice-session-direct", playbackBehavior: .playNow, sessionId: sessionId))
+        Self.offerLiveReply(player, id: "voice-session-manual", playbackBehavior: .tapToPlay, sessionId: sessionId)
+        Self.offerLiveReply(player, id: "voice-session-direct", playbackBehavior: .playNow, sessionId: sessionId)
+        #expect(!player.hasActivePlayback)
+
+        Self.offerLiveReply(player, id: "voice-other-session", playbackBehavior: .playNow, sessionId: "session-without-override")
+        #expect(player.playingItemID == "audio-stream-voice-other-session")
     }
 
     @Test func audioPlayerAgentDecidesModeOnlyAutoplaysPlayNowReplies() {
         let player = AudioPlayerService()
-        let previousReplyMode = AppPreferences.Voice.replyMode
-        defer { AppPreferences.Voice.setReplyMode(previousReplyMode) }
+        let restoreReplyMode = Self.allowReplyAutoplay()
+        defer {
+            player.stop()
+            restoreReplyMode()
+        }
 
-        AppPreferences.Voice.setReplyMode(.autoplay)
+        Self.offerLiveReply(player, id: "voice-agent-manual", playbackBehavior: .tapToPlay)
+        Self.offerLiveReply(player, id: "voice-agent-default", playbackBehavior: nil)
+        #expect(!player.hasActivePlayback)
 
-        #expect(player.shouldAutoplayAudioMessage(itemID: "voice-agent-direct", playbackBehavior: .playNow))
-        #expect(!player.shouldAutoplayAudioMessage(itemID: "voice-agent-manual", playbackBehavior: .tapToPlay))
-        #expect(!player.shouldAutoplayAudioMessage(itemID: "voice-agent-default", playbackBehavior: nil))
+        Self.offerLiveReply(player, id: "voice-agent-direct", playbackBehavior: .playNow)
+        #expect(player.playingItemID == "audio-stream-voice-agent-direct")
     }
 
     @Test func audioPlayerNowPlayingInfoDoesNotInstallArtwork() {
@@ -281,6 +289,67 @@ struct AudioPlayerServiceLifecycleTests {
         player._finishDataPlaybackForTesting()
         #expect(!player._isProgressTimerRunningForTesting)
         #expect(player.playingItemID == nil)
+    }
+
+    /// Inline voice audio is local: the controls go from Play straight to
+    /// playing, never through a loading spinner.
+    @Test func inlineVoiceClipPlaysWithoutALoadingState() async {
+        let player = AudioPlayerService()
+        let states = StateLog()
+        let observer = NotificationCenter.default.addObserver(
+            forName: AudioPlayerService.stateDidChangeNotification,
+            object: player,
+            queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { states.loadingIDs.append(player.loadingItemID) }
+        }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            player.stop()
+        }
+
+        player.toggleVoiceClip(.base64(Self.makeSilentWAV(frames: 240_000).base64EncodedString()), itemID: "inline")
+
+        #expect(await waitForMainActorCondition { player.playingItemID == "inline" })
+        #expect(player.isPlaybackActiveForCapture)
+        #expect(!states.loadingIDs.contains("inline"))
+    }
+
+    /// An attachment shows as loading while it resolves. A second tap cancels it
+    /// for good, so the resolve finishing later never starts it; a failed resolve
+    /// reports the audio unavailable.
+    @Test(arguments: ["second tap", "resolve fails"])
+    func voiceClipAttachmentLoadsUntilResolved(outcome: String) async throws {
+        let player = AudioPlayerService()
+        let gate = ResolveGate()
+        let states = StateLog()
+        defer { player.stop() }
+
+        player.toggleVoiceClip(
+            .attachment(id: "att-voice", resolve: { attachmentId, mimeType, sourceFileExtension in
+                #expect(attachmentId == "att-voice" && mimeType == "audio/wav" && sourceFileExtension == "wav")
+                return try await gate.wait()
+            }),
+            itemID: "voice",
+            onUnavailable: { states.unavailableCount += 1 }
+        )
+        #expect(player.loadingItemID == "voice")
+        try #require(await waitForMainActorCondition { gate.isWaiting }, "The attachment must be resolving")
+
+        if outcome == "second tap" {
+            player.toggleVoiceClip(.attachment(id: "att-voice", resolve: { _, _, _ in try await gate.wait() }), itemID: "voice")
+            #expect(player.loadingItemID == nil)
+            gate.open(.success(Self.unreachableMediaSource))
+            #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) {
+                player.loadingItemID == nil && player.playingItemID == nil
+            })
+            #expect(states.unavailableCount == 0)
+        } else {
+            gate.open(.failure(URLError(.cannotConnectToHost)))
+            #expect(await waitForMainActorCondition { player.loadingItemID == nil })
+            #expect(states.unavailableCount == 1)
+            #expect(player.playbackFailure == nil)
+        }
     }
 
     @Test func audioPlayerNowPlayingPresentationUsesSessionTitleAndModel() {
@@ -362,11 +431,13 @@ struct AudioPlayerServiceLifecycleTests {
         let previousMode = audioSession.mode
         let previousOptions = audioSession.categoryOptions
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("other-server-\(UUID()).wav")
+        let restoreReplyMode = Self.allowReplyAutoplay()
         defer {
             playerA.stop()
             playerB.stop()
             try? audioSession.setCategory(previousCategory, mode: previousMode, options: previousOptions)
             try? FileManager.default.removeItem(at: fileURL)
+            restoreReplyMode()
         }
         switch path {
         case "data":
@@ -404,9 +475,9 @@ struct AudioPlayerServiceLifecycleTests {
             hasA2DPOutput: true, externalAudioPlaying: false,
             inAppPlaybackActive: access.lastInAppPlaybackActive
         ) == !paused.atStart)
+        Self.offerLiveReply(playerA, id: "late-a")
         #expect(playerA.playingItemID == retainedItem)
-        #expect(!playerA.shouldAutoplayAudioMessage(itemID: "late-a", playbackBehavior: .playNow))
-        #expect(!playerB.shouldAutoplayAudioMessage(itemID: "late-b", playbackBehavior: .playNow))
+        #expect(!Self.startsNewPlayback(playerB))
         // An unowned release must not remove B's capture protection.
         playerA.endCaptureInterruption()
         playerA.pause()
@@ -422,8 +493,6 @@ struct AudioPlayerServiceLifecycleTests {
 
         #expect(playerA.playingItemID == retainedItem)
         #expect(!playerB.hasActivePlayback)
-        #expect(playerA.shouldAutoplayAudioMessage(itemID: "after-a", playbackBehavior: .playNow))
-        #expect(playerB.shouldAutoplayAudioMessage(itemID: "after-b", playbackBehavior: .playNow))
         #expect(audioSession.category == (paused.atRelease ? .playAndRecord : .playback))
         // Paused media cannot block notifyOthersOnDeactivation / external resume.
         #expect(access.deactivateAudioSessionCallCount == (paused.atRelease ? 1 : 0))
@@ -432,6 +501,9 @@ struct AudioPlayerServiceLifecycleTests {
             #expect(audioSession.category == .playback)
             #expect(audioSession.categoryOptions.isEmpty)
         }
+        // Released for every server, not only the one capture was bound to last.
+        #expect(Self.startsNewPlayback(playerB))
+        #expect(Self.startsNewPlayback(playerA))
     }
 
     @Test func captureWithoutSelectedPlayerProtectsNewPlayersAndDoesNotRetainDepartedServers() async throws {
@@ -463,7 +535,6 @@ struct AudioPlayerServiceLifecycleTests {
 
         var playerB: AudioPlayerService? = AudioPlayerService()
         weak var departedPlayerB = playerB
-        #expect(playerB?.shouldAutoplayAudioMessage(itemID: "new-server", playbackBehavior: .playNow) == false)
         playerB?.toggleDataPlayback(data: Self.makeSilentWAV(), itemID: "blocked-start")
         #expect(playerB?.hasActivePlayback == false)
         manager.setPlaybackInterrupter(playerB)
@@ -476,12 +547,12 @@ struct AudioPlayerServiceLifecycleTests {
         #expect(departedPlayerA == nil)
 
         let survivingPlayer = AudioPlayerService()
-        #expect(!survivingPlayer.shouldAutoplayAudioMessage(itemID: "still-blocked", playbackBehavior: .playNow))
+        #expect(!Self.startsNewPlayback(survivingPlayer))
         #expect(audioSession.category == .playAndRecord)
         await manager.cancelRecording()
         #expect(access.deactivateAudioSessionCallCount == 1)
         #expect(audioSession.category == .playAndRecord)
-        #expect(survivingPlayer.shouldAutoplayAudioMessage(itemID: "released", playbackBehavior: .playNow))
+        #expect(Self.startsNewPlayback(survivingPlayer))
     }
 
     @Test func captureClaimsAreIdentityScopedAndWeak() {
@@ -491,17 +562,80 @@ struct AudioPlayerServiceLifecycleTests {
         playerB.beginCaptureInterruption()
         playerA.endCaptureInterruption()
         playerA.endCaptureInterruption()
-        #expect(!playerA.shouldAutoplayAudioMessage(itemID: "a", playbackBehavior: .playNow))
+        #expect(!Self.startsNewPlayback(playerA))
         playerB.endCaptureInterruption()
-        #expect(playerA.shouldAutoplayAudioMessage(itemID: "a", playbackBehavior: .playNow))
+        #expect(Self.startsNewPlayback(playerA))
 
         var departedPlayer: AudioPlayerService? = AudioPlayerService()
         weak var weakPlayer = departedPlayer
         departedPlayer?.beginCaptureInterruption()
-        #expect(!playerA.shouldAutoplayAudioMessage(itemID: "a", playbackBehavior: .playNow))
+        #expect(!Self.startsNewPlayback(playerA))
         departedPlayer = nil
         #expect(weakPlayer == nil)
-        #expect(playerA.shouldAutoplayAudioMessage(itemID: "a", playbackBehavior: .playNow))
+        #expect(Self.startsNewPlayback(playerA))
+    }
+
+    /// Voice replies set to autoplay, so a reply that stays silent proves a capture or
+    /// an override held it, not the setting. Returns the restore.
+    private static func allowReplyAutoplay() -> () -> Void {
+        let previous = AppPreferences.Voice.replyMode
+        AppPreferences.Voice.setReplyMode(.autoplay)
+        return { AppPreferences.Voice.setReplyMode(previous) }
+    }
+
+    /// The first event of a live voice reply, as the server streams it.
+    private static func offerLiveReply(
+        _ player: AudioPlayerService,
+        id: String,
+        playbackBehavior: AudioPlaybackBehavior? = .playNow,
+        sessionId: String? = nil
+    ) {
+        player.handleAudioStream(
+            AudioStreamMessage(
+                id: id, event: .metadata, mimeType: "audio/pcm; codecs=s16le", sampleRate: 24_000,
+                channels: 1, chunkIndex: nil, audioBase64: nil, text: nil, durationSeconds: nil,
+                playbackBehavior: playbackBehavior
+            ),
+            sessionId: sessionId
+        )
+    }
+
+    /// Whether `player` may start new audio now; a capture claim refuses it. Stops
+    /// what it started, and anything `player` was playing.
+    private static func startsNewPlayback(_ player: AudioPlayerService) -> Bool {
+        player.toggleDataPlayback(data: makeSilentWAV(), itemID: "start-probe")
+        defer { player.stop() }
+        return player.playingItemID == "start-probe"
+    }
+
+    @MainActor private final class StateLog {
+        var loadingIDs: [String?] = []
+        var unavailableCount = 0
+    }
+
+    /// Holds an attachment's resolve until the test decides how it ends.
+    @MainActor private final class ResolveGate {
+        private var continuation: CheckedContinuation<AuthenticatedMediaSource, Error>?
+        var isWaiting: Bool { continuation != nil }
+
+        func wait() async throws -> AuthenticatedMediaSource {
+            try await withCheckedThrowingContinuation { continuation = $0 }
+        }
+
+        func open(_ result: Result<AuthenticatedMediaSource, Error>) {
+            continuation?.resume(with: result)
+            continuation = nil
+        }
+    }
+
+    private static var unreachableMediaSource: AuthenticatedMediaSource {
+        AuthenticatedMediaSource(
+            url: URL(fileURLWithPath: "/nonexistent/voice.wav"),
+            authorizationHeaderValue: "Bearer test",
+            tlsCertFingerprint: nil,
+            contentTypeHint: "audio/wav",
+            sourceFileExtension: "wav"
+        )
     }
 
     private static func makeSilentWAV(sampleRate: Int = 24_000, frames: Int = 2_400) -> Data {

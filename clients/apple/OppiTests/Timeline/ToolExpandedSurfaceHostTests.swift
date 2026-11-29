@@ -25,9 +25,8 @@ struct ToolExpandedSurfaceHostTests {
             attachmentId: "att-1",
             mimeType: "audio/wav",
             playbackBehavior: .playNow,
-            sessionId: nil,
             audioPlayer: nil,
-            attachmentFetcher: nil,
+            attachmentMediaSourceProvider: nil,
             palette: ThemeRuntimeState.currentPalette()
         )
         host.activateSurfaceView(voiceView)

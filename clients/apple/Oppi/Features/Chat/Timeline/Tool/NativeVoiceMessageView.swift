@@ -10,15 +10,9 @@ final class NativeAudioMessageView: UIView {
 
     private var id: String?
     private var audioPlayer: AudioPlayerService?
-    private var decodedData: Data?
-    private var attachmentId: String?
-    private var attachmentFetcher: ((String) async throws -> Data)?
-    private var attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)?
+    /// Nil without playable audio: not WAV, no attachment source, or a live stream's empty attachment.
+    private var clip: AudioPlayerService.VoiceClipSource?
     private var playbackBehavior: AudioPlaybackBehavior?
-    private var sessionId: String?
-    private var decodeTask: Task<Void, Never>?
-    private var fetchTask: Task<Void, Never>?
-    private var suppressAutoplay = false
     private var durationSeconds: TimeInterval?
     private var isUnavailable = false
 
@@ -50,11 +44,6 @@ final class NativeAudioMessageView: UIView {
         return fittedSize(forWidth: targetWidth)
     }
 
-    deinit {
-        decodeTask?.cancel()
-        fetchTask?.cancel()
-    }
-
     /// UIKit tracks the `loadingItemID` read here and re-runs this when it changes.
     override func updateProperties() {
         super.updateProperties()
@@ -71,53 +60,28 @@ final class NativeAudioMessageView: UIView {
         base64: String,
         mimeType: String?,
         playbackBehavior: AudioPlaybackBehavior?,
-        sessionId: String?,
         audioPlayer: AudioPlayerService?,
         palette: ThemePalette,
-        suppressAutoplay: Bool = false,
         durationSeconds: TimeInterval? = nil
     ) {
         prepareForApply(
             id: id,
             message: message,
             playbackBehavior: playbackBehavior,
-            sessionId: sessionId,
             audioPlayer: audioPlayer,
             palette: palette,
             durationSeconds: durationSeconds
         )
-        self.suppressAutoplay = suppressAutoplay
-        attachmentId = nil
-        attachmentFetcher = nil
-        attachmentMediaSourceProvider = nil
 
         guard MediaMimeType.normalized(mimeType) == "audio/wav" else {
-            decodedData = nil
             isUnavailable = true
             refreshStrip()
             return
         }
 
+        clip = .base64(base64)
         isUnavailable = false
         refreshStrip()
-
-        let compactBase64 = base64.filter { !$0.isWhitespace }
-        decodeTask?.cancel()
-        decodeTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let data = Data(base64Encoded: compactBase64, options: .ignoreUnknownCharacters)
-            await MainActor.run { [weak self] in
-                guard let self, self.id == id else { return }
-                if let data {
-                    self.decodedData = data
-                    self.isUnavailable = false
-                    self.maybeAutoplayDecodedDataIfNeeded()
-                } else {
-                    self.isUnavailable = true
-                }
-                self.refreshStrip()
-                ToolTimelineRowPresentationHelpers.invalidateEnclosingCollectionViewLayout(startingAt: self)
-            }
-        }
     }
 
     func apply(
@@ -126,27 +90,19 @@ final class NativeAudioMessageView: UIView {
         attachmentId: String,
         mimeType: String?,
         playbackBehavior: AudioPlaybackBehavior?,
-        sessionId: String?,
         audioPlayer: AudioPlayerService?,
-        attachmentFetcher: ((String) async throws -> Data)?,
-        attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)? = nil,
+        attachmentMediaSourceProvider: ((String, String?, String?) async throws -> AuthenticatedMediaSource)?,
         palette: ThemePalette,
-        suppressAutoplay: Bool = false,
         durationSeconds: TimeInterval? = nil
     ) {
         prepareForApply(
             id: id,
             message: message,
             playbackBehavior: playbackBehavior,
-            sessionId: sessionId,
             audioPlayer: audioPlayer,
             palette: palette,
             durationSeconds: durationSeconds
         )
-        self.suppressAutoplay = suppressAutoplay
-        self.attachmentId = attachmentId
-        self.attachmentFetcher = attachmentFetcher
-        self.attachmentMediaSourceProvider = attachmentMediaSourceProvider
 
         if attachmentId.isEmpty {
             // Live stream / speaking card: empty attachment is loading/playing, not failure.
@@ -155,24 +111,21 @@ final class NativeAudioMessageView: UIView {
             return
         }
 
-        guard MediaMimeType.normalized(mimeType) == "audio/wav", attachmentMediaSourceProvider != nil else {
-            self.attachmentFetcher = nil
-            self.attachmentMediaSourceProvider = nil
+        guard MediaMimeType.normalized(mimeType) == "audio/wav", let attachmentMediaSourceProvider else {
             isUnavailable = true
             refreshStrip()
             return
         }
 
+        clip = .attachment(id: attachmentId, resolve: attachmentMediaSourceProvider)
         isUnavailable = false
         refreshStrip()
-        maybeAutoplayAttachmentIfNeeded()
     }
 
     private func prepareForApply(
         id: String,
         message: String,
         playbackBehavior: AudioPlaybackBehavior?,
-        sessionId: String?,
         audioPlayer: AudioPlayerService?,
         palette: ThemePalette,
         durationSeconds: TimeInterval?
@@ -180,17 +133,11 @@ final class NativeAudioMessageView: UIView {
         self.id = id
         self.audioPlayer = audioPlayer
         self.playbackBehavior = playbackBehavior
-        self.sessionId = sessionId
         self.durationSeconds = durationSeconds
         isAccessibilityElement = false
         accessibilityIdentifier = "chat.timeline.row.\(id).audio.message"
         messageLabel.accessibilityIdentifier = "chat.timeline.row.\(id).audio.message.transcript"
-        self.decodedData = nil
-        self.attachmentId = nil
-        self.attachmentFetcher = nil
-        self.attachmentMediaSourceProvider = nil
-        fetchTask?.cancel()
-        fetchTask = nil
+        clip = nil
         // A new player instance needs fresh tracking in `updateProperties()`.
         setNeedsUpdateProperties()
 
@@ -285,30 +232,8 @@ final class NativeAudioMessageView: UIView {
             }
             return
         }
-        if let decodedData {
-            audioPlayer.toggleDataPlayback(data: decodedData, itemID: id)
-            return
-        }
-        guard let attachmentId, let attachmentMediaSourceProvider else { return }
-        spinner.startAnimating()
-        fetchTask?.cancel()
-        fetchTask = Task { [weak self, attachmentId, id, weak audioPlayer] in
-            do {
-                let source = try await attachmentMediaSourceProvider(attachmentId, "audio/wav", "wav")
-                await MainActor.run { [weak self] in
-                    guard let self, self.id == id else { return }
-                    audioPlayer?.toggleMediaPlayback(source: source, itemID: id)
-                    self.refreshStrip()
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self, self.id == id else { return }
-                    self.isUnavailable = true
-                    self.spinner.stopAnimating()
-                    self.refreshStrip()
-                }
-            }
-        }
+        guard let clip else { return }
+        audioPlayer.toggleVoiceClip(clip, itemID: id, onUnavailable: markUnavailable(id: id))
     }
 
     private func expand() {
@@ -338,42 +263,12 @@ final class NativeAudioMessageView: UIView {
         )
     }
 
-    private func maybeAutoplayDecodedDataIfNeeded() {
-        guard !suppressAutoplay,
-              let id, let decodedData, let audioPlayer,
-              audioPlayer.shouldAutoplayAudioMessage(itemID: id, playbackBehavior: playbackBehavior, sessionId: sessionId) else {
-            return
-        }
-        audioPlayer.markVoiceReplyAutoplayed(itemID: id)
-        audioPlayer.toggleDataPlayback(data: decodedData, itemID: id, mode: "autoplay")
-        refreshStrip()
-    }
-
-    private func maybeAutoplayAttachmentIfNeeded() {
-        guard !suppressAutoplay,
-              let id, let attachmentId, let audioPlayer, let attachmentMediaSourceProvider,
-              audioPlayer.shouldAutoplayAudioMessage(itemID: id, playbackBehavior: playbackBehavior, sessionId: sessionId) else {
-            return
-        }
-        spinner.startAnimating()
-        fetchTask?.cancel()
-        fetchTask = Task { [weak self, attachmentId, id, weak audioPlayer] in
-            do {
-                let source = try await attachmentMediaSourceProvider(attachmentId, "audio/wav", "wav")
-                await MainActor.run { [weak self] in
-                    guard let self, self.id == id else { return }
-                    audioPlayer?.markVoiceReplyAutoplayed(itemID: id)
-                    audioPlayer?.toggleMediaPlayback(source: source, itemID: id, mode: "autoplay")
-                    self.refreshStrip()
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self, self.id == id else { return }
-                    self.isUnavailable = true
-                    self.spinner.stopAnimating()
-                    self.refreshStrip()
-                }
-            }
+    /// The audio could not be decoded or fetched. A reused view ignores its last message's failure.
+    private func markUnavailable(id: String) -> @MainActor () -> Void {
+        { [weak self] in
+            guard let self, self.id == id else { return }
+            self.isUnavailable = true
+            self.refreshStrip()
         }
     }
 

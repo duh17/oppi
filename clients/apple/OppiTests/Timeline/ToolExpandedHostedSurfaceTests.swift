@@ -262,7 +262,6 @@ struct ToolExpandedHostedSurfaceTests {
             attachmentId: "",
             mimeType: "audio/wav",
             playbackBehavior: nil,
-            suppressAutoplay: true,
             durationSeconds: 1,
             resources: .none
         )

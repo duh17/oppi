@@ -77,6 +77,18 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         let provider: String?
     }
 
+    /// Where a voice message's WAV lives. Every surface hands it over as it got it.
+    enum VoiceClipSource {
+        /// Inline in the tool result. Local: it plays through `AVAudioPlayer` with no loading state.
+        case base64(String)
+        /// A stored session attachment, streamed once `resolve` gives its authenticated source.
+        case attachment(
+            id: String,
+            resolve: (_ attachmentId: String, _ mimeType: String?, _ sourceFileExtension: String?) async throws
+                -> AuthenticatedMediaSource
+        )
+    }
+
     nonisolated private static let nowPlayingFallbackTitle = "Voice reply"
     nonisolated private static let nowPlayingFallbackArtist = "Oppi"
 
@@ -182,6 +194,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         activeLiveTransportSessionID != nil
     }
 
+    /// Inline voice clips and local files. They stay off the AVPlayer path on
+    /// purpose: AVAudioPlayer plays at once, while AVPlayer needed 10-60 ms to
+    /// ready a local WAV in the simulator, which the controls would show as loading.
     private var player: AVAudioPlayer?
     private var mediaPlaybackSession: AuthenticatedMediaPlaybackSession?
     private var mediaStatusObservation: NSKeyValueObservation?
@@ -199,8 +214,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     private var streamSessionID: String?
     /// Reads a message aloud: fetches server-synthesized PCM and feeds the stream graph.
     private var speechTask: Task<Void, Never>?
+    /// A voice message decoding its inline audio or resolving its attachment before it plays.
+    private var voiceClipTask: Task<Void, Never>?
     private var suppressedAudioStreamIDs: Set<String> = []
-    private var autoPlayedVoiceReplyItemIDs: Set<String> = []
     private var playbackSuppressedForCapture: Bool {
         Self.hasCaptureInterruption
     }
@@ -310,6 +326,83 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         }
     }
 
+    /// Starts a voice message from its source, or stops it when it is already
+    /// loading or playing. Whatever played before stops at once.
+    ///
+    /// Inline audio decodes off the main actor and then plays with no loading
+    /// state in between. An attachment shows as loading while it resolves, so a
+    /// second toggle or any `stop()` cancels it. `onUnavailable` runs when the
+    /// audio cannot be decoded or resolved; a failed start sets `playbackFailure`
+    /// as for every other source. Voice replies autoplay through `handleAudioStream`,
+    /// so this is always a listener's tap.
+    func toggleVoiceClip(
+        _ clip: VoiceClipSource,
+        itemID: String,
+        onUnavailable: @escaping @MainActor () -> Void = {}
+    ) {
+        let isThisClip = playingItemID == itemID || loadingItemID == itemID
+        stop()
+        guard !isThisClip else { return }
+        switch clip {
+        case .base64(let base64):
+            voiceClipTask = Task { [weak self] in
+                // The payload can be megabytes: decode off the main thread. Unknown
+                // characters (whitespace, line breaks) are skipped, not stripped first.
+                let data = await Task.detached(priority: .userInitiated) {
+                    Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                guard let data else {
+                    onUnavailable()
+                    return
+                }
+                self.toggleDataPlayback(data: data, itemID: itemID)
+            }
+        case .attachment(let attachmentId, let resolve):
+            guard !playbackSuppressedForCapture else { return }
+            claimGlobalPlaybackOwnership()
+            activePlaybackContext = sessionContext
+            setPlaybackState(playing: nil, loading: itemID)
+            voiceClipTask = Task { [weak self] in
+                let source: AuthenticatedMediaSource
+                do {
+                    source = try await resolve(attachmentId, "audio/wav", "wav")
+                } catch {
+                    guard !Task.isCancelled, let self, self.loadingItemID == itemID else { return }
+                    self.stop()
+                    onUnavailable()
+                    return
+                }
+                guard !Task.isCancelled, let self, self.loadingItemID == itemID else { return }
+                self.playResolvedVoiceClip(source: source, itemID: itemID)
+            }
+        }
+    }
+
+    private func playResolvedVoiceClip(source: AuthenticatedMediaSource, itemID: String) {
+        // A capture (dictation, a Live Voice call) took the session while the
+        // attachment resolved. Switching it to playback would cut that capture off.
+        guard !playbackSuppressedForCapture else {
+            stop()
+            return
+        }
+        do {
+            // Timed from here, as for every media start: resolving is not playback latency.
+            try play(
+                source: source,
+                itemID: itemID,
+                mode: "manual",
+                track: nil,
+                timedText: .empty,
+                timedTextLoader: nil,
+                startedAtMs: ChatSessionTelemetry.nowMs()
+            )
+        } catch {
+            stop()
+            reportPlaybackFailure(itemID: itemID, source: "media", phase: .start, error: error)
+        }
+    }
+
     /// Stream a bearer-authenticated media attachment through AVFoundation.
     /// `track` names the file on the lock screen; without one it is the file name.
     func toggleMediaPlayback(
@@ -391,6 +484,8 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         playbackFailure = nil
         speechTask?.cancel()
         speechTask = nil
+        voiceClipTask?.cancel()
+        voiceClipTask = nil
         let activeStreamID = streamID
         saveResumePosition()
         endLongformItem()
@@ -645,16 +740,6 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             ))
         }
         return chapters.sorted { $0.start < $1.start }
-    }
-
-    func shouldAutoplayAudioMessage(itemID: String, playbackBehavior: AudioPlaybackBehavior?, sessionId: String? = nil) -> Bool {
-        !playbackSuppressedForCapture
-            && AppPreferences.Voice.shouldAutoplay(playbackBehavior: playbackBehavior, sessionId: sessionId)
-            && !autoPlayedVoiceReplyItemIDs.contains(itemID)
-    }
-
-    func markVoiceReplyAutoplayed(itemID: String) {
-        autoPlayedVoiceReplyItemIDs.insert(itemID)
     }
 
     // MARK: - Read aloud
@@ -1106,7 +1191,6 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
                   data.count <= 10 * 1024 * 1024 else {
                 return
             }
-            markVoiceReplyAutoplayed(itemID: stream.id)
             toggleDataPlayback(data: data, itemID: Self.streamingPlaybackItemID(for: stream.id), mode: "autoplay")
         case .error:
             recordVoicePlaybackError(source: "stream_wav", phase: .stream, errorKind: .remoteError)
@@ -1133,7 +1217,6 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
                 sampleRate: sampleRate,
                 channels: channels
             )
-            markVoiceReplyAutoplayed(itemID: id)
             recordVoicePlaybackStart(source: "stream_pcm", mode: "autoplay", durationMs: max(0, ChatSessionTelemetry.nowMs() - startedAtMs))
         } catch {
             recordVoicePlaybackError(source: "stream_pcm", phase: .start, error: error)

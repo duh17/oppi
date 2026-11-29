@@ -145,10 +145,8 @@ final class NativeExpandedReadMediaView: UIView {
                 base64: clip.base64,
                 mimeType: clip.mimeType,
                 playbackBehavior: nil,
-                sessionId: nil,
                 audioPlayer: audioPlayer,
-                palette: palette,
-                suppressAutoplay: true
+                palette: palette
             )
             rootStack.addArrangedSubview(row)
             return

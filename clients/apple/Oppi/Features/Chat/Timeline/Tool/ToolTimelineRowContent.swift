@@ -1225,7 +1225,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                     outputColor: outputColor,
                     wasExpandedVisible: wasExpandedVisible
                 )
-                applyExpandedRenderOutput(output, isExpandingTransition: isExpandingTransition)
+                applyExpandedRenderOutput(output)
                 showExpanded = true
             } else {
                 hideExpandedContainer(outputColor: outputColor)
@@ -1820,7 +1820,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         }
     }
 
-    private func applyExpandedRenderOutput(_ output: ExpandedRenderOutput, isExpandingTransition: Bool) {
+    private func applyExpandedRenderOutput(_ output: ExpandedRenderOutput) {
         let wasMarkdownViewport = markdownSurface.isViewportActive
 
         // Execute view-installation intent before surface switch so the
@@ -1840,14 +1840,12 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                 scheduleHostedRemeasure()
             }
         case .audioMessage(let text, let attachmentId, let mimeType, let durationSeconds, let playbackBehavior):
-            let suppressVoiceAutoplay = isExpandingTransition || playbackBehavior == .playNow
             if hostedSurface.installAudioMessage(
                 itemID: currentConfiguration.itemID,
                 text: text,
                 attachmentId: attachmentId,
                 mimeType: mimeType,
                 playbackBehavior: playbackBehavior,
-                suppressAutoplay: suppressVoiceAutoplay,
                 durationSeconds: durationSeconds,
                 resources: hostedMediaResources
             ) {

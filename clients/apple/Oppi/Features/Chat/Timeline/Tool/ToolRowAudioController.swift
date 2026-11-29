@@ -4,13 +4,13 @@ import UIKit
 /// Owns collapsed voice-message playback for native tool timeline rows.
 ///
 /// Keeps audio side effects out of `ToolTimelineRowContentView`: replayability
-/// detection, play/stop button state, attachment/base64 decoding, and
-/// AudioPlayerService state observation.
+/// detection, play/stop button state, and AudioPlayerService state observation.
 @MainActor
 final class ToolRowAudioController: NSObject {
     private let button: UIButton
     private var currentConfiguration: ToolTimelineRowConfiguration?
-    private var decodeTask: Task<Void, Never>?
+    /// The row's replayable voice message, read once per configuration.
+    private var voiceClip: AudioPlayerService.VoiceClipSource?
     nonisolated(unsafe) private var audioStateObserver: NSObjectProtocol?
 
     init(button: UIButton) {
@@ -20,7 +20,6 @@ final class ToolRowAudioController: NSObject {
     }
 
     deinit {
-        decodeTask?.cancel()
         if let audioStateObserver {
             NotificationCenter.default.removeObserver(audioStateObserver)
         }
@@ -28,11 +27,10 @@ final class ToolRowAudioController: NSObject {
 
     func apply(configuration: ToolTimelineRowConfiguration) {
         currentConfiguration = configuration
+        voiceClip = Self.voiceClip(in: configuration)
 
-        let hasReplayableVoiceAudio = (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionMedia.makeAttachmentMediaSource != nil)
-            || collapsedVoiceAudioBase64(in: configuration) != nil
         let hasLiveStreamPlayback = configuration.audioPlayer?.isStreamingPlaybackActive(itemID: configuration.itemID) ?? false
-        guard !configuration.isExpanded, hasReplayableVoiceAudio || hasLiveStreamPlayback else {
+        guard !configuration.isExpanded, voiceClip != nil || hasLiveStreamPlayback else {
             button.isHidden = true
             button.isAccessibilityElement = false
             button.accessibilityIdentifier = nil
@@ -46,11 +44,6 @@ final class ToolRowAudioController: NSObject {
         button.tintColor = UIColor.themePurple
         button.accessibilityIdentifier = "chat.timeline.row.\(configuration.itemID).audio.play"
         updateButtonImage(configuration: configuration)
-    }
-
-    func cancel() {
-        decodeTask?.cancel()
-        decodeTask = nil
     }
 
     private func bindAudioStateObservationIfNeeded() {
@@ -79,85 +72,46 @@ final class ToolRowAudioController: NSObject {
     }
 
     private func isCollapsedVoiceAudioPlaying(configuration: ToolTimelineRowConfiguration) -> Bool {
-        guard let itemID = collapsedVoiceAudioItemID(in: configuration) else { return false }
-        return configuration.audioPlayer?.playingItemID == itemID
-            || configuration.audioPlayer?.loadingItemID == itemID
-            || (configuration.audioPlayer?.isStreamingPlaybackActive(itemID: itemID) ?? false)
+        guard let audioPlayer = configuration.audioPlayer else { return false }
+        let itemID = configuration.itemID
+        if audioPlayer.isStreamingPlaybackActive(itemID: itemID) { return true }
+        return voiceClip != nil && (audioPlayer.playingItemID == itemID || audioPlayer.loadingItemID == itemID)
     }
 
-    private func collapsedVoiceAudioBase64(in configuration: ToolTimelineRowConfiguration) -> String? {
-        guard case .readMedia(let output, let filePath, _, _, _) = configuration.expandedContent,
-              filePath == "Voice message",
-              let clip = AudioExtractor.extract(from: output).first,
-              MediaMimeType.normalized(clip.mimeType) == "audio/wav" else {
+    /// A stored WAV attachment, or the WAV inline in a "Voice message" read.
+    private static func voiceClip(in configuration: ToolTimelineRowConfiguration) -> AudioPlayerService.VoiceClipSource? {
+        switch configuration.expandedContent {
+        case .audioMessage(_, let attachmentId, let mimeType, _, _):
+            guard !attachmentId.isEmpty,
+                  MediaMimeType.normalized(mimeType) == "audio/wav",
+                  let resolve = configuration.sessionMedia.makeAttachmentMediaSource else {
+                return nil
+            }
+            return .attachment(id: attachmentId, resolve: resolve)
+        case .readMedia(let output, let filePath, _, _, _):
+            guard filePath == "Voice message",
+                  let clip = AudioExtractor.extract(from: output).first,
+                  MediaMimeType.normalized(clip.mimeType) == "audio/wav" else {
+                return nil
+            }
+            return .base64(clip.base64)
+        default:
             return nil
         }
-        return clip.base64.filter { !$0.isWhitespace }
-    }
-
-    private func collapsedVoiceAudioAttachment(in configuration: ToolTimelineRowConfiguration) -> String? {
-        guard case .audioMessage(_, let attachmentId, let mimeType, _, _) = configuration.expandedContent,
-              !attachmentId.isEmpty,
-              MediaMimeType.normalized(mimeType) == "audio/wav" else {
-            return nil
-        }
-        return attachmentId
-    }
-
-    private func collapsedVoiceAudioItemID(in configuration: ToolTimelineRowConfiguration) -> String? {
-        guard (collapsedVoiceAudioAttachment(in: configuration) != nil && configuration.sessionMedia.makeAttachmentMediaSource != nil)
-            || collapsedVoiceAudioBase64(in: configuration) != nil
-            || configuration.audioPlayer?.isStreamingPlaybackActive(itemID: configuration.itemID) == true else {
-            return nil
-        }
-        return configuration.itemID
     }
 
     @objc
     private func togglePlayback() {
         guard let configuration = currentConfiguration,
-              let audioPlayer = configuration.audioPlayer,
-              let itemID = collapsedVoiceAudioItemID(in: configuration) else {
+              let audioPlayer = configuration.audioPlayer else {
             return
         }
-
-        if audioPlayer.playingItemID == itemID
-            || audioPlayer.loadingItemID == itemID
-            || audioPlayer.isStreamingPlaybackActive(itemID: itemID) {
+        let itemID = configuration.itemID
+        if audioPlayer.isStreamingPlaybackActive(itemID: itemID) {
             audioPlayer.stop()
-            updateButtonImage(configuration: configuration)
-            return
+        } else if let voiceClip {
+            audioPlayer.toggleVoiceClip(voiceClip, itemID: itemID)
         }
-
-        if let attachmentId = collapsedVoiceAudioAttachment(in: configuration),
-           let mediaSourceProvider = configuration.sessionMedia.makeAttachmentMediaSource {
-            decodeTask?.cancel()
-            decodeTask = Task { [attachmentId, itemID, weak audioPlayer] in
-                do {
-                    let source = try await mediaSourceProvider(attachmentId, "audio/wav", "wav")
-                    await MainActor.run {
-                        guard let audioPlayer else { return }
-                        audioPlayer.toggleMediaPlayback(source: source, itemID: itemID)
-                    }
-                } catch {
-                    await MainActor.run { [weak self] in
-                        guard let self, let configuration = self.currentConfiguration else { return }
-                        self.updateButtonImage(configuration: configuration)
-                    }
-                }
-            }
-            return
-        }
-
-        guard let base64 = collapsedVoiceAudioBase64(in: configuration) else { return }
-        decodeTask?.cancel()
-        decodeTask = Task.detached(priority: .userInitiated) { [base64, itemID, weak audioPlayer] in
-            let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
-            await MainActor.run {
-                guard let data, let audioPlayer else { return }
-                audioPlayer.toggleDataPlayback(data: data, itemID: itemID)
-            }
-        }
+        updateButtonImage(configuration: configuration)
     }
-
 }

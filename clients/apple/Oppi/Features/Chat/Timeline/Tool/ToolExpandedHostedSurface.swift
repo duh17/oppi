@@ -129,7 +129,6 @@ final class ToolExpandedHostedSurface {
         attachmentId: String,
         mimeType: String,
         playbackBehavior: AudioPlaybackBehavior?,
-        suppressAutoplay: Bool,
         durationSeconds: TimeInterval?,
         resources: MediaResources
     ) -> Bool {
@@ -149,12 +148,9 @@ final class ToolExpandedHostedSurface {
             attachmentId: attachmentId,
             mimeType: mimeType,
             playbackBehavior: playbackBehavior,
-            sessionId: resources.sessionId,
             audioPlayer: resources.audioPlayer,
-            attachmentFetcher: hasAttachment ? resources.media.fetchAttachment : nil,
             attachmentMediaSourceProvider: hasAttachment ? resources.media.makeAttachmentMediaSource : nil,
             palette: ThemeRuntimeState.currentPalette(),
-            suppressAutoplay: suppressAutoplay,
             durationSeconds: durationSeconds
         )
         native.setNeedsLayout()
