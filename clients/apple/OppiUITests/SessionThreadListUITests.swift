@@ -137,16 +137,18 @@ final class SessionThreadListUITests: XCTestCase, PreviewUITestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(root.exists && window.frame.contains(root.frame), "The root row should be on screen")
         // The thread is the last thing in the list, so the list stops where the thread ends; it has
-        // scrolled past the sessions above it.
-        XCTAssertFalse(app.buttons["session.nav.filler-24"].exists, "The list should have scrolled to the thread")
+        // scrolled past the sessions above it. Your Turn lists the most recent wait first, so `filler-0`
+        // heads the list, on the first screen the control test below sees.
+        XCTAssertFalse(app.buttons["session.nav.filler-0"].exists, "The list should have scrolled to the thread")
         XCTAssertTrue(app.buttons["session.nav.child-working"].exists, "The thread's live members list under the root")
         XCTAssertTrue(app.buttons["thread.stopped.thread-root"].exists, "Stopped members are folded behind one row")
     }
 
-    /// The control for the scroll: without a link the same list leaves the thread root below the filler.
+    /// The control for the scroll: without a link the same list opens at its top, with the newest filler
+    /// session on screen, and leaves the thread root below the filler.
     func testWithoutAThreadLinkTheRootStaysBelowTheOtherSessions() {
         launch(environment: ["SCREENSHOT_LIST_FILLER": "25"])
-        XCTAssertTrue(app.buttons["session.nav.filler-24"].waitUntilExists(timeout: 15), "Filler sessions missing")
+        XCTAssertTrue(app.buttons["session.nav.filler-0"].waitUntilExists(timeout: 15), "Filler sessions missing")
         XCTAssertFalse(app.buttons["session.nav.thread-root"].exists, "The root should be below the first screen")
     }
 
@@ -187,6 +189,10 @@ final class SessionThreadListUITests: XCTestCase, PreviewUITestCase {
         let ids = ["live-worker-1", "live-worker-2", "live-worker-3"]
         let rows = ids.map { app.buttons["session.nav.\($0)"] }
         XCTAssertTrue(rows[0].waitUntilExists(timeout: 10), "The thread's working children should list")
+        // On an iPhone the open thread runs past the first screen: bring its last working row up from under
+        // the Message bar so every frame read below is a drawn row.
+        scrollClearOfBottomBar(rows[2])
+        settle()
         for row in rows {
             XCTAssertTrue(app.windows.firstMatch.frame.contains(row.frame), "A working row is off screen")
         }
