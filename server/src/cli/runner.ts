@@ -1,6 +1,6 @@
 import * as c from "../ansi.js";
 import { safeErrorMessage } from "../log-utils.js";
-import { parseCliArgs, RUNNER_COMMANDS } from "./args.js";
+import { CliUsageError, parseCliArgs, RUNNER_COMMANDS } from "./args.js";
 import { cmdAgent } from "./commands/agent.js";
 import { cmdConfig } from "./commands/config.js";
 import { cmdDataSource } from "./commands/datasource.js";
@@ -21,6 +21,7 @@ import {
   isNestedHelpRequest,
   rejectUnsupportedFlags,
   resolveHelpTopic,
+  usageExitCodeForArgs,
   writeCliHelpOutput,
 } from "./help.js";
 import { cmdModels } from "./commands/models.js";
@@ -83,7 +84,9 @@ export async function runCli(
         }
         const message = safeErrorMessage(error);
         writeJsonEnvelope({ ok: false, error: { message } });
-        setCapturedCliExitCode(1);
+        setCapturedCliExitCode(
+          error instanceof CliUsageError ? usageExitCodeForArgs(invocationArgs) : 1,
+        );
         captureHumanCliOutput(() => writeHumanLine(c.red(`  Error: ${message}`)));
       }
     },
@@ -185,6 +188,12 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
     case "view":
       await cmdView(connection, positional[0], positional.slice(1), flags, options.signal);
       return;
+    case "render": {
+      // Loaded only here: the checker reads its tables and the Vega engine when it loads.
+      const { cmdRender } = await import("./commands/render.js");
+      await cmdRender(connection, positional, flags);
+      return;
+    }
     case "extensions":
       await cmdExtensions(connection, positional[0], positional.slice(1), flags, options.signal);
       return;

@@ -27,6 +27,22 @@ describe("CLI flag allow-list", () => {
     expect(vi.mocked(localApiRequest)).not.toHaveBeenCalled();
   });
 
+  it("exits with the topic's usage code for a flag it lacks or a command line that does not parse", async () => {
+    const unsupported = await runCli(["render", "note.md", "--width", "393"], {
+      captureHuman: true,
+    });
+    expect(unsupported.exitCode).toBe(2);
+    expect(unsupported.humanOutput).toContain("Unsupported flag for 'render': --width.");
+
+    const unparsable = await runCli(["render", "note.md", "-z"], { captureHuman: true });
+    expect(unparsable.exitCode).toBe(2);
+    expect(unparsable.error?.message).toBe("Unknown flag: -z");
+
+    // A topic without a usage code keeps 1.
+    const other = await runCli(["agent", "list", "-z"], { captureHuman: true });
+    expect(other.exitCode).toBe(1);
+  });
+
   it("accepts every flag and alias each help topic declares", () => {
     const paths = listCliHelpTopicPaths().filter((path) => path.length > 0);
     let checked = 0;

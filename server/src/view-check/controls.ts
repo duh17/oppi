@@ -9,11 +9,15 @@
  * The app reads the front matter with its tree-sitter YAML grammar and takes only a stated part
  * of YAML for `controls` (`docs/extensions/data-sources.md`, "In a document"); this reader takes the
  * same part from the text, so it refuses what the app refuses and keeps every value as written
- * (`1.0` stays `1.0`). `Bun.YAML` only says whether the block is YAML at all, as the app's parse
- * does. `protocol/live-documents.json` holds the cases both are tested against
+ * (`1.0` stays `1.0`). The `yaml` package only says whether the block is YAML at all, as the
+ * app's parse does. `protocol/live-documents.json` holds the cases both are tested against
  * (`document.frontMatter.cases`).
  */
-import { loadLiveDocuments, readSourcePath, type SourceDescription } from "./sources.ts";
+import { parse as parseYaml } from "yaml";
+
+import { isRecord } from "../json-shape.js";
+import type { SourceDescription } from "../types.js";
+import { loadLiveDocuments, readSourcePath } from "./sources.js";
 
 /** One control as the document writes it. */
 export interface Control {
@@ -106,7 +110,7 @@ const ESCAPED_DIGITS: Record<string, number> = { x: 2, u: 4, U: 8 };
 export function unescapeDoubleQuoted(inner: string): string | undefined {
   let out = "";
   for (let i = 0; i < inner.length; i += 1) {
-    const char = inner[i]!;
+    const char = inner.charAt(i);
     if (char !== "\\") {
       out += char;
       continue;
@@ -186,16 +190,25 @@ class Line {
   private plain(): string {
     const start = this.at;
     const first = this.text[start];
-    if (first === undefined || first === " " || first === "?" || INDICATORS.has(first) || this.startsItem)
+    if (
+      first === undefined ||
+      first === " " ||
+      first === "?" ||
+      INDICATORS.has(first) ||
+      this.startsItem
+    )
       this.fail("plain or quoted text is expected");
     while (this.at < this.text.length) {
-      const char = this.text[this.at]!;
+      const char = this.text.charAt(this.at);
       if (isControl(char)) this.fail("a control character");
       if (INDICATORS.has(char)) break;
       this.at += 1;
     }
     const stop = this.text[this.at];
-    const structural = stop === undefined || ":,[]{}".includes(stop) || (stop === "#" && this.text[this.at - 1] === " ");
+    const structural =
+      stop === undefined ||
+      ":,[]{}".includes(stop) ||
+      (stop === "#" && this.text[this.at - 1] === " ");
     if (!structural) this.fail(`quote a value that holds ${stop}`);
     return this.text.slice(start, this.at).trimEnd();
   }
@@ -274,13 +287,16 @@ class Line {
  * Where the `controls` key's entries are: the lines under it, up to the next key of the document.
  * Undefined when no line starts with the key, or more than one does.
  */
-function controlsLines(yaml: readonly string[]): { key: number; rest: string; end: number } | undefined {
+function controlsLines(
+  yaml: readonly string[],
+): { key: number; rest: string; end: number } | undefined {
   const isKey = (line: string): boolean => /^controls *:(?:[ \t]|$)/.test(line);
   const key = yaml.findIndex(isKey);
   if (key === -1 || yaml.filter(isKey).length > 1) return undefined;
   let end = key + 1;
-  while (end < yaml.length && (yaml[end]!.startsWith(" ") || isSkipped(yaml[end]!))) end += 1;
-  return { key, rest: yaml[key]!.slice(yaml[key]!.indexOf(":") + 1), end };
+  const at = (index: number): string => yaml[index] ?? "";
+  while (end < yaml.length && (at(end).startsWith(" ") || isSkipped(at(end)))) end += 1;
+  return { key, rest: at(key).slice(at(key).indexOf(":") + 1), end };
 }
 
 /** A blank line or a comment's. */
@@ -295,19 +311,26 @@ const isSkipped = (line: string): boolean => /^[ \t]*(?:#.*)?$/.test(line);
 function readEntries(yaml: readonly string[], from: number, to: number, first: number): Entry[] {
   const entries: Entry[] = [];
   let indent: number | undefined;
-  let block: { fields: NonNullable<Entry["fields"]>; indent?: number; list?: { items: string[]; indent?: number } } | undefined;
+  let block:
+    | {
+        fields: NonNullable<Entry["fields"]>;
+        indent?: number;
+        list?: { items: string[]; indent?: number };
+      }
+    | undefined;
   const closeList = (line: number): void => {
     if (block?.list && block.list.items.length === 0) throw new Outside(line, "a key has no value");
     if (block) block.list = undefined;
   };
   for (let index = from; index < to; index += 1) {
-    const text = yaml[index]!;
+    const text = yaml[index] ?? "";
     const number = first + index;
     if (text.includes("\t")) throw new Outside(number, "a tab");
     if (isSkipped(text)) continue;
     const spaces = text.length - text.trimStart().length;
     indent ??= spaces;
-    const line = new Line(text, number, spaces);
+    // Typed, so `line.fail` (`never`) narrows `block` below.
+    const line: Line = new Line(text, number, spaces);
     if (spaces === indent) {
       closeList(number);
       const name = line.key();
@@ -358,10 +381,13 @@ export function readControls(text: string): ControlsReport | undefined {
     .map((line) => `${line}\n`)
     .join("");
   // A carriage return alone ends a line in YAML and in no editor: not read.
-  if (Buffer.byteLength(raw) > document.frontMatter.maxBytes || /\r(?!\n)/.test(raw)) return undefined;
+  if (Buffer.byteLength(raw) > document.frontMatter.maxBytes || /\r(?!\n)/.test(raw))
+    return undefined;
   let root: unknown;
   try {
-    root = Bun.YAML.parse(raw);
+    // A key written twice is YAML the app reads (the first wins); `readEntries` reports it.
+    // Quiet: an unresolved `!tag` would print a YAMLWarning; only whether it parses matters here.
+    root = parseYaml(raw, { uniqueKeys: false, logLevel: "error" });
   } catch {
     return undefined;
   }
@@ -373,7 +399,12 @@ export function readControls(text: string): ControlsReport | undefined {
   if (!found || !Object.hasOwn(root, grammar.key)) return undefined;
   // The front matter starts on the document's second line.
   const first = 2;
-  const report: ControlsReport = { line: first + found.key, controls: [], errors: [], warnings: [] };
+  const report: ControlsReport = {
+    line: first + found.key,
+    controls: [],
+    errors: [],
+    warnings: [],
+  };
   // What stands on the key's own line decides: a `{mapping}` there is a mapping the app does
   // not read, anything else is no mapping of controls, and nothing means the lines under it.
   const rest = found.rest.replace(/^[ \t]+|[ \t]+$/g, "");
@@ -390,7 +421,7 @@ export function readControls(text: string): ControlsReport | undefined {
 
   let entries: Entry[];
   try {
-    if (yaml[found.key]!.includes("\t")) throw new Outside(report.line, "a tab");
+    if (yaml[found.key]?.includes("\t")) throw new Outside(report.line, "a tab");
     entries = readEntries(yaml, found.key + 1, found.end, first);
   } catch (error) {
     if (!(error instanceof Outside)) throw error;
@@ -419,7 +450,9 @@ export function readControls(text: string): ControlsReport | undefined {
       problem("write {type: range|period|pick, …}");
       continue;
     }
-    const repeated = fields.find(([key], index) => fields.findIndex(([other]) => other === key) !== index);
+    const repeated = fields.find(
+      ([key], index) => fields.findIndex(([other]) => other === key) !== index,
+    );
     if (repeated) {
       problem(document.frontMatter.problems.keyTwice.replaceAll("{key}", repeated[0]));
       continue;
@@ -437,7 +470,9 @@ export function readControls(text: string): ControlsReport | undefined {
     const allowed: readonly string[] = grammar.types[type].keys;
     for (const [key] of fields)
       if (!allowed.includes(key))
-        report.warnings.push(`control "${name}": "${key}" is not read (a ${type} takes ${allowed.join(", ")})`);
+        report.warnings.push(
+          `control "${name}": "${key}" is not read (a ${type} takes ${allowed.join(", ")})`,
+        );
     const written = field("options");
     const options = written && "list" in written ? written.list : [];
     const control: Control = { name, type, options };
@@ -481,7 +516,8 @@ export function readControls(text: string): ControlsReport | undefined {
       continue;
     }
     // As the app opens it: the written default, else the first choice (`all` sends nothing).
-    const firstChoice = control.all === undefined && control.from === undefined ? control.options[0] : undefined;
+    const firstChoice =
+      control.all === undefined && control.from === undefined ? control.options[0] : undefined;
     control.default = opens ?? firstChoice;
     report.controls.push(control);
   }
@@ -510,13 +546,24 @@ export function checkControlsAgainst(
 ): void {
   const described = catalog.filter((source) => read.includes(source.name));
   for (const control of report.controls) {
-    if (described.length > 0 && !described.some((source) => control.name in (source.params.properties ?? {})))
-      report.warnings.push(`control "${control.name}": no data source on this page takes "${control.name}"`);
+    if (
+      described.length > 0 &&
+      !described.some((source) => {
+        const properties = source.params.properties;
+        return isRecord(properties) && control.name in properties;
+      })
+    )
+      report.warnings.push(
+        `control "${control.name}": no data source on this page takes "${control.name}"`,
+      );
     if (control.from === undefined) continue;
     const from = catalog.find((source) => source.name === sourceName(control.from ?? ""));
     if (!from) continue;
     const columns = Object.keys(from.columns);
-    for (const [key, column] of [["value", control.value], ["title", control.title]] as const)
+    for (const [key, column] of [
+      ["value", control.value],
+      ["title", control.title],
+    ] as const)
       if (column !== undefined && !columns.includes(column))
         report.errors.push(
           `control "${control.name}": ${key} "${column}" is not a column of ${from.name} (${columns.join(", ")})`,

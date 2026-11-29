@@ -3,6 +3,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { copyViewCheck } from "./copy-view-check.mjs";
+
 const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(serverRoot, "..");
 // Public user docs only. Contributor architecture, telemetry, and testing live in repo-root dev/.
@@ -11,6 +13,10 @@ const buildRoot = process.env.OPPI_BUILD_DIR
   ? resolve(process.env.OPPI_BUILD_DIR)
   : join(serverRoot, "dist");
 const targetDocs = join(buildRoot, "docs", "oppi");
+
+// `oppi render`'s checker files ride along here, so every build that copies the docs copies
+// them too, including those that run this script by name (the dev restart, the test build).
+copyViewCheck(buildRoot);
 
 if (!existsSync(sourceDocs)) {
   console.warn(`Oppi docs source directory not found: ${sourceDocs}`);

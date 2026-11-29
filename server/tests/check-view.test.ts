@@ -1,7 +1,6 @@
-import { describe, expect, test } from "bun:test";
-
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+
+import { describe, expect, test } from "vitest";
 
 import {
   checkView,
@@ -12,15 +11,15 @@ import {
   reason,
   sourcePaths,
   type FileProbe,
-} from "./check-view.ts";
-import { checkControlsAgainst, controlDefaults, readControls } from "./controls.ts";
+} from "../src/view-check/check-view.js";
+import { checkControlsAgainst, controlDefaults, readControls } from "../src/view-check/controls.js";
 import {
   loadLiveDocuments,
   readSourcePath,
   sourceRequest,
-  type SourceDescription,
   type SourceProbe,
-} from "./sources.ts";
+} from "../src/view-check/sources.js";
+import type { SourceDescription } from "../src/types.js";
 
 const subset = loadSubset();
 
@@ -46,10 +45,7 @@ function check(blocks: object[], files: Record<string, string | number> = {}) {
 }
 
 /** Checks a document written as Markdown: its paths are the probe's names as written. */
-function checkDocument(
-  text: string,
-  files: Record<string, string | number> = {},
-) {
+function checkDocument(text: string, files: Record<string, string | number> = {}) {
   return checkView(text, subset, probe(files), (path) => path);
 }
 
@@ -80,18 +76,14 @@ describe("check-view", () => {
   });
 
   test("a missing file and an oversized one print the app's own reasons", () => {
-    expect(check([bars])[0]?.errors).toEqual([
-      "spec.data: laps.csv could not be read",
-    ]);
+    expect(check([bars])[0]?.errors).toEqual(["spec.data: laps.csv could not be read"]);
     expect(check([bars])[0]?.errors).toEqual([
       `spec.data: ${reason(subset, "fileUnreadable", { file: "laps.csv" })}`,
     ]);
 
     const [big] = check([bars], { "laps.csv": 51 * 1024 * 1024 });
     expect(big?.verdict).toBe("card");
-    expect(big?.card).toEqual([
-      "spec.data: laps.csv is 51.0 MB (cap 5.0 MB for CSV)",
-    ]);
+    expect(big?.card).toEqual(["spec.data: laps.csv is 51.0 MB (cap 5.0 MB for CSV)"]);
     expect(big?.card).toEqual([
       `spec.data: ${reason(subset, "fileTooLarge", {
         file: "laps.csv",
@@ -112,20 +104,11 @@ describe("check-view", () => {
       ],
       { "laps.csv": laps },
     );
-    expect(results.map((result) => result.verdict)).toEqual([
-      "vega",
-      "vega",
-      "vega",
-      "vega",
-    ]);
+    expect(results.map((result) => result.verdict)).toEqual(["vega", "vega", "vega", "vega"]);
     // Why the native renderer does not draw it, after the location the app does not need.
     expect(results[0]?.outside).toEqual(["spec.mark: uses the `trail` mark"]);
-    expect(results[1]?.outside).toEqual([
-      "spec.encoding.radius: uses the `radius` channel",
-    ]);
-    expect(results[2]?.outside).toEqual([
-      "spec.transform[0]: uses the `density` transform",
-    ]);
+    expect(results[1]?.outside).toEqual(["spec.encoding.radius: uses the `radius` channel"]);
+    expect(results[2]?.outside).toEqual(["spec.transform[0]: uses the `density` transform"]);
     expect(results[3]?.outside).toEqual([
       "spec.transform[0]: expression function random() is outside the subset",
     ]);
@@ -135,7 +118,7 @@ describe("check-view", () => {
     const [pie] = check([{ ...bars, mark: "pie" }], { "laps.csv": laps });
     expect(pie?.verdict).toBe("invalid");
     expect(pie?.outside).toEqual(["spec.mark: uses the `pie` mark"]);
-    expect(pie?.errors[0]).toStartWith("Vega-Lite can't compile it: ");
+    expect(pie?.errors[0]).toMatch(/^Vega-Lite can't compile it: /);
   });
 
   test("facets and concats are native one level deep and read their own files", () => {
@@ -168,9 +151,14 @@ describe("check-view", () => {
             layer: [
               { mark: "bar", encoding: bars.encoding },
               {
-                params: [{ name: "lap", select: { type: "point", encodings: ["x"], on: "pointermove" } }],
+                params: [
+                  { name: "lap", select: { type: "point", encodings: ["x"], on: "pointermove" } },
+                ],
                 mark: "rule",
-                encoding: { x: bars.encoding.x, opacity: { condition: { param: "lap", value: 1 }, value: 0 } },
+                encoding: {
+                  x: bars.encoding.x,
+                  opacity: { condition: { param: "lap", value: 1 }, value: 0 },
+                },
               },
             ],
           },
@@ -191,14 +179,75 @@ describe("check-view", () => {
     const x = { field: "date", type: "temporal" };
     const results = check(
       [
-        { data: { url: "rides.csv" }, mark: "bar", encoding: { x: { field: "watts", bin: { maxbins: 20 } }, y: { aggregate: "count" } } },
-        { data: { url: "rides.csv" }, mark: "point", encoding: { x, y: { field: "km", type: "quantitative" }, facet: { field: "sport", columns: 2 } } },
-        { data: { url: "rides.csv" }, repeat: ["km", "watts"], columns: 2, spec: { mark: "line", encoding: { x, y: { field: { repeat: "repeat" }, type: "quantitative" } } } },
-        { data: { url: "rides.csv" }, transform: [{ loess: "km", on: "watts", bandwidth: 0.5 }, { regression: "km", on: "watts", method: "poly", order: 2, as: ["w", "k"] }], mark: "line", encoding: { x: { field: "w", type: "quantitative" }, y: { field: "k", type: "quantitative" } } },
-        { data: { url: "rides.csv" }, mark: { type: "errorband", extent: "stdev" }, encoding: { x, y: { field: "km", type: "quantitative" } } },
-        { data: { url: "rides.csv" }, mark: { type: "errorbar", ticks: true }, encoding: { x: { field: "sport", type: "nominal" }, y: { field: "km", type: "quantitative" } } },
-        { data: { url: "rides.csv" }, transform: [{ joinaggregate: [{ op: "sum", field: "km", as: "total" }] }, { window: [{ op: "sum", field: "km", as: "running" }], sort: [{ field: "date" }] }], mark: "area", encoding: { x, y: { field: "km", type: "quantitative", stack: "normalize" }, color: { field: "sport", type: "nominal" } } },
-        { data: { url: "rides.csv" }, mark: "tick", encoding: { x: { field: "km", type: "quantitative" }, y: { field: "sport", type: "nominal" } } },
+        {
+          data: { url: "rides.csv" },
+          mark: "bar",
+          encoding: { x: { field: "watts", bin: { maxbins: 20 } }, y: { aggregate: "count" } },
+        },
+        {
+          data: { url: "rides.csv" },
+          mark: "point",
+          encoding: {
+            x,
+            y: { field: "km", type: "quantitative" },
+            facet: { field: "sport", columns: 2 },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          repeat: ["km", "watts"],
+          columns: 2,
+          spec: {
+            mark: "line",
+            encoding: { x, y: { field: { repeat: "repeat" }, type: "quantitative" } },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          transform: [
+            { loess: "km", on: "watts", bandwidth: 0.5 },
+            { regression: "km", on: "watts", method: "poly", order: 2, as: ["w", "k"] },
+          ],
+          mark: "line",
+          encoding: {
+            x: { field: "w", type: "quantitative" },
+            y: { field: "k", type: "quantitative" },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          mark: { type: "errorband", extent: "stdev" },
+          encoding: { x, y: { field: "km", type: "quantitative" } },
+        },
+        {
+          data: { url: "rides.csv" },
+          mark: { type: "errorbar", ticks: true },
+          encoding: {
+            x: { field: "sport", type: "nominal" },
+            y: { field: "km", type: "quantitative" },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          transform: [
+            { joinaggregate: [{ op: "sum", field: "km", as: "total" }] },
+            { window: [{ op: "sum", field: "km", as: "running" }], sort: [{ field: "date" }] },
+          ],
+          mark: "area",
+          encoding: {
+            x,
+            y: { field: "km", type: "quantitative", stack: "normalize" },
+            color: { field: "sport", type: "nominal" },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          mark: "tick",
+          encoding: {
+            x: { field: "km", type: "quantitative" },
+            y: { field: "sport", type: "nominal" },
+          },
+        },
       ],
       { "rides.csv": rides },
     );
@@ -208,8 +257,23 @@ describe("check-view", () => {
     // What stays with the engine says so.
     const [boxplot, binnedColor] = check(
       [
-        { data: { url: "rides.csv" }, mark: "boxplot", encoding: { x: { field: "sport", type: "nominal" }, y: { field: "km", type: "quantitative" } } },
-        { data: { url: "rides.csv" }, mark: "point", encoding: { x, y: { field: "km", type: "quantitative" }, color: { field: "watts", type: "quantitative", bin: true } } },
+        {
+          data: { url: "rides.csv" },
+          mark: "boxplot",
+          encoding: {
+            x: { field: "sport", type: "nominal" },
+            y: { field: "km", type: "quantitative" },
+          },
+        },
+        {
+          data: { url: "rides.csv" },
+          mark: "point",
+          encoding: {
+            x,
+            y: { field: "km", type: "quantitative" },
+            color: { field: "watts", type: "quantitative", bin: true },
+          },
+        },
       ],
       { "rides.csv": rides },
     );
@@ -220,10 +284,9 @@ describe("check-view", () => {
   test("rows past the native inline cap draw via Vega up to the engine's cap", () => {
     const inline = {
       data: {
-        values: Array.from(
-          { length: subset.limits.inlineRows + 1 },
-          (_, index) => ({ lap: index }),
-        ),
+        values: Array.from({ length: subset.limits.inlineRows + 1 }, (_, index) => ({
+          lap: index,
+        })),
       },
       mark: "bar",
       encoding: { x: { field: "lap", type: "ordinal" } },
@@ -238,10 +301,7 @@ describe("check-view", () => {
       },
     };
     const long =
-      "lap\n" +
-      Array.from({ length: subset.limits.engineRows + 1 }, (_, i) => i).join(
-        "\n",
-      );
+      "lap\n" + Array.from({ length: subset.limits.engineRows + 1 }, (_, i) => i).join("\n");
     const [some] = check([inline]);
     const [tooMany] = check([binned], { "laps.csv": long });
     expect(some?.verdict).toBe("vega");
@@ -255,9 +315,7 @@ describe("check-view", () => {
   });
 
   test("data off the device is a card", () => {
-    const [remote] = check([
-      { ...bars, data: { url: "https://example.com/laps.csv" } },
-    ]);
+    const [remote] = check([{ ...bars, data: { url: "https://example.com/laps.csv" } }]);
     expect(remote?.verdict).toBe("card");
     expect(remote?.card[0]).toContain("data must be a local file");
   });
@@ -313,9 +371,7 @@ describe("check-view", () => {
     });
     expect(onParent?.errors[0]).toContain("[layer parent]");
     // Params are block-local: another block's `lap` is not this one's.
-    expect(readsForeign?.errors).toEqual([
-      "spec.encoding.opacity.condition: unknown param 'lap'",
-    ]);
+    expect(readsForeign?.errors).toEqual(["spec.encoding.opacity.condition: unknown param 'lap'"]);
   });
 
   test("the selections the app draws pass; other events, encodings, and types do not", () => {
@@ -374,9 +430,7 @@ describe("check-view", () => {
     expect(results[4]?.outside[0]).toContain("dblclick");
     expect(results[5]?.outside[0]).toContain("selects on the `theta` encoding");
     expect(results[6]?.errors[0]).toContain("selection type `multi`");
-    expect(results[7]?.warnings).toEqual([
-      "spec.params 'pick8': select.clear ignored",
-    ]);
+    expect(results[7]?.warnings).toEqual(["spec.params 'pick8': select.clear ignored"]);
   });
 
   test("labelExpr may use the subset's functions", () => {
@@ -387,8 +441,7 @@ describe("check-view", () => {
         y: {
           ...bars.encoding.y,
           axis: {
-            labelExpr:
-              "floor(datum.value) + ':' + round((datum.value % 1) * 60)",
+            labelExpr: "floor(datum.value) + ':' + round((datum.value % 1) * 60)",
           },
         },
       },
@@ -480,9 +533,11 @@ describe("check-view embedded files and linked blocks", () => {
     expect(gone?.verdict).toBe("invalid");
     expect(gone?.errors).toEqual([reason(subset, "fileUnreadable", { file: "gone.csv" })]);
     expect(big?.verdict).toBe("card");
-    expect(big?.card[0]).toStartWith("big.tsv is ");
+    expect(big?.card[0]).toMatch(/^big\.tsv is /);
     expect(remote?.verdict).toBe("invalid");
-    expect(remote?.errors).toEqual([reason(subset, "notLocalFile", { url: "https://x.dev/a.csv" })]);
+    expect(remote?.errors).toEqual([
+      reason(subset, "notLocalFile", { url: "https://x.dev/a.csv" }),
+    ]);
     expect(map?.embed).toBe("route.geojson");
     expect(map?.errors).toEqual(["route.geojson is not valid JSON: the map shows that instead"]);
   });
@@ -501,7 +556,13 @@ describe("check-view embedded files and linked blocks", () => {
 
   test("a bare wiki embed the workspace root has no file for is read once beside the note, as the app reads it", () => {
     const beside = (path: string): string => `notes/sub/${path}`;
-    const found = checkView("![[data/x.csv]]\n", subset, probe({ "notes/sub/data/x.csv": laps }), beside, (path) => path);
+    const found = checkView(
+      "![[data/x.csv]]\n",
+      subset,
+      probe({ "notes/sub/data/x.csv": laps }),
+      beside,
+      (path) => path,
+    );
     expect(found[0]?.verdict).toBe("ok");
     // The note's copy is the one read, so a note-folder file over the cap is the app's card.
     const card = checkView(
@@ -524,7 +585,13 @@ describe("check-view embedded files and linked blocks", () => {
   });
 
   test("an embed missing under both readings says so", () => {
-    const missing = checkView("![[laps.csv]]\n", subset, probe({}), (path) => `notes/${path}`, (path) => path);
+    const missing = checkView(
+      "![[laps.csv]]\n",
+      subset,
+      probe({}),
+      (path) => `notes/${path}`,
+      (path) => path,
+    );
     expect(missing[0]?.errors).toEqual([
       `${reason(subset, "fileUnreadable", { file: "laps.csv" })}: not beside this note, nor at the workspace root`,
     ]);
@@ -550,7 +617,9 @@ describe("check-view bare wiki paths in a note", () => {
     ).pathWarnings;
 
   test("a bare wiki embed or link in a note warns and suggests the ./ form; a rooted note has nothing to say", () => {
-    expect(paths("![[data/x.csv]]\n\n[[data/x.csv|laps]]\n").map((warning) => warning.message)).toEqual([
+    expect(
+      paths("![[data/x.csv]]\n\n[[data/x.csv|laps]]\n").map((warning) => warning.message),
+    ).toEqual([
       "![[data/x.csv]] reads from the workspace root, not this note's folder: write `./data/x.csv`",
       "[[data/x.csv]] reads from the workspace root, not this note's folder: write `./data/x.csv`",
     ]);
@@ -600,19 +669,23 @@ describe("check-view layouts", () => {
         line: 2,
         columns: 0,
         cells: 0,
-        warnings: ["it sits inside the div at L1: only a top-level div lays out, so its blocks draw plainly"],
+        warnings: [
+          "it sits inside the div at L1: only a top-level div lays out, so its blocks draw plainly",
+        ],
       },
     ]);
     expect(layoutDivs("::: {layout-ncol=two}\nA\n:::\n")[0]?.warnings).toEqual([
       "layout-ncol=two is not a column count: the div's blocks draw plainly",
     ]);
-    const open = layoutDivs("::: {layout-ncol=\"3\"}\nA\n\nB\n");
+    const open = layoutDivs('::: {layout-ncol="3"}\nA\n\nB\n');
     expect(open).toEqual([
       {
         line: 1,
         columns: 3,
         cells: 2,
-        warnings: ["it never closes, so its cells run to the end of the document: end it with a `:::` line"],
+        warnings: [
+          "it never closes, so its cells run to the end of the document: end it with a `:::` line",
+        ],
       },
     ]);
     // A fence line inside code is code.
@@ -620,7 +693,12 @@ describe("check-view layouts", () => {
   });
 
   test("the layouts come with the blocks", () => {
-    const { layouts } = checkViewWithLinks("::: {layout-ncol=2}\nA\n\nB\n:::\n", subset, probe({}), (path) => path);
+    const { layouts } = checkViewWithLinks(
+      "::: {layout-ncol=2}\nA\n\nB\n:::\n",
+      subset,
+      probe({}),
+      (path) => path,
+    );
     expect(layouts).toEqual([{ line: 1, columns: 2, cells: 2, warnings: [] }]);
   });
 });
@@ -636,8 +714,7 @@ describe("check-view link check", () => {
       y: { field: "pace", type: "quantitative" },
     },
   });
-  const fence = (spec: object) =>
-    "```vega-lite\n" + JSON.stringify(spec) + "\n```";
+  const fence = (spec: object) => "```vega-lite\n" + JSON.stringify(spec) + "\n```";
   const route = (properties: object) =>
     "```geojson\n" +
     JSON.stringify({
@@ -671,12 +748,7 @@ describe("check-view link check", () => {
       "![[run.csv]]",
       fence({ ...bars, title: "Laps" }),
     ].join("\n\n");
-    const { blocks, links } = checkViewWithLinks(
-      doc,
-      subset,
-      probe(files),
-      (path) => path,
-    );
+    const { blocks, links } = checkViewWithLinks(doc, subset, probe(files), (path) => path);
     expect(blocks.map((block) => block.verdict)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
     expect(blocks.flatMap((block) => block.warnings)).toEqual([]);
     // `pace` and `hr` are measures: no tap or scrub shares them, so they link nothing.
@@ -724,10 +796,7 @@ describe("check-view link check", () => {
 });
 
 describe("check-view on the guidance doc's example", () => {
-  const doc = readFileSync(
-    join(import.meta.dir, "..", "..", "dev", "vega-lite-views.md"),
-    "utf8",
-  );
+  const doc = readFileSync(new URL("../../dev/vega-lite-views.md", import.meta.url), "utf8");
 
   test("the example in dev/vega-lite-views.md lays its table file beside the chart that reads it", () => {
     // The example writes one file beside the note, `./runs/miles.csv`, for the table and the chart.
@@ -768,8 +837,13 @@ describe("check-view live sources", () => {
     answers: new Map(Object.entries(answers)),
   });
   const chart = (url: string, encoding: object, rest: object = {}) =>
-    "```vega-lite\n" + JSON.stringify({ data: { url }, mark: "line", encoding, ...rest }) + "\n```\n";
-  const cpu = { x: { field: "t", type: "temporal" }, y: { field: "host_cpu", type: "quantitative" } };
+    "```vega-lite\n" +
+    JSON.stringify({ data: { url }, mark: "line", encoding, ...rest }) +
+    "\n```\n";
+  const cpu = {
+    x: { field: "t", type: "temporal" },
+    y: { field: "host_cpu", type: "quantitative" },
+  };
 
   test("finds every source path a document reads, in specs at any depth and in embeds", () => {
     const doc =
@@ -785,31 +859,73 @@ describe("check-view live sources", () => {
 
   test("a source the server answers is data: its rows count and its columns are the chart's fields", () => {
     const url = "datasource:metrics/series.csv?range=7d";
-    const [ok] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
+    const [ok] = checkView(
+      chart(url, cpu),
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server({ [url]: { status: 200, body: csv } }),
+    );
     expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
 
     // A field the source does not have draws nothing: invalid, with the source described.
     const wrong = { ...cpu, y: { field: "cpu_pct", type: "quantitative" } };
-    const [bad] = checkView(chart(url, wrong), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
+    const [bad] = checkView(
+      chart(url, wrong),
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server({ [url]: { status: 200, body: csv } }),
+    );
     expect(bad?.verdict).toBe("invalid");
-    expect(bad?.errors).toEqual(['spec.encoding.y.field: "cpu_pct" is not a column of metrics/series (t, host_cpu)']);
+    expect(bad?.errors).toEqual([
+      'spec.encoding.y.field: "cpu_pct" is not a column of metrics/series (t, host_cpu)',
+    ]);
     expect(bad?.describe?.[0]).toBe("datasource:metrics/series.csv");
 
     // A field a transform makes is the chart's own.
-    const derived = chart(url, { ...cpu, y: { field: "cpu_pct", type: "quantitative" } }, {
-      transform: [{ calculate: "datum.host_cpu / 100", as: "cpu_pct" }],
-    });
-    expect(checkView(derived, subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }))[0]?.errors).toEqual([]);
+    const derived = chart(
+      url,
+      { ...cpu, y: { field: "cpu_pct", type: "quantitative" } },
+      {
+        transform: [{ calculate: "datum.host_cpu / 100", as: "cpu_pct" }],
+      },
+    );
+    expect(
+      checkView(
+        derived,
+        subset,
+        probe({}),
+        (path) => path,
+        undefined,
+        server({ [url]: { status: 200, body: csv } }),
+      )[0]?.errors,
+    ).toEqual([]);
   });
 
   test("the server's refusal is the block's error, with the source's parameters and columns", () => {
     const url = "datasource:metrics/series.csv?period=10m";
     const body = JSON.stringify({
-      error: { code: "invalid_param", message: 'metrics/series: period is "10m"; choose auto, 1m or 5m', param: "period" },
+      error: {
+        code: "invalid_param",
+        message: 'metrics/series: period is "10m"; choose auto, 1m or 5m',
+        param: "period",
+      },
     });
-    const [result] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 400, body } }));
+    const [result] = checkView(
+      chart(url, cpu),
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server({ [url]: { status: 400, body } }),
+    );
     expect(result?.verdict).toBe("invalid");
-    expect(result?.errors).toEqual(['spec.data: metrics/series: period is "10m"; choose auto, 1m or 5m']);
+    expect(result?.errors).toEqual([
+      'spec.data: metrics/series: period is "10m"; choose auto, 1m or 5m',
+    ]);
     expect(result?.describe).toEqual([
       "datasource:metrics/series.csv",
       "  Samples.",
@@ -826,7 +942,10 @@ describe("check-view live sources", () => {
   test("usermeta marks a chart live and names its headline, whose table is checked like its data", () => {
     const url = "datasource:metrics/series.csv";
     const now = "datasource:metrics/now.csv";
-    const answers = { [url]: { status: 200, body: csv }, [now]: { status: 200, body: "key,value\nCPU,12%\n" } };
+    const answers = {
+      [url]: { status: 200, body: csv },
+      [now]: { status: 200, body: "key,value\nCPU,12%\n" },
+    };
     const marked = (usermeta: object): string => chart(url, cpu, { usermeta });
     const doc = marked({ live: true, headline: { url: now, key: "CPU" } });
     expect(sourcePaths(doc, subset)).toEqual([url, now]);
@@ -834,13 +953,34 @@ describe("check-view live sources", () => {
     expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
 
     // A headline the server refuses is the chart's card, as a refused data path is.
-    const refused = JSON.stringify({ error: { code: "unknown_data_source", message: 'no data source "metrics/now" on this server' } });
-    const [bad] = checkView(doc, subset, probe({}), (path) => path, undefined, server({ ...answers, [now]: { status: 404, body: refused } }));
+    const refused = JSON.stringify({
+      error: {
+        code: "unknown_data_source",
+        message: 'no data source "metrics/now" on this server',
+      },
+    });
+    const [bad] = checkView(
+      doc,
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server({ ...answers, [now]: { status: 404, body: refused } }),
+    );
     expect(bad?.verdict).toBe("invalid");
-    expect(bad?.errors).toEqual(['spec.usermeta.headline: no data source "metrics/now" on this server']);
+    expect(bad?.errors).toEqual([
+      'spec.usermeta.headline: no data source "metrics/now" on this server',
+    ]);
 
     // A mark of the wrong shape is not read; the chart draws without it.
-    const [loose] = checkView(marked({ live: "yes", headline: { url: now }, note: "mine" }), subset, probe({}), (path) => path, undefined, server(answers));
+    const [loose] = checkView(
+      marked({ live: "yes", headline: { url: now }, note: "mine" }),
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server(answers),
+    );
     expect(loose?.verdict).toBe("ok");
     expect(loose?.warnings).toEqual([
       "spec.usermeta.live: not true or false, so the app does not read it",
@@ -862,19 +1002,46 @@ describe("check-view live sources", () => {
     ])
       expect(sourceRequest(path).route).toBeUndefined();
     // An extension holding a slash stays one segment: the server answers wrong_format.
-    expect(sourceRequest("datasource:metrics/series.x/y").route).toBe("/data-sources/metrics/series.x%2Fy");
+    expect(sourceRequest("datasource:metrics/series.x/y").route).toBe(
+      "/data-sources/metrics/series.x%2Fy",
+    );
   });
 
   test("an unknown source lists what the server offers; an unreachable server leaves the path unchecked", () => {
     const url = "datasource:metric/series.csv";
-    const body = JSON.stringify({ error: { code: "unknown_data_source", message: 'no data source "metric/series" on this server; did you mean "metrics/series"?' } });
+    const body = JSON.stringify({
+      error: {
+        code: "unknown_data_source",
+        message: 'no data source "metric/series" on this server; did you mean "metrics/series"?',
+      },
+    });
     const [unknown] = checkDocument(`![](${url})\n`, {});
     expect(unknown?.warnings[0]).toMatch(/is not checked/);
-    const [embed] = checkView(`![](${url})\n`, subset, probe({}), (path) => path, undefined, server({ [url]: { status: 404, body } }));
-    expect(embed?.errors).toEqual(['no data source "metric/series" on this server; did you mean "metrics/series"?']);
+    const [embed] = checkView(
+      `![](${url})\n`,
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      server({ [url]: { status: 404, body } }),
+    );
+    expect(embed?.errors).toEqual([
+      'no data source "metric/series" on this server; did you mean "metrics/series"?',
+    ]);
     expect(embed?.describe).toEqual(["the server offers: metrics/series"]);
-    const away: SourceProbe = { unavailable: "the Oppi server was not reached (no socket)", catalog: [], answers: new Map() };
-    const [unchecked] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, away);
+    const away: SourceProbe = {
+      unavailable: "the Oppi server was not reached (no socket)",
+      catalog: [],
+      answers: new Map(),
+    };
+    const [unchecked] = checkView(
+      chart(url, cpu),
+      subset,
+      probe({}),
+      (path) => path,
+      undefined,
+      away,
+    );
     expect(unchecked).toMatchObject({ verdict: "ok", errors: [] });
     expect(unchecked?.warnings).toEqual([
       "spec.data: datasource:metric/series.csv is not checked: the Oppi server was not reached (no socket)",
@@ -899,7 +1066,8 @@ describe("check-view live document controls", () => {
     columns: { id: "Model id", name: "Name" },
     extension: "usage",
   };
-  const document = (controls: string): string => `---\ntitle: Usage\ncontrols:\n${controls}\n---\n\n# Usage\n`;
+  const document = (controls: string): string =>
+    `---\ntitle: Usage\ncontrols:\n${controls}\n---\n\n# Usage\n`;
 
   test("reads the controls a document opens with, as the app does", () => {
     const report = readControls(
@@ -918,7 +1086,16 @@ describe("check-view live document controls", () => {
       // A period always offers auto, and opens at its first choice when none is written.
       { name: "period", type: "period", options: ["auto", "1h", "1d"], default: "auto" },
       // `all` sends nothing, so a picker with one opens at nothing.
-      { name: "model", type: "pick", options: [], all: "All models", from: "datasource:usage/models.csv", value: "id", title: "name", default: undefined },
+      {
+        name: "model",
+        type: "pick",
+        options: [],
+        all: "All models",
+        from: "datasource:usage/models.csv",
+        value: "id",
+        title: "name",
+        default: undefined,
+      },
       { name: "top", type: "pick", options: ["5", "10"], default: "5" },
     ]);
     expect(controlDefaults(report)).toEqual({ range: "7d", period: "auto", top: "5" });
@@ -948,8 +1125,14 @@ describe("check-view live document controls", () => {
       'control "pick": a pick needs options or from',
     ]);
     expect(report?.controls.map((control) => control.name)).toEqual(["ok"]);
-    expect(report?.warnings).toEqual(['control "ok": "label" is not read (a pick takes type, default, options, from, value, title, all)']);
-    const many = readControls(document(Array.from({ length: 7 }, (_, i) => `  c${i}: {type: pick, options: [a]}`).join("\n")));
+    expect(report?.warnings).toEqual([
+      'control "ok": "label" is not read (a pick takes type, default, options, from, value, title, all)',
+    ]);
+    const many = readControls(
+      document(
+        Array.from({ length: 7 }, (_, i) => `  c${i}: {type: pick, options: [a]}`).join("\n"),
+      ),
+    );
     expect(many?.errors).toEqual(['control "c6": a document has at most 6 controls']);
   });
 
@@ -966,27 +1149,40 @@ describe("check-view live document controls", () => {
   test("a path takes no # part: it is refused, never sent", () => {
     expect(sourceRequest("datasource:usage/daily.csv?range=24h#live")).toEqual({
       name: "usage/daily.csv?range=24h",
-      problem: "datasource:usage/daily.csv?range=24h#live has a # part; a data source path takes none",
+      problem:
+        "datasource:usage/daily.csv?range=24h#live has a # part; a data source path takes none",
     });
   });
 
   test("a path's own keys are parameter names: a control's default is never written into one", () => {
     // The server would read `default.range` as a control's value; the app refuses the path.
-    for (const path of ["datasource:usage/daily.csv?default.range=7d", "datasource:usage/daily.csv?range=7d&Model=x"]) {
+    for (const path of [
+      "datasource:usage/daily.csv?default.range=7d",
+      "datasource:usage/daily.csv?range=7d&Model=x",
+    ]) {
       const request = sourceRequest(path);
       expect(request.route).toBeUndefined();
-      expect(request.problem).toMatch(/has a parameter (default\.range|Model); a parameter is a lowercase name$/);
+      expect(request.problem).toMatch(
+        /has a parameter (default\.range|Model); a parameter is a lowercase name$/,
+      );
     }
     expect(sourceRequest("datasource:usage/daily.csv?range=7d&model=x").problem).toBeUndefined();
     // The words the app says of a path, for a control's `from`.
-    expect(readSourcePath("usage/models.csv")).toEqual({ problem: "usage/models.csv is not a data source path" });
+    expect(readSourcePath("usage/models.csv")).toEqual({
+      problem: "usage/models.csv is not a data source path",
+    });
     expect(readSourcePath("datasource:usage/models.json")).toEqual({
-      problem: "datasource:usage/models.json must end in .csv for a table, .geojson for a map or .audio for a track",
+      problem:
+        "datasource:usage/models.json must end in .csv for a table, .geojson for a map or .audio for a track",
     });
     expect(readSourcePath("datasource:radio/now.audio?station=jazz")).toEqual({
-      problem: "datasource:radio/now.audio?station=jazz is audio; a chart, table or map reads .csv or .geojson",
+      problem:
+        "datasource:radio/now.audio?station=jazz is audio; a chart, table or map reads .csv or .geojson",
     });
-    expect(readSourcePath(" datasource:usage/models.csv?top=5 ")).toEqual({ name: "usage/models", extension: "csv" });
+    expect(readSourcePath(" datasource:usage/models.csv?top=5 ")).toEqual({
+      name: "usage/models",
+      extension: "csv",
+    });
   });
 
   // The app reads front matter from its tree-sitter YAML tree and this checker from the text.
@@ -1008,7 +1204,10 @@ describe("check-view live document controls", () => {
         })),
         problems: report.errors,
       };
-      expect({ name: item.name, read: read ?? null }).toEqual({ name: item.name, read: item.reads });
+      expect({ name: item.name, read: read ?? null }).toEqual({
+        name: item.name,
+        read: item.reads,
+      });
     }
   });
 
@@ -1029,9 +1228,16 @@ describe("check-view live document controls", () => {
         ].join("\n"),
       ),
     )!;
-    checkControlsAgainst(report, ["usage/daily", "usage/models"], [usage, models], (path) => sourceRequest(path).name);
+    checkControlsAgainst(
+      report,
+      ["usage/daily", "usage/models"],
+      [usage, models],
+      (path) => sourceRequest(path).name,
+    );
     // A control no source of the page takes feeds nothing; a picker's columns must exist.
     expect(report.warnings).toEqual(['control "host": no data source on this page takes "host"']);
-    expect(report.errors).toEqual(['control "model": value "slug" is not a column of usage/models (id, name)']);
+    expect(report.errors).toEqual([
+      'control "model": value "slug" is not a column of usage/models (id, name)',
+    ]);
   });
 });

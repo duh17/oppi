@@ -1,0 +1,161 @@
+{
+  "_meta": {
+    "description": "Render preview (v1): report is what `oppi render --json` prints, the checker's real report for a fixed note with no server reachable; deviceReport is what a device uploads with a drawn picture. Built by server/tests/render-preview-fixtures.ts; server/tests/render-preview-fixtures.test.ts fails when the committed bytes differ.",
+    "source": "server/src/view-check/report.ts"
+  },
+  "report": {
+    "v": 1,
+    "file": "notes/training.md",
+    "picture": {
+      "state": "none",
+      "reason": "This server cannot ask an app to draw yet."
+    },
+    "renderer": null,
+    "approval": null,
+    "pages": [],
+    "blocks": [
+      {
+        "line": 8,
+        "kind": "chart",
+        "verdict": "ok",
+        "errors": [],
+        "outside": [],
+        "card": [],
+        "warnings": []
+      },
+      {
+        "line": 12,
+        "kind": "chart",
+        "verdict": "vega",
+        "errors": [],
+        "outside": [
+          "spec.transform[0]: uses the `sample` transform"
+        ],
+        "card": [],
+        "warnings": []
+      },
+      {
+        "line": 17,
+        "kind": "table",
+        "fence": "csv",
+        "verdict": "ok",
+        "errors": [],
+        "outside": [],
+        "card": [],
+        "warnings": []
+      },
+      {
+        "line": 23,
+        "kind": "chart",
+        "verdict": "ok",
+        "errors": [],
+        "outside": [],
+        "card": [],
+        "warnings": [
+          "spec.data: datasource:usage/daily.csv?range=7d is not checked: the Oppi server was not reached (connect ENOENT /nonexistent/oppi/run/oppi.sock)"
+        ]
+      }
+    ],
+    "controls": {
+      "line": 2,
+      "controls": [
+        {
+          "name": "range",
+          "type": "range",
+          "options": [
+            "7d",
+            "30d"
+          ],
+          "default": "7d"
+        }
+      ],
+      "errors": [],
+      "warnings": []
+    },
+    "links": [
+      {
+        "column": "week",
+        "members": [
+          "\"Weekly km\"",
+          "\"A sample\"",
+          "csv L17"
+        ]
+      }
+    ],
+    "layouts": [
+      {
+        "line": 7,
+        "columns": 2,
+        "cells": 2,
+        "warnings": []
+      }
+    ],
+    "pathWarnings": [],
+    "warnings": [
+      "the Oppi server was not reached (connect ENOENT /nonexistent/oppi/run/oppi.sock): data source paths are unchecked"
+    ]
+  },
+  "deviceReport": {
+    "v": 1,
+    "renderer": {
+      "idiom": "phone",
+      "surface": "chat",
+      "window": 393,
+      "contentWidth": 361,
+      "scale": 2,
+      "theme": "dark",
+      "textSize": "L",
+      "build": "1.2.0 (62)"
+    },
+    "pages": [
+      {
+        "n": 1,
+        "width": 393,
+        "height": 750
+      },
+      {
+        "n": 2,
+        "width": 393,
+        "height": 412
+      }
+    ],
+    "blocks": [
+      {
+        "kind": "chart",
+        "outcome": "native",
+        "rows": 48,
+        "page": 1,
+        "frame": [
+          16,
+          120,
+          361,
+          240
+        ]
+      },
+      {
+        "kind": "chart",
+        "outcome": "engine",
+        "reason": "transform sample is not in the native subset",
+        "page": 1,
+        "frame": [
+          16,
+          380,
+          361,
+          240
+        ]
+      },
+      {
+        "kind": "table",
+        "outcome": "card",
+        "reason": "the card's own text",
+        "page": 2,
+        "frame": [
+          16,
+          40,
+          361,
+          88
+        ]
+      }
+    ]
+  }
+}

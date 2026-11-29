@@ -1,8 +1,8 @@
 import type { SourceDescription } from "../types/sources.js";
 
 /**
- * A data source in words, as `oppi datasource list` prints it and as `scripts/vega-lite/
- * check-view.ts` prints it under a path it refuses: the path to write, the description, each
+ * A data source in words, as `oppi datasource list` prints it and as `oppi render`
+ * (`view-check/check-view.ts`) prints it under a path it refuses: the path to write, the description, each
  * parameter with its values and default, and the columns a chart's fields name. Plain text with
  * no imports beyond types, so the checker can load it without the server's packages.
  */

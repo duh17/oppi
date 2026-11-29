@@ -3,7 +3,7 @@ import Testing
 @testable import Oppi
 
 /// The reasons a chart's card gives about its data are the strings
-/// `scripts/vega-lite/check-view.ts` prints (`protocol/vega-lite-subset.json`).
+/// `oppi render` (`server/src/view-check/check-view.ts`) prints (`protocol/vega-lite-subset.json`).
 @Suite("Vega-Lite data reasons")
 struct VegaLiteDataReasonTests {
     @Test func theDataReasonsAreTheSharedTemplates() throws {

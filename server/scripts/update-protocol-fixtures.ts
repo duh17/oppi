@@ -34,6 +34,10 @@ import {
   serializeLiveDocumentsFixture,
 } from "../tests/live-documents-fixtures.js";
 import {
+  RENDER_PREVIEW_SNAPSHOT_FILE,
+  serializeRenderPreviewFixture,
+} from "../tests/render-preview-fixtures.js";
+import {
   buildSurfaceFixtures,
   serializeSurfaceFixture,
   SURFACE_FIXTURES_DIR,
@@ -87,6 +91,8 @@ const fixtures = [
   { path: LIVE_STREAMS_SNAPSHOT_FILE, content: serializeLiveStreamsFixture() },
   // The source: path grammar, limits, error reasons, and sample source answers.
   { path: LIVE_DOCUMENTS_SNAPSHOT_FILE, content: await serializeLiveDocumentsFixture() },
+  // What `oppi render --json` prints, from the real checker, and what a device uploads.
+  { path: RENDER_PREVIEW_SNAPSHOT_FILE, content: await serializeRenderPreviewFixture() },
   // One surface per composite, plus the action, patch, and unknown-composite messages, decoded
   // by the server's tests and the Apple Codable tests from these same bytes.
   ...Object.entries(buildSurfaceFixtures()).map(([name, value]) => ({

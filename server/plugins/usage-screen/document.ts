@@ -5,7 +5,7 @@
 // chart plots `value` whichever metric is picked, and its headline (`usage/headlines`) says which:
 // the metric's total, and what it is the total of.
 //
-// Checked like any document: `bun scripts/vega-lite/check-view.ts` on this text
+// Checked like any document: `oppi render` on this text
 // (`server/tests/usage-sources.test.ts`).
 
 const fence = (json: object): string => "```vega-lite\n" + JSON.stringify(json) + "\n```";

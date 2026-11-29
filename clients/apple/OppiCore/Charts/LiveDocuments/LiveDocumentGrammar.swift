@@ -3,7 +3,7 @@ import Foundation
 /// What a live document may say, by name: the `datasource:` path grammar (a
 /// plugin's data source on the document's server), the
 /// document's controls and stats, and the limits the app keeps. The server and
-/// `scripts/vega-lite/check-view.ts` share it as `protocol/live-documents.json`
+/// `oppi render` (`server/src/view-check/`) share it as `protocol/live-documents.json`
 /// (`LiveDocumentContractTests` compares); change all three together.
 enum LiveDocumentGrammar {
     static let scheme = "datasource:"

@@ -1,6 +1,6 @@
 import type { HelpTopic } from "./help.js";
 
-/** Help for the nouns that read what plugins offer: data sources and views. */
+/** Help for the nouns that read what plugins offer, and draw what documents say: data sources, views, render. */
 export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
   {
     path: ["datasource"],
@@ -62,5 +62,37 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       { command: "oppi view show oppi.dictionary --scope workspace:<id>" },
       { command: "oppi view show oppi.skills --json" },
     ],
+  },
+  {
+    path: ["render"],
+    title: "Render a document",
+    summary:
+      "Check how the app draws a Markdown document: a verdict per chart, table and map, with the app's own reasons.",
+    usage: "oppi render <file | -> [--root <dir>] [--json] [--no-image]",
+    flags: [
+      {
+        name: "--root",
+        summary:
+          "the workspace root: relative paths and bare wiki embeds read from it (default: the file's folder, and for bare wiki embeds its git checkout; the working folder for -)",
+      },
+      {
+        name: "--json",
+        summary:
+          "print the report as JSON: v, file, picture, blocks, controls, links, layouts, pathWarnings, warnings",
+      },
+      { name: "--no-image", summary: "do not ask for a picture; the report alone" },
+    ],
+    notes: [
+      "The first line says what became of the picture: 'picture: none.' and why. This server cannot ask an app to draw yet, so the report is the check.",
+      "Verdicts: ok draws natively; draws via Vega is valid Vega-Lite outside the native subset, drawn by the app's Vega engine; card shows the app's card (data off the device, over a cap); invalid is broken for every renderer.",
+      "A datasource: path is read from the running server, with the document's control defaults; a server that is not reached leaves those paths unchecked, with a warning.",
+      "Exits 1 when a block is a card or invalid or a control has an error, 2 for usage; no picture is never a failure.",
+    ],
+    examples: [
+      { command: "oppi render notes/training.md" },
+      { command: "oppi render - --root . < reply.md" },
+      { command: "oppi render notes/training.md --json" },
+    ],
+    usageExitCode: 2,
   },
 ];

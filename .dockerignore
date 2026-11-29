@@ -4,8 +4,12 @@
 node_modules/
 **/node_modules/
 clients/
+# `oppi render`'s checker files, which the server build copies into dist/view-check.
+!clients/apple/Oppi/Resources/VegaEngine/
 docs/demo/
 protocol/
+!protocol/vega-lite-subset.json
+!protocol/live-documents.json
 server/dist/
 server/coverage/
 server/.pi/

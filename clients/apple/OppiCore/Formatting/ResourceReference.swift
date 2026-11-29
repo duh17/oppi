@@ -307,7 +307,7 @@ typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -
 /// The data a document draws in place, by fence language or file extension:
 /// a table (`csv`, `tsv`) or a map (`geojson`, `topojson`). These blocks link
 /// with the document's charts by column name; `protocol/vega-lite-subset.json`
-/// lists the same names (`linkedLanguages`) for `scripts/vega-lite/check-view.ts`.
+/// lists the same names (`linkedLanguages`) for `oppi render` (`server/src/view-check/check-view.ts`).
 enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
     case csv, tsv, geojson, topojson
 

@@ -33,7 +33,7 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  *
  * Only this serializer defines the bytes. `live-documents-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
- * `scripts/vega-lite/check-view.ts` reads the grammar, and the app's `LiveDocumentGrammar` is
+ * The checker (`server/src/view-check/`, `oppi render`) reads the grammar, and the app's `LiveDocumentGrammar` is
  * tested against it and its answers (`LiveDocumentContractTests`).
  */
 export const LIVE_DOCUMENTS_SNAPSHOT_FILE = join(PROTOCOL_DIR, "live-documents.json");
@@ -204,7 +204,7 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
   return {
     _meta: {
       description:
-        "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. A track (format audio) is sent as its file's own audio type in byte ranges, as GET /files/current sends a file (ETag, If-Range), with its label (the media-info.json shape, the answer's words over the file's tags) at path.trackLabelRoute and its cover at path.trackCoverRoute. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
+        "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. A track (format audio) is sent as its file's own audio type in byte ranges, as GET /files/current sends a file (ETag, If-Range), with its label (the media-info.json shape, the answer's words over the file's tags) at path.trackLabelRoute and its cover at path.trackCoverRoute. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. The checker behind oppi render (server/src/view-check/) reads the grammar; the app's LiveDocumentGrammar is tested against it.",
       source: "server/src/sources.ts",
     },
     path: {

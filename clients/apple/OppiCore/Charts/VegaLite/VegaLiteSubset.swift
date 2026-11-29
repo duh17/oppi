@@ -57,7 +57,7 @@ enum VegaLiteSubset {
     static let expressionConstants: Set<String> = ["datum", "true", "false", "null", "NaN", "Infinity", "PI", "E"]
 }
 
-/// The reasons the app and `scripts/vega-lite/check-view.ts` both print, so the reason an agent
+/// The reasons the app and `oppi render` (`server/src/view-check/check-view.ts`) both print, so the reason an agent
 /// reads from the checker is the one the card shows. `protocol/vega-lite-subset.json` holds
 /// the same templates (the device locale never changes them); `VegaLiteSpecTests` compares them.
 enum VegaLiteReason: String, CaseIterable, Sendable {

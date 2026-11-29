@@ -71,6 +71,21 @@ export async function localApiStream(
   throw localApiError(statusCode, payload);
 }
 
+/**
+ * A request whose answer is read whole as text with its status, whatever the status: a data
+ * source read (`oppi render`) answers CSV, or the server's JSON error whose words it reports.
+ */
+export async function localApiText(
+  storage: LocalApiConnection,
+  path: string,
+  options: LocalApiRequestOptions = {},
+): Promise<{ status: number; body: string }> {
+  const response = await sendLocalApiRequest(storage, path, options);
+  const body = await readText(response);
+  throwIfAborted(options.signal);
+  return { status: response.statusCode ?? 0, body };
+}
+
 function readText(response: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = "";

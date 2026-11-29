@@ -53,8 +53,7 @@ export interface LinkReport {
 }
 
 /** Columns any block's row or feature tap shares (the app's `VegaLiteLinking.isIDLike`). */
-export const isIdLike = (column: string): boolean =>
-  /^(id|.+_id|lap|week|date)$/i.test(column);
+export const isIdLike = (column: string): boolean => /^(id|.+_id|lap|week|date)$/i.test(column);
 
 const kindOf = (value: Json): Kind | undefined => {
   if (value === null || value === undefined || value === "") return undefined;
@@ -62,9 +61,7 @@ const kindOf = (value: Json): Kind | undefined => {
   const text = String(value).trim();
   if (text !== "" && Number.isFinite(Number(text))) return "number";
   // The app's date parser reads ISO and slashed dates only.
-  return /^\d{4}-\d{1,2}-\d{1,2}([T ]|$)|^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(text)
-    ? "number"
-    : "text";
+  return /^\d{4}-\d{1,2}-\d{1,2}([T ]|$)|^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(text) ? "number" : "text";
 };
 
 /** Each column's kind over `rows`: number when every value is one (or a date), else text. */
@@ -86,15 +83,11 @@ function delimitedRows(text: string, lang: string): JsonObject[] {
     .split(/\r?\n/)
     .filter((line) => line.trim());
   const split = (line: string): string[] =>
-    line
-      .split(lang === "tsv" ? "\t" : ",")
-      .map((cell) => cell.trim().replace(/^"(.*)"$/, "$1"));
+    line.split(lang === "tsv" ? "\t" : ",").map((cell) => cell.trim().replace(/^"(.*)"$/, "$1"));
   const header = split(lines[0] ?? "");
   return lines.slice(1, 51).map((line) => {
     const cells = split(line);
-    return Object.fromEntries(
-      header.map((name, index) => [name, cells[index]]),
-    );
+    return Object.fromEntries(header.map((name, index) => [name, cells[index]]));
   });
 }
 
@@ -104,8 +97,7 @@ function sourceColumns(
   readFile: (url: string) => string | undefined,
 ): Columns | undefined {
   if (!isObject(data)) return undefined;
-  if (Array.isArray(data.values))
-    return columnsOf(data.values.filter(isObject));
+  if (Array.isArray(data.values)) return columnsOf(data.values.filter(isObject));
   const text = typeof data.url === "string" ? readFile(data.url) : undefined;
   if (text === undefined) return undefined;
   const url = typeof data.url === "string" ? data.url.toLowerCase() : "";
@@ -117,9 +109,7 @@ function sourceColumns(
       return undefined;
     }
   }
-  return columnsOf(
-    delimitedRows(text, type === "tsv" || url.endsWith(".tsv") ? "tsv" : "csv"),
-  );
+  return columnsOf(delimitedRows(text, type === "tsv" || url.endsWith(".tsv") ? "tsv" : "csv"));
 }
 
 /** The columns after `transforms`; a transform this check does not model leaves the source columns. */
@@ -128,9 +118,7 @@ function transformed(source: Columns, transforms: Json[]): Columns {
   for (const transform of transforms) {
     if (!isObject(transform) || "filter" in transform) continue;
     const ops = (key: string): string[] =>
-      list(transform[key]).flatMap((op) =>
-        isObject(op) ? strings(op.as) : [],
-      );
+      list(transform[key]).flatMap((op) => (isObject(op) ? strings(op.as) : []));
     const add = (names: string[], kind?: Kind): void => {
       for (const name of names) columns.set(name, kind);
     };
@@ -139,15 +127,10 @@ function transformed(source: Columns, transforms: Json[]): Columns {
     if ("calculate" in transform) add(strings(transform.as));
     else if ("timeUnit" in transform) add(strings(transform.as), "number");
     else if ("fold" in transform)
-      add(
-        transform.as === undefined ? ["key", "value"] : strings(transform.as),
-      );
+      add(transform.as === undefined ? ["key", "value"] : strings(transform.as));
     else if ("bin" in transform) {
       const names = strings(transform.as);
-      add(
-        names.length === 1 ? [names[0] ?? "", `${names[0]}_end`] : names,
-        "number",
-      );
+      add(names.length === 1 ? [names[0] ?? "", `${names[0]}_end`] : names, "number");
     } else if ("aggregate" in transform) {
       columns = keep(strings(transform.groupby));
       add(ops("aggregate"), "number");
@@ -156,10 +139,7 @@ function transformed(source: Columns, transforms: Json[]): Columns {
     else if ("regression" in transform || "loess" in transform) {
       columns = keep(strings(transform.groupby));
       add(
-        [
-          ...strings(transform.on),
-          ...strings(transform.regression ?? transform.loess),
-        ],
+        [...strings(transform.on), ...strings(transform.regression ?? transform.loess)],
         "number",
       );
     } else return new Map(source);
@@ -194,10 +174,7 @@ function chartMember(
   const title = isObject(spec.title) ? spec.title.text : spec.title;
   const member: Member = {
     line: block.line,
-    name:
-      typeof title === "string" && title.trim()
-        ? `"${title}"`
-        : `vega-lite L${block.line}`,
+    name: typeof title === "string" && title.trim() ? `"${title}"` : `vega-lite L${block.line}`,
     columns: new Map(),
     encoded: new Set(),
     keys: new Set(),
@@ -207,10 +184,7 @@ function chartMember(
     parentEncoding: JsonObject,
     parent: Columns | undefined,
   ): void => {
-    const source =
-      view.data === undefined
-        ? parent
-        : sourceColumns(view.data, readFile);
+    const source = view.data === undefined ? parent : sourceColumns(view.data, readFile);
     const columns = source && transformed(source, list(view.transform));
     for (const [name, kind] of columns ?? []) member.columns.set(name, kind);
     const encoding = {
@@ -221,14 +195,8 @@ function chartMember(
       for (const def of Array.isArray(value) ? value : [value]) {
         if (!isObject(def) || typeof def.field !== "string") continue;
         member.encoded.add(def.field);
-        const kind =
-          def.type === "quantitative" || def.type === "temporal"
-            ? "number"
-            : undefined;
-        if (
-          !member.columns.has(def.field) ||
-          member.columns.get(def.field) === undefined
-        )
+        const kind = def.type === "quantitative" || def.type === "temporal" ? "number" : undefined;
+        if (!member.columns.has(def.field) || member.columns.get(def.field) === undefined)
           member.columns.set(def.field, columns?.get(def.field) ?? kind);
         const category =
           def.type === "nominal" ||
@@ -236,17 +204,14 @@ function chartMember(
           (def.bin !== undefined && def.bin !== false);
         if (
           channel === "x" ||
-          (category &&
-            (channel === "y" || CATEGORY_CHANNELS.includes(channel))) ||
+          (category && (channel === "y" || CATEGORY_CHANNELS.includes(channel))) ||
           channel === "detail"
         )
           member.keys.add(def.field);
       }
-    for (const layer of list(view.layer))
-      if (isObject(layer)) visit(layer, encoding, columns);
+    for (const layer of list(view.layer)) if (isObject(layer)) visit(layer, encoding, columns);
     for (const key of ["concat", "hconcat", "vconcat"])
-      for (const child of list(view[key]))
-        if (isObject(child)) visit(child, {}, columns);
+      for (const child of list(view[key])) if (isObject(child)) visit(child, {}, columns);
     if (isObject(view.spec)) visit(view.spec, {}, columns);
   };
   visit(spec, {}, undefined);
@@ -277,7 +242,13 @@ function dataMember(block: LinkBlock): Member {
     } catch {
       // A map that is not JSON shows as its card; it links nothing.
     }
-    return { line: block.line, name, columns: columnsOf(rows), encoded: new Set(), keys: new Set() };
+    return {
+      line: block.line,
+      name,
+      columns: columnsOf(rows),
+      encoded: new Set(),
+      keys: new Set(),
+    };
   }
   return {
     line: block.line,
@@ -330,9 +301,7 @@ export function analyzeLinks(
     const having = members.filter((member) => member.columns.has(column));
     if (having.length < 2) continue;
     groups.push({ column, members: having.map((member) => member.name) });
-    const first = having.find(
-      (member) => member.columns.get(column) !== undefined,
-    );
+    const first = having.find((member) => member.columns.get(column) !== undefined);
     const kind = first?.columns.get(column);
     for (const member of having) {
       const theirs = member.columns.get(column);

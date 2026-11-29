@@ -1,14 +1,13 @@
-import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FileCliConnectionConfig } from "../src/cli/connection-config.js";
 import { bindOppiHost, type OppiDurableHost } from "../src/durable-extension-api.js";
 import { serveUsageToPlugins, usageForPlugins } from "../src/server-stats.js";
 import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import type { HostedSource } from "../src/sources.js";
 import type { Session, Workspace } from "../src/types.js";
+import { checkDocument, NO_RENDERER_REASON } from "../src/view-check/report.js";
 import { USAGE_DOCUMENT } from "../plugins/usage-screen/document.js";
 import { modelColor } from "../plugins/usage-screen/model-colors.js";
 import { USAGE_SOURCES } from "../plugins/usage-screen/sources.js";
@@ -356,17 +355,16 @@ describe("Usage as a document", () => {
     return source!;
   };
 
-  it("passes check-view: every chart is native, and every field is a column of its source", () => {
+  it("passes check-view: every chart is native, and every field is a column of its source", async () => {
     const folder = makeTempDir("oppi-usage-document-");
-    const file = join(folder, "usage.view.md");
-    writeFileSync(file, USAGE_DOCUMENT);
-    const script = fileURLToPath(new URL("../../scripts/vega-lite/check-view.ts", import.meta.url));
-    // No server answers here: the checker leaves the source paths unchecked, with a warning.
-    const output = execFileSync("bun", [script, file, "--json"], {
-      encoding: "utf8",
-      env: { ...process.env, OPPI_DATA_DIR: join(folder, "no-server") },
+    const report = await checkDocument({
+      text: USAGE_DOCUMENT,
+      file: "usage.view.md",
+      folder,
+      // No server answers here: the checker leaves the source paths unchecked, with a warning.
+      connection: new FileCliConnectionConfig(join(folder, "no-server")),
+      pictureReason: NO_RENDERER_REASON,
     });
-    const report = JSON.parse(output) as { blocks: { verdict?: string }[] };
     // Six charts, the stats table, and four embedded tables, all drawn natively.
     expect(report.blocks.map((block) => block.verdict)).toEqual(Array(11).fill("ok"));
     // Fields against the sources' own declarations (or a transform's), which the checker needs a

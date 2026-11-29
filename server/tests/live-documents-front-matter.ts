@@ -4,7 +4,7 @@
  * and documents with what is read from each.
  *
  * Two readers read front matter and must agree: the app's (`LiveDocumentYAML`, over its
- * tree-sitter YAML grammar) and the checker's (`scripts/vega-lite/controls.ts`, over the text).
+ * tree-sitter YAML grammar) and the checker's (`server/src/view-check/controls.ts`, over the text).
  * Each is tested against every case here (`LiveDocumentContractTests`, `check-view.test.ts`),
  * so a document the checker passes is one the app reads the same way. Add the case first when
  * either reader changes.

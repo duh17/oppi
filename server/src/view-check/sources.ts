@@ -2,12 +2,21 @@
  * Data sources for `check-view.ts`: a `datasource:` data path names a read the running Oppi
  * server answers (`GET /data-sources/{source}/{file}`), and `GET /data-sources` describes every
  * enabled data source with its parameters and columns (what `oppi datasource list` prints). The
- * checker asks the server once per document, over the owner's local socket with the owner token,
- * as the `oppi` CLI does, and checks a block against the answers. `protocol/live-documents.json` is the grammar; the server owns the reads
+ * checker asks the server once per document, over the owner's local socket with the owner token
+ * (the CLI's own `local-api-client.ts`), and checks a block against the answers.
+ * `protocol/live-documents.json` is the grammar; the server owns the reads
  * (`server/src/source-reads.ts`).
  */
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+
+import {
+  localApiRequest,
+  localApiText,
+  type LocalApiConnection,
+  type LocalApiError,
+} from "../cli/local-api-client.js";
+import type { SourceDescription, SourceListResponse } from "../types.js";
+import { LIVE_DOCUMENTS_PATH } from "./assets.js";
 
 /** `protocol/live-documents.json`, the parts the checker reads. */
 export interface LiveDocuments {
@@ -57,20 +66,8 @@ export interface FrontMatterCase {
   };
 }
 
-export const LIVE_DOCUMENTS_PATH = join(import.meta.dir, "..", "..", "protocol", "live-documents.json");
-
 export function loadLiveDocuments(path = LIVE_DOCUMENTS_PATH): LiveDocuments {
   return JSON.parse(readFileSync(path, "utf8")) as LiveDocuments;
-}
-
-/** One data source as `GET /data-sources` describes it. */
-export interface SourceDescription {
-  name: string;
-  kind: string;
-  description: string;
-  params: { properties?: Record<string, Record<string, unknown>>; required?: string[] };
-  columns: Record<string, string>;
-  extension: string;
 }
 
 /** The server's answer to one read: the CSV or GeoJSON, or `{ error: { message } }`. */
@@ -115,23 +112,33 @@ const ownKeys = (query: string): string[] =>
  * A `datasource:` path as the app reads it (`LiveDocumentSourcePath`): its name and extension, or
  * why the app refuses it, in the app's words.
  */
-export function readSourcePath(url: string): { problem: string } | { name: string; extension: string } {
+export function readSourcePath(
+  url: string,
+): { problem: string } | { name: string; extension: string } {
   const trimmed = url.replace(/^[ \t]+|[ \t]+$/g, "");
-  if (!trimmed.startsWith(grammar.path.scheme)) return { problem: `${url} is not a data source path` };
+  if (!trimmed.startsWith(grammar.path.scheme))
+    return { problem: `${url} is not a data source path` };
   const rest = trimmed.slice(grammar.path.scheme.length);
-  if (rest.includes("#")) return { problem: `${trimmed} has a # part; a data source path takes none` };
+  if (rest.includes("#"))
+    return { problem: `${trimmed} has a # part; a data source path takes none` };
   const question = rest.indexOf("?");
   const file = question === -1 ? rest : rest.slice(0, question);
   const dot = file.lastIndexOf(".");
   const extension = file.slice(dot + 1);
   if (dot === -1 || !extensions.includes(extension))
-    return { problem: `${trimmed} must end in .csv for a table, .geojson for a map or .audio for a track` };
+    return {
+      problem: `${trimmed} must end in .csv for a table, .geojson for a map or .audio for a track`,
+    };
   const track = trackProblem(trimmed);
   if (track) return { problem: track };
   const name = file.slice(0, dot);
   if (!sourceName.test(name))
-    return { problem: `${trimmed} names no data source; write datasource:<source>/<dataset>.${extension}` };
-  const bad = ownKeys(question === -1 ? "" : rest.slice(question + 1)).find((key) => !paramName.test(key));
+    return {
+      problem: `${trimmed} names no data source; write datasource:<source>/<dataset>.${extension}`,
+    };
+  const bad = ownKeys(question === -1 ? "" : rest.slice(question + 1)).find(
+    (key) => !paramName.test(key),
+  );
   if (bad !== undefined)
     return { problem: `${trimmed} has a parameter ${bad}; a parameter is a lowercase name` };
   return { name, extension };
@@ -158,7 +165,10 @@ export function sourceRequest(
   const rest = url.slice(grammar.path.scheme.length);
   const hash = rest.indexOf("#");
   if (hash !== -1)
-    return { name: rest.slice(0, hash), problem: `${url} has a # part; a data source path takes none` };
+    return {
+      name: rest.slice(0, hash),
+      problem: `${url} has a # part; a data source path takes none`,
+    };
   const question = rest.indexOf("?");
   const file = question === -1 ? rest : rest.slice(0, question);
   const dot = file.lastIndexOf(".");
@@ -173,44 +183,42 @@ export function sourceRequest(
   const sent = Object.keys(defaults)
     .filter((key) => !set.has(key))
     .sort()
-    .map((key) => `${encodeURIComponent(grammar.path.defaultPrefix + key)}=${encodeURIComponent(defaults[key] ?? "")}`);
+    .map(
+      (key) =>
+        `${encodeURIComponent(grammar.path.defaultPrefix + key)}=${encodeURIComponent(defaults[key] ?? "")}`,
+    );
   const query = [own, ...sent].filter(Boolean).join("&");
   return { name, route: `/data-sources/${name}${extension}${query ? `?${query}` : ""}` };
 }
 
+/** How long one read may take: a data source's own limit is shorter, so this only ends a hang. */
+const READ_TIMEOUT_MS = 35_000;
+
 /**
  * Asks the running server for its sources and for each path in `paths`, with the owner token
- * from the server's config (`OPPI_DATA_DIR`, else `~/.config/oppi`) over its local socket.
- * `defaults` are the document's control values at their defaults (`controls.ts`).
+ * from `connection` (the CLI's: `OPPI_DATA_DIR`, else `~/.config/oppi`) over its local socket.
+ * `defaults` are the document's control values at their defaults (`controls.ts`). A server that
+ * is not reached leaves every path unchecked, with why in `unavailable`.
  */
 export async function askServer(
+  connection: LocalApiConnection,
   paths: readonly string[],
   defaults: Readonly<Record<string, string>> = {},
 ): Promise<SourceProbe> {
   const probe: SourceProbe = { catalog: [], answers: new Map() };
-  let get: (route: string) => Promise<SourceAnswer>;
+  // A read answers CSV or GeoJSON, or the server's JSON error: kept whole, with its status.
+  const get = (route: string): Promise<SourceAnswer> =>
+    localApiText(connection, route, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
   try {
-    // The CLI's own reading of the config and the socket path, loaded only when a document has
-    // a source path, so a plain check never touches the server's files.
-    const { FileCliConnectionConfig } = await import("../../server/src/cli/connection-config.ts");
-    const { localApiSocketPath } = await import("../../server/src/local-api-socket.ts");
-    const connection = new FileCliConnectionConfig();
-    const token = connection.getToken();
-    if (!token) throw new Error("no owner token in the server's config: run oppi init");
-    const unix = localApiSocketPath(connection.getDataDir());
-    get = async (route) => {
-      const response = await fetch(`http://localhost${route}`, {
-        unix,
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(35_000),
-      } as RequestInit);
-      return { status: response.status, body: await response.text() };
-    };
-    const list = await get("/data-sources");
-    if (list.status !== 200) throw new Error(`GET /data-sources answered ${list.status}`);
-    probe.catalog = (JSON.parse(list.body) as { dataSources: SourceDescription[] }).dataSources;
+    const list = await localApiRequest<SourceListResponse>(connection, "/data-sources", {
+      signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    });
+    probe.catalog = list.dataSources;
   } catch (error) {
-    probe.unavailable = `the Oppi server was not reached (${(error as Error).message})`;
+    const { message, status } = error as LocalApiError;
+    probe.unavailable = status
+      ? `the Oppi server answered GET /data-sources with ${status} (${message})`
+      : `the Oppi server was not reached (${message})`;
     return probe;
   }
   await Promise.all(
@@ -239,7 +247,9 @@ export async function askServer(
       } catch (error) {
         probe.answers.set(path, {
           status: 0,
-          body: JSON.stringify({ error: { message: `the read failed: ${(error as Error).message}` } }),
+          body: JSON.stringify({
+            error: { message: `the read failed: ${(error as Error).message}` },
+          }),
         });
       }
     }),

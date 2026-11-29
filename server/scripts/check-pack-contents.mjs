@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { VIEW_CHECK_FILES } from "./copy-view-check.mjs";
+
 const PACKED_JS_PREFIX = "package/dist/src/";
 export const MOBILE_OUTPUT_GUIDE_PATH = "/server/mobile-output-guide";
 
@@ -106,6 +108,14 @@ export function checkPackedShrinkwrap({ manifest, shrinkwrap }) {
     );
   }
   return failures;
+}
+
+// `oppi render`'s checker reads the native subset, the live document grammar and the Vega engine
+// from dist/view-check (copy-view-check.mjs): without them the installed command cannot check.
+export function checkPackedViewCheck(distFileExists) {
+  return Object.keys(VIEW_CHECK_FILES)
+    .filter((name) => !distFileExists(`view-check/${name}`))
+    .map((name) => `dist/view-check/${name} is missing; oppi render cannot check without it`);
 }
 
 function readJsonIfExists(file) {
@@ -205,6 +215,7 @@ function runCli() {
         distJsByRelativePath,
       }),
       ...checkPackedRelativeImports(distJsByRelativePath),
+      ...checkPackedViewCheck((rel) => existsSync(path.join(distSrcDir, "..", rel))),
       ...checkPackedShrinkwrap({
         manifest: JSON.parse(readFileSync(path.join(packageDir, "package.json"), "utf8")),
         shrinkwrap: readJsonIfExists(path.join(packageDir, "npm-shrinkwrap.json")),
@@ -222,7 +233,7 @@ function runCli() {
     }
 
     console.log(
-      `npm pack contents match server source (${jsRelPaths.length} JS files, includes ${MOBILE_OUTPUT_GUIDE_PATH} and npm-shrinkwrap.json).`,
+      `npm pack contents match server source (${jsRelPaths.length} JS files, includes ${MOBILE_OUTPUT_GUIDE_PATH}, dist/view-check and npm-shrinkwrap.json).`,
     );
   } finally {
     if (extractRoot) rmSync(extractRoot, { recursive: true, force: true });

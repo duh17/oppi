@@ -44,6 +44,8 @@ export type HelpTopic = {
   flags?: HelpFlag[];
   notes?: string[];
   examples?: HelpExample[];
+  /** The exit code for a command line this topic's command cannot use (a flag it lacks, a parse error); 1 when unset. */
+  usageExitCode?: number;
 };
 
 type HelpJsonTopic = Omit<HelpTopic, "path"> & { path: string[] };
@@ -102,6 +104,10 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "list the data sources charts and maps read: params, columns",
       },
       { name: "view", summary: "print a page of MCP Servers, Skills, Usage and the like as text" },
+      {
+        name: "render",
+        summary: "check how the app draws a Markdown document's charts, tables, maps",
+      },
       { name: "agent", summary: "create, inspect, update, archive, and launch saved Agents" },
       {
         name: "extensions",
@@ -117,7 +123,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Default output is terminal-friendly for humans and agents; use '--json' for strict machine parsing.",
-      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, and layout are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, datasource, view, devices, and wait commands require local owner credentials and a running server.",
+      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, layout, and render are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, datasource, view, devices, and wait commands require local owner credentials and a running server.",
       "Use '<noun> help' or '<command> --help' for flags and deeper examples.",
       "Use '--json' with help for an agent-readable description of the same topic.",
     ],
@@ -2566,7 +2572,17 @@ function invocationTopic(command: string, positional: readonly string[]): HelpTo
   return verb === undefined ? undefined : resolveHelpTopic([noun, canonicalSubcommand(noun, verb)]);
 }
 
-type FlagRejection = { message: string; jsonAccepted: boolean };
+type FlagRejection = { message: string; jsonAccepted: boolean; exitCode: number };
+
+/**
+ * The exit code for arguments the parser refused (`CliUsageError`), from their command's topic;
+ * the words that are not flags stand in for the positionals the parse never produced.
+ */
+export function usageExitCodeForArgs(args: readonly string[]): number {
+  const [command = "help", ...rest] = args;
+  const words = rest.filter((arg) => !arg.startsWith("-"));
+  return invocationTopic(command, words)?.usageExitCode ?? 1;
+}
 
 function flagRejection(parsed: ParsedCliArgs): FlagRejection | undefined {
   const topic = invocationTopic(parsed.command, parsed.positional);
@@ -2597,6 +2613,7 @@ function flagRejection(parsed: ParsedCliArgs): FlagRejection | undefined {
   return {
     message: `Unsupported flag for '${label}': ${unsupported.join(", ")}. Accepted flags: ${names.join(", ") || "none"}.${equalsHint} Run 'oppi ${label} --help'.`,
     jsonAccepted: accepted.has("json"),
+    exitCode: topic.usageExitCode ?? 1,
   };
 }
 
@@ -2621,7 +2638,7 @@ export function rejectUnsupportedFlags(parsed: ParsedCliArgs): boolean {
   } else {
     writeHumanLine(line);
   }
-  setCapturedCliExitCode(1);
+  setCapturedCliExitCode(rejection.exitCode);
   return true;
 }
 

@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FileCliConnectionConfig } from "../src/cli/connection-config.js";
 import { bindOppiHost, type OppiDurableHost } from "../src/durable-extension-api.js";
 import {
   readServerMetricsWindow,
@@ -14,6 +13,7 @@ import {
 import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import type { HostedSource } from "../src/sources.js";
 import { telemetryEventFileName } from "../src/telemetry/event-writer.js";
+import { checkDocument, NO_RENDERER_REASON } from "../src/view-check/report.js";
 import { SERVER_METRICS_DOCUMENT } from "../plugins/metrics-screen/document.js";
 import { metricsNow, metricsSeries, platformName } from "../plugins/metrics-screen/sources.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -320,21 +320,18 @@ describe("metrics/now", () => {
 });
 
 describe("Server Metrics as a document", () => {
-  it("passes check-view: every chart is native, and every field is a column of its source", () => {
+  it("passes check-view: every chart is native, and every field is a column of its source", async () => {
     const folder = makeTempDir("oppi-metrics-document-");
-    const file = join(folder, "server-metrics.view.md");
-    writeFileSync(file, SERVER_METRICS_DOCUMENT);
-    const script = fileURLToPath(new URL("../../scripts/vega-lite/check-view.ts", import.meta.url));
-    // No server answers here: the checker leaves the source paths unchecked, with a warning.
-    const output = execFileSync("bun", [script, file, "--json"], {
-      encoding: "utf8",
-      env: { ...process.env, OPPI_DATA_DIR: join(folder, "no-server") },
+    const report = await checkDocument({
+      text: SERVER_METRICS_DOCUMENT,
+      file: "server-metrics.view.md",
+      folder,
+      // No server answers here: the checker leaves the source paths unchecked, with a warning.
+      connection: new FileCliConnectionConfig(join(folder, "no-server")),
+      pictureReason: NO_RENDERER_REASON,
     });
-    const report = JSON.parse(output) as {
-      blocks: { kind?: string; verdict: string; outside: string[] }[];
-    };
-    const charts = report.blocks.filter((block) => block.verdict !== undefined);
-    expect(charts.filter((block) => block.verdict !== "ok")).toEqual([]);
+    expect(report.warnings).toEqual([expect.stringMatching(/: data source paths are unchecked$/)]);
+    expect(report.blocks.filter((block) => block.verdict !== "ok")).toEqual([]);
     // Fields against the sources' own declarations, which the checker needs a server for.
     const columns = new Set(Object.keys(metricsSeries.columns));
     const fields = [...SERVER_METRICS_DOCUMENT.matchAll(/"field":"([a-z_]+)"/g)].map((m) => m[1]!);

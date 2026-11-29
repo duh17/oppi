@@ -39,7 +39,7 @@ typealias VegaLiteLinkFields = [String: VegaLiteLinkValue]
 enum VegaLiteLinking {
     /// Columns any row or feature tap shares besides the charts' categories:
     /// `id`, `*_id`, `lap`, `week` and `date`. Kept small on purpose; the
-    /// checker (`scripts/vega-lite/links.ts`) uses the same list.
+    /// checker (`server/src/view-check/links.ts`) uses the same list.
     static func isIDLike(_ column: String) -> Bool {
         let name = column.lowercased()
         return ["id", "lap", "week", "date"].contains(name) || name.hasSuffix("_id")

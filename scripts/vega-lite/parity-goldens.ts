@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { loadEngine } from "./check-view.ts";
+import { loadEngine } from "../../server/src/view-check/check-view.ts";
 
 const GOLDEN_PATH = join(
   import.meta.dir,

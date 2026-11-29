@@ -17,6 +17,7 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "stream",
   "datasource",
   "view",
+  "render",
   "wait",
   "config",
 ]);
@@ -44,6 +45,14 @@ const SHORT_FLAGS: Record<string, ShortFlagSpec> = {
   nbt: { name: "no-builtin-tools", boolean: true },
 };
 
+/** A command line the parser cannot read: it exits with its topic's usage code (`usageExitCode`). */
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CliUsageError";
+  }
+}
+
 export function parseCliArgs(args: string[]): ParsedCliArgs {
   const command = args[0] || "help";
   const flags: Record<string, string> = {};
@@ -57,19 +66,20 @@ export function parseCliArgs(args: string[]): ParsedCliArgs {
     if (parseFlags && arg === "--") {
       parseFlags = false;
     } else if (parseFlags && (arg === "-h" || arg === "--help")) {
-      if (Object.hasOwn(flags, "help")) throw new Error("Duplicate flag: --help");
+      if (Object.hasOwn(flags, "help")) throw new CliUsageError("Duplicate flag: --help");
       flags.help = "true";
     } else if (parseFlags && arg.startsWith("--")) {
       const key = arg.slice(2);
-      if (!key) throw new Error("Flag name cannot be empty");
-      if (Object.hasOwn(flags, key)) throw new Error(`Duplicate flag: --${key}`);
+      if (!key) throw new CliUsageError("Flag name cannot be empty");
+      if (Object.hasOwn(flags, key)) throw new CliUsageError(`Duplicate flag: --${key}`);
       const consumed = consumeFlagValue(args, i);
       flags[key] = consumed.value;
       i = consumed.index;
     } else if (parseFlags && arg.startsWith("-") && arg !== "-") {
       const spec = SHORT_FLAGS[arg.slice(1)];
-      if (!spec) throw new Error(`Unknown flag: ${arg}`);
-      if (Object.hasOwn(flags, spec.name)) throw new Error(`Duplicate flag: --${spec.name}`);
+      if (!spec) throw new CliUsageError(`Unknown flag: ${arg}`);
+      if (Object.hasOwn(flags, spec.name))
+        throw new CliUsageError(`Duplicate flag: --${spec.name}`);
       shortSpellings[spec.name] = arg;
       if (spec.boolean) {
         flags[spec.name] = "true";

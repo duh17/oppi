@@ -12,7 +12,7 @@ import TreeSitterYAML
 /// anchor (a grammar cannot say so; a YAML reader does), and one that writes
 /// `controls` twice. Other keys of the front matter may be any YAML and are
 /// not read. Under `controls` only a stated part of
-/// YAML is read, the part `scripts/vega-lite/controls.ts` reads from the text,
+/// YAML is read, the part `server/src/view-check/controls.ts` reads from the text,
 /// so the checker and the app refuse the same documents and keep every value
 /// as written (`1.0` stays `1.0`; `protocol/live-documents.json` holds the
 /// cases both are tested against):

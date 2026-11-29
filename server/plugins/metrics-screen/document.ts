@@ -5,7 +5,7 @@
 // the app (`usermeta.headline`) with the same range, so the value now and the range's peak lead
 // its history; memory and disk plot as a share of the machine's total, so every axis is fixed.
 //
-// Checked like any document: `bun scripts/vega-lite/check-view.ts` on this text
+// Checked like any document: `oppi render` on this text
 // (`server/tests/metrics-sources.test.ts`).
 
 /**

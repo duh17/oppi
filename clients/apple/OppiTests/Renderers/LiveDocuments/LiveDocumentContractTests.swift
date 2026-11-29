@@ -3,7 +3,7 @@ import Testing
 @testable import Oppi
 
 /// The app holds the same grammar as `protocol/live-documents.json`, which the server builds and
-/// `scripts/vega-lite/check-view.ts` reads: a path the checker passes is a path the app reads.
+/// `oppi render` (`server/src/view-check/`) reads: a path the checker passes is a path the app reads.
 @Suite("Live document contract")
 struct LiveDocumentContractTests {
     private struct Contract: Decodable {

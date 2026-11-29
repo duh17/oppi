@@ -54,7 +54,7 @@ import {
 } from "./launchd.js";
 import * as systemd from "./systemd.js";
 import { doctorServiceManager, inspectService } from "./cli/doctor-service.js";
-import { parseCliArgs, RUNNER_COMMANDS } from "./cli/args.js";
+import { CliUsageError, parseCliArgs, RUNNER_COMMANDS } from "./cli/args.js";
 import { hasPendingPairingInvite } from "./cli/pairing-invite.js";
 import {
   createCliConfigStorage,
@@ -67,6 +67,7 @@ import {
   isNestedHelpRequest,
   rejectUnsupportedFlags,
   resolveHelpTopic,
+  usageExitCodeForArgs,
   writeCliHelpOutput,
 } from "./cli/help.js";
 import { localApiRequest } from "./cli/local-api-client.js";
@@ -1446,6 +1447,6 @@ export async function runCliMain(args: readonly string[] = process.argv.slice(2)
 if (import.meta.main) {
   runCliMain().catch((err) => {
     console.error(c.red("Fatal error:"), safeErrorMessage(err));
-    process.exit(1);
+    process.exit(err instanceof CliUsageError ? usageExitCodeForArgs(process.argv.slice(2)) : 1);
   });
 }

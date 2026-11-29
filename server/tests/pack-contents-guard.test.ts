@@ -176,10 +176,11 @@ describe("npm pack contents guard", () => {
         'if (path === "/server/mobile-output-guide") {}\n',
       );
       writeFileSync(path.join(root, "dist", "src", "default-agent.js"), "export {};\n");
-      writeFileSync(
-        scriptPath,
-        readFileSync(new URL("../scripts/check-pack-contents.mjs", import.meta.url), "utf8"),
-      );
+      for (const script of ["check-pack-contents.mjs", "copy-view-check.mjs"])
+        writeFileSync(
+          path.join(root, "scripts", script),
+          readFileSync(new URL(`../scripts/${script}`, import.meta.url), "utf8"),
+        );
 
       const result = spawnSync(process.execPath, [scriptPath], {
         cwd: path.join(root, "scripts"),
@@ -189,6 +190,7 @@ describe("npm pack contents guard", () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("default-agent.js: packed JS has no matching server source");
       expect(result.stderr).toContain("npm-shrinkwrap.json is missing");
+      expect(result.stderr).toContain("dist/view-check/VegaEngine/vega-lite.min.js is missing");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

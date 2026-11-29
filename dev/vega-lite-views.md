@@ -4,7 +4,7 @@ A ` ```vega-lite ` Markdown block draws as a native chart (`VegaLiteRenderer` ov
 
 ## The contract
 
-`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, the languages that draw as linked tables and maps (`MarkdownDataKind`), and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); `scripts/vega-lite/check-view.ts` applies it too. Change all three together.
+`protocol/vega-lite-subset.json` is the contract: marks, channels, keys, scale types, transforms, time units, expression functions, data caps, the languages that draw as linked tables and maps (`MarkdownDataKind`), and the reason templates a fallback card and the checker both print. `VegaLiteSubset` and `VegaLiteReason` hold it on the app side (contract-tested against the file); the checker (`server/src/view-check/check-view.ts`) applies it too. Change all three together.
 
 Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart` routes them to the chart block, and `VegaLiteMermaidChart` translates them to a spec inside the subset.
 
@@ -27,13 +27,13 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 
 ## Data
 
-- Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`. A wiki path in a workspace note reads from the root unless it starts `./` or `../`, a note outside every workspace reads from its own folder, and `data.url` reads from the document's folder, so a file beside a note is written `./data/x.csv` in both; `~/…` and `/…` name a host file. `check-view.ts` warns on the bare wiki form in a note.
+- Data is `data.url` (CSV, TSV, or JSON: the document's folder, else the workspace root; `VegaLiteChartLoader.fetch`) or `values`. A `name` reads only the spec's own `datasets`. A wiki path in a workspace note reads from the root unless it starts `./` or `../`, a note outside every workspace reads from its own folder, and `data.url` reads from the document's folder, so a file beside a note is written `./data/x.csv` in both; `~/…` and `/…` name a host file. The checker warns on the bare wiki form in a note.
 - A read that a file being rewritten got in the way of (no bytes, a dropped connection, no answer) is asked again at `VegaLiteChartLoader.retryDelays`, and a block's card once more after `settleDelay`, so a block draws the settled file instead of a card; a 404, a refusal, and bytes over a budget are answered at once. A bare wiki embed the workspace root has no file for is then read once from the note's folder (`MarkdownDataEmbed.noteFolderPath`), so a table draws the file the chart beside it reads. The host sends exactly the bytes it names a version for, or drops the connection (`sendFileBytes`).
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 - A fence is read by its language alone (`MarkdownFence.language`).
 - A `datasource:` path (in `data.url` or an embed) is a plugin's read: `server/src/source-reads.ts` serves `GET /data-sources/{source}/{file}`; grammar in `protocol/live-documents.json` (`LiveDocumentGrammar`, contract-tested), guide `docs/extensions/data-sources.md`. `oppi datasource list` names them, with params and columns. `LiveDocumentSourcePath` is the grammar check, and the only way a request is built (`APIClient.sourceRead`, through `MarkdownResourceAccess.fetchSource`); the loader reads it like a file version, keyed by server, path and defaults, with its `max-age` as expiry.
-- `LiveDocumentModel` owns one shown document's "Load live data" and control values, carried as `MarkdownResourceAccess.Identity.liveData`, so blocks, prefetch and export read alike. Its hosts (`LiveDocumentHost`): the reader body, `PluginScreenMarkdownCell`, and `AssistantMarkdownContentView` (chat). `LiveDocumentYAML` reads `controls` from tree-sitter's YAML tree, in step with `scripts/vega-lite/controls.ts` (cases: `document.frontMatter`); `LiveDocumentControlBar` draws them; `LiveSourceRefresh` asks a block again as its answer ages; `LiveDocumentStatsView` draws a `.stats` div's table. Marks: `usermeta` (`VegaLiteSpec`), `.live` (`FlatSegment.applying`).
+- `LiveDocumentModel` owns one shown document's "Load live data" and control values, carried as `MarkdownResourceAccess.Identity.liveData`, so blocks, prefetch and export read alike. Its hosts (`LiveDocumentHost`): the reader body, `PluginScreenMarkdownCell`, and `AssistantMarkdownContentView` (chat). `LiveDocumentYAML` reads `controls` from tree-sitter's YAML tree, in step with `server/src/view-check/controls.ts` (cases: `document.frontMatter`); `LiveDocumentControlBar` draws them; `LiveSourceRefresh` asks a block again as its answer ages; `LiveDocumentStatsView` draws a `.stats` div's table. Marks: `usermeta` (`VegaLiteSpec`), `.live` (`FlatSegment.applying`).
 - An embedded table or map file takes every embed's path: `MarkdownWikiLinkRewriter` makes a `MarkdownDataEmbed` after the origin check (Org's bare `[[file:x]]` arrives as `![](x)`), `FlatSegment` a `.dataTable(.file)` or `.geoJSONMap(.file)`, read by `VegaLiteChartLoader.loadTable` or `loadMap` (versioned like `data.url`; a map capped at the JSON budget).
 
 ## Layout rows
@@ -49,7 +49,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - Followers: charts (`VegaLiteInteraction.follow`, `VegaLiteChart.highlight`), tables (`NativeDataTableBlockView`), maps (`NativeGeoJSONBlockView`). An embedded table or map always takes part, a map fence too, and a csv fence when a chart encodes one of its columns (`VegaLiteLinking.headerShares`). Engine-drawn charts neither share nor follow.
 - `VegaLiteLinkedRows` matches by column kind (numbers and dates as numbers, text exactly) on indexes built on first use, never a scan per frame; it is also each chart layer's `rowIndex`.
 - A spec's own params (tap, scrub, full-screen brush, `bind: "legend"`, read by `condition` or `filter`) stay inside that chart.
-- check-view lists link groups per column and warns when a column holds numbers in one block and text in another (`scripts/vega-lite/links.ts`).
+- The checker lists link groups per column and warns when a column holds numbers in one block and text in another (`server/src/view-check/links.ts`).
 - Default nominal colours are per document: `VegaLiteCategoryColors` over `RenderTheme.categoricalAccents`.
 - `DocumentBlockPrefetch` reads a finished document's charts and embedded files ahead (`VegaLiteChartLoader.prefetchBlocks`), with one progress line.
 - Inline height: `VegaLiteInlinePresentation` clips at the surface's cap, never scales.
@@ -67,14 +67,14 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 
 ## The checker
 
-A repo tool for tests and review (the built-in pages' tests run it), not a writing step:
+`server/src/view-check/` runs in the CLI, never the server; builds bundle its tables and engine (`assets.ts`):
 
 ```sh
-bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from the file's folder
-bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
+oppi render <file.view.md>                  # paths from the file's folder
+oppi render - --root <workspace> < reply.md  # paths from the workspace root
 ```
 
-It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`. It reads a `datasource:` path from the running server with the CLI's owner credentials (`sources.ts`), sending the document's control defaults (`controls.ts`); a bad name, parameter, column or control fails with the data source's description.
+`--json` is `protocol/render-preview.json`'s `report`. It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`. It reads a `datasource:` path from the running server (`sources.ts`), sending the document's control defaults (`controls.ts`); a bad name, parameter, column or control fails with the data source's description.
 
 ::: {layout-ncol=2}
 ![[./runs/miles.csv]]
@@ -85,4 +85,4 @@ It exits 1 when a block is `card` or `invalid`: `✗` is broken for every render
 ```
 :::
 
-Tests: `bun test scripts/vega-lite/check-view.test.ts`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `MarkdownDocumentGrammarTests`, `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteDataReasonTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `ChartDrawTelemetryTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`, `VegaLiteDashboardReadabilityTests`, `LiveDocumentContractTests`, `LiveDocumentTests`, `LiveDocumentControlsTests`, `LiveDocumentStatsTests`, `LiveDocumentLoaderTests`, `LiveDocumentReaderTests`, `SourceReadAPIClientTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`; E2E `LiveDocumentE2ETests`, `ServerMetricsDocumentE2ETests` (`e2e.sh --native`).
+Tests: server `check-view`, `bun scripts/vega-lite/parity-goldens.ts --check`, and Apple `MarkdownDocumentGrammarTests`, `VegaLiteParityTests`, `VegaLiteSmallMultiplesTests`, `VegaSceneTests`, `VegaEngineChartTests`, `VegaLiteSpecTests`, `VegaLiteDataReasonTests`, `VegaLiteEngineTests`, `VegaLiteBudgetTests`, `VegaLiteInteractionTests`, `VegaLiteLegendTests`, `VegaLiteMermaidChartTests`, `ChartDrawTelemetryTests`, `VegaLiteReaderChartHeightTests`, `VegaLiteLinkingTests`, `VegaLiteDashboardReadabilityTests`, `LiveDocumentContractTests`, `LiveDocumentTests`, `LiveDocumentControlsTests`, `LiveDocumentStatsTests`, `LiveDocumentLoaderTests`, `LiveDocumentReaderTests`, `SourceReadAPIClientTests`; perf `LinkedSelectionPerfBench`; UI `VegaLiteInteractionUITests`, `ReaderChartInteractionUITests`; E2E `LiveDocumentE2ETests`, `ServerMetricsDocumentE2ETests` (`e2e.sh --native`).

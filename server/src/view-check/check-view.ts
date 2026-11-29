@@ -1,17 +1,15 @@
-#!/usr/bin/env bun
 /**
  * Checks the ```vega-lite blocks of a view document (a `*.view.md`, or Markdown for a chat reply)
  * against what the Oppi app draws: the subset it draws natively, `protocol/vega-lite-subset.json`,
  * and, for anything else, the official Vega engine it ships (`clients/apple/Oppi/Resources/
- * VegaEngine`), whose own Vega-Lite compiler this script runs on the block. The app's renderer
- * tests read the same table, so a block this script passes is one the app draws.
- * Contributor and agent guidance is `dev/vega-lite-views.md`.
- *
- *   bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]
+ * VegaEngine`), whose own Vega-Lite compiler this module runs on the block (`assets.ts` finds
+ * both, in a build or the checkout). The app's renderer tests read the same table, so a block
+ * this checker passes is one the app draws. Contributor and agent guidance is
+ * `dev/vega-lite-views.md`; `oppi render` runs it in the CLI's own process (`report.ts`).
  *
  * Data sources: a `datasource:` data path (`datasource:metrics/series.csv?range=7d`, in
- * `data.url` or an embed) is a read the running Oppi server answers. The checker asks it, as the
- * `oppi` CLI does (`sources.ts`), reads each path, and reports the server's own words for a bad
+ * `data.url` or an embed) is a read the running Oppi server answers. The checker asks it over
+ * the CLI's local socket (`sources.ts`), reads each path, and reports the server's own words for a bad
  * name or parameter with the data source's description as `oppi datasource list` prints it
  * (parameters, their values, columns); a chart field that is not a column of its data source is
  * invalid too. A server it cannot reach leaves the paths unchecked, a warning.
@@ -65,20 +63,19 @@
  * `layout-ncol` that is not a column count, and one inside another div (its blocks draw plainly).
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
-import { checkControlsAgainst, controlDefaults, readControls } from "./controls.ts";
-import { analyzeLinks, type LinkGroup } from "./links.ts";
-import { dataSourceLines } from "../../server/src/cli/data-source-lines.ts";
+import { dataSourceLines } from "../cli/data-source-lines.js";
+import { ENGINE_DIR, SUBSET_PATH } from "./assets.js";
+import { analyzeLinks, type LinkGroup } from "./links.js";
 import {
   answerMessage,
-  askServer,
   isSourcePath,
   loadLiveDocuments,
   sourceRequest,
   type SourceProbe,
-} from "./sources.ts";
+} from "./sources.js";
 
 /** What a spec's `usermeta` may say to Oppi (`protocol/live-documents.json`). */
 const documentMarks = loadLiveDocuments().document;
@@ -155,32 +152,20 @@ export interface FileProbe {
   read(path: string): string;
 }
 
-export const SUBSET_PATH = join(
-  import.meta.dir,
-  "..",
-  "..",
-  "protocol",
-  "vega-lite-subset.json",
-);
-
 export function loadSubset(path = SUBSET_PATH): Subset {
   return JSON.parse(readFileSync(path, "utf8")) as Subset;
 }
 
-const ENGINE_PATH = join(
-  import.meta.dir,
-  "..",
-  "..",
-  "clients",
-  "apple",
-  "Oppi",
-  "Resources",
-  "VegaEngine",
-);
-
 /** The bundled engine's globals: `vega` and `vegaLite`, as the app's context holds them. */
 export interface Engine {
-  vega: Record<string, any>;
+  /** What `scripts/vega-lite/parity-goldens.ts` runs: a headless view of a compiled spec. */
+  vega: {
+    parse: (spec: unknown) => unknown;
+    View: new (
+      runtime: unknown,
+      options: { renderer: "none" },
+    ) => { runAsync(): Promise<unknown>; scenegraph(): { root: unknown }; finalize(): void };
+  };
   vegaLite: {
     compile: (spec: unknown, options?: unknown) => { spec: unknown };
   };
@@ -200,7 +185,7 @@ export function loadEngine(): Engine {
       performance,
     });
     for (const file of ["vega.min.js", "vega-lite.min.js"])
-      runInContext(readFileSync(join(ENGINE_PATH, file), "utf8"), context);
+      runInContext(readFileSync(join(ENGINE_DIR, file), "utf8"), context);
     engine = { vega: context.vega, vegaLite: context.vegaLite } as Engine;
   }
   return engine;
@@ -218,8 +203,7 @@ export function reason(
   values: Record<string, string> = {},
 ): string {
   let text = subset.reasons[key] ?? key;
-  for (const [name, value] of Object.entries(values))
-    text = text.replaceAll(`{${name}}`, value);
+  for (const [name, value] of Object.entries(values)) text = text.replaceAll(`{${name}}`, value);
   return text;
 }
 
@@ -273,11 +257,7 @@ function fencedBlocks(text: string): Block[] {
     const closing = new RegExp(`^\\s*\\${fence[0]}{${fence.length},}\\s*$`);
     const start = index;
     const body: string[] = [];
-    for (
-      index++;
-      index < lines.length && !closing.test(lines[index] ?? "");
-      index++
-    )
+    for (index++; index < lines.length && !closing.test(lines[index] ?? ""); index++)
       body.push(lines[index] ?? "");
     // An unclosed fence is still streaming: its text is not data yet.
     if (index >= lines.length) break;
@@ -296,7 +276,10 @@ function fencedBlocks(text: string): Block[] {
  * (`MarkdownFence.language`), so each is unknown, `src=laps.csv` and `id=laps` included.
  */
 export function unknownFenceWords(info: string): string[] {
-  return info.split(/\s+/).slice(1).filter((word) => word !== "");
+  return info
+    .split(/\s+/)
+    .slice(1)
+    .filter((word) => word !== "");
 }
 
 const unknownWordsWarning = (words: string[]): string =>
@@ -323,7 +306,7 @@ export interface Embed {
 
 /**
  * The embeds of a document that draw as tables and maps, outside code fences and code spans.
- * Images, audio, video and 3D models embed too, but the app checks those, not this script.
+ * Images, audio, video and 3D models embed too, but the app checks those, not this checker.
  */
 export function dataEmbeds(text: string, subset: Subset): Embed[] {
   const embeds: Embed[] = [];
@@ -520,11 +503,16 @@ export function layoutDivs(text: string): LayoutResult[] {
       const valid = Number.isInteger(columns) && columns > 0;
       const lays = valid && open.length === 0;
       const warnings: string[] = [];
-      if (!valid) warnings.push(`layout-ncol=${value} is not a column count: the div's blocks draw plainly`);
+      if (!valid)
+        warnings.push(`layout-ncol=${value} is not a column count: the div's blocks draw plainly`);
       else if (!lays)
-        warnings.push(`it sits inside the div at L${(open[0] ?? 0) + 1}: only a top-level div lays out, so its blocks draw plainly`);
+        warnings.push(
+          `it sits inside the div at L${(open[0] ?? 0) + 1}: only a top-level div lays out, so its blocks draw plainly`,
+        );
       else if (close >= lines.length)
-        warnings.push("it never closes, so its cells run to the end of the document: end it with a `:::` line");
+        warnings.push(
+          "it never closes, so its cells run to the end of the document: end it with a `:::` line",
+        );
       results.push({
         line: index + 1,
         columns: lays ? columns : 0,
@@ -546,17 +534,13 @@ export function expressionIssues(
   const functions = new Set(subset.expressionFunctions);
   const constants = new Set(subset.expressionConstants);
   const issues = new Set<string>();
-  const stripped = expression.replace(
-    /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,
-    "''",
-  );
+  const stripped = expression.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, "''");
   const pattern = /([.$\w]?)\b([A-Za-z_$][\w$]*)\s*(\()?/g;
   for (const match of stripped.matchAll(pattern)) {
     const [, before, id = "", call] = match;
     if (before === ".") continue;
     if (call) {
-      if (!functions.has(id))
-        issues.add(`expression function ${id}() is outside the subset`);
+      if (!functions.has(id)) issues.add(`expression function ${id}() is outside the subset`);
     } else if (!constants.has(id) && !params.has(id)) {
       issues.add(`expression name '${id}' is outside the subset`);
     }
@@ -566,9 +550,7 @@ export function expressionIssues(
 
 function fileKind(url: string, format: Json): "csv" | "json" {
   const type =
-    isObject(format) && typeof format.type === "string"
-      ? format.type.toLowerCase()
-      : undefined;
+    isObject(format) && typeof format.type === "string" ? format.type.toLowerCase() : undefined;
   if (type === "json") return "json";
   if (type) return "csv";
   return url.toLowerCase().endsWith(".json") ? "json" : "csv";
@@ -591,10 +573,8 @@ function checkFile(
   const path = resolvePath(url);
   const size = files.size(path);
   const file = url.split("/").pop() ?? url;
-  if (size === undefined)
-    return { error: reason(subset, "fileUnreadable", { file }) };
-  const cap =
-    kind === "json" ? subset.limits.jsonBytes : subset.limits.csvBytes;
+  if (size === undefined) return { error: reason(subset, "fileUnreadable", { file }) };
+  const cap = kind === "json" ? subset.limits.jsonBytes : subset.limits.csvBytes;
   if (size > cap) {
     return {
       card: reason(subset, "fileTooLarge", {
@@ -639,7 +619,9 @@ interface SourceCheck {
 function checkSourcePath(url: string, sources: SourceProbe | undefined): SourceCheck {
   const answer = sources?.answers.get(url);
   if (!sources || sources.unavailable || !answer)
-    return { warning: `${url} is not checked: ${sources?.unavailable ?? "the server was not asked"}` };
+    return {
+      warning: `${url} is not checked: ${sources?.unavailable ?? "the server was not asked"}`,
+    };
   const { name } = sourceRequest(url);
   const description = sources.catalog.find((source) => source.name === name);
   if (answer.status !== 200)
@@ -679,10 +661,14 @@ function transformOutputs(transforms: Json): Set<string> | undefined {
   };
   for (const transform of list(transforms)) {
     if (!isObject(transform)) continue;
-    if (["pivot", "lookup", "flatten"].some((key) => transform[key] !== undefined)) return undefined;
-    if (transform.fold !== undefined && transform.as === undefined) ["key", "value"].forEach((n) => names.add(n));
-    if (transform.density !== undefined && transform.as === undefined) ["value", "density"].forEach((n) => names.add(n));
-    if (transform.quantile !== undefined && transform.as === undefined) ["prob", "value"].forEach((n) => names.add(n));
+    if (["pivot", "lookup", "flatten"].some((key) => transform[key] !== undefined))
+      return undefined;
+    if (transform.fold !== undefined && transform.as === undefined)
+      ["key", "value"].forEach((n) => names.add(n));
+    if (transform.density !== undefined && transform.as === undefined)
+      ["value", "density"].forEach((n) => names.add(n));
+    if (transform.quantile !== undefined && transform.as === undefined)
+      ["prob", "value"].forEach((n) => names.add(n));
     collect(transform);
   }
   return names;
@@ -695,7 +681,11 @@ type FieldScope = { source?: { name: string; columns: string[] }; derived?: Set<
  * A csv, tsv or map fence that links, or one whose info string holds words after its language;
  * undefined for any other.
  */
-function checkDataBlock(block: Block, subset: Subset, linked: ReadonlySet<number>): BlockResult | undefined {
+function checkDataBlock(
+  block: Block,
+  subset: Subset,
+  linked: ReadonlySet<number>,
+): BlockResult | undefined {
   if (!subset.linkedLanguages.includes(block.lang)) return undefined;
   const words = unknownFenceWords(block.info);
   if (words.length === 0 && !linked.has(block.line)) return undefined;
@@ -757,7 +747,9 @@ function checkEmbed(
     try {
       JSON.parse(files.read(resolvePath(embed.target)));
     } catch {
-      result.errors.push(`${embed.target.split("/").pop()} is not valid JSON: the map shows that instead`);
+      result.errors.push(
+        `${embed.target.split("/").pop()} is not valid JSON: the map shows that instead`,
+      );
     }
   }
   return finish(result);
@@ -773,10 +765,7 @@ function countRows(text: string, kind: "csv" | "json"): number {
       return 0;
     }
   }
-  return Math.max(
-    0,
-    text.split(/\r?\n/).filter((line) => line.trim()).length - 1,
-  );
+  return Math.max(0, text.split(/\r?\n/).filter((line) => line.trim()).length - 1);
 }
 
 /** The params a spec defines, in any of its views: the only ones its conditions and filters read. */
@@ -786,8 +775,7 @@ function specParams(spec: Json): Set<string> {
     if (!isObject(value)) return;
     for (const item of list(value.params))
       if (isObject(item) && typeof item.name === "string") names.add(item.name);
-    for (const key of ["layer", "concat", "hconcat", "vconcat"])
-      list(value[key]).forEach(visit);
+    for (const key of ["layer", "concat", "hconcat", "vconcat"]) list(value[key]).forEach(visit);
     visit(value.spec);
   };
   visit(spec);
@@ -828,17 +816,13 @@ function checkBlock(
   const binKeys = set(subset.binKeys);
   const types = set(subset.types);
   const aggregates = set(subset.aggregates);
-  const timeUnits = set([
-    ...subset.timeUnits,
-    ...subset.timeUnits.map((unit) => `utc${unit}`),
-  ]);
+  const timeUnits = set([...subset.timeUnits, ...subset.timeUnits.map((unit) => `utc${unit}`)]);
   const scaleTypes = set(subset.scaleTypes);
   const transforms = set(subset.transforms);
   const windowOps = set(subset.windowOps);
   const interpolations = set(subset.interpolations);
 
-  if (block.lang !== "vega-lite")
-    error(`fence language '${block.lang}' (use vega-lite)`);
+  if (block.lang !== "vega-lite") error(`fence language '${block.lang}' (use vega-lite)`);
   if (Buffer.byteLength(block.body) > subset.limits.specBytes) {
     error(
       `the spec is ${Math.floor(Buffer.byteLength(block.body) / 1024)} KB (cap ${subset.limits.specBytes / 1024} KB)`,
@@ -861,20 +845,13 @@ function checkBlock(
   const datasets: JsonObject = isObject(spec.datasets) ? spec.datasets : {};
   const expression = (text: Json, where: string): void => {
     if (typeof text === "string")
-      for (const issue of expressionIssues(text, subset, params))
-        outside(`${where}: ${issue}`);
+      for (const issue of expressionIssues(text, subset, params)) outside(`${where}: ${issue}`);
   };
   const param = (name: Json, where: string): void => {
-    if (typeof name === "string" && !params.has(name))
-      error(`${where}: unknown param '${name}'`);
+    if (typeof name === "string" && !params.has(name)) error(`${where}: unknown param '${name}'`);
   };
   const unit = (value: Json, where: string): void => {
-    const name =
-      typeof value === "string"
-        ? value
-        : isObject(value)
-          ? value.unit
-          : undefined;
+    const name = typeof value === "string" ? value : isObject(value) ? value.unit : undefined;
     if (typeof name !== "string" || !timeUnits.has(name))
       outside(`${where}: uses time unit \`${String(name)}\``);
   };
@@ -936,7 +913,10 @@ function checkBlock(
     const headline = value[documentMarks.headline.key];
     if (headline === undefined) return;
     const at = `${where}.${documentMarks.headline.key}`;
-    if (!isObject(headline) || documentMarks.headline.keys.some((key) => typeof headline[key] !== "string"))
+    if (
+      !isObject(headline) ||
+      documentMarks.headline.keys.some((key) => typeof headline[key] !== "string")
+    )
       return warn(
         `${at}: needs ${documentMarks.headline.keys.map((key) => `\`${key}\``).join(" and ")} as text, so the app does not read it`,
       );
@@ -959,8 +939,7 @@ function checkBlock(
   const bin = (value: Json, where: string): void => {
     if (value === "binned" || (isObject(value) && value.binned === true))
       outside(`${where}: reads bins the data already holds`);
-    for (const key of unknownKeys(value, binKeys))
-      outside(`${where}: bins with \`${key}\``);
+    for (const key of unknownKeys(value, binKeys)) outside(`${where}: bins with \`${key}\``);
   };
   const facetField = (def: Json, where: string): void => {
     if (!isObject(def)) return;
@@ -971,9 +950,7 @@ function checkBlock(
   };
   const fieldDef = (def: Json, where: string, channel?: string): void => {
     if (Array.isArray(def))
-      return def.forEach((item, index) =>
-        fieldDef(item, `${where}[${index}]`, channel),
-      );
+      return def.forEach((item, index) => fieldDef(item, `${where}[${index}]`, channel));
     if (!isObject(def)) return;
     for (const key of unknownKeys(def, fieldKeys))
       outside(`${where}.${key}: uses \`${key}\` in an encoding`);
@@ -992,20 +969,12 @@ function checkBlock(
     if (isObject(def.scale)) {
       for (const key of unknownKeys(def.scale, set(subset.scaleKeys)))
         warn(`${where}.scale.${key} ignored`);
-      if (
-        def.scale.type !== undefined &&
-        !scaleTypes.has(String(def.scale.type))
-      )
-        outside(
-          `${where}.scale.type: uses a \`${String(def.scale.type)}\` scale`,
-        );
+      if (def.scale.type !== undefined && !scaleTypes.has(String(def.scale.type)))
+        outside(`${where}.scale.type: uses a \`${String(def.scale.type)}\` scale`);
       if (def.scale.domain !== undefined && !Array.isArray(def.scale.domain)) {
         if (isObject(def.scale.domain) && def.scale.domain.param !== undefined)
           param(def.scale.domain.param, `${where}.scale.domain`);
-        else
-          outside(
-            `${where}.scale.domain: uses a scale domain Oppi does not draw`,
-          );
+        else outside(`${where}.scale.domain: uses a scale domain Oppi does not draw`);
       }
     }
     if (isObject(def.axis)) {
@@ -1019,16 +988,11 @@ function checkBlock(
       expression(def.legend.labelExpr, `${where}.legend.labelExpr`);
     }
     if (isObject(def.format)) outside(`${where}.format: uses an object format`);
-    if (
-      def.formatType !== undefined &&
-      !["number", "time", "utc"].includes(String(def.formatType))
-    )
+    if (def.formatType !== undefined && !["number", "time", "utc"].includes(String(def.formatType)))
       outside(`${where}.formatType: uses a custom formatType`);
     if (
       def.stack !== undefined &&
-      ![true, false, null, "none", ...subset.stackOffsets].includes(
-        def.stack as never,
-      )
+      ![true, false, null, "none", ...subset.stackOffsets].includes(def.stack as never)
     )
       outside(`${where}.stack: stacks with \`${String(def.stack)}\``);
     for (const condition of def.condition === undefined
@@ -1037,8 +1001,7 @@ function checkBlock(
         ? def.condition
         : [def.condition]) {
       if (!isObject(condition)) continue;
-      if (condition.param !== undefined)
-        param(condition.param, `${where}.condition`);
+      if (condition.param !== undefined) param(condition.param, `${where}.condition`);
       else if (typeof condition.test === "string")
         expression(condition.test, `${where}.condition.test`);
       else if (isObject(condition.test) && condition.test.param !== undefined)
@@ -1090,13 +1053,9 @@ function checkBlock(
     if (kind === "timeUnit") unit(value.timeUnit, where);
     if (kind === "bin") bin(value.bin, where);
     if (kind === "regression") {
-      if (
-        value.method !== undefined &&
-        !subset.regressionMethods.includes(String(value.method))
-      )
+      if (value.method !== undefined && !subset.regressionMethods.includes(String(value.method)))
         outside(`${where}: fits a \`${String(value.method)}\` regression`);
-      if (value.params === true)
-        outside(`${where}: outputs regression parameters`);
+      if (value.params === true) outside(`${where}: outputs regression parameters`);
     }
   };
   /**
@@ -1105,12 +1064,21 @@ function checkBlock(
    */
   /** A field that is not a column of its view's source, nor made by a transform: invalid. */
   const columnField = (def: Json, where: string, scope: FieldScope): void => {
-    if (Array.isArray(def)) return def.forEach((item, index) => columnField(item, `${where}[${index}]`, scope));
+    if (Array.isArray(def))
+      return def.forEach((item, index) => columnField(item, `${where}[${index}]`, scope));
     const source = scope.source;
     if (!isObject(def) || !source || !scope.derived || typeof def.field !== "string") return;
     // A nested or escaped field (`a.b`, `a[0]`) is a path into a value, not a column name.
-    if (/[.[\\]/.test(def.field) || source.columns.includes(def.field) || scope.derived.has(def.field)) return;
-    const shown = source.columns.length > 6 ? `${source.columns.slice(0, 6).join(", ")}, …` : source.columns.join(", ");
+    if (
+      /[.[\\]/.test(def.field) ||
+      source.columns.includes(def.field) ||
+      scope.derived.has(def.field)
+    )
+      return;
+    const shown =
+      source.columns.length > 6
+        ? `${source.columns.slice(0, 6).join(", ")}, …`
+        : source.columns.join(", ");
     error(`${where}.field: "${def.field}" is not a column of ${source.name} (${shown})`);
     const description = sources?.catalog.find((entry) => entry.name === source.name);
     if (description && !described.has(source.name)) {
@@ -1136,35 +1104,23 @@ function checkBlock(
         else outside(`${where}.${key} inside a layer`);
       } else if (!top.has(key)) {
         outside(`${where}.${key}: uses \`${key}\``);
-      } else if (
-        !isTop &&
-        [...COMPOUND_KEYS, "spec", "columns"].includes(key)
-      ) {
+      } else if (!isTop && [...COMPOUND_KEYS, "spec", "columns"].includes(key)) {
         outside(`${where}.${key}: nests \`${key}\` in a composed view`);
       }
     }
     if (!isTop)
       for (const key of FACET_CHANNELS)
         if (encoding[key] !== undefined)
-          outside(
-            `${where}.encoding.${key}: nests \`facet\` in a composed view`,
-          );
-    for (const key of unknownKeys(
-      value.resolve,
-      new Set(["scale", "axis", "legend"]),
-    ))
+          outside(`${where}.encoding.${key}: nests \`facet\` in a composed view`);
+    for (const key of unknownKeys(value.resolve, new Set(["scale", "axis", "legend"])))
       outside(`${where}.resolve.${key}: resolves \`${key}\``);
     if (composes && isObject(value.resolve) && isObject(value.resolve.scale)) {
       for (const [channel, mode] of Object.entries(value.resolve.scale))
         if (mode === "independent" && !["x", "y", "x2", "y2"].includes(channel))
-          outside(
-            `${where}.resolve.scale.${channel}: resolves \`${channel}\` per panel`,
-          );
+          outside(`${where}.resolve.scale.${channel}: resolves \`${channel}\` per panel`);
     }
     data(value.data, `${where}.data`);
-    list(value.transform).forEach((item, index) =>
-      transform(item, `${where}.transform[${index}]`),
-    );
+    list(value.transform).forEach((item, index) => transform(item, `${where}.transform[${index}]`));
     // A view reads its own data, else its parent's; its transforms add to the fields it has.
     const added = transformOutputs(value.transform);
     const scope: FieldScope = {
@@ -1181,16 +1137,11 @@ function checkBlock(
       const at = `${where}.params '${String(item.name)}'`;
       if (item.select === undefined)
         outside(`${at}: uses a variable param; only selections are drawn`);
-      if (
-        item.bind !== undefined &&
-        !subset.selectionBindings.includes(String(item.bind))
-      )
+      if (item.bind !== undefined && !subset.selectionBindings.includes(String(item.bind)))
         outside(`${at}: binds a param to a control`);
       if (item.select === undefined) continue;
       // The app's own reasons (VegaLiteSpec's param parser).
-      const select = isObject(item.select)
-        ? item.select
-        : { type: item.select };
+      const select = isObject(item.select) ? item.select : { type: item.select };
       if (!subset.selectionTypes.includes(String(select.type))) {
         error(`${at}: selection type \`${String(select.type)}\``);
         continue;
@@ -1200,25 +1151,14 @@ function checkBlock(
           outside(`${at}: selects on the \`${String(encoding)}\` encoding`);
       }
       if (select.type === "interval") {
-        if (
-          JSON.stringify(select.encodings) !== '["x"]' ||
-          select.fields !== undefined
-        )
-          outside(
-            `${at}: brushes an interval off x; only \`encodings: ["x"]\` is drawn`,
-          );
-      } else if (
-        select.on !== undefined &&
-        !subset.selectionEvents.includes(String(select.on))
-      ) {
+        if (JSON.stringify(select.encodings) !== '["x"]' || select.fields !== undefined)
+          outside(`${at}: brushes an interval off x; only \`encodings: ["x"]\` is drawn`);
+      } else if (select.on !== undefined && !subset.selectionEvents.includes(String(select.on))) {
         outside(
           `${at}: selects on an event Oppi does not draw (${JSON.stringify(select.on)}; use click, or pointermove to scrub)`,
         );
       }
-      for (const key of unknownKeys(
-        select,
-        set(["type", "fields", "encodings", "on", "nearest"]),
-      ))
+      for (const key of unknownKeys(select, set(["type", "fields", "encodings", "on", "nearest"])))
         warn(`${at}: select.${key} ignored`);
     }
     if (value.mark !== undefined) {
@@ -1235,18 +1175,10 @@ function checkBlock(
         mark.extent !== undefined &&
         !subset.errorExtents.includes(String(mark.extent))
       )
-        error(
-          `${where}.mark.extent: ${String(mark.type)} extent \`${String(mark.extent)}\``,
-        );
-      for (const key of unknownKeys(mark, markProperties))
-        warn(`${where}.mark.${key} ignored`);
-      if (
-        mark.interpolate !== undefined &&
-        !interpolations.has(String(mark.interpolate))
-      )
-        outside(
-          `${where}.mark.interpolate: uses interpolate \`${String(mark.interpolate)}\``,
-        );
+        error(`${where}.mark.extent: ${String(mark.type)} extent \`${String(mark.extent)}\``);
+      for (const key of unknownKeys(mark, markProperties)) warn(`${where}.mark.${key} ignored`);
+      if (mark.interpolate !== undefined && !interpolations.has(String(mark.interpolate)))
+        outside(`${where}.mark.interpolate: uses interpolate \`${String(mark.interpolate)}\``);
       const encoding = isObject(value.encoding) ? value.encoding : {};
       for (const [axis, axis2] of [
         ["y", "y2"],
@@ -1269,11 +1201,8 @@ function checkBlock(
     if (isObject(value.encoding)) {
       for (const [channel, def] of Object.entries(value.encoding)) {
         if (!channels.has(channel))
-          outside(
-            `${where}.encoding.${channel}: uses the \`${channel}\` channel`,
-          );
-        else if (FACET_CHANNELS.includes(channel))
-          facetField(def, `${where}.encoding.${channel}`);
+          outside(`${where}.encoding.${channel}: uses the \`${channel}\` channel`);
+        else if (FACET_CHANNELS.includes(channel)) facetField(def, `${where}.encoding.${channel}`);
         else fieldDef(def, `${where}.encoding.${channel}`, channel);
         columnField(def, `${where}.encoding.${channel}`, scope);
       }
@@ -1288,9 +1217,7 @@ function checkBlock(
     if (isObject(value.facet)) {
       const facet = value.facet;
       if (facet.field !== undefined) facetField(facet, `${where}.facet`);
-      else
-        for (const key of ["row", "column"])
-          facetField(facet[key], `${where}.facet.${key}`);
+      else for (const key of ["row", "column"]) facetField(facet[key], `${where}.facet.${key}`);
     }
     if (isObject(value.spec)) view(value.spec, `${where}.spec`, false, scope);
     for (const key of ["concat", "hconcat", "vconcat"])
@@ -1303,11 +1230,7 @@ function checkBlock(
 
   // Outside the subset the app's Vega engine draws it, if its compiler takes the spec and the
   // data stays under the engine's row cap.
-  if (
-    result.outside.length > 0 &&
-    result.errors.length === 0 &&
-    result.card.length === 0
-  ) {
+  if (result.outside.length > 0 && result.errors.length === 0 && result.card.length === 0) {
     if (rows > subset.limits.engineRows) {
       card(
         reason(subset, "engineTooManyRows", {
@@ -1366,11 +1289,14 @@ export function checkViewWithLinks(
   resolveWikiPath: (path: string) => string = resolvePath,
   /** What the running server answered for the document's `datasource:` paths (`sourcePaths`). */
   sources?: SourceProbe,
-): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[]; pathWarnings: PathWarning[] } {
+): {
+  blocks: BlockResult[];
+  links: LinkGroup[];
+  layouts: LayoutResult[];
+  pathWarnings: PathWarning[];
+} {
   const all = fencedBlocks(text);
-  const blocks = all.filter((block) =>
-    ["vega-lite", "vegalite", "vl"].includes(block.lang),
-  );
+  const blocks = all.filter((block) => ["vega-lite", "vegalite", "vl"].includes(block.lang));
   // An embed's path as the app reads it: a wiki one from the workspace root, unless it starts `./` or `../`;
   // a bare wiki one the root has no such file for is read from the note's folder, as the app reads it.
   const embeds = dataEmbeds(text, subset).map((embed) => {
@@ -1414,7 +1340,15 @@ export function checkViewWithLinks(
         const body = readFile(embed.target, resolve);
         return body === undefined
           ? []
-          : [{ lang: embed.kind, body, line: embed.line, name: embed.target.split("/").pop(), embedded: true }];
+          : [
+              {
+                lang: embed.kind,
+                body,
+                line: embed.line,
+                name: embed.target.split("/").pop(),
+                embedded: true,
+              },
+            ];
       }),
     ],
     (url) => readFile(url, resolvePath),
@@ -1429,9 +1363,7 @@ export function checkViewWithLinks(
     ),
   ].sort((a, b) => a.line - b.line);
   for (const warning of report.warnings)
-    results
-      .find((item) => item.line === warning.line)
-      ?.warnings.push(`[link] ${warning.message}`);
+    results.find((item) => item.line === warning.line)?.warnings.push(`[link] ${warning.message}`);
   return { blocks: results, links: report.groups, layouts: layoutDivs(text), pathWarnings };
 }
 
@@ -1452,143 +1384,12 @@ export function sourcePaths(text: string, subset: Subset): string[] {
       // Invalid JSON is the block's own error.
     }
   }
-  for (const embed of dataEmbeds(text, subset)) if (isSourcePath(embed.target)) paths.add(embed.target);
+  for (const embed of dataEmbeds(text, subset))
+    if (isSourcePath(embed.target)) paths.add(embed.target);
   return [...paths];
 }
 
 export const diskProbe: FileProbe = {
-  size: (path) =>
-    existsSync(path) && statSync(path).isFile()
-      ? statSync(path).size
-      : undefined,
+  size: (path) => (existsSync(path) && statSync(path).isFile() ? statSync(path).size : undefined),
   read: (path) => readFileSync(path, "utf8"),
 };
-
-/** The git checkout `dir` is in, for a wiki embed's workspace root; undefined outside one. */
-function checkoutRoot(dir: string): string | undefined {
-  const result = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
-  const root = result.stdout.toString().trim();
-  return result.exitCode === 0 && root ? root : undefined;
-}
-
-async function main(args: string[]): Promise<number> {
-  const json = args.includes("--json");
-  const rootIndex = args.indexOf("--root");
-  const root = rootIndex >= 0 ? args[rootIndex + 1] : undefined;
-  const targets = args.filter(
-    (arg, index) =>
-      arg !== "--json" &&
-      !(rootIndex >= 0 && (index === rootIndex || index === rootIndex + 1)),
-  );
-  const target = targets[0];
-  if (!target || targets.length > 1) {
-    console.error(
-      "usage: bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]\n       (what the running server offers: oppi datasource list)",
-    );
-    return 2;
-  }
-  const text =
-    target === "-" ? readFileSync(0, "utf8") : readFileSync(target, "utf8");
-  const folder = target === "-" ? process.cwd() : dirname(resolve(target));
-  const base = resolve(root ?? folder);
-  const workspace = resolve(root ?? checkoutRoot(folder) ?? folder);
-  const from =
-    (dir: string) =>
-    (path: string): string =>
-      isAbsolute(path)
-        ? path
-        : path.startsWith("~/")
-          ? join(process.env.HOME ?? "", path.slice(2))
-          : resolve(dir, path);
-  const subset = loadSubset();
-  // A live document's controls (YAML front matter): each one's default travels with every read.
-  const controls = readControls(text);
-  const froms = (controls?.controls ?? []).flatMap((control) => (control.from ? [control.from] : []));
-  // The running server answers `datasource:` paths; it is asked only when the document has one.
-  const paths = [...new Set([...sourcePaths(text, subset), ...froms])];
-  const sources = paths.length > 0 ? await askServer(paths, controlDefaults(controls)) : undefined;
-  if (controls && sources && !sources.unavailable) {
-    checkControlsAgainst(
-      controls,
-      paths.map((path) => sourceRequest(path).name),
-      sources.catalog,
-      (path) => (isSourcePath(path) ? sourceRequest(path).name : undefined),
-    );
-    // A picker's options are a read like any other: the server's words for a bad one.
-    for (const control of controls.controls) {
-      const answer = control.from ? sources.answers.get(control.from) : undefined;
-      if (answer && answer.status !== 200)
-        controls.errors.push(`control "${control.name}": from ${control.from}: ${answerMessage(answer)}`);
-    }
-  }
-  const { blocks: results, links, layouts, pathWarnings } = checkViewWithLinks(
-    text,
-    subset,
-    diskProbe,
-    from(base),
-    from(workspace),
-    sources,
-  );
-  if (json) {
-    console.log(
-      JSON.stringify(
-        { file: target, blocks: results, links, layouts, pathWarnings, ...(controls ? { controls } : {}) },
-        null,
-        1,
-      ),
-    );
-  } else {
-    const count = (verdict: Verdict): number =>
-      results.filter((result) => result.verdict === verdict).length;
-    const linked = results.filter((result) => result.fence).length;
-    console.log(
-      `${target}: ${results.length - linked} vega-lite blocks${linked > 0 ? ` and ${linked} linked` : ""} · ${count("ok")} ok · ${count("vega")} draw via Vega · ${count("card")} card · ${count("invalid")} invalid`,
-    );
-    for (const result of results) {
-      const label = result.embed !== undefined ? `![[${result.embed}]]` : result.fence;
-      console.log(
-        `  L${result.line}${label ? ` (${label})` : ""}: ${result.verdict === "vega" ? "draws via Vega" : result.verdict}`,
-      );
-      for (const message of result.errors) console.log(`    ✗ ${message}`);
-      for (const message of result.card) console.log(`    ⊘ ${message}`);
-      // Why it is not native: it still draws, through the engine.
-      for (const message of result.outside) console.log(`    → ${message}`);
-      for (const message of result.warnings) console.log(`    · ${message}`);
-      for (const line of result.describe ?? []) console.log(`      ${line}`);
-    }
-    // The document's bar: each control's choices and what it opens at.
-    if (controls) {
-      console.log("  controls:");
-      for (const control of controls.controls)
-        console.log(
-          `    ${control.name}: ${control.type}, opens at ${control.default ?? "nothing"}${control.from ? `, options from ${control.from}` : ` of ${control.options.join(", ")}`}`,
-        );
-      for (const message of controls.errors) console.log(`    ✗ ${message}`);
-      for (const message of controls.warnings) console.log(`    · ${message}`);
-    }
-    // Blocks link through a column they share: a chart's x or category, or an id-like column.
-    if (links.length > 0) console.log("  links:");
-    for (const group of links)
-      console.log(`    ${group.column}: ${group.members.join(", ")}`);
-    // Side by side where each column has 280 pt, else stacked.
-    if (layouts.length > 0) console.log("  layouts:");
-    for (const layout of layouts) {
-      console.log(
-        layout.columns > 0
-          ? `    L${layout.line}: ${layout.cells} ${layout.cells === 1 ? "cell" : "cells"} in ${layout.columns} ${layout.columns === 1 ? "column" : "columns"} (stacked where a column would be under 280 pt)`
-          : `    L${layout.line}: draws plainly`,
-      );
-      for (const message of layout.warnings) console.log(`      · ${message}`);
-    }
-    // A bare wiki path reads from the workspace root, not the note's folder the writer may mean.
-    if (pathWarnings.length > 0) console.log("  paths:");
-    for (const warning of pathWarnings) console.log(`    L${warning.line}: ${warning.message}`);
-  }
-  return results.every(
-    (result) => result.verdict === "ok" || result.verdict === "vega",
-  ) && (controls?.errors.length ?? 0) === 0
-    ? 0
-    : 1;
-}
-
-if (import.meta.main) process.exit(await main(process.argv.slice(2)));
