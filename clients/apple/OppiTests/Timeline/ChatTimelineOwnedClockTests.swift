@@ -973,6 +973,48 @@ struct ChatTimelineOwnedClockTests {
         #expect(await waitForOwnedSourceChanges(on: windowed.coordinator, after: sourceChange))
         #expect(ChatTimelinePerf.snapshot().controllerOwnedApplyCount == 0)
     }
+
+    /// Chat draws no row for a thought with no steps. An outline jump to that
+    /// thought lands on the reply after it, not on a row that is not there.
+    @Test func chatJumpToAThoughtWithNoRowLandsOnTheReply() throws {
+        let windowed = makeWindowedTimelineHarness(sessionId: "owned-jump")
+        defer { windowed.window.isHidden = true }
+        windowed.reducer.processBatch([
+            .agentStart(sessionId: "owned-jump"),
+            .thinkingDelta(sessionId: "owned-jump", delta: "plan"),
+            .textDelta(sessionId: "owned-jump", delta: "The answer"),
+            .agentEnd(sessionId: "owned-jump"),
+        ])
+        let thoughtID = try #require(windowed.reducer.items.first {
+            if case .thinking = $0 { true } else { false }
+        }?.id)
+        let replyID = try #require(windowed.reducer.items.first {
+            if case .assistantMessage = $0 { true } else { false }
+        }?.id)
+        let configuration = makeTimelineConfiguration(
+            items: [],
+            sessionId: windowed.sessionId,
+            reducer: windowed.reducer,
+            toolOutputStore: windowed.reducer.toolOutputStore,
+            toolArgsStore: windowed.reducer.toolArgsStore,
+            connection: windowed.connection,
+            scrollController: windowed.scrollController,
+            audioPlayer: windowed.audioPlayer,
+            ownsTimelineProjection: true,
+            quietModeEnabled: true,
+            chromeStyle: .conversation
+        )
+        windowed.coordinator.updateHostChrome(configuration: configuration, to: windowed.collectionView)
+        #expect(windowed.coordinator.currentIDs.contains(replyID))
+        #expect(!windowed.coordinator.currentIDs.contains(thoughtID))
+
+        windowed.scrollController.scrollTargetID = thoughtID
+        windowed.coordinator.applyOwnedProjection()
+
+        let command = try #require(windowed.coordinator.ownedClock.pendingScrollCommand)
+        #expect(command.id == replyID)
+        #expect(windowed.coordinator.resolvedScrollCommand(command)?.id == replyID)
+    }
 }
 
 @MainActor

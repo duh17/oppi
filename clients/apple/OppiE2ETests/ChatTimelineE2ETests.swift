@@ -26,8 +26,9 @@ final class ChatTimelineE2ETests: E2ETestCase {
         )
     }
 
-    /// Paired-server proof of Compact turns after `agent_end` + `agent_settled`.
-    /// Device Settings is the control; there is no chat chip.
+    /// Paired-server proof of a Chat style turn after `agent_end` + `agent_settled`:
+    /// the running turn's work rides the working row, and the finished turn folds
+    /// into one "Worked" line. Device Settings is the control; there is no chat chip.
     func testQuietModeFinishedTurnAndControlsStaySynchronized() throws {
         createAndEnterSession()
         _ = waitForWebSocketConnected(timeout: 20)
@@ -36,14 +37,14 @@ final class ChatTimelineE2ETests: E2ETestCase {
         navigateBackToWorkspace()
         openAppSettingsFromSessionList()
         tap(app.buttons["settings.row.chat"], named: "Settings Chat row", timeout: 5)
-        let compactStyle = app.segmentedControls["settings.chatStyle"].buttons["Compact"]
-        XCTAssertTrue(compactStyle.waitForExistence(timeout: 10), "Settings Chat Style picker did not appear")
-        if !compactStyle.isSelected {
-            tap(compactStyle, named: "Settings Compact chat style")
+        let chatStyle = app.segmentedControls["settings.chatStyle"].buttons["Chat"]
+        XCTAssertTrue(chatStyle.waitForExistence(timeout: 10), "Settings Chat Style picker did not appear")
+        if !chatStyle.isSelected {
+            tap(chatStyle, named: "Settings Chat chat style")
         }
         XCTAssertTrue(
-            waitForSelected(compactStyle, timeout: 5),
-            "Settings Chat Style did not switch to Compact for this fold fixture"
+            waitForSelected(chatStyle, timeout: 5),
+            "Settings Chat Style did not switch to Chat for this fold fixture"
         )
         closeAppSettingsToSessionList()
         openSessionDeepLink(id: sessionId)
@@ -83,7 +84,12 @@ final class ChatTimelineE2ETests: E2ETestCase {
             "delta": thinkingPlan,
             "contentIndex": 0,
         ])
-        XCTAssertTrue(waitForWorkLine(workLine, label: "Thinking…", timeout: 10), "Live thinking status did not appear")
+        // A thought with no steps draws no work line; the working row says the turn runs.
+        XCTAssertTrue(
+            waitForElementToExist(app.staticTexts["chat.timeline.working.text"], timeout: 10),
+            "Live thinking did not show the working row"
+        )
+        XCTAssertFalse(workLine.exists, "A thought with no steps drew a work line")
         XCTAssertFalse(timelineContains(thinkingPlan), "Live thinking should stay folded")
 
         try sendFinishedTool(
@@ -93,7 +99,7 @@ final class ChatTimelineE2ETests: E2ETestCase {
             args: ["command": "printf bash-quiet"],
             output: bashOutput
         )
-        XCTAssertTrue(waitForWorkLine(workLine, label: "run 1 command", timeout: 10), "Live work line did not count the command")
+        XCTAssertTrue(waitForWorkLine(workLine, label: "1 step", timeout: 10), "Live work line did not count the command")
         XCTAssertFalse(timelineContains(bashOutput), "Live bash output should stay behind the work line")
 
         try sendE2EHarnessMessage(sessionId: sessionId, [
@@ -101,7 +107,7 @@ final class ChatTimelineE2ETests: E2ETestCase {
             "delta": thinkingNext,
             "contentIndex": 2,
         ])
-        XCTAssertTrue(waitForWorkLine(workLine, label: "run 1 command", timeout: 10), "Thinking changed the visible work summary")
+        XCTAssertTrue(waitForWorkLine(workLine, label: "1 step", timeout: 10), "Thinking changed the visible work summary")
         XCTAssertFalse(timelineContains(thinkingNext), "Live follow-up thinking should stay behind the work line")
 
         try sendFinishedTool(
@@ -111,7 +117,7 @@ final class ChatTimelineE2ETests: E2ETestCase {
             args: ["path": "README.md"],
             output: readOutput
         )
-        XCTAssertTrue(waitForWorkLine(workLine, label: "read 1 file  run 1 command", timeout: 10), "Live work line did not separate read and command work")
+        XCTAssertTrue(waitForWorkLine(workLine, label: "2 steps", timeout: 10), "Live work line did not count the read")
         XCTAssertFalse(timelineContains(readOutput), "Live read output should stay behind the work line")
 
         try sendFinishedTool(
@@ -121,7 +127,7 @@ final class ChatTimelineE2ETests: E2ETestCase {
             args: ["pattern": "quiet-mode"],
             output: grepOutput
         )
-        XCTAssertTrue(waitForWorkLine(workLine, label: "read 1 file  run 1 command  run 1 tool", timeout: 10), "Live work line did not count the other tool bucket")
+        XCTAssertTrue(waitForWorkLine(workLine, label: "3 steps", timeout: 10), "Live work line did not count the other tool")
         XCTAssertFalse(timelineContains(grepOutput), "Live grep output should stay behind the work line")
 
         try sendE2EHarnessMessage(sessionId: sessionId, [
@@ -147,12 +153,11 @@ final class ChatTimelineE2ETests: E2ETestCase {
         XCTAssertTrue(waitForTimelineTextContaining(finishedAssistant, timeout: 10), "Finished assistant text disappeared")
         XCTAssertTrue(timelineContains(userPrompt), "Quiet Mode must keep the user prompt visible")
 
-        XCTAssertTrue(waitForElementToExist(workLine, timeout: 10), "Quiet work line did not replace finished work")
+        XCTAssertTrue(waitForWorkLine(workLine, label: "Worked", timeout: 10), "Quiet work line did not replace finished work")
         let finishedWorkLabel = workLine.label
         XCTAssertTrue(
-            finishedWorkLabel == "read 1 file  run 1 command  run 1 tool"
-                || finishedWorkLabel.hasPrefix("read 1 file  run 1 command  run 1 tool · "),
-            "Quiet work line lost finished-turn buckets: \(finishedWorkLabel)"
+            finishedWorkLabel.hasPrefix("Worked ") && finishedWorkLabel.hasSuffix("3 steps"),
+            "Quiet work line lost finished-turn steps: \(finishedWorkLabel)"
         )
         XCTAssertEqual(workLine.value as? String, "Collapsed")
         for text in hiddenAfterFold {

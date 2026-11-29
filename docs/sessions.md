@@ -121,6 +121,8 @@ With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agen
 
 A child can work in a Git worktree of its own, so it never edits its parent's checkout.
 
+A message another session sends a durable session (a child's report, `subagent` `send`, or `oppi session send` and `oppi session create --prompt` run by an agent) shows as a card that names that session, not as a message of yours. The agent still reads which session sent it.
+
 ### What the agent can read
 
 A durable session's `read` tool also reads these URLs, read only: `agent://<id>` (the latest answer of a session it started), `history://<id>` (the transcript of a session in the same workspace), `proc://<id>` (one of its background jobs), `mcp://<resource-uri>` (a resource of one of its MCP servers), and `ssh://[user@]host/<path>` (a file or folder, read with the server account's own `ssh`; never in a sandbox). Sessions in other workspaces are never readable.

@@ -615,10 +615,10 @@ extension SettingsKitTests {
         // The Style row's control shares the title's line at the standard size.
         let segmentedBefore = try Self.segmentedRowFrames(in: page)
         #expect(abs(segmentedBefore.title.midY - segmentedBefore.control.midY) < 1, "the control should share the title's line at .large")
-        // The preview pill holds its text at the standard size.
-        let pillBefore = try Self.workPreviewFrames(in: page)
-        for text in pillBefore.texts {
-            #expect(pillBefore.pill.insetBy(dx: -0.5, dy: -0.5).contains(text), "work preview text sits outside its pill at .large: \(text)")
+        // The preview line holds its text at the standard size.
+        let lineBefore = try Self.workPreviewFrames(in: page)
+        for text in lineBefore.texts {
+            #expect(lineBefore.line.insetBy(dx: -0.5, dy: -0.5).contains(text), "work preview text sits outside its line at .large: \(text)")
         }
 
         page.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
@@ -646,13 +646,13 @@ extension SettingsKitTests {
         #expect(segmentedStacked.control.minY >= segmentedStacked.title.maxY - 0.5, "the control should sit under the title at XXXL")
         #expect(segmentedStacked.control.maxX <= segmentedStacked.cellWidth + 0.5, "the control runs off the row at XXXL")
         #expect(segmentedStacked.control.maxY <= segmentedStacked.cellHeight + 0.5, "the control runs off the bottom of the row at XXXL")
-        // The preview pill grows around its text instead of letting it spill out.
-        let pillStacked = try Self.workPreviewFrames(in: page)
-        #expect(pillStacked.texts.count >= 2, "the pill's text was not found")
-        for text in pillStacked.texts {
-            #expect(pillStacked.pill.insetBy(dx: -0.5, dy: -0.5).contains(text), "work preview text spills out of its pill at XXXL: \(text)")
+        // The preview line grows around its text instead of letting it spill out.
+        let lineStacked = try Self.workPreviewFrames(in: page)
+        #expect(lineStacked.texts.count >= 2, "the line's text was not found")
+        for text in lineStacked.texts {
+            #expect(lineStacked.line.insetBy(dx: -0.5, dy: -0.5).contains(text), "work preview text spills out of its line at XXXL: \(text)")
         }
-        #expect(pillStacked.pill.maxY <= pillStacked.cellHeight + 0.5, "the pill runs off the bottom of the row at XXXL")
+        #expect(lineStacked.line.maxY <= lineStacked.cellHeight + 0.5, "the line runs off the bottom of the row at XXXL")
 
         // Nothing the rows say is clipped or truncated at the larger size.
         page.view.layoutIfNeeded()
@@ -719,16 +719,16 @@ extension SettingsKitTests {
         )
     }
 
-    /// The preview pill's frame and the frames of the text drawn on it, in the cell's space.
-    private static func workPreviewFrames(in page: ListScreenController<KitRowsPage.Section, KitRowsPage.Row>) throws -> (pill: CGRect, texts: [CGRect], cellHeight: CGFloat) {
+    /// The preview work line's row frame and the frames of the text drawn in it, in the cell's space.
+    private static func workPreviewFrames(in page: ListScreenController<KitRowsPage.Section, KitRowsPage.Row>) throws -> (line: CGRect, texts: [CGRect], cellHeight: CGFloat) {
         page.view.layoutIfNeeded()
         let indexPath = try #require(page.indexPath(for: .work))
         let cell = try #require(page.collectionView.cellForItem(at: indexPath))
-        let pill = try #require(Self.views(of: TimelineChromeSurfaceView.self, in: cell).first)
+        let line = try #require(Self.views(of: QuietWorkLineTimelineRowContentView.self, in: cell).first)
         let texts = Self.labels(in: cell)
             .filter { $0.text != "Preview" && !($0.text ?? $0.attributedText?.string ?? "").isEmpty && !$0.isHidden }
             .map { $0.convert($0.bounds, to: cell) }
-        return (pill.convert(pill.bounds, to: cell), texts, cell.bounds.height)
+        return (line.convert(line.bounds, to: cell), texts, cell.bounds.height)
     }
 
     private static func views<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
@@ -831,7 +831,7 @@ private final class KitRowsPage: ListScreenController<KitRowsPage.Section, KitRo
         ) { _ in }
     }
 
-    /// The conversation pill: "Worked 9s · 2 steps" on a capsule.
+    /// The conversation work line: "Worked 9s · 2 steps".
     private lazy var workRow = UICollectionView.CellRegistration<SettingsWorkPreviewCell, Row> { cell, _, _ in
         cell.configureWorkLine(
             SettingsChatViewController.conversationSample,

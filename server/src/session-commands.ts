@@ -418,6 +418,7 @@ export class SessionCommandCoordinator {
         const options: PromptOptions = {
           images: command.images as PromptOptions["images"],
           context: command.context as PromptOptions["context"],
+          agentMessage: command.agentMessage as PromptOptions["agentMessage"],
           streamingBehavior:
             type === "steer"
               ? "steer"

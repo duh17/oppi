@@ -1,0 +1,1 @@
+- **Client:** In the **Chat** style, a reply that only thought before answering no longer gets a "Thought 0s" pill between your message and the answer, and VoiceOver reads each "Worked" pill once. The running row says "Working…".

@@ -22,6 +22,7 @@ import { parseClientCommand } from "./session-command-parse.js";
 import type { HeldTurnInput } from "./agent-runtime-transport.js";
 import type { BackendRunState } from "./agent-backend.js";
 import { SessionRestartHold } from "./session-restart-hold.js";
+import { managedSessionMessageOrigin } from "./cli/managed-session-message.js";
 import { abandonQueuedResume, openQueuedStores } from "./session-restart-resume.js";
 import type {
   ChatAttachmentRef,
@@ -526,8 +527,15 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     const held = this.restartHold.hold(sessionId, message, opts);
     if (held) return held;
     const key = this.sessionKey(sessionId);
+    // Another session's message (`oppi session send`, `oppi session create`) is stored as that
+    // session's, so people see its card instead of a bubble of their own. Context items lead
+    // the text a backend places, so only a message without them can carry the header.
+    const agentMessage = opts?.context?.length
+      ? undefined
+      : managedSessionMessageOrigin(message, sessionId, (id) => this.storage.getSession(id));
     await this.inputCoordinator.sendPrompt(key, message, {
       ...opts,
+      ...(agentMessage ? { agentMessage } : {}),
     });
     this.claimFromRestartResume(sessionId);
   }

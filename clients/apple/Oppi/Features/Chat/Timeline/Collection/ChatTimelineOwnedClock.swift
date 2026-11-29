@@ -461,7 +461,11 @@ extension ChatTimelineController {
         reducer: TimelineReducer,
         projection: QuietTimelineProjection
     ) {
-        guard let scrollController, scrollController.scrollTargetID != nil else { return }
+        guard let scrollController, let requestedID = scrollController.scrollTargetID else { return }
+        let jumpTargetID = projection.jumpTargetItemID(for: requestedID)
+        if jumpTargetID != requestedID {
+            scrollController.scrollTargetID = jumpTargetID
+        }
         let visibleRowIDs = Set(
             projection.rows(
                 forRenderedItemIDs: Set(reducer.items.suffix(ownedClock.renderWindow).map(\.id))

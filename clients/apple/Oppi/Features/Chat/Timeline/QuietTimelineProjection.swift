@@ -133,8 +133,6 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
         self.intervalEndedAt = intervalEndedAt
     }
 
-    var isThinkingOnly: Bool { buckets.isEmpty }
-
     func durationString(now: Date) -> String? {
         guard let liveStartedAt else { return nil }
         let end: Date
@@ -152,11 +150,7 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
     var stepCount: Int { buckets.reduce(0) { $0 + $1.count } }
 
     /// Conversation pill verb: "Working" while live, "Worked" once settled.
-    /// Thinking-only strips keep their Thinking\u{2026} / Thought wording.
-    var conversationTitle: String {
-        if isThinkingOnly { return isLive ? "Thinking" : "Thought" }
-        return isLive ? "Working" : "Worked"
-    }
+    var conversationTitle: String { isLive ? "Working" : "Worked" }
 
     /// Conversation pill detail after the verb: `9s \u{00B7} 2 steps`, or
     /// `\u{00B7} 1 step` when no interval is known. Nil when there is nothing.
@@ -193,12 +187,13 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
 }
 
 /// Projects the complete reducer timeline for Chat turns without deleting or
-/// rewriting reducer rows. Tools and thinking fold into one pill per turn,
-/// including a finished thinking-only pill so the thought does not vanish after
-/// settle. Each pill keeps a durable interval clock. While the turn runs, the
-/// live pill is drawn as the working row
-/// (`ChatTimelineApplyPlan.workingRowLine`). Ask cards and non-tool errors stay
-/// visible.
+/// rewriting reducer rows. Tools and thinking fold into one pill per turn. A
+/// stretch of work with only thinking draws nothing: it has no step to report
+/// and a pill would sit between a question and its answer (chat-mode audit F1).
+/// Each pill keeps a durable interval clock. While the turn runs, the live pill
+/// is drawn as the working row (`ChatTimelineApplyPlan.workingRowLine`). Ask
+/// cards stay visible until their answers' own row recaps them, and non-tool
+/// errors stay visible.
 struct QuietTimelineProjection: Equatable {
     let rows: [TimelineDisplayRow]
     let fullTimelineItemIDs: [String]
@@ -251,11 +246,12 @@ struct QuietTimelineProjection: Equatable {
             defer { pending.removeAll(keepingCapacity: true) }
 
             let buckets = Self.buckets(for: pending, toolInspection: inspection)
-            let hasThinking = pending.contains {
-                if case .thinking = $0 { return true }
-                return false
-            }
-            guard !buckets.isEmpty || hasThinking else { return }
+            // No steps, no line. A thought with no tool calls used to keep a
+            // "Thought 0s" pill so it did not vanish after settle; in the chat
+            // style it carried nothing and cost a 44 pt row between the prompt
+            // and its reply. The thought is still in Full, which draws its own
+            // rows. While the turn runs the working row shows anyway.
+            guard !buckets.isEmpty else { return }
 
             let sourceItemIDs = pending.map(\.id)
             // A trace-page prepend can reveal earlier rows in the same folded
@@ -279,6 +275,10 @@ struct QuietTimelineProjection: Equatable {
             }
         }
 
+        // Interactive calls whose answers the timeline recaps in a user row right after
+        // them (`TimelineReducer.askAnswerItemID`). That bubble names the questions, so
+        // the call's own row is not drawn; it still ends the work before it.
+        let answeredCallIDs = Set(items.lazy.compactMap { TimelineReducer.askAnswerToolCallID(itemID: $0.id) })
         var precedingTimestamp: Date?
         for item in items {
             let interactive: Bool
@@ -295,6 +295,7 @@ struct QuietTimelineProjection: Equatable {
             // keeps an ask/system/error/cache/audio row in place when a user
             // expands either adjacent folded group.
             appendWorkLine(endedAt: item.timestamp)
+            if case .toolCall = item, answeredCallIDs.contains(item.id) { continue }
             rows.append(.item(item))
             if let timestamp = item.timestamp {
                 precedingTimestamp = timestamp
@@ -354,6 +355,17 @@ struct QuietTimelineProjection: Equatable {
             }
             return false
         }?.id
+    }
+
+    /// The item a jump to `itemID` (an outline or search target) lands on. Chat
+    /// draws no row for some items and folds them into no work line: a thought
+    /// with no steps, an answered ask's call. A jump to one lands on the next
+    /// item it draws, the reply or the answers' bubble, instead of nowhere.
+    /// Every other item is its own target.
+    func jumpTargetItemID(for itemID: String) -> String {
+        guard renderedRowID(forSourceItemID: itemID) == nil,
+              let index = fullTimelineItemIDs.firstIndex(of: itemID) else { return itemID }
+        return fullTimelineItemIDs[(index + 1)...].first { renderedRowID(forSourceItemID: $0) != nil } ?? itemID
     }
 
     /// Keep the render window in full ChatItem coordinates. This preserves the

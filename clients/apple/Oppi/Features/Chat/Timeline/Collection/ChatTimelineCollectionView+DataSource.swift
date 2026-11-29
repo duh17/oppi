@@ -509,7 +509,11 @@ extension ChatTimelineController {
                 itemID: itemID,
                 rowLabel: "user"
             ) { item in
-                self.userRowConfiguration(itemID: itemID, item: item)
+                let row = self.userRowConfiguration(itemID: itemID, item: item)
+                if TimelineReducer.askAnswerToolCallID(itemID: itemID) != nil {
+                    self.drawnAskRecapByID[itemID] = row?.askRecap != nil
+                }
+                return row
             }
         case .thinking:
             configureNativeCell(

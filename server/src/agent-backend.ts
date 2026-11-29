@@ -15,6 +15,7 @@ import type { SessionTreeManager } from "./session-tree.js";
 import type { ThinkingLevel } from "./thinking-levels.js";
 import type { LiveEntryRendererSet } from "./trace.js";
 import type { ChatAttachmentRef, MessageQueueState, PromptContextItem } from "./types.js";
+import type { AgentMessageData } from "../plugins/subagents/agent-message.js";
 
 type BackendToolDefinition = { label?: string; namespace?: { name: string } };
 
@@ -112,6 +113,12 @@ export interface AgentBackend {
     options?: {
       images?: Array<{ type: "image"; data: string; mimeType: string }>;
       context?: PromptContextItem[];
+      /**
+       * Another session sent this message, and the server knows that session. Durable stores it
+       * as that session's message (`oppi.agent-message`), the header hidden behind its
+       * `textOffset`; classic, fixes-only, keeps a plain user message.
+       */
+      agentMessage?: AgentMessageData;
       streamingBehavior?: "steer" | "followUp";
       clientTurnId?: string;
       queueDisplay?: { message: string; attachments?: ChatAttachmentRef[] };

@@ -111,7 +111,7 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
             renderedIndicator = indicator
             renderIndicator(indicator)
         }
-        showWorkingText(currentConfiguration.surface?.workingMessage ?? "Working...")
+        showWorkingText(currentConfiguration.surface?.workingMessage ?? "Working\u{2026}")
         refreshWork()
     }
 
@@ -175,7 +175,7 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
         indicatorContainer.addSubview(spinner)
         indicatorContainer.addSubview(customIndicatorLabel)
 
-        workingLabel.text = "Working..."
+        workingLabel.text = "Working\u{2026}"
         workingLabel.accessibilityIdentifier = "chat.timeline.working.text"
         workingLabel.font = .preferredFont(forTextStyle: .callout)
         customIndicatorLabel.font = AppFont.monoLarge

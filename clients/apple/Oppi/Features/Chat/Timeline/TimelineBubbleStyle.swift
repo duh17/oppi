@@ -43,7 +43,8 @@ enum ChatTimelineChromeStyle: Equatable {
     /// Coding transcript: full-width user card and unboxed assistant prose.
     case standard
     /// Messaging layout: trailing user bubble, assistant replies as plain prose
-    /// on the background, and work folded into a hugging "Worked · N steps" pill.
+    /// on the background, and work folded into a "Worked · N steps" line
+    /// (`ChatFoldLine`).
     case conversation
 
     /// Chat uses the messaging layout; Full keeps the transcript.
@@ -87,15 +88,6 @@ enum ChatTimelineChromeStyle: Equatable {
         }
     }
 
-    /// The folded work row. Only Chat folds work, so this is the one work-row
-    /// surface: a leading pill that hugs its text and sits inside the 44 pt
-    /// touch row.
-    static let workPill = TimelineChromeSurface(
-        shape: .capsule,
-        padding: NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12),
-        margins: NSDirectionalEdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
-    )
-
     /// Widest a user bubble may be in a row this wide; nil spans the row.
     /// The 620 pt cap keeps wide (iPad, landscape) bubbles readable.
     func userBubbleMaxWidth(rowWidth: CGFloat) -> CGFloat? {
@@ -117,37 +109,16 @@ enum ChatTimelineChromeStyle: Equatable {
         }
     }
 
-    /// Work pill colors. The pill is neutral beside the reply prose; only live
-    /// work tints it.
-    static func workPillColors(
-        for workLine: QuietTimelineWorkLine,
-        isHighlighted: Bool,
-        palette: ThemePalette
-    ) -> (fill: UIColor, foreground: UIColor) {
-        let accent = palette.ui.blue
-        let fill: UIColor
-        if isHighlighted {
-            fill = palette.ui.fgDim.withAlphaComponent(0.22)
-        } else if workLine.isLive {
-            fill = accent.withAlphaComponent(0.14)
-        } else {
-            fill = palette.ui.bgHighlight
-        }
-        return (fill: fill, foreground: workLine.isLive ? accent : palette.ui.fgDim)
-    }
-
     private static let conversationCornerRadius: CGFloat = 18
 }
 
 /// Corner shape of a timeline chrome surface.
 enum TimelineChromeShape: Equatable {
     case roundedRect(radius: CGFloat, curve: CALayerCornerCurve)
-    /// Fully round ends; the radius follows the surface's height.
-    case capsule
 }
 
-/// Shape and spacing of one row surface: the user bubble, the assistant
-/// reply, or the work strip/pill.
+/// Shape and spacing of one row surface: the user bubble or the assistant
+/// reply.
 struct TimelineChromeSurface: Equatable {
     let shape: TimelineChromeShape
     /// Content inset inside the surface.
@@ -182,31 +153,16 @@ struct TimelineEdgeConstraints {
     }
 }
 
-/// Draws a `TimelineChromeShape`. The view resolves its own corner radius when
-/// the shape or its size changes, so rows never write `layer.cornerRadius`.
-/// A capsule depends on the surface's height; resolving it anywhere else left
-/// it square whenever a row was reconfigured without a new layout pass.
+/// Draws a `TimelineChromeShape`, so rows never write `layer.cornerRadius`.
 final class TimelineChromeSurfaceView: UIView {
     var shape: TimelineChromeShape = .roundedRect(radius: 0, curve: .circular) {
         didSet {
             guard shape != oldValue else { return }
-            applyShape()
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        applyShape()
-    }
-
-    private func applyShape() {
-        switch shape {
-        case let .roundedRect(radius, curve):
-            layer.cornerRadius = radius
-            layer.cornerCurve = curve
-        case .capsule:
-            layer.cornerRadius = min(bounds.width, bounds.height) / 2
-            layer.cornerCurve = .circular
+            switch shape {
+            case let .roundedRect(radius, curve):
+                layer.cornerRadius = radius
+                layer.cornerCurve = curve
+            }
         }
     }
 }

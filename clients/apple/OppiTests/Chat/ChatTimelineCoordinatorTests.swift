@@ -610,6 +610,169 @@ struct ChatTimelineCoordinatorTests {
         #expect(!harness.reducer.expandedItemIDs.contains(itemID))
     }
 
+    /// A job's result in the chat style is one line of the event's own title, status,
+    /// and accent; its tap opens the output row Full draws. Full keeps its tool chrome.
+    @MainActor
+    @Test func chatStyleDrawsATerminalEventAsOneLineThatOpensItsOutput() throws {
+        let itemID = "custom-job"
+        let item = ChatItem.customEvent(
+            id: itemID,
+            message: "Background job bash-82",
+            presentation: TraceEventPresentation(
+                kind: "custom", title: "Background job bash-82", subtitle: nil, status: "Failed",
+                body: "npm test", fields: [TraceEventPresentationField(label: "Result", value: "Exit 65")],
+                accent: "error",
+                output: .init(kind: "terminal", entryId: itemID, command: "npm test", truncated: false)
+            )
+        )
+        func firstRow(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: [item], sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: 0).contentConfiguration
+        }
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let chatRow = try firstRow(chat, .conversation)
+        let line = try #require(chatRow as? QuietCardTimelineRowConfiguration)
+        #expect(line.title == "Background job bash-82")
+        #expect(line.status == "Failed")
+        #expect(line.accent == "error")
+        let lineView = QuietCardTimelineRowContentView(configuration: line)
+        #expect(fittedTimelineSize(for: lineView, width: 358).height >= 44)
+        lineView.frame = CGRect(x: 0, y: 0, width: 358, height: 44)
+        lineView.layoutIfNeeded()
+        let title = try #require(Mirror(reflecting: lineView).children.first { $0.label == "titleLabel" }?.value as? UILabel)
+        #expect(title.frame.width >= title.intrinsicContentSize.width - 0.5, "the title is cut on a row it fits: \(title.frame)")
+        let button = try #require(ChatTimelineController.firstSubview(ofType: ChatFoldLineButton.self, in: lineView))
+        #expect(button.accessibilityLabel == "Background job bash-82, failed")
+        #expect(button.accessibilityTraits.contains(.button))
+
+        let openLine = try #require(line.onOpen)
+        openLine()
+        #expect(chat.reducer.expandedItemIDs.contains(itemID))
+        let openCell = try configuredTimelineCell(in: chat.collectionView, item: 0)
+        let open = try #require(openCell.contentConfiguration as? ToolTimelineRowConfiguration)
+        #expect(open.isExpanded)
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let fullRow = try firstRow(full, .standard)
+        #expect(fullRow is CollapsedToolTimelineRowConfiguration)
+    }
+
+    /// An answered ask's recap in the chat style folds to its questions and answers,
+    /// and its tap opens the full option list as the bubble's text. Full draws the full
+    /// list with no fold.
+    @MainActor
+    @Test func chatStyleFoldsAnAnsweredAskToItsAnswers() throws {
+        let details: JSONValue = .object([
+            "questions": .array([.object([
+                "id": .string("scope"), "question": .string("Which scope?"),
+                "options": .array([
+                    .object(["value": .string("minimal"), "label": .string("Minimal patch")]),
+                    .object(["value": .string("full"), "label": .string("Full refactor")]),
+                ]),
+            ])]),
+            "answers": .object(["scope": .string("minimal")]),
+            "allIgnored": .bool(false),
+        ])
+        let itemID = TimelineReducer.askAnswerItemID(toolCallID: "ask-1")
+        // As history delivers it: the call and its result; the reducer adds the recap row.
+        let interaction = ToolOutputPresentation(kind: "interactive")
+        let timestamp = "2026-10-01T00:00:00.000Z"
+        let history: [TraceEvent] = [
+            .init(id: "ask-1", type: .toolCall, timestamp: timestamp, tool: "ask",
+                  args: ["questions": .array([.object(["id": "scope", "question": "Which scope?"])])],
+                  outputPresentation: interaction),
+            .init(id: "result-1", type: .toolResult, timestamp: timestamp, toolCallId: "ask-1",
+                  details: details, outputPresentation: interaction),
+        ]
+        func firstRow(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle) throws -> UserTimelineRowConfiguration {
+            if harness.reducer.items.isEmpty { harness.reducer.loadSession(history) }
+            let item = try #require(harness.reducer.items.first { $0.id == itemID })
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: [item], sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            let cell = try configuredTimelineCell(in: harness.collectionView, item: 0)
+            return try #require(cell.contentConfiguration as? UserTimelineRowConfiguration)
+        }
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let foldedRow = try firstRow(chat, .conversation)
+        let folded = try #require(foldedRow.askRecap)
+        #expect(folded.pairs == [AskAnswerPair(question: "Which scope?", answer: "Minimal patch")])
+        #expect(!folded.isExpanded)
+        #expect(folded.footerTitle == "1 answer \u{00B7} show question")
+
+        chat.coordinator.collectionView(chat.collectionView, didSelectItemAt: IndexPath(item: 0, section: 0))
+        let openRow = try firstRow(chat, .conversation)
+        let open = try #require(openRow.askRecap)
+        #expect(open.isExpanded)
+        let toggle = try #require(open.onToggle)
+        toggle()
+        #expect(!chat.reducer.expandedItemIDs.contains(itemID))
+
+        // A reload can draw the row before its call's result is back in the store; the
+        // row's item never changes, yet it folds once the result is there.
+        let reloaded = makeTimelineHarness(sessionId: "session-a")
+        reloaded.reducer.loadSession(history)
+        reloaded.reducer.toolDetailsStore.remove(for: "ask-1")
+        let drawnEarly = try firstRow(reloaded, .conversation)
+        #expect(drawnEarly.askRecap == nil)
+        reloaded.reducer.toolDetailsStore.set(details, for: "ask-1")
+        let redrawn = try firstRow(reloaded, .conversation)
+        #expect(redrawn.askRecap?.isExpanded == false)
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let fullRow = try firstRow(full, .standard)
+        #expect(fullRow.askRecap == nil)
+        #expect(fullRow.text.contains("○ Full refactor"))
+    }
+
+    /// A card opens from its line to the card Full draws, and that card's tap closes
+    /// it back to the line even when its body has nothing more to expand. A card with
+    /// nothing past its title is a line that opens nothing.
+    @MainActor
+    @Test func chatStyleCardOpensFromItsLineAndClosesBackToIt() throws {
+        func card(_ id: String, fields: [TraceEventPresentationField]?) -> ChatItem {
+            .customEvent(id: id, message: "Deploy", presentation: TraceEventPresentation(
+                kind: "custom", title: "Deploy", subtitle: nil, status: "done", body: nil,
+                fields: fields, accent: "success"
+            ))
+        }
+        let harness = makeTimelineHarness(sessionId: "session-a")
+        let items = [card("card-fields", fields: [.init(label: "Host", value: "mac")]), card("card-bare", fields: nil)]
+        func cell(_ index: Int) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: items, sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: .conversation
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: index).contentConfiguration
+        }
+
+        let bare = try #require(try cell(1) as? QuietCardTimelineRowConfiguration)
+        #expect(bare.onOpen == nil)
+        let line = try #require(try cell(0) as? QuietCardTimelineRowConfiguration)
+        let openLine = try #require(line.onOpen)
+        openLine()
+        let open = try #require(try cell(0) as? CustomTimelineRowConfiguration)
+        #expect(!open.canExpand)
+        #expect(open.canToggle)
+        let close = try #require(open.onToggleExpand)
+        close()
+        #expect(!harness.reducer.expandedItemIDs.contains("card-fields"))
+        let closed = try cell(0)
+        #expect(closed is QuietCardTimelineRowConfiguration)
+    }
+
     @MainActor
     @Test func expandedCustomEventOpensTerminalReader() throws {
         let body = (1...40).map { "build output line \($0)" }.joined(separator: "\n")

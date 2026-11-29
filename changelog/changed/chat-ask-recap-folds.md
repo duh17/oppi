@@ -1,0 +1,1 @@
+- **Client:** In the **Chat** style, your answers to the agent's questions fold to each question and the answer you chose; tap the bubble or **show questions** for the full list of options. The separate "? 3 questions" row above it is gone, since the bubble names the questions.

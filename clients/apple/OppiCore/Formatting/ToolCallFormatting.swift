@@ -1,5 +1,12 @@
 import Foundation
 
+/// One question of an answered ask and what was chosen for it
+/// (`ToolCallFormatting.askAnswerPairs`).
+struct AskAnswerPair: Equatable, Sendable {
+    let question: String
+    let answer: String
+}
+
 /// Pure formatting logic for tool call display.
 ///
 /// Extracted from timeline row rendering so it can be unit-tested without
@@ -150,6 +157,27 @@ enum ToolCallFormatting {
         }
 
         return sections.joined(separator: "\n\n")
+    }
+
+    /// An answered ask as one pair per question: the question on one line, and what
+    /// was chosen (the options' labels, or the typed answer). The chat style's folded
+    /// recap reads these; `askAnswerSummary` is the full option list. Empty when the
+    /// ask was ignored.
+    static func askAnswerPairs(details: JSONValue?) -> [AskAnswerPair] {
+        guard let answers = askAnswers(from: details), !askAllIgnored(details) else { return [] }
+        let questions = askQuestions(args: nil, details: details)
+        var pairs = questions.map { question in
+            AskAnswerPair(
+                question: question.displayQuestion,
+                answer: answers[question.id].map { displayAnswer($0, question: question) } ?? "(skipped)"
+            )
+        }
+        let asked = Set(questions.map(\.id))
+        for key in answers.keys.sorted() where !asked.contains(key) {
+            guard let value = answers[key] else { continue }
+            pairs.append(AskAnswerPair(question: singleLine(key), answer: displayAnswer(value, question: nil)))
+        }
+        return pairs
     }
 
     private struct AskQuestionDisplay {

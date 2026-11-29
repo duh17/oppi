@@ -37,7 +37,8 @@ struct WorkingIndicatorTimelineRowContentTests {
         let view = makeView(workingState: nil)
 
         let texts = visibleLabelTexts(in: view)
-        #expect(texts.contains("Working..."))
+        // An ellipsis, not three periods: the row is a label, not a sentence.
+        #expect(texts.contains("Working\u{2026}"))
     }
 
     @Test func reduceMotionChangeReappliesCustomIndicatorState() {

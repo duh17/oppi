@@ -129,7 +129,7 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         case .full:
             String(localized: "Every tool call and thinking block stays in the transcript.")
         case .chat:
-            String(localized: "Your messages are bubbles and replies are cards. Each turn's tool calls and thinking fold into a pill you tap to expand.")
+            String(localized: "Your messages are bubbles and replies are plain text. Each turn's tool calls and thinking fold into a line you tap to expand.")
         }
     }
 

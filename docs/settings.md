@@ -39,7 +39,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 **Style** sets how every chat looks, unless the chat's Agent sets its own (Agents → **Edit Agent** → **Chat Style**, saved on the Agent):
 
 - **Full** (default): every tool call and thinking block.
-- **Chat**: your messages as bubbles, replies as plain text, and one "Worked" pill per turn.
+- **Chat**: your messages as bubbles, replies as plain text, and each stretch of work folded into a "Worked" line you tap to open.
 
 **Animations** is **On**, **Short** (spinners hold still; an icon plays briefly when something happens), or **Off**. Reduce Motion and Low Power Mode hold everything still whatever it says.
 

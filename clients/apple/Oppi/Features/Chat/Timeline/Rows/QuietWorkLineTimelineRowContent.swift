@@ -3,55 +3,47 @@ import UIKit
 struct QuietWorkLineTimelineRowConfiguration: UIContentConfiguration {
     let workLine: QuietTimelineWorkLine
     let onTap: () -> Void
-    let isHighlighted: Bool
-    let isSelected: Bool
 
-    init(
-        workLine: QuietTimelineWorkLine,
-        onTap: @escaping () -> Void = {},
-        isHighlighted: Bool = false,
-        isSelected: Bool = false
-    ) {
+    init(workLine: QuietTimelineWorkLine, onTap: @escaping () -> Void = {}) {
         self.workLine = workLine
         self.onTap = onTap
-        self.isHighlighted = isHighlighted
-        self.isSelected = isSelected
     }
 
     func makeContentView() -> any UIView & UIContentView {
         QuietWorkLineTimelineRowContentView(configuration: self)
     }
 
+    /// The press is the button's own state (`ChatFoldLineButton`), not the cell's.
     func updated(for state: any UIConfigurationState) -> Self {
-        guard let cellState = state as? UICellConfigurationState else { return self }
-        return Self(
-            workLine: workLine,
-            onTap: onTap,
-            isHighlighted: cellState.isHighlighted,
-            isSelected: cellState.isSelected
-        )
+        self
     }
 }
 
-/// The Chat work pill: a leading capsule that hugs
-/// "Worked 9s \u{00B7} 2 steps \u{203A}", whose chevron turns down while expanded.
-/// The whole row is the control; expanded vs collapsed is fill, not a chevron
-/// turn alone.
+/// The Chat work line: "Worked 9s \u{00B7} 2 steps \u{203A}" as a `ChatFoldLine`, text
+/// at the row's own edge with no fill, whose chevron turns down while expanded.
+/// The line is one 44 pt control, and a press dims it.
 ///
-/// While the turn runs, its live pill is drawn by the working row instead
+/// While the turn runs, its live line is drawn by the working row instead
 /// (`ChatTimelineApplyPlan.workingRowLine`), whose spinner is the one moving
 /// part. This row draws live work only when an extension hid the working
 /// indicator, and then nothing in it moves but the ticking time.
 final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
-    private let chipView = TimelineChromeSurfaceView()
-    private let button = UIButton(type: .system)
-    /// The pill's terminal or thinking glyph, before its text.
+    /// The line's frame: the mark, the text, and the chevron. It draws nothing.
+    private let lineView = UIView()
+    private let button = ChatFoldLineButton(type: .custom)
+    /// The line's terminal glyph, before its text.
     private let glyphView = UIImageView()
     private let summaryLabel = UILabel()
     private let durationLabel = UILabel()
     private let chevronView = UIImageView()
-    private var pillConstraints: [NSLayoutConstraint] = []
+    private var lineConstraints: [NSLayoutConstraint] = []
     private var stackedConstraints: [NSLayoutConstraint] = []
+    /// "Worked 9s" is one phrase, so the verb and its detail are one space apart,
+    /// not two labels with a gap between them.
+    private lazy var detailGapConstraint = durationLabel.leadingAnchor.constraint(
+        equalTo: summaryLabel.trailingAnchor,
+        constant: Self.spaceWidth(font: summaryLabel.font)
+    )
     private var stackedBottomWithDetail: NSLayoutConstraint?
     private var stackedBottomWithoutDetail: NSLayoutConstraint?
     /// Centres the glyph on the summary's first line; the constant follows the font.
@@ -92,19 +84,22 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
 
     private func setupViews() {
         backgroundColor = .clear
-        chipView.translatesAutoresizingMaskIntoConstraints = false
+        lineView.translatesAutoresizingMaskIntoConstraints = false
         button.translatesAutoresizingMaskIntoConstraints = false
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        chipView.isUserInteractionEnabled = false
+        lineView.isUserInteractionEnabled = false
         summaryLabel.isUserInteractionEnabled = false
+        // The row's button carries the whole label; the parts are not elements.
+        summaryLabel.isAccessibilityElement = false
         summaryLabel.numberOfLines = 1
         summaryLabel.textAlignment = .left
         summaryLabel.adjustsFontForContentSizeCategory = true
-        summaryLabel.font = Self.font(compatibleWith: nil)
+        summaryLabel.font = ChatFoldLine.font(compatibleWith: nil)
         summaryLabel.lineBreakMode = .byTruncatingTail
         durationLabel.isUserInteractionEnabled = false
+        durationLabel.isAccessibilityElement = false
         durationLabel.numberOfLines = 1
         durationLabel.textAlignment = .left
         durationLabel.adjustsFontForContentSizeCategory = true
@@ -115,12 +110,12 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         button.addAction(UIAction { [weak self] _ in
             self?.currentConfiguration.onTap()
         }, for: .primaryActionTriggered)
+        button.onHighlightChange = { [weak self] pressed in self?.showPressed(pressed) }
 
         chevronView.translatesAutoresizingMaskIntoConstraints = false
         chevronView.isUserInteractionEnabled = false
         chevronView.contentMode = .center
-        chevronView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption1, scale: .small)
-            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        chevronView.preferredSymbolConfiguration = ChatFoldLine.chevronConfiguration
         chevronView.setContentHuggingPriority(.required, for: .horizontal)
         chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -130,131 +125,117 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         glyphView.setContentHuggingPriority(.required, for: .horizontal)
         glyphView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        addSubview(chipView)
+        addSubview(lineView)
         addSubview(button)
         addSubview(glyphView)
         addSubview(summaryLabel)
         addSubview(durationLabel)
         addSubview(chevronView)
-        // The button spans the chip horizontally and the full row vertically,
-        // so the inset conversation pill keeps a 44 pt touch target.
+        // The button spans the line horizontally and the full row vertically, so
+        // the text is a 44 pt touch target.
         NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: chipView.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: chipView.trailingAnchor),
+            button.leadingAnchor.constraint(equalTo: lineView.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: lineView.trailingAnchor),
             button.topAnchor.constraint(equalTo: topAnchor),
             button.bottomAnchor.constraint(equalTo: bottomAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            chevronView.centerYAnchor.constraint(equalTo: chipView.centerYAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: ChatFoldLine.minimumHeight),
+            chevronView.centerYAnchor.constraint(equalTo: lineView.centerYAnchor),
         ])
-        // The chip grows around its text, so a larger text size makes a taller
-        // chip instead of text spilling out of a 44 pt one.
+        // The line grows around its text, so a larger text size makes a taller
+        // row instead of text spilling out of a 44 pt one.
         let textInset = Self.textVerticalInset
         let contained = [
-            summaryLabel.topAnchor.constraint(greaterThanOrEqualTo: chipView.topAnchor, constant: textInset),
-            summaryLabel.bottomAnchor.constraint(lessThanOrEqualTo: chipView.bottomAnchor, constant: -textInset),
-            durationLabel.topAnchor.constraint(greaterThanOrEqualTo: chipView.topAnchor, constant: textInset),
-            durationLabel.bottomAnchor.constraint(lessThanOrEqualTo: chipView.bottomAnchor, constant: -textInset),
+            summaryLabel.topAnchor.constraint(greaterThanOrEqualTo: lineView.topAnchor, constant: textInset),
+            summaryLabel.bottomAnchor.constraint(lessThanOrEqualTo: lineView.bottomAnchor, constant: -textInset),
+            durationLabel.topAnchor.constraint(greaterThanOrEqualTo: lineView.topAnchor, constant: textInset),
+            durationLabel.bottomAnchor.constraint(lessThanOrEqualTo: lineView.bottomAnchor, constant: -textInset),
         ]
         let centered = [
-            summaryLabel.centerYAnchor.constraint(equalTo: chipView.centerYAnchor),
-            durationLabel.centerYAnchor.constraint(equalTo: chipView.centerYAnchor),
+            summaryLabel.centerYAnchor.constraint(equalTo: lineView.centerYAnchor),
+            durationLabel.centerYAnchor.constraint(equalTo: lineView.centerYAnchor),
         ]
-        // The pill's glyph sits where its text used to start, and the text follows it.
+        // The glyph starts at the row's text edge, level with the replies, and the text follows it.
         let glyphCenter = glyphView.centerYAnchor.constraint(equalTo: summaryLabel.firstBaselineAnchor)
         glyphCenterOnFirstLine = glyphCenter
-        func glyphLeads(inset: CGFloat) -> [NSLayoutConstraint] {
+        func glyphLeads() -> [NSLayoutConstraint] {
             [
-                glyphView.leadingAnchor.constraint(equalTo: chipView.leadingAnchor, constant: inset),
-                summaryLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: Self.glyphTextGap),
+                glyphView.leadingAnchor.constraint(equalTo: lineView.leadingAnchor),
+                summaryLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: ChatFoldLine.markTextGap),
                 glyphCenter,
             ]
         }
-        let pill = ChatTimelineChromeStyle.workPill
-        let pillEdges = [
-            chipView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pill.margins.leading),
-            chipView.topAnchor.constraint(equalTo: topAnchor, constant: pill.margins.top),
-            chipView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -pill.margins.bottom),
+        let lineEdges = [
+            lineView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            lineView.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalMargin),
+            lineView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalMargin),
         ]
-        pillConstraints = pillEdges + contained + centered + glyphLeads(inset: pill.padding.leading) + [
-            chipView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -pill.margins.trailing),
-            durationLabel.leadingAnchor.constraint(equalTo: summaryLabel.trailingAnchor, constant: 5),
-            chevronView.leadingAnchor.constraint(equalTo: durationLabel.trailingAnchor, constant: 6),
-            chevronView.trailingAnchor.constraint(equalTo: chipView.trailingAnchor, constant: -pill.padding.trailing),
+        lineConstraints = lineEdges + contained + centered + glyphLeads() + [
+            lineView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            detailGapConstraint,
+            chevronView.leadingAnchor.constraint(equalTo: durationLabel.trailingAnchor, constant: ChatFoldLine.chevronGap),
+            chevronView.trailingAnchor.constraint(equalTo: lineView.trailingAnchor),
         ]
         // Accessibility sizes: the summary wraps, the detail sits under it, and
-        // the chip spans the row, since neither line fits beside the other.
-        let stackedPadding = Self.stackedHorizontalPadding
+        // the line spans the row, since neither fits beside the other.
         let stackedText = [
-            summaryLabel.topAnchor.constraint(equalTo: chipView.topAnchor, constant: Self.stackedVerticalPadding),
+            summaryLabel.topAnchor.constraint(equalTo: lineView.topAnchor, constant: Self.stackedVerticalPadding),
             durationLabel.leadingAnchor.constraint(equalTo: summaryLabel.leadingAnchor),
             durationLabel.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 2),
         ]
-        // The chip ends under the detail line when there is one, else under the summary:
+        // The line ends under the detail when there is one, else under the summary:
         // a hidden detail label leaves no gap. `syncStackedBottom` picks.
-        stackedBottomWithDetail = durationLabel.bottomAnchor.constraint(equalTo: chipView.bottomAnchor, constant: -Self.stackedVerticalPadding)
-        stackedBottomWithoutDetail = summaryLabel.bottomAnchor.constraint(equalTo: chipView.bottomAnchor, constant: -Self.stackedVerticalPadding)
-        stackedConstraints = pillEdges + stackedText + glyphLeads(inset: stackedPadding) + [
-            chipView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pill.margins.trailing),
-            chevronView.trailingAnchor.constraint(equalTo: chipView.trailingAnchor, constant: -stackedPadding),
-            summaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -6),
-            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -6),
+        stackedBottomWithDetail = durationLabel.bottomAnchor.constraint(equalTo: lineView.bottomAnchor, constant: -Self.stackedVerticalPadding)
+        stackedBottomWithoutDetail = summaryLabel.bottomAnchor.constraint(equalTo: lineView.bottomAnchor, constant: -Self.stackedVerticalPadding)
+        stackedConstraints = lineEdges + stackedText + glyphLeads() + [
+            lineView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chevronView.trailingAnchor.constraint(equalTo: lineView.trailingAnchor),
+            summaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -ChatFoldLine.chevronGap),
+            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -ChatFoldLine.chevronGap),
         ]
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.apply(configuration: self.currentConfiguration)
         }
     }
 
-    /// The subheadline at the standard text size (15 pt).
-    private static let textBaseSize = UIFont.preferredFont(
-        forTextStyle: .subheadline,
-        compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
-    ).pointSize
-
-    private static let stackedCornerRadius: CGFloat = 18
-    private static let glyphTextGap: CGFloat = 6
+    /// The mark that leads the line: this work made tool calls.
+    private static let glyphImage = UIImage(systemName: "apple.terminal")
+    private static let verticalMargin: CGFloat = 5
     private static let textVerticalInset: CGFloat = 6
-    private static let stackedHorizontalPadding: CGFloat = 18
     private static let stackedVerticalPadding: CGFloat = 10
 
     private var isStacked: Bool {
         traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
 
-    /// The row's text font: the subheadline's standard-size base, scaled once.
-    /// `preferredFont(...).pointSize` is already scaled at an accessibility size,
-    /// so the base comes from the standard size instead. Monospaced digits keep
-    /// the live time from shifting the chevron each tick.
-    private static func font(compatibleWith traits: UITraitCollection?) -> UIFont {
-        UIFontMetrics(forTextStyle: .subheadline).scaledFont(
-            for: .monospacedDigitSystemFont(ofSize: textBaseSize, weight: .regular),
-            compatibleWith: traits
-        )
-    }
-
     private func applyChromeLayout() {
-        // A highlight or stream update reapplies the same layout: touching constraints
+        // A stream update or a tap reapplies the same layout: touching constraints
         // there would force the timeline cell to size itself again.
         if appliedStacked != isStacked {
-            NSLayoutConstraint.deactivate(isStacked ? pillConstraints : stackedConstraints)
-            NSLayoutConstraint.activate(isStacked ? stackedConstraints : pillConstraints)
+            NSLayoutConstraint.deactivate(isStacked ? lineConstraints : stackedConstraints)
+            NSLayoutConstraint.activate(isStacked ? stackedConstraints : lineConstraints)
             appliedStacked = isStacked
         }
         syncStackedBottom()
-        // The pill's text is short and must stay whole; at accessibility sizes it wraps.
+        // The line's text is short and must stay whole; at accessibility sizes it wraps.
         summaryLabel.numberOfLines = isStacked ? 0 : 1
         durationLabel.numberOfLines = isStacked ? 0 : 1
-        let font = Self.font(compatibleWith: traitCollection)
+        let font = ChatFoldLine.font(compatibleWith: traitCollection)
         if summaryLabel.font != font {
             summaryLabel.font = font
+            detailGapConstraint.constant = Self.spaceWidth(font: font)
             lastSummaryIdentity = nil
-            glyphView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
-                font: .systemFont(ofSize: (font.pointSize * 0.8).rounded(), weight: .semibold)
-            )
+            glyphView.preferredSymbolConfiguration = ChatFoldLine.markConfiguration(for: font)
             glyphCenterOnFirstLine?.constant = -font.capHeight / 2
         }
     }
 
-    /// Stacked, the chip's bottom edge follows the detail line while it shows.
+    /// The width of one space in `font`, so the verb and its detail read as one
+    /// phrase whatever the text size.
+    private static func spaceWidth(font: UIFont) -> CGFloat {
+        (" " as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    /// Stacked, the line's bottom edge follows the detail line while it shows.
     private func syncStackedBottom() {
         let stacked = appliedStacked == true
         let showsDetail = !durationLabel.isHidden
@@ -265,26 +246,16 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
     private func apply(configuration: QuietWorkLineTimelineRowConfiguration) {
         currentConfiguration = configuration
         applyChromeLayout()
-        let colors = ChatTimelineChromeStyle.workPillColors(
-            for: configuration.workLine,
-            isHighlighted: configuration.isHighlighted,
-            palette: ThemeRuntimeState.currentPalette()
-        )
-        // A capsule is for one line; a wrapped, two-line pill is a rounded rectangle.
-        chipView.shape = isStacked
-            ? .roundedRect(radius: Self.stackedCornerRadius, curve: .continuous)
-            : ChatTimelineChromeStyle.workPill.shape
-        chipView.backgroundColor = colors.fill
+        let foreground = Self.foreground(for: configuration.workLine, palette: ThemeRuntimeState.currentPalette())
         chevronView.image = UIImage(
             systemName: configuration.workLine.isExpanded ? "chevron.down" : "chevron.right"
         )
-        chevronView.tintColor = colors.foreground
-        let glyph = configuration.workLine.isThinkingOnly ? "brain" : "apple.terminal"
-        if glyphView.image != UIImage(systemName: glyph) {
-            glyphView.image = UIImage(systemName: glyph)
+        chevronView.tintColor = foreground
+        if glyphView.image != Self.glyphImage {
+            glyphView.image = Self.glyphImage
         }
-        glyphView.tintColor = colors.foreground
-        durationLabel.textColor = colors.foreground
+        glyphView.tintColor = foreground
+        durationLabel.textColor = foreground
         durationLabel.font = summaryLabel.font
         refreshDurationText()
         button.accessibilityValue = configuration.workLine.isLive
@@ -295,7 +266,22 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         button.accessibilityIdentifier = configuration.workLine.id
         button.isAccessibilityElement = true
         isAccessibilityElement = false
+        showPressed(button.isHighlighted)
         updateDurationTimer()
+    }
+
+    /// The line's text in the reply's dim tone; live work (when an extension hid
+    /// the working row) in the accent.
+    private static func foreground(for workLine: QuietTimelineWorkLine, palette: ThemePalette) -> UIColor {
+        workLine.isLive ? palette.ui.blue : palette.ui.fgDim
+    }
+
+    /// A press dims the whole line, as a plain text button's title dims.
+    private func showPressed(_ pressed: Bool) {
+        let alpha = pressed ? ChatFoldLine.pressedAlpha : 1
+        for view in [glyphView, summaryLabel, durationLabel, chevronView] as [UIView] {
+            view.alpha = alpha
+        }
     }
 
     static func accessibilitySummary(
@@ -317,31 +303,25 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
     /// Duration ticks must not rewrite the summary's attributed text.
     private func refreshSummaryIfNeeded() {
         let workLine = currentConfiguration.workLine
-        let colors = ChatTimelineChromeStyle.workPillColors(
-            for: workLine,
-            isHighlighted: currentConfiguration.isHighlighted,
-            palette: ThemeRuntimeState.currentPalette()
-        )
         let identity = SummaryIdentity(
             themeID: ThemeRuntimeState.currentThemeID(),
             isLive: workLine.isLive,
-            isHighlighted: currentConfiguration.isHighlighted,
-            isThinkingOnly: workLine.isThinkingOnly,
             title: workLine.conversationTitle
         )
         guard lastSummaryIdentity != identity else { return }
         lastSummaryIdentity = identity
         summaryLabel.attributedText = NSAttributedString(
             string: identity.title,
-            attributes: [.font: summaryLabel.font as Any, .foregroundColor: colors.foreground]
+            attributes: [
+                .font: summaryLabel.font as Any,
+                .foregroundColor: Self.foreground(for: workLine, palette: ThemeRuntimeState.currentPalette()),
+            ]
         )
     }
 
     private struct SummaryIdentity: Equatable {
         let themeID: ThemeID
         let isLive: Bool
-        let isHighlighted: Bool
-        let isThinkingOnly: Bool
         let title: String
     }
 

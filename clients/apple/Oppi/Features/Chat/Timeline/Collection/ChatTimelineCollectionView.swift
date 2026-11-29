@@ -580,6 +580,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// The registration each row in the snapshot dequeues from (`registrationKind(for:)`).
     var registrationKindByID: [String: TimelineCellFactory.Kind] = [:]
     var currentWorkLineByID: [String: QuietTimelineWorkLine] = [:]
+    /// Answered asks by row: whether the row was last drawn folded to its recap.
+    var drawnAskRecapByID: [String: Bool] = [:]
     /// The live work line drawn as the working row (`ChatTimelineApplyPlan.workingRowLine`).
     var currentWorkingRowLineID: String?
     private var previousWorkLineByID: [String: QuietTimelineWorkLine] = [:]
@@ -1526,6 +1528,13 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             forceReconfigureIDs.append(finalAssistantID)
         }
         forceReconfigureIDs.append(contentsOf: liveRowsChanged.filter { applyPlan.nextItemByID[$0] != nil })
+        // An answered ask folds from its call's result in the details store, which a
+        // reload refills after the row may have been drawn without it; the row's own
+        // item does not change, so it is redrawn here once its fold has.
+        drawnAskRecapByID = drawnAskRecapByID.filter { applyPlan.nextItemByID[$0.key] != nil }
+        forceReconfigureIDs.append(contentsOf: drawnAskRecapByID.compactMap { id, drawn in
+            (askAnswerRecap(itemID: id) != nil) != drawn ? id : nil
+        })
         // Expansion the reducer changed outside a row tap: realized rows keep
         // their old configuration until reconfigured.
         forceReconfigureIDs.append(contentsOf: expandedChanged.filter { applyPlan.nextItemByID[$0] != nil })
@@ -1848,8 +1857,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
 
         collectionView.deselectItem(at: indexPath, animated: false)
 
-        guard let item = currentItemByID[itemID],
-              let reducer else {
+        guard let item = currentItemByID[itemID], reducer != nil else {
             return
         }
 
@@ -1872,22 +1880,12 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             // header's accessibility activation, and this selection share the owner.
             guard let row = userRowConfiguration(itemID: itemID, item: item),
                   row.agentMessage?.canExpand == true else { return }
-            AppHaptics.toolbarExpansion()
-            if reducer.expandedItemIDs.contains(itemID) {
-                reducer.expandedItemIDs.remove(itemID)
-            } else {
-                reducer.expandedItemIDs.insert(itemID)
-            }
-            updateLiveTailItemIDsFromCurrentState(in: collectionView)
-            // Folding from a tap deep inside an open report must not carry the
-            // card above the viewport: the header stays at or below its top.
-            anchoredReconfigureToolRow(
-                itemID: itemID,
-                anchorIndexPath: indexPath,
-                in: collectionView,
-                preserveTopEdge: true,
-                clampedToVisibleTop: true
-            )
+            toggleMessageFold(itemID: itemID, indexPath: indexPath, in: collectionView)
+
+        case .userMessage:
+            // An answered ask's recap folds in the chat style, like an agent card.
+            guard userRowConfiguration(itemID: itemID, item: item)?.askRecap != nil else { return }
+            toggleMessageFold(itemID: itemID, indexPath: indexPath, in: collectionView)
 
         case .customEvent(_, _, let presentation):
             if presentation.terminalOutput != nil {
@@ -1895,20 +1893,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                 return
             }
             guard let row = systemEventRowConfiguration(itemID: itemID, item: item) as? CustomTimelineRowConfiguration,
-                  row.canExpand else { return }
-            AppHaptics.toolbarExpansion()
-            if reducer.expandedItemIDs.contains(itemID) {
-                reducer.expandedItemIDs.remove(itemID)
-            } else {
-                reducer.expandedItemIDs.insert(itemID)
-            }
-            updateLiveTailItemIDsFromCurrentState(in: collectionView)
-            anchoredReconfigureToolRow(
-                itemID: itemID,
-                anchorIndexPath: indexPath,
-                in: collectionView,
-                preserveTopEdge: true
-            )
+                  row.canToggle else { return }
+            toggleCustomCard(itemID: itemID, in: collectionView)
 
         case .cacheMiss, .notice:
             return
@@ -1916,6 +1902,46 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         default:
             break
         }
+    }
+
+    /// Opens or closes a folded message (an agent card, an answered ask's recap).
+    /// Folding from a tap deep inside an open message must not carry it above the
+    /// viewport: its top stays at or below the viewport's top.
+    private func toggleMessageFold(itemID: String, indexPath: IndexPath, in collectionView: UICollectionView) {
+        guard let reducer else { return }
+        AppHaptics.toolbarExpansion()
+        if reducer.expandedItemIDs.contains(itemID) {
+            reducer.expandedItemIDs.remove(itemID)
+        } else {
+            reducer.expandedItemIDs.insert(itemID)
+        }
+        updateLiveTailItemIDsFromCurrentState(in: collectionView)
+        anchoredReconfigureToolRow(
+            itemID: itemID,
+            anchorIndexPath: indexPath,
+            in: collectionView,
+            preserveTopEdge: true,
+            clampedToVisibleTop: true
+        )
+    }
+
+    /// Opens or closes a custom card in place, keeping its top edge where it was:
+    /// the card's own tap, and in the chat style its line's.
+    func toggleCustomCard(itemID: String, in collectionView: UICollectionView) {
+        guard let reducer, let index = currentIDs.firstIndex(of: itemID) else { return }
+        AppHaptics.toolbarExpansion()
+        if reducer.expandedItemIDs.contains(itemID) {
+            reducer.expandedItemIDs.remove(itemID)
+        } else {
+            reducer.expandedItemIDs.insert(itemID)
+        }
+        updateLiveTailItemIDsFromCurrentState(in: collectionView)
+        anchoredReconfigureToolRow(
+            itemID: itemID,
+            anchorIndexPath: IndexPath(item: index, section: 0),
+            in: collectionView,
+            preserveTopEdge: true
+        )
     }
 
     /// Selection and the header accessibility action both resolve the row

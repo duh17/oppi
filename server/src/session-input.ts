@@ -20,6 +20,7 @@ import {
 } from "./session-runtime-capabilities.js";
 
 import type { AgentBackend } from "./agent-backend.js";
+import type { AgentMessageData } from "../plugins/subagents/agent-message.js";
 
 export interface SessionInputSessionState extends TurnSessionState {
   session: Session;
@@ -160,6 +161,8 @@ export class SessionInputCoordinator {
     opts?: {
       attachments?: ChatAttachmentRef[];
       context?: PromptContextItem[];
+      /** Another session sent this message (`AgentBackend.prompt`). */
+      agentMessage?: AgentMessageData;
       streamingBehavior?: "steer" | "followUp";
       clientTurnId?: string;
       requestId?: string;
@@ -181,6 +184,7 @@ export class SessionInputCoordinator {
       | {
           attachments?: ChatAttachmentRef[];
           context?: PromptContextItem[];
+          agentMessage?: AgentMessageData;
           streamingBehavior?: "steer" | "followUp";
           clientTurnId?: string;
           requestId?: string;
@@ -294,6 +298,7 @@ export class SessionInputCoordinator {
       type: "prompt",
       message: dispatchMessage,
       ...(dispatchContext ? { context: dispatchContext } : {}),
+      ...(opts?.agentMessage ? { agentMessage: opts.agentMessage } : {}),
       ...(opts?.attachments?.length || active.sdkBackend?.nativeMessageQueue
         ? {
             queueDisplay: {

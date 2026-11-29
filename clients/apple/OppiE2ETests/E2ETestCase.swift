@@ -77,10 +77,10 @@ class E2ETestCase: XCTestCase {
         true
     }
 
-    /// The chat style every launch pins (`full`, `compact`, `chat`). Settings
-    /// saves the style in the app's defaults, which survive relaunch for the
-    /// whole E2E process, so a case that picks Compact would hide the tool rows
-    /// of every later case. The argument domain wins over the saved value and
+    /// The chat style every launch pins (`full`, `chat`). Settings saves the
+    /// style in the app's defaults, which survive relaunch for the whole E2E
+    /// process, so a case that picks Chat would hide the tool rows of every
+    /// later case. The argument domain wins over the saved value and
     /// lasts for that launch only, so no case depends on what another left.
     /// A case that drives the Settings picker itself returns nil to launch
     /// against the saved value; the next case that wants a pinned style

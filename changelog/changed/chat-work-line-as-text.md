@@ -1,0 +1,1 @@
+- **Client:** In the **Chat** style, a turn's folded work is a line of dim text ("Worked 9s · 2 steps ›") at the edge of the replies instead of a filled pill, so your messages are the only filled bubbles. It is still a full-height button that dims while you press it.

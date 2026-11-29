@@ -73,8 +73,25 @@ struct QuietTimelineProjectionTests {
         ])
     }
 
-    @Test func liveThinkingOnlyGroupShowsThinkingStatus() throws {
-        let projection = projectFixture(
+    @MainActor
+    @Test func thoughtWithNoStepsDrawsNoLine() throws {
+        let settled = projectFixture(
+            items: [
+                .userMessage(id: "u1", text: "Just", timestamp: Date(timeIntervalSince1970: 1_000)),
+                .thinking(id: "think-1", preview: "hidden", hasMore: false, isDone: true),
+                .assistantMessage(id: "a1", text: "Just", timestamp: Date(timeIntervalSince1970: 1_001)),
+            ],
+            isQuiet: true,
+            isBusy: false,
+            expandedTurnIDs: []
+        )
+        // The reply follows its prompt at the app's own 8 pt row gap: no pill between them.
+        #expect(settled.rows.map(\.id) == ["u1", "a1"])
+        #expect(workLines(in: settled).isEmpty)
+        #expect(settled.renderedRowID(forSourceItemID: "think-1") == nil)
+
+        // While the turn runs, the working row still shows; the thought is just not a row.
+        let live = projectFixture(
             items: [
                 .assistantMessage(id: "a0", text: "Earlier", timestamp: Date(timeIntervalSince1970: 1_000)),
                 .thinking(id: "think-live", preview: "hidden", hasMore: true, isDone: false),
@@ -83,35 +100,32 @@ struct QuietTimelineProjectionTests {
             isBusy: true,
             expandedTurnIDs: []
         )
-
-        #expect(projection.rows.map(\.id) == ["a0", "quiet-work-line:think-live"])
-        let line = try #require(workLines(in: projection).last)
-        #expect(line.isThinkingOnly)
-        #expect(line.isLive)
-        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 1_007)) == "Thinking 7s")
+        #expect(live.rows.map(\.id) == ["a0"])
+        #expect(workLines(in: live).isEmpty)
+        let plan = ChatTimelineApplyPlan.build(rows: live.rows, hiddenCount: 0, isBusy: true, streamingAssistantID: nil)
+        #expect(plan.nextIDs == ["a0", ChatTimelineController.workingIndicatorID])
     }
 
-    @Test func historicalThinkingOnlyGroupsKeepAFinishedThought() throws {
-        let start = Date(timeIntervalSince1970: 1_000)
-        let end = Date(timeIntervalSince1970: 1_012)
-        let projection = projectFixture(
-            items: [
-                .userMessage(id: "u1", text: "Think", timestamp: start),
-                .thinking(id: "think-1", preview: "hidden", hasMore: false, isDone: true),
-                .assistantMessage(id: "a1", text: "Done", timestamp: end),
-            ],
-            isQuiet: true,
-            isBusy: false,
-            expandedTurnIDs: []
-        )
+    /// Once its answers are recapped in their own bubble, an ask's call row is not
+    /// drawn: the bubble names the questions. It still ends the work before it.
+    @Test func answeredAskIsDrawnByItsRecapNotItsCallRow() throws {
+        let items: [ChatItem] = [
+            .userMessage(id: "u1", text: "Decide", timestamp: timestamp),
+            .toolCall(id: "bash-1", tool: "bash", argsSummary: "ls", outputPreview: "ok", outputByteCount: 2, isError: false, isDone: true),
+            .toolCall(id: "ask-1", tool: "ask", argsSummary: "scope", outputPreview: "", outputByteCount: 0, isError: false, isDone: true),
+            .userMessage(id: TimelineReducer.askAnswerItemID(toolCallID: "ask-1"), text: "**Q:** Scope?", timestamp: timestamp),
+            .toolCall(id: "ask-2", tool: "ask", argsSummary: "still open", outputPreview: "", outputByteCount: 0, isError: false, isDone: false),
+        ]
+        let projection = projectFixture(items: items, isQuiet: true, isBusy: false, expandedTurnIDs: [])
 
-        #expect(projection.rows.map(\.id) == ["u1", "quiet-work-line:think-1", "a1"])
-        let line = try #require(workLines(in: projection).first)
-        #expect(line.isThinkingOnly)
-        #expect(!line.isLive)
-        #expect(line.liveStartedAt == start)
-        #expect(line.intervalEndedAt == end)
-        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
+        #expect(projection.rows.map(\.id) == [
+            "u1", "quiet-work-line:bash-1", "ask-answer-ask-1", "ask-2",
+        ])
+        #expect(workLines(in: projection).map(\.sourceItemIDs) == [["bash-1"]])
+        // A jump to the call lands on its answers; a folded or drawn item is its own target.
+        #expect(projection.jumpTargetItemID(for: "ask-1") == "ask-answer-ask-1")
+        #expect(projection.jumpTargetItemID(for: "bash-1") == "bash-1")
+        #expect(projection.jumpTargetItemID(for: "ask-2") == "ask-2")
     }
 
     @Test func bucketSummaryGroupsBashAndOtherTools() throws {
@@ -196,7 +210,7 @@ struct QuietTimelineProjectionTests {
         #expect(workLines(in: projection).allSatisfy { !$0.isLive })
     }
 
-    @Test func visibleInterruptionsSplitGroupsAndKeepThinkingOnlySide() throws {
+    @Test func visibleInterruptionsSplitGroupsAndDropAThoughtWithNoSteps() throws {
         let projection = projectFixture(
             items: [
                 .userMessage(id: "u1", text: "Run", timestamp: timestamp),
@@ -210,11 +224,10 @@ struct QuietTimelineProjectionTests {
             expandedTurnIDs: []
         )
 
-        #expect(projection.rows.map(\.id) == [
-            "u1", "quiet-work-line:think-1", "system-1", "quiet-work-line:tool-1", "a1",
-        ])
-        #expect(try #require(workLines(in: projection).first).sourceItemIDs == ["think-1"])
-        #expect(try #require(workLines(in: projection).last).sourceItemIDs == ["tool-1"])
+        // The visible row still splits the two stretches of work; the first has
+        // only a thought, so it draws nothing.
+        #expect(projection.rows.map(\.id) == ["u1", "system-1", "quiet-work-line:tool-1", "a1"])
+        #expect(workLines(in: projection).map(\.sourceItemIDs) == [["tool-1"]])
     }
 
     @Test func expansionRestoresThinkingAndToolsForTheSelectedStrip() {
@@ -328,7 +341,7 @@ struct QuietTimelineProjectionTests {
         let projection = projectFixture(
             items: [
                 .userMessage(id: "u1", text: "Run", timestamp: start),
-                .thinking(id: "think-1", preview: "hidden", hasMore: false, isDone: true),
+                .toolCall(id: "bash-1", tool: "bash", argsSummary: "run", outputPreview: "", outputByteCount: 0, isError: false, isDone: true),
             ],
             isQuiet: true,
             isBusy: false,
@@ -337,18 +350,17 @@ struct QuietTimelineProjectionTests {
         )
 
         let line = try #require(workLines(in: projection).first)
-        #expect(line.isThinkingOnly)
         #expect(!line.isLive)
         #expect(line.liveStartedAt == start)
         #expect(line.intervalEndedAt == settledAt)
-        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Worked 12s \u{00B7} 1 step")
     }
 
     @Test func trailingSettledStripKeepsFrozenEndAcrossRemakes() throws {
         let start = Date(timeIntervalSince1970: 1_000)
         let items: [ChatItem] = [
             .userMessage(id: "u1", text: "Run", timestamp: start),
-            .thinking(id: "think-1", preview: "hidden", hasMore: false, isDone: true),
+            .toolCall(id: "bash-1", tool: "bash", argsSummary: "run", outputPreview: "", outputByteCount: 0, isError: false, isDone: true),
         ]
         let first = projectFixture(
             items: items,
@@ -370,7 +382,7 @@ struct QuietTimelineProjectionTests {
         )
         let remadeLine = try #require(workLines(in: remade).first)
         #expect(remadeLine.intervalEndedAt == firstEnd)
-        #expect(remadeLine.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
+        #expect(remadeLine.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Worked 12s \u{00B7} 1 step")
     }
 
     @Test func liveClockUsesPrecedingUserTimestampWhenNoAssistant() throws {

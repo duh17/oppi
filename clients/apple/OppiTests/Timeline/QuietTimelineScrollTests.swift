@@ -19,11 +19,12 @@ struct QuietTimelineScrollTests {
         applyQuiet(items, to: windowed, isBusy: true, streamingID: assistantID)
         pinToBottom(windowed)
 
-        items.append(.thinking(id: "think-1", preview: "plan", hasMore: false, isDone: false))
+        // A thought alone makes no strip; the first step does.
+        items.append(Self.firstStep)
         applyQuiet(items, to: windowed, isBusy: true, streamingID: assistantID)
         // The live strip is the working row, the timeline's tail.
-        expectAttachedTail(windowed, mustContain: ["quiet-work-line:think-1"], label: "live work strip insert")
-        #expect(windowed.coordinator.currentIDs.last == "quiet-work-line:think-1")
+        expectAttachedTail(windowed, mustContain: ["quiet-work-line:read-1"], label: "live work strip insert")
+        #expect(windowed.coordinator.currentIDs.last == "quiet-work-line:read-1")
 
         var previousOffsetY = windowed.collectionView.contentOffset.y
         for round in 1...8 {
@@ -51,8 +52,8 @@ struct QuietTimelineScrollTests {
             isDone: false
         ))
         applyQuiet(items, to: windowed, isBusy: true, streamingID: assistantID)
-        expectAttachedTail(windowed, mustContain: ["quiet-work-line:think-1"], label: "quiet tool fold")
-        #expect(windowed.coordinator.currentIDs.last == "quiet-work-line:think-1")
+        expectAttachedTail(windowed, mustContain: ["quiet-work-line:read-1"], label: "quiet tool fold")
+        #expect(windowed.coordinator.currentIDs.last == "quiet-work-line:read-1")
         #expect(windowed.collectionView.contentOffset.y >= previousOffsetY - 4)
     }
 
@@ -110,9 +111,9 @@ struct QuietTimelineScrollTests {
 
         let offsetBeforeInsert = collectionView.contentOffset.y
 
-        items.append(.thinking(id: "think-1", preview: "plan", hasMore: false, isDone: false))
+        items.append(Self.firstStep)
         applyQuiet(items, to: windowed, isBusy: true, streamingID: assistantID)
-        #expect(windowed.coordinator.currentIDs.contains("quiet-work-line:think-1"))
+        #expect(windowed.coordinator.currentIDs.contains("quiet-work-line:read-1"))
         #expect(
             !windowed.scrollController.isCurrentlyNearBottom,
             "live work strip insert chased the tail"
@@ -140,6 +141,17 @@ struct QuietTimelineScrollTests {
         )
         #expect(abs(collectionView.contentOffset.y - offsetBeforeInsert) < 24)
     }
+
+    /// The running turn's first step: what makes its live strip appear.
+    private static let firstStep = ChatItem.toolCall(
+        id: "read-1",
+        tool: "read",
+        argsSummary: "Package.swift",
+        outputPreview: "",
+        outputByteCount: 0,
+        isError: false,
+        isDone: false
+    )
 
     private func quietHistoryItems() -> [ChatItem] {
         (0..<36).map { index in

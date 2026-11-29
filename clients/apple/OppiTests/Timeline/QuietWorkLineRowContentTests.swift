@@ -8,7 +8,7 @@ struct QuietWorkLineRowContentTests {
     private let timestamp = Date(timeIntervalSince1970: 0)
 
     /// A settled pill keeps the time it started (`liveStartedAt`) and the time it
-    /// stopped (`intervalEndedAt`); a thinking-only one with no start has no time.
+    /// stopped (`intervalEndedAt`); one with no start has no time.
     private func makeWorkLine(
         buckets: [QuietWorkBucket],
         isExpanded: Bool = false,
@@ -61,46 +61,44 @@ struct QuietWorkLineRowContentTests {
         #expect(try #require(accessibilityButton(in: view)).accessibilityLabel == "Worked 12s \u{00B7} 1 step")
     }
 
-    @Test func thinkingOnlyPillSaysThought() throws {
+    /// VoiceOver reads the pill once: its control is the row's only element, and
+    /// the words drawn inside it are not elements of their own beside it.
+    @Test func pillIsOneAccessibilityElement() throws {
         let view = QuietWorkLineTimelineRowContentView(
             configuration: QuietWorkLineTimelineRowConfiguration(
-                workLine: makeWorkLine(buckets: [], startedAt: timestamp, intervalEndedAt: Date(timeIntervalSince1970: 5))
+                workLine: makeWorkLine(buckets: [.init(kind: .tooling, count: 1)], startedAt: timestamp, intervalEndedAt: Date(timeIntervalSince1970: 5))
             )
         )
-        #expect(try #require(summaryLabel(in: view)).attributedText?.string == "Thought")
-        #expect(try #require(durationLabel(in: view)).text == "5s")
+        let elements = accessibilityElements(in: view)
+        #expect(elements.count == 1)
+        #expect(elements.first?.accessibilityLabel == "Worked 5s \u{00B7} 1 step")
     }
 
-    /// A visible cell is reconfigured in place (stream update, tap, press)
-    /// without a new layout pass. The pill must stay a capsule anyway.
-    @Test func pillStaysACapsuleWhenReconfiguredInPlace() throws {
-        let buckets: [QuietWorkBucket] = [.init(kind: .tooling, count: 2)]
-        func pill(_ workLine: QuietTimelineWorkLine, isHighlighted: Bool = false) -> QuietWorkLineTimelineRowConfiguration {
-            QuietWorkLineTimelineRowConfiguration(
-                workLine: workLine,
-                isHighlighted: isHighlighted
-            )
-        }
+    /// The line is text on the background at the row's own edge, level with the
+    /// replies: nothing behind it fills or outlines a capsule. A press dims it,
+    /// since there is no fill to darken, and letting go restores it.
+    @Test func lineIsTextAtTheRowEdgeAndDimsWhilePressed() throws {
         let view = QuietWorkLineTimelineRowContentView(
-            configuration: pill(makeWorkLine(buckets: buckets, isLive: true))
+            configuration: QuietWorkLineTimelineRowConfiguration(
+                workLine: makeWorkLine(buckets: [.init(kind: .tooling, count: 1)])
+            )
         )
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
         view.layoutIfNeeded()
-        let chip = try #require(chipView(in: view))
-        let capsuleRadius = chip.bounds.height / 2
-        #expect(capsuleRadius > 0)
-
-        let reconfigurations = [
-            pill(makeWorkLine(buckets: buckets, isLive: true)),
-            pill(makeWorkLine(buckets: buckets)),
-            pill(makeWorkLine(buckets: buckets, isExpanded: true)),
-            pill(makeWorkLine(buckets: buckets, isExpanded: true), isHighlighted: true),
-            pill(makeWorkLine(buckets: buckets)),
-        ]
-        for configuration in reconfigurations {
-            view.configuration = configuration
-            #expect(chip.layer.cornerRadius == capsuleRadius)
+        let line = try #require(lineView(in: view))
+        for drawn in [view, line] + view.subviews {
+            #expect((drawn.backgroundColor?.cgColor.alpha ?? 0) == 0)
+            #expect(drawn.layer.borderWidth == 0)
         }
+        let summary = try #require(summaryLabel(in: view))
+        #expect(line.frame.minX == 0)
+        #expect(summary.frame.minX < 30, "the text starts right after the glyph: \(summary.frame)")
+
+        let button = try #require(accessibilityButton(in: view))
+        button.isHighlighted = true
+        #expect(summary.alpha < 1)
+        button.isHighlighted = false
+        #expect(summary.alpha == 1)
     }
 
     @Test func themeChangeRecolorsAnUnchangedPill() throws {
@@ -142,28 +140,9 @@ struct QuietWorkLineRowContentTests {
         #expect(try #require(accessibilityButton(in: view)).accessibilityValue == "Working, Collapsed")
     }
 
-    /// The pill is neutral beside the reply prose: no border, and a fill that is
-    /// not the user bubble's.
-    @Test func pillFillIsNeutralAndBorderless() throws {
-        let view = QuietWorkLineTimelineRowContentView(
-            configuration: QuietWorkLineTimelineRowConfiguration(
-                workLine: makeWorkLine(buckets: [.init(kind: .tooling, count: 1)])
-            )
-        )
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
-        view.layoutIfNeeded()
-
-        let chip = try #require(chipView(in: view))
-        let palette = ThemeRuntimeState.currentPalette()
-        #expect(color(chip.backgroundColor, approximatelyEquals: palette.ui.bgHighlight))
-        #expect(color(chip.backgroundColor, approximatelyEquals: palette.ui.userMessageBg) == false)
-        #expect(chip.layer.borderWidth == 0)
-    }
-
-    /// Stacked, a chip with no detail line ends under its summary, with no gap for the hidden label.
+    /// Stacked, a line with no detail ends under its summary, with no gap for the hidden label.
     @Test func stackedChipWithoutDetailEndsUnderItsSummary() async throws {
-        // Nothing to say after the verb: no time and no steps is a thinking-only
-        // pill with no clock, so its detail label is hidden.
+        // Nothing to say after the verb: no start time, so no time and no steps.
         let workLine = makeWorkLine(buckets: [])
         #expect(workLine.durationString(now: Date()) == nil)
         let view = QuietWorkLineTimelineRowContentView(
@@ -197,13 +176,13 @@ struct QuietWorkLineRowContentTests {
         }
         view.layoutIfNeeded()
         #expect(detail.isHidden)
-        let chip = try #require(chipView(in: view)).frame
-        // The summary's frame ends one stacked padding (10 pt) above the chip's bottom edge.
+        let chip = try #require(lineView(in: view)).frame
+        // The summary's frame ends one stacked padding (10 pt) above the line's bottom edge.
         #expect(abs(chip.maxY - summary.frame.maxY - 10) < 1, "gap under the summary: \(chip.maxY - summary.frame.maxY)")
     }
 
     /// A timeline cell sizes itself from this view. At an accessibility size its
-    /// text must make the chip taller, not spill out of a 44 pt one.
+    /// text must make the line taller, not spill out of a 44 pt one.
     @Test func chipGrowsAroundItsTextAtAccessibilitySizes() async throws {
         let workLine = makeWorkLine(
             buckets: [.init(kind: .read, count: 4), .init(kind: .tooling, count: 7)],
@@ -246,19 +225,19 @@ struct QuietWorkLineRowContentTests {
 
         view.frame.size.height = height
         view.layoutIfNeeded()
-        let chip = try #require(chipView(in: view)).frame
+        let chip = try #require(lineView(in: view)).frame
         for label in [try #require(summaryLabel(in: view)), try #require(durationLabel(in: view))] where !label.isHidden {
             #expect(
                 chip.insetBy(dx: -0.5, dy: -0.5).contains(label.frame),
-                "\"\(label.attributedText?.string ?? label.text ?? "")\" spills out of the chip at AX5: \(label.frame) outside \(chip)"
+                "\"\(label.attributedText?.string ?? label.text ?? "")\" spills out of the line at AX5: \(label.frame) outside \(chip)"
             )
         }
     }
 }
 
 @MainActor
-private func chipView(in view: QuietWorkLineTimelineRowContentView) -> UIView? {
-    Mirror(reflecting: view).children.first { $0.label == "chipView" }?.value as? UIView
+private func lineView(in view: QuietWorkLineTimelineRowContentView) -> UIView? {
+    Mirror(reflecting: view).children.first { $0.label == "lineView" }?.value as? UIView
 }
 
 @MainActor
@@ -269,6 +248,15 @@ private func summaryLabel(in view: QuietWorkLineTimelineRowContentView) -> UILab
 @MainActor
 private func durationLabel(in view: QuietWorkLineTimelineRowContentView) -> UILabel? {
     Mirror(reflecting: view).children.first { $0.label == "durationLabel" }?.value as? UILabel
+}
+
+/// The views VoiceOver would stop on: elements that are not hidden, in a tree
+/// whose elements are not hidden either.
+@MainActor
+private func accessibilityElements(in view: UIView) -> [UIView] {
+    guard !view.isHidden, !view.accessibilityElementsHidden else { return [] }
+    if view.isAccessibilityElement { return [view] }
+    return view.subviews.flatMap(accessibilityElements(in:))
 }
 
 @MainActor

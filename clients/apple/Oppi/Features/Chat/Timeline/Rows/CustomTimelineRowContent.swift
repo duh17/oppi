@@ -7,6 +7,12 @@ struct CustomTimelineRowConfiguration: UIContentConfiguration {
     let bodyWidth: CGFloat
     var openFullScreen: ((ChatReaderPayload) -> Void)?
     var onToggleExpand: (() -> Void)?
+    /// The chat style draws a closed event as one line (`QuietCardTimelineRowContent`),
+    /// so the open card's tap always closes it, whether or not its body expands.
+    var foldsToLine = false
+
+    /// Whether a tap on the card opens or closes it.
+    var canToggle: Bool { canExpand || foldsToLine }
 
     var canExpand: Bool {
         guard let body = presentation.body?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -188,12 +194,12 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         currentConfiguration = configuration
 
         let palette = ThemeRuntimeState.currentPalette()
-        let accent = accentColor(for: configuration.presentation.accent, palette: palette)
+        let accent = TraceEventCardChrome.color(for: configuration.presentation.accent, palette: palette)
 
         containerView.backgroundColor = palette.ui.bgHighlight.withAlphaComponent(0.55)
         containerView.layer.borderColor = palette.ui.comment.withAlphaComponent(0.22).cgColor
 
-        iconImageView.image = UIImage(systemName: iconName(for: configuration.presentation.accent))
+        iconImageView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.presentation.accent))
         iconImageView.tintColor = accent
 
         titleLabel.textColor = palette.ui.fg
@@ -261,13 +267,13 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
     }
 
     @objc private func toggleExpand() {
-        guard currentConfiguration.canExpand else { return }
+        guard currentConfiguration.canToggle else { return }
         currentConfiguration.onToggleExpand?()
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === cardTap else { return true }
-        guard currentConfiguration.canExpand else { return false }
+        guard currentConfiguration.canToggle else { return false }
         var current = touch.view
         while let candidate = current {
             if candidate === bashBodyView
@@ -322,32 +328,6 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
             ))
         }
         return result
-    }
-
-    private func iconName(for accent: String?) -> String {
-        switch accent {
-        case "success":
-            return "checkmark.circle.fill"
-        case "warning":
-            return "exclamationmark.triangle.fill"
-        case "error":
-            return "xmark.circle.fill"
-        default:
-            return "info.circle.fill"
-        }
-    }
-
-    private func accentColor(for accent: String?, palette: ThemePalette) -> UIColor {
-        switch accent {
-        case "success":
-            return palette.ui.green
-        case "warning":
-            return palette.ui.orange
-        case "error":
-            return palette.ui.red
-        default:
-            return palette.ui.blue
-        }
     }
 }
 

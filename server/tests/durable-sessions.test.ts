@@ -1616,6 +1616,53 @@ describe("durable-native threads", () => {
     ).rejects.toThrow("reserved durable requestId namespace");
   });
 
+  it("stores a message another session sent through the CLI as that session's, with the header kept for the model", async () => {
+    const f = await fixture(model(async () => fauxAssistantMessage("NOTED")));
+    const sender = f.session("Lead");
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const events = observe(f.manager, f.parent.id);
+    const harness = await f.harness();
+    const conversation = conversationOf(f.storage, f.parent);
+    const send = async (text: string, count: number) => {
+      await f.manager.sendPrompt(f.parent.id, text);
+      await until(
+        () => events.messages.filter((message) => message.type === "agent_end").length === count,
+        text,
+      );
+    };
+
+    // What `oppi session send` and `oppi session create` write from a managed caller.
+    const header = `This is a message from session ${sender.id}: `;
+    await send(`${header}REPORT_BODY`, 1);
+    // A header that names no session this server has is someone's own typing.
+    await send("This is a message from session not-a-session: TYPED", 2);
+
+    // The model still reads which session to inspect.
+    expect(await userTexts(harness, conversation)).toEqual([
+      `${header}REPORT_BODY`,
+      "This is a message from session not-a-session: TYPED",
+    ]);
+    // People see the sender's message, in history and live, without the header.
+    const origin = { kind: "session", sessionId: sender.id, name: "Lead", intent: "message" };
+    const users = (await readDurableTrace(harness, conversation, "full")).filter(
+      (event) => event.type === "user",
+    );
+    expect(users).toEqual([
+      expect.objectContaining({ text: "REPORT_BODY", origin }),
+      expect.not.objectContaining({ origin: expect.anything() }),
+    ]);
+    expect(users[1]?.text).toBe("This is a message from session not-a-session: TYPED");
+    expect(
+      events.messages.filter(
+        (message) => message.type === "message_end" && message.role === "user",
+      ),
+    ).toEqual([
+      expect.objectContaining({ content: "REPORT_BODY", origin }),
+      expect.not.objectContaining({ origin: expect.anything() }),
+    ]);
+    events.unsubscribe();
+  });
+
   it("parks a foreground spawn on its child's answer through a restart, with the same child and Session", async () => {
     let childCalls = 0;
     const firstCall = gate();

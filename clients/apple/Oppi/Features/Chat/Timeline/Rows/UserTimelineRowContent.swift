@@ -60,6 +60,9 @@ struct UserTimelineRowConfiguration: UIContentConfiguration {
     /// user card fill and prompt glyph, names the sender in a card header, and folds
     /// a long message behind a preview.
     var agentMessage: AgentMessageCard? = nil
+    /// Set for an answered ask in the chat style: the bubble folds to each question
+    /// and its answer, and opens to `text`, the full option list.
+    var askRecap: AskAnswerRecap? = nil
 
     func makeContentView() -> any UIView & UIContentView {
         UserTimelineRowContentView(configuration: self)
@@ -209,6 +212,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     private let attachmentBadgeRow = UIStackView()
     private let pathPillRow = UIStackView()
     private let contextCardStack = UIStackView()
+    private let askRecapView = AskAnswerRecapView()
     /// What the context cards were last built from: UIKit re-applies an unchanged
     /// configuration during layout, and rebuilding highlighted code each time costs.
     private var renderedContextCards: ContextCardInputs?
@@ -456,6 +460,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         bubbleStack.addArrangedSubview(agentPreviewLabel)
         bubbleStack.addArrangedSubview(textRow)
         bubbleStack.addArrangedSubview(contextCardStack)
+        askRecapView.isHidden = true
+        bubbleStack.addArrangedSubview(askRecapView)
         bubbleContainer.addSubview(bubbleStack)
         bubbleContainer.addSubview(accentBar)
         // Constants come from the chrome style in applyChromeGeometry.
@@ -531,7 +537,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         // A folded message draws only its preview, so the Markdown body (tables and
         // all) is not built until the reader opens it.
         let isFoldedAgentMessage = configuration.agentMessage.map { !$0.showsWholeMessage } ?? false
-        if isFoldedAgentMessage {
+        let isFoldedAskRecap = configuration.askRecap.map { !$0.isExpanded } ?? false
+        if isFoldedAgentMessage || isFoldedAskRecap {
             clearMarkdownBody()
         } else {
             applyMarkdownBody(content.displayText, palette: palette)
@@ -540,7 +547,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         updatePathPills(content.nonImagePathPills, palette: palette)
         updateContextCards(configuration.context, palette: palette)
         applyAgentCard(palette: palette)
-        textRow.isHidden = !content.showsTextRow || isFoldedAgentMessage
+        applyAskRecap(palette: palette)
+        textRow.isHidden = !content.showsTextRow || isFoldedAgentMessage || isFoldedAskRecap
         // The card shows only around something it draws. Images sit in the strip
         // above it, so a message that is only images is just the strip, with no
         // empty card under it. The You caption alone still makes a card.
@@ -593,6 +601,21 @@ final class UserTimelineRowContentView: UIView, UIContentView {
                 ]
             )
         }
+    }
+
+    /// An answered ask in the chat style: its pairs while folded, and the footer
+    /// that opens or closes the full list in both states.
+    private func applyAskRecap(palette: ThemePalette) {
+        guard let recap = currentConfiguration.askRecap else {
+            askRecapView.isHidden = true
+            return
+        }
+        askRecapView.isHidden = false
+        askRecapView.apply(
+            recap,
+            textColor: bodyTextColor(palette),
+            identifierScope: currentConfiguration.itemID.map { "chat.timeline.user.\($0)" }
+        )
     }
 
     /// User text sits on the user fill; an agent message has no fill, so it uses body text.

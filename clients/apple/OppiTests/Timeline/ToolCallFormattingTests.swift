@@ -81,4 +81,38 @@ struct ToolCallFormattingTests {
         ])
         #expect(ToolCallFormatting.askAnswerSummary(details: details) == "**Q:** Where should this land?\n○ main\n○ A feature branch\n**A:** Open a draft PR instead")
     }
+
+    /// The folded recap names each question once with what was chosen: option labels
+    /// (all of a multi-select's), a typed answer, or that it was skipped.
+    @Test func askAnswerPairsNameEachQuestionWithWhatWasChosen() {
+        func question(_ id: String, _ text: String, multiSelect: Bool = false, _ options: [(String, String)]) -> JSONValue {
+            .object([
+                "id": .string(id), "question": .string(text), "multiSelect": .bool(multiSelect),
+                "options": .array(options.map { .object(["value": .string($0.0), "label": .string($0.1)]) }),
+            ])
+        }
+        let details: JSONValue = .object([
+            "questions": .array([
+                question("scope", "Which scope\nshould I use?", [("minimal", "Minimal patch"), ("full", "Full refactor")]),
+                question("checks", "Which checks?", multiSelect: true, [("lint", "Lint"), ("unit", "Unit tests"), ("e2e", "End-to-end")]),
+                question("branch", "Where should this land?", [("main", "main")]),
+                question("notes", "Anything else?", []),
+            ]),
+            "answers": .object([
+                "scope": .string("minimal"),
+                "checks": .array([.string("lint"), .string("e2e")]),
+                "branch": .string("Open a draft PR instead"),
+            ]),
+            "allIgnored": .bool(false),
+        ])
+        #expect(ToolCallFormatting.askAnswerPairs(details: details) == [
+            AskAnswerPair(question: "Which scope should I use?", answer: "Minimal patch"),
+            AskAnswerPair(question: "Which checks?", answer: "Lint, End-to-end"),
+            AskAnswerPair(question: "Where should this land?", answer: "Open a draft PR instead"),
+            AskAnswerPair(question: "Anything else?", answer: "(skipped)"),
+        ])
+
+        let ignored: JSONValue = .object(["answers": .object([:]), "allIgnored": .bool(true)])
+        #expect(ToolCallFormatting.askAnswerPairs(details: ignored).isEmpty)
+    }
 }

@@ -47,6 +47,7 @@ import {
   userInputText,
   withPromptContext,
 } from "./prompt-context.js";
+import { agentMessageEntry } from "../plugins/subagents/agent-message.js";
 import {
   addUsageToModelBreakdown,
   estimateTokensFromChars,
@@ -1242,6 +1243,9 @@ export class DurableBackend implements AgentBackend {
     const context = options?.context?.length ? options.context : undefined;
     const placed = context ? withPromptContext(expanded, context) : undefined;
     const text = placed?.text ?? expanded;
+    // Another session's message keeps its header for the model; the transcript shows the
+    // sender's card with the text after it.
+    const sent = options?.agentMessage;
     const content = options?.images?.length
       ? [{ type: "text" as const, text }, ...(await this.fitPromptImages(options.images))]
       : text;
@@ -1253,7 +1257,11 @@ export class DurableBackend implements AgentBackend {
     ).prompt(content, {
       requestId,
       whenBusy: options?.streamingBehavior,
-      ...(context && placed ? { entry: userInputEntry(placed.textOffset, context) } : {}),
+      ...(sent
+        ? { entry: agentMessageEntry(sent.origin, sent.textOffset) }
+        : context && placed
+          ? { entry: userInputEntry(placed.textOffset, context) }
+          : {}),
       display: {
         message: options?.queueDisplay?.message ?? message,
         attachments: options?.queueDisplay?.attachments ?? [],

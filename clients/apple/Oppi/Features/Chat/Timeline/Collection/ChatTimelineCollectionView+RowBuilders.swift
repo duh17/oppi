@@ -229,7 +229,27 @@ extension ChatTimelineController {
             differentiateWithoutColor: speakerDifferentiateWithoutColor,
             chromeStyle: chromeStyle,
             iconAssetCache: iconAssetCache,
-            agentMessage: agentMessage
+            agentMessage: agentMessage,
+            askRecap: askAnswerRecap(itemID: itemID)
+        )
+    }
+
+    /// An answered ask in the chat style, folded to what was answered: its pairs, read
+    /// from the interactive call's result, and the fold state. Nil in Full and for every
+    /// other user row. The bubble's tap and the footer both toggle through selection.
+    func askAnswerRecap(itemID: String) -> AskAnswerRecap? {
+        guard chromeStyle == .conversation,
+              let callID = TimelineReducer.askAnswerToolCallID(itemID: itemID) else { return nil }
+        let pairs = ToolCallFormatting.askAnswerPairs(details: toolDetailsStore?.details(for: callID))
+        guard !pairs.isEmpty else { return nil }
+        return AskAnswerRecap(
+            pairs: pairs,
+            isExpanded: reducer?.expandedItemIDs.contains(itemID) == true,
+            onToggle: { [weak self] in
+                guard let self, let collectionView = self.collectionView,
+                      let index = self.currentIDs.firstIndex(of: itemID) else { return }
+                self.collectionView(collectionView, didSelectItemAt: IndexPath(item: index, section: 0))
+            }
         )
     }
 
@@ -353,10 +373,11 @@ extension ChatTimelineController {
 
     func systemEventRowConfiguration(itemID: String, item: ChatItem) -> (any UIContentConfiguration)? {
         if case .customEvent(_, let message, let presentation) = item {
+            if let line = quietCardLine(itemID: itemID, presentation: presentation) { return line }
             // The collection cell has 16pt side insets and the card has 12pt
             // inner padding on each side; measure the preview at its actual width.
             let bodyWidth = max(1, (collectionView?.bounds.width ?? 375) - 56)
-            return CustomTimelineRowConfiguration(
+            var card = CustomTimelineRowConfiguration(
                 message: message,
                 presentation: presentation,
                 isExpanded: reducer?.expandedItemIDs.contains(itemID) == true,
@@ -371,6 +392,9 @@ extension ChatTimelineController {
                     )
                 }
             )
+            // An open card in the chat style closes back to its line.
+            card.foldsToLine = chromeStyle == .conversation
+            return card
         }
 
         if case .cacheMiss(_, let message) = item {
@@ -427,6 +451,7 @@ extension ChatTimelineController {
         item: ChatItem
     ) -> (any UIContentConfiguration)? {
         if case .customEvent(_, _, let card) = item, let output = card.terminalOutput {
+            if let line = quietCardLine(itemID: itemID, presentation: card) { return line }
             let expanded = reducer?.expandedItemIDs.contains(itemID) == true
             let inspection = ToolContentDescriptorBuilder.inspect(
                 tool: "", isError: card.accent == "error", isDone: true,
@@ -546,6 +571,42 @@ extension ChatTimelineController {
             context: context
         )
         return CollapsedToolTimelineRowConfiguration(chrome: chrome)
+    }
+
+    /// A custom event in the chat style while it is closed: one line of its title,
+    /// status, and accent (`QuietCardTimelineRowContent`). A tap opens the row Full
+    /// draws: a terminal event's output, or the card. Nil in Full and once open.
+    private func quietCardLine(
+        itemID: String,
+        presentation: TraceEventPresentation
+    ) -> QuietCardTimelineRowConfiguration? {
+        guard chromeStyle == .conversation,
+              reducer?.expandedItemIDs.contains(itemID) != true else { return nil }
+        let open: () -> Void = { [weak self] in
+            guard let self, let collectionView = self.collectionView else { return }
+            if presentation.terminalOutput != nil {
+                self.activateToolHeader(itemID: itemID, in: collectionView)
+            } else {
+                self.toggleCustomCard(itemID: itemID, in: collectionView)
+            }
+        }
+        return QuietCardTimelineRowConfiguration(
+            itemID: itemID,
+            title: presentation.title,
+            status: presentation.status,
+            accent: presentation.accent,
+            onOpen: Self.cardHasDetails(presentation) ? open : nil
+        )
+    }
+
+    /// Whether opening an event shows more than its line: its output, subtitle,
+    /// body, or fields.
+    static func cardHasDetails(_ card: TraceEventPresentation) -> Bool {
+        let hasText = { (text: String?) in
+            text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+        return card.terminalOutput != nil || hasText(card.subtitle) || hasText(card.body)
+            || card.fields?.contains { hasText($0.value) } == true
     }
 
     private func makeFullToolRowConfiguration(

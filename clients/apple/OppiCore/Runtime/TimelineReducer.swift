@@ -535,9 +535,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
                 guard case .userMessage(let id, _, _, _, _) = item else { return false }
                 // Receipts are rebuilt from interactive tool results, not
                 // optimistic composer messages awaiting a JSONL echo.
-                let prefix = "ask-answer-"
-                if id.hasPrefix(prefix),
-                   isInteractiveTool(String(id.dropFirst(prefix.count))) {
+                if let callID = Self.askAnswerToolCallID(itemID: id), isInteractiveTool(callID) {
                     return false
                 }
                 return true
@@ -1362,7 +1360,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
                 if !text.isEmpty {
                     let ts = FastISO8601Parser.parse(event.timestamp, fallback: Self.sharedTraceDateFormatter)
                     insertItem(.userMessage(
-                        id: "ask-answer-\(matchId)",
+                        id: Self.askAnswerItemID(toolCallID: matchId),
                         text: text,
                         timestamp: ts
                     ), appendOnly: appendOnly)
@@ -2109,7 +2107,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
                 updateToolCallDone(id: toolEventId, isError: isError)
             }
 
-            let answerId = "ask-answer-\(toolEventId)"
+            let answerId = Self.askAnswerItemID(toolCallID: toolEventId)
             let text = Self.formatAskAnswers(details: details)
             // Only inject user message if not already present (reconnect dedup).
             if !text.isEmpty, indexForID(answerId) == nil {
@@ -3279,6 +3277,19 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
     static func formatAskAnswers(details: JSONValue?) -> String {
         ToolCallFormatting.askAnswerSummary(details: details)
     }
+
+    /// The user row an interactive call's answers are recapped in.
+    nonisolated static func askAnswerItemID(toolCallID: String) -> String {
+        askAnswerItemIDPrefix + toolCallID
+    }
+
+    /// The interactive call an answer recap row belongs to; nil for any other row.
+    nonisolated static func askAnswerToolCallID(itemID: String) -> String? {
+        guard itemID.hasPrefix(askAnswerItemIDPrefix) else { return nil }
+        return String(itemID.dropFirst(askAnswerItemIDPrefix.count))
+    }
+
+    nonisolated private static let askAnswerItemIDPrefix = "ask-answer-"
 }
 
 /// A timeline row only this client holds: no conversation entry or document carries it.
