@@ -10,7 +10,8 @@ import WebKit
 @Suite("NativeMarkdownImageView SVG rendering")
 @MainActor
 struct NativeMarkdownImageViewSVGTests {
-    @Test func rendererStaysHiddenUntilWindowReady() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func rendererStaysHiddenUntilWindowReady() async throws {
         let view = NativeMarkdownImageView()
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 180)
         view.layoutIfNeeded()
@@ -34,7 +35,7 @@ struct NativeMarkdownImageViewSVGTests {
             fetchSessionFile: nil
         )
 
-        let rendererCreated = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
+        let rendererCreated = await waitForMainActorCondition(timeout: .seconds(10)) {
             timelineFirstView(ofType: ReviewCommentWKWebView.self, in: view) != nil
         }
         #expect(rendererCreated, "SVG should create a WKWebView renderer")
@@ -46,16 +47,15 @@ struct NativeMarkdownImageViewSVGTests {
         window.addSubview(view)
         window.makeKeyAndVisible()
 
-        let renderedAfterAttach = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            window.layoutIfNeeded()
-            return !renderer.isHidden
-        }
+        window.layoutIfNeeded()
+        let renderedAfterAttach = await waitForWebNavigation(of: renderer) { !renderer.isHidden }
 
         #expect(renderedAfterAttach, "SVG renderer should appear after the view is attached and loadable")
         window.resignKey()
     }
 
-    @Test func contentProcessTerminationShowsLoadingStateBeforeReload() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func contentProcessTerminationShowsLoadingStateBeforeReload() async throws {
         let view = NativeMarkdownImageView()
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 180)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
@@ -82,10 +82,7 @@ struct NativeMarkdownImageViewSVGTests {
             fetchSessionFile: nil
         )
 
-        let rendered = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            window.layoutIfNeeded()
-            return timelineFirstView(ofType: ReviewCommentWKWebView.self, in: view).map { !$0.isHidden } ?? false
-        }
+        let rendered = await waitForMarkdownSVGShown(view, layingOut: window)
         #expect(rendered, "SVG should render before simulating WebKit process termination")
 
         let renderer = try #require(timelineFirstView(ofType: ReviewCommentWKWebView.self, in: view))
@@ -99,15 +96,13 @@ struct NativeMarkdownImageViewSVGTests {
         #expect(renderer.isHidden, "Terminated SVG web content should not leave a blank WKWebView visible")
         #expect(spinnerVisible, "Terminated SVG web content should show a loading state while reloading")
 
-        let reloaded = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            window.layoutIfNeeded()
-            return !renderer.isHidden
-        }
+        let reloaded = await waitForWebNavigation(of: renderer) { !renderer.isHidden }
         #expect(reloaded, "SVG should reload after WebKit terminates its content process")
         window.resignKey()
     }
 
-    @Test func loadedRendererIsAnAltLabeledImageButtonAndAccessibilityActivationOpensPreview() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func loadedRendererIsAnAltLabeledImageButtonAndAccessibilityActivationOpensPreview() async throws {
         let host = UIViewController()
         let view = NativeMarkdownImageView()
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 180)
@@ -136,12 +131,7 @@ struct NativeMarkdownImageViewSVGTests {
             fetchSessionFile: nil
         )
 
-        let rendered = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            window.layoutIfNeeded()
-            return view.subviews.contains {
-                String(describing: type(of: $0)).contains("WKWebView") && !$0.isHidden
-            }
-        }
+        let rendered = await waitForMarkdownSVGShown(view, layingOut: window)
         #expect(rendered)
         #expect(view.isAccessibilityElement)
         #expect(view.accessibilityLabel == "System architecture diagram")
@@ -163,7 +153,8 @@ struct NativeMarkdownImageViewSVGTests {
     /// image must not leave a blank hole. The hole can be a hidden WKWebView
     /// or a visible transparent renderer showing the chat background. Animation
     /// may pause; the painted graphic must remain.
-    @Test func inlineSVGStaysPaintedAfterScrollOffscreenAndReturn() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func inlineSVGStaysPaintedAfterScrollOffscreenAndReturn() async throws {
         NativeMarkdownImageView.debugResetPreparedArtifactsForTesting()
         defer { NativeMarkdownImageView.debugResetPreparedArtifactsForTesting() }
 
@@ -215,9 +206,8 @@ struct NativeMarkdownImageViewSVGTests {
         }
         applyImage()
 
-        let documentReady = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            await Self.svgDocumentReady(imageView, layingOut: window)
-        }
+        let shown = await waitForMarkdownSVGShown(imageView, layingOut: window)
+        let documentReady = shown ? await Self.svgDocumentReady(imageView, layingOut: window) : false
         let readyRenderer = timelineFirstView(ofType: ReviewCommentWKWebView.self, in: imageView)
         try #require(
             documentReady && readyRenderer?.isHidden == false,
@@ -240,6 +230,11 @@ struct NativeMarkdownImageViewSVGTests {
         window.layoutIfNeeded()
         applyImage()
 
+        // The return may reload the page; wait for WebKit, then for its paint.
+        let returnedRenderer = try #require(readyRenderer)
+        _ = await waitForWebNavigation(of: returnedRenderer) {
+            await Self.svgDocumentReady(imageView, layingOut: window)
+        }
         let paintedAfterReturn = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
             await Self.svgIsVisiblyPainted(imageView, layingOut: nil, preservingLayout: false)
         }

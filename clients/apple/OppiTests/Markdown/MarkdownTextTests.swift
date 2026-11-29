@@ -4191,7 +4191,8 @@ struct NativeMarkdownImageViewTests {
     /// is in a window (`canLoadSVGHTML`), so the tap target is a property of a
     /// displayed SVG, not of a detached view. Host the view and wait for the
     /// loaded state.
-    @Test func svgLoadedStateInstallsTapOverlayForFullscreen() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func svgLoadedStateInstallsTapOverlayForFullscreen() async throws {
         let view = NativeMarkdownImageView()
         view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
@@ -4217,11 +4218,9 @@ struct NativeMarkdownImageViewTests {
             fetchSessionFile: nil
         )
 
-        let hasTapOverlay = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-            window.layoutIfNeeded()
-            return timelineAllViews(in: view).contains {
-                $0.accessibilityIdentifier == "markdown-image.svg.tap-overlay" && !$0.isHidden
-            }
+        _ = await waitForMarkdownSVGShown(view, layingOut: window)
+        let hasTapOverlay = timelineAllViews(in: view).contains {
+            $0.accessibilityIdentifier == "markdown-image.svg.tap-overlay" && !$0.isHidden
         }
 
         #expect(hasTapOverlay, "A loaded SVG markdown image needs a visible tap target for fullscreen")

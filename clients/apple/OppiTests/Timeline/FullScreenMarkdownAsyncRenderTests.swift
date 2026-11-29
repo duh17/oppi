@@ -342,7 +342,7 @@ struct FullScreenMarkdownAsyncRenderTests {
     }
 
     @MainActor
-    @Test("reader image taps route raster, animated, and SVG previews")
+    @Test("reader image taps route raster, animated, and SVG previews", .timeLimit(.minutes(1)))
     func readerImageTapsRouteToZoomablePreviewFamilies() async throws {
         let raster = try #require(makePreviewTestImage().pngData())
         let animated = try #require(Data(
@@ -371,12 +371,15 @@ struct FullScreenMarkdownAsyncRenderTests {
             let imageView = try #require(
                 timelineFirstView(ofType: NativeMarkdownImageView.self, in: fixture.reader.view)
             )
-            let loaded = await waitForTimelineCondition(timeoutMs: 10_000) { @MainActor in
-                fixture.reader.view.layoutIfNeeded()
-                if previewCase.expectedMimeType == "image/svg+xml" {
-                    return imageView.debugWebRendererSettledForTesting
+            let loaded: Bool
+            if previewCase.expectedMimeType == "image/svg+xml" {
+                loaded = await waitForMarkdownSVGShown(imageView, layingOut: fixture.reader.view)
+                    && imageView.debugWebRendererSettledForTesting
+            } else {
+                loaded = await waitForMainActorCondition(timeout: .seconds(10)) {
+                    fixture.reader.view.layoutIfNeeded()
+                    return imageView.debugHasRasterPreviewForTesting
                 }
-                return imageView.debugHasRasterPreviewForTesting
             }
             #expect(loaded, "\(previewCase.path) did not settle into its tappable Markdown image renderer")
 
