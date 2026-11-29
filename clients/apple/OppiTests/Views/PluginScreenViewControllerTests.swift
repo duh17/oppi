@@ -204,6 +204,37 @@ struct PluginScreenViewControllerTests {
         #expect(items() == 3)
     }
 
+    @Test("a page opened for another server watches that server and names it, not the window's")
+    func pinnedPageFollowsItsServer() async throws {
+        let root = try await makeTestTwoServerRoot(firstId: "sha256:window-screens", otherId: "sha256:pinned-screens")
+        let window = try #require(root.coordinator.connection(for: "sha256:window-screens"))
+        let pinned = try #require(root.coordinator.connection(for: "sha256:pinned-screens"))
+        #expect(root.windowServerId == "sha256:window-screens")
+        let screen = PluginScreenViewController(entry: Self.entry, page: "list", title: "", root: root, connection: pinned)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIWindow(windowScene: scene)
+        host.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        host.rootViewController = UINavigationController(rootViewController: screen)
+        host.makeKeyAndVisible()
+        defer { hideTestWindow(host) }
+
+        // The watch goes to the pinned server's stream; the window's server is never asked.
+        #expect(await waitForMainActorCondition { PluginScreenStream.existing(for: pinned) != nil })
+        #expect(PluginScreenStream.existing(for: window) == nil)
+
+        // A section that names the host names the pinned server.
+        await draw(screen, .value(watch: "w", value: try Self.page("dictionary")))
+        var header: String?
+        #expect(await waitForMainActorCondition {
+            screen.collectionView.layoutIfNeeded()
+            header = (screen.collectionView.supplementaryView(
+                forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0)
+            ) as? UICollectionViewListCell).flatMap { ($0.contentConfiguration as? UIListContentConfiguration)?.text }
+            return header != nil
+        })
+        #expect(header == "All Workspaces \u{00B7} Other")
+    }
+
     @Test("a page still loading past its deadline offers Retry instead of an endless spinner", .timeLimit(.minutes(1)))
     func stalledPageOffersRetry() async throws {
         // A paired server whose screens stream never answers: the page only ever loads.

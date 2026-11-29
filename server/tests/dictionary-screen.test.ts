@@ -11,7 +11,8 @@ import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import { DictationDictionaryStore } from "../src/storage/dictation-dictionary-store.js";
 import type { ScreenPage, ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
-import { phraseKey } from "../plugins/dictionary-screen/pages.js";
+import { checkScreenPage } from "../src/plugin-screens.js";
+import { listPage, phrasePath } from "../plugins/dictionary-screen/pages.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 /** The server's real dictionary store, in a temporary data dir; `provider` is server dictation's. */
@@ -122,6 +123,36 @@ const titles = (page: ScreenPage | undefined, sectionId: string) =>
 const listFor = (workspaceId: string | null) => store.get(workspaceId).phrases;
 
 describe("Dictation Dictionary plugin screen", () => {
+  it("fits both full lists of 256-byte phrases in the page budget, dropping captions first", () => {
+    // 100 phrases a list, each 256 UTF-8 bytes, as the store allows.
+    const full = (tag: string) =>
+      Array.from({ length: 100 }, (_, i) => `${tag}${i} `.padEnd(256, "x"));
+    const lists = {
+      global: { revision: 1, phrases: full("g") },
+      workspace: { revision: 1, phrases: full("w") },
+    };
+    const rows = (page: ReturnType<typeof listPage>) =>
+      page.sections.flatMap((s) => s.rows).filter((r) => r.kind === "item");
+    for (const provider of ["http", "xai"]) {
+      const page = listPage({ ...lists, provider });
+      expect([provider, checkScreenPage(page)]).toEqual([provider, undefined]);
+      expect(rows(page)).toHaveLength(200);
+      // The take keeps the first 32 (8192 bytes); the other 168 lose their mark, and the note
+      // says so.
+      expect(rows(page).filter((r) => r.kind === "item" && r.status)).toEqual([]);
+      expect(page.sections.find((s) => s.id === "note")?.rows[0]).toMatchObject({
+        text: expect.stringContaining("too long to mark every excluded phrase"),
+      });
+    }
+    // A list that fits keeps every caption.
+    const short = listPage({
+      global: { revision: 1, phrases: ["Oppi", "kypu"] },
+      workspace: { revision: 1, phrases: ["kypu"] },
+      provider: "http",
+    });
+    expect(rows(short).filter((r) => r.kind === "item" && r.status)).toHaveLength(1);
+  });
+
   it("adds, renames, moves and deletes phrases in a workspace's scope, saving each at once", async () => {
     store.replace(null, store.get(null).revision, ["Oppi", "kypu"]);
     store.replace("w1", store.get("w1").revision, ["Yuwp"]);
@@ -154,11 +185,11 @@ describe("Dictation Dictionary plugin screen", () => {
     expect(global[1]).toMatchObject({
       title: "kypu",
       status: { text: "Excluded: already selected in This Workspace", tone: "warning" },
-      push: `phrase/global/${phraseKey("kypu")}`,
+      push: phrasePath("global", "kypu"),
     });
 
     // Renamed in place keeps the list's order.
-    c.watch("oppi", `phrase/global/${phraseKey("Oppi")}`);
+    c.watch("oppi", phrasePath("global", "Oppi"));
     await vi.waitFor(() =>
       expect(c.page("oppi")?.sections[0]?.rows[0]).toMatchObject({ kind: "field", value: "Oppi" }),
     );
@@ -169,7 +200,7 @@ describe("Dictation Dictionary plugin screen", () => {
     expect(listFor(null)).toEqual(["OppiCore", "kypu", "Herdr"]);
 
     // Moved to the workspace's list: added there, then gone from All Workspaces.
-    c.watch("herdr", `phrase/global/${phraseKey("Herdr")}`);
+    c.watch("herdr", phrasePath("global", "Herdr"));
     await vi.waitFor(() => expect(c.page("herdr")?.title).toBe("Edit Phrase"));
     expect(await c.act("herdr", "save", { phrase: "Herdr", list: "workspace" })).toMatchObject({
       ok: true,
@@ -180,7 +211,7 @@ describe("Dictation Dictionary plugin screen", () => {
     ]);
 
     // A refused phrase names the store's reason and changes nothing.
-    c.watch("yuwp", `phrase/workspace/${phraseKey("Yuwp")}`);
+    c.watch("yuwp", phrasePath("workspace", "Yuwp"));
     await vi.waitFor(() => expect(c.page("yuwp")?.title).toBe("Edit Phrase"));
     expect(
       await c.act("yuwp", "save", { phrase: "x".repeat(257), list: "workspace" }),
@@ -212,7 +243,7 @@ describe("Dictation Dictionary plugin screen", () => {
     });
 
     // A phrase's page closes once its phrase is gone.
-    c.watch("rex", `phrase/global/${phraseKey("Rex")}`);
+    c.watch("rex", phrasePath("global", "Rex"));
     await vi.waitFor(() => expect(c.page("rex")?.title).toBe("Edit Phrase"));
     store.remove(null, "Rex");
     await vi.waitFor(

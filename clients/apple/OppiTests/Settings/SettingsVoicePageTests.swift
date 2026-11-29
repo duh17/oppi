@@ -84,6 +84,51 @@ struct SettingsVoicePageTests {
         #expect(alone.page.indexPath(for: .plugin("acme.words")) == nil)
     }
 
+    @Test("While the server dictates through a provider, Send Selected Phrases is this device's grant for that server and provider")
+    func sendHintsGrantsThisServerAndProvider() async throws {
+        let serverId = "sha256:voice-send-\(UUID().uuidString)"
+        let scope = TestURLProtocol.routeScope { request in
+            guard request.url?.path == "/dictation/dictionary/global" else {
+                return try mockJSONResponse(status: 404, json: #"{"error":"not here"}"#, for: request)
+            }
+            return try mockJSONResponse(json: #"{"revision":1,"phrases":["Oppi"],"provider":"xai"}"#, for: request)
+        }
+        defer {
+            scope.end()
+            DictationDictionaryConsent.setEnabled(false, serverId: serverId, provider: "xai")
+        }
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "ready-server.test"))
+        let page = SettingsVoiceViewController(root: root)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        let toggle = { () -> UISwitch? in
+            page.view.layoutIfNeeded()
+            return page.indexPath(for: .sendHints)
+                .flatMap { page.collectionView.cellForItem(at: $0) }
+                .flatMap { cell in Self.descendants(of: cell).compactMap { $0 as? UISwitch }.first }
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { toggle() != nil })
+        let control = try #require(toggle())
+        #expect(control.accessibilityIdentifier == "settings.voice.sendHints")
+        #expect(!control.isOn, "off until this device grants it")
+        #expect(footers(page).last?.contains("its configured xAI speech-to-text service") == true)
+
+        control.setOn(true, animated: false)
+        control.sendActions(for: .valueChanged)
+        #expect(DictationDictionaryConsent.isEnabled(serverId: serverId, provider: "xai"))
+        // A switch of provider starts from no grant.
+        #expect(!DictationDictionaryConsent.isEnabled(serverId: serverId, provider: "http"))
+    }
+
+    private static func descendants(of view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
     @Test("Each choice writes its preference with the id it has always had")
     func choicesWritePreferences() async throws {
         let h = try makeHarness(withServer: false)

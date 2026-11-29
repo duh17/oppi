@@ -11,7 +11,7 @@ import {
 import {
   DICTIONARY_ENTRY,
   listPage as dictionaryListPage,
-  phraseKey,
+  phrasePath,
   phrasePage,
 } from "../plugins/dictionary-screen/pages.js";
 import {
@@ -208,7 +208,7 @@ function dictionaryPages() {
   };
   return {
     dictionary: dictionaryListPage(read),
-    dictionaryPhrase: phrasePage(read, "global", phraseKey("kypu")) as ScreenPage,
+    dictionaryPhrase: phrasePage(read, phrasePath("global", "kypu")) as ScreenPage,
   };
 }
 

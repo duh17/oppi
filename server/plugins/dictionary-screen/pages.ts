@@ -52,22 +52,46 @@ export const LIST_TITLES: Record<ListId, string> = {
   workspace: "This Workspace",
 };
 
-/** A phrase's key in page and row ids: short, and the same for the same phrase. */
-export function phraseKey(phrase: string): string {
-  return createHash("sha256").update(phrase).digest("hex").slice(0, 16);
+/**
+ * A phrase's page, which is also its row's id: `g/<key>` or `w/<key>`, the key 8 hex characters
+ * of the phrase's hash. Short, because a workspace's page holds up to 200 of them within the 64 KB
+ * page budget; two of a list's 100 phrases sharing a key is about a one-in-a-million chance.
+ */
+export function phrasePath(list: ListId, phrase: string): string {
+  return `${list === "global" ? "g" : "w"}/${phraseKey(phrase)}`;
 }
 
-/** The phrase in `list` that `key` names. */
-export function phraseFor(list: DictionaryList | undefined, key: string): string | undefined {
-  return list?.phrases.find((phrase) => phraseKey(phrase) === key);
+function phraseKey(phrase: string): string {
+  return createHash("sha256").update(phrase).digest("hex").slice(0, 8);
+}
+
+/** The list a phrase's page is in, when `page` is one. */
+export function phraseList(page: string): ListId | undefined {
+  if (!/^[gw]\/[0-9a-f]{8}$/.test(page)) return undefined;
+  return page.startsWith("g/") ? "global" : "workspace";
+}
+
+/** The phrase that page `path` of list `list` is for, while `phrases` has it. */
+export function phraseFor(
+  phrases: DictionaryList | undefined,
+  list: ListId,
+  path: string,
+): string | undefined {
+  return phrases?.phrases.find((phrase) => phrasePath(list, phrase) === path);
+}
+
+/** Why a phrase is left out of a take; `budget` when the take's own limits leave it out. */
+interface Exclusion {
+  readonly text: string;
+  readonly budget: boolean;
 }
 
 /**
  * Why each phrase is left out of a take, by `<list>\0<phrase>`: the workspace's list first, then
  * the All Workspaces one, as dictation selects them (`DictationDictionarySelection`).
  */
-function exclusions(read: DictionaryRead): Map<string, string> {
-  const reasons = new Map<string, string>();
+function exclusions(read: DictionaryRead): Map<string, Exclusion> {
+  const reasons = new Map<string, Exclusion>();
   const seen = new Set<string>();
   let count = 0;
   let total = 0;
@@ -80,13 +104,17 @@ function exclusions(read: DictionaryRead): Map<string, string> {
       else if (count >= MAX_PHRASES) reason = "Excluded: over 100 selected phrases";
       else if (total + bytes > MAX_TOTAL_BYTES) reason = "Excluded: over 8192 total UTF-8 bytes";
       seen.add(phrase);
-      if (!reason) {
-        count += 1;
-        total += bytes;
-        if (read.provider === "xai" && [...phrase].length > XAI_MAX_CHARACTERS)
-          reason = "Excluded from xAI Server dictation (over 50 characters)";
+      if (reason) {
+        reasons.set(`${list}\0${phrase}`, { text: reason, budget: true });
+        continue;
       }
-      if (reason) reasons.set(`${list}\0${phrase}`, reason);
+      count += 1;
+      total += bytes;
+      if (read.provider === "xai" && [...phrase].length > XAI_MAX_CHARACTERS)
+        reasons.set(`${list}\0${phrase}`, {
+          text: "Excluded from xAI Server dictation (over 50 characters)",
+          budget: false,
+        });
     }
   }
   return reasons;
@@ -106,12 +134,32 @@ function pending(title: string, read: DictionaryRead): ScreenPage {
 const listsOf = (read: DictionaryRead): ListId[] =>
   read.workspace ? ["global", "workspace"] : ["global"];
 
-/** Both lists, each phrase opening its edit page; Add Phrase in the bar; search on the device. */
+/** `checkScreenPage`'s budget (`SCREEN_PAGE_MAX_BYTES`), which the stream refuses a page over. */
+const PAGE_MAX_BYTES = 64 * 1024;
+
+/**
+ * Both lists, each phrase opening its edit page; Add Phrase in the bar; search on the device. Two
+ * full lists of long phrases would pass the page budget with every caption: the captions of
+ * phrases the take's limits leave out go first, then, if still over, the rest.
+ */
 export function listPage(read: DictionaryRead): ScreenPage {
+  const excluded = exclusions(read);
+  const full = drawList(read, excluded, () => true);
+  if (Buffer.byteLength(JSON.stringify(full)) <= PAGE_MAX_BYTES) return full;
+  const unmarked = drawList(read, excluded, (reason) => !reason.budget);
+  if (Buffer.byteLength(JSON.stringify(unmarked)) <= PAGE_MAX_BYTES) return unmarked;
+  return drawList(read, excluded, () => false);
+}
+
+function drawList(
+  read: DictionaryRead,
+  excluded: Map<string, Exclusion>,
+  marks: (reason: Exclusion) => boolean,
+): ScreenPage {
   const title = "Dictation Dictionary";
   if (!read.global) return pending(title, read);
   const scoped = read.workspace !== undefined;
-  const excluded = exclusions(read);
+  let unmarked = false;
   const footers: Record<ListId, string> = {
     global: scoped
       ? "Every workspace on this server uses this list. Editing it here changes it for all of them."
@@ -122,14 +170,16 @@ export function listPage(read: DictionaryRead): ScreenPage {
     const phrases = read[list]?.phrases ?? [];
     const rows: ScreenRow[] = phrases.map((phrase) => {
       const reason = excluded.get(`${list}\0${phrase}`);
+      const marked = reason !== undefined && marks(reason);
+      if (reason && !marked) unmarked = true;
       return {
         kind: "item",
-        id: `${list}.${phraseKey(phrase)}`,
+        id: phrasePath(list, phrase),
         title: phrase,
-        ...(reason
-          ? { status: { text: reason, symbol: "exclamationmark.triangle", tone: "warning" } }
+        ...(marked
+          ? { status: { text: reason.text, symbol: "exclamationmark.triangle", tone: "warning" } }
           : {}),
-        push: `phrase/${list}/${phraseKey(phrase)}`,
+        push: phrasePath(list, phrase),
       };
     });
     return {
@@ -144,6 +194,7 @@ export function listPage(read: DictionaryRead): ScreenPage {
   });
   const note = [
     "Saved phrases are hints, not guaranteed transcriptions. A phrase marked Excluded is not selected for the next take.",
+    ...(unmarked ? ["This list is too long to mark every excluded phrase."] : []),
     ...(read.provider
       ? [
           "Whether this device sends selected phrases to Server dictation is set in App Settings › Voice & Dictation.",
@@ -229,14 +280,12 @@ export function addPage(read: DictionaryRead): ScreenPage {
 }
 
 /** One phrase to rename, move to the other list, or delete. Gone once the list has it no more. */
-export function phrasePage(
-  read: DictionaryRead,
-  list: ListId,
-  key: string,
-): ScreenPage | { gone: true } {
+export function phrasePage(read: DictionaryRead, path: string): ScreenPage | { gone: true } {
   const title = "Edit Phrase";
+  const list = phraseList(path);
+  if (!list) return { gone: true };
   if (!read.global) return pending(title, read);
-  const phrase = phraseFor(read[list], key);
+  const phrase = phraseFor(read[list], list, path);
   if (phrase === undefined) return { gone: true };
   const reason = exclusions(read).get(`${list}\0${phrase}`);
   return {

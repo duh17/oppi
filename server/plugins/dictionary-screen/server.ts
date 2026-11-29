@@ -18,6 +18,7 @@ import {
   LIST_TITLES,
   listPage,
   phraseFor,
+  phraseList,
   phrasePage,
   type DictionaryRead,
   type ListId,
@@ -44,17 +45,11 @@ function dictionary(): OppiDictionaryHost {
   return host;
 }
 
-/** `phrase/<list>/<key>`, `list`, `add`. */
-function parse(page: string): {
-  kind: "list" | "add" | "phrase" | "gone";
-  list: ListId;
-  key: string;
-} {
-  if (page === "list" || page === "add") return { kind: page, list: "global", key: "" };
-  const [kind, list, key] = page.split("/");
-  if (kind === "phrase" && (list === "global" || list === "workspace") && key)
-    return { kind, list, key };
-  return { kind: "gone", list: "global", key: "" };
+/** `list`, `add`, or a phrase's page (`phrasePath`). */
+function parse(page: string): { kind: "list" | "add" | "phrase" | "gone"; list: ListId } {
+  if (page === "list" || page === "add") return { kind: page, list: "global" };
+  const list = phraseList(page);
+  return list ? { kind: "phrase", list } : { kind: "gone", list: "global" };
 }
 
 export default defineFacet((host, self) => {
@@ -102,7 +97,7 @@ export default defineFacet((host, self) => {
           ? listPage(lists)
           : target.kind === "add"
             ? addPage(lists)
-            : phrasePage(lists, target.list, target.key),
+            : phrasePage(lists, page),
         context,
       );
     };
@@ -148,7 +143,7 @@ export default defineFacet((host, self) => {
           }
           case "save": {
             if (target.kind !== "phrase") return { ok: false, message: "This page has no phrase." };
-            const original = phraseFor(dictionary().get(idOf(target.list)), target.key);
+            const original = phraseFor(dictionary().get(idOf(target.list)), target.list, page);
             if (original === undefined)
               return {
                 ok: false,
@@ -164,6 +159,9 @@ export default defineFacet((host, self) => {
               }
             } else {
               // Moved: added to the other list first, so a refused add leaves it where it was.
+              // The two lists save separately: when the removal fails after the add saved (the
+              // source changed meanwhile, or its store write failed), the phrase stays in both,
+              // and the failure shows on this page. Deleting either copy repairs it.
               const refused = duplicate(destination, text);
               if (refused) return refused;
               change(destination, (phrases) => [...phrases, text]);
@@ -174,7 +172,7 @@ export default defineFacet((host, self) => {
           }
           case "delete": {
             if (target.kind !== "phrase") return { ok: false, message: "This page has no phrase." };
-            const original = phraseFor(dictionary().get(idOf(target.list)), target.key);
+            const original = phraseFor(dictionary().get(idOf(target.list)), target.list, page);
             if (original !== undefined)
               change(target.list, (phrases) => phrases.filter((p) => p !== original));
             closing = true;

@@ -1284,20 +1284,20 @@
           "rows": [
             {
               "kind": "item",
-              "id": "global.a7a87be781d5f9c8",
+              "id": "g/a7a87be7",
               "title": "Oppi",
-              "push": "phrase/global/a7a87be781d5f9c8"
+              "push": "g/a7a87be7"
             },
             {
               "kind": "item",
-              "id": "global.c0c7623c3c4bb90f",
+              "id": "g/c0c7623c",
               "title": "kypu",
               "status": {
                 "text": "Excluded: already selected in This Workspace",
                 "symbol": "exclamationmark.triangle",
                 "tone": "warning"
               },
-              "push": "phrase/global/c0c7623c3c4bb90f"
+              "push": "g/c0c7623c"
             }
           ]
         },
@@ -1308,15 +1308,15 @@
           "rows": [
             {
               "kind": "item",
-              "id": "workspace.c0c7623c3c4bb90f",
+              "id": "w/c0c7623c",
               "title": "kypu",
-              "push": "phrase/workspace/c0c7623c3c4bb90f"
+              "push": "w/c0c7623c"
             },
             {
               "kind": "item",
-              "id": "workspace.03a2fc54ecd6a00c",
+              "id": "w/03a2fc54",
               "title": "OppiCore",
-              "push": "phrase/workspace/03a2fc54ecd6a00c"
+              "push": "w/03a2fc54"
             }
           ]
         },
@@ -1356,7 +1356,7 @@
       "sections": [
         {
           "id": "phrase",
-          "footer": "Excluded: already selected in This Workspace. A name or term. Short phrases work best; at most 256 UTF-8 bytes.",
+          "footer": "[object Object]. A name or term. Short phrases work best; at most 256 UTF-8 bytes.",
           "rows": [
             {
               "kind": "field",
