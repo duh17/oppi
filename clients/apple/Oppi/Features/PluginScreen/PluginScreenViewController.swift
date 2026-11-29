@@ -20,6 +20,11 @@ import UIKit
 /// device; an item with `file` opens that host file in the app's own viewer (`HostFileScreen`).
 /// A page a pinned server route embeds (`PinnedServerRouting`) writes its bar into that route's
 /// item, and the route replaces it when its server changes.
+///
+/// A row of a kind this app does not know, from a newer server, or of a known kind missing a field
+/// it needs (`PluginScreenRow.drawsAsItself`), draws its `fallback` as plain text that does nothing
+/// on tap, so an action it carries is never sent; the page then ends with
+/// one footnote to update the app.
 @MainActor
 final class PluginScreenViewController: ListScreenController<String, String> {
     let entry: String
@@ -73,6 +78,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private static let noResultsSection = "\u{1}noResults"
     private static let failureSection = "\u{1}failure"
     private static let failureRow = "\u{1}failure"
+    private static let updateSection = "\u{1}update"
+    private static let updateRow = "\u{1}update"
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
@@ -456,10 +463,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
         let searching = content.search != nil && !query.trimmingCharacters(in: .whitespaces).isEmpty
         var matched = false
+        var drawsUnknownKind = false
         for section in content.sections where shows(section) {
             let rows = searching ? section.rows.filter(matches) : section.rows
             if searching, rows.isEmpty { continue }
             matched = true
+            if rows.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
             var items = rows.map(\.id)
             if failures[section.id] != nil { items.append(Self.failureRow + section.id) }
             sections.append(ListSection(section.id, header: header(of: section), footer: footer(of: section), items: items))
@@ -473,6 +482,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if failures[Self.failureSection] != nil {
             sections.append(ListSection(Self.failureSection, items: [Self.failureRow]))
         }
+        // Once per page, however many rows stood in for kinds this app does not know.
+        if drawsUnknownKind {
+            sections.append(ListSection(Self.updateSection, items: [Self.updateRow]))
+        }
         return sections
     }
 
@@ -484,7 +497,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A section that is one document (a `markdown` row) with no header: the page's own body,
     /// not a card.
     private func isDocument(_ section: PluginScreenPage.Section) -> Bool {
-        section.rows.count == 1 && section.header == nil && section.rows.first?.kind == "markdown"
+        section.rows.count == 1 && section.header == nil && section.rows.first.map(drawnKind) == "markdown"
+    }
+
+    /// The kind the row draws as: its own, or none for a row that stands in as its `fallback` (a
+    /// newer kind, or a known one missing a field it needs).
+    private func drawnKind(_ row: PluginScreenRow) -> String {
+        row.drawsAsItself ? row.kind : ""
     }
 
     /// A document's section keeps the list's width but not its card spacing, so the document
@@ -503,7 +522,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// A footnote alone in its section is a note under the list, drawn bare like a footer.
     private func isNote(_ row: PluginScreenRow, in section: String) -> Bool {
-        row.kind == "text" && row.style == "footnote"
+        drawnKind(row) == "text" && row.style == "footnote"
             && content?.sections.first { $0.id == section }?.rows.count == 1
     }
 
@@ -649,7 +668,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
         }
         guard let (row, section) = locate(item) else { return cardCell(for: item, at: indexPath) }
-        switch row.kind {
+        switch drawnKind(row) {
         case "field" where row.input == "multiline":
             return collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
         case "field":
@@ -690,9 +709,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             cell.contentConfiguration = ControlViewContent { ControlRowViews.label(message, style: .body, color: palette.ui.red) }
             return
         }
+        if item == Self.updateRow {
+            let text = String(localized: "Update Oppi for the full page.")
+            cell.accessibilityIdentifier = "screen.\(entry).\(page).update"
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = text
+            cell.contentConfiguration = ControlViewContent { ControlRowViews.label(text, style: .footnote, color: palette.ui.comment) }
+            return
+        }
         guard let (row, section) = locate(item) else { return }
         let id = identifier(row.id, in: section)
-        switch row.kind {
+        switch drawnKind(row) {
         case "value":
             var content = UIListContentConfiguration.valueCell()
             content.text = row.label
@@ -733,13 +760,23 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 isEnabled: row.disabled != true && !pending.contains(row.id)
             ) { [weak self] value in self?.change(row.id, to: .bool(value)) }
         default:
-            var content = UIListContentConfiguration.cell()
-            content.text = String(localized: "Update Oppi to see this row.")
-            content.textProperties.color = palette.ui.comment
-            cell.contentConfiguration = content
+            // A newer server's kind, or a known one missing a field it needs: its text floor,
+            // plain and inert (any action it carries cannot be sent from here); a notice when the
+            // server wrote none.
+            if let fallback = row.fallback, !fallback.isEmpty {
+                cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
+                    ControlRowViews.label(fallback, style: .body, color: palette.ui.fg)
+                }
+                cell.accessibilityLabel = fallback
+            } else {
+                var content = UIListContentConfiguration.cell()
+                content.text = String(localized: "Update Oppi to see this row.")
+                content.textProperties.color = palette.ui.comment
+                cell.contentConfiguration = content
+                cell.accessibilityLabel = content.text
+            }
             cell.accessibilityIdentifier = id
             cell.isAccessibilityElement = true
-            cell.accessibilityLabel = content.text
         }
     }
 
@@ -748,10 +785,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func configureCard(_ cell: SidebarListCell, item: String) {
         let palette = palette
         guard let (row, section) = locate(item) else {
-            // A failed action's row, which `dequeue` draws as a card too: its words are
-            // `configure`'s.
+            // A failed action's row, which `dequeue` draws as a card too, and the page's update
+            // footnote, which has none: their words are `configure`'s.
             ListScreen.staticRow(cell)
             configure(cell, item: item)
+            if item == Self.updateRow { ListScreen.background(cell, grouped: false, palette: palette) }
             return
         }
         let id = identifier(row.id, in: section)

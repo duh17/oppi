@@ -11,7 +11,7 @@ import {
   type OppiSkillsHost,
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
-import { checkScreenPage } from "../src/plugin-screens.js";
+import { screenPageToSend } from "../src/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { ServerResourceNotFoundError } from "../src/server-resource-service.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
@@ -264,11 +264,11 @@ describe("Skills plugin screen", () => {
 
   it("checks the item targets, symbol and search the vocabulary adds", () => {
     const page = (row: object, extra: object = {}) =>
-      checkScreenPage({
+      screenPageToSend({
         title: "t",
         sections: [{ id: "s", rows: [{ kind: "item", id: "i", title: "x", ...row }] }],
         ...extra,
-      });
+      }).problem;
     expect(page({ file: "/tmp/a.md", symbol: "folder" }, { search: { prompt: "Find" } })).toBe(
       undefined,
     );

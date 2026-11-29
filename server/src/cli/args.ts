@@ -16,6 +16,7 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "schedule",
   "stream",
   "datasource",
+  "view",
   "wait",
   "config",
 ]);

@@ -11,6 +11,7 @@ struct PluginScreenProtocolTests {
     private struct Fixture: Decodable {
         let serverInfo: JSONValue
         let pages: [String: JSONValue]
+        let newer: JSONValue
         let client: [JSONValue]
         let server: [JSONValue]
     }
@@ -98,6 +99,35 @@ struct PluginScreenProtocolTests {
         let items = pages.values.flatMap { $0.sections.flatMap(\.rows) }.filter { $0.kind == "item" }
         #expect(items.contains { $0.symbol != nil })
         #expect(items.contains { $0.file?.hasPrefix("/") == true })
+    }
+
+    @Test func aNewerServersKindsDecodeWithTheirFallback() throws {
+        let page = try Self.decode(PluginScreenPage.self, try Self.fixture().newer)
+        let rows = page.sections.flatMap(\.rows)
+        let unknown = rows.filter { !$0.drawsAsItself }
+        #expect(unknown.map(\.kind) == ["gauge", "timeline"])
+        #expect(unknown.map(\.fallback) == ["CPU: 42%", "Build: done · Test: running · Deploy: waiting"])
+        // An unknown kind reads nothing past its fallback: neither its action nor its string
+        // `status`, which would not decode as this app's status.
+        #expect(unknown.map(\.action) == [nil, nil])
+        #expect(unknown.map(\.status) == [nil, nil])
+        // A known kind with a field in a later shape reads it as absent and draws as itself.
+        let nightly = try #require(rows.first { $0.id == "nightly" })
+        #expect(nightly.drawsAsItself && nightly.title == "Nightly build" && nightly.action == nil)
+        // The author's own fallback on a row this app draws.
+        #expect(rows.first { $0.id == "started" }?.fallback == "Started at 09:41")
+        #expect(page.fallback == nil)
+    }
+
+    @Test func aKnownKindMissingAFieldItNeedsStandsInAsItsFallback() throws {
+        let row = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("choice"), "id": .string("c"), "label": .string("Speed"), "value": .string("a"),
+            "options": .array([.string("a"), .string("b")]), "fallback": .string("Speed: a"),
+        ]))
+        #expect(row.options == nil)
+        #expect(row.label == "Speed")
+        #expect(!row.drawsAsItself)
+        #expect(row.fallback == "Speed: a")
     }
 
     @Test func oneWatchsFramesRebuildItsPages() throws {

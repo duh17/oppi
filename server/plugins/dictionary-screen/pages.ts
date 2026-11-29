@@ -134,7 +134,7 @@ function pending(title: string, read: DictionaryRead): ScreenPage {
 const listsOf = (read: DictionaryRead): ListId[] =>
   read.workspace ? ["global", "workspace"] : ["global"];
 
-/** `checkScreenPage`'s budget (`SCREEN_PAGE_MAX_BYTES`), which the stream refuses a page over. */
+/** The page budget (`SCREEN_PAGE_MAX_BYTES`), which the stream refuses a page over as sent. */
 const PAGE_MAX_BYTES = 64 * 1024;
 
 /**

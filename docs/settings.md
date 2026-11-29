@@ -16,6 +16,8 @@ The sidebar (the iPhone's drawer) lists **All Sessions**, then **Pinned**, **Age
 
 The server switcher at the top changes servers and opens **Model Providers**, **Usage**, **Server Metrics** (when it is on), and **Server Settings**. **Usage** shows cost, tokens, and sessions by model and by workspace, over the range you choose.
 
+**Skills**, **MCP Servers**, **Dictation Dictionary**, **Server Metrics**, and **Usage** are pages the server draws for the app. `oppi view show <id>` prints one as text on the server's Mac: `oppi view show oppi.mcp`, with `--page server/<name>` for one server, or `--scope workspace:<id>` for a workspace's page. A name it does not know lists the ones it does. When a newer server sends a row your app cannot draw, the app shows that row's text instead, and **Update Oppi for the full page** at the bottom.
+
 ## App Settings
 
 | Page | What it sets |

@@ -22,12 +22,14 @@ import {
 } from "../plugins/skills-screen/pages.js";
 import { SERVER_METRICS_ENTRY } from "../plugins/metrics-screen/pages.js";
 import { USAGE_ENTRY } from "../plugins/usage-screen/pages.js";
-import { SCREENS_VERSION } from "../src/plugin-screens.js";
+import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
   ConversationDocOp,
   ScreenPage,
+  ScreenRow,
+  ScreenSection,
   ScreensClientMessage,
   ScreensServerMessage,
 } from "../src/types.js";
@@ -38,7 +40,10 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * `protocol/screens.json`: the plugin screen vocabulary and `WS /screens/stream`, drawn from the
  * MCP Servers plugin's real pages over the `mcp-http.json` catalogs and the Skills plugin's over
  * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
- * from its host folder). Every row kind appears.
+ * from its host folder). Every row kind appears. Pages are as the stream sends them, which for
+ * today's kinds adds no `fallback`. `newer` is what a newer server sends this app: rows of kinds
+ * this vocabulary lacks, each with the floor that server sends, which this server's writer would
+ * refuse, beside a row whose author wrote its own fallback.
  *
  * Only this serializer defines the bytes. `screens-fixtures.test.ts` rebuilds it in memory and
  * compares against the committed file; `npm run protocol:fixtures:update` writes it. Apple
@@ -64,7 +69,7 @@ export function buildScreensFixture() {
   const mcp = buildMcpHttpFixture();
   const probe = { response: mcp.catalogs[0]! };
   const page = (value: ScreenPage | { gone: true }): ScreenPage => value as ScreenPage;
-  const pages = {
+  const pages = sent({
     loading: listPage({}),
     failed: listPage({ error: "MCP management is busy. Retry refresh when it finishes." }),
     list: listPage(probe),
@@ -80,7 +85,7 @@ export function buildScreensFixture() {
     markdown: markdownPage(),
     liveDocument: liveDocumentPage(),
     ...dictionaryPages(),
-  };
+  });
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
   const client: ScreensClientMessage[] = [
@@ -150,8 +155,88 @@ export function buildScreensFixture() {
       sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY, DICTIONARY_ENTRY],
     },
     pages,
+    newer: newerPage(),
     client,
     server,
+  };
+}
+
+/** Each page as the stream sends it. */
+function sent<T extends Record<string, ScreenPage>>(pages: T): T {
+  return Object.fromEntries(
+    Object.entries(pages).map(([name, page]) => {
+      const checked = screenPageToSend(page);
+      if (checked.problem !== undefined) throw new Error(`${name}: ${checked.problem}`);
+      return [name, checked.page];
+    }),
+  ) as T;
+}
+
+/**
+ * A page from a newer server: a `gauge` with an action and a `timeline` whose `status` is a
+ * string, kinds this vocabulary lacks, each with the floor that server sends, in two sections; an
+ * item whose `action` is an object; a text row whose author wrote
+ * its fallback; and a button with none.
+ */
+function newerPage(): ScreenPage {
+  const known = sent({
+    page: {
+      title: "Build",
+      sections: [
+        {
+          id: "progress",
+          header: "Running",
+          rows: [
+            {
+              kind: "text",
+              id: "started",
+              text: "Started 2 minutes ago",
+              fallback: "Started at 09:41",
+            },
+          ],
+        },
+        {
+          id: "steps",
+          rows: [{ kind: "button", id: "cancel", title: "Cancel", action: "cancel" }],
+          footer: "Steps run in order.",
+        },
+      ],
+    },
+  }).page;
+  const [progress, steps] = known.sections as [ScreenSection, ScreenSection];
+  const newer = (row: Record<string, unknown>) => row as unknown as ScreenRow;
+  return {
+    ...known,
+    sections: [
+      {
+        ...progress,
+        rows: [
+          newer({ kind: "gauge", id: "cpu", value: 0.42, action: "pause", fallback: "CPU: 42%" }),
+          ...progress.rows,
+          // A known kind with a field in a later shape (an item's action as an object).
+          newer({
+            kind: "item",
+            id: "nightly",
+            title: "Nightly build",
+            action: { id: "stop", title: "Stop" },
+          }),
+        ],
+      },
+      {
+        ...steps,
+        rows: [
+          // An unknown kind that reuses a known field name with another type.
+          newer({
+            kind: "timeline",
+            id: "steps",
+            status: "running",
+            steps: ["Build", "Test", "Deploy"],
+            fallback: "Build: done · Test: running · Deploy: waiting",
+          }),
+          ...steps.rows,
+        ],
+      },
+    ],
   };
 }
 

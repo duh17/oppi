@@ -10,6 +10,7 @@ import { cmdMcp } from "./commands/mcp.js";
 import { cmdSchedule } from "./commands/schedule.js";
 import { cmdSession } from "./commands/session.js";
 import { cmdStream } from "./commands/stream.js";
+import { cmdView } from "./commands/view.js";
 import { cmdWait } from "./commands/wait.js";
 import { createAbortError, throwIfAborted } from "./local-api-client.js";
 import { cmdWorkspace } from "./commands/workspace.js";
@@ -180,6 +181,9 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "datasource":
       await cmdDataSource(connection, positional[0], positional.slice(1), flags);
+      return;
+    case "view":
+      await cmdView(connection, positional[0], positional.slice(1), flags, options.signal);
       return;
     case "extensions":
       await cmdExtensions(connection, positional[0], positional.slice(1), flags, options.signal);

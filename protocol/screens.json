@@ -1433,6 +1433,62 @@
       }
     }
   },
+  "newer": {
+    "title": "Build",
+    "sections": [
+      {
+        "id": "progress",
+        "header": "Running",
+        "rows": [
+          {
+            "kind": "gauge",
+            "id": "cpu",
+            "value": 0.42,
+            "action": "pause",
+            "fallback": "CPU: 42%"
+          },
+          {
+            "kind": "text",
+            "id": "started",
+            "text": "Started 2 minutes ago",
+            "fallback": "Started at 09:41"
+          },
+          {
+            "kind": "item",
+            "id": "nightly",
+            "title": "Nightly build",
+            "action": {
+              "id": "stop",
+              "title": "Stop"
+            }
+          }
+        ]
+      },
+      {
+        "id": "steps",
+        "rows": [
+          {
+            "kind": "timeline",
+            "id": "steps",
+            "status": "running",
+            "steps": [
+              "Build",
+              "Test",
+              "Deploy"
+            ],
+            "fallback": "Build: done · Test: running · Deploy: waiting"
+          },
+          {
+            "kind": "button",
+            "id": "cancel",
+            "title": "Cancel",
+            "action": "cancel"
+          }
+        ],
+        "footer": "Steps run in order."
+      }
+    ]
+  },
   "client": [
     {
       "type": "watch",

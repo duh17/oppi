@@ -11,7 +11,7 @@ import {
   type OppiServerMetricsHost,
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
-import { checkScreenPage, SCREENS_VERSION, sidebarEntryListed } from "../src/plugin-screens.js";
+import { screenPageToSend, SCREENS_VERSION, sidebarEntryListed } from "../src/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -155,7 +155,7 @@ describe("Server Metrics plugin screen", () => {
 
     await vi.waitFor(() => expect(markdownRow(c.page())).toBeDefined());
     const page = c.page()!;
-    expect(checkScreenPage(page)).toBeUndefined();
+    expect(screenPageToSend(page).problem).toBeUndefined();
     // The page is the document: nothing in its bar opens another.
     expect(page.bar).toBeUndefined();
     const row = markdownRow(page)!;

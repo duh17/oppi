@@ -1,5 +1,6 @@
 import * as c from "../ansi.js";
 import { isHelpFlag, type ParsedCliArgs } from "./args.js";
+import { PLUGIN_HELP_TOPICS } from "./help-plugin-topics.js";
 import {
   captureHumanCliOutput,
   setCapturedCliExitCode,
@@ -100,6 +101,7 @@ const HELP_TOPICS: HelpTopic[] = [
         name: "datasource",
         summary: "list the data sources charts and maps read: params, columns",
       },
+      { name: "view", summary: "print a page of MCP Servers, Skills, Usage and the like as text" },
       { name: "agent", summary: "create, inspect, update, archive, and launch saved Agents" },
       {
         name: "extensions",
@@ -115,7 +117,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Default output is terminal-friendly for humans and agents; use '--json' for strict machine parsing.",
-      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, and layout are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, datasource, devices, and wait commands require local owner credentials and a running server.",
+      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, and layout are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, datasource, view, devices, and wait commands require local owner credentials and a running server.",
       "Use '<noun> help' or '<command> --help' for flags and deeper examples.",
       "Use '--json' with help for an agent-readable description of the same topic.",
     ],
@@ -713,32 +715,7 @@ const HELP_TOPICS: HelpTopic[] = [
       { command: "oppi stream show sim --label Simulator" },
     ],
   },
-  {
-    path: ["datasource"],
-    title: "Data sources",
-    summary:
-      "List the data sources this server's plugins offer to charts, tables and maps in documents.",
-    usage: "oppi datasource list [--json]",
-    subcommands: [
-      { name: "list", summary: "each enabled data source: path, params, columns (default)" },
-    ],
-    examples: [{ command: "oppi datasource list" }, { command: "oppi datasource list --json" }],
-  },
-  {
-    path: ["datasource", "list"],
-    title: "List data sources",
-    summary:
-      "Print each enabled data source: the path a document writes, its description, its params (values, default) and its columns.",
-    usage: "oppi datasource list [--json]",
-    flags: [{ name: "--json", summary: "write the standard JSON envelope, params as JSON Schema" }],
-    notes: [
-      "A document reads a data source by its path, as a chart's data.url or an embed: datasource:usage/daily.csv?range=7d (a map ends in .geojson). Params go in the query; a document's control of the same name feeds a param the path leaves out. Columns are the CSV header: the names a chart's fields use.",
-      "JSON data: dataSources, as GET /data-sources answers: name, kind (rows|geojson), description, params (JSON Schema), columns, extension.",
-      "Only enabled extensions' data sources are listed; 'oppi extensions enable <name>' turns one on.",
-      "In the app a document reads its data sources once the person taps Load live data. A read that is refused shows the server's reason in the block's place.",
-    ],
-    examples: [{ command: "oppi datasource list" }, { command: "oppi datasource list --json" }],
-  },
+  ...PLUGIN_HELP_TOPICS,
   {
     path: ["workspace"],
     title: "Workspaces",

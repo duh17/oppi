@@ -1,12 +1,12 @@
 // Plugin screens: sidebar entries a built-in plugin contributes (`oppi.sidebar`) and the list
 // pages it draws them with, one Chord document per `{ scope, page }`, watched over
-// `WS /screens/stream`. The vocabulary is closed and versioned as one integer
-// (`capabilities.screens.v`); the app draws it with its own list kit, so a page is data, never
-// code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
+// `WS /screens/stream`. The vocabulary is open and additive, with its envelope versioned as one
+// integer (`capabilities.screens.v`); the app draws it with its own list kit, so a page is data,
+// never code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
 // `PluginScreenProtocolTests`).
 //
-// A new row kind (`markdown`) is additive and keeps the version: an app that predates it shows
-// the row as a notice to update the app.
+// A new row kind (say a later `tiles`) is additive and keeps the version: an app that predates it
+// draws the row's `fallback` text (its text floor), and once per page a footnote to update the app.
 
 import type { ServerFeature } from "./config.js";
 import type { ConversationDocOp } from "./protocol.js";
@@ -22,14 +22,25 @@ export interface ScreenStatus {
 }
 
 /**
+ * What every row kind has. `fallback` is the row as plain text, its text floor: what an app that
+ * does not know the kind draws in its place, and what `oppi view show` prints. An author's travels
+ * as written. The server sends a computed one only for a kind added after the text floor
+ * (`sendsFloor` in `plugin-screens.ts`); for the eight before it, every app that reads `fallback`
+ * draws the row itself, so their floors are computed only on demand.
+ */
+export interface ScreenRowBase {
+  id: string;
+  fallback?: string;
+}
+
+/**
  * A row that opens something: another page of this entry (`push`), a web page (`url`), or a
  * file on the server's host (`file`, an absolute path), which the app opens in its own file
  * viewer with whatever editing the server allows for that file. At most one of the three.
  * `symbol` leads the row; `subtitle` may run several lines.
  */
-export interface ScreenItemRow {
+export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
-  id: string;
   title: string;
   subtitle?: string;
   symbol?: string;
@@ -40,18 +51,16 @@ export interface ScreenItemRow {
 }
 
 /** A label and its value. `mono` sets both in monospace, the label quieter: a key and its value. */
-export interface ScreenValueRow {
+export interface ScreenValueRow extends ScreenRowBase {
   kind: "value";
-  id: string;
   label: string;
   value: string;
   mono?: boolean;
 }
 
 /** Text on its own: a URL, a command, a note, an error. */
-export interface ScreenTextRow {
+export interface ScreenTextRow extends ScreenRowBase {
   kind: "text";
-  id: string;
   text: string;
   style?: "body" | "footnote";
   mono?: boolean;
@@ -63,9 +72,8 @@ export interface ScreenTextRow {
  * A switch. On a page without `submit` a change sends `act { action, row, values }`; on a form
  * page it writes the local draft under the row's id.
  */
-export interface ScreenToggleRow {
+export interface ScreenToggleRow extends ScreenRowBase {
   kind: "toggle";
-  id: string;
   label: string;
   value: boolean;
   action?: string;
@@ -78,9 +86,8 @@ export interface ScreenToggleRow {
  * The chosen option's `footer` leads its section's footer, so a form explains what is picked as
  * the person picks it, without a round trip.
  */
-export interface ScreenChoiceRow {
+export interface ScreenChoiceRow extends ScreenRowBase {
   kind: "choice";
-  id: string;
   label: string;
   value: string;
   options: { value: string; title: string; footer?: string }[];
@@ -96,9 +103,8 @@ export interface ScreenConfirm {
 }
 
 /** A button: an action of the plugin's, or a web page. */
-export interface ScreenButtonRow {
+export interface ScreenButtonRow extends ScreenRowBase {
   kind: "button";
-  id: string;
   title: string;
   role?: "destructive";
   action?: string;
@@ -108,9 +114,8 @@ export interface ScreenButtonRow {
 }
 
 /** Text the person types into the page's local draft, under the row's id; only form pages. */
-export interface ScreenFieldRow {
+export interface ScreenFieldRow extends ScreenRowBase {
   kind: "field";
-  id: string;
   label?: string;
   placeholder?: string;
   value?: string;
@@ -130,9 +135,8 @@ export interface ScreenFieldRow {
  * opens; without it the app asks the person first ("Load live data"), as it does for a document
  * it cannot tell the author of.
  */
-export interface ScreenMarkdownRow {
+export interface ScreenMarkdownRow extends ScreenRowBase {
   kind: "markdown";
-  id: string;
   markdown: string;
   folder?: string;
   rev?: string;
@@ -200,6 +204,12 @@ export interface ScreenPage {
   bar?: ScreenBarItem[];
   sections: ScreenSection[];
   submit?: { title: string; action: string; requires?: string[] };
+  /**
+   * The page as plain text, when its author wrote one. Without it the server builds the text on
+   * demand from the title, the sections' headers and footers, and the rows' `fallback`
+   * (`screenPageText`); it is never sent, so no row's text travels twice.
+   */
+  fallback?: string;
 }
 
 /** What an action asks the app to do next; only the person's own tap leads here. */

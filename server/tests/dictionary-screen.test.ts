@@ -11,7 +11,7 @@ import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import { DictationDictionaryStore } from "../src/storage/dictation-dictionary-store.js";
 import type { ScreenPage, ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
-import { checkScreenPage } from "../src/plugin-screens.js";
+import { screenPageToSend } from "../src/plugin-screens.js";
 import { listPage, phrasePath } from "../plugins/dictionary-screen/pages.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
@@ -135,7 +135,7 @@ describe("Dictation Dictionary plugin screen", () => {
       page.sections.flatMap((s) => s.rows).filter((r) => r.kind === "item");
     for (const provider of ["http", "xai"]) {
       const page = listPage({ ...lists, provider });
-      expect([provider, checkScreenPage(page)]).toEqual([provider, undefined]);
+      expect([provider, screenPageToSend(page).problem]).toEqual([provider, undefined]);
       expect(rows(page)).toHaveLength(200);
       // The take keeps the first 32 (8192 bytes); the other 168 lose their mark, and the note
       // says so.

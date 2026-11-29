@@ -1,0 +1,2 @@
+- **Server:** `oppi view show <id>` prints a server page (Skills, MCP Servers, Dictation Dictionary, Server Metrics, Usage) as text, with `--page` and `--scope workspace:<id>`; an unknown id lists the known ones. A page row may carry a plain-text `fallback`, which the server also computes for row kinds added from now on. See [Settings](docs/settings.md#the-sidebar).
+- **Client:** A row from a newer server that the app cannot draw shows its text in place, with **Update Oppi for the full page** once at the bottom, instead of only "Update Oppi to see this row."

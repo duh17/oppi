@@ -330,14 +330,12 @@ describe("plugin screens", () => {
       values: [{ field: "word", value: "hello" }],
     });
     expect(await c.frame("result", before)).toEqual({ type: "result", call: "c1", ok: true });
-    // Only the new row travels, not the page.
+    // Only the new row travels, not the page; a kind every app draws carries no computed floor.
+    const row = { kind: "text", id: "w0", text: "hello" };
     expect((await c.frame("ops", before)).ops).toEqual([
-      ["p", ["sections", 0, "rows"], 0, 0, [{ kind: "text", id: "w0", text: "hello" }]],
+      ["p", ["sections", 0, "rows"], 0, 0, [row]],
     ]);
-    await c.settled("w1", {
-      title: "list in server",
-      sections: [{ id: "main", rows: [{ kind: "text", id: "w0", text: "hello" }] }],
-    });
+    await c.settled("w1", { title: "list in server", sections: [{ id: "main", rows: [row] }] });
   });
 
   it("answers each act with its own result, failures and navigation included", async () => {

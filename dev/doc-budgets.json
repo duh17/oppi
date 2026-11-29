@@ -90,8 +90,8 @@
       "reason": "QA verification owner, journeys and their oracles, commands, and what the driver refuses. 381 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-server/plugin-screens.md": {
-      "words": 475,
-      "reason": "Plugin screen owners on both sides, the stream's invariants, the generic-UI guard, the Settings placement, the markdown row's file data, the one unlisted entry, and their tests. About 355 words, plus 15 for the markdown row as a live document's host (2026-11-28); headroom max(15%, 100 words)."
+      "words": 520,
+      "reason": "Plugin screen owners on both sides, the stream's invariants, the generic-UI guard, the Settings placement, the markdown row's file data, the one unlisted entry, and their tests. About 355 words, plus 15 for the markdown row as a live document's host (2026-11-28) and 45 for the text floor's owners and its unknown-kind invariant (2026-11-29); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/live-streams.md": {
       "words": 945,

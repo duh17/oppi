@@ -11,11 +11,26 @@ import UIKit
 struct PluginScreenViewControllerTests {
     private static let entry = "test.entry"
 
-    private struct Fixture: Decodable { let pages: [String: JSONValue] }
+    private struct Fixture: Decodable {
+        let pages: [String: JSONValue]
+        /// A newer server's page: row kinds this app does not know, each with its text floor.
+        let newer: JSONValue
+    }
+
+    private static func fixture() throws -> Fixture {
+        try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("screens.json"))
+    }
 
     private static func page(_ name: String) throws -> JSONValue {
-        let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("screens.json"))
-        return try #require(fixture.pages[name])
+        try #require(try fixture().pages[name])
+    }
+
+    /// The page's update footnote: its section in the list, and its shown cells.
+    private func updateNotes(in screen: PluginScreenViewController) -> (sections: Int, items: Int, cells: [UICollectionViewListCell]) {
+        let snapshot = screen.dataSource?.snapshot()
+        let sections = snapshot?.sectionIdentifiers.filter { $0 == "\u{1}update" } ?? []
+        let items = sections.map { snapshot?.numberOfItems(inSection: $0) ?? 0 }.reduce(0, +)
+        return (sections.count, items, views(UICollectionViewListCell.self, "screen.\(Self.entry).list.update", in: screen))
     }
 
     private func show(page: String) throws -> (PluginScreenViewController, UIWindow) {
@@ -152,7 +167,7 @@ struct PluginScreenViewControllerTests {
         window.endEditing(true)
     }
 
-    @Test("a row kind this app does not know says to update the app")
+    @Test("a row kind this app does not know, without a fallback, says to update the app, and the page says it once")
     func unknownKindAsksForAnUpdate() async throws {
         let (screen, window) = try show(page: "list")
         defer { hideTestWindow(window) }
@@ -160,12 +175,74 @@ struct PluginScreenViewControllerTests {
             "title": .string("Things"),
             "sections": .array([.object([
                 "id": .string("main"),
-                "rows": .array([.object(["kind": .string("chart"), "id": .string("c")])]),
+                "rows": .array([
+                    .object(["kind": .string("chart"), "id": .string("c")]),
+                    .object(["kind": .string("text"), "id": .string("t"), "text": .string("Known"), "fallback": .string("Known")]),
+                ]),
             ])]),
         ])
         await draw(screen, .value(watch: "w", value: page))
         let row = try #require(views(UICollectionViewListCell.self, id("list", "main", "c"), in: screen).first)
         #expect(row.accessibilityLabel == "Update Oppi to see this row.")
+        let notes = updateNotes(in: screen)
+        #expect(notes.sections == 1 && notes.items == 1)
+        #expect(notes.cells.map(\.accessibilityLabel) == ["Update Oppi for the full page."])
+
+        // A page of known kinds only has no footnote.
+        await draw(screen, .value(watch: "w", value: try Self.page("list")))
+        #expect(updateNotes(in: screen).sections == 0)
+    }
+
+    @Test("a newer server's rows draw their fallback as inert text, and the page asks for an update once")
+    func unknownKindsDrawTheirFallback() async throws {
+        let (screen, window) = try show(page: "list")
+        defer { hideTestWindow(window) }
+        await draw(screen, .value(watch: "w", value: try Self.fixture().newer))
+
+        // Each unknown kind is its text floor, one read-only element; its action cannot be sent.
+        let gauge = try #require(views(UICollectionViewListCell.self, id("list", "progress", "cpu"), in: screen).first)
+        #expect(gauge.isAccessibilityElement && gauge.accessibilityLabel == "CPU: 42%")
+        let labels = Self.descendants(of: gauge).compactMap { $0 as? UILabel }.map(\.text)
+        let controls = Self.descendants(of: gauge).compactMap { $0 as? UIControl }
+        #expect(labels == ["CPU: 42%"])
+        #expect(controls.isEmpty)
+        let path = try #require(screen.collectionView.indexPath(for: gauge))
+        #expect(screen.collectionView(screen.collectionView, shouldSelectItemAt: path) == false)
+        let timeline = try #require(views(UICollectionViewListCell.self, id("list", "steps", "steps"), in: screen).first)
+        #expect(timeline.accessibilityLabel == "Build: done · Test: running · Deploy: waiting")
+        // A known row draws as itself, not as its fallback.
+        let started = try #require(views(UICollectionViewListCell.self, id("list", "progress", "started"), in: screen).first)
+        #expect(started.accessibilityLabel == "Started 2 minutes ago")
+        // So does an item whose action came in a later shape, without that action.
+        let nightly = try #require(views(UIButton.self, id("list", "progress", "nightly"), in: screen).first)
+        #expect(nightly.accessibilityLabel == "Nightly build")
+
+        // Two unknown rows in two sections: one footnote, after the page's own sections.
+        let notes = updateNotes(in: screen)
+        #expect(notes.sections == 1 && notes.items == 1)
+        #expect(notes.cells.map(\.accessibilityLabel) == ["Update Oppi for the full page."])
+        #expect(screen.dataSource?.snapshot().sectionIdentifiers.last == "\u{1}update")
+    }
+
+    @Test("a known kind missing a field it needs draws its fallback, and the page asks for an update")
+    func knownKindWithoutItsFieldsDrawsItsFallback() async throws {
+        let (screen, window) = try show(page: "list")
+        defer { hideTestWindow(window) }
+        let page: JSONValue = .object([
+            "title": .string("Things"),
+            "sections": .array([.object([
+                "id": .string("main"),
+                "rows": .array([.object([
+                    "kind": .string("toggle"), "id": .string("auto"), "label": .string("Auto"),
+                    "value": .string("sometimes"), "action": .string("auto"), "fallback": .string("Auto: sometimes"),
+                ])]),
+            ])]),
+        ])
+        await draw(screen, .value(watch: "w", value: page))
+        let row = try #require(views(UICollectionViewListCell.self, id("list", "main", "auto"), in: screen).first)
+        #expect(row.accessibilityLabel == "Auto: sometimes")
+        #expect(views(UISwitch.self, id("list", "main", "auto"), in: screen).isEmpty)
+        #expect(updateNotes(in: screen).items == 1)
     }
 
     @Test("a searchable page filters its items on the device and drops the sections left empty")

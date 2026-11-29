@@ -3,7 +3,8 @@
  * a plugin screen is visible, multiplexed by watch id. A `watch` holds the entry's screen object
  * for `{ scope, page }` and follows its page document: the first value whole, then each change as
  * Chord delta ops against the last value sent (`diffRevisions`, as the conversation stream does).
- * Every value is checked and budgeted first (`checkScreenPage`); a value that fails is reported
+ * Every value is checked, given the text floors newer row kinds send, and budgeted as sent first
+ * (`screenPageToSend`); a value that fails is reported
  * (`failed`) and the app keeps the last one. No sequence numbers and no replay: a reconnecting
  * app watches again and gets the current value.
  *
@@ -27,8 +28,8 @@ import { isRecord } from "./json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
-  checkScreenPage,
   screenPageIdProblem,
+  screenPageToSend,
   screenScopeServed,
   sidebarEntryOn,
   SCREENS_VERSION,
@@ -84,7 +85,7 @@ interface Watching {
   readonly abort: AbortController;
   ref?: ScreenReference;
   handle?: WatchHandle<JsonValue>;
-  /** The last value sent; ops are computed against it. */
+  /** The last value sent, as sent; ops are computed against it. */
   last?: JsonValue;
   /** The screen object once open, or undefined once it never will be. */
   readonly ready: Promise<ScreenReference | undefined>;
@@ -265,19 +266,21 @@ class ScreensSocket {
       this.send({ type: "ended", watch: id, reason: "gone" });
       return;
     }
-    const problem = checkScreenPage(value);
-    if (problem) {
+    const checked = screenPageToSend(value);
+    if (checked.problem !== undefined) {
+      const { problem } = checked;
       log.warn("screens.page_refused", { entry: watching.entry, problem });
       this.send({ type: "failed", watch: id, message: `The page was refused: ${problem}` });
       return;
     }
+    const sent = checked.page as unknown as JsonValue;
     const last = watching.last;
-    watching.last = value;
+    watching.last = sent;
     if (last === undefined) {
-      this.send({ type: "value", watch: id, value: value as never });
+      this.send({ type: "value", watch: id, value: checked.page });
       return;
     }
-    const ops = diffRevisions(last, value) as ConversationDocOp[];
+    const ops = diffRevisions(last, sent) as ConversationDocOp[];
     if (ops.length > 0) this.send({ type: "ops", watch: id, ops });
   }
 
