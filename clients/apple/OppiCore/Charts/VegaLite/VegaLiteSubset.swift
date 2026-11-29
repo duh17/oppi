@@ -17,6 +17,10 @@ enum VegaLiteSubset {
     static let markProperties: Set<String> = ["type", "color", "fill", "stroke", "opacity", "fillOpacity", "strokeOpacity", "strokeWidth", "strokeDash", "interpolate", "point", "size", "filled", "shape", "cornerRadius", "cornerRadiusEnd", "orient", "clip", "tooltip", "align", "baseline", "dx", "dy", "fontSize", "fontWeight", "text", "angle", "width", "height", "outerRadius", "radius", "thickness", "extent", "center", "ticks", "rule", "band", "borders"]
     /// Extents an `errorbar` or `errorband` draws around the mean or median.
     static let errorExtents: Set<String> = ["stderr", "stdev", "ci", "iqr"]
+    /// Vega-Lite marks the Vega engine draws instead of the native renderer.
+    static let laterMarks: Set<String> = ["trail", "geoshape", "image", "boxplot"]
+    /// Keys that compose views: allowed at the top level only.
+    static let compositionKeys: Set<String> = ["facet", "spec", "concat", "hconcat", "vconcat", "columns"]
     /// `row`, `column` and `facet` become a facet of the rest of the view.
     static let channels: Set<String> = Set(VegaLiteSpec.Channel.allCases.map(\.rawValue)).union(["row", "column", "facet"])
     static let fieldKeys: Set<String> = ["field", "type", "aggregate", "timeUnit", "title", "axis", "legend", "scale", "sort", "stack", "format", "formatType", "condition", "value", "datum", "bin"]
@@ -89,6 +93,51 @@ enum VegaLiteReason: String, CaseIterable, Sendable {
     /// A row count in a shared reason: grouped, and the same on a device in any locale.
     static func rows(_ count: Int) -> String {
         count.formatted(.number.locale(Locale(identifier: "en_US")))
+    }
+
+    /// The kind a reason's text is one of, when it is one: the template's own words
+    /// around its placeholders, in order. A filled-in reason (`x.csv is 6 MB (cap 5
+    /// MB for CSV)`) names its kind without anything keeping the file's name.
+    static func kind(of text: String) -> Self? {
+        allCases.first { $0.matches(text) }
+    }
+
+    /// Each fixed piece of the template, between its `{placeholder}`s.
+    private var fixedParts: [String] {
+        var parts: [String] = []
+        var piece = ""
+        var inPlaceholder = false
+        for character in template {
+            switch character {
+            case "{" where !inPlaceholder:
+                parts.append(piece)
+                piece = ""
+                inPlaceholder = true
+            case "}" where inPlaceholder:
+                inPlaceholder = false
+            default:
+                if !inPlaceholder { piece.append(character) }
+            }
+        }
+        parts.append(piece)
+        return parts
+    }
+
+    /// Every fixed piece in order, with a value between each pair: a placeholder's
+    /// value is never empty, so `has {rows} rows (cap {cap})` needs both numbers.
+    private func matches(_ text: String) -> Bool {
+        var rest = Substring(text)
+        for (index, piece) in fixedParts.enumerated() where !piece.isEmpty {
+            guard let found = rest.range(of: piece) else { return false }
+            if index == 0 {
+                guard found.lowerBound == rest.startIndex else { return false }
+            } else if found.lowerBound == rest.startIndex {
+                return false
+            }
+            rest = rest[found.upperBound...]
+        }
+        // A template that ends in a placeholder takes whatever is left.
+        return fixedParts.last?.isEmpty == true || rest.isEmpty
     }
 
     static var templates: [String: String] {

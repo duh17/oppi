@@ -1679,7 +1679,8 @@ final class AssistantMarkdownSegmentApplier {
                 ? VegaLiteInlinePresentation.chatMaxHeight : VegaLiteInlinePresentation.noteMaxHeight,
             availableWidth: preparationWidth,
             drawsSynchronously: config.renderingMode.rendersHeightChangingBlocksSynchronously,
-            holdsDrawnChart: config.holdsDrawnCharts
+            holdsDrawnChart: config.holdsDrawnCharts,
+            surface: ChartDrawTelemetry.Surface(config)
         )
     }
 

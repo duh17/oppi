@@ -62,6 +62,12 @@ final class NativeVegaLiteBlockView: UIView {
 
     private var code: String?
     private var source: VegaLiteChartLoader.Source?
+    /// Where this block draws, for `app.chart_draw`; nil counts nothing (an export).
+    private var surface: ChartDrawTelemetry.Surface?
+    /// A fresh `applyAsChart` counts the first chart or card the block then shows
+    /// (`app.chart_draw`). Redrawing what it applied (new data, a spec rewritten in
+    /// place, a selection, a hidden series, a new width) never sets it again.
+    private var countsNextDraw = false
     private var palette: ThemePalette?
     private var document: VegaLiteChartDocument?
     private var loadTask: Task<Void, Never>?
@@ -206,7 +212,8 @@ final class NativeVegaLiteBlockView: UIView {
         maxHeight: CGFloat = VegaLiteInlinePresentation.noteMaxHeight,
         availableWidth: CGFloat? = nil,
         drawsSynchronously: Bool = false,
-        holdsDrawnChart: Bool = false
+        holdsDrawnChart: Bool = false,
+        surface: ChartDrawTelemetry.Surface? = nil
     ) {
         if shows(code: code, source: source), self.palette?.uiCache === palette.uiCache, self.maxHeight == maxHeight,
            document != nil || cardView != nil || loadTask != nil {
@@ -225,6 +232,8 @@ final class NativeVegaLiteBlockView: UIView {
         self.palette = palette
         self.categoryColors = categoryColors
         self.maxHeight = maxHeight
+        self.surface = surface
+        countsNextDraw = surface != nil
         preparationWidth = availableWidth.flatMap { $0 > 0 ? $0 : nil }
         codeBlockView.isHidden = true
         if source.resourceAccess.identity.liveData == .notLoaded,
@@ -329,9 +338,12 @@ final class NativeVegaLiteBlockView: UIView {
         guard case .chart(let document) = outcome, imageView.image != nil else {
             let width = preparationWidth
             let height = heightConstraint?.constant ?? Self.loadingHeight
+            // The apply's draw is still to count when its first chart had not drawn yet.
+            let counts = countsNextDraw
             reset()
             preparationWidth = width
             reservedHeight = height
+            countsNextDraw = counts
             show(outcome)
             return
         }
@@ -396,6 +408,7 @@ final class NativeVegaLiteBlockView: UIView {
         loadTask = nil
         revalidatesAfterLoad = false
         sourceRefresh.cancel()
+        countsNextDraw = false
         rasterTask?.cancel()
         rasterTask = nil
         filterTask?.cancel()
@@ -503,6 +516,7 @@ final class NativeVegaLiteBlockView: UIView {
             }
         case .fallback(let fallback):
             guard let palette else { return }
+            let started = ContinuousClock.now
             chartView.isHidden = true
             heightConstraint?.isActive = false
             let canSendToAgent = reviewCommentSelectionRouter != nil && reviewCommentSourceContext != nil
@@ -512,6 +526,7 @@ final class NativeVegaLiteBlockView: UIView {
                 palette: palette,
                 sendToAgent: canSendToAgent ? { [weak self] in self?.sendToAgent(fallback) } : nil
             ))
+            noteCard(fallback, drawMs: started.elapsedMs())
         }
     }
 
@@ -526,6 +541,24 @@ final class NativeVegaLiteBlockView: UIView {
         ])
         cardView = card
         invalidateHost()
+    }
+
+    /// Counts the chart a fresh apply drew (`app.chart_draw`): the renderer, where,
+    /// what it drew as loaded (before any selection), and how long.
+    private func noteDrawn(drawMs: Int) {
+        guard countsNextDraw, let surface, let code, let source, let loaded = loadedDocument ?? document else { return }
+        countsNextDraw = false
+        ChartDrawTelemetry.record(chart: loaded, spec: code, scope: source.cacheKey, surface: surface, drawMs: drawMs)
+    }
+
+    /// Counts the card a fresh apply showed instead (`app.chart_draw`): why, and how
+    /// long it took to build.
+    private func noteCard(_ fallback: VegaLiteFallback, drawMs: Int) {
+        guard countsNextDraw, let surface, let code, let source else { return }
+        countsNextDraw = false
+        ChartDrawTelemetry.record(
+            card: fallback, spec: code, scope: source.cacheKey, syntax: source.syntax, surface: surface, drawMs: drawMs
+        )
     }
 
     override func layoutSubviews() {
@@ -558,12 +591,15 @@ final class NativeVegaLiteBlockView: UIView {
         rasterWidth = width
         if imageView.image == nil { showStatus(String(localized: "Drawing chart…")) }
         let config = Self.configuration(palette, width: width)
+        let started = ContinuousClock.now
         rasterTask?.cancel()
         rasterTask = Task { [weak self] in
             let raster = await Task.detached(priority: .userInitiated) { Self.raster(document, config: config) }.value
             guard !Task.isCancelled, let self, self.document.map(self.drawn)?.identity == document.identity else { return }
             self.rasterTask = nil
             self.show(raster, of: document, palette: palette)
+            // A chart too large to draw at this width showed its card instead.
+            if raster != nil { self.noteDrawn(drawMs: started.elapsedMs()) }
         }
     }
 
@@ -573,6 +609,7 @@ final class NativeVegaLiteBlockView: UIView {
     /// main thread cost up to 20 ms of scrolling. A raster drawn before is
     /// shown at once. False when the block has no width yet.
     private func drawSynchronously(_ document: VegaLiteChartDocument, palette: ThemePalette) -> Bool {
+        let started = ContinuousClock.now
         let width = layoutWidth
         guard width > 0 else { return false }
         self.document = document
@@ -583,6 +620,7 @@ final class NativeVegaLiteBlockView: UIView {
         if let raster = Self.cachedRaster(shown, config: config) {
             rasterWidth = width
             show(raster, of: shown, palette: palette)
+            noteDrawn(drawMs: started.elapsedMs())
             return true
         }
         let size = DocumentRenderPipeline.layoutGraphical(

@@ -53,12 +53,32 @@ final class VegaEngine: @unchecked Sendable {
     private var current: Instance?
     /// Abandoned runs still going.
     private var abandoned = 0
+    /// A chart has drawn on a live context, so the next one skips the load. Mirrored
+    /// here (set under `lock`, from the queue that ran the chart) because a chart's
+    /// preparation asks before it starts, off the engine's queue.
+    private var hasDrawn = false
+
+    /// No chart has drawn yet, so the chart asked for next pays to load the engine.
+    /// `warmUp()` counts: the chart that starts it is the one that waited.
+    var isCold: Bool { lock.withLock { !hasDrawn } }
+
+    /// A chart the engine drew, and what it cost: its preparation's `app.chart_load`
+    /// counts the time and whether the context had to load for it.
+    struct Rendered: Sendable {
+        let scene: VegaScene
+        /// The run's share of the engine's queue: the bridge, Vega-Lite's
+        /// compile and the scenegraph's encoding, in whole milliseconds.
+        let ms: Int
+        /// No chart had drawn on this context yet, so this run loaded the
+        /// engine itself (0.06–0.38 s on an iPhone 16 Pro).
+        let cold: Bool
+    }
 
     /// The chart `spec` (Vega-Lite JSON, data inline) as Vega draws it, or why
     /// it does not: Vega-Lite's own error for a spec it rejects, the budget for
     /// one that runs too long. Cancelling the caller drops a chart that has not
     /// started; a started one runs to the end, so its scene can be cached.
-    func render(spec: String) async -> Result<VegaScene, Failure> {
+    func render(spec: String) async -> Result<Rendered, Failure> {
         let job = Job(spec: spec)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -78,9 +98,10 @@ final class VegaEngine: @unchecked Sendable {
             return currentInstance()
         }
         guard let instance else { return }
-        instance.queue.async {
+        instance.queue.async { [self] in
             guard !instance.isWarm else { return }
             _ = instance.run(Self.warmUpSpec)
+            lock.withLock { hasDrawn = true }
         }
     }
 
@@ -90,6 +111,7 @@ final class VegaEngine: @unchecked Sendable {
         let idle: Instance? = lock.withLock {
             guard let current, !current.isRunning, pending.isEmpty else { return nil }
             self.current = nil
+            hasDrawn = false
             return current
         }
         guard let idle else { return }
@@ -101,7 +123,7 @@ final class VegaEngine: @unchecked Sendable {
     private final class Job: @unchecked Sendable {
         let spec: String
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<Result<VegaScene, Failure>, Never>?
+        private var continuation: CheckedContinuation<Result<VegaEngine.Rendered, Failure>, Never>?
         private var cancelled = false
         private var finished = false
 
@@ -109,7 +131,7 @@ final class VegaEngine: @unchecked Sendable {
 
         /// Holds the caller until `finish`; false when the caller was already
         /// cancelled (and so answered).
-        func wait(_ continuation: CheckedContinuation<Result<VegaScene, Failure>, Never>) -> Bool {
+        func wait(_ continuation: CheckedContinuation<Result<VegaEngine.Rendered, Failure>, Never>) -> Bool {
             let answered = lock.withLock {
                 guard !cancelled else { return true }
                 self.continuation = continuation
@@ -125,8 +147,8 @@ final class VegaEngine: @unchecked Sendable {
         }
 
         /// The first answer wins: the run's, the watchdog's, or a cancel's.
-        func finish(_ result: Result<VegaScene, Failure>) {
-            let continuation: CheckedContinuation<Result<VegaScene, Failure>, Never>? = lock.withLock {
+        func finish(_ result: Result<VegaEngine.Rendered, Failure>) {
+            let continuation: CheckedContinuation<Result<VegaEngine.Rendered, Failure>, Never>? = lock.withLock {
                 guard !finished else { return nil }
                 finished = true
                 defer { self.continuation = nil }
@@ -190,6 +212,7 @@ final class VegaEngine: @unchecked Sendable {
         lock.withLock {
             instance.isRunning = false
             if instance.isAbandoned { abandoned -= 1 }
+            if case .success = result { hasDrawn = true }
         }
     }
 
@@ -302,7 +325,7 @@ private final class Instance: @unchecked Sendable {
 
     /// One chart: the bridge's JSON, decoded, loading the engine first if it
     /// is not. On the queue.
-    func run(_ spec: String) -> Result<VegaScene, VegaLiteFailure> {
+    func run(_ spec: String) -> Result<VegaEngine.Rendered, VegaLiteFailure> {
         if renderFunction == nil, case .failure(let failure) = load() { return .failure(failure) }
         let start = ContinuousClock.now
         let first = !isWarm
@@ -322,12 +345,13 @@ private final class Instance: @unchecked Sendable {
             let reason = failure.stage == "compile" ? "Vega-Lite can't compile it: " : "the chart engine failed: "
             return .failure(.invalid(reason + failure.error))
         }
+        let elapsed = start.elapsedMs()
         do {
             let scene = try JSONDecoder().decode(VegaScene.self, from: data)
             logger.info(
-                "vega chart in \(ContinuousClock.now - start, privacy: .public)\(first ? " (first)" : "", privacy: .public), \(data.count, privacy: .public) bytes"
+                "vega chart in \(elapsed, privacy: .public) ms\(first ? " (first)" : "", privacy: .public), \(data.count, privacy: .public) bytes"
             )
-            return .success(scene)
+            return .success(VegaEngine.Rendered(scene: scene, ms: elapsed, cold: first))
         } catch {
             return .failure(.invalid("the chart engine returned a scene the app cannot read"))
         }

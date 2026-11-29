@@ -90,6 +90,7 @@
     "format:check": "prettier --check --ignore-unknown src/ plugins/ bench/",
     "telemetry:review": "bun scripts/telemetry-review.ts",
     "telemetry:review:gate": "bun scripts/telemetry-review.ts --days 3 --gate",
+    "telemetry:chart-draw": "bun scripts/chart-draw-review.ts",
     "telemetry:client-logs": "bun scripts/client-log-review.ts",
     "telemetry:metrickit": "bun scripts/metrickit-review.ts",
     "telemetry:server-log": "bun scripts/server-log-review.ts",

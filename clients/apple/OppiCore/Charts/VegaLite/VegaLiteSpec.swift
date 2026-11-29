@@ -493,11 +493,6 @@ private struct SpecParser {
 
     let params: Set<String>
 
-    /// Vega-Lite marks the Vega engine draws instead.
-    static let laterMarks: Set<String> = ["trail", "geoshape", "image", "boxplot"]
-    /// Keys that compose views: allowed at the top level only.
-    static let compositionKeys: Set<String> = ["facet", "spec", "concat", "hconcat", "vconcat", "columns"]
-
     static func lines(_ json: OrderedJSON) -> String? {
         switch json {
         case .string(let text): return text
@@ -511,7 +506,7 @@ private struct SpecParser {
         var view = Spec.View()
         for field in fields {
             let key = field.key
-            if Self.compositionKeys.contains(key) {
+            if VegaLiteSubset.compositionKeys.contains(key) {
                 guard top else { throw .outside("nests `\(key)` in a composed view") }
                 continue
             }
@@ -937,7 +932,7 @@ private struct SpecParser {
         default: throw .invalid("mark must be a name or an object")
         }
         guard let type = Spec.MarkType(rawValue: typeName) else {
-            if Self.laterMarks.contains(typeName) { throw .outside("uses the `\(typeName)` mark") }
+            if VegaLiteSubset.laterMarks.contains(typeName) { throw .outside("uses the `\(typeName)` mark") }
             throw .invalid("unknown mark `\(typeName)`")
         }
         var mark = Spec.Mark(type: type)

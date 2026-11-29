@@ -63,6 +63,12 @@ enum VegaLiteDrawing: Equatable, Sendable {
         guard case .native(let chart) = self else { return nil }
         return chart
     }
+
+    /// The scene, when the Vega engine drew it.
+    var scene: VegaScene? {
+        guard case .scene(let scene) = self else { return nil }
+        return scene
+    }
 }
 
 /// A laid-out chart: its size and what to draw, in order.

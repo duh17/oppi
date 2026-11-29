@@ -8,6 +8,7 @@ From `server/`:
 
 ```bash
 npm run telemetry:review -- --days 1 --wide   # also --http, --models
+npm run telemetry:chart-draw -- --days 7 --release-only   # how charts drew: path shares, fallback reasons, draw and engine times
 npm run telemetry:client-logs -- --days 1 --limit 30
 npm run telemetry:metrickit -- --days 14 --limit 50
 npm run telemetry:server-log -- --days 1 --limit 30
@@ -110,7 +111,7 @@ User-visible wait time. Do not put full agent work duration in this group.
 | `app.fresh_content_lag` | How long until the timeline showed fresh content after connecting? | `duration_ms` ms<br>`cached` bool | `reason`*: `cache_hit`, `conversation_stream`, `reconnect_conversation_stream`, `reconnect_no_gap`, `reconnect_applied`, `reconnect_full_reload_scheduled`, `stream_seq`, `history_empty`, `history_applied_empty`, `history_deferred_to_live`, `history_unchanged`, `history_applied`, `history_replayed`, `history_first_message_fallback`<br>`transport`: `paired`, `lan`, `unix` | SLO `duration_ms` TM99 ≤ 1000 |
 | `app.session_switch` | How long from tapping a session row until chat content was visible? | `duration_ms` ms<br>`cached` bool | none | emit `duration_ms` < 60000<br>SLO `duration_ms` TM99 ≤ 600 |
 | `app.trace_fetch` | How long did fetching and decoding a trace page take? | `duration_ms` ms<br>`trace_events` count (optional) | `status`*: `ok`, `error`<br>`error_kind` | SLO `duration_ms` TM99 ≤ 1500 when status=ok |
-| `app.chart_load` | How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? Cached charts and cancelled preparations are not recorded. | `duration_ms` ms | `result`*: `native`, `engine`, `fallback`<br>`reason`: `invalid_content`, `unsupported_content`, `over_budget`, `file_unavailable`, `engine_busy` | none |
+| `app.chart_load` | How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? For an engine chart, engine_ms is the engine's run and cold is 1 when the preparation had to load the engine first. Cached charts and cancelled preparations are not recorded, so each engine run counts once. | `duration_ms` ms<br>`engine_ms` ms (optional)<br>`cold` bool (optional) | `result`*: `native`, `engine`, `fallback`<br>`reason`: `invalid_content`, `unsupported_content`, `over_budget`, `file_unavailable`, `engine_busy` | none |
 | `app.embed_file_read` | How did reading a file a document draws go: a chart's or embedded table's data, an embedded map, or a 3D model? duration_ms includes the retries a file being written needed (retries). note_folder is 1 when the workspace root had no such file and the note's own folder was read instead; status then says whether that found it. Cancelled reads are not recorded. | `duration_ms` ms<br>`retries` count (optional)<br>`note_folder` bool (optional) | `embed_kind`*<br>`status`*: `ok`, `error`<br>`reason`: `not_found`, `refused`, `other` | none |
 | `app.workspace_load` | How long until the workspace screen was usable? | `duration_ms` ms | `load_path`*: `open`, `return_from_chat` | emit `duration_ms` < 60000<br>SLO `duration_ms` TM99 ≤ 1000 |
 
@@ -269,11 +270,12 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 
 #### Feature Use
 
-Opens of features that have no other usage signal: evidence for keep-or-cut decisions, not health.
+How often a feature with no usage signal of its own is used: evidence for keep-or-cut decisions, not health.
 
 | Event | Answers | Fields | Tags | Emit, storage, SLO |
 | --- | --- | --- | --- | --- |
 | `app.feature_open` | Was a feature with no other usage signal opened or turned on? One event per open or activation (a sheet, screen, or mode opening, a reader task edit, a key command run, an unlock prompt), never per frame or redraw. | none | `feature`* | none |
+| `app.chart_draw` | How was a distinct chart drawn — natively, through the Vega engine, or as its fallback card — where, how long the draw took, and how many rows and which marks it drew? One event per chart applied to a block, once per surface per app run: never per frame, scroll, cell reuse, resize, data refresh, title rewrite, or selection. The engine's own time is app.chart_load's. | `draw_ms` ms | `draw_path`*<br>`chart_source`*<br>`surface`*<br>`fallback_reason`<br>`chart_rows` (bucket)<br>`chart_marks` | none |
 
 <!-- telemetry-catalog:end -->
 

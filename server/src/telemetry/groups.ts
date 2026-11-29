@@ -50,7 +50,7 @@ export const GROUPS = {
   },
   usage: {
     label: "Feature Use",
-    note: "Opens of features that have no other usage signal: evidence for keep-or-cut decisions, not health.",
+    note: "How often a feature with no usage signal of its own is used: evidence for keep-or-cut decisions, not health.",
   },
 } as const satisfies Readonly<Record<string, { label: string; note: string }>>;
 

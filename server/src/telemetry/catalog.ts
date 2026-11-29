@@ -149,6 +149,15 @@ const SIZE_BUCKETS = [
   { name: "over_200kb" },
 ] as const satisfies readonly BucketEdge[];
 
+/** Chart rows: a few points, a dashboard's months, a file's rows, up to the caps. */
+const ROW_BUCKETS = [
+  { name: "under_10", below: 10 },
+  { name: "under_100", below: 100 },
+  { name: "under_1k", below: 1_000 },
+  { name: "under_10k", below: 10_000 },
+  { name: "over_10k" },
+] as const satisfies readonly BucketEdge[];
+
 const TAGS = {
   status: {
     kind: "enum",
@@ -679,6 +688,35 @@ const TAGS = {
     description:
       "What a document read for a block: a chart's or embedded table's data file, an embedded map, or a 3D model.",
   },
+  draw_path: {
+    kind: "enum",
+    values: ["native", "engine", "card"],
+    description:
+      "Which renderer drew a chart block: the native renderer, the bundled Vega engine, or neither (the block showed its fallback card).",
+  },
+  chart_source: {
+    kind: "enum",
+    values: ["vega_lite", "mermaid"],
+    description:
+      "Which fence a chart block came from: a `vega-lite` spec, or a Mermaid chart kind (`pie`, `xychart`, `quadrantChart`) translated to a Vega-Lite spec.",
+  },
+  chart_rows: {
+    kind: "bucket",
+    source: "count",
+    buckets: ROW_BUCKETS,
+    description:
+      "Size class of the rows a chart block drew: the largest table a native chart draws, or the rows an engine chart inlined.",
+  },
+  chart_marks: {
+    kind: "name",
+    description:
+      "Mark kinds a chart block drew, joined with `/` for a multi-layer chart, from the subset's mark vocabulary and the engine's own mark types.",
+  },
+  fallback_reason: {
+    kind: "name",
+    description:
+      "Why a chart block did not draw natively: one of the app's reason kinds (`invalid_json`, `file_unreadable`, …), or the subset key the spec went outside (`mark:geoshape`, `transform:loess`). Never spec text, a field name, a title, or data.",
+  },
   feature: {
     kind: "enum",
     values: [
@@ -878,9 +916,9 @@ const EVENTS = {
   },
   "app.chart_load": {
     description:
-      "How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? Cached charts and cancelled preparations are not recorded.",
+      "How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? For an engine chart, engine_ms is the engine's run and cold is 1 when the preparation had to load the engine first. Cached charts and cancelled preparations are not recorded, so each engine run counts once.",
     group: "ux",
-    fields: { duration_ms: "ms" },
+    fields: { duration_ms: "ms", engine_ms: OPT_MS, cold: OPT_BOOL },
     tags: {
       result: { required: true, values: ["native", "engine", "fallback"] },
       reason: {
@@ -1486,6 +1524,22 @@ const EVENTS = {
     group: "usage",
     fields: {},
     tags: { feature: { required: true } },
+  },
+  // Temporary: evidence for whether the bundled Vega engine (and its bundle) can go. Goes
+  // once the engine is cut or kept.
+  "app.chart_draw": {
+    description:
+      "How was a distinct chart drawn — natively, through the Vega engine, or as its fallback card — where, how long the draw took, and how many rows and which marks it drew? One event per chart applied to a block, once per surface per app run: never per frame, scroll, cell reuse, resize, data refresh, title rewrite, or selection. The engine's own time is app.chart_load's.",
+    group: "usage",
+    fields: { draw_ms: "ms" },
+    tags: {
+      draw_path: { required: true },
+      chart_source: { required: true },
+      surface: { required: true },
+      fallback_reason: {},
+      chart_rows: {},
+      chart_marks: {},
+    },
   },
 
   // ─── App: device ───

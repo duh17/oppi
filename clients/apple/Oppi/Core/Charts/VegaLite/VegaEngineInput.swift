@@ -44,9 +44,9 @@ struct VegaEngineInput {
         self.requests = requests
     }
 
-    /// The spec with its data inline, as JSON text; `tables` holds each
-    /// request's rows, keyed by its `url`.
-    func spec(tables: [String: VegaLiteTable]) throws(VegaLiteFailure) -> String {
+    /// The spec with its data inline, as JSON text, and the rows it inlines;
+    /// `tables` holds each request's rows, keyed by its `url`.
+    func spec(tables: [String: VegaLiteTable]) throws(VegaLiteFailure) -> Inlined {
         let datasets = root["datasets"] as? [String: Any] ?? [:]
         var rows = datasets.values.reduce(0) { $0 + Self.rowCount($1) }
         var failure: VegaLiteFailure?
@@ -84,7 +84,14 @@ struct VegaEngineInput {
         guard let data = try? JSONSerialization.data(withJSONObject: Self.clampGenerators(rewritten)) else {
             throw .invalid(VegaLiteReason.invalidJSON.text())
         }
-        return String(decoding: data, as: UTF8.self)
+        return Inlined(spec: String(decoding: data, as: UTF8.self), rows: rows)
+    }
+
+    /// What the engine is handed for one chart: its spec, and the rows it
+    /// inlines (a file's, `values`, a `datasets` entry's, a generator's).
+    struct Inlined: Sendable {
+        let spec: String
+        let rows: Int
     }
 
     // MARK: Walking the spec

@@ -432,4 +432,45 @@ struct LiveDocumentLoaderTests {
         let later = sources.reads.dropFirst(opened)
         #expect(later.allSatisfy { $0.held })
     }
+
+    /// The chart's raster on the page (the hidden code block's toolbar icons are image views too).
+    private func chartRaster(in cell: UIView) -> UIImage? {
+        timelineAllViews(in: cell).compactMap { $0 as? NativeVegaLiteBlockView }.first.flatMap { block in
+            timelineAllViews(in: block).compactMap { ($0 as? UIImageView)?.image }.first { $0.size.width > 200 }
+        }
+    }
+
+    /// A live page's chart is one `app.chart_draw` however often its source's aged answer redraws
+    /// it (`LiveSourceRefresh` → `revalidateFiles`): a page left open must not count its charts
+    /// again on every refresh.
+    @Test(.timeLimit(.minutes(1)))
+    func aLivePagesChartCountsOneDrawAcrossItsRefreshes() async throws {
+        let sources = TestSources()
+        sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,14\n")
+        sources.answer("metrics/now", "key,value\nCPU,14%\n")
+        // Sooner than the app ever asks again, so the floor is what the test waits out.
+        sources.maxAge = 1
+        let cell = PluginScreenMarkdownCell(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let window = mount(cell)
+        defer { hideTestWindow(window) }
+        let page = try row(Self.page, loadsLiveData: true)
+        let capture = TelemetryCapture()
+        try await capture.run {
+            cell.configure(page, identifier: "screen.test.doc", access: sources.access(.notLoaded), themeID: .dark)
+            #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+                cell.layoutIfNeeded()
+                return chartRaster(in: cell) != nil
+            }, "the chart draws")
+            for value in [40, 70] {
+                let before = try #require(chartRaster(in: cell))
+                sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,\(value)\n")
+                #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+                    cell.layoutIfNeeded()
+                    return chartRaster(in: cell).map { $0 !== before } ?? false
+                }, "the aged answer redraws the chart")
+            }
+        }
+        let draws = capture.events(named: AppChartDraw.name).map { $0.tags ?? [:] }
+        #expect(draws.map { $0["surface"] } == ["plugin"], "one draw, not one per refresh: \(draws)")
+    }
 }

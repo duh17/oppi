@@ -135,6 +135,47 @@ struct VegaLiteRedrawInPlaceTests {
         #expect(redraw.settled, "the new spec draws")
         #expect(redraw.blank == nil, "the old picture stays until the new spec's is ready, not \(redraw.blank ?? "")")
     }
+
+    /// A page's chart is one draw (`app.chart_draw`) however often the page redraws it in place:
+    /// new rows, a title rewritten with a live value, and a selection that filters it each draw a
+    /// new picture and count nothing. The regression counted every one, a page's sampler tick each.
+    @Test func aChartRedrawnInPlaceCountsOneDraw() async throws {
+        let file = LiveFile("t,v\n1,4\n2,4\n3,4\n")
+        let source = source(reading: file)
+        let (block, window) = mounted()
+        defer { hideTestWindow(window) }
+        let palette = ThemeID.dark.palette
+        func spec(title: String) -> String {
+            #"{"title": "\#(title)", "data": {"url": "./load.csv"}, "height": 100, "params": [{"name": "pick", "select": {"type": "point", "fields": ["t"]}}], "transform": [{"filter": {"param": "pick", "empty": true}}], "mark": "bar", "encoding": {"x": {"field": "t", "type": "ordinal"}, "y": {"field": "v", "type": "quantitative"}}}"#
+        }
+        let capture = TelemetryCapture()
+        try await capture.run {
+            block.applyAsChart(code: spec(title: "CPU"), source: source, palette: palette, availableWidth: 390, holdsDrawnChart: true, surface: .plugin)
+            #expect(await waitForMainActorCondition(timeout: .seconds(10)) { picture(block) != nil }, "the chart draws")
+            for step in 1 ... 2 {
+                let before = try #require(picture(block))
+                file.bytes = Data("t,v\n1,\(4 + step)\n2,4\n3,4\n".utf8)
+                block.revalidateFiles()
+                #expect(await redraws(block) { picture(block).map { $0 !== before } ?? false }.settled, "new rows draw")
+            }
+            for step in 1 ... 2 {
+                block.applyAsChart(
+                    code: spec(title: "CPU · \(step)%"), source: source, palette: palette, availableWidth: 390,
+                    holdsDrawnChart: true, surface: .plugin
+                )
+                #expect(await redraws(block) { block.accessibilityLabel == "Chart: CPU · \(step)%" }.settled, "the new title draws")
+            }
+            let before = try #require(picture(block))
+            let view = try #require(timelineAllViews(in: block).compactMap { $0 as? VegaLiteChartInteractionView }.first)
+            let chart = try #require(view.layout?.interaction)
+            let bar = try #require(chart.indexes[0]?.nearest(to: CGPoint(x: chart.plot.midX, y: chart.plot.midY)))
+            view.tap(at: bar.point)
+            #expect(view.selections["pick"] != nil, "the tap selects a bar")
+            #expect(await redraws(block) { picture(block).map { $0 !== before } ?? false }.settled, "the selection filters the chart")
+        }
+        let draws = capture.events(named: AppChartDraw.name)
+        #expect(draws.count == 1, "one draw, not one per redraw: \(draws.map { $0.tags ?? [:] })")
+    }
 }
 
 /// A host file a test rewrites between reads, versioned by its bytes; `missing` answers 404.

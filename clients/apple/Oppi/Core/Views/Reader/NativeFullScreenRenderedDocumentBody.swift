@@ -48,6 +48,9 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
     /// The current layout outlived the turn that built it, so it has been on
     /// screen; width changes in that turn are still the first layout.
     private var mermaidLayoutHasBeenOnScreen = false
+    /// The chart this body opened with counts its first layout for `app.chart_draw`;
+    /// a new width, a hidden series, a highlight or a selection lays out the same draw.
+    private var countsChartDraw = false
     #if DEBUG
     private(set) var debugMermaidLayoutCountForTesting = 0
     #endif
@@ -86,6 +89,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
                 diagramSource = (.mermaid(text), palette.renderTheme)
             } else if case .vegaLite(let document) = content {
                 diagramSource = (.vegaLite(document), palette.renderTheme)
+                countsChartDraw = true
             }
             let zoomable = ZoomableGraphicalView(size: CGSize(width: 1, height: 1), draw: { _, _ in })
             mermaidPicker = zoomable
@@ -220,6 +224,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
             // A chart lays out off the main thread; charts take no Visual Markup.
             // The canvas draws the still layers; the interaction draws the rest.
             chartLayoutTask?.cancel()
+            let started = ContinuousClock.now
             chartLayoutTask = Task { [weak self, weak zoomable] in
                 let layout = await Task.detached(priority: .userInitiated) { () -> ChartLayoutBox? in
                     let layout = DocumentRenderPipeline.layoutGraphical(
@@ -230,6 +235,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
                     return ChartLayoutBox(size: layout.size, draw: layout.draw, chart: chart)
                 }.value
                 guard !Task.isCancelled, let self, let layout, self.mermaidLayoutWidth == config.maxWidth else { return }
+                self.noteChartDrawn(loaded, drawMs: started.elapsedMs())
                 zoomable?.update(size: layout.size, draw: layout.draw)
                 self.chartInteraction?.configure(
                     layout: layout.chart, contentRect: CGRect(origin: .zero, size: layout.size), palette: self.palette
@@ -246,6 +252,14 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         }
         // Pick availability is known only now; let the host refresh its controls.
         zoomable.onPickStateChange?(zoomable.isPickingObjects, zoomable.hasSelection)
+    }
+
+    /// Counts the chart this body opened with (`app.chart_draw`) at its first layout. Full
+    /// screen has only the document, so a spec counts once there whatever it read from.
+    private func noteChartDrawn(_ document: VegaLiteChartDocument, drawMs: Int) {
+        guard countsChartDraw else { return }
+        countsChartDraw = false
+        ChartDrawTelemetry.record(chart: document, spec: document.source, scope: nil, surface: .fullscreen, drawMs: drawMs)
     }
 
     private func installChartInteraction(_ document: VegaLiteChartDocument, in zoomable: ZoomableGraphicalView) {

@@ -685,6 +685,43 @@ enum TelemetryTag {
         case model
     }
 
+    /// Which renderer drew a chart block: the native renderer, the bundled Vega engine, or neither (the block showed its fallback card).
+    enum DrawPath: String, Sendable, CaseIterable {
+        case native
+        case engine
+        case card
+    }
+
+    /// Which fence a chart block came from: a `vega-lite` spec, or a Mermaid chart kind (`pie`, `xychart`, `quadrantChart`) translated to a Vega-Lite spec.
+    enum ChartSource: String, Sendable, CaseIterable {
+        case vegaLite = "vega_lite"
+        case mermaid
+    }
+
+    /// Size class of the rows a chart block drew: the largest table a native chart draws, or the rows an engine chart inlined.
+    enum ChartRows: String, Sendable, CaseIterable {
+        case under10 = "under_10"
+        case under100 = "under_100"
+        case under1k = "under_1k"
+        case under10k = "under_10k"
+        case over10k = "over_10k"
+
+        /// The bucket for a measured value; edges are the server's.
+        init(count: Int) {
+            if count < 10 {
+                self = .under10
+            } else if count < 100 {
+                self = .under100
+            } else if count < 1000 {
+                self = .under1k
+            } else if count < 10000 {
+                self = .under10k
+            } else {
+                self = .over10k
+            }
+        }
+    }
+
     /// A feature that had no usage signal of its own: the session outline, a reader task edit, timed lyrics or transcript, the HTML element picker, Vim mode, the Living π scene, the Game of Life spinner, the markup canvas, a keyboard shortcut, an App Lock or scoped-lock prompt, the review-comment stash, the Herdr sheet, or device calendar events in Schedules.
     enum Feature: String, Sendable, CaseIterable {
         case outline
@@ -1047,7 +1084,7 @@ struct AppTraceFetch: TelemetryEvent {
     }
 }
 
-/// How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? Cached charts and cancelled preparations are not recorded.
+/// How long did preparing a Vega-Lite chart take, its data files read included, and did it draw natively, through the Vega engine, or show its fallback card, and why? For an engine chart, engine_ms is the engine's run and cold is 1 when the preparation had to load the engine first. Cached charts and cancelled preparations are not recorded, so each engine run counts once.
 struct AppChartLoad: TelemetryEvent {
     static let name = "app.chart_load"
 
@@ -1066,15 +1103,21 @@ struct AppChartLoad: TelemetryEvent {
     }
 
     let durationMs: Double
+    let engineMs: Double?
+    let cold: Bool?
     let result: Result
     let reason: Reason?
 
     init(
         durationMs: Double,
+        engineMs: Double? = nil,
+        cold: Bool? = nil,
         result: Result,
         reason: Reason? = nil
     ) {
         self.durationMs = durationMs
+        self.engineMs = engineMs
+        self.cold = cold
         self.result = result
         self.reason = reason
     }
@@ -1082,6 +1125,8 @@ struct AppChartLoad: TelemetryEvent {
     var fieldValues: [String: Double] {
         var values: [String: Double] = [:]
         values["duration_ms"] = durationMs
+        if let engineMs { values["engine_ms"] = engineMs }
+        if let cold { values["cold"] = cold ? 1 : 0 }
         return values
     }
 
@@ -3850,6 +3895,58 @@ struct AppFeatureOpen: TelemetryEvent {
     var tagValues: [String: String] {
         var values: [String: String] = [:]
         values["feature"] = feature.rawValue
+        return values
+    }
+}
+
+/// How was a distinct chart drawn — natively, through the Vega engine, or as its fallback card — where, how long the draw took, and how many rows and which marks it drew? One event per chart applied to a block, once per surface per app run: never per frame, scroll, cell reuse, resize, data refresh, title rewrite, or selection. The engine's own time is app.chart_load's.
+struct AppChartDraw: TelemetryEvent {
+    static let name = "app.chart_draw"
+
+    let drawMs: Double
+    let drawPath: TelemetryTag.DrawPath
+    let chartSource: TelemetryTag.ChartSource
+    let surface: String
+    let fallbackReason: String?
+    let chartRows: TelemetryTag.ChartRows?
+    let chartMarks: String?
+
+    init(
+        drawMs: Double,
+        drawPath: TelemetryTag.DrawPath,
+        chartSource: TelemetryTag.ChartSource,
+        surface: String,
+        fallbackReason: String? = nil,
+        chartRows: TelemetryTag.ChartRows? = nil,
+        chartMarks: String? = nil
+    ) {
+        self.drawMs = drawMs
+        self.drawPath = drawPath
+        self.chartSource = chartSource
+        self.surface = surface
+        self.fallbackReason = fallbackReason
+        self.chartRows = chartRows
+        self.chartMarks = chartMarks
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["draw_ms"] = drawMs
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["draw_path"] = drawPath.rawValue
+        values["chart_source"] = chartSource.rawValue
+        values["surface"] = TelemetryName.sanitize(surface)
+        if let fallbackReason { values["fallback_reason"] = TelemetryName.sanitize(fallbackReason) }
+        if let chartRows { values["chart_rows"] = chartRows.rawValue }
+        if let chartMarks { values["chart_marks"] = TelemetryName.sanitize(chartMarks) }
         return values
     }
 }
