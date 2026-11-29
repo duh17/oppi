@@ -197,6 +197,78 @@ struct VegaLiteInteractionTests {
         #expect(tipped.readoutLines(layer: try #require(tipped.readoutLayer), row: 3) == ["km: 1.5", "HR: 123"])
     }
 
+    @Test func literalColoursReadEveryDetailSeriesOfTheHeldCategoryInStackOrder() throws {
+        // Colours from the data (`scale: null`) draw no legend; `detail` names the series.
+        let source = #"""
+        {"data": {"values": [
+          {"day": "Mon", "model": "opus", "color": "#d97757", "tokens": 5},
+          {"day": "Mon", "model": "sonnet", "color": "#6a9bcc", "tokens": 3},
+          {"day": "Mon", "model": "haiku", "color": "#788c5d", "tokens": 2},
+          {"day": "Tue", "model": "opus", "color": "#d97757", "tokens": 4}]},
+         "mark": "bar",
+         "encoding": {"x": {"field": "day", "type": "ordinal"}, "y": {"field": "tokens", "type": "quantitative"},
+                      "color": {"field": "color", "type": "nominal", "scale": null}, "detail": {"field": "model"}}}
+        """#
+        let interaction = layout(try prepare(source)).interaction
+        #expect(interaction.legendChips.isEmpty)
+        let layer = try #require(interaction.readoutLayer)
+        let opus = try #require(interaction.indexes[layer]?.targets.first { $0.row == 0 })
+        let card = interaction.readout(layer: layer, row: 0, at: opus.point)
+        #expect(card.header == "Mon")
+        // Top of the bar first: the stack sorts its colour field descending up y.
+        #expect(card.lines.map(\.text) == ["sonnet: 3", "haiku: 2", "opus: 5"])
+        #expect(card.lines.map(\.color) == ["#6a9bcc", "#788c5d", "#d97757"].map { VegaLiteColor(css: $0)?.cgColor })
+    }
+
+    /// Usage's daily chart: the data words each value (`label`) for a finger,
+    /// where the axis shortens its ticks to `$12` or `45M`.
+    @Test func aDetailSeriesReadsItsValueFromTheRowsTooltipWords() throws {
+        let source = #"""
+        {"data": {"values": [
+          {"day": "2026-11-24", "model": "claude-opus-4-5", "color": "#d97757", "value": 12.3, "label": "$12.30"},
+          {"day": "2026-11-24", "model": "claude-sonnet-4-5", "color": "#6a9bcc", "value": 4.05, "label": "$4.05"},
+          {"day": "2026-11-24", "model": "gpt-5.1", "color": "#10a37f", "value": 1.5, "label": "$1.50"},
+          {"day": "2026-11-25", "model": "claude-opus-4-5", "color": "#d97757", "value": 8, "label": "$8.00"}]},
+         "height": 220, "mark": "bar",
+         "encoding": {
+          "x": {"field": "day", "type": "ordinal", "timeUnit": "yearmonthdate", "title": null, "scale": {"paddingInner": 0.3}, "axis": {"format": "%b %d", "labelAngle": 0}},
+          "y": {"field": "value", "type": "quantitative", "aggregate": "sum", "stack": "zero", "title": null,
+                "axis": {"labelExpr": "datum.value >= 1e9 ? format(datum.value / 1e9, '.1f') + 'B' : datum.value >= 1e6 ? format(datum.value / 1e6, '.0f') + 'M' : datum.value >= 1e4 ? format(datum.value / 1e3, '.0f') + 'K' : datum.label"}},
+          "color": {"field": "color", "type": "nominal", "scale": null},
+          "detail": {"field": "model", "type": "nominal"},
+          "order": {"field": "model", "type": "ordinal"},
+          "tooltip": [{"field": "day", "type": "temporal", "format": "%a, %b %d", "title": null},
+                      {"field": "model", "type": "nominal", "title": null}, {"field": "label", "type": "nominal", "title": null}]}}
+        """#
+        let interaction = layout(try prepare(source)).interaction
+        let layer = try #require(interaction.readoutLayer)
+        let opus = try #require(interaction.indexes[layer]?.targets.first { interaction.readoutLines(layer: layer, row: $0.row).contains("$12.30") })
+        let card = interaction.readout(layer: layer, row: opus.row, at: opus.point)
+        #expect(card.header == "Nov 24")
+        #expect(card.lines.map(\.text) == ["gpt-5.1: $1.50", "claude-sonnet-4-5: $4.05", "claude-opus-4-5: $12.30"])
+    }
+
+    @Test func aDetailStackReadsTopFirstBesideAnotherLayersLegend() throws {
+        let source = #"""
+        {"data": {"values": [
+          {"day": "Mon", "model": "opus", "color": "#d97757", "tokens": 12, "week": "w1"},
+          {"day": "Mon", "model": "sonnet", "color": "#6a9bcc", "tokens": 4, "week": "w2"},
+          {"day": "Mon", "model": "haiku", "color": "#788c5d", "tokens": 2, "week": "w2"}]},
+         "encoding": {"x": {"field": "day", "type": "ordinal"}},
+         "layer": [
+          {"mark": "bar", "encoding": {"y": {"field": "tokens", "type": "quantitative"},
+            "color": {"field": "color", "type": "nominal", "scale": null}, "detail": {"field": "model"}, "order": {"field": "model", "type": "ordinal"}}},
+          {"mark": "point", "encoding": {"y": {"field": "tokens", "type": "quantitative"}, "fill": {"field": "week", "type": "nominal"}}}
+         ]}
+        """#
+        let interaction = layout(try prepare(source)).interaction
+        #expect(interaction.legendChips.map(\.label) == ["w1", "w2"])
+        let opus = try #require(interaction.indexes[0]?.targets.first { $0.row == 0 })
+        let card = interaction.readout(layer: 0, row: 0, at: opus.point)
+        // The bars stack by model, A to Z up the column: sonnet on top.
+        #expect(card.lines.prefix(3).map(\.text) == ["sonnet: 4", "opus: 12", "haiku: 2"])
+    }
+
     // MARK: Links
 
     @MainActor

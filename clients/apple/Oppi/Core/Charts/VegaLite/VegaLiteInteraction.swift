@@ -312,13 +312,20 @@ struct VegaLiteInteraction: Sendable {
         let indexes = indexes
         for index in seriesLayers {
             guard let targets = indexes[index]?.targets else { continue }
-            var rows: [VegaLiteValue: [Int]] = [:]
+            var marks: [VegaLiteValue: [VegaLiteHitIndex.Target]] = [:]
             var drawnAt: [Int: CGPoint] = [:]
             for target in targets {
                 drawnAt[target.row] = target.point
-                if let category = model.categoryValue(layer: index, row: target.row) { rows[category, default: []].append(target.row) }
+                if let category = model.categoryValue(layer: index, row: target.row) { marks[category, default: []].append(target) }
             }
-            maps.rows[index] = rows
+            if model.readsInStackOrder(index) {
+                // Across the category axis: top first up a column, left first along a bar.
+                let across: Spec.Channel = model.categoryChannel(index) == .x ? .y : .x
+                for category in marks.keys {
+                    marks[category]?.sort { Self.along($0.point, across) < Self.along($1.point, across) }
+                }
+            }
+            maps.rows[index] = marks.mapValues { $0.map(\.row) }
             maps.points[index] = drawnAt
         }
         return maps

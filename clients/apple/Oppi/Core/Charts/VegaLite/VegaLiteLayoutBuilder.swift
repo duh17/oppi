@@ -39,7 +39,7 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     var smallSize: CGFloat { fontSize * 0.85 }
     var contentWidth: CGFloat { width - Axis.outerMargin * 2 }
 
-    private var stacks: [Int: VegaLiteStack] = [:]
+    private(set) var stacks: [Int: VegaLiteStack] = [:]
     private var back: [Item] = []
     private var marks: [Item] = []
     var front: [Item] = []
@@ -418,13 +418,19 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
     /// layer that does not colour by it, the legend field's value (a pie's
     /// labels, a line's points), so a hidden series leaves nothing behind.
     func seriesValue(_ index: Int, _ row: [VegaLiteValue]) -> VegaLiteValue? {
-        guard let seriesKey else { return nil }
-        for channel in [Spec.Channel.color, .fill, .stroke] where chart.layers[index].encoding[channel] != nil {
-            let group = chart.independentScales.contains(channel) ? index : 0
-            if VegaLiteScales.Key(channel: channel, group: group) == seriesKey { return read(channel, index, row)?.value }
-        }
+        guard seriesKey != nil else { return nil }
+        if let channel = seriesChannel(index) { return read(channel, index, row)?.value }
         guard let seriesField, chart.layers[index].table.column(seriesField) != nil else { return nil }
         return chart.layers[index].table.value(row, seriesField)
+    }
+
+    /// The layer's colour channel that draws the series legend, if any.
+    func seriesChannel(_ index: Int) -> Spec.Channel? {
+        guard let seriesKey else { return nil }
+        return [Spec.Channel.color, .fill, .stroke].first { channel in
+            let group = chart.independentScales.contains(channel) ? index : 0
+            return chart.layers[index].encoding[channel] != nil && VegaLiteScales.Key(channel: channel, group: group) == seriesKey
+        }
     }
 
     private func isHiddenSeries(_ index: Int, _ row: [VegaLiteValue]) -> Bool {

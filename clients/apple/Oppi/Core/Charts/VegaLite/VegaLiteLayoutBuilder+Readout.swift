@@ -73,9 +73,13 @@ extension VegaLiteLayoutBuilder {
     }
 
     /// One series' line in a readout: its colour, its name (the legend's
-    /// label, else the measure's title), and its value, formatted as the
-    /// layer's `tooltip` formats that field, else as its axis. A band (an
-    /// area from y to y2, an error band) reads as its range.
+    /// label, the `detail` values, else the measure's title), and its value,
+    /// formatted as the layer's `tooltip` formats that field, else as its
+    /// axis. A band (an area from y to y2, an error band) reads as its range.
+    /// A series `detail` names reads its value from the row's other `tooltip`
+    /// fields when there are any: such a chart has no legend, and its axis
+    /// format is often too short for one value (`45M` for 45.2M).
+    /// Legend series keep the measure.
     func seriesLine(layer index: Int, row r: Int) -> (color: CGColor, text: String)? {
         let layer = chart.layers[index]
         guard layer.table.rows.indices.contains(r), !finalScales.isEmpty else { return nil }
@@ -93,18 +97,62 @@ extension VegaLiteLayoutBuilder {
         if layer.mark.type == .area, let end = layer.encoding[measure == .y ? .y2 : .x2]?.field, let endField = end.field {
             text += "–" + formatted(endField, def)
         }
-        let name: String? = if let series = seriesValue(index, row) {
-            legendChips.first { $0.value == series }?.label ?? series.string
+        let details = detailSeriesFields(index)
+        let name: String?
+        if !details.isEmpty {
+            name = details.compactMap { def in def.field.map { textValue(layer.table.value(row, $0), def: def) } }.joined(separator: " · ")
+            if let words = tooltipWords(layer: index, row: row, besides: details) { text = words }
+        } else if let series = seriesValue(index, row) {
+            name = legendChips.first { $0.value == series }?.label ?? series.string
         } else {
-            Self.title(def)
+            name = Self.title(def)
         }
         let (fill, stroke) = colors(index, row, scales: scales(index))
         return (layer.mark.type == .line ? stroke : fill, name.map { "\($0): \(text)" } ?? text)
     }
 
     /// Whether the chart has series a readout card lists side by side: a
-    /// series legend, or more than one layer of values.
-    var hasSeries: Bool { seriesKey != nil }
+    /// series legend names them, or a layer's `detail` does.
+    var hasSeries: Bool {
+        seriesKey != nil || chart.layers.indices.contains { isSeriesLayer($0) && !detailSeriesFields($0).isEmpty }
+    }
+
+    /// The fields that name a layer's series when its colour comes from the
+    /// data as is (`scale: null`): Vega-Lite draws no legend for such a
+    /// colour, so the `detail` fields, which group its marks, name them.
+    /// Without a legend there are no chips, so these series never hide.
+    /// A layer whose own colour draws the series legend has none: the legend names them.
+    func detailSeriesFields(_ index: Int) -> [Spec.FieldDef] {
+        let layer = chart.layers[index]
+        let literal = [Spec.Channel.color, .fill, .stroke].contains { channel in
+            guard let def = layer.encoding[channel]?.field else { return false }
+            return def.field != nil && def.scale == nil
+        }
+        guard literal, seriesChannel(index) == nil else { return [] }
+        return layer.detail.filter { $0.field != nil }
+    }
+
+    /// A row's `tooltip` fields as its tooltip words them, less those the
+    /// card already says (the category in its header, the series' name);
+    /// nil when the layer has no others.
+    private func tooltipWords(layer index: Int, row: [VegaLiteValue], besides naming: [Spec.FieldDef]) -> String? {
+        let layer = chart.layers[index]
+        let shown = (layer.encoding[categoryChannel(index)].map { [$0.field] } ?? []) + naming
+        let said = Set(shown.flatMap { [$0.field, $0.sourceField].compactMap(\.self) })
+        let words = layer.tooltip.compactMap { def -> String? in
+            guard let field = def.field, !said.contains(field), !(def.sourceField.map(said.contains) ?? false) else { return nil }
+            let text = textValue(layer.table.value(row, field), def: def)
+            return Self.title(def).map { "\($0): \(text)" } ?? text
+        }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    /// Whether a series readout lists a layer's rows at one category as its
+    /// stack draws them, top (or left) first: a stack of series no legend
+    /// orders. A legend's series read in their rows' order.
+    func readsInStackOrder(_ index: Int) -> Bool {
+        stacks[index] != nil && !detailSeriesFields(index).isEmpty
+    }
 
     /// The bin a row of a binned layer is in, with what it bins: `40–50 km`,
     /// the ends formatted to the bins' step.
