@@ -94,7 +94,13 @@ export interface StreamingSttOptions {
   model: string;
 }
 
-export type SttSessionCreateErrorCategory = "http_error" | "invalid_response" | "network" | "auth";
+export type SttSessionCreateErrorCategory =
+  | "http_error"
+  | "invalid_response"
+  | "network"
+  | "auth"
+  /** The speech service answers but has no realtime route: a Yuwp from before Live Voice. */
+  | "realtime_unsupported";
 
 /**
  * What the user reads when speech recognition cannot start. Dictation and Live Voice pass
@@ -110,6 +116,10 @@ function sttSessionCreateMessage(category: SttSessionCreateErrorCategory, status
       return `Speech recognition could not start${status !== undefined ? ` (HTTP ${status})` : ""}. Try again.`;
     case "invalid_response":
       return "Speech recognition got an unexpected reply from the speech service. Check that it is up to date.";
+    case "realtime_unsupported":
+      // The call's composer shows about 28 characters on an iPhone, so the first sentence is
+      // the whole fix; retrying cannot help.
+      return "Update Yuwp for Live Voice. This Yuwp has no Live Voice endpoint.";
   }
 }
 

@@ -434,7 +434,11 @@ describe("realtime transcription client", () => {
       });
       const failure = await oldClient.start(recorder().events).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(SttSessionCreateError);
-      expect(failure).toMatchObject({ category: "http_error", status: 404 });
+      expect(failure).toMatchObject({ category: "realtime_unsupported", status: 404 });
+      // The caller reads the fix, not a retry that cannot help.
+      const message = (failure as SttSessionCreateError).message;
+      expect(message).toMatch(/^Update Yuwp for Live Voice\./);
+      expect(message).not.toMatch(/try again/i);
     } finally {
       await new Promise<void>((resolve) => old.close(() => resolve()));
     }

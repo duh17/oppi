@@ -90,6 +90,7 @@ oppi server restart
 
 - Dictation and read aloud need a restart. Live Voice reads its config at each call.
 - An HTTP backend counts as reachable when its origin answers any HTTP response, so a wrong path still reads **Ready** and a wrong port reads **Not reachable**. A cloud backend reads **Ready** once it has a credential.
+- Live Voice on `yuwp` checks Yuwp's Live Voice route (`/v1/realtime`) instead of the origin. A Yuwp from before that route still serves dictation, but Live Voice reads **Not reachable** with "Update Yuwp" until Yuwp is updated.
 - When the server offers no dictation backend, the mic records on-device even with the engine set to **Server**.
 - A voice extension reads its own endpoint from `runtimeEnv`, for example `oppi config set runtimeEnv.TTS_BASE_URL http://127.0.0.1:7937`.
 

@@ -1,0 +1,1 @@
+- **Client:** **End** on a Live Voice call ends it on the server too. Before, the hang-up could be lost as the call's connection closed, so the call kept running and the next call on that session rejoined it instead of starting fresh.

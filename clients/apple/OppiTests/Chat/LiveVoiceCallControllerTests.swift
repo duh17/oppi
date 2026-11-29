@@ -174,7 +174,7 @@ struct LiveVoiceCallControllerTests {
         #expect(keepalives.count >= 3)
     }
 
-    @Test("End ends the call and restores the composer")
+    @Test("End reaches the server before the call's socket closes, so the server ends the call")
     func endEndsCall() async throws {
         let harness = try await startedHarness()
         harness.channel.emit(
@@ -184,6 +184,8 @@ struct LiveVoiceCallControllerTests {
 
         await harness.controller.end()
 
+        // The channel drops sends once its socket is gone: an end sent after that never reaches
+        // the server, which then keeps the call running, detached, for the next start to rejoin.
         #expect(sentTypes(harness.channel.sent).last == "voice_call_end")
         let ended = leasePayload(harness.channel.sent.last)
         #expect(ended?.0 == "call-end")
@@ -598,6 +600,11 @@ struct LiveVoiceCallControllerTests {
         #expect(harness.controller.lastError == "Session not found: sess-1")
         #expect(harness.channel.closed)
         #expect(!harness.audio.isCapturing)
+        #expect(harness.failureLog.entries == [[
+            "reason": "Session not found: sess-1",
+            "stage": "in_call",
+            "call_id": "call-1",
+        ]])
     }
 
     @Test("The call stream ending for good ends the call, stops capture, and says why")
@@ -797,12 +804,19 @@ struct LiveVoiceCallControllerTests {
         #expect(harness.controller.lastError == "Speech recognition could not start (HTTP 404). Try again.")
         #expect(harness.controller.composerStatus == "Speech recognition could not start (HTTP 404). Try again.")
         #expect(harness.controller.holdsComposer)
+        // The phone keeps the reason the one-line composer may cut short.
+        #expect(harness.failureLog.entries == [[
+            "reason": "Speech recognition could not start (HTTP 404). Try again.",
+            "stage": "starting",
+        ]])
 
         await harness.controller.end()
 
         #expect(harness.controller.lastError == nil)
         #expect(!harness.controller.holdsComposer)
         #expect(harness.channel.closed)
+        // Hanging up a failed call is not another failure.
+        #expect(harness.failureLog.entries.count == 1)
     }
 
     @Test("A rejected re-sent start fails the call with the server's reason instead of hanging")
@@ -829,6 +843,7 @@ struct LiveVoiceCallControllerTests {
         let audio = FakeLiveVoiceAudioOwner()
         let memory = FakeLiveVoiceSessionMemory()
         let clock = TestClock()
+        let failureLog = FailureLog()
         let controller = LiveVoiceCallController(
             channel: channel,
             audio: audio,
@@ -836,7 +851,8 @@ struct LiveVoiceCallControllerTests {
             serverKey: "server-1",
             clientCallId: "client-call-1",
             keepAliveInterval: keepAliveInterval,
-            now: { clock.now }
+            now: { clock.now },
+            logFailure: { failureLog.entries.append($0) }
         )
         let startTask = Task { await controller.start(sessionId: "sess-1", routeScope: .workspace("ws-1")) }
         await waitUntil { !channel.opened.isEmpty }
@@ -848,6 +864,7 @@ struct LiveVoiceCallControllerTests {
             audio: audio,
             memory: memory,
             clock: clock,
+            failureLog: failureLog,
             startTask: startTask
         )
     }
@@ -934,6 +951,7 @@ private struct Harness {
     let audio: FakeLiveVoiceAudioOwner
     let memory: FakeLiveVoiceSessionMemory
     let clock: TestClock
+    let failureLog: FailureLog
     let startTask: Task<Void, Never>
 }
 
@@ -941,6 +959,12 @@ private struct Harness {
 @MainActor
 private final class TestClock {
     var now: TimeInterval = 1_000
+}
+
+/// What the controller reported as failed calls, in order.
+@MainActor
+private final class FailureLog {
+    var entries: [[String: String]] = []
 }
 
 @MainActor
@@ -1027,6 +1051,7 @@ final class FakeLiveVoiceCallChannel: LiveVoiceCallChannel {
     func open(sessionId: String, routeScope: SessionRouteScope) -> AsyncStream<ServerMessage> {
         opened.append(OpenedStream(sessionId: sessionId, routeScope: routeScope))
         closed = false
+        let socket = opened.count
         return AsyncStream { continuation in
             self.continuation = continuation
             let queued = pending
@@ -1034,10 +1059,21 @@ final class FakeLiveVoiceCallChannel: LiveVoiceCallChannel {
             for message in queued {
                 continuation.yield(message)
             }
+            // As in ServerConnectionLiveVoiceChannel, the socket goes with its stream's reader: a
+            // cancelled reader disconnects it on the main actor, unless a newer socket replaced it.
+            continuation.onTermination = { [weak self] termination in
+                guard case .cancelled = termination else { return }
+                Task { @MainActor in
+                    guard let self, self.opened.count == socket else { return }
+                    self.closed = true
+                }
+            }
         }
     }
 
     func send(_ message: ClientMessage) async throws {
+        // A real send waits on the socket, so a disconnect already under way lands first.
+        await Task.yield()
         // Match ServerConnectionLiveVoiceChannel: close() drops the client, so a
         // later send is a no-op instead of an append.
         guard !closed else { return }

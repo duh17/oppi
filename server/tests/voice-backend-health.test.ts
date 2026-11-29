@@ -293,8 +293,10 @@ describe("voice backend health in GET /server/info", () => {
     expect(tts.requests()).toBe(2);
   });
 
-  it("shares one in-flight probe across readers and features on the same origin", async () => {
-    const asr = await backend((_req, res) => {
+  it("shares one in-flight probe per probed URL across readers and refreshes", async () => {
+    const probed: string[] = [];
+    const asr = await backend((req, res) => {
+      probed.push(req.url ?? "");
       setTimeout(() => res.end("ok"), 50);
     });
     const owner = health({
@@ -308,7 +310,8 @@ describe("voice backend health in GET /server/info", () => {
       expect(feature(info, "liveVoice").state).toBe("checking");
     }
     await Promise.all([owner.refresh(), owner.refresh()]);
-    expect(asr.requests()).toBe(1);
+    // Dictation probes the origin, Live Voice its realtime route: one probe each.
+    expect(probed.sort()).toEqual(["/", "/v1/realtime?intent=transcription"]);
 
     const settled = await serverInfo(owner);
     expect(settled.capabilities).toEqual({
@@ -419,6 +422,53 @@ describe("voice backend health in GET /server/info", () => {
     // Without `tts` a local call runs silent, so listening alone is enough.
     delete voiceConfig.tts;
     expect(feature(await serverInfo(owner), "liveVoice").state).toBe("ready");
+  });
+
+  it("does not offer local Live Voice on a Yuwp without the realtime route", async () => {
+    let hasRealtime = false;
+    const yuwp = await backend((req, res) => {
+      // A Yuwp with the route answers a plain GET with 426 (upgrade required); one from
+      // before it 404s the route and still serves dictation.
+      if (req.url?.startsWith("/v1/realtime") && hasRealtime) res.writeHead(426);
+      else res.writeHead(404);
+      res.end();
+    });
+    let now = 0;
+    const owner = health(
+      {
+        loaded: { asr: { sttEndpoint: yuwp.url } },
+        // A `/v1` suffix and credentials in the endpoint still probe the one route.
+        voice: {
+          asr: {
+            liveVoiceBackend: "yuwp",
+            sttEndpoint: `http://user:secret@127.0.0.1:${yuwp.port}/v1`,
+          },
+        },
+      },
+      { now: () => now, ttlMs: 15_000 },
+    );
+    await owner.refresh();
+
+    const old = await serverInfo(owner);
+    expect(feature(old, "liveVoice")).toMatchObject({
+      state: "unreachable",
+      target: yuwp.url,
+      detail: expect.stringContaining("Update Yuwp"),
+    });
+    expect(old.capabilities).toEqual({ dictationStream: { version: 1 } });
+    expect(JSON.stringify(old)).not.toContain("secret");
+
+    hasRealtime = true;
+    now = 15_000;
+    await serverInfo(owner);
+    await owner.refresh();
+    const updated = await serverInfo(owner);
+    expect(feature(updated, "liveVoice")).toMatchObject({ state: "ready", target: yuwp.url });
+    expect(feature(updated, "liveVoice").detail).toBeUndefined();
+    expect(updated.capabilities).toEqual({
+      dictationStream: { version: 1 },
+      liveVoice: { version: 1 },
+    });
   });
 
   it("follows Live Voice settings saved after the server loaded its config", async () => {

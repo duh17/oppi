@@ -139,6 +139,9 @@ final class LiveVoiceCallController {
     /// last of it was dropped (or the refusal arrived).
     @ObservationIgnored private var refusedReplyHeardAt: TimeInterval?
     @ObservationIgnored private let now: @MainActor () -> TimeInterval
+    /// Where a failed call is reported (`failClosed`): the client log, which the server
+    /// collects. Without it the phone keeps no record of why a call failed.
+    @ObservationIgnored private let logFailure: @MainActor (_ metadata: [String: String]) -> Void
 
     private struct StartWaiter {
         let generation: UInt64
@@ -153,11 +156,15 @@ final class LiveVoiceCallController {
         clientCallId: String = UUID().uuidString,
         keepAliveInterval: Duration = .seconds(10),
         microphoneAccess: @escaping @MainActor () async -> Bool = { await LiveVoiceCallController.hasMicrophoneAccess() },
-        now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        logFailure: @escaping @MainActor (_ metadata: [String: String]) -> Void = {
+            ClientLog.error("LiveVoice", "Call failed", metadata: $0, flush: true)
+        }
     ) {
         self.keepAliveInterval = keepAliveInterval
         self.microphoneAccess = microphoneAccess
         self.now = now
+        self.logFailure = logFailure
         bindsServerChannel = channel == nil
         self.channel = channel
         self.audio = audio
@@ -261,8 +268,10 @@ final class LiveVoiceCallController {
             consume(stream, generation: generation)
         }
         guard generation == startGeneration else { return }
-        if !didConfirmCall {
-            failClosed(lastError ?? "Live Voice stream is unavailable.", closeChannel: true)
+        // A failure while connecting has already failed the call closed (`lastError`); only a
+        // stream that ended without one is left to fail here.
+        if !didConfirmCall, lastError == nil {
+            failClosed("Live Voice stream is unavailable.", closeChannel: true)
         }
     }
 
@@ -283,9 +292,12 @@ final class LiveVoiceCallController {
         keepAliveTask = nil
 
         if let callState, callState.lifecycle == .active {
+            // The new generation makes `handle` ignore the server's answer to the end. The reader
+            // stays until the end is out: cancelling it closes the call's socket, which would cut
+            // the end off and leave the call running, detached, on the server.
             invalidateStartWaiter()
-            consumeTask?.cancel()
             await sendEnd(callState: callState)
+            consumeTask?.cancel()
             resetLocalCall()
             return
         }
@@ -806,6 +818,10 @@ final class LiveVoiceCallController {
     }
 
     private func failClosed(_ message: String, closeChannel: Bool) {
+        // The reason is the text the composer shows, which a one-line composer may cut short.
+        var failure = ["reason": message, "stage": didConfirmCall ? "in_call" : "starting"]
+        if let callId = callState?.callId { failure["call_id"] = callId }
+        logFailure(failure)
         lastError = message
         isLive = false
         isStarting = false

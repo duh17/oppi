@@ -121,13 +121,22 @@ export interface RealtimeTranscriptionOptions {
   pingIntervalMs?: number;
 }
 
-/** `http(s)://host:port[/prefix]` to the realtime transcription socket URL. */
-export function realtimeTranscriptionUrl(endpoint: string): string {
+/**
+ * The realtime transcription route under `http(s)://host:port[/prefix]`, still on the
+ * endpoint's own scheme. Voice backend health probes it there with a plain GET.
+ */
+export function realtimeTranscriptionRoute(endpoint: string): URL {
   const url = new URL(endpoint.trim());
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = `${url.pathname.replace(/\/+$/, "").replace(/\/v1$/i, "")}/v1/realtime`;
   url.search = "?intent=transcription";
   url.hash = "";
+  return url;
+}
+
+/** `http(s)://host:port[/prefix]` to the realtime transcription socket URL. */
+export function realtimeTranscriptionUrl(endpoint: string): string {
+  const url = realtimeTranscriptionRoute(endpoint);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();
 }
 
@@ -254,7 +263,11 @@ export class RealtimeTranscriptionClient implements LiveTranscription {
       this.failStart(
         status === 401 || status === 403
           ? new SttSessionCreateError({ category: "auth" })
-          : new SttSessionCreateError({ category: "http_error", status }),
+          : // A Yuwp from before /v1/realtime serves dictation and 404s this route.
+            new SttSessionCreateError({
+              category: status === 404 ? "realtime_unsupported" : "http_error",
+              status,
+            }),
       );
       socket.terminate();
     });

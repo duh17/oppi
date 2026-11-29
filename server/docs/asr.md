@@ -94,7 +94,7 @@ Local Live Voice (`asr.liveVoiceBackend: yuwp`) does not use the HTTP session AP
 5. At the end of the call Oppi sends `input_audio_buffer.commit` to cut what the VAD had not, waits for the items in flight, and closes the socket.
 6. Oppi pings the socket every 60 s (Yuwp closes one that receives nothing for 15 minutes). When the phone stops sending audio while an item is open (mute, hold), Yuwp's VAD cannot see the pause, so after `silence_duration_ms` without a frame Oppi sends one `input_audio_buffer.commit` for that item; `input_audio_buffer_commit_empty` in answer means it had already ended.
 
-Oppi has no silence timers of its own for Yuwp Live Voice: Yuwp's turn detection decides when a turn ends. A Yuwp without `/v1/realtime`, or one that refuses the session, fails the call's start; a socket that closes or errors mid-call ends the call.
+Oppi has no silence timers of its own for Yuwp Live Voice: Yuwp's turn detection decides when a turn ends. A Yuwp without `/v1/realtime`, or one that refuses the session, fails the call's start; a socket that closes or errors mid-call ends the call. Voice backend health sends a plain `GET` to that route: Yuwp answers 426 (upgrade required) when it serves Live Voice, and a Yuwp from before the route answers 404. On a 404 Live Voice reads `unreachable` ("Update Yuwp") and the app does not offer a call. A call that still reaches such a Yuwp fails with "Update Yuwp for Live Voice".
 
 ## Live Voice (OpenRouter)
 

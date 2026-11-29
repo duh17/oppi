@@ -8,9 +8,11 @@
  *   `XAI_API_KEY` or `OPENROUTER_API_KEY`) is `ready`, with no network probe.
  * - HTTP backends are probed with one request to the endpoint origin. Any HTTP response is
  *   reachable (a 404 from a wrong path still answers); a network error or timeout is
- *   `unreachable`. Results are cached per origin, so dictation and local Live Voice share the
- *   ASR probe, and stay fresh for `ttlMs`.
- * - Reading state never waits on the network: a cold or stale origin starts one background
+ *   `unreachable`. Results are cached per probed URL and stay fresh for `ttlMs`.
+ * - Local Live Voice listens on Yuwp's realtime route, which Yuwp added after its dictation
+ *   API, so its ASR probe is a plain GET of that route instead of the origin: a Yuwp that has
+ *   it answers 426 (upgrade required), one from before it answers 404 and is not ready.
+ * - Reading state never waits on the network: a cold or stale URL starts one background
  *   probe (concurrent readers share it) and reads `checking` until a first result exists.
  *   The server warms the cache once at start; there is no timer.
  * - Real read-aloud and Live Voice TTS requests report back (`SpeechBackendObserver`): a
@@ -21,6 +23,7 @@
 
 import { hasVoiceProviderCredential, type SttGetAuth } from "./create-stt-provider.js";
 import { isDictationStreamEnabled, resolveAsrProvider } from "./dictation-types.js";
+import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
   isSpeechEnabled,
   resolveTtsProvider,
@@ -73,9 +76,13 @@ const LABELS: Record<VoiceFeature, string> = {
 };
 const XAI_TARGET = "xAI";
 const OPENROUTER_TARGET = "OpenRouter";
+const INVALID_ENDPOINT = "Endpoint is not a valid http(s) URL";
+const NO_REALTIME_ROUTE = "This Yuwp has no Live Voice endpoint (/v1/realtime). Update Yuwp.";
 
 interface Reachability {
   reachable: boolean;
+  /** HTTP status the probe got; absent for a result a real request reported. */
+  status?: number;
   /** Network error for an unreachable origin. */
   detail?: string;
   /** Failed request against a reachable origin, cleared by the next success. */
@@ -129,26 +136,28 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     const loaded = this.deps.loadedConfig();
     const voice = this.deps.voiceConfig();
     const localLiveVoice = (voice.asr?.liveVoiceBackend ?? "yuwp") === "yuwp";
-    const endpoints = [
-      httpAsrEndpoint(loaded.asr),
-      httpTtsEndpoint(loaded.tts),
-      ...(localLiveVoice ? [voice.asr?.sttEndpoint, httpTtsEndpoint(voice.tts)] : []),
+    const probes = [
+      rootProbeUrl(httpAsrEndpoint(loaded.asr)),
+      rootProbeUrl(httpTtsEndpoint(loaded.tts)),
+      ...(localLiveVoice
+        ? [realtimeProbeUrl(voice.asr?.sttEndpoint), rootProbeUrl(httpTtsEndpoint(voice.tts))]
+        : []),
     ];
-    const origins = new Set(endpoints.flatMap((endpoint) => originOf(endpoint) ?? []));
-    await Promise.all([...origins].map((origin) => this.ensureFresh(origin)));
+    const urls = new Set(probes.flatMap((url) => url ?? []));
+    await Promise.all([...urls].map((url) => this.ensureFresh(url)));
   }
 
   // ─── SpeechBackendObserver: real read-aloud and Live Voice TTS requests ───
 
   requestSucceeded(endpoint: string): void {
-    const origin = originOf(endpoint);
-    if (origin) this.results.set(origin, { reachable: true, checkedAt: this.now() });
+    const url = rootProbeUrl(endpoint);
+    if (url) this.results.set(url, { reachable: true, checkedAt: this.now() });
   }
 
   requestFailed(endpoint: string, message: string): void {
-    const origin = originOf(endpoint);
-    if (!origin) return;
-    this.results.set(origin, {
+    const url = rootProbeUrl(endpoint);
+    if (!url) return;
+    this.results.set(url, {
       reachable: true,
       lastRequestFailure: `Last request failed: ${message}`,
       checkedAt: this.now(),
@@ -156,9 +165,9 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
   }
 
   connectFailed(endpoint: string, error: unknown): void {
-    const origin = originOf(endpoint);
-    if (!origin) return;
-    this.results.set(origin, {
+    const url = rootProbeUrl(endpoint);
+    if (!url) return;
+    this.results.set(url, {
       reachable: false,
       detail: networkErrorDetail(error),
       checkedAt: this.now(),
@@ -182,9 +191,9 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
   }
 
   /**
-   * `grok-voice` needs an xAI credential, `openrouter` an OpenRouter one. `yuwp` (the default) needs its ASR endpoint
-   * reachable and, when `tts` is configured, the voice too; without `tts` a call runs
-   * silent, so the voice is not required.
+   * `grok-voice` needs an xAI credential, `openrouter` an OpenRouter one. `yuwp` (the default)
+   * needs its ASR endpoint to serve the realtime route and, when `tts` is configured, the voice
+   * reachable too; without `tts` a call runs silent, so the voice is not required.
    */
   private async liveVoiceHealth({ asr, tts }: VoiceConfig): Promise<BackendHealth> {
     const backend = asr?.liveVoiceBackend ?? "yuwp";
@@ -195,7 +204,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     }
     const endpoint = asr?.sttEndpoint?.trim();
     if (!endpoint) return { state: "not_configured" };
-    const listening = this.httpHealth(endpoint);
+    const listening = this.realtimeHealth(endpoint);
     if (listening.state !== "ready" || !isSpeechEnabled(tts)) return listening;
     const voice = await this.speechHealth(tts);
     if (voice.state === "ready") {
@@ -236,43 +245,58 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
 
   private httpHealth(endpoint: string): BackendHealth {
     const origin = originOf(endpoint);
-    if (!origin) {
-      // No target: an unparsed string may carry credentials (`ws://user:token@host`).
-      return { state: "unreachable", detail: "Endpoint is not a valid http(s) URL" };
+    // No target: an unparsed string may carry credentials (`ws://user:token@host`).
+    if (!origin) return { state: "unreachable", detail: INVALID_ENDPOINT };
+    return this.probedHealth(`${origin}/`, origin);
+  }
+
+  /** Local Live Voice's ears: Yuwp's realtime route, which a Yuwp from before it 404s. */
+  private realtimeHealth(endpoint: string): BackendHealth {
+    const origin = originOf(endpoint);
+    const url = realtimeProbeUrl(endpoint);
+    if (!origin || !url) return { state: "unreachable", detail: INVALID_ENDPOINT };
+    const health = this.probedHealth(url, origin);
+    if (health.state === "ready" && this.results.get(url)?.status === 404) {
+      return { ...health, state: "unreachable", detail: NO_REALTIME_ROUTE };
     }
-    void this.ensureFresh(origin);
-    const result = this.results.get(origin);
-    if (!result) return { state: "checking", target: origin };
+    return health;
+  }
+
+  /** Cached result of probing `url`, shown as `target`; starts a probe when cold or stale. */
+  private probedHealth(url: string, target: string): BackendHealth {
+    void this.ensureFresh(url);
+    const result = this.results.get(url);
+    if (!result) return { state: "checking", target };
     return {
       state: result.reachable ? "ready" : "unreachable",
-      target: origin,
+      target,
       detail: result.reachable ? result.lastRequestFailure : result.detail,
       checkedAt: result.checkedAt,
     };
   }
 
-  /** One probe per origin at a time; nothing when the cached result is fresh. */
-  private ensureFresh(origin: string): Promise<void> {
-    const cached = this.results.get(origin);
+  /** One probe per URL at a time; nothing when the cached result is fresh. */
+  private ensureFresh(url: string): Promise<void> {
+    const cached = this.results.get(url);
     if (cached && this.now() - cached.checkedAt < this.ttlMs) return Promise.resolve();
-    const inFlight = this.probes.get(origin);
+    const inFlight = this.probes.get(url);
     if (inFlight) return inFlight;
-    const probe = this.probe(origin).finally(() => this.probes.delete(origin));
-    this.probes.set(origin, probe);
+    const probe = this.probe(url).finally(() => this.probes.delete(url));
+    this.probes.set(url, probe);
     return probe;
   }
 
-  private async probe(origin: string): Promise<void> {
-    const previous = this.results.get(origin);
-    let outcome: Pick<Reachability, "reachable" | "detail">;
+  private async probe(url: string): Promise<void> {
+    const previous = this.results.get(url);
+    let outcome: Pick<Reachability, "reachable" | "status" | "detail">;
     try {
-      const response = await this.fetchFn(`${origin}/`, {
+      const response = await this.fetchFn(url, {
         method: "GET",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       // Any status means the backend answered; the body is not needed.
       await response.body?.cancel().catch(() => undefined);
-      outcome = { reachable: true };
+      outcome = { reachable: true, status: response.status };
     } catch (error) {
       outcome = {
         reachable: false,
@@ -282,8 +306,8 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
       };
     }
     // A real request that finished while this probe ran is newer evidence.
-    if (this.results.get(origin) !== previous) return;
-    this.results.set(origin, {
+    if (this.results.get(url) !== previous) return;
+    this.results.set(url, {
       ...outcome,
       // A request failure stays until a request succeeds, while the backend keeps answering.
       lastRequestFailure:
@@ -330,6 +354,21 @@ function httpAsrEndpoint(asr: VoiceConfig["asr"]): string | undefined {
 
 function httpTtsEndpoint(tts: VoiceConfig["tts"]): string | undefined {
   return resolveTtsProvider(tts) !== "xai" && isSpeechEnabled(tts) ? tts?.endpoint : undefined;
+}
+
+/** The origin probe for an http(s) endpoint; the cache key real requests report under. */
+function rootProbeUrl(endpoint: string | undefined): string | undefined {
+  const origin = originOf(endpoint);
+  return origin ? `${origin}/` : undefined;
+}
+
+/** Yuwp's realtime route under an http(s) ASR endpoint, without any credentials it carries. */
+function realtimeProbeUrl(endpoint: string | undefined): string | undefined {
+  if (!endpoint || !originOf(endpoint)) return undefined;
+  const url = realtimeTranscriptionRoute(endpoint);
+  url.username = "";
+  url.password = "";
+  return url.toString();
 }
 
 function originOf(endpoint: string | undefined): string | undefined {
