@@ -2,8 +2,7 @@
   "serverInfo": {
     "capabilities": {
       "screens": {
-        "v": 1,
-        "max": 2
+        "v": 1
       }
     },
     "features": {
@@ -1418,7 +1417,7 @@
       "entry": "oppi.mcp",
       "scope": "server",
       "page": "list",
-      "v": 2
+      "v": 1
     },
     {
       "type": "act",

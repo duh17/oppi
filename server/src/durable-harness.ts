@@ -88,6 +88,7 @@ import { DURABLE_STORE_LOCK_STALE_MS } from "./durable-store-lock.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { mcpForPlugins } from "./mcp-service.js";
 import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
+import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { requireDurableStoreId } from "./session-runtime-capabilities.js";
 import type {
   ConversationStreamServerMessage,
@@ -370,7 +371,11 @@ async function sessionHostOf(
  * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
  * every runtime of the process, bound once before the first package loads.
  */
-const durableHost: Omit<OppiDurableHost, "mcp" | "skills" | "dictionary"> = {
+const durableHost: OppiDurableHost = {
+  mcp: mcpForPlugins,
+  skills: skillsForPlugins,
+  dictionary: dictionaryForPlugins,
+  serverMetrics: serverMetricsForPlugins,
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
@@ -2085,12 +2090,7 @@ export class DurableHarness {
     this.runPolicy = settings;
     // Once, before any plugin loads (built-ins read it when evaluated); it cannot be rebound.
     if (!durableHostBound) {
-      bindOppiHost({
-        ...durableHost,
-        mcp: mcpForPlugins,
-        skills: skillsForPlugins,
-        dictionary: dictionaryForPlugins,
-      });
+      bindOppiHost(durableHost);
       durableHostBound = true;
     }
     const plugins = new PluginHost({

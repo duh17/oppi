@@ -3,31 +3,19 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// Server Metrics is saved only through `SettingsStore`, from the Metrics page and
-/// from Server Settings alike: a fake server route answers the save, and the pages
-/// and the connection's cached flag follow what the store settles to.
+/// Server Metrics is saved only through `SettingsStore` from Server Settings (the Metrics page
+/// is the server's plugin screen, which saves on the server): a fake server route answers the
+/// save, and the page and the connection's cached flag follow what the store settles to.
 @Suite("Server Metrics enable", .serialized)
 @MainActor
 struct ServerMetricsEnableTests {
     private let serverId = "metrics-enable-server"
 
     private struct Harness {
-        var page: ServerMetricsViewController
         var transport: FakeSettingsTransport
         var root: AppRootEnvironment
-        var window: UIWindow
         /// The app's own connected-server refreshes, answered for this test only.
         var routes: TestURLProtocol.RouteScope
-    }
-
-    private func makePage(_ root: AppRootEnvironment) throws -> (ServerMetricsViewController, UIWindow) {
-        let page = ServerMetricsViewController(root: root)
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.rootViewController = UINavigationController(rootViewController: page)
-        window.makeKeyAndVisible()
-        return (page, window)
     }
 
     private func makeHarness(revision: Int? = 4) async throws -> Harness {
@@ -39,10 +27,8 @@ struct ServerMetricsEnableTests {
         let client = makeTestURLProtocolClient(host: "ready-server.test")
         let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: client)
         Self.useStores(on: root.coordinator) { _ in transport }
-        // Known off: the page shows its Turn On state without asking for history.
         root.coordinator.setServerMetricsEnabledCache(false, for: serverId)
-        let (page, window) = try makePage(root)
-        return Harness(page: page, transport: transport, root: root, window: window, routes: routes)
+        return Harness(transport: transport, root: root, routes: routes)
     }
 
     /// The app's stores over fake routes: `live`'s write side effect included, which
@@ -89,107 +75,7 @@ struct ServerMetricsEnableTests {
     }
 
     private func hide(_ harness: Harness) {
-        harness.window.isHidden = true
-        harness.window.rootViewController = nil
         harness.routes.end()
-    }
-
-    private static func button(titled title: String, in view: UIView) -> UIButton? {
-        if let button = view as? UIButton, button.configuration?.title == title { return button }
-        for subview in view.subviews {
-            if let found = button(titled: title, in: subview) { return found }
-        }
-        return nil
-    }
-
-    /// The status card's own state view, which holds the Retry and Turn On
-    /// buttons: a scoped id, so a title never matches a button elsewhere.
-    private static func statusState(in page: UIViewController) -> UIView? {
-        func find(_ view: UIView) -> UIView? {
-            if view.accessibilityIdentifier == "server.metrics.status" { return view }
-            for subview in view.subviews {
-                if let found = find(subview) { return found }
-            }
-            return nil
-        }
-        return find(page.view)
-    }
-
-    private static func stateButton(titled title: String, in page: UIViewController) -> UIButton? {
-        statusState(in: page).flatMap { button(titled: title, in: $0) }
-    }
-
-    private static func labels(in view: UIView) -> [String] {
-        let own = (view as? UILabel)?.text.map { [$0] } ?? []
-        return own + view.subviews.flatMap(labels)
-    }
-
-    private func turnOn(_ h: Harness) async throws {
-        try await turnOn(on: h.page)
-    }
-
-    /// Turns sampling on and waits for what the tap started: the store's save chain, and the
-    /// history read that chain starts (`ServerMetricsViewController.setSampling` → `reload`).
-    /// Both handles are set before `sendActions` returns, so they wait on the page's own work
-    /// rather than a guess about when it is done — a read still in flight when the test ends
-    /// reaches TestURLProtocol after its handler is gone and is recorded against no test at all
-    /// (the «unknown» issues this file left on the unit shards).
-    private func turnOn(on page: ServerMetricsViewController) async throws {
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            return Self.stateButton(titled: "Turn On", in: page) != nil
-        })
-        try #require(Self.stateButton(titled: "Turn On", in: page)).sendActions(for: .primaryActionTriggered)
-        let save = page.samplingTask
-        #expect(save != nil, "Turn On should start the page's save chain")
-        await save?.value
-        await page.loadTask?.value
-    }
-
-    @Test("Turning on saves through the store against the loaded revision and updates the cached flag")
-    func turnOnSucceeds() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-
-        try await turnOn(h)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { h.root.coordinator.connection(for: serverId)?.serverMetricsEnabled == true })
-        #expect(h.transport.saves == [.init(endpoint: .serverMetrics, fields: ["enabled": true], baseRevision: 4)])
-        #expect(h.root.coordinator.settings(for: serverId).read(SettingsCatalog.serverMetricsEnabled) == .value(true, revision: 5))
-    }
-
-    @Test("A failed save rolls back: the flag stays off and the page says why")
-    func turnOnFailureRollsBack() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-        h.transport.failNextSave(with: SettingsTestError())
-
-        try await turnOn(h)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            h.page.view.layoutIfNeeded()
-            return Self.labels(in: h.page.view).contains("The server said no.")
-        })
-        #expect(h.root.coordinator.connection(for: serverId)?.serverMetricsEnabled == false)
-        #expect(h.root.coordinator.settings(for: serverId).read(SettingsCatalog.serverMetricsEnabled).current == false)
-    }
-
-    @Test("A change that lands between the page's read and its save is a conflict: reloaded, and the page says so")
-    func turnOnConflictReloads() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-        // Another device saves (and leaves it off) after the page fetched the document.
-        h.transport.beforeNextSave { h.transport.changeElsewhere([:]) }
-
-        try await turnOn(h)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            h.page.view.layoutIfNeeded()
-            return Self.labels(in: h.page.view).contains("Changed on another device; showing the latest.")
-        })
-        #expect(h.transport.saves.map(\.baseRevision) == [4])
-        #expect(h.transport.loads == 2)
-        #expect(h.root.coordinator.connection(for: serverId)?.serverMetricsEnabled == false)
     }
 
     @Test("Coming back to Server Settings shows a change another device made meanwhile")
@@ -230,47 +116,6 @@ struct ServerMetricsEnableTests {
         // The save itself was refused, so only the conflict's reload can have moved the flag.
         #expect(h.transport.saves.map(\.baseRevision) == [4])
         #expect(h.root.coordinator.connection(for: serverId)?.serverMetricsEnabled == true)
-    }
-
-    @Test("A change made elsewhere before the tap is fetched first, so the save is not a false conflict")
-    func turnOnAfterAChangeElsewhere() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-        _ = await h.root.coordinator.settings(for: serverId).reload(SettingsCatalog.serverMetricsEnabled)
-        h.transport.changeElsewhere([:])
-
-        try await turnOn(h)
-
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { h.root.coordinator.connection(for: serverId)?.serverMetricsEnabled == true })
-        #expect(h.transport.saves.map(\.baseRevision) == [5])
-        #expect(!Self.labels(in: h.page.view).contains("Changed on another device; showing the latest."))
-    }
-
-    @Test("Turn On from Metrics, off from Server Settings, Turn On from Metrics again: no conflict")
-    func metricsThenServerSettingsThenMetrics() async throws {
-        let h = try await makeHarness()
-        defer { hide(h) }
-        let coordinator = h.root.coordinator
-
-        try await turnOn(h)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { coordinator.connection(for: serverId)?.serverMetricsEnabled == true })
-
-        // Server Settings' switch, on the server's own store.
-        let (settings, settingsWindow) = try makeServerSettings(h.root, serverId: serverId)
-        defer { settingsWindow.isHidden = true; settingsWindow.rootViewController = nil }
-        try await flipMetricsSwitch(on: settings, to: false)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { coordinator.connection(for: serverId)?.serverMetricsEnabled == false })
-        #expect(coordinator.settings(for: serverId).read(SettingsCatalog.serverMetricsEnabled) == .value(false, revision: 6))
-
-        // Back on the Metrics page, which finds sampling off and turns it on.
-        let (again, window) = try makePage(h.root)
-        defer { window.isHidden = true; window.rootViewController = nil }
-        try await turnOn(on: again)
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { coordinator.connection(for: serverId)?.serverMetricsEnabled == true })
-
-        #expect(h.transport.saves.map(\.fields) == [["enabled": true], ["enabled": false], ["enabled": true]])
-        #expect(h.transport.saves.map(\.baseRevision) == [4, 5, 6])
-        #expect(!Self.labels(in: again.view).contains("Changed on another device; showing the latest."))
     }
 
     @Test("Server Settings' switch saves through the store too: a failure puts it back and says why")

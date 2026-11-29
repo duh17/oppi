@@ -224,7 +224,7 @@ describe("plugin screens", () => {
       loads += 1;
       return new Promise(() => undefined);
     });
-    expect(loading.capabilities.screens).toEqual({ v: 1, max: 2 });
+    expect(loading.capabilities.screens).toEqual({ v: 1 });
     expect(loading.sidebar).toEqual([]);
     await vi.waitFor(() => expect(loads).toBe(1));
 
@@ -393,7 +393,7 @@ describe("plugin screens", () => {
 
     const seen = c.ws.sent.length;
     c.send(watch({ watch: "a", entry: "test.owned" }));
-    c.send(watch({ watch: "b", v: 3 }));
+    c.send(watch({ watch: "b", v: 2 }));
     c.send(watch({ watch: "c", scope: "workspace:w1" }));
     c.send(watch({ watch: "d", page: "a/b/c/d" }));
     await vi.waitFor(() => expect(c.ws.sent.length).toBe(seen + 4));
@@ -409,8 +409,7 @@ describe("plugin screens", () => {
 
   it("serves a workspace scope to an entry that has one, for a workspace that exists", async () => {
     const c = await connect();
-    // An app that draws v2 watches with it; one that draws only v1 is served too (`watch()`).
-    c.send(watch({ entry: "test.first", scope: "workspace:ws1", v: 2 }));
+    c.send(watch({ entry: "test.first", scope: "workspace:ws1" }));
     await c.settled("w1", { title: "list in workspace:ws1", sections: [{ id: "main", rows: [] }] });
     c.send(watch({ watch: "w2", entry: "test.first", scope: "workspace:gone" }));
     c.send(watch({ watch: "w3", entry: "test.first", scope: "workspace:" }));

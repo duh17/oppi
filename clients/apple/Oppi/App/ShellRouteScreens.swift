@@ -83,7 +83,11 @@ enum ShellRouteScreens {
         case .appSettings:
             return SettingsRootViewController(root: root)
         case .serverMetrics:
-            return ServerMetricsViewController(root: root)
+            return PluginScreenViewController(
+                entry: HostSwitcherDestination.serverMetricsScreen, page: "list",
+                title: HostSwitcherDestination.serverMetrics.title, root: root, showsHost: true,
+                serverMenu: .serverMetrics
+            )
         case .extensions:
             return ServerExtensionsViewController(root: root)
         case .manageServers:

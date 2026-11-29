@@ -149,10 +149,13 @@ final class VegaLiteLayoutBuilder: @unchecked Sendable {
         var header: [Item] = []
 
         if let title = chart.title, !title.isEmpty {
-            let font = Self.font(size: fontSize, bold: true)
-            let wrapped = MermaidTextUtils.wrapTextTruncated(title, font: font, fontSize: fontSize, maxWidth: contentWidth, maxLines: Axis.titleMaxLines)
-            let size = MermaidTextUtils.measureText(wrapped, font: font, fontSize: fontSize)
-            header.append(.text(VegaLiteLayout.Text(string: wrapped, origin: CGPoint(x: Axis.outerMargin, y: y), width: contentWidth, fontSize: fontSize, bold: true, color: theme.foreground), clip: nil))
+            // A spec's `title.fontSize` is against Vega-Lite's 13 pt title, so the theme's size
+            // (and Dynamic Type) scales a large headline title too.
+            let titleSize = chart.titleFontSize.map { fontSize * CGFloat($0) / 13 } ?? fontSize
+            let font = Self.font(size: titleSize, bold: true)
+            let wrapped = MermaidTextUtils.wrapTextTruncated(title, font: font, fontSize: titleSize, maxWidth: contentWidth, maxLines: Axis.titleMaxLines)
+            let size = MermaidTextUtils.measureText(wrapped, font: font, fontSize: titleSize)
+            header.append(.text(VegaLiteLayout.Text(string: wrapped, origin: CGPoint(x: Axis.outerMargin, y: y), width: contentWidth, fontSize: titleSize, bold: true, color: theme.foreground), clip: nil))
             y += size.height + 2
         }
         if let subtitle = chart.subtitle, !subtitle.isEmpty {
@@ -1117,6 +1120,9 @@ extension VegaLiteLayoutBuilder {
             guard let members = series[key], let firstRow = members.first.map({ table.rows[$0] }),
                   !isHiddenSeries(index, firstRow) else { continue }
             var points: [LinePoint] = []
+            // Where a row has its position along the line but no value across it (a null, an
+            // empty CSV cell): Vega-Lite breaks the path there instead of joining the neighbours.
+            var gaps: [CGFloat] = []
             for r in members {
                 let row = table.rows[r]
                 var x = position(.x, index, row, scales: scales, plot: plot)
@@ -1129,7 +1135,10 @@ extension VegaLiteLayoutBuilder {
                         : (position(.y2, index, row, scales: scales, plot: plot) ?? baseline(.y, index, scales: scales, plot: plot))
                 }
                 guard let px = x ?? (layer.encoding[.x] == nil ? plot.midX : nil),
-                      let py = y ?? (layer.encoding[.y] == nil ? plot.midY : nil) else { continue }
+                      let py = y ?? (layer.encoding[.y] == nil ? plot.midY : nil) else {
+                    if orderField == nil, let along = horizontal ? y : x { gaps.append(along) }
+                    continue
+                }
                 recordHit(index, row: r, point: CGPoint(x: px, y: py))
                 points.append(horizontal ? LinePoint(along: py, across: px, base: base, row: r) : LinePoint(along: px, across: py, base: base, row: r))
             }
@@ -1139,48 +1148,77 @@ extension VegaLiteLayoutBuilder {
                 points.sort { $0.along < $1.along }
             }
             guard !points.isEmpty else { continue }
-            // Pixel budget: two points per pixel column at 2x (min and max).
-            let columns = max(1, Int((horizontal ? plot.height : plot.width) * 2))
-            let budget = columns * VegaLiteBudget.linePointsPerColumn
-            if points.count > budget, orderField == nil {
-                reducedFrom += points.count
-                points = Self.minMaxReduce(points, columns: columns, start: horizontal ? plot.minY : plot.minX, length: horizontal ? plot.height : plot.width)
-                reducedTo += points.count
-            } else {
-                reducedFrom += points.count
-                reducedTo += points.count
-            }
-            let toPoint: (LinePoint) -> CGPoint = { horizontal ? CGPoint(x: $0.across, y: $0.along) : CGPoint(x: $0.along, y: $0.across) }
-            var line = points.map(toPoint)
-            var baseLine = points.map { p in horizontal ? CGPoint(x: p.base ?? p.across, y: p.along) : CGPoint(x: p.along, y: p.base ?? p.across) }
-            switch mark.interpolate {
-            case "step": (line, baseLine) = (Self.stepped(line, mode: 0, horizontal: horizontal), Self.stepped(baseLine, mode: 0, horizontal: horizontal))
-            case "step-after": (line, baseLine) = (Self.stepped(line, mode: 1, horizontal: horizontal), Self.stepped(baseLine, mode: 1, horizontal: horizontal))
-            case "step-before": (line, baseLine) = (Self.stepped(line, mode: -1, horizontal: horizontal), Self.stepped(baseLine, mode: -1, horizontal: horizontal))
-            default: break
-            }
             let alpha = opacity(index, firstRow, scales: scales) * emphasis(index, members)
             guard alpha > 0.001 else { continue }
-            let (fill, stroke) = colors(index, firstRow, scales: scales)
-            if mark.type == .area {
-                marks.append(.area(top: line, bottom: baseLine, curve: curve, fill: faded(fill, alpha), clip: clip))
-                if let strokeWidth = mark.strokeWidth, strokeWidth > 0, mark.stroke != nil {
-                    marks.append(.line(line, curve: curve, stroke: faded(stroke, alpha), width: CGFloat(strokeWidth), dash: [], clip: clip))
-                }
-            } else {
-                let width = number(.strokeWidth, index, firstRow, scales: scales) ?? mark.strokeWidth ?? 2
-                let dash = (mark.strokeDash ?? []).map { CGFloat($0) }
-                if line.count == 1 {
-                    marks.append(.symbol(line[0], radius: CGFloat(width), shape: "circle", fill: faded(stroke, alpha), stroke: nil, clip: clip))
-                } else {
-                    marks.append(.line(line, curve: curve, stroke: faded(stroke, alpha), width: CGFloat(width), dash: dash, clip: clip))
-                }
+            for run in Self.split(points, at: gaps) {
+                drawLineRun(run, index, firstRow: firstRow, alpha: alpha, horizontal: horizontal, ordered: orderField != nil, curve: curve, scales: scales, plot: plot, clip: clip)
             }
             markCount += 1
-            if mark.point, points.count <= 2_000 {
-                for p in points.map(toPoint) {
-                    marks.append(.symbol(p, radius: CGFloat((30 / Double.pi).squareRoot()), shape: "circle", fill: faded(stroke, alpha), stroke: nil, clip: clip))
-                }
+        }
+    }
+
+    /// `points`, sorted along the line, as runs between the gaps: a gap between two points
+    /// starts a new run.
+    static func split(_ points: [LinePoint], at gaps: [CGFloat]) -> [[LinePoint]] {
+        guard !gaps.isEmpty else { return [points] }
+        let gaps = gaps.sorted()
+        var runs: [[LinePoint]] = [[]]
+        var next = 0
+        for point in points {
+            var crossed = false
+            while next < gaps.count, gaps[next] < point.along {
+                next += 1
+                crossed = true
+            }
+            if crossed, runs[runs.count - 1].isEmpty == false { runs.append([]) }
+            runs[runs.count - 1].append(point)
+        }
+        return runs
+    }
+
+    /// One unbroken run of a line or area series: reduced to the pixel budget, then stroked or
+    /// filled, with its points when the mark asks for them.
+    private func drawLineRun(
+        _ run: [LinePoint], _ index: Int, firstRow: [VegaLiteValue], alpha: CGFloat, horizontal: Bool, ordered: Bool,
+        curve: VegaLiteLayout.Curve, scales: VegaLiteScales, plot: CGRect, clip: CGRect?
+    ) {
+        let mark = chart.layers[index].mark
+        var points = run
+        // Pixel budget: two points per pixel column at 2x (min and max).
+        let columns = max(1, Int((horizontal ? plot.height : plot.width) * 2))
+        let budget = columns * VegaLiteBudget.linePointsPerColumn
+        reducedFrom += points.count
+        if points.count > budget, !ordered {
+            points = Self.minMaxReduce(points, columns: columns, start: horizontal ? plot.minY : plot.minX, length: horizontal ? plot.height : plot.width)
+        }
+        reducedTo += points.count
+        let toPoint: (LinePoint) -> CGPoint = { horizontal ? CGPoint(x: $0.across, y: $0.along) : CGPoint(x: $0.along, y: $0.across) }
+        var line = points.map(toPoint)
+        var baseLine = points.map { p in horizontal ? CGPoint(x: p.base ?? p.across, y: p.along) : CGPoint(x: p.along, y: p.base ?? p.across) }
+        switch mark.interpolate {
+        case "step": (line, baseLine) = (Self.stepped(line, mode: 0, horizontal: horizontal), Self.stepped(baseLine, mode: 0, horizontal: horizontal))
+        case "step-after": (line, baseLine) = (Self.stepped(line, mode: 1, horizontal: horizontal), Self.stepped(baseLine, mode: 1, horizontal: horizontal))
+        case "step-before": (line, baseLine) = (Self.stepped(line, mode: -1, horizontal: horizontal), Self.stepped(baseLine, mode: -1, horizontal: horizontal))
+        default: break
+        }
+        let (fill, stroke) = colors(index, firstRow, scales: scales)
+        if mark.type == .area {
+            marks.append(.area(top: line, bottom: baseLine, curve: curve, fill: faded(fill, alpha), clip: clip))
+            if let strokeWidth = mark.strokeWidth, strokeWidth > 0, mark.stroke != nil {
+                marks.append(.line(line, curve: curve, stroke: faded(stroke, alpha), width: CGFloat(strokeWidth), dash: [], clip: clip))
+            }
+        } else {
+            let width = number(.strokeWidth, index, firstRow, scales: scales) ?? mark.strokeWidth ?? 2
+            let dash = (mark.strokeDash ?? []).map { CGFloat($0) }
+            if line.count == 1 {
+                marks.append(.symbol(line[0], radius: CGFloat(width), shape: "circle", fill: faded(stroke, alpha), stroke: nil, clip: clip))
+            } else {
+                marks.append(.line(line, curve: curve, stroke: faded(stroke, alpha), width: CGFloat(width), dash: dash, clip: clip))
+            }
+        }
+        if mark.point, points.count <= 2_000 {
+            for p in points.map(toPoint) {
+                marks.append(.symbol(p, radius: CGFloat((30 / Double.pi).squareRoot()), shape: "circle", fill: faded(stroke, alpha), stroke: nil, clip: clip))
             }
         }
     }

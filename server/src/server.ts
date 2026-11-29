@@ -26,6 +26,7 @@ import { BoundSessionStreamMux, DictationStreamMux } from "./stream.js";
 import { WsConnectionRegistry } from "./ws-connection-registry.js";
 import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request-gate.js";
 import { RouteHandler } from "./routes/index.js";
+import type { ServerMetricsControl } from "./routes/types.js";
 import { SdkBackend } from "./sdk-backend.js";
 import { normalizeRegisteredPathPattern } from "./routes/registry.js";
 import { defaultModelRefFromGlobalSettings, ModelCatalog } from "./model-catalog.js";
@@ -38,6 +39,7 @@ import { FileLiveActivityStateStore, liveActivityStatePath } from "./live-activi
 import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-marker.js";
 import { AgentScheduleRunner } from "./agent-schedule-runner.js";
 import { intervalFromEnv, ServerResourceSampler } from "./server-resource-sampler.js";
+import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
 import { SearchIndex } from "./search-index.js";
 import { TelemetryEventWriter } from "./telemetry/event-writer.js";
@@ -1035,6 +1037,30 @@ export class Server {
       },
     };
 
+    const serverStartedAt = Date.now();
+    const serverMetrics: ServerMetricsControl = {
+      telemetryDir: join(this.storage.getDataDir(), "diagnostics", "telemetry"),
+      intervalMs: intervalFromEnv(),
+      isEnabled: () => this.serverMetricsEnabled,
+      settings: () => readConfigSetting(this.storage.getConfig(), "serverMetrics"),
+      apply: (patch, baseRevision) => {
+        const result = applySetting(this.storage, "serverMetrics", patch, baseRevision);
+        if (!result.ok) return result;
+        this.serverMetricsEnabled = result.current.enabled;
+        if (result.current.enabled) {
+          this.resourceSampler.start();
+        } else {
+          this.resourceSampler.stop();
+          this.telemetryWriter.prune("server");
+        }
+        return result;
+      },
+      latestSample: () => this.resourceSampler.latestSample,
+    };
+    // The Server Metrics screen (`plugins/metrics-screen`) reads the same sampler.
+    const screenFolder = join(this.storage.getDataDir(), "screens", "server-metrics");
+    serveServerMetricsToPlugins(serverMetrics, serverStartedAt, screenFolder);
+
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({
       storage: this.storage,
@@ -1060,7 +1086,7 @@ export class Server {
         // A tick now sees the Schedules switch flip at the moment it flipped.
         void this.scheduleRunner.runOnce();
       },
-      serverStartedAt: Date.now(),
+      serverStartedAt,
       serverVersion: Server.VERSION,
       networkListener: () => ({ port: this.port, listening: this.remoteAvailable }),
       piVersion: Server.readEmbeddedPiAgentVersion(),
@@ -1086,25 +1112,7 @@ export class Server {
       },
       stopWorkspaceVm: (workspaceId) => SdkBackend.stopWorkspaceVm(workspaceId),
       metrics: this.opsMetrics,
-      serverMetrics: {
-        telemetryDir: join(this.storage.getDataDir(), "diagnostics", "telemetry"),
-        intervalMs: intervalFromEnv(),
-        isEnabled: () => this.serverMetricsEnabled,
-        settings: () => readConfigSetting(this.storage.getConfig(), "serverMetrics"),
-        apply: (patch, baseRevision) => {
-          const result = applySetting(this.storage, "serverMetrics", patch, baseRevision);
-          if (!result.ok) return result;
-          this.serverMetricsEnabled = result.current.enabled;
-          if (result.current.enabled) {
-            this.resourceSampler.start();
-          } else {
-            this.resourceSampler.stop();
-            this.telemetryWriter.prune("server");
-          }
-          return result;
-        },
-        latestSample: () => this.resourceSampler.latestSample,
-      },
+      serverMetrics,
     });
   }
 

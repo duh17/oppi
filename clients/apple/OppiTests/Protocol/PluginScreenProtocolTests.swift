@@ -41,9 +41,7 @@ struct PluginScreenProtocolTests {
 
     @Test func serverInfoListsTheEntriesThisAppDraws() throws {
         let info = try Self.info(try Self.fixture().serverInfo)
-        // The base vocabulary every app draws, and this app's own as the newest the server serves.
-        #expect(info.capabilities?.screens?.v == 1)
-        #expect(info.capabilities?.screens?.watchVersion == PluginScreens.version)
+        #expect(info.capabilities?.screens?.v == PluginScreens.version)
         let entries = try #require(info.appCapabilities?.pluginSidebar)
         #expect(entries.map(\.id) == info.sidebar?.map(\.id))
         // An entry with a workspace scope names its switch, which Workspace Settings finds it by.
@@ -56,18 +54,12 @@ struct PluginScreenProtocolTests {
         #expect(ServerFeature.allCases.allSatisfy { info.features?[$0.rawValue] == true })
         #expect(ServerFeature.allCases.allSatisfy(capabilities.offers))
 
-        // A base vocabulary newer than this app's hides them all.
+        // Another vocabulary hides them all.
         guard case .object(var fields) = try Self.fixture().serverInfo else { return }
         fields["capabilities"] = .object(["screens": .object(["v": .number(Double(PluginScreens.version + 1))])])
         let newer = try Self.info(.object(fields))
         #expect(newer.sidebar?.isEmpty == false)
         #expect(newer.appCapabilities?.pluginSidebar == nil)
-
-        // A server from before `max` lists them, and is watched with the base version it serves.
-        fields["capabilities"] = .object(["screens": .object(["v": .number(1)])])
-        let older = try Self.info(.object(fields))
-        #expect(older.appCapabilities?.pluginSidebar?.isEmpty == false)
-        #expect(older.capabilities?.screens?.watchVersion == 1)
     }
 
     @Test func everyPageDecodesWithEveryRowKind() throws {
@@ -129,7 +121,7 @@ struct PluginScreenProtocolTests {
 
     @Test func whatTheAppSendsMatchesTheServersFrames() throws {
         let sent: [PluginScreenClientMessage] = [
-            .watch(watch: "w1", entry: "oppi.mcp", scope: "server", page: "list", v: PluginScreens.version),
+            .watch(watch: "w1", entry: "oppi.mcp", scope: "server", page: "list"),
             .act(watch: "w2", call: "c1", action: "enabled", row: "enabled", values: [
                 PluginScreenValue(field: "enabled", value: .bool(false)),
             ]),

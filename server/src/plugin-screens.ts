@@ -39,16 +39,11 @@ import type {
  */
 
 /**
- * The newest vocabulary version this server serves (`capabilities.screens.max`). A watch may name
- * any version from `SCREENS_BASE_VERSION` up: an app that predates a row kind shows it as a
- * notice to update the app.
+ * The vocabulary version this server draws to (`capabilities.screens.v`). A new row kind is
+ * additive and keeps it: an app that predates the kind shows the row as a notice to update the
+ * app. Only a change an older app would misdraw bumps it, which hides every entry from that app.
  */
-export const SCREENS_VERSION = 2;
-/**
- * The version every app draws (`capabilities.screens.v`). It stays 1: an app before `max`
- * existed lists plugin entries only while `v` equals its own version.
- */
-export const SCREENS_BASE_VERSION = 1;
+export const SCREENS_VERSION = 1;
 
 /** A page's budget: what `checkScreenPage` refuses, never repairs. */
 export const SCREEN_PAGE_MAX_BYTES = 64 * 1024;
@@ -116,6 +111,12 @@ export type ScreenDefinition = ReturnType<typeof defineScreen>;
  */
 export interface SidebarContribution extends ScreenSidebarEntry {
   readonly screen: ScreenDefinition;
+  /**
+   * `false`: the stream serves the screen, but `/server/info` does not list it, so no sidebar
+   * shows it. The one such entry is Server Metrics, which the app opens from the server menu by
+   * its id (`SERVER_METRICS_SCREEN_ID`).
+   */
+  readonly listed?: false;
 }
 
 /** Oppi's registry of sidebar entries; only built-in plugins' contributions are listed. */
@@ -181,6 +182,11 @@ export function screenScopeServed(
   );
 }
 
+/** Whether `/server/info` lists `entry` in the sidebar. */
+export function sidebarEntryListed(entry: Pick<SidebarContribution, "listed">): boolean {
+  return entry.listed !== false;
+}
+
 /** Whether `entry` is offered: its feature, when it names one, is on. */
 export function sidebarEntryOn(
   entry: Pick<SidebarContribution, "feature">,
@@ -198,6 +204,8 @@ export function sidebarProblem(value: unknown): string | undefined {
   if (typeof value.order !== "number") return "its order is not a number";
   if (value.feature !== undefined && !isServerFeature(value.feature))
     return `its feature ${JSON.stringify(value.feature)} is not a feature switch`;
+  if (value.listed !== undefined && value.listed !== false)
+    return "its listed must be false or absent";
   if (
     !Array.isArray(value.scopes) ||
     value.scopes.length === 0 ||

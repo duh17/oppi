@@ -54,9 +54,6 @@ final class PluginScreenStream {
     private let session: URLSession
     private let webSocketFactory: (URLRequest) -> PersistentWebSocketTransport
     private let timing: Timing
-    /// The vocabulary version each watch names, read when it is sent: the server's capabilities
-    /// may arrive or change while the stream lives.
-    private let watchVersion: @MainActor () -> Int
     private var socket: PersistentWebSocketTransport?
     private var loop: Task<Void, Never>?
     /// The socket's keepalive; it drops the socket when a pong does not come.
@@ -75,14 +72,12 @@ final class PluginScreenStream {
         tlsServerName: String?,
         tailnetRoute: TailnetTransportRoute.Snapshot,
         timing: Timing = Timing(),
-        watchVersion: @escaping @MainActor () -> Int = { PluginScreens.version },
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
         self.url = url
         self.token = token
         self.renewer = renewer
         self.timing = timing
-        self.watchVersion = watchVersion
         let session = URLSession(
             configuration: TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute),
             delegate: PinnedServerTrustDelegate(pinnedLeafFingerprint: tlsCertFingerprint, expectedServerName: tlsServerName),
@@ -137,7 +132,7 @@ final class PluginScreenStream {
         let id = "w\(nextId)"
         watches[id] = Watch(entry: entry, scope: scope, page: page, onMessage: onMessage)
         if let socket {
-            send(.watch(watch: id, entry: entry, scope: scope, page: page, v: watchVersion()), on: socket)
+            send(.watch(watch: id, entry: entry, scope: scope, page: page), on: socket)
             checkAlive(socket, reason: "watch_ping")
         } else {
             startIfNeeded()
@@ -303,7 +298,7 @@ final class PluginScreenStream {
             socket.cancel(.goingAway, nil)
         }
         for (id, watch) in watches {
-            send(.watch(watch: id, entry: watch.entry, scope: watch.scope, page: watch.page, v: watchVersion()), on: socket)
+            send(.watch(watch: id, entry: watch.entry, scope: watch.scope, page: watch.page), on: socket)
         }
         var opened = false
         do {
@@ -355,9 +350,7 @@ extension ServerConnection {
             renewer: access.renewer,
             tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
-            tailnetRoute: route.configuredTailnetRoute,
-            // A server older than `max` serves only the base version.
-            watchVersion: { [weak self] in self?.serverCapabilities?.screens?.watchVersion ?? 1 }
+            tailnetRoute: route.configuredTailnetRoute
         )
     }
 }

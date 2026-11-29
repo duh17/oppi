@@ -2,10 +2,11 @@ import XCTest
 
 /// Sampling is opt-in, and Server Settings is the on-ramp: the host pill hides
 /// Server Metrics while sampling is off. Turning it on there starts the server's
-/// sampler and adds the pill item; the page then shows its own samples: process
-/// cards from `GET /server/metrics`, host cards once a sample with host
-/// readings exists. There is no Event Loop card. The GPU card follows the
-/// server's own reading: present on a macOS host, absent where there is none.
+/// sampler and adds the pill item; the page, the server's plugin screen, then
+/// draws its samples as charts over a CSV the server wrote: the Oppi server's
+/// at once, the host's once a sample with host readings exists. The GPU chart
+/// follows the server's own reading: present on a macOS host, absent where
+/// there is none.
 @MainActor
 final class ServerMetricsE2ETests: E2ETestCase {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
@@ -38,36 +39,29 @@ final class ServerMetricsE2ETests: E2ETestCase {
             app.navigationBars["Server Metrics"].waitForExistence(timeout: 10),
             "Server Metrics navigation title did not appear"
         )
-        XCTAssertTrue(
-            app.otherElements["server.metrics.card.processCpu"].waitForExistence(timeout: 15),
-            "Process cards did not render from the server response"
-        )
-        XCTAssertFalse(
-            app.otherElements["server.metrics.card.eventLoop"].exists,
-            "Event Loop is collected for the release gate but not shown on the phone"
-        )
-        // The sampler writes every 30s by default and the page refreshes on the
-        // same cadence, so the first host sample can take two intervals.
-        let hostCPU = app.otherElements["server.metrics.card.hostCpu"]
-        XCTAssertTrue(hostCPU.waitForExistence(timeout: 75), "Host cards never received a sample")
-        XCTAssertFalse(
-            (hostCPU.value as? String ?? "").hasPrefix("—"),
-            "Host CPU card has no current value"
-        )
+        let charts = app.descendants(matching: .any)["screen.oppi.server-metrics.list.charts.charts"]
+        XCTAssertTrue(charts.waitForExistence(timeout: 15), "The page has no charts document")
+        // Each chart is found by its spec name; its title is the current value.
+        let chart = { (name: String) in
+            charts.descendants(matching: .any)["vegaLite.chart.open.\(name)"]
+        }
+        XCTAssertTrue(chart("server-sessions").waitForExistence(timeout: 15), "The Oppi server's charts did not draw")
+        // The sampler writes every 30s by default and the page reads again on the
+        // same cadence, so the first host sample can take two intervals. Until
+        // then the host CPU chart's value is a dash.
+        let hostCPU = charts.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'vegaLite.chart.open.host-cpu' AND NOT label CONTAINS '—'")
+        ).firstMatch
+        XCTAssertTrue(hostCPU.waitForExistence(timeout: 75), "Host charts never received a sample")
 
-        // The GPU card is on the page exactly when the server could read a GPU:
+        // The GPU chart is on the page exactly when the server could read a GPU:
         // a macOS host reports one, a Linux or container host has no reader.
         let metrics = try e2eLabAPIJSON(method: "GET", path: "/server/metrics?range=1h")
         let host = (metrics["latest"] as? [String: Any])?["host"] as? [String: Any]
-        let gpuCard = app.otherElements["server.metrics.card.hostGpu"]
         if host?["gpuBusy"] != nil {
-            XCTAssertTrue(gpuCard.waitForExistence(timeout: 5), "The host reports a GPU but the page has no GPU card")
-            XCTAssertFalse(
-                (gpuCard.value as? String ?? "").hasPrefix("—"),
-                "GPU card has no current value"
-            )
+            XCTAssertTrue(chart("host-gpu").waitForExistence(timeout: 35), "The host reports a GPU but the page has no GPU chart")
         } else {
-            XCTAssertFalse(gpuCard.exists, "The host has no GPU, so the page must show no GPU card")
+            XCTAssertFalse(chart("host-gpu").exists, "The host has no GPU, so the page must show no GPU chart")
         }
 
         let screenshot = app.screenshot()

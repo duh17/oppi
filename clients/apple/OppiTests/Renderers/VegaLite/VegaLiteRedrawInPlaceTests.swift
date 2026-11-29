@@ -20,7 +20,7 @@ struct VegaLiteRedrawInPlaceTests {
         let access = MarkdownResourceAccess(
             identity: .init(serverID: "server-1"),
             fetchHostFile: { path, held in
-                guard path == "\(folder)/load.csv" else { throw APIError.server(status: 404, message: "File not found") }
+                guard path == "\(folder)/load.csv", !file.missing else { throw APIError.server(status: 404, message: "File not found") }
                 return testFileRead(file.bytes, at: path, holding: held)
             }
         )
@@ -86,8 +86,7 @@ struct VegaLiteRedrawInPlaceTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) { picture(block) != nil }, "the chart draws")
         let before = try #require(picture(block))
 
-        // Past the loader's shared answer about the file, as a page's next `rev` is.
-        try await Task.sleep(for: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
+        // At once: a revalidation asks the host past the loader's moment-old shared answer.
         // Rows enough that the new raster takes many main-actor turns to draw.
         file.bytes = Data((["t,v"] + (0..<20_000).map { "\($0),\($0 % 97)" }).joined(separator: "\n").utf8)
         block.revalidateFiles()
@@ -95,6 +94,30 @@ struct VegaLiteRedrawInPlaceTests {
         let redraw = await redraws(block) { picture(block).map { $0 !== before } ?? false }
         #expect(redraw.settled, "the changed file draws a new picture")
         #expect(redraw.blank == nil, "the old picture stays until the new one is ready, not \(redraw.blank ?? "")")
+    }
+
+    /// A page's chart whose file did not exist yet shows its card; the page's next `rev`, once
+    /// the file is written, draws the chart instead of leaving the card for good.
+    @Test func aCardForAMissingFileGivesWayToTheChartOnRevalidate() async throws {
+        let file = LiveFile("t,v\n1,2\n2,3\n")
+        file.missing = true
+        let source = source(reading: file)
+        let (block, window) = mounted()
+        defer { hideTestWindow(window) }
+        block.applyAsChart(code: Self.spec(title: "Load"), source: source, palette: ThemeID.dark.palette, availableWidth: 390)
+        let card = await waitForMainActorCondition(timeout: .seconds(10)) {
+            timelineAllViews(in: block).contains { $0 is VegaLiteFallbackCardView }
+        }
+        #expect(card, "a missing file shows the card")
+
+        file.missing = false
+        block.revalidateFiles()
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
+            block.layoutIfNeeded()
+            return picture(block) != nil
+        }, "the chart draws once its file exists")
+        #expect(!timelineAllViews(in: block).contains { $0 is VegaLiteFallbackCardView }, "the card is gone")
     }
 
     @Test func aNewSpecDrawsOverTheOldPictureWhereTheHostHoldsIt() async throws {
@@ -114,15 +137,21 @@ struct VegaLiteRedrawInPlaceTests {
     }
 }
 
-/// A host file a test rewrites between reads, versioned by its bytes.
+/// A host file a test rewrites between reads, versioned by its bytes; `missing` answers 404.
 private final class LiveFile: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Data
+    private var absent = false
 
     init(_ text: String) { current = Data(text.utf8) }
 
     var bytes: Data {
         get { lock.withLock { current } }
         set { lock.withLock { current = newValue } }
+    }
+
+    var missing: Bool {
+        get { lock.withLock { absent } }
+        set { lock.withLock { absent = newValue } }
     }
 }

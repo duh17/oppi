@@ -65,6 +65,8 @@ final class NativeVegaLiteBlockView: UIView {
     private var palette: ThemePalette?
     private var document: VegaLiteChartDocument?
     private var loadTask: Task<Void, Never>?
+    /// A revalidation asked for while a read ran (`revalidateFiles`).
+    private var revalidatesAfterLoad = false
     private var rasterTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
     /// The chart as loaded, before any `filter {param}` selection.
@@ -239,7 +241,7 @@ final class NativeVegaLiteBlockView: UIView {
             guard !Task.isCancelled, let self, self.shows(code: code, source: source) else { return }
             // Held through the settle wait too, so a block reused for other
             // content (`reset`) cancels the whole load.
-            defer { if !Task.isCancelled { self.loadTask = nil } }
+            defer { if !Task.isCancelled { self.finishLoad() } }
             self.show(outcome)
             // A card for a file a write got in the way of gives way to the
             // settled chart; one that stays unreadable keeps it, and one the
@@ -287,9 +289,18 @@ final class NativeVegaLiteBlockView: UIView {
         loadTask = Task { [weak self] in
             let outcome = await VegaLiteChartLoader.load(code: code, source: source)
             guard !Task.isCancelled, let self, self.shows(code: code, source: source) else { return }
-            self.loadTask = nil
             self.replaceDrawing(with: outcome)
+            self.finishLoad()
         }
+    }
+
+    /// The block's read is done; a revalidation asked for meanwhile runs now, since that read
+    /// may have answered before the files changed.
+    private func finishLoad() {
+        loadTask = nil
+        guard revalidatesAfterLoad else { return }
+        revalidatesAfterLoad = false
+        revalidateFiles()
     }
 
     /// The new outcome of the block's spec: a chart replaces the drawn one when its
@@ -314,30 +325,55 @@ final class NativeVegaLiteBlockView: UIView {
         }
     }
 
-    /// Asks again for the drawn chart's data files (a document that knows they
-    /// changed): a changed file draws again in place. A block still loading reads
-    /// them anyway.
+    /// Asks again for the chart's data files (a document that knows they changed),
+    /// past any answer the loader shares for a moment: a changed file draws again in
+    /// place, and a card for a file that was not there gives way to the chart once it
+    /// is. A block still reading asks again when that read ends.
     func revalidateFiles() {
-        guard let code, let source, document != nil, loadTask == nil else { return }
-        revalidate(code: code, source: source)
+        guard let code, let source else { return }
+        guard loadTask == nil else {
+            revalidatesAfterLoad = true
+            return
+        }
+        if document != nil {
+            revalidate(code: code, source: source, fresh: true)
+        } else if cardView != nil {
+            reloadAfterCard(code: code, source: source)
+        }
+    }
+
+    /// A card's spec read again, as the settle wait reads it: a chart replaces the card;
+    /// a card again leaves the one shown.
+    private func reloadAfterCard(code: String, source: VegaLiteChartLoader.Source) {
+        loadTask = Task { [weak self] in
+            let outcome = await VegaLiteChartLoader.load(code: code, source: source)
+            guard !Task.isCancelled, let self, self.shows(code: code, source: source) else { return }
+            if case .chart = outcome {
+                self.cardView?.removeFromSuperview()
+                self.cardView = nil
+                self.show(outcome)
+            }
+            self.finishLoad()
+        }
     }
 
     /// A cached chart's data files may have changed since it was drawn: ask
     /// for each holding the version drawn, and draw again only when one did,
     /// keeping the drawn chart on screen until the new raster replaces it.
-    private func revalidate(code: String, source: VegaLiteChartLoader.Source) {
+    /// `fresh` asks the host even when another chart's answer is a moment old.
+    private func revalidate(code: String, source: VegaLiteChartLoader.Source, fresh: Bool = false) {
         loadTask = Task { [weak self] in
-            let fresh = await VegaLiteChartLoader.revalidated(code: code, source: source)
+            let changed = await VegaLiteChartLoader.revalidated(code: code, source: source, fresh: fresh)
             guard !Task.isCancelled, let self, self.code == code else { return }
-            self.loadTask = nil
-            guard let fresh else { return }
-            self.replaceDrawing(with: fresh)
+            if let changed { self.replaceDrawing(with: changed) }
+            self.finishLoad()
         }
     }
 
     private func reset() {
         loadTask?.cancel()
         loadTask = nil
+        revalidatesAfterLoad = false
         rasterTask?.cancel()
         rasterTask = nil
         filterTask?.cancel()
@@ -621,7 +657,8 @@ final class NativeVegaLiteBlockView: UIView {
         showClip(presentation)
         setHeight(presentation.height)
         isAccessibilityElement = true
-        accessibilityIdentifier = "vegaLite.chart.open"
+        // Scoped by the spec's `name`, so a page of several charts tells them apart.
+        accessibilityIdentifier = code.flatMap(VegaLiteSpec.name).map { "vegaLite.chart.open.\($0)" } ?? "vegaLite.chart.open"
         accessibilityLabel = document?.title.map { String(localized: "Chart: \($0)") } ?? String(localized: "Chart")
         accessibilityHint = String(localized: "Opens chart full screen")
         // One element: as an accessibility element the view hides its image and label.

@@ -20,7 +20,7 @@ import {
   skillPage,
   SKILLS_SIDEBAR_ENTRY,
 } from "../plugins/skills-screen/pages.js";
-import { SCREENS_BASE_VERSION, SCREENS_VERSION } from "../src/plugin-screens.js";
+import { SCREENS_VERSION } from "../src/plugin-screens.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -130,7 +130,7 @@ export function buildScreensFixture() {
   ];
   return {
     serverInfo: {
-      capabilities: { screens: { v: SCREENS_BASE_VERSION, max: SCREENS_VERSION } },
+      capabilities: { screens: { v: SCREENS_VERSION } },
       features: SERVER_FEATURE_PRESETS.all,
       sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY, DICTIONARY_ENTRY],
     },

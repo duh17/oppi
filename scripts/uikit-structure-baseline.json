@@ -100,9 +100,6 @@
     "clients/apple/Oppi/Features/SSHTerminal/SSHTerminalBarSettingsViewController.swift": {
       ".settingsToggle(": 1
     },
-    "clients/apple/Oppi/Features/Server/ServerMetricsViewController.swift": {
-      "active connection read": 2
-    },
     "clients/apple/Oppi/Features/Servers/HostSwitcher.swift": {
       "active connection read": 3
     },

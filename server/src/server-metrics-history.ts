@@ -223,3 +223,52 @@ export async function readServerMetricsHistory(
   }
   return { range, bucketMs: spec.bucketMs, ts, series };
 }
+
+/**
+ * The sampler as built-in plugins reach it (`oppiHost().serverMetrics()`): the Server Metrics
+ * screen reads the same switch, sample and history `GET /server/metrics` does, and writes its
+ * data files into `folder`, under the server's data directory.
+ */
+export interface OppiServerMetricsHost {
+  /** How often the sampler reads, in ms. */
+  readonly intervalMs: number;
+  /** When this server process started, ms since epoch. */
+  readonly serverStartedAt: number;
+  /** The folder a built-in screen keeps its data files in; it may not exist yet. */
+  readonly folder: string;
+  isEnabled(): boolean;
+  latestSample(): ServerResourceRecord | null;
+  history(range: ServerMetricsRange): Promise<ServerMetricsHistory>;
+  /** Saves `serverMetrics.enabled` as Server Settings does, and starts or stops the sampler. */
+  setEnabled(enabled: boolean): void;
+}
+
+/** The running server's sampler for plugins; one process-wide slot like the Skills one. */
+let servedToPlugins: OppiServerMetricsHost | undefined;
+
+export function serverMetricsForPlugins(): OppiServerMetricsHost | undefined {
+  return servedToPlugins;
+}
+
+/**
+ * Serves `sampler` (what `GET /server/metrics` reads) to plugins, with its screen folder under
+ * the data directory. A save without a base revision cannot conflict: the last writer wins.
+ */
+export function serveServerMetricsToPlugins(
+  sampler: Pick<OppiServerMetricsHost, "intervalMs" | "isEnabled" | "latestSample"> & {
+    readonly telemetryDir: string;
+    apply(patch: { enabled: boolean }, baseRevision: undefined): unknown;
+  },
+  serverStartedAt: number,
+  folder: string,
+): void {
+  servedToPlugins = {
+    intervalMs: sampler.intervalMs,
+    serverStartedAt,
+    folder,
+    isEnabled: () => sampler.isEnabled(),
+    latestSample: () => sampler.latestSample(),
+    history: (range) => readServerMetricsHistory(sampler.telemetryDir, range),
+    setEnabled: (enabled) => void sampler.apply({ enabled }, undefined),
+  };
+}

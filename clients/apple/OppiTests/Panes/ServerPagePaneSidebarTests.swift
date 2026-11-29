@@ -23,9 +23,9 @@ struct ServerPagePaneSidebarTests {
         #expect(await shell.settles { shell.split.displayMode == .secondaryOnly })
 
         for (destination, page) in [
-            (HostSwitcherDestination.serverMetrics, ServerMetricsViewController.self as UIViewController.Type),
+            (HostSwitcherDestination.serverMetrics, PluginScreenViewController.self as UIViewController.Type),
             (.usage, UsageRouteViewController.self),
-            (.serverMetrics, ServerMetricsViewController.self),
+            (.serverMetrics, PluginScreenViewController.self),
         ] {
             navigation.open(.serverJob(destination, serverId: "server-a"))
             #expect(await shell.settles {
@@ -46,7 +46,7 @@ struct ServerPagePaneSidebarTests {
 
         navigation.open(.serverJob(.serverMetrics, serverId: "server-a"))
         #expect(await shell.settles {
-            shell.stack.topViewController is ServerMetricsViewController
+            shell.stack.topViewController is PluginScreenViewController
                 && shell.split.displayMode == .oneBesideSecondary
         }, "the sidebar shows beside Server Metrics")
         #expect(navigation.splitColumnVisibility == .all)

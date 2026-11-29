@@ -75,6 +75,50 @@ struct VegaLiteDashboardReadabilityTests {
         #expect(ranged.paletteCategories().isEmpty, "a range the spec gives carries meaning; the note's palette leaves it alone")
     }
 
+    /// A title that is the chart's headline number (`title.fontSize`) draws large, against
+    /// Vega-Lite's 13 pt title, and its subtitle keeps the small size.
+    @Test func aTitleFontSizeDrawsTheHeadlineLarge() throws {
+        func titles(_ title: String) throws -> [CGFloat] {
+            let spec = #"{"title": \#(title), "data": {"values": [{"x": 1, "y": 2}]}, "mark": "point", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}}}"#
+            return layout(try chart(spec)).items.compactMap { item -> CGFloat? in
+                if case .text(let text, _) = item, text.string == "14%" || text.string == "CPU" { return text.fontSize }
+                return nil
+            }
+        }
+        let plain = try #require(try titles(#""14%""#).first)
+        let large = try titles(#"{"text": "14%", "subtitle": "CPU", "fontSize": 26}"#)
+        #expect(large.count == 2)
+        #expect(abs(large[0] - plain * 2) < 0.5, "26 pt is twice the 13 pt default")
+        #expect(large[1] < plain, "the subtitle stays small")
+    }
+
+    /// Charts that each draw one named series (`color: {datum}`) take one colour each, in the
+    /// order their shared `domain` gives, whichever chart is drawn first.
+    @Test func oneSeriesChartsTakeTheirOwnColoursInTheirDomainsOrder() throws {
+        func series(_ name: String) throws -> VegaLiteChart {
+            try chart(#"""
+            {"data": {"values": [{"t": 1, "v": 2}, {"t": 2, "v": 3}]}, "mark": "line",
+             "encoding": {"x": {"field": "t", "type": "quantitative"}, "y": {"field": "v", "type": "quantitative"},
+                          "color": {"datum": "\#(name)", "legend": null, "scale": {"domain": ["CPU", "GPU", "Disk"]}}}}
+            """#)
+        }
+        func stroke(_ chart: VegaLiteChart) -> CGColor? {
+            layout(chart).items.lazy.compactMap { item -> CGColor? in
+                if case .line(_, _, let stroke, _, _, _) = item { return stroke }
+                return nil
+            }.first
+        }
+        let colors = VegaLiteCategoryColors()
+        // Disk draws first; its domain still gives CPU the first colour.
+        var disk = try series("Disk")
+        disk.categoryColors = colors.assign(disk.paletteCategories())
+        var cpu = try series("CPU")
+        cpu.categoryColors = colors.assign(cpu.paletteCategories())
+        #expect(disk.paletteCategories() == [.string("CPU"), .string("GPU"), .string("Disk")])
+        #expect(stroke(cpu) != nil && stroke(cpu) != stroke(disk))
+        #expect(stroke(cpu) == RenderTheme.fallback.diagramAccents[0])
+    }
+
     // MARK: Axis labels
 
     /// Thirteen categories down a 150 pt plot: one label line does not fit each band.

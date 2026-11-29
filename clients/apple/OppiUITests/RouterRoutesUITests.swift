@@ -374,20 +374,24 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(metricsItem.waitUntilExists(timeout: 5), "The host pill has no Server Metrics item")
         metricsItem.tap()
         XCTAssertTrue(app.navigationBars["Server Metrics"].waitUntilExists(timeout: 5), "Server Metrics did not open")
-        let metricsBar = app.navigationBars["Server Metrics"]
-        let range = app.segmentedControls["server.metrics.range"]
-        XCTAssertTrue(range.exists, "Server Metrics has no range control")
         // The host switcher is on the Metrics bar (or the Duo's rail), not a pill left on All Sessions.
+        let metricsBar = app.navigationBars["Server Metrics"]
         let metricsPill = metricsBar.buttons["server.switcher"]
         let railPill = app.buttons["server.switcher"]
-        XCTAssertTrue(metricsPill.exists || (railPill.exists && !app.collectionViews["workspace.sessionList"].exists), "Server Metrics has no host switcher")
+        XCTAssertTrue(
+            metricsPill.waitUntilExists(timeout: 5) || (railPill.exists && !app.collectionViews["workspace.sessionList"].exists),
+            "Server Metrics has no host switcher"
+        )
         if isSplit {
             // The sidebar floats over the detail column: the page must start right of it, not under it.
             XCTAssertTrue(app.buttons["workspace.open.oppi"].exists, "The sidebar is not showing beside Server Metrics")
             let sidebarRight = app.buttons["workspace.open.oppi"].frame.maxX
+            // The page's state row: this shell's server answers no plugin page.
+            let state = app.descendants(matching: .any)["screen.oppi.server-metrics.list.state"]
+            XCTAssertTrue(state.waitUntilExists(timeout: 5), "Server Metrics shows no page state")
             XCTAssertGreaterThanOrEqual(
-                range.frame.minX, sidebarRight,
-                "The Server Metrics range control sits under the sidebar (range \(range.frame), sidebar edge \(sidebarRight))"
+                state.frame.minX, sidebarRight,
+                "The Server Metrics page sits under the sidebar (state \(state.frame), sidebar edge \(sidebarRight))"
             )
         }
         attachScreenshot("shell-server-metrics")

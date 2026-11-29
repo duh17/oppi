@@ -99,6 +99,23 @@ struct VegaLiteBudgetTests {
         #expect(lineCounts == [reduction.to])
     }
 
+    /// A row with no value (an empty CSV cell: a server down for a while) breaks a line or an
+    /// area there, as Vega-Lite's paths do, rather than joining its neighbours across the gap.
+    @Test func aMissingValueBreaksALineAndAnArea() throws {
+        let csv = Data("x,y\n1,2\n2,3\n3,\n4,5\n5,6\n6,4\n".utf8)
+        for mark in ["line", "area"] {
+            let chart = try prepare(#"{"data": {"url": "g.csv"}, "mark": "\#(mark)", "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"field": "y", "type": "quantitative"}}}"#, files: ["g.csv": csv])
+            let runs = layout(chart).items.compactMap { item -> Int? in
+                switch item {
+                case .line(let line, _, _, _, _, _): line.count
+                case .area(let top, _, _, _, _): top.count
+                default: nil
+                }
+            }
+            #expect(runs == [2, 3], "\(mark): one run on each side of the missing value")
+        }
+    }
+
     @Test func thresholdColourDrawsAStepPerZone() throws {
         let chart = try prepare(#"""
         {"data": {"values": [{"lap": "1", "hr": 122}, {"lap": "2", "hr": 165}]}, "mark": "bar",

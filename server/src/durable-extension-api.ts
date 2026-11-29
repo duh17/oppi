@@ -18,12 +18,19 @@ import type { NotifyInput, NotifyOutcome } from "../plugins/notify/contract.js";
 import type { SchemeReader, SchemeViewer } from "./internal-urls.js";
 import type { McpService } from "./mcp-service.js";
 import type { ServerResourceService } from "./server-resource-service.js";
+import type { OppiServerMetricsHost } from "./server-metrics-history.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
 export type { NotifyInput, NotifyOutcome } from "../plugins/notify/contract.js";
+export type {
+  OppiServerMetricsHost,
+  ServerMetricsHistory,
+  ServerMetricsRange,
+  ServerResourceRecord,
+} from "./server-metrics-history.js";
 
 /**
  * The host API a plugin reaches through `oppi/v1` (`oppi-v1.ts` re-exports this module) for what
@@ -257,6 +264,11 @@ export interface OppiDurableHost {
    * a built-in's settings screen. Undefined while the server has none.
    */
   dictionary(): OppiDictionaryHost | undefined;
+  /**
+   * The server's resource sampler (Server Metrics): its switch, its latest sample and history,
+   * and a folder for a built-in screen's data files. Undefined while the server has none.
+   */
+  serverMetrics(): OppiServerMetricsHost | undefined;
 }
 
 /** `oppiHost().dictionary()`: the Dictation Dictionary, as the HTTP routes use it. */

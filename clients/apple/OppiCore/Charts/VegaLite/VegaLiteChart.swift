@@ -9,6 +9,8 @@ struct VegaLiteChart: Equatable, Sendable {
 
     var title: String?
     var subtitle: String?
+    /// The spec's `title.fontSize`; the theme's size when it gives none.
+    var titleFontSize: Double?
     var plotHeight: Double?
     var layers: [Layer]
     var independentScales: Set<Spec.Channel>
@@ -110,6 +112,15 @@ struct VegaLiteChart: Equatable, Sendable {
         var categories: [VegaLiteValue] = []
         for layer in layers {
             for channel in [Spec.Channel.color, .fill, .stroke] {
+                // A constant category (`color: {datum: "Disk"}`) takes the document's colour too, so
+                // charts that each name their one series draw in different colours; its `domain`,
+                // when given, fixes that order whichever chart of the document draws first.
+                if let def = layer.encoding[channel]?.field, def.field == nil, let datum = def.datum,
+                   def.type == nil || def.type == .nominal, case .string = datum,
+                   let scale = def.scale, scale.range == nil, scale.scheme == nil, scale.type == nil || scale.type == "ordinal" {
+                    for value in scale.domain ?? [datum] where seen.insert(value).inserted { categories.append(value) }
+                    continue
+                }
                 guard let def = layer.encoding[channel]?.field, let field = def.field, def.type == .nominal,
                       let scale = def.scale, scale.range == nil, scale.scheme == nil, scale.type == nil || scale.type == "ordinal",
                       let column = layer.table.column(field) else { continue }
@@ -348,6 +359,7 @@ struct VegaLiteChart: Equatable, Sendable {
         return VegaLiteChart(
             title: spec.title,
             subtitle: spec.subtitle,
+            titleFontSize: spec.titleFontSize,
             plotHeight: spec.height,
             layers: layers,
             independentScales: independentScales,

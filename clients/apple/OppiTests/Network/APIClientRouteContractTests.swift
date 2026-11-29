@@ -806,9 +806,6 @@ extension APIClientEndpoint {
     // MARK: Server metrics
 
     private static let serverMetricRoutes: [APIClientEndpoint] = [
-        APIClientEndpoint("fetchServerMetrics") {
-            _ = try? await $0.fetchServerMetrics(range: .week)
-        },
         APIClientEndpoint("serverMetricsSettings") { _ = try? await $0.serverMetricsSettings() },
         APIClientEndpoint("serverMetricsEnabled") { _ = try? await $0.serverMetricsEnabled() },
         APIClientEndpoint("saveServerMetricsSettings") {

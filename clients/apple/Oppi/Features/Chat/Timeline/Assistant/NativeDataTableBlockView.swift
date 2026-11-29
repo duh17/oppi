@@ -77,6 +77,8 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
     private var block: Block?
     /// The reads of the file `block` embeds, kept to ask for it again.
     private var access: MarkdownResourceAccess?
+    /// A revalidation asked for while a read ran (`revalidateFile`).
+    private var revalidatesAfterLoad = false
     private var palette: ThemePalette?
     private var loadTask: Task<Void, Never>?
     /// What the shown rows answer a selection with.
@@ -172,21 +174,35 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         load(embed, access: access, block: next)
     }
 
-    /// Asks again for an embedded table's file (a document that knows it changed):
-    /// a changed file replaces the table shown. A block still loading reads it anyway.
+    /// Asks again for an embedded table's file (a document that knows it changed),
+    /// past any answer the loader shares for a moment: a changed file replaces the
+    /// table or card shown. A block still reading asks again when that read ends.
     func revalidateFile() {
-        guard let block, case .file(let embed) = block.data, let access, loadTask == nil else { return }
-        load(embed, access: access, block: block)
+        guard let block, case .file(let embed) = block.data, let access else { return }
+        guard loadTask == nil else {
+            revalidatesAfterLoad = true
+            return
+        }
+        load(embed, access: access, block: block, fresh: true)
     }
 
-    private func load(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, block next: Block) {
+    private func load(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, block next: Block, fresh: Bool = false) {
         self.access = access
         loadTask = Task { [weak self] in
-            let result = await VegaLiteChartLoader.loadTable(embed, access: access)
+            let result = await VegaLiteChartLoader.loadTable(embed, access: access, fresh: fresh)
             guard !Task.isCancelled, let self, self.block == next else { return }
             // Held through the settle wait too, so a block reused for other
-            // content (`reset`) cancels the whole load.
-            defer { if !Task.isCancelled { self.loadTask = nil } }
+            // content (`reset`) cancels the whole load. A revalidation asked for
+            // meanwhile runs then: this read may have answered before the change.
+            defer {
+                if !Task.isCancelled {
+                    self.loadTask = nil
+                    if self.revalidatesAfterLoad {
+                        self.revalidatesAfterLoad = false
+                        self.revalidateFile()
+                    }
+                }
+            }
             if case .success(let table) = result, table == self.shownTable { return }
             if case .failure(.unavailable) = result, self.shownTable != nil { return }
             self.show(result)
@@ -220,6 +236,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         loadTask = nil
         block = nil
         access = nil
+        revalidatesAfterLoad = false
         rows = nil
         shownTable = nil
         removeBody()

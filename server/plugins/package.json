@@ -17,6 +17,7 @@
       "./mcp-screen",
       "./skills-screen",
       "./dictionary-screen",
+      "./metrics-screen",
       "./cached-compaction",
       "./example-bookmarks",
       "./example-board",

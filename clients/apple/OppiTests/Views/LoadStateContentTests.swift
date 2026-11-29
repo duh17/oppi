@@ -83,14 +83,6 @@ struct LoadStateContentTests {
         return window
     }
 
-    private func view(identifier: String, in view: UIView) -> UIView? {
-        if view.accessibilityIdentifier == identifier { return view }
-        for subview in view.subviews {
-            if let found = self.view(identifier: identifier, in: subview) { return found }
-        }
-        return nil
-    }
-
     /// Waits for the state's view to show `predicate`: the labels and the button
     /// arrive on a later layout pass, not in the same runloop turn as the
     /// configuration.
@@ -158,43 +150,5 @@ struct LoadStateContentTests {
         }
         #expect(screen.visibleButtons().isEmpty, "loading offers nothing to press")
         #expect((first, second) == (0, 1), "only the state on screen ran its Retry")
-    }
-
-    /// A screen that owns its state view gives it a stable scoped id, so a test
-    /// or driver finds the Retry inside that scope, not by title across the
-    /// screen. Server Metrics is the screen that owns one today.
-    @Test func aScreenFindsRetryInsideItsScopedStateView() async throws {
-        let page = UIViewController()
-        page.view = UIView()
-        let status = ServerMetricsStatusView(frame: CGRect(x: 0, y: 0, width: 358, height: 220))
-        page.view.addSubview(status)
-        let window = try mount(page)
-        defer { hideTestWindow(window) }
-
-        var retries = 0
-        status.onRetry = { retries += 1 }
-        status.apply(ThemeRuntimeState.currentPalette())
-        status.show(.failed("Server is offline"))
-
-        let scope = try #require(view(identifier: "server.metrics.status", in: page.view), "the state view's scoped id")
-        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-            page.view.layoutIfNeeded()
-            return !scope.subviews.isEmpty
-        })
-        let retry = try #require(
-            scope.concreteButtons.first { $0.configuration?.title == "Retry" },
-            "Retry sits inside the scoped state view"
-        )
-        #expect(retry.window != nil, "and it is on screen")
-        retry.sendActions(for: .primaryActionTriggered)
-        #expect(retries == 1, "pressing it retries the metrics load")
-    }
-}
-
-private extension UIView {
-    /// Every button under this view, itself included.
-    var concreteButtons: [UIButton] {
-        let own = (self as? UIButton).map { [$0] } ?? []
-        return own + subviews.flatMap(\.concreteButtons)
     }
 }

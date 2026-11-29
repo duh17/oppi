@@ -36,7 +36,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
     var appCapabilities: Capabilities? {
         guard var capabilities else { return nil }
         capabilities.features = features
-        guard capabilities.screens?.isDrawable == true else { return capabilities }
+        guard capabilities.screens?.v == PluginScreens.version else { return capabilities }
         capabilities.pluginSidebar = sidebar ?? []
         return capabilities
     }
@@ -153,8 +153,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// Turn commands and control-session launches take `context` items (staged comments).
         /// Missing means the server would drop them, so the app does not send them.
         var promptContext: CapabilityVersion? = nil
-        /// Plugin screens: the sidebar's plugin entries and `WS /screens/stream`, versioned as
-        /// one integer (`protocol/screens.json`).
+        /// Plugin screens: the sidebar's plugin entries and `WS /screens/stream`, one integer
+        /// for the whole vocabulary (`protocol/screens.json`).
         var screens: ScreensCapability? = nil
         /// The server's `sidebar` entries this app draws, set from the info that carried these
         /// capabilities (`appCapabilities`); never on the wire. The sidebar lists those with the
@@ -212,16 +212,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
         let version: Int
     }
 
-    /// `v`: the vocabulary every app draws; `max`: the newest a watch may name (a server before
-    /// v2 sends only `v`).
     struct ScreensCapability: Codable, Sendable, Equatable {
         let v: Int
-        var max: Int? = nil
-
-        /// This app draws the server's pages: it knows the base vocabulary.
-        var isDrawable: Bool { v <= PluginScreens.version }
-        /// The version this app's watches name: its own, or the server's newest when older.
-        var watchVersion: Int { Swift.min(PluginScreens.version, max ?? v) }
     }
 
     struct ExtensionNativeUICapability: Codable, Sendable, Equatable {

@@ -462,11 +462,13 @@ enum VegaLiteChartLoader {
     /// every one answers it is unchanged, when a file cannot be reached now (the
     /// chart stays), or when the new bytes draw the same chart. A file the
     /// server says is gone drops the chart for the card that says so.
-    static func revalidated(code: String, source: Source) async -> VegaLiteBlockOutcome? {
+    /// `fresh` asks the host even when another chart's answer about the file is a
+    /// moment old: the caller knows the file changed since (a page's new `rev`).
+    static func revalidated(code: String, source: Source, fresh: Bool = false) async -> VegaLiteBlockOutcome? {
         let key = key(code: code, source: source)
         guard let entry = cache.store.object(forKey: key), !entry.files.isEmpty else { return nil }
         for (request, held) in entry.files {
-            switch await readFile(request, source: source, holding: held) {
+            switch await readFile(request, source: source, holding: held, fresh: fresh) {
             case .success(let file) where file.version == held:
                 continue
             case .success:
@@ -847,14 +849,15 @@ enum VegaLiteChartLoader {
         _ request: VegaLiteChart.DataRequest,
         source: Source,
         holding explicit: FileVersion?,
-        noteFolder: String? = nil
+        noteFolder: String? = nil,
+        fresh: Bool = false
     ) async -> Result<DataFile, FetchFailure> {
         guard let reference = MarkdownWikiLinkRewriter.resolveFileReference(request.url, sourceDirectory: source.sourceDirectory) else {
             return .failure(FetchFailure(failure: .outside("reads `\(request.url)`; data must be a file in the workspace")))
         }
         let file = fileKey(reference, source: source, noteFolder: noteFolder)
         func cachedFile(_ version: FileVersion) -> DataFile? { cachedTable(version, request) }
-        if let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
+        if !fresh, let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
             // A newer version than the one held, or this version just confirmed.
             if explicit == nil || explicit != answer.version || answer.confirmedHeld { return .success(cached) }
         }
@@ -926,9 +929,12 @@ enum VegaLiteChartLoader {
     /// a table and a chart of one file read it once per version, and a file
     /// already read is asked for holding that version (`304`). The failure is
     /// the reason a chart's card would give.
-    static func loadTable(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<VegaLiteTable, VegaLiteFailure> {
+    /// `fresh` asks the host past a moment-old answer, as `revalidated` does.
+    static func loadTable(
+        _ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, fresh: Bool = false
+    ) async -> Result<VegaLiteTable, VegaLiteFailure> {
         switch await readFile(
-            tableRequest(embed), source: fileSource(access), holding: nil, noteFolder: embed.noteFolderPath
+            tableRequest(embed), source: fileSource(access), holding: nil, noteFolder: embed.noteFolderPath, fresh: fresh
         ) {
         case .success(let file): .success(file.table)
         case .failure(let failure): .failure(failure.failure)

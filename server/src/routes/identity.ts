@@ -16,9 +16,9 @@ import { internalUrlViewSchemes } from "../internal-urls.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
 import {
   loadedScreens,
-  SCREENS_BASE_VERSION,
   SCREENS_VERSION,
   sidebarEntryInfo,
+  sidebarEntryListed,
   sidebarEntryOn,
 } from "../plugin-screens.js";
 import { serverFeatures } from "../server-features.js";
@@ -456,7 +456,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         log.warn("server_info.sidebar_unavailable", { error: String(error) });
       });
     const sidebar = (loadedScreens()?.entries() ?? [])
-      .filter((entry) => sidebarEntryOn(entry, features))
+      .filter((entry) => sidebarEntryListed(entry) && sidebarEntryOn(entry, features))
       .map(sidebarEntryInfo);
     helpers.json(res, {
       name: hostname(),
@@ -562,9 +562,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // `GET|POST …/sessions/{id}/internal-url[/stop]`: the app shows these schemes' URLs in
         // its viewer (a status, facts, a command, live output) and opens them from links.
         internalUrlViews: { version: 1, schemes: internalUrlViewSchemes() },
-        // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`.
-        // `v` is the version every app draws, `max` the newest a watch may name.
-        screens: { v: SCREENS_BASE_VERSION, max: SCREENS_VERSION },
+        // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`,
+        // one integer for the whole vocabulary.
+        screens: { v: SCREENS_VERSION },
         extensionNativeUI: {
           version: 1,
           capabilities: [...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES],

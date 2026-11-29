@@ -15,6 +15,9 @@ import UIKit
 ///
 /// An entry's sidebar page (`showsHost`) leads with the host row, as the native catalogs do: it
 /// follows the window's server, and choosing another server watches the same page there. A page
+/// that is a destination of the server menu (`serverMenu`) shows its server as that menu's bar
+/// pill instead, as the other server pages do. A segmented choice alone in an untitled section is
+/// the page's own control, drawn bare under the bar rather than in a card. A page
 /// with `search` filters its item rows on the device; an item with `file` opens that host file
 /// in the app's own viewer (`HostFileScreen`).
 @MainActor
@@ -25,6 +28,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let page: String
     /// The sidebar's root page of the entry: the host row, and the window's server.
     let showsHost: Bool
+    /// The server-menu destination this page is (Server Metrics): its server shows as the
+    /// menu's pill in the bar, in place of the host row.
+    let serverMenu: HostSwitcherDestination?
+    private var switcher: SessionListServerSwitcher?
+    /// The server the pill last asked `loadServerMetricsEnabled` for, once per server.
+    private var switcherServerId: String?
     /// The server the page watches when it is not the window's: a page opened from that
     /// server's Server Settings. Nil follows the window's.
     private let pinned: ServerConnection?
@@ -64,12 +73,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
-        showsHost: Bool = false, connection: ServerConnection? = nil
+        showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil
     ) {
         self.entry = entry
         self.scope = scope
         self.page = page
         self.showsHost = showsHost
+        self.serverMenu = serverMenu
         self.pinned = connection
         self.root = root
         self.fallbackTitle = title
@@ -326,7 +336,34 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let items = (content?.bar ?? []).reversed().map(barButton)
         let leading = presentingViewController != nil && navigationController?.viewControllers.first === self
             ? [closeButton()] : []
-        ListScreen.setBarItems(trailing: items, leading: leading, on: navigationItem)
+        ListScreen.setBarItems(trailing: serverPill() + items, leading: leading, on: navigationItem)
+    }
+
+    /// The server menu's pill (on the Duo's rail, its symbol) for a page that is one of that
+    /// menu's destinations: the shared switcher, with its servers and destinations.
+    private func serverPill() -> [UIBarButtonItem] {
+        guard let serverMenu, let server = hostServer else {
+            switcher = nil
+            switcherServerId = nil
+            return []
+        }
+        let joinsRail = SessionListBarItems.joinsRail(traitCollection)
+        let model = HostSwitcherModel(
+            coordinator: coordinator, serverStore: coordinator.serverStore, navigation: root.navigation,
+            current: server, destination: serverMenu
+        )
+        if let switcher, switcher.joinsRail == joinsRail {
+            switcher.update(model)
+        } else {
+            switcher = SessionListServerSwitcher(model: model, joinsRail: joinsRail)
+        }
+        if switcherServerId != server.id {
+            switcherServerId = server.id
+            // Once per connection: which destinations the menu lists.
+            Task { await model.loadServerMetricsEnabled() }
+        }
+        guard let item = switcher?.item else { return [] }
+        return [joinsRail ? SessionListBarItems.railItem(item, priority: .keep) : item]
     }
 
     /// One bar button per id, kept across passes so an open menu or a highlight survives.
@@ -387,7 +424,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func sections() -> [ListSection<String, String>] {
         var sections: [ListSection<String, String>] = []
-        if showsHost, hostServer != nil {
+        if showsHost, serverMenu == nil, hostServer != nil {
             sections.append(ListSection(Self.hostSection, items: [Self.hostRow]))
         }
         guard let content else {
@@ -429,6 +466,28 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// The host row sits under an empty header, as on the native catalogs.
     override func showsHeader(for section: String) -> Bool {
         section == Self.hostSection || content?.sections.first { $0.id == section }?.header != nil
+    }
+
+    /// A section that is one bare block of the page: a document (a `markdown` row), or the page's
+    /// own control (a segmented choice with no words around it). Neither sits in a card.
+    private func isBare(_ section: PluginScreenPage.Section) -> Bool {
+        guard section.rows.count == 1, section.header == nil, let row = section.rows.first else { return false }
+        if row.kind == "markdown" { return true }
+        return row.kind == "choice" && Self.isSegmented(row.options ?? []) && footer(of: section) == nil
+    }
+
+    /// A bare section keeps the list's width but not its card spacing, so a page's control and
+    /// its document sit under the bar as a native page's do.
+    override func layoutSection(for section: String, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
+        guard let page = content?.sections.first(where: { $0.id == section }), isBare(page) else { return nil }
+        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+        config.backgroundColor = .clear
+        config.headerMode = .none
+        config.footerMode = footer(of: page) == nil ? .none : .supplementary
+        let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        layout.contentInsets.top = 4
+        if footer(of: page) == nil { layout.contentInsets.bottom = 4 }
+        return layout
     }
 
     /// A footnote alone in its section is a note under the list, drawn bare like a footer.
@@ -838,10 +897,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let (row, section) = locate(id) else { return }
         let options = row.options ?? []
         let current = choice(of: row)
+        let owner = content?.sections.first { $0.id == section }
         cell.configure(
             titles: options.map(\.title),
             selectedIndex: options.firstIndex { $0.value == current } ?? 0,
-            identifier: identifier(row.id, in: section)
+            identifier: identifier(row.id, in: section),
+            // Alone in an untitled section, it is the page's own control (a range), not a row.
+            bare: owner.map(isBare) ?? false
         ) { [weak self] index in
             guard options.indices.contains(index) else { return }
             self?.change(row.id, to: .string(options[index].value))

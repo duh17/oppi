@@ -7,8 +7,9 @@ import Foundation
 // them, versioned as one integer.
 
 enum PluginScreens {
-    /// The vocabulary this app draws: v2 adds the `markdown` row.
-    static let version = 2
+    /// The vocabulary this app draws (`capabilities.screens.v`). A new row kind is additive and
+    /// keeps it: an app that predates the kind draws an update notice in its place.
+    static let version = 1
 }
 
 /// A sidebar entry as `/server/info` lists it.
@@ -167,8 +168,7 @@ struct PluginScreenValue: Codable, Sendable, Equatable {
 }
 
 enum PluginScreenClientMessage: Encodable, Equatable {
-    /// `v`: the vocabulary version the app draws on this server (`ScreensCapability.watchVersion`).
-    case watch(watch: String, entry: String, scope: String, page: String, v: Int)
+    case watch(watch: String, entry: String, scope: String, page: String)
     case unwatch(watch: String)
     case act(watch: String, call: String, action: String, row: String?, values: [PluginScreenValue]?)
 
@@ -177,13 +177,13 @@ enum PluginScreenClientMessage: Encodable, Equatable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         switch self {
-        case let .watch(watch, entry, scope, page, v):
+        case let .watch(watch, entry, scope, page):
             try container.encode("watch", forKey: .type)
             try container.encode(watch, forKey: .watch)
             try container.encode(entry, forKey: .entry)
             try container.encode(scope, forKey: .scope)
             try container.encode(page, forKey: .page)
-            try container.encode(v, forKey: .v)
+            try container.encode(PluginScreens.version, forKey: .v)
         case let .unwatch(watch):
             try container.encode("unwatch", forKey: .type)
             try container.encode(watch, forKey: .watch)

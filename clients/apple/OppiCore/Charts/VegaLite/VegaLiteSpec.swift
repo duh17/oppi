@@ -13,6 +13,8 @@ import Foundation
 struct VegaLiteSpec: Equatable, Sendable {
     var title: String?
     var subtitle: String?
+    /// `title.fontSize`: a title that is the chart's headline number draws large.
+    var titleFontSize: Double?
     /// Plot height in points, when the spec gives one.
     var height: Double?
     var root: View
@@ -52,6 +54,7 @@ struct VegaLiteSpec: Equatable, Sendable {
             case .object:
                 spec.title = title["text"].flatMap(SpecParser.lines)
                 spec.subtitle = title["subtitle"].flatMap(SpecParser.lines)
+                if let size = title["fontSize"]?.doubleValue, size > 0 { spec.titleFontSize = size }
             default: throw .invalid("title must be text or an object")
             }
         }
@@ -63,6 +66,13 @@ struct VegaLiteSpec: Equatable, Sendable {
     static func previewTitle(_ source: String) -> String? {
         guard let title = OrderedJSON.parse(source)?["title"] else { return nil }
         return SpecParser.lines(title) ?? title["text"].flatMap(SpecParser.lines)
+    }
+
+    /// The spec's top-level `name`, which scopes the drawn chart's accessibility identifier so a
+    /// page of several charts tells them apart.
+    static func name(_ source: String) -> String? {
+        guard case .string(let name)? = OrderedJSON.parse(source)?["name"], !name.isEmpty else { return nil }
+        return name
     }
 
     private static func collectParams(_ json: OrderedJSON, into names: inout Set<String>) {

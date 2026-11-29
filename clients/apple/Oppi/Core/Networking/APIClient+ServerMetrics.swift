@@ -1,10 +1,6 @@
 import Foundation
 
 extension APIClient {
-    func fetchServerMetrics(range: ServerMetricsRange) async throws -> ServerMetricsSnapshot {
-        try await get("/server/metrics?range=\(range.rawValue)", as: ServerMetricsSnapshot.self)
-    }
-
     /// `serverMetrics.enabled` and the revision that saved it.
     struct ServerMetricsSettings: Decodable, Sendable {
         let enabled: Bool

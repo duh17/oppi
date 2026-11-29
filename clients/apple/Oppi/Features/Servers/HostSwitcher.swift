@@ -19,6 +19,11 @@ enum HostSwitcherDestination: Hashable {
         .serverSettings,
     ]
 
+    /// The server's Server Metrics screen: a plugin screen (`server/plugins/metrics-screen`) that
+    /// the server serves without a sidebar entry, so this menu opens it by its id and the generic
+    /// plugin page draws it. A server from before it says the page is not there.
+    static let serverMetricsScreen = "oppi.server-metrics"
+
     /// Server Metrics is opt-in: its row shows only once the server is known to
     /// sample. Server Settings is the on-ramp, so unknown hides it like off.
     static func menuItems(serverMetricsEnabled: Bool?) -> [Self] {
