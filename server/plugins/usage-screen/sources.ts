@@ -2,10 +2,12 @@
 // `GET /server/stats` aggregates) as the rows a document charts, tables and picks from
 // (`document.ts`). A session counts once, on the local day it was created, in the reader's time
 // zone (`tz`, which the app sends). A model is named as the app names it, without its provider,
-// `claude-` or a date stamp, so one model served by two providers is one bar; a workspace is
-// named by its name. Nothing here knows the page that draws them.
+// `claude-` or a date stamp, so one model served by two providers is one bar, and coloured as the
+// app colours it (`model-colors.ts`); a workspace is named by its name. Nothing here knows the
+// page that draws them.
 import { defineDataSource, oppiHost, DataSourceError, type OppiUsageHost } from "oppi/v1";
 import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
+import { modelColor } from "./model-colors.js";
 
 type Stats = ReturnType<OppiUsageHost["stats"]>;
 type Day = ReturnType<OppiUsageHost["day"]>;
@@ -228,18 +230,26 @@ const listed = (metric: Metric, value: number): boolean =>
 
 /**
  * The second half of the range's days against the first, as the app's totals show it: nothing
- * under 5%, with fewer than two days, or from nothing.
+ * under 5%, with fewer than two days, or from nothing. `delta` is 0 when there is no trend.
  */
-function trend(values: readonly number[]): string {
-  if (values.length < 2) return "";
+function trend(values: readonly number[]): { words: string; delta: number } {
+  const none = { words: "", delta: 0 };
+  if (values.length < 2) return none;
   const mid = Math.floor(values.length / 2);
   const sum = (part: readonly number[]): number => part.reduce((total, value) => total + value, 0);
   const first = sum(values.slice(0, mid));
-  if (first <= 0) return "";
+  if (first <= 0) return none;
   const delta = (sum(values.slice(mid)) - first) / first;
-  if (Math.abs(delta) < 0.05) return "";
-  return `${delta > 0 ? "↗" : "↘"} ${Math.round(Math.abs(delta) * 100)}% vs. first half`;
+  if (Math.abs(delta) < 0.05) return none;
+  return {
+    words: `${delta > 0 ? "↗" : "↘"} ${Math.round(Math.abs(delta) * 100)}% vs. first half`,
+    delta,
+  };
 }
+
+/** Cost's trend as the app tints it: orange while it rises, green while it falls. */
+const costTone = (delta: number): string =>
+  delta > 0 ? "warning" : delta < 0 ? "success" : "neutral";
 
 const dayTitles = {
   long: new Intl.DateTimeFormat("en-US", {
@@ -262,6 +272,8 @@ const dayTitle = (date: string, length: keyof typeof dayTitles): string =>
 
 /** One model's counts over every provider that served it. */
 interface ModelCounts {
+  /** The first raw id of this name: what its colour is read from. */
+  readonly raw: string;
   sessions: number;
   cost: number;
   tokens: number;
@@ -279,6 +291,7 @@ function modelCounts(stats: Stats): Map<string, ModelCounts> {
     let entry = byName.get(name);
     if (!entry) {
       entry = {
+        raw: item.model,
         sessions: 0,
         cost: 0,
         tokens: 0,
@@ -314,21 +327,33 @@ function cacheWords(entry: ModelCounts): string {
   return `${rate}R ${tokens(entry.cacheRead)} · W ${written}`;
 }
 
-/** Each model's value of `metric` in a day or hour, summed over the raw ids of one name. */
+/**
+ * Each model's value of `metric` in a day or hour, summed over the raw ids of one name, with its
+ * colour and the value in words.
+ */
 function byModel(
   entries: Readonly<Record<string, Counts>>,
   metric: Metric,
-): { model: string; value: number }[] {
-  const values = new Map<string, number>();
+): { model: string; value: number; label: string; color: string }[] {
+  const values = new Map<string, { raw: string; value: number }>();
   for (const [raw, entry] of Object.entries(entries)) {
     const name = modelName(raw);
-    values.set(name, (values.get(name) ?? 0) + entry[metric]);
+    const known = values.get(name);
+    values.set(name, { raw: known?.raw ?? raw, value: (known?.value ?? 0) + entry[metric] });
   }
   return [...values]
-    .filter(([, value]) => value > 0)
+    .filter(([, { value }]) => value > 0)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([model, value]) => ({ model, value: metric === "cost" ? cents(value) : value }));
+    .map(([model, { raw, value }]) => ({
+      model,
+      value: metric === "cost" ? cents(value) : value,
+      label: formatted(metric, value),
+      color: modelColor(raw),
+    }));
 }
+
+const MODEL_COLOR = "The app's colour for the model, sRGB hex: #db9626";
+const VALUE_WORDS = "The value as the app writes it: $12.30, 45.2M, 3";
 
 // ---------------------------------------------------------------------------------------------
 // Sources
@@ -343,21 +368,30 @@ const usageTotals = defineDataSource({
     key: "Sessions, Cost or Tokens",
     value: "The range's total",
     detail: "Its trend: ↗ 12% vs. first half",
+    tone: "Cost: warning while it rises, success while it falls; else neutral",
   },
   async read(params) {
     const { totals, daily } = statsOf(params);
+    const costTrend = trend(daily.map((entry) => entry.cost));
     return {
       rows: [
         {
           key: "Sessions",
           value: String(totals.sessions),
-          detail: trend(daily.map((entry) => entry.sessions)),
+          detail: trend(daily.map((entry) => entry.sessions)).words,
+          tone: "neutral",
         },
-        { key: "Cost", value: cost(totals.cost), detail: trend(daily.map((entry) => entry.cost)) },
+        {
+          key: "Cost",
+          value: cost(totals.cost),
+          detail: costTrend.words,
+          tone: costTone(costTrend.delta),
+        },
         {
           key: "Tokens",
           value: tokens(totals.tokens),
-          detail: trend(daily.map((entry) => entry.tokens)),
+          detail: trend(daily.map((entry) => entry.tokens)).words,
+          tone: "neutral",
         },
       ],
       maxAge: MAX_AGE,
@@ -406,6 +440,8 @@ const usageDaily = defineDataSource({
     day: "Local day, YYYY-MM-DD",
     model: "Model, as the app names it",
     value: "The chosen metric: USD, tokens or sessions",
+    label: VALUE_WORDS,
+    color: MODEL_COLOR,
   },
   async read(params) {
     const chosen = params.metric ?? "cost";
@@ -429,6 +465,7 @@ const usageModels = defineDataSource({
     tokens: "Tokens: 45.2M",
     sessions: "Sessions",
     cache: "Prompt cache: hit rate, tokens read (R) and written (W)",
+    color: MODEL_COLOR,
   },
   async read(params) {
     const chosen = params.metric ?? "cost";
@@ -449,6 +486,7 @@ const usageModels = defineDataSource({
         tokens: tokens(entry.tokens),
         sessions: entry.sessions,
         cache: cacheWords(entry),
+        color: modelColor(entry.raw),
       }));
     return { rows, maxAge: MAX_AGE };
   },
@@ -507,6 +545,8 @@ const usageHours = defineDataSource({
     hour: "Local hour, 0–23",
     model: "Model, as the app names it",
     value: "The chosen metric: USD, tokens or sessions",
+    label: VALUE_WORDS,
+    color: MODEL_COLOR,
   },
   async read(params) {
     const chosen = params.metric ?? "cost";

@@ -16,9 +16,12 @@ const headline = (key: "range" | "day"): object => ({
 });
 
 /**
- * The chosen metric stacked by model: what the day and hour charts draw. Its axis reads token
- * counts short (`4.0B`, `12M`, `40K`), as the app's own Usage did; cost and sessions stay below
- * 10,000 a day and keep the default labels.
+ * The chosen metric stacked by model, one bar to a day or hour: what the day and hour charts
+ * draw. Its axis reads token counts short (`4.0B`, `12M`, `40K`), as the app's own Usage did;
+ * cost and sessions stay below 10,000 a day and keep the default labels. The axis cannot say `$`:
+ * the metric reaches the data, never the spec, so a finger's readout gives the value in words
+ * (`label`). Each model is painted the colour the app gives it (`color`, read as is), stacked
+ * by name, so there is no legend: the share chart under it names the colours.
  */
 const stacked = {
   y: {
@@ -32,8 +35,15 @@ const stacked = {
         "datum.value >= 1e9 ? format(datum.value / 1e9, '.1f') + 'B' : datum.value >= 1e6 ? format(datum.value / 1e6, '.0f') + 'M' : datum.value >= 1e4 ? format(datum.value / 1e3, '.0f') + 'K' : datum.label",
     },
   },
-  color: { field: "model", type: "nominal", title: null },
+  color: { field: "color", type: "nominal", scale: null },
+  detail: { field: "model", type: "nominal" },
+  order: { field: "model", type: "ordinal" },
 };
+
+const modelWords = [
+  { field: "model", type: "nominal", title: null },
+  { field: "label", type: "nominal", title: null },
+];
 
 const DAILY = fence({
   name: "daily",
@@ -43,8 +53,18 @@ const DAILY = fence({
   height: 220,
   mark: "bar",
   encoding: {
-    x: { field: "day", type: "temporal", timeUnit: "yearmonthdate", title: null },
+    // A day is a category, so its bar is as wide as the days allow whatever its models; a day
+    // without a session has no bar.
+    x: {
+      field: "day",
+      type: "ordinal",
+      timeUnit: "yearmonthdate",
+      title: null,
+      scale: { paddingInner: 0.3 },
+      axis: { format: "%b %d", labelAngle: 0 },
+    },
     ...stacked,
+    tooltip: [{ field: "day", type: "temporal", format: "%a, %b %d", title: null }, ...modelWords],
   },
 });
 
@@ -55,14 +75,26 @@ const MODELS = fence({
   height: 160,
   mark: "bar",
   encoding: {
-    y: { field: "model", type: "nominal", sort: "-x", title: null },
+    // Largest share first, as the app lists models. By field: the app's charts read `"-x"` as
+    // A→Z.
+    y: {
+      field: "model",
+      type: "nominal",
+      sort: { field: "share", op: "sum", order: "descending" },
+      title: null,
+    },
     x: {
       field: "share",
       type: "quantitative",
       title: null,
       axis: { tickCount: 4, labelExpr: "datum.label + '%'" },
     },
-    color: { field: "model", type: "nominal", legend: null },
+    color: { field: "color", type: "nominal", scale: null },
+    tooltip: [
+      { field: "model", type: "nominal", title: null },
+      { field: "cost", type: "quantitative", format: "$,.2f", title: null },
+      { field: "share", type: "quantitative", format: ".1f", title: "Share, %" },
+    ],
   },
 });
 
@@ -90,6 +122,7 @@ const HOURLY = fence({
       },
     },
     ...stacked,
+    tooltip: modelWords,
   },
 });
 

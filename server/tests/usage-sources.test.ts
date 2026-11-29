@@ -10,8 +10,14 @@ import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import type { HostedSource } from "../src/sources.js";
 import type { Session, Workspace } from "../src/types.js";
 import { USAGE_DOCUMENT } from "../plugins/usage-screen/document.js";
+import { modelColor } from "../plugins/usage-screen/model-colors.js";
 import { USAGE_SOURCES } from "../plugins/usage-screen/sources.js";
 import { makeTempDir } from "./harness/temp-dir.js";
+
+/** Each model's colour, as `usage-model-colors.test.ts` holds the app to it. */
+const OPUS = modelColor("anthropic/claude-opus-4-6");
+const GPT = modelColor("openai-codex/gpt-5.5");
+const QWEN = modelColor("omlx/qwen-3");
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -148,41 +154,54 @@ beforeEach(() => {
 
 describe("usage sources", () => {
   it("counts a session once, on its local day in the reader's zone, one model across providers", async () => {
+    expect(OPUS).not.toBe(GPT);
     expect(await table("/data-sources/usage/daily.csv?tz=America/Los_Angeles")).toEqual([
-      ["day", "model", "value"],
-      ["2026-11-26", "gpt-5.5", "2"],
-      ["2026-11-28", "opus-4-6", "1"],
-      ["2026-11-29", "opus-4-6", "3"],
+      ["day", "model", "value", "label", "color"],
+      ["2026-11-26", "gpt-5.5", "2", "$2.00", GPT],
+      ["2026-11-28", "opus-4-6", "1", "$1.00", OPUS],
+      ["2026-11-29", "opus-4-6", "3", "$3.00", OPUS],
     ]);
-    // In UTC both Opus sessions fall on the 29th, as one bar; the free model has no cost.
+    // In UTC both Opus sessions fall on the 29th, as one bar of one colour; the free model has
+    // no cost.
     expect(await table("/data-sources/usage/daily.csv?tz=UTC")).toEqual([
-      ["day", "model", "value"],
-      ["2026-11-26", "gpt-5.5", "2"],
-      ["2026-11-29", "opus-4-6", "4"],
+      ["day", "model", "value", "label", "color"],
+      ["2026-11-26", "gpt-5.5", "2", "$2.00", GPT],
+      ["2026-11-29", "opus-4-6", "4", "$4.00", OPUS],
     ]);
     // All of time, by sessions: the free model counts, and so does the month-old session.
     expect(await table("/data-sources/usage/daily.csv?range=all&metric=sessions&tz=UTC")).toEqual([
-      ["day", "model", "value"],
-      ["2026-10-20", "opus-4-6", "1"],
-      ["2026-11-26", "gpt-5.5", "1"],
-      ["2026-11-29", "opus-4-6", "2"],
-      ["2026-11-29", "qwen-3", "1"],
+      ["day", "model", "value", "label", "color"],
+      ["2026-10-20", "opus-4-6", "1", "1", OPUS],
+      ["2026-11-26", "gpt-5.5", "1", "1", GPT],
+      ["2026-11-29", "opus-4-6", "2", "2", OPUS],
+      ["2026-11-29", "qwen-3", "1", "1", QWEN],
     ]);
+    const byTokens = await table("/data-sources/usage/daily.csv?metric=tokens&tz=UTC");
+    expect(byTokens.at(-1)).toEqual(["2026-11-29", "qwen-3", "200", "200", QWEN]);
+    expect(byTokens.at(-2)).toEqual(["2026-11-29", "opus-4-6", "11000", "11K", OPUS]);
   });
 
   it("totals the range with the trend of its later days against its earlier ones", async () => {
+    // A rising cost is a warning, as the app tints it orange; the other trends stay neutral.
     expect(await table("/data-sources/usage/totals.csv")).toEqual([
-      ["key", "value", "detail"],
-      ["Sessions", "4", "↗ 200% vs. first half"],
-      ["Cost", "$6.00", "↗ 100% vs. first half"],
-      ["Tokens", "12K", "↗ 2140% vs. first half"],
+      ["key", "value", "detail", "tone"],
+      ["Sessions", "4", "↗ 200% vs. first half", "neutral"],
+      ["Cost", "$6.00", "↗ 100% vs. first half", "warning"],
+      ["Tokens", "12K", "↗ 2140% vs. first half", "neutral"],
+    ]);
+    // A falling one is a success, as the app tints it green.
+    expect((await table("/data-sources/usage/totals.csv?range=all&tz=UTC"))[2]).toEqual([
+      "Cost",
+      "$16.00",
+      "↘ 40% vs. first half",
+      "success",
     ]);
     // Every source narrows by model and workspace name alike.
     expect(await table("/data-sources/usage/totals.csv?model=opus-4-6&workspace=oppi")).toEqual([
-      ["key", "value", "detail"],
-      ["Sessions", "2", ""],
-      ["Cost", "$4.00", ""],
-      ["Tokens", "11K", ""],
+      ["key", "value", "detail", "tone"],
+      ["Sessions", "2", "", "neutral"],
+      ["Cost", "$4.00", "", "neutral"],
+      ["Tokens", "11K", "", "neutral"],
     ]);
     expect(await table("/data-sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
       ["workspace", "sessions", "cost"],
@@ -202,7 +221,8 @@ describe("usage sources", () => {
     expect(byTokens[1]?.[6]).toMatch(/^\d+% · R 9K · W /);
     const byCost = await table("/data-sources/usage/models.csv");
     expect(byCost.map((row) => row[0])).toEqual(["model", "opus-4-6", "gpt-5.5"]);
-    expect(byCost[2]).toEqual(["gpt-5.5", "openai-codex", "33.3", "2", "500", "1", ""]);
+    expect(byCost[2]).toEqual(["gpt-5.5", "openai-codex", "33.3", "2", "500", "1", "", GPT]);
+    expect(byCost[1]?.at(-1)).toBe(OPUS);
   });
 
   it("offers the range's days newest first, and draws the chosen day or else the newest", async () => {
@@ -217,9 +237,9 @@ describe("usage sources", () => {
       ["day", "11K", "Sunday, Nov 29 · 3 sessions · $4.00"],
     ]);
     expect(await table("/data-sources/usage/hours.csv?tz=UTC")).toEqual([
-      ["hour", "model", "value"],
-      ["6", "opus-4-6", "1"],
-      ["19", "opus-4-6", "3"],
+      ["hour", "model", "value", "label", "color"],
+      ["6", "opus-4-6", "1", "$1.00", OPUS],
+      ["19", "opus-4-6", "3", "$3.00", OPUS],
     ]);
     expect(await table("/data-sources/usage/sessions.csv?tz=UTC&top=2")).toEqual([
       ["time", "name", "model", "cost", "tokens", "workspace"],
@@ -277,10 +297,10 @@ describe("Usage as a document", () => {
     for (const [, spec] of USAGE_DOCUMENT.matchAll(/```vega-lite\n(.+)\n```/g)) {
       const chart = JSON.parse(spec!) as {
         data: { url: string };
-        encoding: Record<string, { field?: string }>;
+        encoding: Record<string, { field?: string } | { field?: string }[]>;
       };
       const columns = Object.keys(sourceOf(chart.data.url).columns);
-      for (const channel of Object.values(chart.encoding))
+      for (const channel of Object.values(chart.encoding).flat())
         if (channel.field)
           expect(columns, `${chart.data.url} ${channel.field}`).toContain(channel.field);
     }
