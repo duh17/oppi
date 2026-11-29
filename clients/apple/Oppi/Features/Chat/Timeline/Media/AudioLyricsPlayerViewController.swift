@@ -12,6 +12,10 @@ final class AudioLyricsPlayerViewController: UIViewController {
         /// Title, artist and album from the file's tags, and its format; nil before
         /// (or without) a read of its headers.
         var trackLabel: AudioTrackLabel?
+        /// The file's cover: large above the title without timed text, small in
+        /// the header beside lyrics. Nil (a voice reply, or headers not read)
+        /// shows no cover.
+        var artwork: AudioArtworkRequest? = nil
         var lyrics: String?
         var itemID: String
         var audioPlayer: AudioPlayerService?
@@ -76,6 +80,14 @@ final class AudioLyricsPlayerViewController: UIViewController {
     private let languageSlot = UIView()
     private lazy var shareButton = AudioFileShareButton(style: style)
 
+    private let headerArtwork = AudioArtworkView(cornerRadius: 6)
+    /// The cover large, with the title under it, when there is no text to follow.
+    private let heroArtwork = AudioArtworkView(cornerRadius: 14)
+    private let heroArtworkShadow = UIView()
+    private let heroStack = UIStackView()
+    /// Keeps the header's controls at its edges while the title sits in the hero.
+    private let headerSpacer = UIView()
+    private let backgroundTint = CAGradientLayer()
     private let emptyLabel = UILabel()
     private lazy var castStrip = AudioCastStripView(style: style)
     private let transcript = AudioTranscriptCollectionView()
@@ -116,7 +128,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
         guard isViewLoaded else { return }
         applyChrome()
         applyTransport()
-        if contentChanged { rebuildContent() }
+        if contentChanged { rebuildContent() } else { applyArtworkPlacement() }
         setNeedsUpdateProperties()
     }
 
@@ -153,6 +165,14 @@ final class AudioLyricsPlayerViewController: UIViewController {
             name: .oppiThemeDidChange,
             object: nil
         )
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backgroundTint.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.height * 0.7)
+        CATransaction.commit()
     }
 
     @objc private func themeDidChange() {
@@ -260,7 +280,7 @@ final class AudioLyricsPlayerViewController: UIViewController {
             Telemetry.record(AppFeatureOpen(feature: .timedText))
         }
         let isScript = AudioReaderCast.isScript(lines)
-        emptyLabel.isHidden = !isEmpty
+        applyArtworkPlacement()
         transcriptFade.isHidden = isEmpty
         castStrip.isHidden = isEmpty || !isScript
 
@@ -336,6 +356,39 @@ final class AudioLyricsPlayerViewController: UIViewController {
         rebuildContent()
     }
 
+    /// Without timed text the cover fills the body with the title under it;
+    /// with lyrics or a script the text owns the body, and a small cover sits
+    /// beside the title in the header. No cover keeps the "No lyrics" label.
+    private func applyArtworkPlacement() {
+        guard isViewLoaded else { return }
+        let artwork = configuration.artwork
+        let showsHero = artwork != nil && lines.isEmpty
+        emptyLabel.isHidden = !lines.isEmpty || artwork != nil
+        heroStack.isHidden = !showsHero
+        headerArtwork.isHidden = artwork == nil || showsHero
+        headerSpacer.isHidden = !showsHero
+        heroArtwork.apply(showsHero ? artwork : nil)
+        headerArtwork.apply(showsHero ? nil : artwork)
+        if artwork == nil { applyBackgroundTint(nil) }
+
+        let inHero = titleStack.superview === heroStack
+        guard showsHero != inHero else { return }
+        if showsHero {
+            heroStack.addArrangedSubview(titleStack)
+            titleLabel.font = UIFont.scaled(.title3, .semibold)
+            subtitleLabel.font = UIFont.scaled(.body)
+        } else {
+            headerStack.insertArrangedSubview(titleStack, at: headerStack.arrangedSubviews.firstIndex(of: headerSpacer) ?? 3)
+            titleLabel.font = UIFont.scaled(.subheadline, .semibold)
+            subtitleLabel.font = UIFont.scaled(.footnote)
+        }
+    }
+
+    /// The cover's colour washes the top of the page, as a quiet frame for it.
+    private func applyBackgroundTint(_ tint: UIColor?) {
+        backgroundTint.colors = tint.map { [$0.withAlphaComponent(0.3).cgColor, $0.withAlphaComponent(0).cgColor] }
+    }
+
     // MARK: - Header
 
     private func buildHeader() {
@@ -393,10 +446,19 @@ final class AudioLyricsPlayerViewController: UIViewController {
         shareButton.accessibilityIdentifier = "audioLyrics.share"
         shareButton.onFailure = { [weak self] in self?.presentShareFailure() }
 
+        headerArtwork.isHidden = true
+        headerArtwork.accessibilityIdentifier = "audioLyrics.headerArtwork"
+        headerSpacer.isHidden = true
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        NSLayoutConstraint.activate([
+            headerArtwork.widthAnchor.constraint(equalToConstant: 40),
+            headerArtwork.heightAnchor.constraint(equalToConstant: 40),
+        ])
+
         headerStack.axis = .horizontal
         headerStack.alignment = .center
         headerStack.spacing = 8
-        for subview in [backButton, doneButton, titleStack, stopButton, languageSlot, shareButton] {
+        for subview in [backButton, doneButton, headerArtwork, titleStack, headerSpacer, stopButton, languageSlot, shareButton] {
             headerStack.addArrangedSubview(subview)
         }
     }
@@ -493,12 +555,44 @@ final class AudioLyricsPlayerViewController: UIViewController {
         let column = UIStackView(arrangedSubviews: [castStrip, transcriptFade])
         column.axis = .vertical
 
+        // The hero cover: as large as the body allows, square, with a soft shadow.
+        heroArtwork.accessibilityIdentifier = "audioLyrics.artwork"
+        heroArtworkShadow.layer.shadowColor = UIColor.black.cgColor
+        heroArtworkShadow.layer.shadowOpacity = 0.35
+        heroArtworkShadow.layer.shadowRadius = 18
+        heroArtworkShadow.layer.shadowOffset = CGSize(width: 0, height: 10)
+        heroArtwork.translatesAutoresizingMaskIntoConstraints = false
+        heroArtworkShadow.addSubview(heroArtwork)
+        heroArtwork.onArtwork = { [weak self] artwork in self?.applyBackgroundTint(artwork.tint) }
+        headerArtwork.onArtwork = { [weak self] artwork in self?.applyBackgroundTint(artwork.tint) }
+        view.layer.insertSublayer(backgroundTint, at: 0)
+        heroStack.axis = .vertical
+        heroStack.alignment = .center
+        heroStack.spacing = 20
+        heroStack.isHidden = true
+        heroStack.addArrangedSubview(heroArtworkShadow)
+
         let body = UIView()
-        for subview in [column, emptyLabel, followButton] {
+        for subview in [column, emptyLabel, heroStack, followButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(subview)
         }
+        let fill = heroArtworkShadow.widthAnchor.constraint(equalTo: body.widthAnchor)
+        fill.priority = .defaultLow
         NSLayoutConstraint.activate([
+            heroArtwork.leadingAnchor.constraint(equalTo: heroArtworkShadow.leadingAnchor),
+            heroArtwork.trailingAnchor.constraint(equalTo: heroArtworkShadow.trailingAnchor),
+            heroArtwork.topAnchor.constraint(equalTo: heroArtworkShadow.topAnchor),
+            heroArtwork.bottomAnchor.constraint(equalTo: heroArtworkShadow.bottomAnchor),
+            heroArtworkShadow.heightAnchor.constraint(equalTo: heroArtworkShadow.widthAnchor),
+            heroArtworkShadow.widthAnchor.constraint(lessThanOrEqualTo: body.widthAnchor, constant: -64),
+            heroArtworkShadow.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
+            fill,
+            heroStack.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            heroStack.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            heroStack.topAnchor.constraint(greaterThanOrEqualTo: body.topAnchor, constant: 12),
+            heroStack.widthAnchor.constraint(lessThanOrEqualTo: body.widthAnchor, constant: -48),
+            body.bottomAnchor.constraint(greaterThanOrEqualTo: heroStack.bottomAnchor, constant: 12),
             column.topAnchor.constraint(equalTo: body.topAnchor),
             column.leadingAnchor.constraint(equalTo: body.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: body.trailingAnchor),

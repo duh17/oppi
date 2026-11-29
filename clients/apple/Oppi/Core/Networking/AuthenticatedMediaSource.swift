@@ -133,19 +133,7 @@ struct AuthenticatedMediaSource: Sendable {
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         request.setValue(held?.ifNoneMatch(for: url), forHTTPHeaderField: "If-None-Match")
 
-        let response: URLResponse
-        if let session {
-            (_, response) = try await session.data(for: request)
-        } else {
-            let delegate = AuthenticatedMediaFileDownloadDelegate(
-                pinnedLeafFingerprint: tlsCertFingerprint,
-                expectedServerName: tlsServerName
-            )
-            TailnetTransportRoute.apply(to: configuration)
-            let oneOff = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-            defer { oneOff.finishTasksAndInvalidate() }
-            (_, response) = try await oneOff.data(for: request)
-        }
+        let (_, response) = try await pinnedData(for: request, configuration: configuration)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if let held, held.ifNoneMatch(for: url) != nil, http.statusCode == 304 {
             return RemoteFileHead(byteCount: nil, modifiedAt: nil, version: held)
@@ -166,7 +154,53 @@ struct AuthenticatedMediaSource: Sendable {
         let data = try await authenticatedGET(mediaInfoURL, configuration: configuration)
         guard let info = try? JSONDecoder().decode(MediaInfo.self, from: data) else { return nil }
         let duration = info.durationSeconds.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        return MediaInfo(durationSeconds: duration, format: info.format, tags: info.tags)
+        return MediaInfo(durationSeconds: duration, format: info.format, tags: info.tags, artwork: info.artwork)
+    }
+
+    /// `/files/current/media-artwork` for the same file: the media-info route's
+    /// sibling, so a source the server can describe can also show its cover.
+    var artworkURL: URL? {
+        mediaInfoURL.map { $0.deletingLastPathComponent().appending(path: "media-artwork") }
+    }
+
+    /// The cover the file embeds, holding the version last read: an unchanged
+    /// file answers `304`. Throws `FileDownloadError.rejected` with the status
+    /// for a refused read (404: no cover).
+    func loadArtwork(holding held: FileVersion?) async throws -> FileRead {
+        guard let artworkURL else { throw FileDownloadError.rejected(status: 404, message: nil) }
+        let authorization = try await authorizationProvider()
+        guard !authorization.isEmpty else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        var request = URLRequest(url: artworkURL, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.setValue(held?.ifNoneMatch(for: artworkURL), forHTTPHeaderField: "If-None-Match")
+        let (data, response) = try await pinnedData(for: request, configuration: .ephemeral)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if let held, held.ifNoneMatch(for: artworkURL) != nil, http.statusCode == 304 {
+            return .notModified(held)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw FileDownloadError.rejected(status: http.statusCode, message: nil)
+        }
+        return .modified(data, version: FileVersion(location: artworkURL, response: http))
+    }
+
+    /// One request through the client's pinned `session`, else a one-off
+    /// session that pins the same certificate.
+    private func pinnedData(
+        for request: URLRequest,
+        configuration: URLSessionConfiguration
+    ) async throws -> (Data, URLResponse) {
+        if let session { return try await session.data(for: request) }
+        let delegate = AuthenticatedMediaFileDownloadDelegate(
+            pinnedLeafFingerprint: tlsCertFingerprint,
+            expectedServerName: tlsServerName
+        )
+        TailnetTransportRoute.apply(to: configuration)
+        let oneOff = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        defer { oneOff.finishTasksAndInvalidate() }
+        return try await oneOff.data(for: request)
     }
 
     private func authenticatedGET(

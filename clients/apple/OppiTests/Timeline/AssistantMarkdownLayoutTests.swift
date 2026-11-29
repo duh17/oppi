@@ -1541,8 +1541,8 @@ struct AssistantMarkdownLayoutTests {
         let frames = audioViews(in: cell.contentView).map { $0.convert($0.bounds, to: cell.contentView) }
         #expect(frames.count == 4)
         #expect(
-            frames.allSatisfy { abs($0.height - MarkdownInlineAudioLayout.compactHeight) < 0.5 },
-            "every audio card keeps its compact height: \(frames)"
+            frames.allSatisfy { abs($0.height - NativeAudioTrackCardView.height) < 0.5 },
+            "every audio card keeps its full height: \(frames)"
         )
         for (upper, lower) in zip(frames, frames.dropFirst()) {
             #expect(upper.maxY <= lower.minY, "audio cards must not overlap: \(frames)")

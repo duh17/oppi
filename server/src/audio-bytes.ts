@@ -17,7 +17,7 @@ export interface AudioByteSource {
   read(buffer: Uint8Array, position: number): Promise<number>;
 }
 
-const MAX_READ_BYTES = 64 * 1024;
+export const MAX_READ_BYTES = 64 * 1024;
 /** One pass over a file reads at most this much; the tag pass gets its own. */
 const MAX_PASS_READ_BYTES = 512 * 1024;
 

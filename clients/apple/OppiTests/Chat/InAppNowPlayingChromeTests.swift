@@ -1,3 +1,4 @@
+import MediaPlayer
 import Testing
 import UIKit
 @testable import Oppi
@@ -252,6 +253,58 @@ struct InAppNowPlayingChromeTests {
         player._setNowPlayingItemTitleForTesting("bridge.m4a")
 
         #expect(player.nowPlayingPresentation?.title == "bridge.m4a")
+    }
+
+    /// The lock screen names a tagged file by its title and artist, never by
+    /// its file name and the chat's model, and shows a cover.
+    @Test func lockScreenNamesATaggedFileByItsTagsWithACover() async throws {
+        let player = AudioPlayerService()
+        defer { player.stop() }
+        player.setSessionContext(makeTestSession(id: "session-song", name: "Mixdown", model: "openai/o4-mini"))
+        let info = MediaInfo(
+            durationSeconds: 92,
+            format: nil,
+            tags: MediaInfo.Tags(title: "Harbor Lights", artist: "Mara Ellison", album: "Low Tide Sessions")
+        )
+        let label = AudioTrackLabel(fileName: "harbor-lights.mp3", info: info)
+        let source = AuthenticatedMediaSource(
+            url: try #require(URL(string: "https://oppi.local/files/current?origin=host&path=%2Fmusic%2Fharbor-lights.mp3")),
+            authorizationHeaderValue: "Bearer test",
+            tlsCertFingerprint: nil,
+            contentTypeHint: "audio/mpeg",
+            sourceFileExtension: "mp3"
+        )
+        player.toggleMediaPlayback(
+            source: source,
+            itemID: "song-1",
+            track: NowPlayingTrack(
+                label: label,
+                info: info,
+                artwork: AudioArtworkRequest(label: label, info: info, source: source)
+            )
+        )
+
+        #expect(player.nowPlayingPresentation?.title == "Harbor Lights")
+        #expect(player.nowPlayingPresentation?.subtitle == "Mara Ellison")
+        let shown = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        #expect(shown?[MPMediaItemPropertyTitle] as? String == "Harbor Lights")
+        #expect(shown?[MPMediaItemPropertyArtist] as? String == "Mara Ellison")
+        #expect(shown?[MPMediaItemPropertyAlbumTitle] as? String == "Low Tide Sessions")
+        // The file names no cover, so the drawn one follows.
+        #expect(await waitForTimelineCondition(timeoutMs: 2_000) { @MainActor in
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
+        })
+        // MediaPlayer draws the cover on its own queue; a handler bound to the
+        // main actor traps there (it crashed the app once).
+        nonisolated(unsafe) let artwork = try #require(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        )
+        let drawn = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: artwork.image(at: CGSize(width: 64, height: 64)) != nil)
+            }
+        }
+        #expect(drawn)
     }
 
     @Test func activePlaybackKeepsTimedTextForExpandedAndFullScreenPlayers() {
@@ -817,7 +870,6 @@ private func nestedAudioStripFixture(
     let strip = NativeAudioPlayerStripView(frame: wrapper.bounds)
     strip.apply(
         itemID: itemID,
-        label: AudioTrackLabel(fileName: "Reply", info: nil),
         durationSeconds: 4,
         audioPlayer: nil,
         isUnavailable: false,

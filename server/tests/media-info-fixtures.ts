@@ -15,7 +15,7 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const MEDIA_INFO_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "media-info.json");
 
 export const MEDIA_INFO_FIXTURE_DESCRIPTION =
-  "Every shape GET /files/current/media-info answers: all fields, a length with a format, a length alone, and an unknown file. Every field is optional and absent means unknown, so a client ignores keys it does not read and treats a missing key as unknown. Built by server/tests/media-info-fixtures.ts; server/tests/media-info-fixtures.test.ts fails when the committed bytes differ, and Apple MediaInfoContractTests decodes these examples.";
+  "Every shape GET /files/current/media-info answers: all fields (artwork means GET /files/current/media-artwork serves a cover of that type), a length with a format, a length alone, and an unknown file. Every field is optional and absent means unknown, so a client ignores keys it does not read and treats a missing key as unknown. Built by server/tests/media-info-fixtures.ts; server/tests/media-info-fixtures.test.ts fails when the committed bytes differ, and Apple MediaInfoContractTests decodes these examples.";
 
 export interface MediaInfoExample {
   name: string;
@@ -31,6 +31,7 @@ export function buildMediaInfoExamples(): MediaInfoExample[] {
         durationSeconds: 2712.4,
         format: { codec: "aac", sampleRate: 44_100, channels: 2, bitrate: 128_000 },
         tags: { title: "Episode 12", artist: "Alex Rivera", album: "Field Notes" },
+        artwork: { mimeType: "image/jpeg" },
       },
     },
     {

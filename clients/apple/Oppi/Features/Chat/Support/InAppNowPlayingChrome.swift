@@ -172,7 +172,7 @@ enum InAppNowPlayingChrome {
         unobstructedRect: CGRect,
         into ids: inout Set<String>
     ) {
-        if let strip = view as? NativeAudioPlayerStripView, let itemID = strip.playbackItemID {
+        if let inline = view as? any InlineAudioPlaybackView, let itemID = inline.playbackItemID {
             let frameInRoot = view.convert(view.bounds, to: root)
             if frameInRoot.intersects(unobstructedRect) {
                 ids.insert(itemID)
@@ -220,6 +220,7 @@ final class InAppNowPlayingPlayerViewController: UIViewController, RouterModalCo
         let audioPlayer = audioPlayer
         return .init(
             title: audioPlayer.nowPlayingPresentation?.title ?? "Now Playing",
+            artwork: audioPlayer.nowPlayingTrack?.artwork,
             lyrics: nil,
             itemID: audioPlayer.playingItemID ?? audioPlayer.loadingItemID ?? "",
             audioPlayer: audioPlayer,

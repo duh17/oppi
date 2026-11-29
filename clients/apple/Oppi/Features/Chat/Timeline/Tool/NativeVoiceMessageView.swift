@@ -261,7 +261,6 @@ final class NativeAudioMessageView: UIView {
         guard let id else { return }
         strip.apply(
             itemID: id,
-            label: nil,
             durationSeconds: durationSeconds,
             audioPlayer: audioPlayer,
             isUnavailable: isUnavailable,

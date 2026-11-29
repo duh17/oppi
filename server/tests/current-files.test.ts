@@ -1259,6 +1259,110 @@ describe("GET /files/current/media-info", () => {
   });
 });
 
+/** A WAV whose `id3 ` chunk holds one ID3v2.3 `APIC` front cover. */
+function wavWithCover(cover: Buffer): Buffer {
+  const apic = Buffer.concat([
+    Buffer.from([0]),
+    Buffer.from("image/png\u0000", "latin1"),
+    Buffer.from([3, 0]),
+    cover,
+  ]);
+  const frameHeader = Buffer.alloc(10);
+  frameHeader.write("APIC", 0, "latin1");
+  frameHeader.writeUInt32BE(apic.length, 4);
+  const frames = Buffer.concat([frameHeader, apic]);
+  const size = frames.length;
+  const tag = Buffer.concat([
+    Buffer.from("ID3", "latin1"),
+    Buffer.from([3, 0, 0]),
+    Buffer.from([(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]),
+    frames,
+  ]);
+  const chunkSize = Buffer.alloc(4);
+  chunkSize.writeUInt32LE(tag.length);
+  const clip = Buffer.concat([wav(1), Buffer.from("id3 ", "latin1"), chunkSize, tag]);
+  clip.writeUInt32LE(clip.length - 8, 4);
+  return clip;
+}
+
+describe("GET /files/current/media-artwork", () => {
+  const cover = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(256, 0x5a),
+  ]);
+  const artworkURL = (path: string) =>
+    `/files/current/media-artwork?${query({ origin: "host", path })}`;
+
+  it("names the cover in media info and serves it under the file's version", async () => {
+    const fixture = seed();
+    writeFileSync(join(fixture.home, "song.wav"), wavWithCover(cover));
+
+    const info = await request(
+      fixture,
+      "GET",
+      `/files/current/media-info?${query({ origin: "host", path: "~/song.wav" })}`,
+    );
+    expect(JSON.parse(info.text())).toMatchObject({ artwork: { mimeType: "image/png" } });
+
+    const art = await request(fixture, "GET", artworkURL("~/song.wav"));
+    expect(art.statusCode).toBe(200);
+    expect(art.headers["Content-Type"]).toBe("image/png");
+    expect(art.body.equals(cover)).toBe(true);
+    const etag = art.headers.ETag;
+    expect(etag).toMatch(/^".+"$/);
+
+    // A client holding this version revalidates without the bytes.
+    const held = await request(fixture, "GET", artworkURL("~/song.wav"), {
+      "if-none-match": etag ?? "",
+    });
+    expect(held.statusCode).toBe(304);
+    expect(held.body.length).toBe(0);
+
+    // A rewritten file is a new version and a new cover.
+    const newCover = Buffer.concat([cover.subarray(0, 8), Buffer.alloc(300, 0x6b)]);
+    writeFileSync(join(fixture.home, "song.wav"), wavWithCover(newCover));
+    const changed = await request(fixture, "GET", artworkURL("~/song.wav"), {
+      "if-none-match": etag ?? "",
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.body.equals(newCover)).toBe(true);
+  });
+
+  it("answers 404 for audio without a cover, a non-audio file, and a missing file", async () => {
+    const fixture = seed();
+    writeFileSync(join(fixture.home, "plain.wav"), wav(1));
+    const info = await request(
+      fixture,
+      "GET",
+      `/files/current/media-info?${query({ origin: "host", path: "~/plain.wav" })}`,
+    );
+    expect(JSON.parse(info.text())).not.toHaveProperty("artwork");
+
+    for (const path of ["~/plain.wav", "~/notes.md", "~/absent.wav"]) {
+      const res = await request(fixture, "GET", artworkURL(path));
+      expect(res.statusCode).toBe(404);
+      expect(res.headers["Content-Type"]).not.toMatch(/^image\//);
+    }
+  });
+
+  it("keeps sandbox confinement", async () => {
+    const fixture = seed();
+    writeFileSync(join(fixture.outside, "host.wav"), wavWithCover(cover));
+    symlinkSync(join(fixture.outside, "host.wav"), join(fixture.sandboxMount, "escape.wav"));
+    const escape = await request(
+      fixture,
+      "GET",
+      `/files/current/media-artwork?${query({
+        origin: "session",
+        sessionId: "sandbox-session",
+        path: "/workspace/deep-research/escape.wav",
+      })}`,
+    );
+    expect(escape.statusCode).toBe(403);
+    expect(escape.body.includes(cover)).toBe(false);
+  });
+});
+
 describe("checked path swapped before the bytes are served", () => {
   it("refuses a final-component or intermediate-directory symlink swap", async () => {
     const mount = tempRoot("oppi-swap-mount-");

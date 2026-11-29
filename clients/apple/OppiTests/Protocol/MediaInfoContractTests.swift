@@ -52,16 +52,23 @@ struct MediaInfoContractTests {
         #expect(tags.album == "Field Notes")
     }
 
+    @Test func readsTheArtwork() throws {
+        let body = try Self.example("every field")
+        #expect(body.artwork?.mimeType == "image/jpeg")
+    }
+
     @Test func treatsAbsentKeysAsUnknown() throws {
         let body = try Self.example("length only, as a header states no format")
         #expect(body.durationSeconds == 12.25)
         #expect(body.format == nil)
         #expect(body.tags == nil)
+        #expect(body.artwork == nil)
     }
 
     @Test func ignoresKeysANewerServerAdds() throws {
-        // Chapters and artwork are later slices; an app built before them decodes
-        // a server that already sends them instead of failing the whole body.
+        // Chapters are a later slice, and artwork may grow fields; an app built
+        // before them decodes a server that already sends them instead of
+        // failing the whole body.
         let json = """
         {
             "durationSeconds": 2712.4,

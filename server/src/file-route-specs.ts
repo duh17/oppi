@@ -76,6 +76,15 @@ export const fileRouteSpecs = [
   },
   {
     method: "GET",
+    path: "/files/current/media-artwork",
+    operationId: "getCurrentFileMediaArtwork",
+    surface: "core",
+    auth: "owner",
+    description:
+      "Embedded cover art (JPEG or PNG) of an existing audio current file, under the file's ETag; 404 without one.",
+  },
+  {
+    method: "GET",
     path: "/host/contents",
     operationId: "getHostContentsRoot",
     surface: "core",

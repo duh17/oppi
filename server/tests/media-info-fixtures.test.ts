@@ -13,9 +13,10 @@ function committed(): Fixture {
   return JSON.parse(readFileSync(MEDIA_INFO_SNAPSHOT_FILE, "utf8")) as Fixture;
 }
 
-const TOP_LEVEL_KEYS = new Set(["durationSeconds", "format", "tags"]);
+const TOP_LEVEL_KEYS = new Set(["durationSeconds", "format", "tags", "artwork"]);
 const FORMAT_KEYS = new Set(["codec", "sampleRate", "channels", "bitrate"]);
 const TAG_KEYS = new Set(["title", "artist", "album"]);
+const ARTWORK_KEYS = new Set(["mimeType"]);
 
 describe("media-info protocol fixture", () => {
   it("matches the committed protocol/media-info.json", () => {
@@ -38,6 +39,9 @@ describe("media-info protocol fixture", () => {
       for (const key of Object.keys(tags ?? {})) {
         expect(TAG_KEYS.has(key), `${name}: tags.${key}`).toBe(true);
       }
+      for (const key of Object.keys((body.artwork as Record<string, unknown> | undefined) ?? {})) {
+        expect(ARTWORK_KEYS.has(key), `${name}: artwork.${key}`).toBe(true);
+      }
     }
   });
 
@@ -47,6 +51,7 @@ describe("media-info protocol fixture", () => {
       durationSeconds: 2712.4,
       format: { codec: "aac", sampleRate: 44_100, channels: 2, bitrate: 128_000 },
       tags: { title: "Episode 12", artist: "Alex Rivera", album: "Field Notes" },
+      artwork: { mimeType: "image/jpeg" },
     });
     expect(bodies).toContainEqual({ durationSeconds: 12.25 });
     expect(bodies).toContainEqual({});

@@ -12,16 +12,18 @@ export type AudioContainer =
   | { kind: "wav"; rf64: boolean }
   | { kind: "flac"; start: number }
   | { kind: "mp4" }
-  | { kind: "mp3"; audioStart: number };
+  | { kind: "mp3"; audioStart: number }
+  /** Ogg Vorbis or Opus: only the artwork pass reads it (`audio-artwork.ts`). */
+  | { kind: "ogg" };
 
 /** Box types a QuickTime or ISO BMFF file plausibly starts with. */
 const MP4_FIRST_BOXES = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "pnot"]);
 
 /**
- * AIFF, CAF, Ogg and Matroska/WebM have no parser here; stop before the MP3
- * frame search, which could otherwise mistake their payload for frames.
+ * AIFF, CAF and Matroska/WebM have no parser here; stop before the MP3 frame
+ * search, which could otherwise mistake their payload for frames.
  */
-const UNPARSED_MAGICS = new Set(["FORM", "caff", "OggS", "\x1a\x45\xdf\xa3"]);
+const UNPARSED_MAGICS = new Set(["FORM", "caff", "\x1a\x45\xdf\xa3"]);
 
 /**
  * Tags read before the audio in one file; more is unknown, not a frame search.
@@ -36,6 +38,7 @@ export async function detectContainer(reader: BoundedReader): Promise<AudioConta
     return { kind: "wav", rf64: magic === "RF64" };
   }
   if (magic === "fLaC") return { kind: "flac", start: 0 };
+  if (magic === "OggS") return { kind: "ogg" };
   if (head.length >= 8 && MP4_FIRST_BOXES.has(head.toString("latin1", 4, 8)))
     return { kind: "mp4" };
   if (UNPARSED_MAGICS.has(magic)) unknown();

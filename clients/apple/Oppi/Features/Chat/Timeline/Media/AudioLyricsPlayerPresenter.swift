@@ -36,6 +36,7 @@ enum AudioLyricsPlayerPresenter {
         from view: UIView,
         title: String,
         trackLabel: AudioTrackLabel? = nil,
+        artwork: AudioArtworkRequest? = nil,
         lyrics: String?,
         itemID: String,
         audioPlayer: AudioPlayerService?,
@@ -54,6 +55,7 @@ enum AudioLyricsPlayerPresenter {
                 AudioLyricsReaderContent(
                     title: title,
                     trackLabel: trackLabel,
+                    artwork: artwork,
                     lyrics: lyrics,
                     itemID: itemID,
                     audioPlayer: audioPlayer,
@@ -72,6 +74,7 @@ enum AudioLyricsPlayerPresenter {
         let player = AudioLyricsPlayerViewController(configuration: .init(
             title: title,
             trackLabel: trackLabel,
+            artwork: artwork,
             lyrics: lyrics,
             itemID: itemID,
             audioPlayer: audioPlayer,

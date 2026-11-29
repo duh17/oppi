@@ -4,7 +4,7 @@
  * Each base file is mutated a fixed number of times from a fixed seed, so a
  * failing case replays from its seed. Every case runs under the same guarantees:
  * reads stay inside the file, no single read is over 64 KiB, one pass reads at
- * most 512 KiB, no text value is over 4 KiB, nothing throws, the pass finishes
+ * most its budget (512 KiB, the artwork pass more), no text value is over 4 KiB, nothing throws, the pass finishes
  * before the deadline, and whatever it reports stays inside the documented
  * ranges.
  */
@@ -119,6 +119,8 @@ export async function boundedPassProblem<T>(
     file: AudioByteSource & { bytesRead: number },
     deadline: AbortSignal,
   ) => Promise<{ result: T; problem?: string }>,
+  /** The pass's own read budget; the artwork pass has a larger one. */
+  budgetBytes: number = READ_BUDGET_BYTES,
 ): Promise<string | undefined> {
   const file = source(bytes);
   const read = file.read.bind(file);
@@ -141,7 +143,7 @@ export async function boundedPassProblem<T>(
   const elapsed = performance.now() - started;
   if (outside) return outside;
   if (largestRead > READ_MAX_BYTES) return `read ${largestRead} bytes in one read`;
-  if (file.bytesRead > READ_BUDGET_BYTES) return `read ${file.bytesRead} bytes in total`;
+  if (file.bytesRead > budgetBytes) return `read ${file.bytesRead} bytes in total`;
   if (elapsed >= DEADLINE_MS) return `took ${elapsed.toFixed(0)} ms`;
   return problem;
 }

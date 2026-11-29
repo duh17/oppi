@@ -138,6 +138,10 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     private var mediaStartAwaitingSeek = false
 
     private var nowPlayingItemTitle: String?
+    /// The playing file's tags and cover, for the lock screen; nil for voice replies.
+    private(set) var nowPlayingTrack: NowPlayingTrack?
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var nowPlayingArtworkTask: Task<Void, Never>?
     /// Timed sidecar owned by the active file so compact and full-screen players
     /// follow the same subtitle track.
     private(set) var nowPlayingTimedText: TimedText.LoadResult = .empty
@@ -222,8 +226,10 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     var nowPlayingPresentation: NowPlayingPresentation? {
         guard hasActivePlayback else { return nil }
         let context = activePlaybackContext ?? sessionContext
-        let title = nowPlayingItemTitle ?? Self.nowPlayingFallbackTitle
-        let subtitle = context?.modelTitle
+        let title = nowPlayingTrack?.title ?? nowPlayingItemTitle ?? Self.nowPlayingFallbackTitle
+        // A file is credited to its artist, not to the model of the chat it is in.
+        let subtitle = nowPlayingTrack.map { $0.artist ?? Self.nowPlayingFallbackArtist }
+            ?? context?.modelTitle
             ?? "Session \((context?.sessionID.prefix(8)).map(String.init) ?? "")"
         return NowPlayingPresentation(
             sessionID: context?.sessionID ?? "",
@@ -305,10 +311,12 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     }
 
     /// Stream a bearer-authenticated media attachment through AVFoundation.
+    /// `track` names the file on the lock screen; without one it is the file name.
     func toggleMediaPlayback(
         source: AuthenticatedMediaSource,
         itemID: String,
         mode: String = "manual",
+        track: NowPlayingTrack? = nil,
         timedText: TimedText.LoadResult = .empty,
         timedTextLoader: (() async -> TimedText.LoadResult)? = nil
     ) {
@@ -324,6 +332,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
                 source: source,
                 itemID: itemID,
                 mode: mode,
+                track: track,
                 timedText: timedText,
                 timedTextLoader: timedTextLoader,
                 startedAtMs: startedAtMs
@@ -872,6 +881,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         source: AuthenticatedMediaSource,
         itemID: String,
         mode: String,
+        track: NowPlayingTrack?,
         timedText: TimedText.LoadResult,
         timedTextLoader: (() async -> TimedText.LoadResult)?,
         startedAtMs: Int64
@@ -895,6 +905,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         resumeKey = source.url.absoluteString
         player.defaultRate = playbackRate
         setPlaybackState(playing: nil, loading: itemID)
+        setNowPlayingTrack(track, for: itemID)
         loadChapters(from: playbackSession.asset, itemID: itemID)
         if timedText.tracks.isEmpty, let timedTextLoader {
             loadNowPlayingTimedText(for: itemID, using: timedTextLoader)
@@ -1765,6 +1776,43 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         nowPlayingItemTitle = title
         nowPlayingTimedText = timedText
         isNowPlayingTimedTextLoading = false
+        nowPlayingArtworkTask?.cancel()
+        nowPlayingArtworkTask = nil
+        nowPlayingTrack = nil
+        nowPlayingArtwork = nil
+    }
+
+    /// Names the playing file from its tags and shows its cover on the lock
+    /// screen. A surface calls this again when the file's headers arrive after
+    /// playback started; another item's call is ignored.
+    func setNowPlayingTrack(_ track: NowPlayingTrack?, for itemID: String) {
+        guard playingItemID == itemID || loadingItemID == itemID, let track,
+              !track.isSame(as: nowPlayingTrack) else { return }
+        let needsArtwork = !track.hasSameArtwork(as: nowPlayingTrack) || nowPlayingArtwork == nil
+        nowPlayingTrack = track
+        if needsArtwork {
+            nowPlayingArtworkTask?.cancel()
+            nowPlayingArtworkTask = track.artwork.map { request in
+                Task { [weak self] in
+                    let image = await AudioArtworkStore.shared.artwork(for: request).image
+                    guard let self, !Task.isCancelled else { return }
+                    nowPlayingArtwork = Self.lockScreenArtwork(image)
+                    refreshNowPlayingInfo()
+                }
+            }
+        }
+        refreshNowPlayingInfo()
+    }
+
+    /// MediaPlayer asks for the image on its own queue: the handler must not
+    /// inherit the main actor, or Swift's isolation check traps there.
+    nonisolated private static func lockScreenArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+    }
+
+    private func refreshNowPlayingInfo() {
+        guard hasActivePlayback else { return }
+        updateNowPlayingInfo(durationSeconds: lastNowPlayingDurationSeconds, isLiveStream: lastNowPlayingIsLiveStream)
     }
 
     func setNowPlayingTimedText(_ timedText: TimedText.LoadResult, for itemID: String) {
@@ -1821,7 +1869,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: presentation?.title ?? Self.nowPlayingFallbackTitle,
             MPMediaItemPropertyArtist: presentation?.subtitle ?? Self.nowPlayingFallbackArtist,
-            MPMediaItemPropertyAlbumTitle: "Voice reply",
+            MPMediaItemPropertyAlbumTitle: nowPlayingTrack.map { $0.album ?? "" } ?? "Voice reply",
             MPNowPlayingInfoPropertyPlaybackRate: playbackRate,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: listeningRate,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsedPlaybackTime,
@@ -1835,6 +1883,9 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         }
         if isLiveStream {
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        }
+        if let nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = nowPlayingArtwork
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         Self.setRemoteSeekingEnabled(AudioPlaybackSeek.isSeekable(duration: durationSeconds))

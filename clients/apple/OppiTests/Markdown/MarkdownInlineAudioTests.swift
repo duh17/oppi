@@ -155,13 +155,12 @@ struct MarkdownInlineAudioTests {
         #expect(Array(appended.identities.prefix(initial.identities.count)) == initial.identities)
     }
 
-    @Test("fallback audio geometry is compact, never 16:9, and playback is opt-in")
+    @Test("fallback audio geometry is a fixed card, never 16:9, and playback is opt-in")
     func deterministicGeometryAndPlaybackPolicy() {
         #expect(!MarkdownInlineAudioLayout.autoplay)
-        #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: 320) >= 56)
-        #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: 320) <= 72)
+        #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: 320) == NativeAudioTrackCardView.height)
         #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: 369) == MarkdownInlineAudioLayout.reservedHeight(forWidth: 320))
-        #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: .nan) >= 56)
+        #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: .nan) == NativeAudioTrackCardView.height)
         #expect(MarkdownInlineAudioLayout.reservedHeight(forWidth: 320) != MarkdownInlineVideoLayout.reservedHeight(forWidth: 320))
     }
 
@@ -419,8 +418,7 @@ struct MarkdownInlineAudioTests {
         view.frame = CGRect(x: 0, y: 0, width: 320, height: view.reservedHeight)
         view.layoutIfNeeded()
 
-        #expect(view.reservedHeight >= 56)
-        #expect(view.reservedHeight <= 72)
+        #expect(view.reservedHeight == NativeAudioTrackCardView.height)
         #expect(!MarkdownInlineAudioLayout.autoplay)
     }
 
@@ -587,7 +585,6 @@ struct MarkdownInlineAudioTests {
         func apply(duration: TimeInterval?) {
             strip.apply(
                 itemID: "audio-1",
-                label: AudioTrackLabel(fileName: "clip.wav", info: nil),
                 durationSeconds: duration,
                 audioPlayer: AudioPlayerService(),
                 isUnavailable: false,
@@ -617,7 +614,7 @@ struct MarkdownInlineAudioTests {
         func strip(_ itemID: String, duration: TimeInterval) throws -> (UILabel, UIProgressView) {
             let strip = NativeAudioPlayerStripView()
             strip.apply(
-                itemID: itemID, label: AudioTrackLabel(fileName: "\(itemID).wav", info: nil), durationSeconds: duration,
+                itemID: itemID, durationSeconds: duration,
                 audioPlayer: player, isUnavailable: false,
                 onPlay: {}, onExpand: {}
             )
@@ -652,7 +649,7 @@ struct MarkdownInlineAudioTests {
         player._setProgressForTesting(currentTime: 0, duration: 120)
         let strip = NativeAudioPlayerStripView(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         strip.apply(
-            itemID: "audio-1", label: AudioTrackLabel(fileName: "audio-1.wav", info: nil), durationSeconds: 120,
+            itemID: "audio-1", durationSeconds: 120,
             audioPlayer: player, isUnavailable: false,
             onPlay: {}, onExpand: {}
         )
@@ -695,7 +692,6 @@ struct MarkdownInlineAudioTests {
         let strip = NativeAudioPlayerStripView()
         strip.apply(
             itemID: "audio-1",
-            label: AudioTrackLabel(fileName: "clip.m4a", info: nil),
             durationSeconds: 12,
             audioPlayer: nil,
             isUnavailable: false,
@@ -793,11 +789,11 @@ struct MarkdownInlineAudioTests {
 
             body.layoutIfNeeded()
             let mounted = await waitForTimelineCondition(timeoutMs: 2_000) { @MainActor in
-                timelineFirstView(ofType: NativeAudioPlayerStripView.self, in: body) != nil
+                timelineFirstView(ofType: NativeAudioTrackCardView.self, in: body) != nil
             }
             #expect(mounted)
-            let strip = try #require(timelineFirstView(ofType: NativeAudioPlayerStripView.self, in: body))
-            return try #require(strip.accessibilityIdentifier)
+            let card = try #require(timelineFirstView(ofType: NativeAudioTrackCardView.self, in: body))
+            return try #require(card.accessibilityIdentifier)
         }
 
         let worktreeA = try await stripIdentifier(worktreeId: "wt-a")

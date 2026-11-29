@@ -14,6 +14,8 @@ final class AudioFileRenderer: FileRenderer {
     private var mediaInfo: MediaInfo? {
         didSet { host?.setNeedsUpdateProperties() }
     }
+    /// The headers were asked for: the cover is decided (embedded or drawn).
+    private var mediaInfoSettled = false
     private weak var host: FileRendererHost?
     private var player: AudioLyricsPlayerViewController?
 
@@ -43,6 +45,7 @@ final class AudioFileRenderer: FileRenderer {
         guard file.isCurrent() else { return }
         timedTextLoadFinished = true
         timedText = result
+        mediaInfoSettled = true
         mediaInfo = loadedInfo
     }
 
@@ -92,9 +95,13 @@ final class AudioFileRenderer: FileRenderer {
             ? (nowPlayingTimedText ?? timedText)
             : timedText
         let playbackTimedTextLoader = timedTextLoadFinished ? nil : file.timedTextLoader(kind: .audio)
+        let label = AudioTrackLabel(fileName: file.fileName, info: mediaInfo)
+        let artwork = mediaInfoSettled ? AudioArtworkRequest(label: label, info: mediaInfo, source: source) : nil
+        let track = NowPlayingTrack(label: label, info: mediaInfo, artwork: artwork)
         return AudioLyricsPlayerViewController.Configuration(
             title: file.fileName,
             trackLabel: mediaInfo.map { AudioTrackLabel(fileName: file.fileName, info: $0) },
+            artwork: artwork,
             lyrics: nil,
             itemID: itemID,
             audioPlayer: audioPlayer,
@@ -102,6 +109,7 @@ final class AudioFileRenderer: FileRenderer {
                 audioPlayer?.toggleMediaPlayback(
                     source: source,
                     itemID: itemID,
+                    track: track,
                     timedText: selectedTimedText ?? playbackTimedText,
                     timedTextLoader: playbackTimedTextLoader
                 )

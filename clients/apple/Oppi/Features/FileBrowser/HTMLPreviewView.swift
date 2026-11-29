@@ -115,12 +115,17 @@ enum HTMLContentSecurity {
         return scheme == "http" || scheme == "https"
     }
 
-    /// Authenticated current-file routes (`/files/current`,
-    /// `/files/current/sidecars`, `/files/current/media-info`) must never be
-    /// URL-loaded by WKWebView.
+    /// Authenticated current-file routes (`/files/current` and its sidecars,
+    /// media-info and media-artwork companions) must never be URL-loaded by
+    /// WKWebView.
     static func isCurrentFileReadURL(_ url: URL?) -> Bool {
         guard let url, isHTTPURL(url) else { return false }
-        return ["/files/current", "/files/current/sidecars", "/files/current/media-info"].contains { route in
+        return [
+            "/files/current",
+            "/files/current/sidecars",
+            "/files/current/media-info",
+            "/files/current/media-artwork",
+        ].contains { route in
             url.path == route || url.path.hasSuffix(route)
         }
     }

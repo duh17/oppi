@@ -44,7 +44,7 @@ import {
 import { decodeWorkspaceRoutePath, getContentType } from "../file-serving-policy.js";
 import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";
-import { readAudioMediaInfo } from "../media-info.js";
+import { readAudioArtworkFile, readAudioMediaInfo } from "../media-info.js";
 import { piAgentEditablePath } from "../pi-agent-files.js";
 import { oppiPromptEditablePath } from "../oppi-prompt-texts.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
@@ -720,6 +720,57 @@ export function createHostFileRoutes(
     }
   }
 
+  /**
+   * The embedded cover of an audio current file, under the file's version
+   * tag so a client revalidates it with `If-None-Match`. 404 for a file with
+   * no cover this server serves, as for a file that is not audio.
+   */
+  async function handleCurrentFileMediaArtwork(
+    method: string,
+    url: URL,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    let status = 404;
+    let originKind: string | undefined;
+    try {
+      const resolved = await resolveCurrentFileRequest(url, req, res);
+      if ("status" in resolved) {
+        status = resolved.status;
+        return;
+      }
+      originKind = resolved.originKind;
+      const servable = await statServableFile(resolved.file.realPath, resolved.file.lexicalPath);
+      if (servable.kind !== "ok" || !servable.file.contentType.startsWith("audio/")) {
+        helpers.error(res, 404, "File not found");
+        return;
+      }
+      const read = await readAudioArtworkFile(servable.file.filePath);
+      if (read.kind === "error") {
+        status = read.status;
+        helpers.error(
+          res,
+          read.status,
+          read.status === 404 ? "File not found" : "Failed to read file",
+        );
+        return;
+      }
+      if (!read.artwork) {
+        helpers.error(res, 404, "No embedded artwork");
+        return;
+      }
+      status = sendExactFileBytes(
+        req,
+        res,
+        method,
+        { bytes: read.artwork.bytes, contentType: read.artwork.mimeType },
+        { version: read.version },
+      );
+    } finally {
+      log.info("currentfile.media_artwork", { origin: originKind, status });
+    }
+  }
+
   return async ({ method, path, url, req, res, principal }) => {
     const normalizedMethod = method.toUpperCase();
     const readsBytes = normalizedMethod === "GET" || normalizedMethod === "HEAD";
@@ -743,6 +794,12 @@ export function createHostFileRoutes(
     if (path === "/files/current/media-info") {
       if (normalizedMethod !== "GET") return false;
       await handleCurrentFileMediaInfo(url, req, res);
+      return true;
+    }
+
+    if (path === "/files/current/media-artwork") {
+      if (normalizedMethod !== "GET") return false;
+      await handleCurrentFileMediaArtwork(normalizedMethod, url, req, res);
       return true;
     }
 

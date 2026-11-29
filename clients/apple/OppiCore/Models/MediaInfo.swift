@@ -25,20 +25,29 @@ struct MediaInfo: Codable, Sendable, Equatable {
         let album: String?
     }
 
+    /// Cover art the file embeds: `GET /files/current/media-artwork` serves
+    /// an image of this type. Absent when the file has none the server serves.
+    struct Artwork: Codable, Sendable, Equatable {
+        /// `image/jpeg` or `image/png`.
+        let mimeType: String
+    }
+
     /// Length in seconds, when the headers describe a plausible one.
     let durationSeconds: Double?
     let format: Format?
     let tags: Tags?
+    var artwork: Artwork? = nil
 }
 
 extension MediaInfo {
-    /// Each section decodes on its own: a `format` or `tags` section this app
-    /// cannot read (a newer server's shape) costs that section, not the length
-    /// or the other section.
+    /// Each section decodes on its own: a `format`, `tags` or `artwork` section
+    /// this app cannot read (a newer server's shape) costs that section, not the
+    /// length or the other sections.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         durationSeconds = try? container.decodeIfPresent(Double.self, forKey: .durationSeconds)
         format = try? container.decodeIfPresent(Format.self, forKey: .format)
         tags = try? container.decodeIfPresent(Tags.self, forKey: .tags)
+        artwork = try? container.decodeIfPresent(Artwork.self, forKey: .artwork)
     }
 }

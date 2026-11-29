@@ -98,6 +98,8 @@ async function parse(reader: BoundedReader): Promise<AudioHeaders> {
       return mp4Headers(reader);
     case "mp3":
       return mp3Headers(reader, container.audioStart);
+    case "ogg":
+      return unknown();
   }
 }
 

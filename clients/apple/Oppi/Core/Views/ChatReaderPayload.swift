@@ -10,6 +10,8 @@ struct AudioLyricsReaderContent {
     let title: String
     /// The file's tags, when its headers were read; the player names the clip from them.
     var trackLabel: AudioTrackLabel? = nil
+    /// The file's cover; nil draws none until the headers are read.
+    var artwork: AudioArtworkRequest? = nil
     let lyrics: String?
     let itemID: String
     let audioPlayer: AudioPlayerService?

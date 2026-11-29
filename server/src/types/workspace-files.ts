@@ -46,6 +46,14 @@ export interface MediaInfoTags {
 }
 
 /**
+ * Cover art the file embeds, served by GET /files/current/media-artwork. Its
+ * presence is the promise that route answers with an image of this type.
+ */
+export interface MediaInfoArtwork {
+  mimeType: "image/jpeg" | "image/png";
+}
+
+/**
  * Header-derived audio metadata (GET /files/current/media-info). Every field is
  * optional and absent means unknown, so an older client ignores what it does
  * not read and a newer client treats a missing key as unknown.
@@ -54,6 +62,7 @@ export interface MediaInfo {
   durationSeconds?: number;
   format?: MediaInfoFormat;
   tags?: MediaInfoTags;
+  artwork?: MediaInfoArtwork;
 }
 
 /** Flat file index for client-side fuzzy search (GET /workspaces/:id/paths). */

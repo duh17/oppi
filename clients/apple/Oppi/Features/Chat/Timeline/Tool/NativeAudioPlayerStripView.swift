@@ -1,12 +1,11 @@
 import UIKit
 
-/// Compact play/progress/expand strip shared by voice cards and markdown audio embeds.
+/// Compact play/progress/expand strip of a voice message. A file embed has its
+/// own card with a cover (`NativeAudioTrackCardView`).
 @MainActor
-final class NativeAudioPlayerStripView: UIView {
+final class NativeAudioPlayerStripView: UIView, InlineAudioPlaybackView {
     private let playButton = UIButton(type: .system)
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
     private let timeLabel = UILabel()
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let expandButton = UIButton(type: .system)
@@ -39,10 +38,8 @@ final class NativeAudioPlayerStripView: UIView {
         CGSize(width: UIView.noIntrinsicMetric, height: MarkdownInlineAudioLayout.compactHeight)
     }
 
-    /// `label` names the clip (title over artist and album); nil shows no name.
     func apply(
         itemID: String,
-        label: AudioTrackLabel?,
         durationSeconds: TimeInterval?,
         audioPlayer: AudioPlayerService?,
         isUnavailable: Bool,
@@ -59,8 +56,6 @@ final class NativeAudioPlayerStripView: UIView {
         playButton.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.play"
         expandButton.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.expand"
         timeLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.time"
-        titleLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.title"
-        subtitleLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.subtitle"
 
         let palette = ThemeRuntimeState.currentPalette()
         backgroundColor = palette.ui.bgDark
@@ -68,20 +63,11 @@ final class NativeAudioPlayerStripView: UIView {
         playButton.tintColor = palette.ui.fg
         loadingIndicator.color = palette.ui.comment
         expandButton.tintColor = palette.ui.fg
-        titleLabel.textColor = palette.ui.fg
-        subtitleLabel.textColor = palette.ui.comment
         timeLabel.textColor = palette.ui.comment
         progressView.progressTintColor = palette.ui.fg
         progressView.trackTintColor = palette.ui.comment.withAlphaComponent(0.25)
         unavailableLabel.textColor = palette.ui.comment
 
-        titleLabel.text = label?.title
-        // Generated clips share prefixes (`take-4bit-overlap`, `take-4bit-stream`):
-        // a file name keeps its distinguishing end visible. A tag title reads from the start.
-        titleLabel.lineBreakMode = label?.titleIsFileName == false ? .byTruncatingTail : .byTruncatingMiddle
-        titleLabel.isHidden = (label?.title.isEmpty ?? true) || isUnavailable
-        subtitleLabel.text = label?.subtitle
-        subtitleLabel.isHidden = titleLabel.isHidden || label?.subtitle == nil
         unavailableLabel.isHidden = !isUnavailable
         playButton.isHidden = isUnavailable
         timeLabel.isHidden = isUnavailable
@@ -90,7 +76,6 @@ final class NativeAudioPlayerStripView: UIView {
         playButton.isAccessibilityElement = !playButton.isHidden
         expandButton.isAccessibilityElement = true
         expandButton.accessibilityLabel = isUnavailable ? "Open audio file" : "Expand player"
-        playButton.accessibilityLabel = playAccessibilityLabel()
         refreshPlaybackChrome()
         // A new player instance needs fresh tracking in `updateProperties()`.
         setNeedsUpdateProperties()
@@ -107,16 +92,6 @@ final class NativeAudioPlayerStripView: UIView {
         loadingIndicator.hidesWhenStopped = true
         loadingIndicator.isUserInteractionEnabled = false
         playButton.addSubview(loadingIndicator)
-
-        titleLabel.font = .preferredFont(forTextStyle: .subheadline)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.lineBreakMode = .byTruncatingMiddle
-        titleLabel.numberOfLines = 1
-
-        subtitleLabel.font = .preferredFont(forTextStyle: .caption1)
-        subtitleLabel.adjustsFontForContentSizeCategory = true
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.numberOfLines = 1
 
         timeLabel.font = .preferredFont(forTextStyle: .caption1)
         timeLabel.adjustsFontForContentSizeCategory = true
@@ -140,21 +115,13 @@ final class NativeAudioPlayerStripView: UIView {
         unavailableLabel.text = String(localized: "Audio unavailable")
         unavailableLabel.isHidden = true
 
-        for label in [titleLabel, subtitleLabel] {
-            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        }
+        // The clock sits at the leading edge of the space between the controls.
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        // Title over artist and album; the two lines fit the fixed 64pt card.
-        let nameColumn = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-        nameColumn.axis = .vertical
-        nameColumn.spacing = 1
-        nameColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        nameColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let textRow = UIStackView(arrangedSubviews: [nameColumn, timeLabel])
+        let textRow = UIStackView(arrangedSubviews: [timeLabel, spacer])
         textRow.axis = .horizontal
         textRow.alignment = .center
         textRow.spacing = 8
@@ -209,8 +176,8 @@ final class NativeAudioPlayerStripView: UIView {
     }
 
     private func refreshPlaybackChrome() {
-        let isLoading = isMatchingLoading()
-        if isLoading {
+        let state = InlineAudioPlaybackState(itemID: itemID, player: audioPlayer)
+        if state.isLoading {
             loadingIndicator.startAnimating()
             playButton.setImage(
                 UIImage(
@@ -221,7 +188,7 @@ final class NativeAudioPlayerStripView: UIView {
             )
         } else {
             loadingIndicator.stopAnimating()
-            let imageName = isActivePlaying() ? "pause.fill" : "play.fill"
+            let imageName = state.isPlaying ? "pause.fill" : "play.fill"
             playButton.setImage(
                 UIImage(
                     systemName: imageName,
@@ -230,11 +197,11 @@ final class NativeAudioPlayerStripView: UIView {
                 for: .normal
             )
         }
-        playButton.accessibilityLabel = playAccessibilityLabel()
+        playButton.accessibilityLabel = state.accessibilityLabel
 
         // Idle: the clip's length alone, or nothing until it is known. The
         // elapsed clock and progress line appear only for this clip's playback.
-        guard isMatchingPlayback() else {
+        guard state.isActive else {
             timeLabel.text = durationSeconds.map { AudioPlaybackTimeFormatting.clock($0) }
             progressView.isHidden = true
             progressView.progress = 0
@@ -249,26 +216,6 @@ final class NativeAudioPlayerStripView: UIView {
         } else {
             progressView.progress = 0
         }
-    }
-
-    private func isMatchingPlayback() -> Bool {
-        guard let itemID, let audioPlayer else { return false }
-        return audioPlayer.playingItemID == itemID
-            || audioPlayer.isStreamingPlaybackActive(itemID: itemID)
-    }
-
-    private func isMatchingLoading() -> Bool {
-        guard let itemID, let audioPlayer else { return false }
-        return audioPlayer.loadingItemID == itemID
-    }
-
-    private func isActivePlaying() -> Bool {
-        isMatchingPlayback() && audioPlayer?.isPaused == false
-    }
-
-    private func playAccessibilityLabel() -> String {
-        if isMatchingLoading() { return "Cancel Loading" }
-        return isActivePlaying() ? "Pause audio" : "Play audio"
     }
 
     @objc private func handlePlay() {

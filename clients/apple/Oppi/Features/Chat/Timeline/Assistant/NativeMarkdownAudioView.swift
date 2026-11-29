@@ -52,29 +52,39 @@ enum AudioPlaybackItemID {
 
 enum MarkdownInlineAudioLayout {
     static let autoplay = false
+    /// The voice message strip.
     static let compactHeight: CGFloat = 64
 
+    /// A file embed's card, with its cover.
     static func reservedHeight(forWidth width: CGFloat) -> CGFloat {
         _ = width
-        return compactHeight
+        return NativeAudioTrackCardView.height
     }
 }
 
-/// Compact native player host for Oppi wiki-file audio embeds.
+/// Native player host for Oppi wiki-file audio embeds: the track card.
 ///
 /// Playback stays user-initiated. Source resolution uses the same authenticated
-/// range routes as inline video. Expand presents the lyrics-first full-screen player.
+/// range routes as inline video; the file's headers name it and say whether it
+/// has a cover, and its waveform is decoded once per file version. Expand
+/// presents the lyrics-first full-screen player.
 @MainActor
 final class NativeMarkdownAudioView: UIView {
-    private let strip = NativeAudioPlayerStripView()
+    private let card = NativeAudioTrackCardView()
     private var heightConstraint: NSLayoutConstraint?
     private var currentEmbed: MarkdownAudioEmbed?
     private var currentIdentity: String?
     private var currentSource: AuthenticatedMediaSource?
-    /// The server's read of the file's headers, so the idle strip can name the
-    /// clip from its tags and show its length.
+    /// The server's read of the file's headers, so the idle card can name the
+    /// clip from its tags, show its length, and fetch its cover.
     private var mediaInfo: MediaInfo?
+    /// The headers were asked for and answered or failed: the cover can be
+    /// decided (embedded or drawn) instead of the placeholder.
+    private var mediaInfoSettled = false
+    private var levels: [Float]?
     private var resolutionTask: Task<Void, Never>?
+    /// The full-size waveform read a first play asks for.
+    private var levelsTask: Task<Void, Never>?
     private var sourceProvider: MarkdownAudioMediaSourceProvider?
     private var audioPlayer: AudioPlayerService?
     private var renderingMode: ContentRenderingMode = .live
@@ -93,11 +103,14 @@ final class NativeMarkdownAudioView: UIView {
 
     deinit {
         resolutionTask?.cancel()
+        levelsTask?.cancel()
     }
 
     func prepareForRemoval() {
         resolutionTask?.cancel()
         resolutionTask = nil
+        levelsTask?.cancel()
+        levelsTask = nil
         currentIdentity = nil
         currentSource = nil
     }
@@ -125,7 +138,7 @@ final class NativeMarkdownAudioView: UIView {
         applyReservedHeight(nextHeight)
 
         if identity == currentIdentity {
-            refreshStrip()
+            refreshCard()
             return
         }
 
@@ -138,32 +151,14 @@ final class NativeMarkdownAudioView: UIView {
         self.sidecarProvider = sidecarProvider
         currentSource = nil
         mediaInfo = nil
+        mediaInfoSettled = renderingMode == .export
+        levels = nil
         isUnavailable = false
         resolutionTask?.cancel()
+        levelsTask?.cancel()
+        refreshCard()
 
-        let fileNameLabel = trackLabel(for: embed)
-        strip.apply(
-            itemID: playbackItemID(for: embed),
-            label: fileNameLabel,
-            durationSeconds: nil,
-            audioPlayer: audioPlayer,
-            isUnavailable: false,
-            onPlay: { [weak self] in self?.togglePlayback() },
-            onExpand: { [weak self] in self?.expand() }
-        )
-
-        if renderingMode == .export {
-            strip.apply(
-                itemID: playbackItemID(for: embed),
-                label: fileNameLabel,
-                durationSeconds: nil,
-                audioPlayer: nil,
-                isUnavailable: false,
-                onPlay: {},
-                onExpand: {}
-            )
-            return
-        }
+        if renderingMode == .export { return }
 
         guard let sourceProvider else {
             showUnavailable()
@@ -176,12 +171,17 @@ final class NativeMarkdownAudioView: UIView {
                 guard let self, !Task.isCancelled, self.currentIdentity == identity else { return }
                 self.currentSource = source
                 self.isUnavailable = false
-                self.refreshStrip()
-                // Missing headers leave the file name and a blank length; playback still works.
+                self.levels = AudioWaveformStore.shared.cachedLevels(for: source)
+                self.refreshCard()
+                // Missing headers leave the file name, a blank length and the
+                // drawn cover; playback still works.
                 let info = try? await source.loadMediaInfo()
-                guard !Task.isCancelled, self.currentIdentity == identity, let info else { return }
+                guard !Task.isCancelled, self.currentIdentity == identity else { return }
                 self.mediaInfo = info
-                self.refreshStrip()
+                self.mediaInfoSettled = true
+                self.refreshCard()
+                self.audioPlayer?.setNowPlayingTrack(self.nowPlayingTrack(for: embed), for: self.playbackItemID(for: embed))
+                await self.loadLevels(source: source, identity: identity, upTo: AudioWaveformStore.eagerBytes)
             } catch {
                 guard let self, !Task.isCancelled, self.currentIdentity == identity else { return }
                 self.showUnavailable()
@@ -191,18 +191,18 @@ final class NativeMarkdownAudioView: UIView {
 
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(strip)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
         let heightConstraint = heightAnchor.constraint(
             equalToConstant: MarkdownInlineAudioLayout.reservedHeight(forWidth: .nan)
         )
         self.heightConstraint = heightConstraint
         NSLayoutConstraint.activate([
             heightConstraint,
-            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            strip.topAnchor.constraint(equalTo: topAnchor),
-            strip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            card.topAnchor.constraint(equalTo: topAnchor),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -220,23 +220,46 @@ final class NativeMarkdownAudioView: UIView {
         AudioTrackLabel(fileName: (embed.filePath as NSString).lastPathComponent, info: mediaInfo)
     }
 
-    private func refreshStrip() {
+    /// The cover to show: nil (placeholder) until the headers are settled.
+    private func artworkRequest(for embed: MarkdownAudioEmbed) -> AudioArtworkRequest? {
+        guard mediaInfoSettled else { return nil }
+        return AudioArtworkRequest(label: trackLabel(for: embed), info: mediaInfo, source: currentSource)
+    }
+
+    private func nowPlayingTrack(for embed: MarkdownAudioEmbed) -> NowPlayingTrack {
+        NowPlayingTrack(label: trackLabel(for: embed), info: mediaInfo, artwork: artworkRequest(for: embed))
+    }
+
+    private func refreshCard() {
         guard let embed = currentEmbed else { return }
-        strip.apply(
+        let live = renderingMode != .export
+        card.apply(NativeAudioTrackCardView.Content(
             itemID: playbackItemID(for: embed),
             label: trackLabel(for: embed),
+            artwork: artworkRequest(for: embed),
             durationSeconds: mediaInfo?.durationSeconds,
-            audioPlayer: audioPlayer,
+            levels: levels,
+            audioPlayer: live ? audioPlayer : nil,
             isUnavailable: isUnavailable,
             onPlay: { [weak self] in self?.togglePlayback() },
-            onExpand: { [weak self] in self?.expand() }
-        )
+            onExpand: { [weak self] in self?.expand() },
+            onSeek: { [weak self] time in self?.audioPlayer?.seek(to: time) }
+        ))
+    }
+
+    /// A played clip is worth its whole download: ask again with the full limit.
+    private func loadLevels(source: AuthenticatedMediaSource, identity: String, upTo limit: Int64) async {
+        guard levels == nil else { return }
+        let loaded = await AudioWaveformStore.shared.levels(for: source, upTo: limit)
+        guard !Task.isCancelled, currentIdentity == identity, let loaded else { return }
+        levels = loaded
+        refreshCard()
     }
 
     private func showUnavailable() {
         isUnavailable = true
         currentSource = nil
-        refreshStrip()
+        refreshCard()
     }
 
     private func togglePlayback() {
@@ -245,7 +268,7 @@ final class NativeMarkdownAudioView: UIView {
         let itemID = playbackItemID(for: embed)
         if audioPlayer.loadingItemID == itemID {
             audioPlayer.stop()
-            refreshStrip()
+            refreshCard()
             return
         }
         if audioPlayer.playingItemID == itemID {
@@ -254,7 +277,7 @@ final class NativeMarkdownAudioView: UIView {
             } else {
                 audioPlayer.pause()
             }
-            refreshStrip()
+            refreshCard()
             return
         }
         guard let source = currentSource else {
@@ -264,9 +287,16 @@ final class NativeMarkdownAudioView: UIView {
         audioPlayer.toggleMediaPlayback(
             source: source,
             itemID: itemID,
+            track: nowPlayingTrack(for: embed),
             timedTextLoader: makeTimedTextLoader(for: embed)
         )
-        refreshStrip()
+        refreshCard()
+        if levels == nil, let identity = currentIdentity {
+            levelsTask?.cancel()
+            levelsTask = Task { [weak self] in
+                await self?.loadLevels(source: source, identity: identity, upTo: AudioWaveformStore.maximumBytes)
+            }
+        }
     }
 
     private func expand() {
@@ -301,6 +331,7 @@ final class NativeMarkdownAudioView: UIView {
             from: self,
             title: title,
             trackLabel: trackLabel(for: embed),
+            artwork: artworkRequest(for: embed),
             lyrics: nil,
             itemID: itemID,
             audioPlayer: audioPlayer,
@@ -333,6 +364,7 @@ final class NativeMarkdownAudioView: UIView {
         audioPlayer.toggleMediaPlayback(
             source: source,
             itemID: itemID,
+            track: nowPlayingTrack(for: embed),
             timedText: timedText ?? .empty,
             timedTextLoader: makeTimedTextLoader(for: embed)
         )

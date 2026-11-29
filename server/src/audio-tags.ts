@@ -13,6 +13,8 @@
 
 import {
   type AudioByteSource,
+  type Box,
+  type BoxBudget,
   BoundedReader,
   childBoxes,
   findBox,
@@ -63,6 +65,8 @@ async function parse(reader: BoundedReader): Promise<MediaInfoTags> {
       return mp4Tags(reader);
     case "mp3":
       return mp3Tags(reader);
+    case "ogg":
+      return {};
   }
 }
 
@@ -128,6 +132,17 @@ function id3FrameIds(major: number): Record<"title" | "artist" | "album", string
 
 async function mp3Tags(reader: BoundedReader): Promise<MediaInfoTags> {
   let tags: MediaInfoTags = {};
+  for await (const tag of leadingId3v2Tags(reader)) {
+    tags = merge(tags, await id3v2Tag(reader, tag.start, tag.end));
+  }
+  // A v1 trailer fills what a missing or broken v2 tag leaves unknown.
+  return merge(tags, await id3v1Tags(reader));
+}
+
+/** The byte range of each ID3v2 tag in front of the audio, at most `MAX_ID3_TAGS`. */
+export async function* leadingId3v2Tags(
+  reader: BoundedReader,
+): AsyncGenerator<{ start: number; end: number }> {
   let offset = 0;
   for (let tagsRead = 0; tagsRead < MAX_ID3_TAGS && offset + 10 <= reader.size; tagsRead++) {
     const header = await reader.read(offset, 10);
@@ -137,37 +152,45 @@ async function mp3Tags(reader: BoundedReader): Promise<MediaInfoTags> {
     const footer = (header.readUInt8(5) & 0x10) !== 0;
     const end = offset + 10 + size + (footer ? 10 : 0);
     if (end > reader.size) break;
-    tags = merge(tags, await id3v2Tag(reader, offset, end));
+    yield { start: offset, end };
     offset = end;
   }
-  // A v1 trailer fills what a missing or broken v2 tag leaves unknown.
-  return merge(tags, await id3v1Tags(reader));
+}
+
+/** One ID3v2 frame without a format flag: its id and its data's byte range. */
+export interface Id3Frame {
+  /** The tag's major version: 2, 3 or 4. */
+  major: number;
+  id: string;
+  start: number;
+  end: number;
 }
 
 /**
- * Text frames from one ID3v2 tag that starts at `start` and ends by `limit`.
- * A tag-level unsynchronisation scheme or an extended header shifts every frame
- * it contains, so that tag states no tags rather than a guess.
+ * The frames of one ID3v2 tag that starts at `start` and ends by `limit`, at
+ * most `MAX_ID3_FRAMES`. A tag-level unsynchronisation scheme or an extended
+ * header shifts every frame it contains, so that tag yields no frames rather
+ * than a guess. A frame with any format flag (compression, encryption,
+ * unsynchronisation, grouping or a data length indicator) adds bytes or a
+ * transform this reader does not apply, so it is stepped over.
  */
-async function id3v2Tag(
+export async function* id3v2Frames(
   reader: BoundedReader,
   start: number,
   limit: number,
-): Promise<MediaInfoTags> {
-  if (start + 10 > limit) return {};
+): AsyncGenerator<Id3Frame> {
+  if (start + 10 > limit) return;
   const header = await reader.read(start, 10);
-  if (header.toString("latin1", 0, 3) !== "ID3") return {};
+  if (header.toString("latin1", 0, 3) !== "ID3") return;
   const major = header.readUInt8(3);
   const flags = header.readUInt8(5);
   const size = syncsafeUInt32(header, 6);
-  const ids = id3FrameIds(major);
-  if (size === undefined || ids === undefined) return {};
+  if (size === undefined || major < 2 || major > 4) return;
   const body = start + 10;
   const end = body + size;
-  if ((flags & 0xc0) !== 0 || end > limit) return {};
+  if ((flags & 0xc0) !== 0 || end > limit) return;
 
   const headerSize = major === 2 ? 6 : 10;
-  const tags: MediaInfoTags = {};
   let offset = body;
   for (let frames = 0; offset + headerSize <= end; frames++) {
     if (frames === MAX_ID3_FRAMES) break;
@@ -185,21 +208,31 @@ async function id3v2Tag(
     } else {
       frameSize = frame.readUInt32BE(4);
     }
-    // Any format flag (compression, encryption, unsynchronisation, grouping or a
-    // data length indicator) adds bytes or a transform this reader does not apply.
     const formatFlags = headerSize === 6 ? 0 : frame.readUInt8(9);
     const dataStart = offset + headerSize;
     const dataEnd = dataStart + frameSize;
     if (dataEnd > end) break;
-    if (formatFlags === 0) {
-      const field = fieldForFrame(ids, id);
-      // The encoding byte is separate from the value the 4 KiB cap covers.
-      if (field !== undefined && frameSize > 0 && frameSize <= MAX_TEXT_BYTES + 1) {
-        const text = await reader.read(dataStart, frameSize);
-        assign(tags, field, sanitizeText(decodeId3Text(text)));
-      }
-    }
+    if (formatFlags === 0) yield { major, id, start: dataStart, end: dataEnd };
     offset = dataEnd;
+  }
+}
+
+/** Text frames from one ID3v2 tag that starts at `start` and ends by `limit`. */
+async function id3v2Tag(
+  reader: BoundedReader,
+  start: number,
+  limit: number,
+): Promise<MediaInfoTags> {
+  const tags: MediaInfoTags = {};
+  for await (const frame of id3v2Frames(reader, start, limit)) {
+    const ids = id3FrameIds(frame.major);
+    const field = ids === undefined ? undefined : fieldForFrame(ids, frame.id);
+    const frameSize = frame.end - frame.start;
+    // The encoding byte is separate from the value the 4 KiB cap covers.
+    if (field !== undefined && frameSize > 0 && frameSize <= MAX_TEXT_BYTES + 1) {
+      const text = await reader.read(frame.start, frameSize);
+      assign(tags, field, sanitizeText(decodeId3Text(text)));
+    }
   }
   return tags;
 }
@@ -256,16 +289,21 @@ const ILST_FIELDS: Record<string, keyof MediaInfoTags | undefined> = {
   aART: "artist",
 };
 
-async function mp4Tags(reader: BoundedReader): Promise<MediaInfoTags> {
-  const boxes = newBoxBudget(MAX_MP4_BOXES);
+/** The iTunes item list, `moov/udta/meta/ilst`, if the movie has one. */
+export async function findIlst(reader: BoundedReader, boxes: BoxBudget): Promise<Box | undefined> {
   const moov = await findBox(reader, 0, reader.size, "moov", boxes);
-  if (!moov) return {};
+  if (!moov) return undefined;
   const udta = await findBox(reader, moov.start, moov.end, "udta", boxes);
-  if (!udta) return {};
+  if (!udta) return undefined;
   const meta = await findBox(reader, udta.start, udta.end, "meta", boxes);
   // `meta` is a full box: version/flags, then its child boxes.
-  if (!meta || meta.end - meta.start < 4) return {};
-  const ilst = await findBox(reader, meta.start + 4, meta.end, "ilst", boxes);
+  if (!meta || meta.end - meta.start < 4) return undefined;
+  return findBox(reader, meta.start + 4, meta.end, "ilst", boxes);
+}
+
+async function mp4Tags(reader: BoundedReader): Promise<MediaInfoTags> {
+  const boxes = newBoxBudget(MAX_MP4_BOXES);
+  const ilst = await findIlst(reader, boxes);
   if (!ilst) return {};
 
   const tags: MediaInfoTags = {};
@@ -288,6 +326,20 @@ async function mp4Tags(reader: BoundedReader): Promise<MediaInfoTags> {
 // MARK: - FLAC
 
 async function flacTags(reader: BoundedReader, start: number): Promise<MediaInfoTags> {
+  for await (const block of flacBlocks(reader, start)) {
+    if (block.type === 4) return vorbisComment(reader, block.start, block.end);
+  }
+  return {};
+}
+
+/**
+ * The metadata blocks after the `fLaC` marker at `start`, up to the last one
+ * or `MAX_FLAC_BLOCKS`: each block's type and its body's byte range.
+ */
+export async function* flacBlocks(
+  reader: BoundedReader,
+  start: number,
+): AsyncGenerator<{ type: number; start: number; end: number }> {
   let offset = start + 4;
   for (let blocks = 0; blocks < MAX_FLAC_BLOCKS; blocks++) {
     if (offset + 4 > reader.size) break;
@@ -297,11 +349,10 @@ async function flacTags(reader: BoundedReader, start: number): Promise<MediaInfo
     const size = header.readUIntBE(1, 3);
     const body = offset + 4;
     if (body + size > reader.size) break;
-    if (type === 4) return vorbisComment(reader, body, body + size);
+    yield { type, start: body, end: body + size };
     if (last) break;
     offset = body + size;
   }
-  return {};
 }
 
 /**
@@ -363,6 +414,20 @@ const INFO_FIELDS: Record<string, keyof MediaInfoTags | undefined> = {
 async function wavTags(reader: BoundedReader): Promise<MediaInfoTags> {
   let info: MediaInfoTags = {};
   let id3: MediaInfoTags = {};
+  for await (const chunk of riffChunks(reader)) {
+    if (chunk.id === "LIST") info = merge(info, await riffInfoTags(reader, chunk.start, chunk.end));
+    else if (chunk.id === "id3 " || chunk.id === "ID3 ") {
+      id3 = merge(id3, await id3v2Tag(reader, chunk.start, chunk.end));
+    }
+  }
+  // `LIST`/`INFO` owns the WAV tag names; an `id3 ` chunk fills what it lacks.
+  return merge(info, id3);
+}
+
+/** The RIFF chunks after the WAVE header, up to `MAX_WAV_CHUNKS`: each id and body range. */
+export async function* riffChunks(
+  reader: BoundedReader,
+): AsyncGenerator<{ id: string; start: number; end: number }> {
   let offset = 12;
   for (let i = 0; i < MAX_WAV_CHUNKS && offset + 8 <= reader.size; i++) {
     const header = await reader.read(offset, 8);
@@ -370,15 +435,10 @@ async function wavTags(reader: BoundedReader): Promise<MediaInfoTags> {
     const size = header.readUInt32LE(4);
     const body = offset + 8;
     if (body + size > reader.size) break;
-    if (id === "LIST") info = merge(info, await riffInfoTags(reader, body, body + size));
-    else if (id === "id3 " || id === "ID3 ") {
-      id3 = merge(id3, await id3v2Tag(reader, body, body + size));
-    }
+    yield { id, start: body, end: body + size };
     // Chunks are word-aligned: an odd-size chunk carries one pad byte.
     offset = body + size + (size & 1);
   }
-  // `LIST`/`INFO` owns the WAV tag names; an `id3 ` chunk fills what it lacks.
-  return merge(info, id3);
 }
 
 async function riffInfoTags(
