@@ -46,7 +46,7 @@ npm run telemetry:review:gate -- --commit <rc> # release gate, per device
 
 - `ServerResourceSampler` runs only while `serverMetrics.enabled` is true (default false): off means no timer, host reads, or samples, so the app's Server Metrics page and the `server.resources.event_loop_max_ms` gate input stay empty. The switch is latched at startup; `PUT /server/metrics/settings` toggles it live, `oppi config set` needs a restart.
 - Each sample is one `server.resources` event. `host-resource-probe.ts` adds host or container readings (a container reads its cgroup like `docker stats`); a failed read is omitted, never estimated, and an unreadable container cgroup never reports the machine instead. On macOS it also reads GPU use from IOAccelerator's `PerformanceStatistics` via `ioreg`, unprivileged. Process `cpu_total_pct` is a share of one core and can exceed 100.
-- `GET /server/metrics?range=1h|24h|7d|30d` buckets `server.resources` events from the daily files (`server-metrics-history.ts`); there are no derived files, and the response keeps its pre-catalog shape.
+- `GET /server/metrics?range=1h|24h|7d|30d` buckets `server.resources` events from the daily files (`server-metrics-history.ts`); there are no derived files, and the response keeps its pre-catalog shape: build 59 and older draw Server Metrics from it, newer apps from the `metrics/*` sources.
 
 ## Telemetry catalog
 

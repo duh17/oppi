@@ -388,8 +388,6 @@ export type {
   SchemeReader,
   SchemeView,
   SchemeViewer,
-  ServerMetricsHistory,
-  ServerMetricsRange,
   ServerResourceRecord,
   SessionReading,
   SessionSender,

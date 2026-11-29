@@ -2,12 +2,27 @@
 // (`sources.ts`). The front matter's controls are the page's range and period: the app draws
 // them as a bar and sends their values with every source read, so nothing here is templated and
 // the server never rewrites the page. Each chart's headline is its row of `metrics/now`, read by
-// the app (`usermeta.headline`), so the value now leads its history as on the charts page;
-// memory and disk plot as a share of the machine's total, so every axis is fixed.
+// the app (`usermeta.headline`) with the same range, so the value now and the range's peak lead
+// its history; memory and disk plot as a share of the machine's total, so every axis is fixed.
 //
 // Checked like any document: `bun scripts/vega-lite/check-view.ts` on this text
 // (`server/tests/metrics-sources.test.ts`).
-import { COLORS } from "./colors.js";
+
+/**
+ * Each chart's own colour (the dark theme's accents): a meaning per chart, so set in the spec
+ * rather than left to the document's palette, which runs out of distinct colours before nine
+ * series. A second line is a quiet grey.
+ */
+const COLORS = {
+  blue: "#7AA2F7",
+  yellow: "#D4B06A",
+  purple: "#A08FD4",
+  orange: "#D8A86C",
+  green: "#8FBE78",
+  cyan: "#78C8F2",
+  red: "#E07A8C",
+  grey: "#98A4C4",
+} as const;
 
 /** The rows every time chart reads: one path, so the app reads it once for all of them. */
 const SERIES = "source:metrics/series.csv";
@@ -31,7 +46,7 @@ function chart(spec: {
   /** The `metrics/now` row whose value leads the chart. */
   now: string;
   field: string;
-  /** The series' name, and its colour: the charts page's own, a meaning per chart. */
+  /** The series' name, and its colour: a meaning per chart. */
   series: string;
   color: string;
   percent?: boolean;

@@ -16,10 +16,8 @@ import UIKit
 /// An entry's sidebar page (`showsHost`) leads with the host row, as the native catalogs do: it
 /// follows the window's server, and choosing another server watches the same page there. A page
 /// that is a destination of the server menu (`serverMenu`) shows its server as that menu's bar
-/// pill instead, as the other server pages do. A segmented choice alone in an untitled section is
-/// the page's own control, drawn bare under the bar rather than in a card. A page
-/// with `search` filters its item rows on the device; an item with `file` opens that host file
-/// in the app's own viewer (`HostFileScreen`).
+/// pill instead, as the other server pages do. A page with `search` filters its item rows on the
+/// device; an item with `file` opens that host file in the app's own viewer (`HostFileScreen`).
 @MainActor
 final class PluginScreenViewController: ListScreenController<String, String> {
     let entry: String
@@ -477,18 +475,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         section == Self.hostSection || content?.sections.first { $0.id == section }?.header != nil
     }
 
-    /// A section that is one bare block of the page: a document (a `markdown` row), or the page's
-    /// own control (a segmented choice with no words around it). Neither sits in a card.
-    private func isBare(_ section: PluginScreenPage.Section) -> Bool {
-        guard section.rows.count == 1, section.header == nil, let row = section.rows.first else { return false }
-        if row.kind == "markdown" { return true }
-        return row.kind == "choice" && Self.isSegmented(row.options ?? []) && footer(of: section) == nil
+    /// A section that is one document (a `markdown` row) with no header: the page's own body,
+    /// not a card.
+    private func isDocument(_ section: PluginScreenPage.Section) -> Bool {
+        section.rows.count == 1 && section.header == nil && section.rows.first?.kind == "markdown"
     }
 
-    /// A bare section keeps the list's width but not its card spacing, so a page's control and
-    /// its document sit under the bar as a native page's do.
+    /// A document's section keeps the list's width but not its card spacing, so the document
+    /// sits under the bar as a native page's does.
     override func layoutSection(for section: String, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
-        guard let page = content?.sections.first(where: { $0.id == section }), isBare(page) else { return nil }
+        guard let page = content?.sections.first(where: { $0.id == section }), isDocument(page) else { return nil }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
         config.headerMode = .none
@@ -652,7 +648,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
         case "field":
             return collectionView.dequeueConfiguredReusableCell(using: fieldCell, for: indexPath, item: item)
-        case "choice" where Self.isSegmented(row.options ?? []):
+        // Up to three options fit a segmented control; more open a menu.
+        case "choice" where (row.options?.count ?? 0) <= 3:
             return collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
         case "choice":
             return collectionView.dequeueConfiguredReusableCell(using: menuCell, for: indexPath, item: item)
@@ -906,23 +903,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let (row, section) = locate(id) else { return }
         let options = row.options ?? []
         let current = choice(of: row)
-        let owner = content?.sections.first { $0.id == section }
         cell.configure(
             titles: options.map(\.title),
             selectedIndex: options.firstIndex { $0.value == current } ?? 0,
-            identifier: identifier(row.id, in: section),
-            // Alone in an untitled section, it is the page's own control (a range), not a row.
-            bare: owner.map(isBare) ?? false
+            identifier: identifier(row.id, in: section)
         ) { [weak self] index in
             guard options.indices.contains(index) else { return }
             self?.change(row.id, to: .string(options[index].value))
         }
-    }
-
-    /// A choice draws as a segmented control when its options fit one: up to three, or up to
-    /// five short ones (a range: 1h, 24h, 7d, 30d); else a menu.
-    static func isSegmented(_ options: [PluginScreenRow.Option]) -> Bool {
-        options.count <= 3 || (options.count <= 5 && options.allSatisfy { $0.title.count <= 6 })
     }
 
     /// A `markdown` row: its document, reading host files in its folder through the page's server.

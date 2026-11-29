@@ -2,15 +2,21 @@ import XCTest
 
 /// Sampling is opt-in, and Server Settings is the on-ramp: the host pill hides
 /// Server Metrics while sampling is off. Turning it on there starts the server's
-/// sampler and adds the pill item; the page, the server's plugin screen, then
-/// draws its samples as charts over a CSV the server wrote: the Oppi server's
-/// at once, the host's once a sample with host readings exists. The GPU chart
-/// follows the server's own reading: present on a macOS host, absent where
-/// there is none.
+/// sampler and adds the pill item; the page, the server's plugin screen, is a
+/// live document over the server's samples: the Oppi server's charts at once,
+/// each led by the latest sample once one exists. The GPU chart's value follows
+/// the server's own reading: a number on a macOS host, a dash where there is none.
 @MainActor
 final class ServerMetricsE2ETests: E2ETestCase {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
+    /// The pill reads the switch once per connection: a launch after the seed reads it off.
+    override var e2eRequiresFreshLaunch: Bool { true }
+
+    override func seedE2EFixtures() throws {
+        // Another case may have left sampling on.
+        _ = try e2eLabAPIJSON(method: "PUT", path: "/server/metrics/settings", body: ["enabled": false])
+    }
 
     func testServerMetricsShowsLiveServerSamples() throws {
         let switcher = app.buttons["server.switcher"]
@@ -39,29 +45,30 @@ final class ServerMetricsE2ETests: E2ETestCase {
             app.navigationBars["Server Metrics"].waitForExistence(timeout: 10),
             "Server Metrics navigation title did not appear"
         )
-        let charts = app.descendants(matching: .any)["screen.oppi.server-metrics.list.charts.charts"]
-        XCTAssertTrue(charts.waitForExistence(timeout: 15), "The page has no charts document")
+        let document = app.descendants(matching: .any)["screen.oppi.server-metrics.list.document.document"]
+        XCTAssertTrue(document.waitForExistence(timeout: 15), "The page has no document")
         // Each chart is found by its spec name; its title is the current value.
         let chart = { (name: String) in
-            charts.descendants(matching: .any)["vegaLite.chart.open.\(name)"]
+            document.descendants(matching: .any)["vegaLite.chart.open.\(name)"]
         }
         XCTAssertTrue(chart("server-sessions").waitForExistence(timeout: 15), "The Oppi server's charts did not draw")
-        // The sampler writes every 30s by default and the page reads again on the
-        // same cadence, so the first host sample can take two intervals. Until
-        // then the host CPU chart's value is a dash.
-        let hostCPU = charts.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'vegaLite.chart.open.host-cpu' AND NOT label CONTAINS '—'")
-        ).firstMatch
-        XCTAssertTrue(hostCPU.waitForExistence(timeout: 75), "Host charts never received a sample")
+        // The sampler writes every 30s by default, and a headline with no sample yet asks again
+        // within seconds, so the first value can take two intervals. Until then it is a dash.
+        let hasValue = { (name: String) in
+            document.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ AND NOT label CONTAINS '—'", "vegaLite.chart.open.\(name)")
+            ).firstMatch
+        }
+        XCTAssertTrue(hasValue("host-cpu").waitForExistence(timeout: 75), "Host charts never received a sample")
 
-        // The GPU chart is on the page exactly when the server could read a GPU:
-        // a macOS host reports one, a Linux or container host has no reader.
+        // The GPU chart has a value exactly when the server could read a GPU: a macOS host
+        // reports one, a Linux or container host has no reader.
         let metrics = try e2eLabAPIJSON(method: "GET", path: "/server/metrics?range=1h")
         let host = (metrics["latest"] as? [String: Any])?["host"] as? [String: Any]
         if host?["gpuBusy"] != nil {
-            XCTAssertTrue(chart("host-gpu").waitForExistence(timeout: 35), "The host reports a GPU but the page has no GPU chart")
+            XCTAssertTrue(hasValue("host-gpu").waitForExistence(timeout: 35), "The host reports a GPU but the GPU chart has no value")
         } else {
-            XCTAssertFalse(chart("host-gpu").exists, "The host has no GPU, so the page must show no GPU chart")
+            XCTAssertTrue(chart("host-gpu").label.contains("—"), "The host has no GPU, so the GPU chart must show a dash")
         }
 
         let screenshot = app.screenshot()

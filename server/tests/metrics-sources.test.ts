@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bindOppiHost, type OppiDurableHost } from "../src/durable-extension-api.js";
-import { checkScreenPage } from "../src/plugin-screens.js";
 import {
   readServerMetricsWindow,
   type OppiServerMetricsHost,
@@ -16,8 +15,7 @@ import { SourceReader, type SourceReply } from "../src/source-reads.js";
 import type { HostedSource } from "../src/sources.js";
 import { telemetryEventFileName } from "../src/telemetry/event-writer.js";
 import { SERVER_METRICS_DOCUMENT } from "../plugins/metrics-screen/document.js";
-import { metricsDocumentPage, platformName } from "../plugins/metrics-screen/pages.js";
-import { metricsNow, metricsSeries } from "../plugins/metrics-screen/sources.js";
+import { metricsNow, metricsSeries, platformName } from "../plugins/metrics-screen/sources.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const MINUTE = 60_000;
@@ -28,12 +26,8 @@ const sampler = { enabled: true, dir: "", latest: null as ServerResourceRecord |
 const metricsHost: OppiServerMetricsHost = {
   intervalMs: 30_000,
   serverStartedAt: NOW - 60 * MINUTE,
-  folder: "",
   isEnabled: () => sampler.enabled,
   latestSample: () => sampler.latest,
-  history: async () => {
-    throw new Error("a source reads a window, never a named range");
-  },
   window: (window) => readServerMetricsWindow(sampler.dir, window),
   setEnabled: () => undefined,
 };
@@ -44,10 +38,8 @@ bindOppiHost({
   serverMetrics: () => metricsHost,
 } as unknown as OppiDurableHost);
 
-const SOURCES: HostedSource[] = [metricsSeries, metricsNow].map((definition) => ({
-  definition: definition as HostedSource["definition"],
-  extension: "server-telemetry",
-}));
+/** Each test's sources, as one load of the plugin makes them: `metrics/now` keeps its peaks. */
+let SOURCES: HostedSource[] = [];
 
 /** One `server.resources` event, as the sampler writes it. */
 function event(ts: number, fields: Record<string, number>): string {
@@ -83,6 +75,10 @@ const rows = (reply: SourceReply): string[][] =>
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  SOURCES = [metricsSeries, metricsNow()].map((definition) => ({
+    definition: definition as HostedSource["definition"],
+    extension: "server-telemetry",
+  }));
   sampler.enabled = true;
   sampler.dir = makeTempDir("oppi-metrics-sources-");
   mkdirSync(sampler.dir, { recursive: true });
@@ -215,16 +211,17 @@ describe("metrics/series", () => {
 });
 
 describe("metrics/now", () => {
-  it("answers the latest sample in the charts page's words, warning near a limit, without a GPU row where there is none", async () => {
+  it("answers the latest sample in words, warning near a limit, without a GPU row where there is none", async () => {
     const reply = await read("/sources/metrics/now.csv");
     expect(reply.headers["Cache-Control"]).toBe("private, max-age=30");
+    // No history yet: the sample now is the range's peak.
     expect(rows(reply)).toEqual([
       ["key", "value", "detail", "tone"],
-      ["CPU", "8%", "32 cores · load 16.31", "neutral"],
-      ["GPU", "61%", "40 cores · 19 MB in use", "neutral"],
+      ["CPU", "8%", "32 cores · load 16.31 · peak 8%", "neutral"],
+      ["GPU", "61%", "40 cores · 19 MB in use · peak 61%", "neutral"],
       ["Memory", "256 GB of 512 GB", "50% used", "neutral"],
       ["Disk", "950 GB of 1000 GB", "50.0 GB free · data directory volume", "warning"],
-      ["Oppi CPU", "3%", "share of one core", "neutral"],
+      ["Oppi CPU", "3%", "share of one core · peak 3%", "neutral"],
       ["Oppi Memory", "312 MB RSS", "heap 120 MB of 180 MB", "neutral"],
       [
         "Sessions",
@@ -263,9 +260,51 @@ describe("metrics/now", () => {
     expect(rows(await read("/sources/metrics/now.csv"))[1]).toEqual([
       "CPU",
       "95%",
-      "2 cores",
+      "2 cores · peak 95%",
       "warning",
     ]);
+  });
+
+  it("names each reading's peak over the document's range, read again once its period passes", async () => {
+    writeSamples([
+      [NOW - 3 * 60 * MINUTE, { host_cpu_pct: 47 }],
+      [NOW - 30 * MINUTE, { host_gpu_pct: 90 }],
+      [NOW - 3 * 24 * 60 * MINUTE, { cpu_total_pct: 150 }],
+    ]);
+    const details = async (path: string) =>
+      Object.fromEntries(rows(await read(path)).map(([key, , detail]) => [key, detail]));
+
+    // The range control's value feeds `range`, as it does every source of the page.
+    const week = await details("/sources/metrics/now.csv?default.range=7d&default.period=auto");
+    expect(week.CPU).toBe("32 cores · load 16.31 · peak 47%");
+    expect(week.GPU).toBe("40 cores · 19 MB in use · peak 90%");
+    expect(week["Oppi CPU"]).toBe("share of one core · peak 150%");
+    const day = await details("/sources/metrics/now.csv");
+    expect(day.CPU).toBe("32 cores · load 16.31 · peak 47%");
+    expect(day["Oppi CPU"]).toBe("share of one core · peak 3%");
+    // An hour holds no sample above now's CPU: the sample now is the peak.
+    const hour = await details("/sources/metrics/now.csv?range=1h");
+    expect(hour.CPU).toBe("32 cores · load 16.31 · peak 8%");
+    expect(hour.GPU).toBe("40 cores · 19 MB in use · peak 90%");
+
+    // A day's peaks are its 5-minute rows': a later sample shows once that period has passed.
+    writeSamples([
+      [NOW - 3 * 60 * MINUTE, { host_cpu_pct: 47 }],
+      [NOW - 30 * MINUTE, { host_gpu_pct: 90 }],
+      [NOW - 3 * 24 * 60 * MINUTE, { cpu_total_pct: 150 }],
+      [NOW - MINUTE, { host_cpu_pct: 99 }],
+    ]);
+    expect((await details("/sources/metrics/now.csv")).CPU).toBe(
+      "32 cores · load 16.31 · peak 47%",
+    );
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    expect((await details("/sources/metrics/now.csv")).CPU).toBe(
+      "32 cores · load 16.31 · peak 99%",
+    );
+
+    expect(
+      JSON.parse((await read("/sources/metrics/now.csv?range=1y")).body ?? "{}").error,
+    ).toEqual({ code: "refused", message: "range 1y: at most 30d" });
   });
 
   it("answers no rows, to ask again soon, before the first sample", async () => {
@@ -277,17 +316,6 @@ describe("metrics/now", () => {
 });
 
 describe("Server Metrics as a document", () => {
-  it("is one static markdown row the server marks as its own, behind the sampling switch", () => {
-    const on = metricsDocumentPage({ enabled: true, intervalMs: 30_000 });
-    expect(checkScreenPage(on)).toBeUndefined();
-    expect(on.sections[0]?.rows).toEqual([
-      { kind: "markdown", id: "document", markdown: SERVER_METRICS_DOCUMENT, loadsLiveData: true },
-    ]);
-    const off = metricsDocumentPage({ enabled: false, intervalMs: 30_000 });
-    expect(off.sections.map((section) => section.id)).toEqual(["off"]);
-    expect(off.sections[0]?.rows.map((row) => row.kind)).toEqual(["text", "toggle"]);
-  });
-
   it("passes check-view: every chart is native, and every field is a column of its source", () => {
     const folder = makeTempDir("oppi-metrics-document-");
     const file = join(folder, "server-metrics.view.md");
@@ -319,7 +347,9 @@ describe("Server Metrics as a document", () => {
         /"usermeta":\{"headline":\{"url":"([^"]+)","key":"([^"]+)"\}\}/g,
       ),
     ];
-    expect(new Set(headlines.map((match) => match[1]))).toEqual(new Set(["source:metrics/now.csv"]));
+    expect(new Set(headlines.map((match) => match[1]))).toEqual(
+      new Set(["source:metrics/now.csv"]),
+    );
     // Every key is a row the source answers; a chart whose row is missing shows a dash.
     const keys = rows(await read("/sources/metrics/now.csv")).map((row) => row[0]);
     expect(headlines.map((match) => match[2])).toEqual(keys.slice(1));

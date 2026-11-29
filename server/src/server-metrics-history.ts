@@ -1,11 +1,13 @@
 /**
- * History for the Server Metrics page, read from the `server.resources` events
- * in the daily server event files (`server-events-YYYY-MM-DD.jsonl`, one sample
- * every ~30s while sampling is on). Every range buckets those samples on
- * request; no derived files. Other server events in the same files are skipped.
+ * History for Server Metrics, read from the `server.resources` events in the
+ * daily server event files (`server-events-YYYY-MM-DD.jsonl`, one sample every
+ * ~30s while sampling is on). Every range buckets those samples on request; no
+ * derived files. Other server events in the same files are skipped.
  *
- * The page refreshes only the 1h and 24h ranges on a timer and reads one day
- * file at a time so the event loop gets turns between days.
+ * `GET /server/metrics` reads a named range for apps that draw Server Metrics
+ * natively (before it was a plugin screen); the `metrics/*` sources read any
+ * window. Each reads one day file at a time so the event loop gets turns
+ * between days.
  */
 
 import { readFile } from "node:fs/promises";
@@ -254,20 +256,16 @@ export async function readServerMetricsWindow(
 
 /**
  * The sampler as built-in plugins reach it (`oppiHost().serverMetrics()`): the Server Metrics
- * screen reads the same switch, sample and history `GET /server/metrics` does, and writes its
- * data files into `folder`, under the server's data directory.
+ * screen and its sources read the same switch, sample and history `GET /server/metrics` does.
  */
 export interface OppiServerMetricsHost {
   /** How often the sampler reads, in ms. */
   readonly intervalMs: number;
   /** When this server process started, ms since epoch. */
   readonly serverStartedAt: number;
-  /** The folder a built-in screen keeps its data files in; it may not exist yet. */
-  readonly folder: string;
   isEnabled(): boolean;
   latestSample(): ServerResourceRecord | null;
-  history(range: ServerMetricsRange): Promise<ServerMetricsHistory>;
-  /** The samples of any window, bucketed: what the `metrics/series` source reads. */
+  /** The samples of any window, bucketed: what the `metrics/*` sources read. */
   window(window: ServerMetricsWindow): Promise<ServerMetricsBuckets>;
   /** Saves `serverMetrics.enabled` as Server Settings does, and starts or stops the sampler. */
   setEnabled(enabled: boolean): void;
@@ -281,8 +279,8 @@ export function serverMetricsForPlugins(): OppiServerMetricsHost | undefined {
 }
 
 /**
- * Serves `sampler` (what `GET /server/metrics` reads) to plugins, with its screen folder under
- * the data directory. A save without a base revision cannot conflict: the last writer wins.
+ * Serves `sampler` (what `GET /server/metrics` reads) to plugins. A save without a base revision
+ * cannot conflict: the last writer wins.
  */
 export function serveServerMetricsToPlugins(
   sampler: Pick<OppiServerMetricsHost, "intervalMs" | "isEnabled" | "latestSample"> & {
@@ -290,15 +288,12 @@ export function serveServerMetricsToPlugins(
     apply(patch: { enabled: boolean }, baseRevision: undefined): unknown;
   },
   serverStartedAt: number,
-  folder: string,
 ): void {
   servedToPlugins = {
     intervalMs: sampler.intervalMs,
     serverStartedAt,
-    folder,
     isEnabled: () => sampler.isEnabled(),
     latestSample: () => sampler.latestSample(),
-    history: (range) => readServerMetricsHistory(sampler.telemetryDir, range),
     window: (window) => readServerMetricsWindow(sampler.telemetryDir, window),
     setEnabled: (enabled) => void sampler.apply({ enabled }, undefined),
   };

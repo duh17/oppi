@@ -1057,9 +1057,8 @@ export class Server {
       },
       latestSample: () => this.resourceSampler.latestSample,
     };
-    // The Server Metrics screen (`plugins/metrics-screen`) reads the same sampler.
-    const screenFolder = join(this.storage.getDataDir(), "screens", "server-metrics");
-    serveServerMetricsToPlugins(serverMetrics, serverStartedAt, screenFolder);
+    // The Server Metrics screen and its sources (`plugins/metrics-screen`) read the same sampler.
+    serveServerMetricsToPlugins(serverMetrics, serverStartedAt);
 
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({

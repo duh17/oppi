@@ -1,2 +1,2 @@
-- **Client:** **Server Metrics** has a **GPU** card in the Host section on macOS servers: utilization, the memory the GPU holds in use, its core count, and the range's peak. Hosts with no readable GPU (Linux, containers) show no GPU card.
+- **Client:** **Server Metrics** has a **GPU** chart in the Host section on macOS servers: utilization, the memory the GPU holds in use, its core count, and the range's peak. On hosts with no readable GPU (Linux, containers) it shows a dash.
 - **Server:** The resource sampler reads GPU utilization, in-use memory, and core count on macOS from IOKit's IOAccelerator performance statistics, without privileges or a native dependency. They are optional fields on `server.resources` and the `/server/metrics` response.

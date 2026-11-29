@@ -73,8 +73,8 @@ export interface ScreenToggleRow {
 }
 
 /**
- * One of a few values; the app picks a menu or a segmented control (up to 3 options, or up to 5
- * whose titles are short). Acts or drafts as a toggle.
+ * One of a few values; the app picks a menu or, for up to 3 options, a segmented control. Acts
+ * or drafts as a toggle.
  * The chosen option's `footer` leads its section's footer, so a form explains what is picked as
  * the person picks it, without a round trip.
  */

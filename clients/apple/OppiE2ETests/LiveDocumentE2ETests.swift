@@ -3,10 +3,10 @@ import XCTest
 
 /// Live documents against a real paired server whose resource sampler is on.
 ///
-/// Server Metrics is the first one: its charts page offers **Live Document**, which opens the
-/// same samples as one static document over the server's `metrics/*` sources. The document reads
-/// as it opens (the server ships it), keeps the server's pill, leads each chart with its value
-/// now, has a range that is this device's own, and asks again as the sampler writes.
+/// Server Metrics is one: the page is a static document over the server's `metrics/*` sources.
+/// It reads as it opens (the server ships it), keeps the server's pill, leads each chart with its
+/// value now and the range's peak, has a range that is this device's own, and asks again as the
+/// sampler writes.
 ///
 /// A note the app cannot tell the author of reads nothing until **Load live data**, and neither
 /// does a chart in a chat reply, which then keeps the rows it read.
@@ -156,7 +156,7 @@ extension LiveDocumentJourney {
     }
 }
 
-/// Server Metrics as a live document, beside the charts page it is compared with.
+/// Server Metrics, which is a live document.
 @MainActor
 final class ServerMetricsDocumentE2ETests: E2ETestCase, LiveDocumentJourney {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
@@ -167,30 +167,18 @@ final class ServerMetricsDocumentE2ETests: E2ETestCase, LiveDocumentJourney {
         _ = try e2eLabAPIJSON(method: "PUT", path: "/server/metrics/settings", body: ["enabled": true])
     }
 
-    func testServerMetricsOpensAsALiveDocumentBesideItsChartsPage() throws {
+    func testServerMetricsOpensAsALiveDocument() throws {
         tap(app.buttons["server.switcher"], named: "server switcher", timeout: 20)
         tap(app.buttons["hostSwitcher.serverMetrics"], named: "server metrics", timeout: 10)
         XCTAssertTrue(app.navigationBars["Server Metrics"].waitForExistence(timeout: 15), "Server Metrics did not open")
 
-        // Today's page: charts the server templates over a CSV it wrote.
-        let page = element("screen.oppi.server-metrics.list.charts.charts")
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "The charts page has no document")
-        XCTAssertTrue(
-            page.descendants(matching: .any)["vegaLite.chart.open.server-sessions"].waitForExistence(timeout: 20),
-            "The charts page did not draw"
-        )
-        try shot("charts-page-1")
-        app.swipeUp()
-        try shot("charts-page-2")
-        app.swipeDown()
-
-        // The same samples as a live document, one tap away.
-        tap(app.buttons["screen.oppi.server-metrics.list.bar.document"], named: "Live Document", timeout: 10)
-        let document = element("screen.oppi.server-metrics.document.document.document")
-        XCTAssertTrue(document.waitForExistence(timeout: 20), "The document page did not open")
-        // The server's own page: it reads as it opens, with no tap, and still names its server.
+        // The page is the document: nothing in its bar opens another page.
+        let document = element("screen.oppi.server-metrics.list.document.document")
+        XCTAssertTrue(document.waitForExistence(timeout: 20), "Server Metrics did not open to its document")
+        XCTAssertFalse(app.buttons["screen.oppi.server-metrics.list.bar.document"].exists, "Server Metrics still offers another page")
+        // The server's own page: it reads as it opens, with no tap, and names its server.
         XCTAssertFalse(app.buttons["document.loadLiveData"].exists, "The server's own page must not ask to load")
-        XCTAssertTrue(app.buttons["server.switcher"].waitForExistence(timeout: 10), "The document page lost the server pill")
+        XCTAssertTrue(app.buttons["server.switcher"].waitForExistence(timeout: 10), "Server Metrics lost the server pill")
         let chart = { (name: String) in document.descendants(matching: .any)["vegaLite.chart.open.\(name)"] }
         let cpu = chart("server-cpu")
         XCTAssertTrue(cpu.waitForExistence(timeout: 30), "The document's charts did not draw")

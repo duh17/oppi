@@ -364,8 +364,6 @@ const EXPORTS: Record<string, readonly string[]> = {
     "type ScreenValueRow",
     "type ScreensClientMessage",
     "type ScreensServerMessage",
-    "type ServerMetricsHistory",
-    "type ServerMetricsRange",
     "type ServerResourceRecord",
     "type SessionReading",
     "type SessionSender",

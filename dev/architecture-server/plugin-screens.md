@@ -10,7 +10,7 @@ A built-in plugin can add a sidebar entry whose pages are list screens the app d
 - `/server/info` lists `sidebar` and `capabilities.screens.v` (`routes/identity.ts`) without waiting; the stream loads plugins on demand.
 - A `markdown` row's data is files in its `folder`; `PluginScreenMarkdownCell` rereads them on a new `rev`, and is the host of a row that is a live document (`loadsLiveData`; [chart blocks](../vega-lite-views.md#data)).
 - An entry's `feature` names its server switch (`server-features.ts`); `ScreensStreamMux.featuresChanged` ends watches a save turns off. Scope `server` is the sidebar row; `workspace:<id>` is opened from Workspace Settings by that `feature`. A `settings` entry is listed in Settings by scope and `topic`, not the sidebar.
-- `server/plugins`: `mcp-screen`, `skills-screen`, `dictionary-screen`, and `metrics-screen` (unlisted; the host pill opens it), each over its `oppiHost()` service.
+- `server/plugins`: `mcp-screen`, `skills-screen`, `dictionary-screen`, and `metrics-screen` (unlisted, opened from the host pill; a live document over its own `metrics/*` sources), each over its `oppiHost()` service.
 - Apple: `PluginScreenStream`, `PluginScreenReplica` (`ChordDelta`), and `PluginScreenViewController` on `ListScreenController`; the sidebar root (`showsHost`) leads with the host row; a server-menu destination (`serverMenu`) shows the shared pill instead. An item's `file` opens through `HostFileScreen`, which picks the viewer by the edit origin the server names.
 
 ## Invariants

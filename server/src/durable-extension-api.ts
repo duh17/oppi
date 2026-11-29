@@ -24,12 +24,7 @@ import type { Session } from "./types.js";
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
 export type { NotifyInput, NotifyOutcome } from "../plugins/notify/contract.js";
-export type {
-  OppiServerMetricsHost,
-  ServerMetricsHistory,
-  ServerMetricsRange,
-  ServerResourceRecord,
-} from "./server-metrics-history.js";
+export type { OppiServerMetricsHost, ServerResourceRecord } from "./server-metrics-history.js";
 
 /**
  * The host API a plugin reaches through `oppi/v1` (`oppi-v1.ts` re-exports this module) for what
@@ -259,8 +254,8 @@ export interface OppiDurableHost {
    */
   dictionary(): OppiDictionaryHost | undefined;
   /**
-   * The server's resource sampler (Server Metrics): its switch, its latest sample and history,
-   * and a folder for a built-in screen's data files. Undefined while the server has none.
+   * The server's resource sampler (Server Metrics): its switch, its latest sample, and its
+   * history over any window. Undefined while the server has none.
    */
   serverMetrics(): OppiServerMetricsHost | undefined;
 }
