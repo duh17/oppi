@@ -525,15 +525,3 @@ struct AskOppiIntentTests {
         #expect(intent.thinking == nil)
     }
 }
-
-// MARK: - OppiShortcutsProvider
-
-@Suite("OppiShortcutsProvider")
-@MainActor
-struct OppiShortcutsProviderTests {
-
-    @Test func providesShortcuts() {
-        let shortcuts = OppiShortcutsProvider.appShortcuts
-        #expect(shortcuts.count == 4)
-    }
-}

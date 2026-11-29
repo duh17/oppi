@@ -19,9 +19,14 @@ extension APIClient {
         return try await get("/icon-assets/\(encodedAssetId)")
     }
 
+    // listAgents, createAgent, updateAgentNative (the one rename), and archiveAgent report
+    // what they return to `AgentShortcutPhrases`, which keeps Siri's Agent names current.
+
     func listAgents(includeArchived: Bool = false) async throws -> [AgentDefinitionSummary] {
         let suffix = includeArchived ? "?includeArchived=true" : ""
-        return try await get("/agents\(suffix)", as: AgentListResponse.self).agents
+        let agents = try await get("/agents\(suffix)", as: AgentListResponse.self).agents
+        AgentShortcutPhrases.shared.saw(agents.map(AgentShortcutPhrases.Sighting.init))
+        return agents
     }
 
     func getAgent(_ agentId: String) async throws -> StoredAgentDefinition {
@@ -30,7 +35,9 @@ extension APIClient {
     }
 
     func createAgent(_ definition: AgentDefinition) async throws -> StoredAgentDefinition {
-        try await post("/agents", body: definition, as: AgentResponse.self).agent
+        let agent = try await post("/agents", body: definition, as: AgentResponse.self).agent
+        AgentShortcutPhrases.shared.saw([.init(agent)])
+        return agent
     }
 
     /// CAS patch so a model-star tap cannot overwrite a concurrent Agent edit.
@@ -123,7 +130,7 @@ extension APIClient {
     ) async throws -> StoredAgentDefinition {
         let encodedAgentId = try percentEncodePathSegment(agentId)
         let query = expectedVersion.map { "?expectedVersion=\($0)" } ?? ""
-        return try await patch(
+        let agent = try await patch(
             "/agents/\(encodedAgentId)\(query)",
             body: NativeAgentUpdateBody(
                 name: name,
@@ -140,6 +147,8 @@ extension APIClient {
             ),
             as: AgentResponse.self
         ).agent
+        AgentShortcutPhrases.shared.saw([.init(agent)])
+        return agent
     }
 
     /// One Agent's chat style, or none for the app's own Style setting, leaving
@@ -181,7 +190,9 @@ extension APIClient {
 
     func archiveAgent(agentId: String) async throws -> StoredAgentDefinition {
         let encodedAgentId = try percentEncodePathSegment(agentId)
-        return try await delete("/agents/\(encodedAgentId)", as: AgentResponse.self).agent
+        let agent = try await delete("/agents/\(encodedAgentId)", as: AgentResponse.self).agent
+        AgentShortcutPhrases.shared.saw([.init(agent)])
+        return agent
     }
 
     func launchAgentSession(

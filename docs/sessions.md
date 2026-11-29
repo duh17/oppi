@@ -60,6 +60,7 @@ Tap a chat's title for the session's menu: **Copy Session ID**, **Rename** (a se
 ## Siri, Shortcuts, and the share sheet
 
 - **Siri:** "Start a session in Oppi", optionally followed by "in" and a workspace name. Siri shows the prompt, workspace, and server for you to confirm before anything is sent.
+- **Siri with an Agent:** name a saved Agent. "Talk to Coder in Oppi" or "Call Coder in Oppi" starts a [Live Voice](#voice) call with it; "New Coder session in Oppi" or "Open Coder in Oppi" opens Quick Session with it. The workspace is the one Quick Session picks for that Agent. Renaming or archiving an Agent in Oppi reaches Siri right away, and so does pairing or removing a server. An Agent added or renamed anywhere else reaches Siri when Oppi next lists Agents (the Agents tab or Quick Session); one archived elsewhere leaves Siri the next time Oppi starts. A server that does not answer within 5 seconds is left out of Siri's Agent and workspace names, and out of the Shortcuts Agent and workspace pickers, until the next time they are read. Agents on two servers that share a name sound the same to Siri, so give one another name.
 - **Shortcuts:** the **New Session** action opens Quick Session with an optional mode (Message, Dictation, or Live Voice), Agent, workspace, text, and image. The **Ask Pi** action sends a prompt that starts a session without opening the app.
 - **Share sheet:** share text, URLs, images, or files to Oppi, choose a workspace, and start the session there.
 
@@ -94,7 +95,7 @@ Pin anything you open often: sessions, folders, files, web pages, [live streams]
 
 - **Dictation.** The composer's microphone dictates into the message. **Settings → Voice & Dictation → Dictation Engine** is **On-device** (Apple's speech recognition; audio stays on the device) or **Server** (audio streams to your server's [speech-to-text backend](server-admin.md#voice)). A phone call, Siri, or a lost microphone or connection stops dictation and keeps what you said in the message; tap the microphone to go on after it.
 - **Read aloud.** When the server has a [text-to-speech backend](server-admin.md#voice), a finished reply has a speaker button. Tap it again to stop.
-- **Live Voice** (an experiment; **Settings → Experiments → Live Voice**) starts a session as a voice call, from Control Center, the Action Button, or Siri ("Talk to Oppi"). It needs a [voice backend](server-admin.md#voice) on the server. The call runs inside Oppi, not as a phone-style system call, and continues with the screen locked or in another app; a phone call or Siri pauses it until they end. One call runs at a time, and dictation and read aloud are off while it runs.
+- **Live Voice** (an experiment; **Settings → Experiments → Live Voice**) starts a session as a voice call, from Control Center, the Action Button, or Siri ("Talk to Oppi", or "Talk to Coder in Oppi" for a saved Agent). It needs a [voice backend](server-admin.md#voice) on the server. The call runs inside Oppi, not as a phone-style system call, and continues with the screen locked or in another app; a phone call or Siri pauses it until they end. One call runs at a time, and dictation and read aloud are off while it runs.
 
 ## Durable sessions
 

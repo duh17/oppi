@@ -9,8 +9,8 @@ import AppIntents
 /// - Action Button set to a Shortcut
 struct OppiShortcutsProvider: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        // One tap or phrase to talk to Pi. To choose the Agent and workspace that answer,
-        // add the New Session action to a Shortcut and set its Mode to Live Voice.
+        // One tap or phrase to talk to Pi. The Agent phrases below name who answers; to
+        // choose the workspace too, add the New Session action to a Shortcut.
         AppShortcut(
             intent: StartQuickSessionIntent(mode: .liveVoice),
             phrases: [
@@ -20,6 +20,30 @@ struct OppiShortcutsProvider: AppShortcutsProvider {
             ],
             shortTitle: "Live Voice",
             systemImageName: "waveform"
+        )
+
+        // A saved Agent by name. "Talk to" and "Call" start a Live Voice call, as they do
+        // without one; the others open the composer. The workspace is Quick Session's pick
+        // for that Agent. The names come from `AgentEntityQuery`, which
+        // `AgentShortcutPhrases` keeps current.
+        AppShortcut(
+            intent: StartQuickSessionIntent(mode: .liveVoice),
+            phrases: [
+                "Talk to \(\.$agent) in \(.applicationName)",
+                "Call \(\.$agent) in \(.applicationName)",
+            ],
+            shortTitle: "Talk to Agent",
+            systemImageName: "waveform"
+        )
+
+        AppShortcut(
+            intent: StartQuickSessionIntent(mode: .message),
+            phrases: [
+                "New \(\.$agent) session in \(.applicationName)",
+                "Open \(\.$agent) in \(.applicationName)",
+            ],
+            shortTitle: "New Agent Session",
+            systemImageName: "person.crop.circle.badge.plus"
         )
 
         // One tile per mode: Message, Dictation, Live Voice.

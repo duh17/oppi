@@ -1,4 +1,3 @@
-import AppIntents
 import os.log
 import UIKit
 
@@ -269,7 +268,7 @@ final class OppiApp {
         recordDiagnosticContext(lifecycleEvent: "root", lifecycleStep: "appear")
         Task {
             await startApp()
-            OppiShortcutsProvider.updateAppShortcutParameters()
+            AgentShortcutPhrases.shared.refresh()
         }
     }
 

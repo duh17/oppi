@@ -263,7 +263,10 @@ struct WorkspaceEntityQuery: EntityQuery, EntityStringQuery {
     private func fetchWorkspaces() async throws -> [WorkspaceEntity] {
         guard await !intentQueriesAreLocked() else { return [] }
         let servers = try IntentPairedServers.load()
-        let snapshots = await IntentPairedWorkspaceCatalog.loadReachable(servers: servers)
+        let snapshots = await IntentPairedWorkspaceCatalog.loadReachable(
+            servers: servers,
+            timeout: IntentPairedServerCatalog.listTimeout
+        )
         let showSubtitle = servers.count > 1
         let entities = snapshots.flatMap { snapshot in
             snapshot.workspaces.map { workspace in
@@ -296,8 +299,8 @@ enum IntentPairedWorkspaceCatalog {
         let workspaces: [Workspace]
     }
 
-    static func loadReachable(servers: [PairedServer]) async -> [Snapshot] {
-        await IntentPairedServerCatalog.loadReachable(servers: servers) { api in
+    static func loadReachable(servers: [PairedServer], timeout: Duration? = nil) async -> [Snapshot] {
+        await IntentPairedServerCatalog.loadReachable(servers: servers, timeout: timeout) { api in
             try await api.listWorkspaces()
         }.map { Snapshot(server: $0.server, workspaces: $0.value) }
     }
@@ -311,8 +314,16 @@ enum IntentPairedServerCatalog {
         let value: Value
     }
 
+    /// How long the Agent and workspace queries wait for one server. One refresh of Siri's
+    /// phrases reads the Agents once and the workspaces once per workspace phrase (three
+    /// times), and the system drops a refresh after 30 seconds, so a paired server that does
+    /// not answer must not hold each read for the 15-second request timeout.
+    static let listTimeout: Duration = .seconds(5)
+
+    /// With a `timeout`, a server that has not answered by then is skipped.
     static func loadReachable<Value: Sendable>(
         servers: [PairedServer],
+        timeout: Duration? = nil,
         _ fetch: @escaping @Sendable (APIClient) async throws -> Value
     ) async -> [Entry<Value>] {
         guard !servers.isEmpty else { return [] }
@@ -321,7 +332,9 @@ enum IntentPairedServerCatalog {
             for server in servers {
                 group.addTask {
                     do {
-                        let value = try await ServerTransportAPIClient.withClient(for: server, operation: fetch)
+                        let value = try await answer(within: timeout) {
+                            try await ServerTransportAPIClient.withClient(for: server, operation: fetch)
+                        }
                         return Entry(server: server, value: value)
                     } catch {
                         intentCatalogLogger.error(
@@ -343,6 +356,25 @@ enum IntentPairedServerCatalog {
         let order = Dictionary(uniqueKeysWithValues: servers.enumerated().map { ($0.element.id, $0.offset) })
         return entries.sorted {
             (order[$0.server.id] ?? .max) < (order[$1.server.id] ?? .max)
+        }
+    }
+
+    /// `read`'s value, or `URLError(.timedOut)` once `timeout` passes, which cancels `read`.
+    /// Without a timeout it waits for `read`.
+    static func answer<Value: Sendable>(
+        within timeout: Duration?,
+        _ read: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        guard let timeout else { return try await read() }
+        return try await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask(operation: read)
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw URLError(.timedOut) }
+            return value
         }
     }
 }
@@ -379,7 +411,8 @@ struct AgentEntity: AppEntity {
     }
 }
 
-/// Active saved Agents from every paired server, last Quick Session pick first.
+/// Active saved Agents from every paired server, last Quick Session pick first. Its
+/// suggestions are also the Agent names in Siri's phrases (`OppiShortcutsProvider`).
 struct AgentEntityQuery: EntityQuery, EntityStringQuery {
     /// A saved Shortcut's Agent resolves from its id alone, so it runs while Oppi is locked
     /// or a paired server is offline; the sheet checks the Agent after unlock.
@@ -407,32 +440,52 @@ struct AgentEntityQuery: EntityQuery, EntityStringQuery {
     }
 
     private func fetchAgents() async throws -> [AgentEntity] {
-        guard await !intentQueriesAreLocked() else { return [] }
-        let servers = try IntentPairedServers.load()
-        let entries = await IntentPairedServerCatalog.loadReachable(servers: servers) { api in
-            try await api.listAgents()
+        try await AgentShortcutPhrases.shared.read {
+            guard await !intentQueriesAreLocked() else { return [] }
+            let servers = try IntentPairedServers.load()
+            let lists = await IntentPairedServerCatalog.loadReachable(
+                servers: servers,
+                timeout: IntentPairedServerCatalog.listTimeout
+            ) { api in
+                try await api.listAgents()
+            }
+            let entities = Self.suggestions(
+                from: lists,
+                pairedServerCount: servers.count,
+                lastAgentId: AppPreferences.QuickSession.lastAgentId
+            )
+            IntentSavedEntities.rememberNames(
+                Dictionary(entities.map { ($0.id, $0.name) }) { first, _ in first },
+                servers: servers
+            )
+            return entities
         }
-        let showSubtitle = servers.count > 1
-        let entities = entries.flatMap { entry in
-            entry.value.filter { $0.status == .active }.map { agent in
+    }
+
+    /// The active Agents of each reachable server: the last Quick Session pick first, then
+    /// by name. With more than one paired server each names its server. Agents that share a
+    /// name on different servers are all listed, the last pick's first, else in pairing order.
+    static func suggestions(
+        from lists: [IntentPairedServerCatalog.Entry<[AgentDefinitionSummary]>],
+        pairedServerCount: Int,
+        lastAgentId: String?
+    ) -> [AgentEntity] {
+        let entities = lists.flatMap { list in
+            list.value.filter { $0.status == .active }.map { agent in
                 AgentEntity(
-                    serverId: entry.server.id,
+                    serverId: list.server.id,
                     agentId: agent.id,
                     name: agent.name,
-                    serverName: entry.server.name,
-                    showsServerSubtitle: showSubtitle
+                    serverName: list.server.name,
+                    showsServerSubtitle: pairedServerCount > 1
                 )
             }
         }
-        IntentSavedEntities.rememberNames(
-            Dictionary(entities.map { ($0.id, $0.name) }) { first, _ in first },
-            servers: servers
-        )
         return IntentSessionRanking.rank(
             entities,
             id: \.agentId,
             name: \.name,
-            lastUsedId: AppPreferences.QuickSession.lastAgentId,
+            lastUsedId: lastAgentId,
             defaultId: nil
         )
     }

@@ -1102,6 +1102,8 @@ final class ConnectionCoordinator {
         // written again. Doing this earlier would let a failed re-pair reopen
         // them for saves still in flight from before the removal.
         resumeCaches(for: server.id)
+        // Its Agents and workspaces join Siri's phrases.
+        AgentShortcutPhrases.shared.refresh()
         if switchTo {
             guard selectionRevision == requestedRevision,
                   serverStore.server(for: server.id) != nil else { return .pairedWithoutSelection }
@@ -1172,6 +1174,8 @@ final class ConnectionCoordinator {
         ScopedLockService.shared.forgetServer(id)
         // A re-paired server asks again before content goes to its AI services.
         AISharingConsent.device.withdrawAll(serverId: id)
+        // Its Agents and workspaces leave Siri's phrases.
+        AgentShortcutPhrases.shared.refresh()
         // End the server's card while this phone still drives it: once push is off below, no
         // server can end it, and it would show its last counts until iOS ends it hours later.
         // After the guard, so a re-pair during shutdown keeps its card setting.
