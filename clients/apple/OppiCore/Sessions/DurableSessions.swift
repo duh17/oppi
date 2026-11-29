@@ -21,7 +21,9 @@ enum DurableSessions {
         /// The pill switches this launch between Classic and Durable.
         var canToggle: Bool { showsPill && fixedReason == nil && !blocksLaunch }
 
-        /// The engine the create request names: the pill's, when the composer shows it. Without
+        /// The engine the create request names: the pill's, when the composer shows it. Naming it
+        /// is what starts a Durable launch durable on a server from before
+        /// `capabilities.sessionEngines`, where a create that names none is classic. Without
         /// the pill the request names none and the server's default applies, which is classic
         /// for Incognito and on a server with Durable Sessions off.
         var requestedEngine: SessionEngine? { showsPill ? engine : nil }

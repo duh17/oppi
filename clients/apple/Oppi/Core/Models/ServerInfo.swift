@@ -145,6 +145,13 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// The engine a create that names none starts on. `"durable"` means Durable Sessions is on
         /// and a create may name either engine; missing or `"classic"` means new sessions are classic.
         var sessionEngines: SessionEnginesCapability? = nil
+        /// What a server from before `sessionEngines` sends instead: present while its Durable
+        /// Sessions is on, when a create may name `engine: "durable"`. A create that names none is
+        /// classic there, so Quick Session names its pill's engine (`LaunchDecision.requestedEngine`)
+        /// and every other start stays classic, as Build 59 had it. Delete this, its branches in
+        /// `offersDurableSessions` and `noteDurableSessions`, once servers older than the
+        /// `sessionEngines` rename are out of support.
+        var durableSessions: CapabilityVersion? = nil
         /// `POST /speech` reads messages aloud with the server's configured TTS provider.
         var speech: CapabilityVersion? = nil
         /// The server's Live Voice backend is set up, so a call can start (`asr.liveVoiceBackend`).
@@ -189,6 +196,27 @@ struct ServerInfo: Codable, Sendable, Equatable {
             guard features?[feature.rawValue] ?? feature.isOnByDefault else { return false }
             if feature == .herdr { return offers(.terminal) }
             return true
+        }
+
+        /// Durable Sessions is on, so Quick Session offers the engine pill: `sessionEngines`, or
+        /// an older server's `durableSessions`.
+        var offersDurableSessions: Bool {
+            if let sessionEngines { return sessionEngines.offersDurable }
+            return durableSessions?.version ?? 0 >= 1
+        }
+
+        /// The Durable Sessions setting as the server stored it, in the shape this server
+        /// reports it, so an older server is never read as one that starts an unnamed create
+        /// durable.
+        mutating func noteDurableSessions(_ on: Bool) {
+            if let sessionEngines {
+                self.sessionEngines = SessionEnginesCapability(
+                    version: sessionEngines.version,
+                    default: (on ? SessionEngine.durable : .classic).rawValue
+                )
+            } else {
+                durableSessions = on ? CapabilityVersion(version: 1) : nil
+            }
         }
     }
 

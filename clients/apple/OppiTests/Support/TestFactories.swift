@@ -81,16 +81,19 @@ func makeTestAppRoot(
 
 /// App root services whose coordinator has `serverId` paired and active, so a
 /// screen's server switch to it succeeds at once, reading through `apiClient`.
-/// The server lives only in memory, never in the Keychain.
+/// The server lives only in memory, never in the Keychain. `serverInfo` is the
+/// `/server/info` its setup reads.
 @MainActor
 func makeTestAppRoot(
     readyServerId serverId: String,
     apiClient: APIClient,
+    serverInfo: ServerInfo = makeTestServerInfo(),
     settings: SettingsStore? = nil,
     serverSettings: ((String) -> SettingsStore)? = nil
 ) async throws -> AppRootEnvironment {
     try await makeTestAppRoot(
         readyServers: [TestReadyServer(id: serverId, client: apiClient)],
+        serverInfo: serverInfo,
         settings: settings,
         serverSettings: serverSettings
     )
@@ -126,10 +129,12 @@ struct TestReadyServer {
 
 /// App root services whose coordinator has `readyServers` paired and the first active,
 /// so a screen's host switch to any of them succeeds at once, each reading through its
-/// own `client`. The servers live only in memory, never in the Keychain.
+/// own `client`. The servers live only in memory, never in the Keychain. Each one's
+/// setup reads `serverInfo` as its `/server/info`.
 @MainActor
 func makeTestAppRoot(
     readyServers: [TestReadyServer],
+    serverInfo: ServerInfo = makeTestServerInfo(),
     settings: SettingsStore? = nil,
     serverSettings: ((String) -> SettingsStore)? = nil
 ) async throws -> AppRootEnvironment {
@@ -149,6 +154,7 @@ func makeTestAppRoot(
     let serverStore = ServerStore()
     serverStore.replaceServersForPreview(servers)
     let coordinator = ConnectionCoordinator(serverStore: serverStore)
+    coordinator._serverInfoBootstrapForTesting = { _, _ in serverInfo }
     for (server, setup) in zip(servers, readyServers) {
         await coordinator.ensureTestConnectionReady(for: server).setAPIClientForTesting(setup.client)
     }

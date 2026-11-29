@@ -181,9 +181,9 @@ final class ServerConnection {
         !dictationStreamUnsupportedByEndpoint && serverCapabilities?.dictationStream?.version ?? 0 >= 1
     }
     var appEventStreamAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 1 }
-    /// Durable Sessions is on (`capabilities.sessionEngines`): new sessions start durable unless
-    /// a create names classic.
-    var durableSessionsAvailable: Bool { serverCapabilities?.sessionEngines?.offersDurable == true }
+    /// Durable Sessions is on (`capabilities.sessionEngines`, or an older server's
+    /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
+    var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
     /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
     var speechAvailable: Bool { serverCapabilities?.speech?.version ?? 0 >= 1 }
     /// A Live Voice call can start (`capabilities.liveVoice`): the server's backend is ready.
@@ -858,7 +858,7 @@ final class ServerConnection {
     /// The Durable Sessions setting as the server stored it. The server applies a save at
     /// once, so the loaded capabilities follow it until the next `/server/info` read.
     func noteDurableSessionsAvailable(_ available: Bool) {
-        serverCapabilities?.sessionEngines = available ? .durable : nil
+        serverCapabilities?.noteDurableSessions(available)
     }
 
     /// A feature switch as the server stored it (Server Settings → Features). The server applies
@@ -2246,7 +2246,10 @@ final class ServerConnection {
             extensionNativeUI: extensionNativeUICapabilities.map {
                 ServerInfo.ExtensionNativeUICapability(version: 1, capabilities: $0)
             },
-            sessionEngines: durableSessions ? .durable : nil,
+            sessionEngines: ServerInfo.SessionEnginesCapability(
+                version: 1,
+                default: (durableSessions ? SessionEngine.durable : .classic).rawValue
+            ),
             speech: version(speech),
             liveVoice: version(liveVoice),
             pushNotifications: pushRelay.map {
