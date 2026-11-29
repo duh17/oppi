@@ -153,6 +153,7 @@ The shipped [`example-board`](https://github.com/duh17/oppi/blob/main/server/plu
 
 How the parts fit:
 
+- **The plugin.** `server.ts` ends with `export default definePlugin({ extension })`, where the extension (`defineExtension`) holds the tool that publishes the panel and lists the panel in `surfaces`.
 - **One panel object for every chat.** Create it once, at module level. Oppi keeps what it shows, and the state a tap's handler receives, separately for each chat.
 - **`surface()` fields:** `id` (unique among the session's surfaces), `title`, `actions` (every action id a node can send, with its `title`, `role`, and optional `pending` words), `view(state)` returning `{ header, pill?, sections }`, and optional `load`, `placement`, `panel`, `lifecycle`, `empty`, and `fallback`.
 - **Publishing:** `oppiHost().surfaces(api.env)` returns the chat's surface loop, or `undefined` when the chat has no live session. Pass it as `{ surfaces }`.

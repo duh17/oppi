@@ -1,5 +1,5 @@
 import { obj, str } from "oppi/v1/schema";
-import { defineExtension, defineFacet, defineTool, Extensions, oppiHost, section } from "oppi/v1";
+import { defineExtension, definePlugin, defineTool, oppiHost, section } from "oppi/v1";
 import {
   NOTIFY_BODY,
   NOTIFY_DESCRIPTION,
@@ -34,5 +34,5 @@ export const DurableNotify = defineExtension({
   sections: [section("notify-guidelines", () => NOTIFY_GUIDELINES.join("\n"))],
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableNotify));
+/** The plugin. */
+export default definePlugin({ extension: DurableNotify });

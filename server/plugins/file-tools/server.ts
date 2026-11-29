@@ -1,9 +1,8 @@
 import {
   createReadTool,
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTool,
-  Extensions,
   oppiHost,
   section,
   wrapTool,
@@ -54,5 +53,5 @@ export const DurableFileTools: Extension = defineExtension<ToolRegistration>({
   ],
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableFileTools));
+/** The plugin. */
+export default definePlugin({ extension: DurableFileTools });

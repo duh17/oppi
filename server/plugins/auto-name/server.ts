@@ -1,8 +1,7 @@
 import {
   AgentDoc,
   defineExtension,
-  defineFacet,
-  Extensions,
+  definePlugin,
   GenerationTask,
   hook,
   oppiHost,
@@ -63,5 +62,5 @@ export const DurableAutoName = defineExtension({
   ],
 });
 
-/** The plugin facet. An opt-in Pi package, never a built-in: the owner enables it in Pi. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableAutoName));
+/** The plugin. An opt-in Pi package, never a built-in: the owner enables it in Pi. */
+export default definePlugin({ extension: DurableAutoName });

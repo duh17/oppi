@@ -6,10 +6,9 @@ import {
   LiveDoc,
   SESSION_REPORTER_TASK,
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTask,
   defineTool,
-  Extensions,
   oppiHost,
   section,
   SubmissionSettled,
@@ -1434,8 +1433,8 @@ async function takeLatestAnswers(
 const DurableSessions = createDurableSessions((env) => oppiHost().sessions(env));
 
 /**
- * The plugin facet: `subagent` over the server's threads in durable sessions. `index.ts` is the
+ * The plugin: `subagent` over the server's threads in durable sessions. `index.ts` is the
  * classic Pi extension of the same feature. A built-in: the plugin host skips the owner's copy of
  * this package and lets its classic ID stand for this one.
  */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableSessions));
+export default definePlugin({ extension: DurableSessions });

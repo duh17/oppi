@@ -90,7 +90,7 @@ describe("built-in plugins", () => {
       const runtime = new DurableHarness(join(dir, "data"), bundled);
       runtimes.push(runtime);
       await expect(runtime.ensureShared()).rejects.toThrow(
-        /built-in plugins failed to load: oppi-file-tools .*The default export must be a facet/,
+        /built-in plugins failed to load: oppi-file-tools .*The default export must be definePlugin/,
       );
 
       // `subagent` is a feature: the runtime opens without it, and nothing offers the tool.

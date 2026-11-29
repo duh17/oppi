@@ -46,8 +46,8 @@
       "reason": "Durable conversation stream wire (gate, messages, live tails, presentation, documents, delivery) and its Apple client replica rules, moved here from the deleted flows doc so both halves live in one place. 1451 words; headroom max(15%, 100 words); raised 20 for the stream following a tree navigation."
     },
     "dev/architecture-server/durable-extension-ui.md": {
-      "words": 1090,
-      "reason": "Durable extension UI convention: request and answer rules, persistent notification slots, transcript cards, build and loading, background jobs, input-card output, SQLite explorer, proof commands. 944 words; headroom max(15%, 100 words)."
+      "words": 1120,
+      "reason": "Durable extension UI convention: request and answer rules, persistent notification slots, transcript cards, build and loading, background jobs, input-card output, SQLite explorer, proof commands. 944 words, plus 26 for oppi/v1's named exports and their snapshot test (2026-11-29); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/read-models.md": {
       "words": 580,

@@ -1,32 +1,36 @@
-import { defineRegistry } from "@earendil-works/chord";
+import { defineFacet, defineRegistry, type Facet, type Principal } from "@earendil-works/chord";
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
 import type { RestorableSurface } from "./durable-surface.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
+import { DataSources, type DataSourceDefinition } from "./sources.js";
 
 /**
- * `oppi/v1`: Oppi's plugin API, version 1. A plugin's `server.ts` default-exports a facet that
- * contributes one durable extension:
+ * `oppi/v1`: Oppi's plugin API, version 1. A plugin's `server.ts` default-exports a plugin: the
+ * durable extension it gives sessions, and any sources it gives documents.
  *
  * ```ts
- * import { defineExtension, defineFacet, defineTool, Extensions } from "oppi/v1";
+ * import { defineExtension, definePlugin, defineTool } from "oppi/v1";
  * import { obj, str } from "oppi/v1/schema";
  *
  * const hello = defineTool({ name: "hello", description: "Say hello", parameters: obj({ to: str() }),
  *   execute: async ({ to }) => ({ output: [{ type: "text", text: `Hello, ${to}` }] }) });
  *
- * export default defineFacet((host, self) => {
- *   self.contribute(Extensions, defineExtension({ name: "hello", tools: [hello], runtimes: ["host"] }));
+ * export default definePlugin({
+ *   extension: defineExtension({ name: "hello", tools: [hello], runtimes: ["host"] }),
  * });
  * ```
  *
  * The plugin host hands plugins the server's own instance of this module and of the packages it
- * re-exports, so a plugin's tasks and documents are the Harness's. When Chord's or pi-durable's API
- * changes, this module absorbs it and plugins written against v1 keep working.
+ * re-exports, so a plugin's tasks and documents are the Harness's. Every export is named here,
+ * upstream ones too, and never re-exported with `*`: what Chord, pi-durable or pi-ai add reaches no
+ * plugin until it is listed, and what they rename or drop fails this file's typecheck, to be
+ * aliased here or broken on purpose. `tests/plugin-v1-exports.test.ts` pins the whole surface.
  * @public
  */
 
 /**
- * Chord's facet: a plugin's declarations on a host (`self.contribute`).
+ * Chord's facet, which `definePlugin` returns. `defineFacet` writes one by hand, for a plugin that
+ * also runs code as it loads (`self.contribute`, `host.serve`).
  * @public
  */
 export {
@@ -45,7 +49,256 @@ export {
 } from "@earendil-works/chord/context";
 export type { JsonValue } from "@earendil-works/chord/json";
 /** pi-durable's authoring API: tools, tasks, hooks, sections, wraps, documents. */
-export * from "@earendil-works/pi-durable";
+export {
+  AgentDoc,
+  AssistantEntry,
+  CompactionEntry,
+  CompactionTask,
+  ConversationBusy,
+  ConversationIdle,
+  ConversationTranscript,
+  DEFAULT_COMPACTION_POLICY,
+  DEFAULT_HARNESS_IDENTITY,
+  DEFAULT_PROGRESS_POLICY,
+  DEFAULT_RESTART_LIMIT,
+  DEFAULT_RETRY_POLICY,
+  DURABLE_TELEMETRY_SCHEMA,
+  GenerationTask,
+  Harness,
+  InboxDoc,
+  LiveDoc,
+  MemoryStorage,
+  NestedCallDoc,
+  ProviderDoc,
+  ROOT_CONVERSATION_ID,
+  ReadAfterWrite,
+  ReadOnlySession,
+  ResetEntry,
+  SessionFailed,
+  StorageRequestError,
+  SubmissionSettled,
+  SystemEntry,
+  ToolResultEntry,
+  ToolTask,
+  UsageDoc,
+  UserEntry,
+  configure,
+  createRegistry,
+  createSession,
+  defineDoc,
+  defineDocFamily,
+  defineEntry,
+  defineSignal,
+  defineTask,
+  defineTool,
+  hook,
+  hookTask,
+  registryReader,
+  section,
+  wrapSection,
+  wrapTool,
+} from "@earendil-works/pi-durable";
+export type {
+  AfterFailedRun,
+  AfterToolsDecision,
+  Agent,
+  AgentChange,
+  AgentState,
+  AnyTask,
+  BlockedReason,
+  CheckpointInfo,
+  CommitChange,
+  CommitObservation,
+  CommitObserver,
+  CommitOptions,
+  CommitPersistence,
+  CommitPublication,
+  CommitResult,
+  CommonDocDefinition,
+  CompactionCheckpoint,
+  CompactionFailure,
+  CompactionHooks,
+  CompactionInput,
+  CompactionPolicy,
+  CompactionReason,
+  CompactionResult,
+  CompactionSettings,
+  CompactionStatus,
+  ContextEdit,
+  ContextView,
+  Conversation,
+  ConversationAbortOptions,
+  ConversationCreateOptions,
+  ConversationDocFamilyToken,
+  ConversationDocToken,
+  ConversationHandle,
+  ConversationId,
+  ConversationInit,
+  ConversationOwnership,
+  ConversationQuery,
+  ConversationRecord,
+  ConversationRetryPolicy,
+  ConversationStreamOptions,
+  ConversationTranscriptOptions,
+  ConversationView,
+  ConversationWatch,
+  ConversationWindow,
+  Cursor,
+  DocDefinition,
+  DocFamilyDefinition,
+  DocFamilyToken,
+  DocToken,
+  DocumentAddress,
+  DocumentCommitChange,
+  DocumentContent,
+  DocumentCopySource,
+  DocumentCreate,
+  DocumentId,
+  DocumentObserver,
+  DocumentPoint,
+  DocumentQuery,
+  DocumentReader,
+  DocumentRecord,
+  DocumentSemantics,
+  DocumentWatch,
+  Entry,
+  EntryDraft,
+  EntryId,
+  EntryLoader,
+  EntryQuery,
+  EntryRecord,
+  EnvTarget,
+  Extension,
+  GenerationCheckpoint,
+  GenerationHooks,
+  GenerationInput,
+  GenerationResult,
+  HarnessInspection,
+  HarnessOptions,
+  HarnessSettings,
+  HookApi,
+  HookRegistration,
+  HookResult,
+  HookRunner,
+  HookTask,
+  HooksOf,
+  HostCallback,
+  Id,
+  InboxItem,
+  InboxState,
+  InputEntry,
+  InputSubmissionDraft,
+  JoinPolicy,
+  JsonObject,
+  LatestConversationSemantics,
+  LiveRun,
+  LiveState,
+  ModelRef,
+  NativeWatchCall,
+  NestedCallState,
+  NestedToolCall,
+  NestedToolExecutionResult,
+  NestedToolSlot,
+  NestedToolSummary,
+  NextTaskState,
+  Observation,
+  Observer,
+  Page,
+  PhaseHandler,
+  ProgressPolicy,
+  PromptInput,
+  PromptSection,
+  ProviderState,
+  QueueMode,
+  Registry,
+  RegistryReader,
+  RegistrySnapshot,
+  Report,
+  ReportFrom,
+  ReportInfo,
+  ReportTask,
+  RewindableConversationDocFamilyToken,
+  RewindableConversationDocToken,
+  RewindableConversationSemantics,
+  RunFailure,
+  RunFailureReason,
+  RunSummary,
+  RunningTask,
+  ScanOrder,
+  Seq,
+  Session,
+  SessionDocFamilyToken,
+  SessionDocToken,
+  SessionEnd,
+  SetTimer,
+  Settings,
+  SettledSubmissionRecord,
+  SettledTask,
+  SignalDefinition,
+  SignalKey,
+  SignalResult,
+  SignalState,
+  SignalToken,
+  Storage,
+  StorageWrite,
+  StoredDocument,
+  Submission,
+  SubmissionCreate,
+  SubmissionDraft,
+  SubmissionId,
+  SubmissionNotify,
+  SubmissionQuery,
+  SubmissionRecord,
+  SubmissionSettlement,
+  SummaryRequest,
+  TableCommitChange,
+  Task,
+  TaskDefinition,
+  TaskDocFamilyToken,
+  TaskDocToken,
+  TaskGraph,
+  TaskGraphNode,
+  TaskGraphState,
+  TaskGraphWatch,
+  TaskId,
+  TaskInspection,
+  TaskOptions,
+  TaskOutcome,
+  TaskOutcomeError,
+  TaskOwnership,
+  TaskQuery,
+  TaskRecord,
+  TaskRuntime,
+  TaskState,
+  ToolControl,
+  ToolDiagnostic,
+  ToolExecutionApi,
+  ToolExecutionMode,
+  ToolExecutionResult,
+  ToolHookCall,
+  ToolHooks,
+  ToolNamespace,
+  ToolPark,
+  ToolRegistration,
+  ToolSlot,
+  ToolTaskCheckpoint,
+  ToolTaskInput,
+  ToolTaskResult,
+  TranscriptItem,
+  TranscriptView,
+  Tx,
+  TypedEntry,
+  TypedEntryDraft,
+  UsageState,
+  UserInput,
+  Wake,
+  WakeReason,
+  WatchCall,
+  WatchEnd,
+  WatchHandle,
+  Wrap,
+  YieldDecision,
+} from "@earendil-works/pi-durable";
 /** A session's command and file runtime (`api.env`), and pi-durable's built-in `read` tool. */
 export type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 export { createReadTool } from "@earendil-works/pi-durable/tools";
@@ -58,7 +311,120 @@ export {
   type Usage,
 } from "@earendil-works/pi-ai";
 /** What only Oppi provides: its host (`oppiHost()`), extension UI dialogs and cards. */
-export * from "./durable-extension-api.js";
+export {
+  DurableInputCards,
+  DurableSessionDoc,
+  DurableUI,
+  SESSION_REPORTER_TASK,
+  UIAnswer,
+  actionBar,
+  answerUI,
+  badge,
+  bindOppiHost,
+  blocks,
+  button,
+  chart,
+  checklist,
+  code,
+  dataTable,
+  divider,
+  elapsed,
+  group,
+  icon,
+  keyValue,
+  markdown,
+  menu,
+  oppiHost,
+  pill,
+  progress,
+  requestUI,
+  row,
+  spacer,
+  stack,
+  statusCard,
+  surface,
+  surfaceActionAnswer,
+  table,
+  text,
+  tiles,
+  toggle,
+  wakingTasks,
+  withdrawUI,
+} from "./durable-extension-api.js";
+export type {
+  ActionBarFields,
+  Activated,
+  BadgeNodeFields,
+  BlocksFields,
+  ButtonNodeFields,
+  ChecklistFields,
+  DataTableFields,
+  DurableSessionName,
+  DurableSessionsHost,
+  GroupNodeFields,
+  InternalTarget,
+  MenuNodeFields,
+  NodeActionFields,
+  NotifyInput,
+  NotifyOutcome,
+  OppiDictionaryHost,
+  OppiDurableHost,
+  OppiFileTool,
+  OppiFileToolsHost,
+  OppiInternalUrlsHost,
+  OppiLiveStreamEnd,
+  OppiLiveStreamPublisher,
+  OppiLiveStreams,
+  OppiMcpHost,
+  OppiServerMetricsHost,
+  OppiSessionActivity,
+  OppiSessionLiveStreams,
+  OppiSkillsHost,
+  OppiToolLiveStream,
+  PillFields,
+  ResolvedSubagent,
+  RestorableSurface,
+  RowNodeFields,
+  SchemeReader,
+  SchemeView,
+  SchemeViewer,
+  ServerMetricsHistory,
+  ServerMetricsRange,
+  ServerResourceRecord,
+  SessionReading,
+  SessionSender,
+  StackNodeFields,
+  StatusCardFields,
+  SubagentRequest,
+  SubagentWorktreePlan,
+  SubagentWorktreeRequest,
+  Surface,
+  SurfaceActionHandler,
+  SurfaceActionInvocation,
+  SurfaceActionReturn,
+  SurfaceCompositeFields,
+  SurfaceContext,
+  SurfaceConversation,
+  SurfaceDefinition,
+  SurfaceDispatch,
+  SurfaceOptions,
+  SurfacePublisher,
+  SurfaceTap,
+  SurfaceView,
+  TableNodeFields,
+  TextNodeFields,
+  TilesNodeFields,
+  ToggleNodeFields,
+  UINotification,
+  UIOutcome,
+  UIPark,
+  UIRequest,
+  UIResponse,
+  UIState,
+} from "./durable-extension-api.js";
+
+/** A sign-in as `oppiHost().mcp().auth` reports it, and an MCP server's settings `patch` takes. */
+export type { McpAuthFlowSnapshot, McpElicitation, McpExposure } from "./types/mcp.js";
 
 export type { PluginRuntime } from "./plugin-runtimes.js";
 /** Sidebar entries and their list screens (built-in plugins only). */
@@ -72,7 +438,31 @@ export {
   type ScreenDefinition,
   type SidebarContribution,
 } from "./plugin-screens.js";
-export type * from "./types/screens.js";
+export type {
+  ScreenBarItem,
+  ScreenButtonRow,
+  ScreenChoiceRow,
+  ScreenConfirm,
+  ScreenEndReason,
+  ScreenFieldRow,
+  ScreenItemRow,
+  ScreenMarkdownRow,
+  ScreenNav,
+  ScreenPage,
+  ScreenPageState,
+  ScreenRow,
+  ScreenRowKind,
+  ScreenSection,
+  ScreenSidebarEntry,
+  ScreenStatus,
+  ScreenTextRow,
+  ScreenToggleRow,
+  ScreenTone,
+  ScreenValue,
+  ScreenValueRow,
+  ScreensClientMessage,
+  ScreensServerMessage,
+} from "./types/screens.js";
 /** Live-document sources: named read-only reads a document charts by a `source:` path. */
 export {
   defineDataSource,
@@ -119,9 +509,33 @@ export function defineExtension<Tool extends ToolRegistration = ToolRegistration
 }
 
 /**
- * Oppi's registry of durable extensions. A plugin's facet contributes one extension to it; the
- * server composes every contribution into the registry its Harness reads.
+ * Oppi's registry of durable extensions. A plugin contributes one extension to it; the server
+ * composes every contribution into the registry its Harness reads.
  */
 export const Extensions = defineRegistry<Extension, RegistrySnapshot>("oppi.extensions", {
   version: 1,
 });
+
+/** What a plugin offers: one extension for sessions, and sources for documents. */
+export interface PluginDefinition {
+  /**
+   * The tools, prompt sections, hooks, tasks and panels sessions get (`defineExtension`). Its name
+   * is the plugin's switch: `oppi extensions disable <name>` turns off its sources with it.
+   */
+  readonly extension: Extension;
+  /** Data sources a document reads by a `source:` path (`defineDataSource`). */
+  readonly dataSources?: readonly DataSourceDefinition[];
+}
+
+/**
+ * A plugin that only contributes. It returns the Chord facet the host loads, so plugin code names
+ * no Chord concept. A plugin that must also run code as it loads (register a URL scheme, serve a
+ * screen's object) writes that facet itself with `defineFacet`.
+ * @public
+ */
+export function definePlugin(plugin: PluginDefinition): Facet<Principal> {
+  return defineFacet((_host, self) => {
+    self.contribute(Extensions, plugin.extension);
+    if (plugin.dataSources) self.contribute(DataSources, plugin.dataSources);
+  });
+}

@@ -9,7 +9,7 @@ A plugin is an extension for [durable sessions](../sessions.md#durable-sessions)
 
 ## Layout
 
-A plugin is a folder with a `package.json` whose `name` is the plugin's, and a `server.ts` whose default export is a facet. It follows [Chord's plugin guide](https://github.com/earendil-works/pi/blob/main/packages/chord/docs/plugin-authoring.md). One folder can hold both entries of a feature:
+A plugin is a folder with a `package.json` whose `name` is the plugin's, and a `server.ts` whose default export is `definePlugin(…)`. The folder follows [Chord's plugin guide](https://github.com/earendil-works/pi/blob/main/packages/chord/docs/plugin-authoring.md). One folder can hold both entries of a feature:
 
 ```text
 my-feature/
@@ -18,7 +18,12 @@ my-feature/
   index.ts       the classic Pi extension (classic sessions, terminal Pi)
 ```
 
-Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `defineFacet`, the `Extensions` registry, [sources](sources.md) for live documents (`defineDataSource`, `DataSources`), and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders.
+`definePlugin` takes what the plugin offers:
+
+- `extension`: what sessions get, from `defineExtension`: tools, prompt sections, hooks, tasks, and panels. Its name is the plugin's switch (`oppi extensions disable <name>`).
+- `dataSources` (optional): the [sources](sources.md) documents read, from `defineDataSource`. They follow the extension's switch.
+
+Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) by name and adds `definePlugin`, sources, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders. `definePlugin` returns a Chord facet; a plugin that must also run code as it loads writes its facet with `defineFacet` instead.
 
 ## Examples
 
@@ -57,9 +62,9 @@ const releaseNotes = defineTool({
   },
 });
 
-export default defineFacet((_host, self) =>
-  self.contribute(Extensions, defineExtension({ name: "example-release-notes", runtimes: ["host", "sandbox"], tools: [releaseNotes] })),
-);
+export default definePlugin({
+  extension: defineExtension({ name: "example-release-notes", runtimes: ["host", "sandbox"], tools: [releaseNotes] }),
+});
 ```
 
 - `runtimes` is `"host"`, `"sandbox"`, or both, and defaults to `["host"]`. Add `"sandbox"` only if every command and file access goes through `api.env`.

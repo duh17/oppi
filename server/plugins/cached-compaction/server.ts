@@ -2,8 +2,7 @@ import {
   calculateCost,
   CompactionTask,
   defineExtension,
-  defineFacet,
-  Extensions,
+  definePlugin,
   hook,
   ProviderDoc,
   UsageDoc,
@@ -346,4 +345,4 @@ const CachedCompaction = defineExtension({
 });
 
 /** Off until the owner turns it on (`OFF_BY_DEFAULT_PLUGINS`). */
-export default defineFacet((_host, self) => self.contribute(Extensions, CachedCompaction));
+export default definePlugin({ extension: CachedCompaction });

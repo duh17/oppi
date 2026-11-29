@@ -11,14 +11,7 @@
  * the map with `![](source:example/places.geojson)`. It ships off. Turn it on with
  * `oppi extensions enable example-source`; see README.md and docs/extensions/sources.md.
  */
-import {
-  defineExtension,
-  defineFacet,
-  defineDataSource,
-  Extensions,
-  DataSources,
-  timeWindow,
-} from "oppi/v1";
+import { defineExtension, definePlugin, defineDataSource, timeWindow } from "oppi/v1";
 import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
 
 const PERIODS = ["5m", "1h", "1d"];
@@ -84,8 +77,8 @@ const places = defineDataSource({
   },
 });
 
-export default defineFacet((_host, self) => {
+export default definePlugin({
   // The extension is the sources' switch: `oppi extensions disable example-source` hides them.
-  self.contribute(Extensions, defineExtension({ name: "example-source" }));
-  self.contribute(DataSources, [waves, places]);
+  extension: defineExtension({ name: "example-source" }),
+  dataSources: [waves, places],
 });

@@ -9,6 +9,7 @@ import {
   findFileLineBudgetViolations,
   findIosLayerViolations,
   findServerLayerViolations,
+  findServerPluginImportViolations,
 } from "../scripts/architecture-layer-rules.mjs";
 
 function write(path: string, content: string): void {
@@ -612,6 +613,41 @@ describe("architecture layer rule helpers", () => {
         .map((violation) => violation.file);
 
       expect(flagged).toEqual(["server/src/share.ts"]);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("holds a plugin's server.ts to oppi/v1, Node, its own files, and other plugins' contracts", () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-plugin-facet-"));
+    const facet = "server/plugins/demo/server.ts";
+    try {
+      write(
+        join(repoRoot, facet),
+        [
+          'import { definePlugin } from "oppi/v1";',
+          'import { obj } from "oppi/v1/schema";',
+          'import { join } from "node:path";',
+          'import { listPage } from "./pages.js";',
+          'import { row } from "./ui/row.js";',
+          'import { DurableJobs } from "../background-jobs/contract.js";',
+          'import type { ScreenPage } from "../../src/types/screens.js";',
+          'import { Harness } from "@earendil-works/pi-durable";',
+          'import WebSocket from "ws";',
+          'import { panel } from "../subagents/panel.js";',
+          'import { escape } from "./../demo/../../src/escape.js";',
+          'export { helper } from "../../src/helper.js";',
+        ].join("\n"),
+      );
+      const violations = findServerPluginImportViolations(repoRoot);
+      expect(violations.map((v) => [v.file, v.line, v.target, v.rule])).toEqual([
+        [facet, 7, "../../src/types/screens.js", "plugin-facet-imports"],
+        [facet, 8, "@earendil-works/pi-durable", "plugin-facet-imports"],
+        [facet, 9, "ws", "plugin-facet-imports"],
+        [facet, 10, "../subagents/panel.js", "plugin-facet-imports"],
+        [facet, 11, "./../demo/../../src/escape.js", "plugin-facet-imports"],
+        [facet, 12, "../../src/helper.js", "plugin-facet-imports"],
+      ]);
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
     }

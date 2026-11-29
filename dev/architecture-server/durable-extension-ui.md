@@ -26,6 +26,7 @@ Part of [Oppi server architecture](../architecture-server.md). The convention fo
 - Owner: `SessionSurfaces` (`session-surfaces.ts`), one per live Session, stopped with it; its `ExtensionSurfaceRuntime` runs publish, act, and patch. Clients draw the shape their `client_capabilities` declare. Neither names a plugin.
 - Surfaces are memory only; never persist them. On attach, `DurableBackend.restoreSurfaces` syncs the panels selected extensions list in `surfaces`.
 - `tsconfig.v1-types.json` emits `oppi/v1`'s declarations; exported types must be nameable from public exports (`tests/plugin-types.test.ts`).
+- `oppi-v1.ts` names every export, upstream ones too, never `export *`; `tests/plugin-v1-exports.test.ts` pins the surface by declaring package, so a Chord or pi-durable bump that changes it fails there.
 
 ## Transcript cards
 

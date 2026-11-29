@@ -1,10 +1,9 @@
 import { obj, str } from "oppi/v1/schema";
 import {
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTool,
   DurableUI,
-  Extensions,
   type Context,
   type ToolExecutionApi,
   type ToolExecutionResult,
@@ -621,5 +620,5 @@ export const DurableSqlExplorer = defineExtension({
   tools: [sqliteSchema, sqliteQuery],
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableSqlExplorer));
+/** The plugin. */
+export default definePlugin({ extension: DurableSqlExplorer });

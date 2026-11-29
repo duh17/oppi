@@ -7,7 +7,7 @@
  *
  * It ships off. Turn it on with `oppi extensions enable example-release-notes`; see README.md.
  */
-import { defineExtension, defineFacet, defineTool, Extensions } from "oppi/v1";
+import { defineExtension, definePlugin, defineTool } from "oppi/v1";
 import { num, obj, opt } from "oppi/v1/schema";
 
 const DEFAULT_LINES = 60;
@@ -45,4 +45,4 @@ const ExampleReleaseNotes = defineExtension({
   tools: [releaseNotes],
 });
 
-export default defineFacet((_host, self) => self.contribute(Extensions, ExampleReleaseNotes));
+export default definePlugin({ extension: ExampleReleaseNotes });

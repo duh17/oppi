@@ -18,14 +18,15 @@ import type { DataSourceKind } from "./types/sources.js";
  *   columns: { t: "Bucket start, UTC ISO time", host_cpu: "Mean, %" },
  *   async read({ range }) { return { rows: [...], maxAge: 30 }; },
  * });
- * export default defineFacet((_host, self) => {
- *   self.contribute(Extensions, defineExtension({ name: "my-metrics" }));
- *   self.contribute(DataSources, [cpu]);
+ * export default definePlugin({
+ *   extension: defineExtension({ name: "my-metrics" }),
+ *   dataSources: [cpu],
  * });
  * ```
  *
- * A plugin that contributes a source must contribute its extension too: the extension's switch
- * is the source's, and a disabled extension's sources answer `unknown_source`.
+ * The plugin's extension is its sources' switch: a disabled extension's sources answer
+ * `unknown_source`, and a `defineFacet` plugin that contributes sources without an extension
+ * fails to load.
  * Public guide: `docs/extensions/sources.md`.
  * @public
  */

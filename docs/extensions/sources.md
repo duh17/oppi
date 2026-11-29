@@ -16,7 +16,7 @@ The server checks the path's parameters against what the source declares before 
 ## Write one
 
 ```ts
-import { defineExtension, defineFacet, defineDataSource, Extensions, DataSourceError, DataSources } from "oppi/v1";
+import { defineDataSource, defineExtension, definePlugin, DataSourceError } from "oppi/v1";
 import { int, obj, oneOf, opt } from "oppi/v1/schema";
 
 const cpu = defineDataSource({
@@ -33,9 +33,9 @@ const cpu = defineDataSource({
   },
 });
 
-export default defineFacet((_host, self) => {
-  self.contribute(Extensions, defineExtension({ name: "my-metrics" }));
-  self.contribute(DataSources, [cpu]);
+export default definePlugin({
+  extension: defineExtension({ name: "my-metrics" }),
+  dataSources: [cpu],
 });
 ```
 
@@ -49,8 +49,8 @@ export default defineFacet((_host, self) => {
 | `timeoutMs` | Optional, at most 30000; 5000 when absent |
 | `read(params, { signal })` | Answers `{ rows, maxAge? }` or `{ geojson, maxAge? }`, or throws `DataSourceError` |
 
-- **Contribute the extension too.** A plugin's sources follow its extension's switch: `oppi extensions disable my-metrics` makes them answer "no source" at once. A plugin that adds sources without an extension fails to load.
-- **One list.** A plugin contributes its sources as one list, `self.contribute(DataSources, [a, b])`. A name another plugin already has is refused; the first in load order keeps it.
+- **The extension is the switch.** A plugin's sources follow its extension's switch: `oppi extensions disable my-metrics` makes them answer "no source" at once. A plugin written with `defineFacet` that adds sources without an extension fails to load.
+- **One list.** A plugin gives its sources as one list, `dataSources: [a, b]`. A name another plugin already has is refused; the first in load order keeps it.
 - **Rows:** a cell is a string, number, boolean, or `null`; `null` or a missing key is an empty cell, a gap in a line. Return display units. Blocks link through shared column names, so name columns for the whole page.
 - **`maxAge`** is how long, in seconds, an answer stays fresh. The server reuses it for identical reads until then, and in a document the app asks again while the block is on screen (never sooner than 5 seconds). Without it the app asks on open, on pull, and when a control changes.
 - **`DataSourceError`** words reach the device: the block shows them in place of its chart. Anything else `read` throws shows as "did not answer"; the detail goes to the server log only.

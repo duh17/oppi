@@ -42,7 +42,7 @@ afterEach(async () => {
 const STREAM_PLUGIN = [
   'import { readFileSync } from "node:fs";',
   'import { obj } from "oppi/v1/schema";',
-  'import { Extensions, defineExtension, defineFacet, defineTool, oppiHost } from "oppi/v1";',
+  'import { defineExtension, definePlugin, defineTool, oppiHost } from "oppi/v1";',
   "const extension = defineExtension({",
   '  name: "stream-probe",',
   '  runtimes: ["host"],',
@@ -65,7 +65,7 @@ const STREAM_PLUGIN = [
   "    }),",
   "  ],",
   "});",
-  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "export default definePlugin({ extension });",
   "",
 ].join("\n");
 
@@ -95,7 +95,7 @@ class Viewer implements ViewerSocket {
  */
 const WATCH_PLUGIN = [
   'import { obj } from "oppi/v1/schema";',
-  'import { Extensions, ToolTask, defineExtension, defineFacet, defineTool, hook, oppiHost } from "oppi/v1";',
+  'import { ToolTask, defineExtension, definePlugin, defineTool, hook, oppiHost } from "oppi/v1";',
   "const probe = (globalThis.__watchProbe = { shown: [] });",
   "let release;",
   "const watched = new Promise((resolve) => (release = resolve));",
@@ -135,7 +135,7 @@ const WATCH_PLUGIN = [
   "    }),",
   "  ],",
   "});",
-  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "export default definePlugin({ extension });",
   "",
 ].join("\n");
 
@@ -271,7 +271,7 @@ describe("oppiHost().sessionLiveStreams(api, context)", () => {
 /** A plugin whose one tool runs until the test opens `globalThis.__gate`: a long bash, say. */
 const GATE_PLUGIN = [
   'import { obj } from "oppi/v1/schema";',
-  'import { Extensions, defineExtension, defineFacet, defineTool } from "oppi/v1";',
+  'import { defineExtension, definePlugin, defineTool } from "oppi/v1";',
   "let open;",
   "globalThis.__gate = new Promise((resolve) => (open = resolve));",
   "globalThis.__open = () => open();",
@@ -290,7 +290,7 @@ const GATE_PLUGIN = [
   "    }),",
   "  ],",
   "});",
-  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "export default definePlugin({ extension });",
   "",
 ].join("\n");
 

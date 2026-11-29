@@ -1,5 +1,5 @@
 import { obj, str } from "oppi/v1/schema";
-import { defineExtension, defineFacet, defineTool, Extensions, oppiHost, section } from "oppi/v1";
+import { defineExtension, definePlugin, defineTool, oppiHost, section } from "oppi/v1";
 import {
   CALL_STARTED,
   LIVE_VOICE_EXTENSION,
@@ -38,5 +38,5 @@ export const DurableLiveVoice = defineExtension({
   sections: [section("live-voice", () => [CALL_STARTED, ...SPEAK_GUIDELINES].join("\n"))],
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableLiveVoice));
+/** The plugin. */
+export default definePlugin({ extension: DurableLiveVoice });

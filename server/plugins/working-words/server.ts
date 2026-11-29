@@ -1,9 +1,8 @@
 import {
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTask,
   DurableUI,
-  Extensions,
   LiveDoc,
   type LiveState,
   type UINotification,
@@ -240,5 +239,5 @@ export const DurableWorkingWords = defineExtension({
   tasks: [Words],
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableWorkingWords));
+/** The plugin. */
+export default definePlugin({ extension: DurableWorkingWords });

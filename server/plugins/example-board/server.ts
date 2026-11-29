@@ -14,9 +14,8 @@ import {
   button,
   defineDoc,
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTool,
-  Extensions,
   oppiHost,
   pill,
   row,
@@ -137,4 +136,4 @@ const ExampleBoard = defineExtension({
   surfaces: [panel],
 });
 
-export default defineFacet((_host, self) => self.contribute(Extensions, ExampleBoard));
+export default definePlugin({ extension: ExampleBoard });

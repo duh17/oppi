@@ -2,9 +2,8 @@ import { arr, bool, obj, opt, str } from "oppi/v1/schema";
 import {
   defineDoc,
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTool,
-  Extensions,
   requestUI,
   section,
   withdrawUI,
@@ -136,7 +135,7 @@ export const DurableAsk = defineExtension({
 });
 
 /**
- * The plugin facet. A built-in: the plugin host skips the owner's copy of this package (a link
+ * The plugin. A built-in: the plugin host skips the owner's copy of this package (a link
  * in `~/.pi/agent/extensions`) and lets its classic ID stand for this one.
  */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableAsk));
+export default definePlugin({ extension: DurableAsk });

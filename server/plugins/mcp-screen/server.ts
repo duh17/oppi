@@ -6,11 +6,13 @@ import {
   SCREEN_REFRESH_ACTION,
   sleep,
   type Context,
+  type McpAuthFlowSnapshot,
+  type McpElicitation,
+  type McpExposure,
   type OppiMcpHost,
   type ScreenActArgs,
   type ScreenActResult,
 } from "oppi/v1";
-import type { McpAuthFlowSnapshot, McpElicitation, McpExposure } from "../../src/types/mcp.js";
 import {
   addPage,
   addRequest,

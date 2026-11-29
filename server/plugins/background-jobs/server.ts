@@ -1017,6 +1017,8 @@ export const DurableBackgroundJobs = defineExtension({
 /**
  * The plugin facet. A built-in: the plugin host skips the owner's copy of this package (a link
  * in `~/.pi/agent/extensions`) and lets its classic ID stand for this one.
+ *
+ * A facet, not `definePlugin`: it also registers the `proc` URL scheme as it loads.
  */
 export default defineFacet((_host, self) => {
   oppiHost().files.internalUrls.register("proc", readProc, viewProc);

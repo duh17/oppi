@@ -7,7 +7,7 @@
  *
  * It ships off. Turn it on with `oppi extensions enable example-bookmarks`; see README.md.
  */
-import { defineDoc, defineExtension, defineFacet, defineTool, Extensions } from "oppi/v1";
+import { defineDoc, defineExtension, definePlugin, defineTool } from "oppi/v1";
 import { obj, opt, str } from "oppi/v1/schema";
 
 // A `type`, not an `interface`: a document's value must be JSON, and TypeScript checks an
@@ -74,4 +74,4 @@ const ExampleBookmarks = defineExtension({
   tools: [add, list],
 });
 
-export default defineFacet((_host, self) => self.contribute(Extensions, ExampleBookmarks));
+export default definePlugin({ extension: ExampleBookmarks });

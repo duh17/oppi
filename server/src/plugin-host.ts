@@ -1108,7 +1108,7 @@ async function evaluateFacet(file: string): Promise<Facet<chord.Principal>> {
     facet === null ||
     typeof (facet as Facet<chord.Principal>).setup !== "function"
   )
-    throw new Error("The default export must be a facet (defineFacet from oppi/v1)");
+    throw new Error("The default export must be definePlugin(…) or defineFacet(…) from oppi/v1");
   return facet as Facet<chord.Principal>;
 }
 

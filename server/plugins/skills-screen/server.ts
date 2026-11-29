@@ -9,8 +9,8 @@ import {
   type OppiSkillsHost,
   type ScreenActArgs,
   type ScreenActResult,
+  type ScreenPage,
 } from "oppi/v1";
-import type { ScreenPage } from "../../src/types/screens.js";
 import {
   filesPage,
   listPage,

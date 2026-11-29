@@ -30,14 +30,14 @@ function write(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
-/** A `server.ts` facet whose extension's tools report `version` in their description. */
+/** A `server.ts` plugin whose extension's tools report `version` in their description. */
 function facet(
   extension: string,
   tools: string[],
   options: { version?: string; runtimes?: string[]; extra?: string } = {},
 ): string {
   return [
-    'import { defineExtension, defineFacet, defineTool, Extensions } from "oppi/v1";',
+    'import { defineExtension, definePlugin, defineTool } from "oppi/v1";',
     'import { obj } from "oppi/v1/schema";',
     "const tools = [",
     ...tools.map(
@@ -45,8 +45,8 @@ function facet(
         `  defineTool({ name: ${JSON.stringify(name)}, description: ${JSON.stringify(options.version ?? "v1")}, parameters: obj({}), execute: async () => ({ output: [] }) }),`,
     ),
     "];",
-    "export default defineFacet((host, self) => {",
-    `  self.contribute(Extensions, defineExtension({ name: ${JSON.stringify(extension)}, tools${options.runtimes ? `, runtimes: ${JSON.stringify(options.runtimes)}` : ""} }));`,
+    "export default definePlugin({",
+    `  extension: defineExtension({ name: ${JSON.stringify(extension)}, tools${options.runtimes ? `, runtimes: ${JSON.stringify(options.runtimes)}` : ""} }),`,
     "});",
     options.extra ?? "",
   ].join("\n");

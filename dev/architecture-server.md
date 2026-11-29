@@ -123,7 +123,7 @@ Pi resource failures (Skills, Extensions) map to HTTP by error class through `ht
 - `session-*` modules never import the `sessions.ts` facade.
 - `.updateConfig(` only in `server/src/storage/**` and `server/src/settings/**`; declared settings save through the registry and `applySetting`, other locked writes use `Storage.mutateConfig`.
 - `server/src/storage/**` is an infrastructure leaf: no routes, streams, or session runtime imports.
-- Host-loaded plugins import `@earendil-works/*` only via `oppi/v1`; exceptions in `architecture-layer-rules.mjs`.
+- Host-loaded plugins import `@earendil-works/*` only via `oppi/v1`; exceptions in `architecture-layer-rules.mjs`. A plugin's `server.ts` imports only `oppi/v1`, `oppi/v1/schema`, `node:*`, its own files, and other plugins' `contract.ts`.
 - No `@earendil-works/pi-ai/compat`: model/auth requests use `ModelRuntime`; static pricing reads `@earendil-works/pi-ai/providers/all`.
 - `mirror-session-resume.ts` is imported only by `session-lifecycle-service.ts`.
 - `runtime == "pi-tui"` checks live only in runtime, lifecycle, mirror-resume, and input-command boundary modules; others consume typed results or capabilities.

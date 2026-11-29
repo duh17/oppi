@@ -76,6 +76,23 @@ const SERVER_PLUGIN_UPSTREAM_IMPORT_ALLOWED_FILES = new Set([
   "server/plugins/working-words/contract.ts",
 ]);
 
+// A plugin's facet (`server/plugins/<name>/server.ts`) reaches the server only through `oppi/v1`:
+// besides it and `oppi/v1/schema`, Node's own modules, files in its own folder, and another
+// plugin's `contract.ts` (what the server and other plugins share with that plugin). Server
+// internals by path (`../../src/…`) and any package are refused, so `oppi/v1` stays the whole
+// surface a plugin is written against. The files a facet imports are not held to this yet.
+const SERVER_PLUGIN_FACET = /^server\/plugins\/([^/]+)\/server\.ts$/;
+const SERVER_PLUGIN_FACET_MODULES = new Set(["oppi/v1", "oppi/v1/schema"]);
+
+function isAllowedPluginFacetImport(importer, specifier) {
+  if (SERVER_PLUGIN_FACET_MODULES.has(specifier) || specifier.startsWith("node:")) return true;
+  if (!specifier.startsWith(".")) return false;
+  const pluginDir = path.posix.dirname(importer);
+  const target = path.posix.normalize(path.posix.join(pluginDir, specifier));
+  if (target.startsWith(`${pluginDir}/`)) return true;
+  return /^server\/plugins\/[^/]+\/contract\.(?:js|ts)$/.test(target);
+}
+
 // `session-lifecycle-state.ts` is the only writer of `Session.status`. The match is textual: any
 // `.status`/`["status"]` assignment, comments ignored, so files that own a different `status`
 // field are listed by name. New rows set their status in an object literal, which this allows.
@@ -738,7 +755,25 @@ export function findServerPluginImportViolations(repoRoot, files = undefined) {
   for (const importer of candidateFiles) {
     const absolutePath = path.join(repoRoot, importer);
     if (!existsSync(absolutePath)) continue;
+    const facet = SERVER_PLUGIN_FACET.test(importer);
     for (const entry of readImportEntriesFromFile(absolutePath)) {
+      if (facet) {
+        if (isAllowedPluginFacetImport(importer, entry.specifier)) continue;
+        violations.push(
+          makeServerViolation({
+            rule: "plugin-facet-imports",
+            importer,
+            target: entry.specifier,
+            line: entry.line,
+            column: entry.column,
+            reason:
+              "A plugin's server.ts imports only oppi/v1, oppi/v1/schema, node:*, its own files, and other plugins' contract.ts.",
+            remediation:
+              "Import it from oppi/v1; export what is missing from server/src/oppi-v1.ts by name.",
+          }),
+        );
+        continue;
+      }
       if (!SERVER_PLUGIN_UPSTREAM_IMPORT.test(entry.specifier)) continue;
       violations.push(
         makeServerViolation({

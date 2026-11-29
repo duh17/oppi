@@ -1,4 +1,4 @@
-import { defineExtension, defineFacet, Extensions, section } from "oppi/v1";
+import { defineExtension, definePlugin, section } from "oppi/v1";
 import { PROJECT_CONTEXT_SECTIONS, ProjectContextDoc } from "./contract.js";
 
 /**
@@ -20,5 +20,5 @@ export const DurableProjectContext = defineExtension({
   ),
 });
 
-/** The plugin facet. */
-export default defineFacet((_host, self) => self.contribute(Extensions, DurableProjectContext));
+/** The plugin. */
+export default definePlugin({ extension: DurableProjectContext });

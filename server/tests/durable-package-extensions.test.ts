@@ -64,10 +64,10 @@ function writeManifest(root: string, name: string): void {
   );
 }
 
-/** The end of a facet whose module defines `const extension`: it contributes it. */
+/** The end of a plugin whose module defines `const extension`: it contributes it. */
 const CONTRIBUTE = [
-  'import { defineFacet, Extensions } from "oppi/v1";',
-  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  'import { definePlugin } from "oppi/v1";',
+  "export default definePlugin({ extension });",
 ];
 
 /** A Pi package with a classic entry and a plugin facet whose tool reports `version.ts`. */

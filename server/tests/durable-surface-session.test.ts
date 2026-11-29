@@ -46,9 +46,8 @@ afterEach(async () => {
 const SURFACE_PLUGIN = [
   'import { obj } from "oppi/v1/schema";',
   "import {",
-  "  Extensions,",
   "  defineExtension,",
-  "  defineFacet,",
+  "  definePlugin,",
   "  defineTool,",
   "  oppiHost,",
   "  statusCard,",
@@ -93,7 +92,7 @@ const SURFACE_PLUGIN = [
   "    }),",
   "  ],",
   "});",
-  "export default defineFacet((_host, self) => self.contribute(Extensions, extension));",
+  "export default definePlugin({ extension });",
   "",
 ].join("\n");
 

@@ -1,0 +1,1 @@
+- **Server:** A plugin's `server.ts` can default-export `definePlugin({ extension, dataSources })` from `oppi/v1`, with no Chord facet to write; `defineFacet` still works for a plugin that must run code as it loads. Every built-in and example plugin that only contributes now uses it. See [Plugins](docs/extensions/plugins.md#layout).

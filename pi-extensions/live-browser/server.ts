@@ -18,9 +18,8 @@
  */
 import {
   defineExtension,
-  defineFacet,
+  definePlugin,
   defineTool,
-  Extensions,
   GenerationTask,
   hook,
   oppiHost,
@@ -172,4 +171,4 @@ export const LiveBrowserExtension = defineExtension({
   ],
 });
 
-export default defineFacet((_host, self) => self.contribute(Extensions, LiveBrowserExtension));
+export default definePlugin({ extension: LiveBrowserExtension });

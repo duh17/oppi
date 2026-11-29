@@ -16,8 +16,7 @@ import { createHash } from "node:crypto";
 import {
   blocks,
   defineExtension,
-  defineFacet,
-  Extensions,
+  definePlugin,
   GenerationTask,
   group,
   hook,
@@ -152,4 +151,4 @@ const ExampleShelf = defineExtension({
   surfaces: [shelf],
 });
 
-export default defineFacet((_host, self) => self.contribute(Extensions, ExampleShelf));
+export default definePlugin({ extension: ExampleShelf });
