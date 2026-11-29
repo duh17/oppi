@@ -162,6 +162,7 @@ describe("example-datasource, on and off", () => {
         ["metrics/series", "server-telemetry"],
       ];
       const usage = [
+        "costliest",
         "daily",
         "days",
         "headlines",

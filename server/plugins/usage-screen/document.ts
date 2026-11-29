@@ -98,6 +98,86 @@ const MODELS = fence({
   },
 });
 
+/** A model's or workspace's cost, its share of the cost, and its name: a pie slice's readout. */
+const spendWords = (name: "model" | "workspace"): object[] => [
+  { field: name, type: "nominal", title: null },
+  { field: "cost", type: "quantitative", format: "$,.2f", title: null },
+  { field: "cost_share", type: "quantitative", format: ".1f", title: "Share, %" },
+];
+
+/**
+ * Slices largest first, clockwise from twelve: the app's ring orders by an `order` field
+ * ascending and reads no `sort` on it, so the order is the cost negated.
+ */
+const largestFirst = { calculate: "-datum.cost", as: "order" };
+
+/**
+ * Each model's spend, in its colour, whatever the metric. It reads the share chart's rows, so a
+ * finger along those bars (which shares `share`, the chosen metric's) finds the same model here;
+ * a model listed for its tokens or sessions alone keeps its zero-size slice for that reason.
+ */
+const MODEL_SPEND = fence({
+  name: "modelSpend",
+  title: "Spend by model",
+  data: { url: "datasource:usage/models.csv" },
+  height: 200,
+  transform: [largestFirst],
+  mark: "arc",
+  encoding: {
+    theta: { field: "cost", type: "quantitative" },
+    color: { field: "color", type: "nominal", scale: null },
+    order: { field: "order", type: "quantitative" },
+    tooltip: spendWords("model"),
+  },
+});
+
+/** Each workspace's spend; one that cost nothing (a local model's) draws no slice. */
+const WORKSPACE_SPEND = fence({
+  name: "workspaceSpend",
+  title: "Spend by workspace",
+  data: { url: "datasource:usage/workspaces.csv" },
+  height: 200,
+  transform: [largestFirst],
+  mark: "arc",
+  encoding: {
+    theta: { field: "cost", type: "quantitative" },
+    color: { field: "workspace", type: "nominal", title: null },
+    order: { field: "order", type: "quantitative" },
+    tooltip: spendWords("workspace"),
+  },
+});
+
+/**
+ * Each day's cost over its sessions, on the daily chart's days. Always cost, so its axis says
+ * `$`; a free session counts, and lowers the day's average.
+ */
+const AVERAGE = fence({
+  name: "average",
+  title: "Average cost per session",
+  data: { url: "datasource:usage/days.csv" },
+  height: 140,
+  mark: { type: "line", point: true },
+  encoding: {
+    x: {
+      field: "day",
+      type: "ordinal",
+      timeUnit: "yearmonthdate",
+      title: null,
+      axis: { format: "%b %d", labelAngle: 0 },
+    },
+    y: {
+      field: "average",
+      type: "quantitative",
+      title: null,
+      axis: { format: "$.2f", tickCount: 4 },
+    },
+    tooltip: [
+      { field: "day", type: "temporal", format: "%a, %b %d", title: null },
+      { field: "label", type: "nominal", title: null },
+    ],
+  },
+});
+
 /** Every hour of the day, so a day of three busy hours still reads as a day. */
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
@@ -140,11 +220,16 @@ export const USAGE_DOCUMENT =
     ].join("\n"),
     ["::: {.stats}", "![](datasource:usage/totals.csv)", ":::"].join("\n"),
     DAILY,
+    AVERAGE,
     "### Models",
     MODELS,
+    MODEL_SPEND,
     "![](datasource:usage/models.csv)",
     "### Workspaces",
+    WORKSPACE_SPEND,
     "![](datasource:usage/workspaces.csv)",
+    "### Costliest Sessions",
+    "![](datasource:usage/costliest.csv)",
     "### The Chosen Day",
     "The day the **Day** control picks: the newest day with a session until you choose another.",
     HOURLY,

@@ -56,6 +56,7 @@ const day = opt(
     description: "A local day, YYYY-MM-DD; the newest day with a session without it.",
   }),
 );
+const top = opt(int({ minimum: 1, maximum: 100, default: 10, description: "How many." }));
 
 // ---------------------------------------------------------------------------------------------
 // Reading
@@ -223,6 +224,20 @@ function formatted(metric: Metric, value: number): string {
 
 /** A cost to the cent, as rows carry it. */
 const cents = (value: number): number => Math.round(value * 100) / 100;
+
+/** A part of a whole as rows carry a share: %, to a tenth. */
+const percent = (part: number, whole: number): number =>
+  whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0;
+
+/** A session's name, else the start of its id. */
+const sessionName = (session: { readonly id: string; readonly name?: string }): string =>
+  session.name ?? `Session ${session.id.slice(0, 8)}`;
+
+/** Costliest first; of two that cost the same, the earlier. */
+const costliestFirst = (
+  a: { readonly cost: number; readonly createdAt: number },
+  b: { readonly cost: number; readonly createdAt: number },
+): number => b.cost - a.cost || a.createdAt - b.createdAt;
 
 /** Whether a model is listed by `metric`: the app's own rule (`nonZeroStatsModels`). */
 const listed = (metric: Metric, value: number): boolean =>
@@ -462,6 +477,7 @@ const usageModels = defineDataSource({
     provider: "The providers that served it",
     share: "Its share of the chosen metric, %",
     cost: "USD",
+    cost_share: "Its share of the listed models' cost, %, whatever the metric",
     tokens: "Tokens: 45.2M",
     sessions: "Sessions",
     cache: "Prompt cache: hit rate, tokens read (R) and written (W)",
@@ -473,6 +489,7 @@ const usageModels = defineDataSource({
       listed(chosen, entry[chosen]),
     );
     const total = models.reduce((sum, [, entry]) => sum + entry[chosen], 0);
+    const totalCost = models.reduce((sum, [, entry]) => sum + entry.cost, 0);
     const rows = models
       .sort(
         ([nameA, a], [nameB, b]) =>
@@ -481,8 +498,9 @@ const usageModels = defineDataSource({
       .map(([name, entry]) => ({
         model: name,
         provider: [...entry.providers].sort().join(", "),
-        share: total > 0 ? Math.round((entry[chosen] / total) * 1000) / 10 : 0,
+        share: percent(entry[chosen], total),
         cost: cents(entry.cost),
+        cost_share: percent(entry.cost, totalCost),
         tokens: tokens(entry.tokens),
         sessions: entry.sessions,
         cache: cacheWords(entry),
@@ -497,7 +515,12 @@ const usageWorkspaces = defineDataSource({
   description:
     "One row per workspace over the range, costliest first. Also the workspace picker's options.",
   params: obj({ range, model, tz }),
-  columns: { workspace: "Its name", sessions: "Sessions", cost: "USD" },
+  columns: {
+    workspace: "Its name",
+    sessions: "Sessions",
+    cost: "USD",
+    cost_share: "Its share of the cost, %",
+  },
   async read(params) {
     // Two workspaces of one name are one row: a document names a workspace by its name.
     const byName = new Map<string, { sessions: number; cost: number }>();
@@ -507,12 +530,14 @@ const usageWorkspaces = defineDataSource({
       entry.cost += item.cost;
       byName.set(item.name, entry);
     }
+    const total = [...byName.values()].reduce((sum, entry) => sum + entry.cost, 0);
     const rows = [...byName]
       .sort(([nameA, a], [nameB, b]) => b.cost - a.cost || nameA.localeCompare(nameB))
       .map(([name, entry]) => ({
         workspace: name,
         sessions: entry.sessions,
         cost: cents(entry.cost),
+        cost_share: percent(entry.cost, total),
       }));
     return { rows, maxAge: MAX_AGE };
   },
@@ -521,18 +546,29 @@ const usageWorkspaces = defineDataSource({
 const usageDays = defineDataSource({
   name: "usage/days",
   description:
-    "The days with a session in the range, newest first, each titled with its total of the chosen metric: the day picker's options.",
+    "The days with a session in the range, newest first, each titled with its total of the chosen metric (the day picker's options), with its average cost per session.",
   params: obj({ range, metric, model, workspace, tz }),
-  columns: { day: "Local day, YYYY-MM-DD", title: "Sun, Nov 29 · $12.30" },
+  columns: {
+    day: "Local day, YYYY-MM-DD",
+    title: "Sun, Nov 29 · $12.30",
+    average: "Its cost over its sessions, USD",
+    label: "The average as the app writes it: $1.23",
+  },
   async read(params) {
     const chosen = params.metric ?? "cost";
     const rows = statsOf(params)
       .daily.slice()
       .reverse()
-      .map((entry) => ({
-        day: entry.date,
-        title: `${dayTitle(entry.date, "short")} · ${formatted(chosen, entry[chosen])}`,
-      }));
+      .map((entry) => {
+        // A day is listed for its sessions, so it has at least one.
+        const average = entry.cost / entry.sessions;
+        return {
+          day: entry.date,
+          title: `${dayTitle(entry.date, "short")} · ${formatted(chosen, entry[chosen])}`,
+          average: cents(average),
+          label: cost(average),
+        };
+      });
     return { rows, maxAge: MAX_AGE };
   },
 });
@@ -560,13 +596,7 @@ const usageHours = defineDataSource({
 const usageSessions = defineDataSource({
   name: "usage/sessions",
   description: "One day's sessions, costliest first.",
-  params: obj({
-    day,
-    model,
-    workspace,
-    tz,
-    top: opt(int({ minimum: 1, maximum: 100, default: 10, description: "How many." })),
-  }),
+  params: obj({ day, model, workspace, tz, top }),
   columns: {
     time: "When it started, local time",
     name: "Its name",
@@ -585,15 +615,46 @@ const usageSessions = defineDataSource({
     });
     const rows = sessions
       .slice()
-      .sort((a, b) => b.cost - a.cost || a.createdAt - b.createdAt)
+      .sort(costliestFirst)
       .slice(0, params.top ?? 10)
       .map((session) => ({
         time: time.format(session.createdAt),
-        name: session.name ?? `Session ${session.id.slice(0, 8)}`,
+        name: sessionName(session),
         model: modelName(session.model),
         cost: session.cost,
         tokens: tokens(session.tokens),
         workspace: session.workspaceName ?? "",
+      }));
+    return { rows, maxAge: MAX_AGE };
+  },
+});
+
+const usageCostliest = defineDataSource({
+  name: "usage/costliest",
+  description: "The range's costliest sessions, costliest first.",
+  params: obj({ range, model, workspace, tz, top }),
+  columns: {
+    name: "Its name",
+    cost: "USD",
+    model: "Model, as the app names it",
+    workspace: "Its workspace",
+    tokens: "Tokens: 45.2M",
+    day: "The local day it started, YYYY-MM-DD",
+  },
+  async read(params) {
+    const { keep, tzOffsetMin } = scope(params);
+    const rows = usage()
+      .sessions({ keep, rangeDays: rangeDays(params.range ?? "7d") })
+      .sort(costliestFirst)
+      .slice(0, params.top ?? 10)
+      .map((session) => ({
+        name: sessionName(session),
+        cost: session.cost,
+        model: modelName(session.model),
+        workspace: session.workspaceName ?? "",
+        tokens: tokens(session.tokens),
+        // The day the stats count it on: its start at the zone's offset now.
+        day: new Date(session.createdAt + tzOffsetMin * 60_000).toISOString().slice(0, 10),
       }));
     return { rows, maxAge: MAX_AGE };
   },
@@ -609,4 +670,5 @@ export const USAGE_SOURCES = [
   usageDays,
   usageHours,
   usageSessions,
+  usageCostliest,
 ];

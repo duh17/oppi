@@ -204,8 +204,64 @@ describe("usage sources", () => {
       ["Tokens", "11K", "", "neutral"],
     ]);
     expect(await table("/data-sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
-      ["workspace", "sessions", "cost"],
-      ["kypu", "1", "2"],
+      ["workspace", "sessions", "cost", "cost_share"],
+      ["kypu", "1", "2", "100"],
+    ]);
+  });
+
+  it("shares the cost among workspaces, the free ones listed with none of it", async () => {
+    expect(await table("/data-sources/usage/workspaces.csv?range=all")).toEqual([
+      ["workspace", "sessions", "cost", "cost_share"],
+      ["oppi", "3", "14", "87.5"],
+      ["kypu", "2", "2", "12.5"],
+    ]);
+    expect(await table("/data-sources/usage/workspaces.csv?model=qwen-3")).toEqual([
+      ["workspace", "sessions", "cost", "cost_share"],
+      ["kypu", "1", "0", "0"],
+    ]);
+  });
+
+  it("lists the range's costliest sessions, the earlier of two alike first, on their local day", async () => {
+    // Ten more half-dollar sessions on the 27th, an hour apart: they tie, so the earliest lead.
+    for (let index = 0; index < 10; index += 1)
+      store.sessions.push(
+        session(`f${index}`.padEnd(12, "f"), {
+          name: `Half ${index}`,
+          model: "openai-codex/gpt-5.5",
+          cost: 0.5,
+          createdAt: Date.UTC(2026, 10, 27, 20 - index),
+          tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+          workspaceId: "w2",
+          workspaceName: "kypu",
+        }),
+      );
+    const costliest = await table("/data-sources/usage/costliest.csv?tz=America/Los_Angeles");
+    expect(costliest.slice(0, 5)).toEqual([
+      ["name", "cost", "model", "workspace", "tokens", "day"],
+      ["Fix the chart", "3", "opus-4-6", "oppi", "10K", "2026-11-29"],
+      ["Sync runs", "2", "gpt-5.5", "kypu", "500", "2026-11-26"],
+      // 06:00 UTC on the 29th, the 28th in Los Angeles.
+      ["Session b2222222", "1", "opus-4-6", "oppi", "1K", "2026-11-28"],
+      ["Half 9", "0.5", "gpt-5.5", "kypu", "2", "2026-11-27"],
+    ]);
+    // Ten unless asked: the three latest halves and the free session are left out.
+    expect(costliest.slice(1).map((row) => row[0])).toEqual([
+      "Fix the chart",
+      "Sync runs",
+      "Session b2222222",
+      ...[9, 8, 7, 6, 5, 4, 3].map((index) => `Half ${index}`),
+    ]);
+    // A month back, and only the range, model and workspace asked.
+    expect(await table("/data-sources/usage/costliest.csv?range=all&top=2&tz=UTC")).toEqual([
+      ["name", "cost", "model", "workspace", "tokens", "day"],
+      ["Session e5555555", "10", "opus-4-6", "oppi", "20", "2026-10-20"],
+      ["Fix the chart", "3", "opus-4-6", "oppi", "10K", "2026-11-29"],
+    ]);
+    expect(
+      (await table("/data-sources/usage/costliest.csv?model=qwen-3&workspace=kypu")).slice(1),
+    ).toEqual([["Local draft", "0", "qwen-3", "kypu", "200", "2026-11-29"]]);
+    expect(await table("/data-sources/usage/costliest.csv?workspace=none")).toEqual([
+      ["name", "cost", "model", "workspace", "tokens", "day"],
     ]);
   });
 
@@ -217,19 +273,39 @@ describe("usage sources", () => {
       ["gpt-5.5", "openai-codex", "4.3"],
       ["qwen-3", "omlx", "1.7"],
     ]);
-    expect(byTokens[1]?.slice(3, 6)).toEqual(["4", "11K", "2"]);
-    expect(byTokens[1]?.[6]).toMatch(/^\d+% · R 9K · W /);
+    expect(byTokens[1]?.slice(3, 7)).toEqual(["4", "66.7", "11K", "2"]);
+    expect(byTokens[1]?.[7]).toMatch(/^\d+% · R 9K · W /);
+    // The cost's share whatever the metric: a free model is listed by tokens with none of it.
+    expect(byTokens.map((row) => row[4])).toEqual(["cost_share", "66.7", "33.3", "0"]);
     const byCost = await table("/data-sources/usage/models.csv");
     expect(byCost.map((row) => row[0])).toEqual(["model", "opus-4-6", "gpt-5.5"]);
-    expect(byCost[2]).toEqual(["gpt-5.5", "openai-codex", "33.3", "2", "500", "1", "", GPT]);
+    expect(byCost[2]).toEqual([
+      "gpt-5.5",
+      "openai-codex",
+      "33.3",
+      "2",
+      "33.3",
+      "500",
+      "1",
+      "",
+      GPT,
+    ]);
     expect(byCost[1]?.at(-1)).toBe(OPUS);
   });
 
   it("offers the range's days newest first, and draws the chosen day or else the newest", async () => {
+    // Each day's average is its cost over every session it had, the free one too: $4 over 3.
     expect(await table("/data-sources/usage/days.csv?tz=UTC")).toEqual([
-      ["day", "title"],
-      ["2026-11-29", "Sun, Nov 29 · $4.00"],
-      ["2026-11-26", "Thu, Nov 26 · $2.00"],
+      ["day", "title", "average", "label"],
+      ["2026-11-29", "Sun, Nov 29 · $4.00", "1.33", "$1.33"],
+      ["2026-11-26", "Thu, Nov 26 · $2.00", "2", "$2.00"],
+    ]);
+    // By sessions the title counts them; the average stays a cost, here of Opus alone.
+    expect(
+      await table("/data-sources/usage/days.csv?metric=sessions&model=opus-4-6&tz=UTC"),
+    ).toEqual([
+      ["day", "title", "average", "label"],
+      ["2026-11-29", "Sun, Nov 29 · 2", "2", "$2.00"],
     ]);
     expect(await table("/data-sources/usage/headlines.csv?metric=tokens&tz=UTC")).toEqual([
       ["key", "value", "detail"],
@@ -291,15 +367,20 @@ describe("Usage as a document", () => {
       env: { ...process.env, OPPI_DATA_DIR: join(folder, "no-server") },
     });
     const report = JSON.parse(output) as { blocks: { verdict?: string }[] };
-    // Three charts, the stats table, and three embedded tables.
-    expect(report.blocks.map((block) => block.verdict)).toEqual(Array(7).fill("ok"));
-    // Fields against the sources' own declarations, which the checker needs a server for.
+    // Six charts, the stats table, and four embedded tables, all drawn natively.
+    expect(report.blocks.map((block) => block.verdict)).toEqual(Array(11).fill("ok"));
+    // Fields against the sources' own declarations (or a transform's), which the checker needs a
+    // server for.
     for (const [, spec] of USAGE_DOCUMENT.matchAll(/```vega-lite\n(.+)\n```/g)) {
       const chart = JSON.parse(spec!) as {
         data: { url: string };
+        transform?: { as?: string }[];
         encoding: Record<string, { field?: string } | { field?: string }[]>;
       };
-      const columns = Object.keys(sourceOf(chart.data.url).columns);
+      const columns = [
+        ...Object.keys(sourceOf(chart.data.url).columns),
+        ...(chart.transform ?? []).flatMap((step) => (step.as ? [step.as] : [])),
+      ];
       for (const channel of Object.values(chart.encoding).flat())
         if (channel.field)
           expect(columns, `${chart.data.url} ${channel.field}`).toContain(channel.field);

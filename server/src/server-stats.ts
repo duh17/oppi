@@ -232,12 +232,17 @@ export interface AggregateResult {
   totals: StatsTotals;
 }
 
+/** The sessions created in the last `rangeDays` before `now` (`Infinity`: every one). */
+function createdWithin(sessions: Session[], rangeDays: number, now: number): Session[] {
+  const cutoff = now - rangeDays * 24 * 60 * 60 * 1000;
+  return sessions.filter((s) => s.createdAt >= cutoff);
+}
+
 export function aggregateStats(input: AggregateInput): AggregateResult {
   const now = input.now ?? Date.now();
   const tzOffsetMin = input.tzOffsetMin ?? 0;
-  const cutoff = now - input.rangeDays * 24 * 60 * 60 * 1000;
 
-  const inRange = input.sessions.filter((s) => s.createdAt >= cutoff);
+  const inRange = createdWithin(input.sessions, input.rangeDays, now);
 
   // Build workspace name map
   const wsNames = new Map<string, string>();
@@ -462,8 +467,23 @@ export function aggregateDailyDetail(
       ),
     }));
 
-  // Session list sorted by createdAt
-  const sessionList: StatsDailySession[] = inDay
+  const sessionList = sessionsByCreation(inDay);
+
+  return {
+    date,
+    totals: {
+      sessions: totalSessions,
+      cost: round2(totalCost),
+      tokens: totalTokens,
+    },
+    hourly,
+    sessions: sessionList,
+  };
+}
+
+/** Sessions oldest first, as a day's detail lists them. */
+function sessionsByCreation(sessions: Session[]): StatsDailySession[] {
+  return sessions
     .slice()
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((s) => ({
@@ -476,17 +496,6 @@ export function aggregateDailyDetail(
       workspaceName: s.workspaceName,
       status: s.status,
     }));
-
-  return {
-    date,
-    totals: {
-      sessions: totalSessions,
-      cost: round2(totalCost),
-      tokens: totalTokens,
-    },
-    hourly,
-    sessions: sessionList,
-  };
 }
 
 // ─── Usage for plugins ───
@@ -519,6 +528,8 @@ export interface OppiUsageHost {
   day(
     query: UsageFilter & { readonly date: string; readonly tzOffsetMin: number },
   ): DailyDetailResult;
+  /** The sessions of the last `rangeDays` (`Infinity`: every one), oldest first, as `day` lists them. */
+  sessions(query: UsageFilter & { readonly rangeDays: number }): StatsDailySession[];
 }
 
 /** The running server's usage for plugins; one process-wide slot like the Server Metrics one. */
@@ -546,5 +557,7 @@ export function serveUsageToPlugins(store: {
         tzOffsetMin: query.tzOffsetMin,
       }),
     day: (query) => aggregateDailyDetail(kept(query), query.date, query.tzOffsetMin),
+    sessions: (query) =>
+      sessionsByCreation(createdWithin(kept(query), query.rangeDays, Date.now())),
   };
 }
