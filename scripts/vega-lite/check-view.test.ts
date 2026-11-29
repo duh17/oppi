@@ -981,7 +981,10 @@ describe("check-view live document controls", () => {
     // The words the app says of a path, for a control's `from`.
     expect(readSourcePath("usage/models.csv")).toEqual({ problem: "usage/models.csv is not a data source path" });
     expect(readSourcePath("datasource:usage/models.json")).toEqual({
-      problem: "datasource:usage/models.json must end in .csv for a table or .geojson for a map",
+      problem: "datasource:usage/models.json must end in .csv for a table, .geojson for a map or .audio for a track",
+    });
+    expect(readSourcePath("datasource:radio/now.audio?station=jazz")).toEqual({
+      problem: "datasource:radio/now.audio?station=jazz is audio; a chart, table or map reads .csv or .geojson",
     });
     expect(readSourcePath(" datasource:usage/models.csv?top=5 ")).toEqual({ name: "usage/models", extension: "csv" });
   });

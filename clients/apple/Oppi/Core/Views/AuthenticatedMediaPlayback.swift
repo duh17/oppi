@@ -355,6 +355,11 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
     }
     private var liveTaskIds: Set<Int> = []
     private var networkLifetime: AuthenticatedMediaResourceLoader?
+    /// The `ETag` the first response named, for a source that pins its version
+    /// (`AuthenticatedMediaSource.pinsVersion`): every later request asks for it
+    /// with `If-Range`, and a response under another version fails the request.
+    private var servedVersionStorage: String?
+    var servedVersion: String? { lock.withLock { servedVersionStorage } }
 #if DEBUG
     /// Runs on the authorization task just before it creates a data task, so
     /// tests can land teardown in the window after the authorization await.
@@ -504,6 +509,7 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
             request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
             if let rangeHeader {
                 request.setValue(rangeHeader, forHTTPHeaderField: "Range")
+                request.setValue(self.servedVersion, forHTTPHeaderField: "If-Range")
             }
 
             let context = LoadingContext(loadingRequest: loadingRequest, requestedRange: requestedRange)
@@ -573,6 +579,13 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
             return
         }
 
+        // Before the range checks: a stale `If-Range` is answered with the new track whole, a
+        // 200, and the reason to give is that the track changed, not the status.
+        if let changed = versionChangeError(http) {
+            context.responseError = changed
+            completionHandler(.cancel)
+            return
+        }
         let contentRange = http.value(forHTTPHeaderField: "Content-Range")
         if let errorMessage = AuthenticatedMediaResponseValidator.errorMessage(
             statusCode: http.statusCode,
@@ -733,6 +746,7 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
             request.setValue(authorization, forHTTPHeaderField: "Authorization")
             request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
             request.setValue(nextRange.headerValue, forHTTPHeaderField: "Range")
+            request.setValue(self.servedVersion, forHTTPHeaderField: "If-Range")
             // The previous chunk's context is already gone, so cancelAll() cannot
             // see this request. Fail it here or the caller waits forever.
             if self.isAbandoned(loadingRequest) {
@@ -750,6 +764,25 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
                 self.failIfOutstanding(loadingRequest)
             }
         }
+    }
+
+    /// For a source that pins its version: keeps the first response's strong
+    /// `ETag`, and refuses a response under another one. The server answers a
+    /// stale `If-Range` with the new track whole, so this is the newer track,
+    /// never bytes to join to the older one.
+    private func versionChangeError(_ response: HTTPURLResponse) -> Error? {
+        guard source.pinsVersion,
+              let etag = response.value(forHTTPHeaderField: "ETag"),
+              !etag.hasPrefix("W/") else { return nil }
+        let message = "The track changed while it played"
+        let changed = lock.withLock { () -> Bool in
+            if servedVersionStorage == nil { servedVersionStorage = etag }
+            guard servedVersionStorage != etag else { return false }
+            // Kept with the asset: AVFoundation may hand the player EPERM in its place.
+            if responseErrorMessageStorage == nil { responseErrorMessageStorage = message }
+            return true
+        }
+        return changed ? mediaError(message) : nil
     }
 
     private func actualDeliveredEnd(_ context: LoadingContext) -> Int64? {
@@ -1105,6 +1138,9 @@ final class AuthenticatedMediaPlaybackSession {
     private let loader: AuthenticatedMediaResourceLoader
     var responseErrorMessage: String? { loader.responseErrorMessage }
     func clearResponseErrorMessage() { loader.clearResponseErrorMessage() }
+    /// The version (`ETag`) a version-pinned source was first served as; nil before
+    /// a response, and for a file's address, which pins none.
+    var servedVersion: String? { loader.servedVersion }
     /// Read by audio playback for chapter metadata, through the same authenticated loader.
     let asset: AVURLAsset
     private var timeControlObservation: NSKeyValueObservation?

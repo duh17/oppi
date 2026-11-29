@@ -92,6 +92,17 @@ const grammar = loadLiveDocuments();
 const sourceName = new RegExp(grammar.path.namePattern);
 const paramName = new RegExp(grammar.path.paramPattern);
 const extensions = Object.values(grammar.formats).map((format) => format.extension);
+/** A track's extension: an audio card plays it, and no chart, table or map reads it. */
+const trackExtension = grammar.formats.audio?.extension;
+
+/** The app's words for a track's path where a chart, table or map would read it; else undefined. */
+function trackProblem(url: string): string | undefined {
+  const trimmed = url.replace(/^[ \t]+|[ \t]+$/g, "");
+  const file = trimmed.split(/[?#]/)[0] ?? "";
+  return trackExtension && file.endsWith(`.${trackExtension}`)
+    ? `${trimmed} is audio; a chart, table or map reads .csv or .geojson`
+    : undefined;
+}
 
 /** The keys a path's own query sets, as written. */
 const ownKeys = (query: string): string[] =>
@@ -114,7 +125,9 @@ export function readSourcePath(url: string): { problem: string } | { name: strin
   const dot = file.lastIndexOf(".");
   const extension = file.slice(dot + 1);
   if (dot === -1 || !extensions.includes(extension))
-    return { problem: `${trimmed} must end in .csv for a table or .geojson for a map` };
+    return { problem: `${trimmed} must end in .csv for a table, .geojson for a map or .audio for a track` };
+  const track = trackProblem(trimmed);
+  if (track) return { problem: track };
   const name = file.slice(0, dot);
   if (!sourceName.test(name))
     return { problem: `${trimmed} names no data source; write datasource:<source>/<dataset>.${extension}` };
@@ -203,6 +216,15 @@ export async function askServer(
   await Promise.all(
     [...new Set(paths)].map(async (path) => {
       const { name, route, problem } = sourceRequest(path, defaults);
+      // A track's bytes are a recording: never read one to check a chart.
+      const track = trackProblem(path);
+      if (track) {
+        probe.answers.set(path, {
+          status: 406,
+          body: JSON.stringify({ error: { code: "wrong_format", message: track } }),
+        });
+        return;
+      }
       if (!route) {
         // The server's own answer for such a name, without sending it.
         const message = problem ?? grammar.reasons.unknownDataSource.replaceAll("{source}", name);

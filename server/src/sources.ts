@@ -5,11 +5,12 @@ import type { DataSourceKind } from "./types/sources.js";
 
 /**
  * Data sources for live documents, the author's side (`oppi/v1`): a plugin contributes a named,
- * read-only, parameterised read whose answer is rows (served as CSV) or one GeoJSON document. A
- * document names it by a data path, `datasource:metrics/series.csv?range=7d`; the server checks
- * the path's parameters against `params` before `read` runs, then bounds, caches and serves the
- * answer (`source-reads.ts`). Core does no time arithmetic: `timeWindow` is a library a data
- * source calls.
+ * read-only, parameterised read whose answer is rows (served as CSV), one GeoJSON document, or
+ * one audio track (a file on the server, which the app plays in byte ranges). A document names it
+ * by a data path, `datasource:metrics/series.csv?range=7d`; the server checks the path's
+ * parameters against `params` before `read` runs, then bounds, caches and serves the answer
+ * (`source-reads.ts`). Core does no time arithmetic: `timeWindow` is a library a data source
+ * calls.
  *
  * ```ts
  * const cpu = defineDataSource({
@@ -79,10 +80,28 @@ export const DURATION_UNITS_MS: Readonly<Record<string, number>> = {
 export type DataSourceCell = string | number | boolean | null;
 export type DataSourceRow = Readonly<Record<string, DataSourceCell | undefined>>;
 
-/** What a read answers. `maxAge` (seconds) is how long the answer stays fresh. */
+/**
+ * The track an `audio` data source answers: which file on the server plays, and the words Now
+ * Playing shows over the file's own tags. The path never leaves the server: a device gets the
+ * bytes in ranges under the file's version, its type, and the label.
+ * @public
+ */
+export interface DataSourceTrack {
+  /** An absolute path to a file of an audio type the server serves (`.mp3`, `.m4a`, `.wav`, …). */
+  readonly file: string;
+  readonly title?: string;
+  readonly artist?: string;
+  readonly album?: string;
+}
+
+/**
+ * What a read answers. `maxAge` (seconds) is how long the answer stays fresh; for a track it is
+ * how long the answer (which file) stands, and the bytes are kept by the file's own version.
+ */
 export type DataSourceAnswer =
   | { readonly rows: readonly DataSourceRow[]; readonly maxAge?: number }
-  | { readonly geojson: object; readonly maxAge?: number };
+  | { readonly geojson: object; readonly maxAge?: number }
+  | { readonly audio: DataSourceTrack; readonly maxAge?: number };
 
 export interface DataSourceReadContext {
   /** Aborted when the read runs past its time limit. */
@@ -96,7 +115,7 @@ export interface DataSourceDefinition<Params = Record<string, unknown>> {
   readonly kind: DataSourceKind;
   /** An `obj()` of scalars and lists of scalars, each optional unless the source cannot read without it. */
   readonly params: Schema<Params>;
-  /** Column name → what it holds; the CSV header in this order. Empty for `geojson`. */
+  /** Column name → what it holds; the CSV header in this order. Empty for `geojson` and `audio`. */
   readonly columns: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
   read(params: Params, context: DataSourceReadContext): Promise<DataSourceAnswer>;
@@ -149,7 +168,8 @@ export function sourceProblem(value: unknown): string | undefined {
     return `its name must match ${SOURCE_NAME_PATTERN} (<source>/<dataset>)`;
   if (typeof value.description !== "string" || !value.description.trim())
     return "it has no description";
-  if (value.kind !== "rows" && value.kind !== "geojson") return "its kind must be rows or geojson";
+  if (value.kind !== "rows" && value.kind !== "geojson" && value.kind !== "audio")
+    return "its kind must be rows, geojson or audio";
   if (typeof value.read !== "function") return "it has no read function";
   const timeout = value.timeoutMs;
   if (
@@ -164,8 +184,9 @@ export function sourceProblem(value: unknown): string | undefined {
   const columns = value.columns;
   if (!isRecord(columns)) return "its columns must be an object";
   const names = Object.keys(columns);
-  if (value.kind === "geojson") {
-    if (names.length > 0) return "a geojson data source has no columns";
+  if (value.kind !== "rows") {
+    if (names.length > 0)
+      return `${value.kind === "audio" ? "an audio" : "a geojson"} data source has no columns`;
   } else {
     if (names.length === 0) return "it declares no columns";
     const pattern = new RegExp(SOURCE_COLUMN_PATTERN);

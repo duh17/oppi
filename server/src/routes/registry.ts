@@ -711,7 +711,33 @@ const rawApiRouteSpecs = [
     operationId: "readDataSource",
     surface: "core",
     auth: "owner",
-    description: "One data source read as CSV or GeoJSON, with ETag and max-age.",
+    description:
+      "One data source read as CSV or GeoJSON, with ETag and max-age; for an audio source ({dataset}.audio), the file it names in byte ranges under the file's own type and ETag (If-Range).",
+  },
+  {
+    method: "HEAD",
+    path: "/data-sources/{source}/{file}",
+    operationId: "headDataSource",
+    surface: "core",
+    auth: "owner",
+  },
+  {
+    method: "GET",
+    path: "/data-sources/{source}/{file}/media-info",
+    operationId: "getDataSourceTrackMediaInfo",
+    surface: "core",
+    auth: "owner",
+    description:
+      "An audio source's track label in the /files/current/media-info shape: the file's length, format and cover, with the answer's title, artist and album over its tags.",
+  },
+  {
+    method: "GET",
+    path: "/data-sources/{source}/{file}/media-artwork",
+    operationId: "getDataSourceTrackMediaArtwork",
+    surface: "core",
+    auth: "owner",
+    description:
+      "The embedded cover of an audio source's track, under the file's ETag; 404 without one.",
   },
   {
     method: "GET",

@@ -5,7 +5,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/media-info.json`: the shapes `GET /files/current/media-info`
- * answers, so both sides agree on the wire before anyone reads a tag.
+ * answers, so both sides agree on the wire before anyone reads a tag. An audio
+ * data source's track label answers the same shape beside the track.
  *
  * Only this serializer defines the bytes. The server test rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update`
@@ -15,7 +16,7 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 export const MEDIA_INFO_SNAPSHOT_FILE = resolvePath.join(PROTOCOL_DIR, "media-info.json");
 
 export const MEDIA_INFO_FIXTURE_DESCRIPTION =
-  "Every shape GET /files/current/media-info answers: all fields (artwork means GET /files/current/media-artwork serves a cover of that type), a length with a format, a length alone, and an unknown file. Every field is optional and absent means unknown, so a client ignores keys it does not read and treats a missing key as unknown. Built by server/tests/media-info-fixtures.ts; server/tests/media-info-fixtures.test.ts fails when the committed bytes differ, and Apple MediaInfoContractTests decodes these examples.";
+  "Every shape GET /files/current/media-info answers: all fields (artwork means GET /files/current/media-artwork serves a cover of that type), a length with a format, a length alone, and an unknown file. GET /data-sources/{source}/{dataset}.audio/media-info answers the same shape for an audio data source's track, with the answer's title, artist and album over the file's tags; its cover is GET /data-sources/{source}/{dataset}.audio/media-artwork. Every field is optional and absent means unknown, so a client ignores keys it does not read and treats a missing key as unknown. Built by server/tests/media-info-fixtures.ts; server/tests/media-info-fixtures.test.ts fails when the committed bytes differ, and Apple MediaInfoContractTests decodes these examples.";
 
 export interface MediaInfoExample {
   name: string;

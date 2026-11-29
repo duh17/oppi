@@ -86,8 +86,11 @@ const UNSAFE_TEXT =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
-/** Decoded text under the tag rules, or undefined when it is unusable. */
-function sanitizeText(text: string | undefined): string | undefined {
+/**
+ * Decoded text under the tag rules, or undefined when it is unusable. A data source's words for
+ * its track (`source-reads.ts`) are untrusted the same way, so they pass the same rules.
+ */
+export function sanitizeText(text: string | undefined): string | undefined {
   if (text === undefined) return undefined;
   const cleaned = text.replace(UNSAFE_TEXT, "").trim();
   if (cleaned.length === 0) return undefined;

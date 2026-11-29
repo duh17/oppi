@@ -219,6 +219,9 @@ struct FileViewerFileAccess {
             fetchSource: { path, defaults, held in
                 try await api.sourceRead(path, defaults: defaults, holding: held)
             },
+            makeSourceTrack: { path, defaults in
+                try await api.makeSourceTrackMediaSource(path, defaults: defaults)
+            },
             makeMarkdownVideoSource: { embed in
                 try await access.markdownMediaSource(
                     api: api, path: embed.filePath, reference: embed.reference,

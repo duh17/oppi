@@ -135,7 +135,8 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
     private(set) var sleepTimer: AudioSleepTimer?
 
     var resumeStore = AudioResumeStore()
-    /// File path or media URL of the active long recording, for resume.
+    /// File path or media URL of the active long recording, for resume; a data
+    /// source's track adds the version it was served as (`AuthenticatedMediaSource.resumeKey`).
     private var resumeKey: String?
     private var lastResumeSaveAt: Date?
     private var chapterLoadTask: Task<Void, Never>?
@@ -987,7 +988,8 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             timedText: timedText
         )
         activePlaybackContext = sessionContext
-        resumeKey = source.url.absoluteString
+        // A source's track is kept by its version too, which the first response names.
+        resumeKey = source.resumeKey(servedVersion: nil)
         player.defaultRate = playbackRate
         setPlaybackState(playing: nil, loading: itemID)
         setNowPlayingTrack(track, for: itemID)
@@ -1018,6 +1020,11 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
                 switch item.status {
                 case .readyToPlay:
                     let duration = item.duration.seconds
+                    if source.pinsVersion {
+                        self.resumeKey = source.resumeKey(servedVersion: playbackSession.servedVersion)
+                    }
+                    // A request that failed on the way here does not explain a later failure.
+                    playbackSession.clearResponseErrorMessage()
                     self.isPaused = false
                     self.duration = duration.isFinite && duration > 0 ? duration : nil
                     self.setPlaybackState(playing: itemID, loading: nil)
@@ -1039,7 +1046,12 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
                         durationMs: max(0, ChatSessionTelemetry.nowMs() - startedAtMs)
                     )
                 case .failed:
-                    self.reportPlaybackFailure(itemID: itemID, source: "media", phase: .load, error: item.error)
+                    // AVFoundation can turn the loader's error into POSIX EPERM; the loader keeps
+                    // its words ("The track changed while it played").
+                    self.reportPlaybackFailure(
+                        itemID: itemID, source: "media", phase: .load, error: item.error,
+                        reason: playbackSession.responseErrorMessage
+                    )
                     self.stopMediaPlaybackSession()
                     self.deactivatePlaybackAudioSessionIfPossible()
                     self.setPlaybackState(playing: nil, loading: nil)
@@ -1349,13 +1361,20 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         )
     }
 
-    private func reportPlaybackFailure(itemID: String, source: String, phase: AppVoicePlaybackError.Phase, error: Error?) {
+    private func reportPlaybackFailure(
+        itemID: String,
+        source: String,
+        phase: AppVoicePlaybackError.Phase,
+        error: Error?,
+        reason: String? = nil
+    ) {
         recordVoicePlaybackError(source: source, phase: phase, error: error)
         let nsError = error as NSError?
         let underlying = nsError?.userInfo[NSUnderlyingErrorKey] as? NSError
         playbackFailure = PlaybackFailure(
             itemID: itemID,
-            reason: nsError?.localizedFailureReason
+            reason: reason
+                ?? nsError?.localizedFailureReason
                 ?? nsError?.localizedDescription
                 ?? String(localized: "The audio could not be loaded.")
         )

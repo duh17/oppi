@@ -1,6 +1,6 @@
 # Data sources
 
-A data source is a named, read-only read that a [plugin](plugins.md) offers to documents. A chart, table or map names it with a `datasource:` path, and the server runs the read when the block asks:
+A data source is a named, read-only read that a [plugin](plugins.md) offers to documents. A chart, table, map or audio card names it with a `datasource:` path, and the server runs the read when the block asks:
 
 ````markdown
 ```vega-lite
@@ -9,9 +9,11 @@ A data source is a named, read-only read that a [plugin](plugins.md) offers to d
 ```
 
 ![](datasource:example/places.geojson)
+
+![Tune](datasource:example/tune.audio?key=c)
 ````
 
-The server checks the path's parameters against what the data source declares before it runs, bounds the read, and answers CSV (rows) or GeoJSON (a map). A document never holds a query, and the server never puts a value into Markdown.
+The server checks the path's parameters against what the data source declares before it runs, bounds the read, and answers CSV (rows), GeoJSON (a map), or a track the app plays ([audio](#audio)). A document never holds a query, and the server never puts a value into Markdown.
 
 ## Find what a server offers
 
@@ -60,13 +62,13 @@ export default definePlugin({
 
 | Field | Rule |
 |---|---|
-| `name` | `<source>/<dataset>`, lowercase, a letter first: `metrics/cpu`. The path adds `.csv`, or `.geojson` for a map |
+| `name` | `<source>/<dataset>`, lowercase, a letter first: `metrics/cpu`. The path adds `.csv`, `.geojson` for a map, or `.audio` for a track |
 | `description` | One line for the person or agent choosing it |
-| `kind` | `"rows"` (default) or `"geojson"` |
+| `kind` | `"rows"` (default), `"geojson"` or `"audio"` |
 | `params` | An `obj()` of strings, numbers, integers, booleans, `oneOf()` choices, or `arr()` lists of those (written comma-separated: `?hosts=a,b`). It must not be `{ open: true }`. A `default` is filled in before `read` runs |
 | `columns` | Rows only: column name → what it holds, in CSV header order. A key a row has that is not a column is left out |
 | `timeoutMs` | Optional, at most 30000; 5000 when absent |
-| `read(params, { signal })` | Answers `{ rows, maxAge? }` or `{ geojson, maxAge? }`, or throws `DataSourceError` |
+| `read(params, { signal })` | Answers `{ rows, maxAge? }`, `{ geojson, maxAge? }` or `{ audio: { file, title?, artist?, album? }, maxAge? }`, or throws `DataSourceError` |
 
 - **The extension is the switch.** A plugin's data sources follow its extension's switch: `oppi extensions disable my-metrics` makes them answer "no data source" at once. A plugin written with `defineFacet` that adds data sources without an extension fails to load.
 - **One list.** A plugin gives its data sources as one list, `dataSources: [a, b]`. A name another plugin already has is refused; the first in load order keeps it.
@@ -86,7 +88,7 @@ The server refuses, in words that name the parameter, before `read` runs:
 | Unknown parameter | `metrics/series takes range, period, shift; "stat" is not one of them` |
 | Value not offered | `metrics/series: period is "10m"; choose auto, 1m or 5m` |
 | Value out of bounds | `metrics/series: top is "500"; at most 100` |
-| Wrong format | `kypu/route is a map; write kypu/route.geojson` |
+| Wrong format | `kypu/route is a map; write kypu/route.geojson`, `radio/now is audio; write radio/now.audio` |
 | Too many rows | `metrics/series: 43,200 rows (limit 10,000); narrow its parameters` |
 | Too slow | `metrics/series did not answer (5 s)` |
 | Too many reads at once | `metrics/series is busy; ask again in a moment` |
@@ -141,6 +143,37 @@ controls:
 - **A chart in a chat reply is a snapshot.** It reads once, on that tap, and keeps those rows; it has no front matter and no controls. To make a block ask again as its answer ages, as a document's blocks do, mark it live: a chart with `"usermeta": {"live": true}` in its spec, an embedded table or map with a `::: {.live}` div around it (`::: {.stats .live}` for live stats). A path takes no `#` part.
 - The device's time zone travels as the default for a `tz` parameter, when a data source declares one.
 
+## Audio
+
+An `audio` data source answers one track: which file on the server plays now, and the words Now Playing shows. The app plays it with the player it already has: the card, the now-playing pill, the full-screen player and the lock screen.
+
+```ts
+import { DataSourceError, defineDataSource } from "oppi/v1";
+import { obj, oneOf, opt } from "oppi/v1/schema";
+
+const now = defineDataSource({
+  name: "radio/now",
+  kind: "audio",
+  description: "What the station plays now.",
+  params: obj({ station: opt(oneOf(["jazz", "news"], { default: "jazz" })) }),
+  async read({ station }) {
+    const track = await latest(station); // your plugin's own state
+    if (!track) throw new DataSourceError("Nothing is playing.");
+    return { audio: { file: track.path, title: track.title, artist: "Radio" }, maxAge: 30 };
+  },
+});
+```
+
+A document writes `![Jazz](datasource:radio/now.audio?station=jazz)`, in a reply, a note, or a plugin page's `markdown` row.
+
+- **`audio.file`** is an absolute path to a file of an audio type the server serves (`.mp3`, `.m4a`, `.aac`, `.flac`, `.wav`, `.ogg`, `.opus` and the rest the file route plays). A link is typed by the file it points to. A missing file, another type, or a relative path shows as "did not answer". The file's own type travels with each response, so "now" may be MP3 one hour and M4A the next. Anything remote is the plugin's to download first: a device asks only its paired server.
+- **The path never leaves the server.** A device gets the bytes in ranges, the file's type and version (`ETag`), and the label.
+- **`title`, `artist`, `album`** are optional words for the card and Now Playing, over the file's own tags. They are untrusted text, as tags are: control and bidi characters are dropped, and a word over 256 characters is left out. Without a title the card shows the label the document wrote, then the source's name; without an artist, "Oppi". The cover is the file's own, else one the app draws from the title.
+- **`maxAge`** is how long the answer (which file) stands. Without it, every range request the player makes runs `read` again, so set one for anything but a quick lookup. The file is sent in byte ranges, so the 2 MB cap does not apply; a range asked under an older version gets the new track whole (`If-Range`), so two recordings are never joined. The resume position of a long recording is kept per file version.
+- **The read waits for a tap.** In a reply or a note the card shows only the label the document wrote until **Load live data**, or until its own play is tapped. A page that reads its live data as it opens (`loadsLiveData`) shows the track's label at once.
+- **One track, one player.** The same source and parameters on the same server are one track: the card in a reply, the card on a page and the now-playing pill show the same playback. Starting it stops what played before, it keeps playing when you leave the page, nothing starts during dictation or a Live Voice call, and playback ends at the track's end. A plugin never starts, stops or hears about playback.
+- There is no queue, no remote address, and no live audio.
+
 ## Time windows
 
 Core does no time arithmetic: `range`, `period` and `shift` reach the data source as written (`24h`, `auto`, `7d`). `timeWindow` from `oppi/v1` turns them into a window:
@@ -157,18 +190,20 @@ const window = timeWindow(params, { periods: ["1m", "5m", "30m", "2h"], points: 
 
 ## Built-in data sources
 
-The example plugin `example-datasource` (off by default: `oppi extensions enable example-datasource`) offers `example/waves` (rows) and `example/places` (a map). Oppi's own `server-telemetry` extension offers `metrics/series` (the resource sampler's history, bucketed by `range`, `period` and `shift`) and `metrics/now` (the latest sample as stats rows, with each reading's peak over `range`, which a chart's headline reads by key) while Server Metrics sampling is on. Server Metrics itself is a live document over the two. Oppi's `server-usage` extension offers `usage/totals`, `usage/headlines`, `usage/daily`, `usage/models`, `usage/workspaces`, `usage/days`, `usage/hours`, `usage/sessions` and `usage/costliest`: the server's token and cost usage by `range`, `metric`, `model`, `workspace`, `day` and `tz`, which the Usage page is a live document over. Their model rows carry each model's colour on the app's own Usage screen (`color`, an sRGB hex a chart reads with `"scale": null`).
+The example plugin `example-datasource` (off by default: `oppi extensions enable example-datasource`) offers `example/waves` (rows), `example/places` (a map) and `example/tune` (audio: a minute-long tune in a `key`, a WAV file it makes on the server). Oppi's own `server-telemetry` extension offers `metrics/series` (the resource sampler's history, bucketed by `range`, `period` and `shift`) and `metrics/now` (the latest sample as stats rows, with each reading's peak over `range`, which a chart's headline reads by key) while Server Metrics sampling is on. Server Metrics itself is a live document over the two. Oppi's `server-usage` extension offers `usage/totals`, `usage/headlines`, `usage/daily`, `usage/models`, `usage/workspaces`, `usage/days`, `usage/hours`, `usage/sessions` and `usage/costliest`: the server's token and cost usage by `range`, `metric`, `model`, `workspace`, `day` and `tz`, which the Usage page is a live document over. Their model rows carry each model's colour on the app's own Usage screen (`color`, an sRGB hex a chart reads with `"scale": null`).
 
 ## Security
 
 - **Data sources are read-only by contract.** A data source runs in the server process with your permissions, like any plugin. Enabling one is trusting its code.
 - **Bind, never splice.** If a parameter reaches SQL, a URL, a shell, or a file name, pass it as a bound value or check it against a fixed list. Prefer `oneOf()` to `str()`, and never take a file path.
-- **Who can read.** The routes are the owner's: the owner token and paired devices. Any document the owner opens can name any enabled data source, and reads it once the owner taps **Load live data**, so turn off what you do not want documents to see.
+- **Who can read.** The routes are the owner's: the owner token and paired devices, audio included. Any document the owner opens can name any enabled data source, and reads it once the owner taps **Load live data** (or a track's play), so turn off what you do not want documents to see.
 - **Sandbox sessions** cannot read data sources: the VM has no Oppi credentials or socket, and its network refuses the host's private addresses.
 
 ## The wire
 
 - `GET /data-sources` → `{ dataSources: [{ name, kind, description, params, columns, extension }] }`, `params` as JSON Schema.
 - `GET /data-sources/{source}/{dataset}.{csv|geojson}?<param>=<value>&default.<control>=<value>` → `200` with `text/csv` or `application/geo+json`, an `ETag`, and `Cache-Control: private, max-age=<maxAge>` (or `no-cache`); `304` for a matching `If-None-Match`; or `{ error: { code, message, param? } }` with `unknown_data_source` 404, `invalid_param` 400, `wrong_format` 406, `refused` 422, `too_large` 413, `timeout` 504, `failed` 500, `busy` 503.
+- `GET` or `HEAD /data-sources/{source}/{dataset}.audio?…` runs the read, then sends the file as `GET /files/current` does: `Accept-Ranges: bytes`, `206` for a `Range`, the file's own type, its `ETag` (`If-Range`, `If-None-Match`), or the same errors.
+- `GET /data-sources/{source}/{dataset}.audio/media-info?…` → the track's label in the shape `GET /files/current/media-info` answers (`durationSeconds`, `format`, `tags`, `artwork`), with the answer's words over the file's tags; `GET ….audio/media-artwork?…` → its embedded cover under the file's `ETag`, or `404`.
 
-`protocol/live-documents.json` holds the grammar, limits, error codes, reason templates, what a document may say (controls, stats, the live and headline marks), and sample answers.
+`protocol/live-documents.json` holds the grammar, limits, error codes, reason templates, what a document may say (controls, stats, the live and headline marks), and sample answers; `protocol/media-info.json` the label's shapes.

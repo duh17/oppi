@@ -17,6 +17,12 @@ final class NativeAudioTrackCardView: UIView, InlineAudioPlaybackView {
         var levels: [Float]?
         var audioPlayer: AudioPlayerService?
         var isUnavailable: Bool
+        /// What shows in place of the controls while unavailable: a data source's refusal in its
+        /// own words. Nil says "Audio unavailable".
+        var unavailableReason: String?
+        /// The card's own read runs before playback can start (a data source's track): it shows
+        /// as loading, and a tap waits for it.
+        var isPreparing = false
         var onPlay: () -> Void
         var onExpand: () -> Void
         var onSeek: (TimeInterval) -> Void
@@ -106,9 +112,7 @@ final class NativeAudioTrackCardView: UIView, InlineAudioPlaybackView {
         artworkView.apply(content.artwork, unavailable: unavailable)
         if content.artwork == nil || unavailable { applyTint(nil) }
         playButton.isHidden = unavailable
-        scrubber.isHidden = unavailable
-        timeLabel.isHidden = unavailable
-        unavailableLabel.isHidden = !unavailable
+        unavailableLabel.accessibilityIdentifier = "chat.timeline.row.\(itemID).audio.unavailable"
         expandButton.accessibilityLabel = unavailable
             ? String(localized: "Open audio file")
             : String(localized: "Expand player")
@@ -148,11 +152,12 @@ final class NativeAudioTrackCardView: UIView, InlineAudioPlaybackView {
         subtitleLabel.font = UIFont.scaled(.footnote)
         timeLabel.font = UIFont.scaled(.caption1, monospacedDigits: true)
         unavailableLabel.font = UIFont.scaled(.footnote)
-        unavailableLabel.text = String(localized: "Audio unavailable")
         for label in [titleLabel, subtitleLabel, timeLabel, unavailableLabel] {
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 1
         }
+        // A source's refusal is a sentence: it may take the scrubber's two lines.
+        unavailableLabel.numberOfLines = 2
         subtitleLabel.lineBreakMode = .byTruncatingTail
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -230,7 +235,20 @@ final class NativeAudioTrackCardView: UIView, InlineAudioPlaybackView {
     private func refreshPlaybackChrome() {
         guard let content else { return }
         let state = InlineAudioPlaybackState(itemID: content.itemID, player: content.audioPlayer)
-        if state.isLoading {
+        // In place of the scrubber: why there is nothing to play, or why this item's playback
+        // failed ("The track changed while it played"); play stays, so a tap tries again.
+        let failure = content.audioPlayer?.playbackFailure.flatMap { $0.itemID == content.itemID ? $0.reason : nil }
+        let words = content.isUnavailable
+            ? content.unavailableReason ?? String(localized: "Audio unavailable")
+            : failure
+        scrubber.isHidden = words != nil
+        timeLabel.isHidden = words != nil
+        unavailableLabel.isHidden = words == nil
+        unavailableLabel.text = words
+        if content.isPreparing {
+            loadingIndicator.startAnimating()
+            playSymbol.image = nil
+        } else if state.isLoading {
             loadingIndicator.startAnimating()
             playSymbol.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
         } else {
@@ -240,7 +258,7 @@ final class NativeAudioTrackCardView: UIView, InlineAudioPlaybackView {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
             )
         }
-        playButton.accessibilityLabel = state.accessibilityLabel
+        playButton.accessibilityLabel = content.isPreparing ? String(localized: "Loading audio") : state.accessibilityLabel
 
         // Idle: the clip's length alone. The elapsed clock, played bars and
         // seeking belong only to this clip's playback.

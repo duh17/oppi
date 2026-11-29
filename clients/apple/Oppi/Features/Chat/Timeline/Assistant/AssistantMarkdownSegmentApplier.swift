@@ -724,7 +724,9 @@ final class AssistantMarkdownSegmentApplier {
                 renderingMode: config.renderingMode,
                 preferredDisplayWidth: preparationWidth,
                 worktreeID: config.resourceAccess.identity.worktreeId,
-                sidecarProvider: config.resourceAccess.makeTimedTextSidecar
+                sidecarProvider: config.resourceAccess.makeTimedTextSidecar,
+                makeSourceTrack: config.resourceAccess.makeSourceTrack,
+                liveData: config.resourceAccess.identity.liveData
             )
             stackView.addArrangedSubview(audioView)
             audioViews[index] = audioView
@@ -1173,7 +1175,9 @@ final class AssistantMarkdownSegmentApplier {
                     renderingMode: config.renderingMode,
                     preferredDisplayWidth: preparationWidth,
                     worktreeID: config.resourceAccess.identity.worktreeId,
-                    sidecarProvider: config.resourceAccess.makeTimedTextSidecar
+                    sidecarProvider: config.resourceAccess.makeTimedTextSidecar,
+                    makeSourceTrack: config.resourceAccess.makeSourceTrack,
+                    liveData: config.resourceAccess.identity.liveData
                 )
 
             case .usdz(let embed):

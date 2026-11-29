@@ -462,7 +462,7 @@ export type {
   ScreensClientMessage,
   ScreensServerMessage,
 } from "./types/screens.js";
-/** Data sources: named read-only reads a document charts by a `datasource:` path. */
+/** Data sources: named read-only reads a document charts, maps or plays by a `datasource:` path. */
 export {
   defineDataSource,
   DataSourceError,
@@ -473,6 +473,7 @@ export {
   type DataSourceDefinition,
   type DataSourceReadContext,
   type DataSourceRow,
+  type DataSourceTrack,
   type TimeWindow,
 } from "./sources.js";
 export type { DataSourceKind } from "./types/sources.js";

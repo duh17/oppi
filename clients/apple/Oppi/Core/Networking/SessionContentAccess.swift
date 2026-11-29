@@ -443,6 +443,9 @@ final class SessionContentAccess {
             fetchWorkspaceFile: readWorkspaceFile,
             fetchHostFile: readHostFile,
             fetchSource: readSource,
+            makeSourceTrack: { path, defaults in
+                try await self.waitForAPIClient().makeSourceTrackMediaSource(path, defaults: defaults)
+            },
             makeMarkdownVideoSource: { [source] embed in
                 try await self.makeMarkdownVideoMediaSource(
                     embed: embed,

@@ -87,8 +87,10 @@ struct LiveDocumentContractTests {
         #expect(LiveDocumentGrammar.namePattern == contract.path.namePattern)
         #expect(LiveDocumentGrammar.paramPattern == contract.path.paramPattern)
         #expect(LiveDocumentGrammar.defaultPrefix == contract.path.defaultPrefix)
-        #expect(Set(contract.formats.values.compactMap { $0["extension"] }) == ["csv", "geojson"])
-        #expect(LiveDocumentSourcePath.Format(rawValue: "csv") != nil && LiveDocumentSourcePath.Format(rawValue: "geojson") != nil)
+        #expect(Set(contract.formats.values.compactMap { $0["extension"] }) == ["csv", "geojson", "audio"])
+        for format in contract.formats.values.compactMap({ $0["extension"] }) {
+            #expect(LiveDocumentSourcePath.Format(rawValue: format) != nil, "\(format)")
+        }
 
         let document = contract.document
         #expect(LiveDocumentGrammar.usermetaKey == document.live.usermetaKey)

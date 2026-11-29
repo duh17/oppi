@@ -22,7 +22,7 @@ struct AudioWaveformStoreTests {
         decodes: LockedValue<Int>
     ) -> AudioWaveformStore {
         AudioWaveformStore(
-            analyze: { _ in
+            analyze: { _, _ in
                 decodes.mutate { $0 += 1 }
                 return [0.5, 1]
             },

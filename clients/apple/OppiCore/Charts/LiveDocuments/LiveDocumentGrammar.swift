@@ -67,14 +67,20 @@ enum LiveDocumentGrammar {
 /// on the document's server answers it (`GET /data-sources/{source}/{file}`).
 ///
 /// Parsing is the grammar check: only a name inside `namePattern`, one of the
-/// two formats, and parameter names inside `paramPattern` make a value, so a
-/// request built from one can name nothing but a data source read.
+/// formats the reader takes, and parameter names inside `paramPattern` make a
+/// value, so a request built from one can name nothing but a data source read.
 struct LiveDocumentSourcePath: Hashable, Sendable {
     /// What the answer is, by the path's extension.
     enum Format: String, Sendable {
         case csv
         case geojson
+        /// A track: an audio embed plays it (`NativeMarkdownAudioView`); no chart,
+        /// table or map reads one.
+        case audio
     }
+
+    /// What a chart, a table, a map or a picker reads.
+    static let dataFormats: Set<Format> = [.csv, .geojson]
 
     struct Param: Hashable, Sendable {
         let name: String
@@ -96,7 +102,8 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
         url.trimmingCharacters(in: .whitespaces).hasPrefix(LiveDocumentGrammar.scheme)
     }
 
-    init(_ url: String) throws(Problem) {
+    /// Parses `url` for a reader of `formats`: a path of another format is refused in words.
+    init(_ url: String, formats: Set<Format> = Self.dataFormats) throws(Problem) {
         let trimmed = url.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix(LiveDocumentGrammar.scheme) else {
             throw Problem(reason: "`\(url)` is not a data source path")
@@ -115,7 +122,12 @@ struct LiveDocumentSourcePath: Hashable, Sendable {
         }
         guard let dot = rest.lastIndex(of: "."),
               let format = Format(rawValue: String(rest[rest.index(after: dot)...])) else {
-            throw Problem(reason: "`\(trimmed)` must end in .csv for a table or .geojson for a map")
+            throw Problem(reason: "`\(trimmed)` must end in .csv for a table, .geojson for a map or .audio for a track")
+        }
+        guard formats.contains(format) else {
+            throw Problem(reason: format == .audio
+                ? "`\(trimmed)` is audio; a chart, table or map reads .csv or .geojson"
+                : "`\(trimmed)` is not a track; an audio embed reads .audio")
         }
         let name = String(rest[..<dot])
         guard LiveDocumentGrammar.matches(name, LiveDocumentGrammar.namePattern) else {
@@ -198,6 +210,16 @@ enum LiveDocumentReads: Equatable, Sendable {
     var defaults: [String: String]? {
         if case .loaded(let defaults, _) = self { return defaults }
         return nil
+    }
+
+    /// The defaults every source read of the document sends: its control values once
+    /// loaded, and the device's time zone unless a control is named `tz`.
+    var sourceDefaults: [String: String] {
+        var defaults = self.defaults ?? [:]
+        for name in LiveDocumentGrammar.deviceDefaults where defaults[name] == nil {
+            defaults[name] = TimeZone.current.identifier
+        }
+        return defaults
     }
 
     /// Whether a block reading this asks again as its answer ages.

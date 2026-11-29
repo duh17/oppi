@@ -312,6 +312,55 @@ struct PluginScreenViewControllerTests {
         #expect(header == "All Workspaces \u{00B7} Other")
     }
 
+    @Test("a page's audio card plays through the connection's one player, as a chat's card does")
+    func pageAudioCardSharesTheConnectionsPlayer() async throws {
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:page-audio", apiClient: makeTestURLProtocolClient(host: "ready-server.test")
+        )
+        let connection = try #require(root.coordinator.connection(for: "sha256:page-audio"))
+        let screen = PluginScreenViewController(entry: Self.entry, page: "list", title: "", root: root)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UINavigationController(rootViewController: screen)
+        window.makeKeyAndVisible()
+        defer {
+            connection.audioPlayer._setPlaybackStateForTesting(playing: nil, loading: nil)
+            hideTestWindow(window)
+        }
+        let page: JSONValue = .object([
+            "title": .string("Radio"),
+            "sections": .array([.object([
+                "id": .string("main"),
+                "rows": .array([.object([
+                    "kind": .string("markdown"),
+                    "id": .string("doc"),
+                    "markdown": .string("![Jazz](datasource:radio/now.audio)\n"),
+                ])]),
+            ])]),
+        ])
+        await draw(screen, .value(watch: "w", value: page))
+        let found = { () -> (NativeAudioTrackCardView, UIButton)? in
+            let all = screen.collectionView.visibleCells.flatMap { Self.descendants(of: $0) }
+            guard let card = all.compactMap({ $0 as? NativeAudioTrackCardView }).first,
+                  let play = Self.descendants(of: card).compactMap({ $0 as? UIButton })
+                      .first(where: { $0.accessibilityIdentifier?.hasSuffix(".audio.play") == true }) else { return nil }
+            return (card, play)
+        }
+        #expect(await waitForMainActorCondition { screen.collectionView.layoutIfNeeded(); return found() != nil })
+        let (card, play) = try #require(found())
+        let itemID = try #require(card.playbackItemID)
+        #expect(play.accessibilityLabel == "Play audio")
+
+        // The track plays from anywhere (a reply, the pill): the page's card is that same item.
+        connection.audioPlayer._setPlaybackStateForTesting(playing: itemID, loading: nil)
+        #expect(await waitForMainActorCondition {
+            card.setNeedsUpdateProperties()
+            card.updatePropertiesIfNeeded()
+            return play.accessibilityLabel == "Pause audio"
+        })
+    }
+
     @Test("a page still loading past its deadline offers Retry instead of an endless spinner", .timeLimit(.minutes(1)))
     func stalledPageOffersRetry() async throws {
         // A paired server whose screens stream never answers: the page only ever loads.

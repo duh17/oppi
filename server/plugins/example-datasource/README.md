@@ -1,9 +1,10 @@
 # example-datasource
 
-An example Oppi plugin that ships with the server, turned off. It adds two [data sources](../../../docs/extensions/data-sources.md) for live documents and no tool:
+An example Oppi plugin that ships with the server, turned off. It adds three [data sources](../../../docs/extensions/data-sources.md) for live documents and no tool:
 
 - `example/waves`: rows. A made-up daily wave and its trend over a `range` (default `24h`, at most `90d`), one row per `period` (`auto`, `5m`, `1h`, `1d`), laid over now by `shift`.
 - `example/places`: a map. Up to `limit` (1–5) capitals as GeoJSON points.
+- `example/tune`: audio. A minute-long music-box tune in a `key` (`a`, `c`, `e`), a WAV file it makes in the server's temporary folder the first time it is read. A note plays it with `![Tune](datasource:example/tune.audio?key=c)`.
 
 ## Turn it on
 

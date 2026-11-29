@@ -240,7 +240,9 @@ struct MarkdownVideoEmbed: Hashable, Sendable {
 /// Authenticated file reference carried by a native Markdown audio segment.
 ///
 /// Remote URLs, HTML audio, and stored attachment IDs fail origin
-/// classification before an embed is constructed.
+/// classification before an embed is constructed. The one path that is not a
+/// file is a `datasource:` one (`![Jazz](datasource:radio/now.audio)`): a
+/// plugin's audio source on the document's server, whose read names the track.
 struct MarkdownAudioEmbed: Hashable, Sendable {
     let reference: ResourceReference
 
@@ -252,6 +254,30 @@ struct MarkdownAudioEmbed: Hashable, Sendable {
 
     var filePath: String {
         reference.fileCandidatePath ?? reference.target
+    }
+
+    /// The audio source it plays, when its path is a `datasource:` one.
+    var sourcePath: LiveDocumentSourcePath? {
+        try? sourceTrack?.get()
+    }
+
+    /// A `datasource:` path, read against the grammar: the source it names, or why it names
+    /// none (`datasource:Radio/now.audio`). Nil for a file: such a path is never read as one.
+    var sourceTrack: Result<LiveDocumentSourcePath, LiveDocumentSourcePath.Problem>? {
+        guard LiveDocumentSourcePath.isSource(filePath) else { return nil }
+        do throws(LiveDocumentSourcePath.Problem) {
+            return .success(try LiveDocumentSourcePath(filePath, formats: [.audio]))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// The label the document wrote, `Jazz` in `![Jazz](datasource:radio/now.audio)`;
+    /// nil when it wrote none, so the embed shows its path.
+    var writtenLabel: String? {
+        let label = reference.visibleLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let label, !label.isEmpty, label != reference.target else { return nil }
+        return label
     }
 }
 

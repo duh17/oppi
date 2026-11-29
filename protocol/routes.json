@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 199
+    "routeCount": 202
   },
   "routes": [
     {
@@ -1077,6 +1077,42 @@
         "file"
       ],
       "operationId": "readDataSource",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "HEAD",
+      "path": "/data-sources/{source}/{file}",
+      "params": [
+        "source",
+        "file"
+      ],
+      "operationId": "headDataSource",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/data-sources/{source}/{file}/media-info",
+      "params": [
+        "source",
+        "file"
+      ],
+      "operationId": "getDataSourceTrackMediaInfo",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/data-sources/{source}/{file}/media-artwork",
+      "params": [
+        "source",
+        "file"
+      ],
+      "operationId": "getDataSourceTrackMediaArtwork",
       "surface": "core",
       "auth": "owner",
       "transport": "http"

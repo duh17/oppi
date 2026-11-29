@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { compile, type CoercingValidator } from "@earendil-works/pi-schema";
+import { sanitizeText } from "./audio-tags.js";
+import { statServableFile } from "./current-file.js";
+import { fileKindOfContentType } from "./file-serving-policy.js";
 import { isRecord } from "./json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
@@ -19,6 +24,7 @@ import type {
   DataSourceKind,
   SourceListResponse,
 } from "./types/sources.js";
+import type { MediaInfo, MediaInfoTags } from "./types/workspace-files.js";
 
 const log = createLogger({ base: { component: "sources" } });
 
@@ -33,13 +39,36 @@ const log = createLogger({ base: { component: "sources" } });
  * such reads cannot pile up. Every message a device sees is built here from `SOURCE_REASONS`; a
  * source's own words come only through `DataSourceError`, and anything else it throws stays in the
  * log.
+ *
+ * An `audio` source answers which file plays, not bytes: the answer is a `ServedTrack`, checked
+ * here (an absolute path to an existing file of an audio type the server serves, else "did not
+ * answer") and kept for its `maxAge` like any answer. The route then sends that file in ranges
+ * (`sendFileBytes`), so the 2 MB cap does not apply, and its label beside it (`trackLabel`). The
+ * path stays on the server: no reply carries it.
  */
 
-/** The response's status, headers and body; `body` is absent for a 304. */
+/**
+ * The response's status, headers and body; `body` is absent for a 304. An audio source's answer
+ * is `track` instead of a body: the file the route sends.
+ */
 export interface SourceReply {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: string;
+  readonly track?: ServedTrack;
+}
+
+/** The file an audio source's read names, checked, with its words. Never sent as it is. */
+export interface ServedTrack {
+  /** The source's name, for the words of a refusal. */
+  readonly source: string;
+  /** The file's realpath: what `sendFileBytes` opens and proves is still that file. */
+  readonly filePath: string;
+  /** Its type, by the file the path resolves to, never by a link's name. */
+  readonly contentType: string;
+  readonly size: number;
+  /** The answer's title, artist and album, under the tag rules: they win over the file's tags. */
+  readonly words: MediaInfoTags;
 }
 
 /** HTTP status per error code. */
@@ -61,6 +90,7 @@ export const SOURCE_REASONS = {
     'no data source "{source}" on this server; did you mean "{suggestion}"?',
   wrongFormatRows: "{source} is a table; write {source}.csv",
   wrongFormatMap: "{source} is a map; write {source}.geojson",
+  wrongFormatAudio: "{source} is audio; write {source}.audio",
   pathTooLong: "the path is {size} bytes (limit {cap})",
   unknownParam: '{source} takes {params}; "{param}" is not one of them',
   noParams: '{source} takes no parameters; "{param}" is not one of them',
@@ -77,12 +107,22 @@ export const SOURCE_REASONS = {
   busy: "{source} is busy; ask again in a moment",
 } as const;
 
-/** The two answer formats: the path's extension and the content type it is served as. */
+/**
+ * The answer formats: the path's extension and the content type it is served as. A track is
+ * served as its file's own audio type, so "now" may be MP3 one hour and M4A the next.
+ */
 export const SOURCE_FORMATS: Readonly<
   Record<DataSourceKind, { extension: string; contentType: string }>
 > = {
   rows: { extension: "csv", contentType: "text/csv; charset=utf-8" },
   geojson: { extension: "geojson", contentType: "application/geo+json" },
+  audio: { extension: "audio", contentType: "audio/*" },
+};
+
+const WRONG_FORMAT_REASON: Readonly<Record<DataSourceKind, keyof typeof SOURCE_REASONS>> = {
+  rows: "wrongFormatRows",
+  geojson: "wrongFormatMap",
+  audio: "wrongFormatAudio",
 };
 
 /** The parameter-name prefix a document's controls arrive under. */
@@ -135,13 +175,22 @@ export interface SourceReadRequest {
   readonly ifNoneMatch?: string;
 }
 
-/** A finished answer: its bytes and how long it stays fresh. */
-interface Answer {
+/** A finished answer: its bytes, or the track it names, and how long it stays fresh. */
+type Answer = Served | TrackAnswer;
+
+interface Served {
   readonly body: string;
   /** Bytes of `body`. */
   readonly size: number;
   readonly etag: string;
   readonly contentType: string;
+  readonly maxAge?: number;
+}
+
+interface TrackAnswer {
+  readonly track: ServedTrack;
+  /** What the cache counts it as: the bytes of its description, not of the file. */
+  readonly size: number;
   readonly maxAge?: number;
 }
 
@@ -181,6 +230,7 @@ export class SourceReader {
     const key = `${definition.name}?${canonical(params.value)}`;
     const cached = this.cache.get(key);
     if (cached && cached.definition === definition && cached.expiresAt > this.now()) {
+      if ("track" in cached.answer) return { status: 200, headers: {}, track: cached.answer.track };
       const remaining = Math.ceil((cached.expiresAt - this.now()) / 1000);
       return reply({ ...cached.answer, maxAge: remaining }, request.ifNoneMatch);
     }
@@ -198,6 +248,7 @@ export class SourceReader {
     }
     const outcome = await flight.outcome;
     if ("error" in outcome) return failure(outcome.error.code, outcome.error.message);
+    if ("track" in outcome.answer) return { status: 200, headers: {}, track: outcome.answer.track };
     return reply(outcome.answer, request.ifNoneMatch);
   }
 
@@ -379,10 +430,7 @@ function findSource(
   const kind = hosted.definition.kind;
   if (extension !== SOURCE_FORMATS[kind].extension)
     return {
-      error: {
-        code: "wrong_format",
-        message: reason(kind === "rows" ? "wrongFormatRows" : "wrongFormatMap", { source: name }),
-      },
+      error: { code: "wrong_format", message: reason(WRONG_FORMAT_REASON[kind], { source: name }) },
     };
   return hosted;
 }
@@ -484,9 +532,15 @@ async function run(
     };
   }
   try {
-    return { answer: serve(definition, answer) };
+    return {
+      answer:
+        definition.kind === "audio"
+          ? await serveTrack(definition, answer)
+          : serve(definition, answer),
+    };
   } catch (error) {
     if (error instanceof TooLarge) return { error: { code: "too_large", message: error.message } };
+    // The message names what was wrong with the answer, never the file's path.
     log.error("sources.answer_invalid", { source: name, message: safeErrorMessage(error) });
     return { error: { code: "failed", message: reason("failed", { source: name }) } };
   }
@@ -494,8 +548,70 @@ async function run(
 
 class TooLarge extends Error {}
 
+/**
+ * The track an audio source answered, checked: an absolute path to a regular, readable file of
+ * an audio type the server serves (`file-serving-policy.ts`), by the file the path resolves to.
+ * The name the source gave does not decide it: a link `song.mp3 -> /etc/hosts` is not audio.
+ * Throws on anything else, which the device sees as "did not answer".
+ */
+async function serveTrack(definition: DataSourceDefinition, answer: unknown): Promise<TrackAnswer> {
+  if (!isRecord(answer) || !isRecord(answer.audio))
+    throw new Error("read() answered no audio object");
+  const { file, title, artist, album } = answer.audio;
+  if (typeof file !== "string" || !isAbsolute(file) || file.includes("\0"))
+    throw new Error("read() answered an audio.file that is not an absolute path");
+  let filePath: string;
+  try {
+    filePath = await realpath(file);
+  } catch {
+    throw new Error("read() answered an audio.file that does not exist");
+  }
+  const servable = await statServableFile(filePath, filePath, { wholeRead: false });
+  if (servable.kind !== "ok")
+    throw new Error(`read() answered an audio.file the server cannot serve (${servable.kind})`);
+  if (fileKindOfContentType(servable.file.contentType) !== "audio")
+    throw new Error("read() answered an audio.file that is not of an audio type the server serves");
+  const words: { title?: string; artist?: string; album?: string } = {};
+  for (const [key, value] of [
+    ["title", title],
+    ["artist", artist],
+    ["album", album],
+  ] as const) {
+    const text = typeof value === "string" ? sanitizeText(value) : undefined;
+    if (text !== undefined) words[key] = text;
+  }
+  const track: ServedTrack = {
+    source: definition.name,
+    filePath,
+    contentType: servable.file.contentType,
+    size: servable.file.size,
+    words,
+  };
+  return {
+    track,
+    size: Buffer.byteLength(JSON.stringify(track)),
+    ...maxAgeOf(answer),
+  };
+}
+
+/**
+ * A track's label in the `MediaInfo` shape the file route answers: the file's own length, format
+ * and cover, with the answer's words over its tags.
+ */
+export function trackLabel(track: ServedTrack, info: MediaInfo): MediaInfo {
+  const label: MediaInfo = { ...info };
+  const tags = { ...info.tags, ...track.words };
+  if (Object.keys(tags).length > 0) label.tags = tags;
+  return label;
+}
+
+/** A track whose file went away after its answer was kept: the read did not answer. */
+export function trackGone(track: ServedTrack): SourceReply {
+  return failure("failed", reason("failed", { source: track.source }));
+}
+
 /** The answer's bytes in its kind's format, within the caps. Throws on a malformed answer. */
-function serve(definition: DataSourceDefinition, answer: unknown): Answer {
+function serve(definition: DataSourceDefinition, answer: unknown): Served {
   const name = definition.name;
   if (!isRecord(answer)) throw new Error("read() did not answer an object");
   let body: string;
@@ -522,17 +638,22 @@ function serve(definition: DataSourceDefinition, answer: unknown): Answer {
         cap: bytesWords(SOURCE_LIMITS.bytes),
       }),
     );
-  const maxAge =
-    typeof answer.maxAge === "number" && Number.isFinite(answer.maxAge) && answer.maxAge > 0
-      ? Math.min(Math.ceil(answer.maxAge), SOURCE_LIMITS.maxAgeSeconds)
-      : undefined;
   return {
     body,
     size,
     etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"`,
     contentType: SOURCE_FORMATS[definition.kind].contentType,
-    ...(maxAge ? { maxAge } : {}),
+    ...maxAgeOf(answer),
   };
+}
+
+/** The answer's `maxAge` in whole seconds within HTTP's ceiling, when it names a positive one. */
+function maxAgeOf(answer: Record<string, unknown>): { maxAge?: number } {
+  const maxAge =
+    typeof answer.maxAge === "number" && Number.isFinite(answer.maxAge) && answer.maxAge > 0
+      ? Math.min(Math.ceil(answer.maxAge), SOURCE_LIMITS.maxAgeSeconds)
+      : undefined;
+  return maxAge ? { maxAge } : {};
 }
 
 /** RFC 4180 CSV with `columns` as its header; a key outside them is left out. */
@@ -559,7 +680,7 @@ function csv(columns: readonly string[], rows: readonly unknown[]): string {
 const cell = (text: string): string =>
   /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 
-function reply(answer: Answer, ifNoneMatch: string | undefined): SourceReply {
+function reply(answer: Served, ifNoneMatch: string | undefined): SourceReply {
   const headers = {
     ETag: answer.etag,
     "Cache-Control": answer.maxAge ? `private, max-age=${answer.maxAge}` : "private, no-cache",

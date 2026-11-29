@@ -154,6 +154,11 @@ struct MarkdownResourceAccess {
     typealias FetchSource = (
         _ path: LiveDocumentSourcePath, _ defaults: [String: String], _ held: FileVersion?
     ) async throws -> LiveDocumentSourceRead
+    /// The track an audio source on the document's server answers (`datasource:` paths that end
+    /// `.audio`), as a range-served media source with its label beside it. Sends nothing.
+    typealias MakeSourceTrack = (
+        _ path: LiveDocumentSourcePath, _ defaults: [String: String]
+    ) async throws -> AuthenticatedMediaSource
 
     let identity: Identity
     /// Workspace-relative file bytes for `(workspaceID, path)`.
@@ -164,6 +169,8 @@ struct MarkdownResourceAccess {
     let fetchHostFile: FetchHostFile?
     /// A source read on the document's server; nil where no server is known.
     let fetchSource: FetchSource?
+    /// An audio source's track on the document's server; nil where no server is known.
+    let makeSourceTrack: MakeSourceTrack?
     let makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider?
     let makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider?
     let makeMarkdownUSDZFile: MarkdownUSDZFileProvider?
@@ -177,6 +184,7 @@ struct MarkdownResourceAccess {
         fetchSessionFile: FetchSessionFile? = nil,
         fetchHostFile: FetchHostFile? = nil,
         fetchSource: FetchSource? = nil,
+        makeSourceTrack: MakeSourceTrack? = nil,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
@@ -188,6 +196,7 @@ struct MarkdownResourceAccess {
         self.fetchSessionFile = fetchSessionFile
         self.fetchHostFile = fetchHostFile
         self.fetchSource = fetchSource
+        self.makeSourceTrack = makeSourceTrack
         self.makeMarkdownVideoSource = makeMarkdownVideoSource
         self.makeMarkdownAudioSource = makeMarkdownAudioSource
         self.makeMarkdownUSDZFile = makeMarkdownUSDZFile
@@ -207,6 +216,7 @@ struct MarkdownResourceAccess {
             fetchSessionFile: fetchSessionFile,
             fetchHostFile: fetchHostFile,
             fetchSource: fetchSource,
+            makeSourceTrack: makeSourceTrack,
             makeMarkdownVideoSource: makeMarkdownVideoSource,
             makeMarkdownAudioSource: makeMarkdownAudioSource,
             makeMarkdownUSDZFile: makeMarkdownUSDZFile,

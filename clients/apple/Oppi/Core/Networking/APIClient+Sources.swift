@@ -17,6 +17,28 @@ struct LiveDocumentSourceError: Error, Equatable {
     let status: Int
     let code: String?
     let message: String
+
+    init(status: Int, code: String?, message: String) {
+        self.status = status
+        self.code = code
+        self.message = message
+    }
+
+    /// The refusal a body states, `{ "error": { "code", "message", "param"? } }`; nil for any
+    /// other body, which is not a source's answer (a credential failure, a route the server lacks).
+    init?(status: Int, body: Data) {
+        guard let refusal = try? JSONDecoder().decode(Refusal.self, from: body) else { return nil }
+        self.init(status: status, code: refusal.error.code, message: refusal.error.message)
+    }
+
+    private struct Refusal: Decodable {
+        struct Body: Decodable {
+            let code: String
+            let message: String
+        }
+
+        let error: Body
+    }
 }
 
 extension APIClient {
@@ -46,11 +68,7 @@ extension APIClient {
             return LiveDocumentSourceRead(read: .notModified(held), maxAge: maxAge)
         }
         guard (200 ... 299).contains(http.statusCode) else {
-            if let refusal = try? JSONDecoder().decode(SourceRefusal.self, from: data) {
-                throw LiveDocumentSourceError(
-                    status: http.statusCode, code: refusal.error.code, message: refusal.error.message
-                )
-            }
+            if let refusal = LiveDocumentSourceError(status: http.statusCode, body: data) { throw refusal }
             // Not a source's answer: a credential failure, or a server without the route.
             try checkStatus(response, data: data)
             throw LiveDocumentSourceError(status: http.statusCode, code: nil, message: "")
@@ -73,13 +91,29 @@ extension APIClient {
         return nil
     }
 
-    /// `{ "error": { "code", "message", "param"? } }`.
-    private struct SourceRefusal: Decodable {
-        struct Body: Decodable {
-            let code: String
-            let message: String
-        }
-
-        let error: Body
+    /// The track an audio source answers, as a range-served media source: `GET
+    /// /data-sources/{source}/{dataset}.audio` with the path's own parameters and `defaults`,
+    /// its label at `{track}/media-info` and its cover at `{track}/media-artwork`. The track's type
+    /// comes from each response, never from the path, so "now" may be MP3 one hour and M4A the
+    /// next; its playback keeps the version it started on (`pinsVersion`). Sends nothing.
+    func makeSourceTrackMediaSource(
+        _ path: LiveDocumentSourcePath,
+        defaults: [String: String]
+    ) throws -> AuthenticatedMediaSource {
+        let query = path.query(defaults: defaults)
+        return AuthenticatedMediaSource(
+            url: try makeURL(pathSegments: ["data-sources", path.source, path.file], queryItems: query),
+            authorizationProvider: mediaAuthorizationProvider(),
+            tlsCertFingerprint: tlsCertFingerprint,
+            tlsServerName: environment.tlsServerName,
+            contentTypeHint: nil,
+            sourceFileExtension: nil,
+            mediaInfoURL: try makeURL(
+                pathSegments: ["data-sources", path.source, path.file, "media-info"],
+                queryItems: query
+            ),
+            session: pinnedSession,
+            pinsVersion: true
+        )
     }
 }

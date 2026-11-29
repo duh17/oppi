@@ -13,8 +13,8 @@ import Testing
 ///
 /// Not driven here, and why:
 /// - `makeHostFileMediaSource`, `makeWorkspaceMediaSource`, `makeSessionFileMediaSource`,
-///   `makeGitBlobMediaSource`, `makeSessionAttachmentMediaSource`: they return an `AuthenticatedMediaSource`
-///   and send nothing, so no request reaches the protocol double.
+///   `makeGitBlobMediaSource`, `makeSessionAttachmentMediaSource`, `makeSourceTrackMediaSource`: they
+///   return an `AuthenticatedMediaSource` and send nothing, so no request reaches the protocol double.
 /// - `fileEditingCapability(for:)`: a synchronous read of the capabilities `/server/info` recorded.
 /// - `uploadMetricKitPayload`, `uploadClientLogs`: both return before building a request unless
 ///   `TelemetrySettings.allowsRemoteDiagnosticsUpload` is on, which it is not under test.

@@ -38,7 +38,15 @@ const route = defineDataSource({
   read: async () => ({ geojson: { type: "FeatureCollection", features: [] } }),
 });
 
-const HOSTED: HostedSource[] = [series, route].map((definition) => ({
+const radio = defineDataSource({
+  name: "sample/radio",
+  kind: "audio",
+  description: "What plays now.",
+  params: obj({}),
+  read: async () => ({ audio: { file: "/nonexistent/now.mp3" } }),
+});
+
+const HOSTED: HostedSource[] = [series, route, radio].map((definition) => ({
   definition: definition as HostedSource["definition"],
   extension: "sample",
 }));
@@ -96,6 +104,11 @@ describe("oppi datasource list", () => {
       expect(result.exitCode).toBe(0);
       expect(stripVTControlCharacters(result.humanOutput).split("\n")).toEqual(
         expect.arrayContaining([
+          // A track is written `.audio`, and names its kind.
+          "  datasource:sample/radio.audio",
+          "    What plays now.",
+          "    audio (a track the app plays) · extension sample",
+          "    params: none",
           // A map is written `.geojson`, and says it takes no params.
           "  datasource:sample/route.geojson",
           "    A track.",

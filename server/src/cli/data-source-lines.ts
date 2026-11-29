@@ -14,7 +14,7 @@ export function dataSourceLines(source: SourceDescription): string[] {
   const lines = [
     dataSourcePath(source),
     `  ${source.description}`,
-    `  ${source.kind === "geojson" ? "map (GeoJSON)" : "table (CSV)"} · extension ${source.extension}`,
+    `  ${KIND_WORDS[source.kind] ?? source.kind} · extension ${source.extension}`,
   ];
   if (properties.length === 0) lines.push("  params: none");
   else lines.push("  params:");
@@ -35,9 +35,23 @@ export function dataSourceLines(source: SourceDescription): string[] {
   return lines;
 }
 
-/** What a document writes to read it: `datasource:usage/daily.csv`, or `.geojson` for a map. */
+/** What each kind of data source answers, in words. */
+const KIND_WORDS: Readonly<Record<SourceDescription["kind"], string>> = {
+  rows: "table (CSV)",
+  geojson: "map (GeoJSON)",
+  audio: "audio (a track the app plays)",
+};
+
+/** The extension a document writes for each kind: `.csv`, `.geojson` for a map, `.audio`. */
+const KIND_EXTENSIONS: Readonly<Record<SourceDescription["kind"], string>> = {
+  rows: "csv",
+  geojson: "geojson",
+  audio: "audio",
+};
+
+/** What a document writes to read it: `datasource:usage/daily.csv`, `example/places.geojson`. */
 function dataSourcePath(source: Pick<SourceDescription, "name" | "kind">): string {
-  return `datasource:${source.name}.${source.kind === "geojson" ? "geojson" : "csv"}`;
+  return `datasource:${source.name}.${KIND_EXTENSIONS[source.kind] ?? "csv"}`;
 }
 
 /** A parameter's values in words: `one of auto | 1m | 5m`, `whole number 1–100`, `text`. */

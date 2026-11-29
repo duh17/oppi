@@ -177,6 +177,7 @@ describe("example-datasource, on and off", () => {
       switches = { enabled: ["example-datasource"] };
       expect(await listed()).toEqual([
         ["example/places", "example-datasource"],
+        ["example/tune", "example-datasource"],
         ["example/waves", "example-datasource"],
         ...metrics,
         ...usage,
@@ -185,7 +186,11 @@ describe("example-datasource, on and off", () => {
         enabled: ["example-datasource"],
         disabled: ["server-telemetry", "server-usage"],
       };
-      expect((await listed()).map(([name]) => name)).toEqual(["example/places", "example/waves"]);
+      expect((await listed()).map(([name]) => name)).toEqual([
+        "example/places",
+        "example/tune",
+        "example/waves",
+      ]);
       const on = await get("/data-sources/example/waves.csv?range=1h&period=5m");
       expect(on.status).toBe(200);
       expect(on.body.split("\n")[0]).toBe("t,wave,trend");

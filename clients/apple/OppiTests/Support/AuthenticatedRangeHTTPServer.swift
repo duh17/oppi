@@ -1,6 +1,7 @@
 import Foundation
 
-/// Serves one MP4 with bearer auth and HTTP 206 ranges, recording Range headers.
+/// Serves one MP4 (or `contentType`) with bearer auth and HTTP 206 ranges, recording Range and
+/// If-Range headers.
 final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
     struct RecordedRange: Equatable, Sendable {
         let method: String
@@ -17,9 +18,13 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
     private let token: String
     private let redirectLocation: String?
     private let failureStatus: Int?
+    private let contentType: String
+    /// Each response names a new version, as a data source whose track changes between reads.
+    private let changesVersionEachRequest: Bool
     private var stopped = false
     private var clientFDs: [Int32] = []
     private var recordedRangesStorage: [String] = []
+    private var recordedIfRangeStorage: [String] = []
     private var recordedParsedStorage: [RecordedRange] = []
     let url: URL
 
@@ -28,7 +33,9 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         token: String,
         filename: String = "known-good-h264.mp4",
         redirectLocation: String? = nil,
-        failureStatus: Int? = nil
+        failureStatus: Int? = nil,
+        contentType: String = "video/mp4",
+        changesVersionEachRequest: Bool = false
     ) throws {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -72,6 +79,8 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         self.token = token
         self.redirectLocation = redirectLocation
         self.failureStatus = failureStatus
+        self.contentType = contentType
+        self.changesVersionEachRequest = changesVersionEachRequest
         self.url = url
         acceptQueue.async { [weak self] in
             self?.acceptLoop()
@@ -84,6 +93,11 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
 
     func snapshotParsedRanges() -> [RecordedRange] {
         lock.withLock { recordedParsedStorage }
+    }
+
+    /// The `If-Range` of each request that sent one, in arrival order.
+    func snapshotIfRanges() -> [String] {
+        lock.withLock { recordedIfRangeStorage }
     }
 
     func stop() {
@@ -139,9 +153,12 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         var authorization = ""
         var rangeHeader: String?
         var ifNoneMatch: String?
+        var ifRange: String?
         for line in lines.dropFirst() {
             let lower = line.lowercased()
-            if lower.hasPrefix("if-none-match:") {
+            if lower.hasPrefix("if-range:") {
+                ifRange = String(line.dropFirst("if-range:".count)).trimmingCharacters(in: .whitespaces)
+            } else if lower.hasPrefix("if-none-match:") {
                 ifNoneMatch = String(line.dropFirst("if-none-match:".count)).trimmingCharacters(in: .whitespaces)
             } else if lower.hasPrefix("authorization:") {
                 authorization = String(line.dropFirst("authorization:".count))
@@ -155,6 +172,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
         let parsed = Self.parseRange(rangeHeader, total: Int64(body.count))
         lock.lock()
         recordedRangesStorage.append("\(method) \(rangeHeader ?? "none")")
+        if let ifRange { recordedIfRangeStorage.append(ifRange) }
         recordedParsedStorage.append(
             RecordedRange(
                 method: method,
@@ -192,7 +210,9 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
 
         let total = Int64(body.count)
         // Like the server: one version for the one body, and 304 to a reader that holds it.
-        let etag = "\"test-body-\(body.count)\""
+        let etag = changesVersionEachRequest
+            ? "\"test-body-\(body.count)-\(recordedIndex)\""
+            : "\"test-body-\(body.count)\""
         if method == "HEAD" || method == "GET", ifNoneMatch == etag {
             write(client, status: "304 Not Modified", headers: ["ETag": etag], body: Data())
             return
@@ -207,7 +227,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
                     client,
                     status: "206 Partial Content",
                     headers: [
-                        "Content-Type": "video/mp4",
+                        "Content-Type": contentType,
                         "Accept-Ranges": "bytes",
                         "Content-Range": "bytes \(bounds.start)-\(bounds.end)/\(total)",
                         "Content-Length": "\(slice.count)",
@@ -221,7 +241,7 @@ final class AuthenticatedRangeHTTPServer: @unchecked Sendable {
                     client,
                     status: "200 OK",
                     headers: [
-                        "Content-Type": "video/mp4",
+                        "Content-Type": contentType,
                         "Accept-Ranges": "bytes",
                         "Content-Length": "\(body.count)",
                         "ETag": etag,

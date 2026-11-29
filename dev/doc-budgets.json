@@ -26,16 +26,16 @@
       "reason": "Client entry points: one row of owning files per area. 313 words; headroom max(15%, 100 words)."
     },
     "dev/architecture-client/media-files.md": {
-      "words": 780,
-      "reason": "Content access and current-file routes, workspace file edit sessions and drafts, launch and Quick Session intake. 676 words; headroom max(15%, 100 words)."
+      "words": 815,
+      "reason": "Content access and current-file routes, workspace file edit sessions and drafts, launch and Quick Session intake. 676 words, plus 33 for the data-source track's owners and version pin (2026-11-29); headroom max(15%, 100 words)."
     },
     "dev/architecture-server.md": {
       "words": 1830,
       "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15), plus 11 for the live streams page's row (2026-11-28), plus 67 for the engines rule, durable the default and classic fixes-only (2026-11-28); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
-      "words": 910,
-      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens and live stream lanes included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26), 29 for the export-only credential refusal (2026-11-27), 9 for the live stream lane's row (2026-11-28) and 45 for the plugin sources' owner row with its extension rule (2026-11-28); headroom max(15%, 100 words)."
+      "words": 930,
+      "reason": "Server block owners, listener trust boundaries, current-file read and write rules, and WebSocket upgrade owners (the plugin screens and live stream lanes included). 648 words, plus 50 for the file-version and conditional-read rule (2026-11-26), 29 for the export-only credential refusal (2026-11-27), 9 for the live stream lane's row (2026-11-28), 45 for the plugin sources' owner row with its extension rule (2026-11-28) and 18 for the audio source's track rule (2026-11-29); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/code-map.md": {
       "words": 450,

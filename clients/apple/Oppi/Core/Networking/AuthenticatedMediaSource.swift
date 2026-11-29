@@ -22,6 +22,12 @@ struct AuthenticatedMediaSource: Sendable {
     /// check reuses its warm connection instead of a new handshake. Nil for
     /// sources built outside a client (tests, static credentials).
     let session: URLSession?
+    /// The address names whatever track a data source answers now, not one
+    /// file (`APIClient.makeSourceTrackMediaSource`). A playback keeps the
+    /// version its first response named: every later range asks for that one
+    /// (`If-Range`), so a range of a newer track is never joined to an older
+    /// one, and a resume position is kept per version (`resumeKey`).
+    let pinsVersion: Bool
 
     init(
         url: URL,
@@ -31,7 +37,8 @@ struct AuthenticatedMediaSource: Sendable {
         contentTypeHint: String?,
         sourceFileExtension: String?,
         mediaInfoURL: URL? = nil,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        pinsVersion: Bool = false
     ) {
         self.session = session
         self.url = url
@@ -41,6 +48,7 @@ struct AuthenticatedMediaSource: Sendable {
         self.contentTypeHint = contentTypeHint
         self.sourceFileExtension = sourceFileExtension
         self.mediaInfoURL = mediaInfoURL
+        self.pinsVersion = pinsVersion
     }
 
     /// Convenience for tests and static-credential callers.
@@ -72,6 +80,17 @@ struct AuthenticatedMediaSource: Sendable {
             contentTypeHint ?? "",
             sourceFileExtension ?? ""
         ].joined(separator: "|")
+    }
+
+    /// Where a resume position is kept: by the address, which names one file;
+    /// for a source's track (`pinsVersion`), by the address and the version
+    /// (`ETag`) its playback was served, so a source whose track changed never
+    /// resumes inside another recording. Nil, and nothing kept, until a
+    /// response named that version.
+    func resumeKey(servedVersion: String?) -> String? {
+        guard pinsVersion else { return url.absoluteString }
+        guard let servedVersion, !servedVersion.isEmpty else { return nil }
+        return "\(url.absoluteString)|\(servedVersion)"
     }
 
     /// Fetch the complete media file only for an explicit export/share action.
@@ -155,6 +174,44 @@ struct AuthenticatedMediaSource: Sendable {
         guard let info = try? JSONDecoder().decode(MediaInfo.self, from: data) else { return nil }
         let duration = info.durationSeconds.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         return MediaInfo(durationSeconds: duration, format: info.format, tags: info.tags, artwork: info.artwork)
+    }
+
+    /// A data source's track label (`{track}/media-info`: the file's length,
+    /// format and cover, with the answer's words over its tags), or why there
+    /// is none in the server's own words: `LiveDocumentSourceError` with the
+    /// read's refusal. A server without track labels, from before audio
+    /// sources, is asked one byte of the track instead, whose refusal names
+    /// the source ("no data source … on this server").
+    func loadSourceTrackLabel() async throws -> MediaInfo {
+        guard let mediaInfoURL else { throw LiveDocumentSourceError(status: 404, code: nil, message: "") }
+        let (data, status) = try await authorizedRead(mediaInfoURL, range: nil)
+        if (200..<300).contains(status) {
+            guard let info = try? JSONDecoder().decode(MediaInfo.self, from: data) else {
+                return MediaInfo(durationSeconds: nil, format: nil, tags: nil, artwork: nil)
+            }
+            let duration = info.durationSeconds.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            return MediaInfo(durationSeconds: duration, format: info.format, tags: info.tags, artwork: info.artwork)
+        }
+        if let refusal = LiveDocumentSourceError(status: status, body: data) { throw refusal }
+        let (trackData, trackStatus) = try await authorizedRead(url, range: "bytes=0-0")
+        if (200..<300).contains(trackStatus) {
+            return MediaInfo(durationSeconds: nil, format: nil, tags: nil, artwork: nil)
+        }
+        throw LiveDocumentSourceError(status: trackStatus, body: trackData)
+            ?? LiveDocumentSourceError(status: trackStatus, code: nil, message: "")
+    }
+
+    /// One GET through this source's bearer and pinned certificate, whatever its status.
+    private func authorizedRead(_ url: URL, range: String?) async throws -> (Data, Int) {
+        let authorization = try await authorizationProvider()
+        guard !authorization.isEmpty else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        request.setValue(range, forHTTPHeaderField: "Range")
+        let (data, response) = try await pinnedData(for: request, configuration: .ephemeral)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http.statusCode)
     }
 
     /// `/files/current/media-artwork` for the same file: the media-info route's
@@ -285,19 +342,23 @@ struct FileDownloadProgress: Sendable, Equatable {
     var reconnecting = false
 }
 
-/// A file's size, modification time, and version, from the headers of a HEAD.
+/// A file's size, modification time, version and type, from the headers of a HEAD.
 struct RemoteFileHead: Sendable, Equatable {
     let byteCount: Int64?
     let modifiedAt: Date?
     let version: FileVersion?
+    /// The type the server named, for an address whose path does not say it (a source's track).
+    let contentType: String?
 
-    init(byteCount: Int64?, modifiedAt: Date?, version: FileVersion? = nil) {
+    init(byteCount: Int64?, modifiedAt: Date?, version: FileVersion? = nil, contentType: String? = nil) {
         self.byteCount = byteCount
         self.modifiedAt = modifiedAt
         self.version = version
+        self.contentType = contentType
     }
 
     init(response: HTTPURLResponse, location: URL) {
+        contentType = response.mimeType
         let length = response.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
         byteCount = length.flatMap { $0 >= 0 ? $0 : nil }
         modifiedAt = response.value(forHTTPHeaderField: "Last-Modified").flatMap(Self.httpDate)

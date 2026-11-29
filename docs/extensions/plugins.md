@@ -35,7 +35,7 @@ Oppi ships five example plugins, off until you turn one on with `oppi extensions
 | [`example-bookmarks`](https://github.com/duh17/oppi/tree/main/server/plugins/example-bookmarks) | Two tools that keep state in a durable document |
 | [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | A panel with a pill, a drawer, and a button that saves ([A panel plugin](native-ui.md#a-panel-plugin)) |
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A panel of [tiles](native-ui.md#tiles), drawn by a hook |
-| [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Two [data sources](data-sources.md) a document charts: rows and a map |
+| [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Three [data sources](data-sources.md) a document charts, maps or plays: rows, a map and a track |
 
 To start from one, copy its folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and any document `kind`. A copy that keeps a built-in's names fails to load.
 

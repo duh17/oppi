@@ -422,6 +422,9 @@ describe("defineDataSource", () => {
     expect(() =>
       defineDataSource({ ...base, name: "a/b", params: obj({}), timeoutMs: 60_000 }),
     ).toThrow(/timeoutMs/);
+    expect(() =>
+      defineDataSource({ ...base, name: "a/b", kind: "audio", params: obj({}) }),
+    ).toThrow(/an audio data source has no columns/);
   });
 });
 

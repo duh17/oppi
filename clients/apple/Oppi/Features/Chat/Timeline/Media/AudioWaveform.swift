@@ -1,5 +1,6 @@
 import AVFoundation
 import UIKit
+import UniformTypeIdentifiers
 
 /// Loudness over a file's length, read on the device from the file's own bytes.
 ///
@@ -82,7 +83,8 @@ enum AudioWaveformAnalyzer {
 /// retried for a short window.
 @MainActor
 final class AudioWaveformStore {
-    typealias Analyzer = @Sendable (AuthenticatedMediaSource) async throws -> [Float]
+    /// Decodes a file's levels; the type is the one its HEAD named, for an address that names none.
+    typealias Analyzer = @Sendable (AuthenticatedMediaSource, _ contentType: String?) async throws -> [Float]
     typealias HeadReader = @Sendable (AuthenticatedMediaSource) async throws -> RemoteFileHead
 
     static let shared = AudioWaveformStore()
@@ -101,7 +103,7 @@ final class AudioWaveformStore {
     private let readHead: HeadReader
 
     init(
-        analyze: @escaping Analyzer = { source in try await AudioWaveformStore.downloadAndAnalyze(source) },
+        analyze: @escaping Analyzer = { source, type in try await AudioWaveformStore.downloadAndAnalyze(source, contentType: type) },
         readHead: @escaping HeadReader = { source in try await source.loadFileHead() }
     ) {
         self.analyze = analyze
@@ -124,8 +126,9 @@ final class AudioWaveformStore {
         if let failed = failedAt[key], Date().timeIntervalSince(failed) < Self.failureRetryInterval { return nil }
         if let running = inFlight[key] { return await running.value }
         let analyze = analyze
+        let contentType = head.contentType
         let task = Task { @MainActor [weak self] () -> [Float]? in
-            let result = try? await analyze(source)
+            let result = try? await analyze(source, contentType)
             self?.finish(key: key, levels: result)
             return result
         }
@@ -146,11 +149,19 @@ final class AudioWaveformStore {
         }
     }
 
-    /// Downloads the file to a temporary file, decodes it, and deletes it.
-    nonisolated static func downloadAndAnalyze(_ source: AuthenticatedMediaSource) async throws -> [Float] {
+    /// Downloads the file to a temporary file, decodes it, and deletes it. AVFoundation reads a
+    /// file's type from its extension: a data source's track (`/data-sources/radio/now.audio`)
+    /// takes the one its response's type names.
+    nonisolated static func downloadAndAnalyze(
+        _ source: AuthenticatedMediaSource,
+        contentType: String? = nil
+    ) async throws -> [Float] {
+        let fileExtension = source.sourceFileExtension
+            ?? contentType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
+            ?? "audio"
         let file = FileManager.default.temporaryDirectory
             .appending(path: "waveform-\(UUID().uuidString)")
-            .appendingPathExtension(source.sourceFileExtension ?? "audio")
+            .appendingPathExtension(fileExtension)
         defer { try? FileManager.default.removeItem(at: file) }
         try await source.downloadFile(to: file, configuration: .ephemeral) { _ in }
         return try await Task.detached(priority: .utility) {

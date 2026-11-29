@@ -975,7 +975,7 @@ enum VegaLiteChartLoader {
         let identity = source.resourceAccess.identity
         switch location {
         case .source(let path):
-            return [identity.serverID ?? "-", readsScope(identity), path.cacheKey(defaults: sourceDefaults(identity))]
+            return [identity.serverID ?? "-", readsScope(identity), path.cacheKey(defaults: identity.liveData.sourceDefaults)]
                 .joined(separator: "|")
         case .file(let kind, let path):
             return ([identity.serverID, identity.workspaceID, identity.worktreeId, identity.sessionID].map { $0 ?? "-" }
@@ -1022,8 +1022,6 @@ enum VegaLiteChartLoader {
     static let notLoadedReason = "live data is not loaded"
     private static let notLoaded = FetchFailure(failure: .unavailable(notLoadedReason, isFinal: true))
 
-    /// The defaults every source read of a document sends: its control values,
-    /// and the device's time zone unless a control is named `tz`.
     /// `source` for a block marked live (`"usermeta": {"live": true}`, a `.live`
     /// div): where the document's reads are a snapshot, this block's ask again.
     /// No cache is keyed by it, so the block's outcome and answers are the same ones.
@@ -1037,18 +1035,10 @@ enum VegaLiteChartLoader {
         )
     }
 
-    private static func sourceDefaults(_ identity: MarkdownResourceAccess.Identity) -> [String: String] {
-        var defaults = identity.liveData.defaults ?? [:]
-        for name in LiveDocumentGrammar.deviceDefaults where defaults[name] == nil {
-            defaults[name] = TimeZone.current.identifier
-        }
-        return defaults
-    }
-
     /// What a chart's outcome is keyed by beside its spec, when it reads a source.
     private static func liveKey(_ identity: MarkdownResourceAccess.Identity) -> String {
         guard identity.liveData.defaults != nil else { return "|live:-" }
-        return "|live:" + sourceDefaults(identity).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        return "|live:" + identity.liveData.sourceDefaults.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
     }
 
     /// When each source answer stops being fresh (its `max-age`), by `fileKey`.
@@ -1109,7 +1099,7 @@ enum VegaLiteChartLoader {
         }
         let file = fileKey(.source(path), source: source)
         do {
-            let answer = try await fetch(path, sourceDefaults(identity), held)
+            let answer = try await fetch(path, identity.liveData.sourceDefaults, held)
             if sourceExpiry.count >= 256 { sourceExpiry.removeAll(keepingCapacity: true) }
             sourceExpiry[file] = answer.maxAge.map { .now + .seconds($0) }
             return .success(answer.read)

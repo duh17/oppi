@@ -6,7 +6,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     path: ["datasource"],
     title: "Data sources",
     summary:
-      "List the data sources this server's plugins offer to charts, tables and maps in documents.",
+      "List the data sources this server's plugins offer to charts, tables, maps and audio cards in documents.",
     usage: "oppi datasource list [--json]",
     subcommands: [
       { name: "list", summary: "each enabled data source: path, params, columns (default)" },
@@ -21,8 +21,8 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     usage: "oppi datasource list [--json]",
     flags: [{ name: "--json", summary: "write the standard JSON envelope, params as JSON Schema" }],
     notes: [
-      "A document reads a data source by its path, as a chart's data.url or an embed: datasource:usage/daily.csv?range=7d (a map ends in .geojson). Params go in the query; a document's control of the same name feeds a param the path leaves out. Columns are the CSV header: the names a chart's fields use.",
-      "JSON data: dataSources, as GET /data-sources answers: name, kind (rows|geojson), description, params (JSON Schema), columns, extension.",
+      "A document reads a data source by its path, as a chart's data.url or an embed: datasource:usage/daily.csv?range=7d (a map ends in .geojson, a track the app plays in .audio: ![Jazz](datasource:radio/now.audio)). Params go in the query; a document's control of the same name feeds a param the path leaves out. Columns are the CSV header: the names a chart's fields use.",
+      "JSON data: dataSources, as GET /data-sources answers: name, kind (rows|geojson|audio), description, params (JSON Schema), columns, extension.",
       "Only enabled extensions' data sources are listed; 'oppi extensions enable <name>' turns one on.",
       "In the app a document reads its data sources once the person taps Load live data. A read that is refused shows the server's reason in the block's place.",
     ],

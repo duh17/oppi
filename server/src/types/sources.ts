@@ -1,8 +1,11 @@
 // Data sources on the wire (`GET /data-sources`, `GET /data-sources/{source}/{file}`). The
 // grammar, limits, error codes and reason templates are `protocol/live-documents.json`.
 
-/** What a data source answers: rows, as CSV with its declared columns, or one GeoJSON document. */
-export type DataSourceKind = "rows" | "geojson";
+/**
+ * What a data source answers: rows, as CSV with its declared columns; one GeoJSON document; or
+ * one audio track, a file on the server the app plays in byte ranges.
+ */
+export type DataSourceKind = "rows" | "geojson" | "audio";
 
 /** One data source as `GET /data-sources` lists it. */
 export interface SourceDescription {
@@ -12,7 +15,7 @@ export interface SourceDescription {
   description: string;
   /** The JSON Schema of its parameters: an object of optional scalars and lists. */
   params: Record<string, unknown>;
-  /** Column name → what it holds, in CSV header order; empty for a GeoJSON data source. */
+  /** Column name → what it holds, in CSV header order; empty for a map or a track. */
   columns: Record<string, string>;
   /** The extension whose switch turns it off (`oppi extensions disable <name>`). */
   extension: string;

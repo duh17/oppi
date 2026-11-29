@@ -294,6 +294,7 @@ const EXPORTS: Record<string, readonly string[]> = {
     "type DataSourceKind",
     "type DataSourceReadContext",
     "type DataSourceRow",
+    "type DataSourceTrack",
     "DataSources",
     "type DataTableFields",
     "DurableInputCards",

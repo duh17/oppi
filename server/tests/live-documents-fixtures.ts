@@ -24,10 +24,12 @@ import { FRONT_MATTER } from "./live-documents-front-matter.js";
 import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
- * `protocol/live-documents.json`: the `datasource:` path grammar, the two answer formats, duration
- * units, the limits core enforces, every error code with its status and the reason templates,
- * and real answers of `GET /data-sources` and `GET /data-sources/{source}/{file}` from two sample
- * data sources run through the server's own reader.
+ * `protocol/live-documents.json`: the `datasource:` path grammar, the answer formats (a table, a
+ * map, a track), duration units, the limits core enforces, every error code with its status and
+ * the reason templates, and real answers of `GET /data-sources` and
+ * `GET /data-sources/{source}/{file}` from sample data sources run through the server's own
+ * reader. A track's bytes are a file's, sent as the file route sends them, so only its refusals
+ * are recorded here.
  *
  * Only this serializer defines the bytes. `live-documents-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
@@ -135,7 +137,16 @@ const slow = defineDataSource({
   read: () => new Promise(() => undefined),
 });
 
-const SOURCES: HostedSource[] = [series, route, slow].map((definition) => ({
+/** A track: listed with its kind, and refused in words where a document writes a table's path. */
+const track = defineDataSource({
+  name: "sample/track",
+  kind: "audio",
+  description: "What plays now.",
+  params: obj({}),
+  read: async () => ({ audio: { file: "/nonexistent/track.mp3" } }),
+});
+
+const SOURCES: HostedSource[] = [series, route, slow, track].map((definition) => ({
   definition: definition as HostedSource["definition"],
   extension: "sample",
 }));
@@ -185,13 +196,15 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
     await answer(reader, "/data-sources/sample/series.csv?top=9"),
     await answer(reader, "/data-sources/sample/series.csv?host=$host"),
     await answer(reader, "/data-sources/sample/route.csv"),
+    await answer(reader, "/data-sources/sample/track.csv"),
+    await answer(reader, "/data-sources/sample/series.audio"),
     await answer(reader, "/data-sources/sample/series.csv?host=off"),
     await answer(reader, "/data-sources/sample/slow.csv"),
   ];
   return {
     _meta: {
       description:
-        "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
+        "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. A track (format audio) is sent as its file's own audio type in byte ranges, as GET /files/current sends a file (ETag, If-Range), with its label (the media-info.json shape, the answer's words over the file's tags) at path.trackLabelRoute and its cover at path.trackCoverRoute. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
       source: "server/src/sources.ts",
     },
     path: {
@@ -201,6 +214,8 @@ export async function buildLiveDocumentsFixture(): Promise<Record<string, unknow
       paramPattern: SOURCE_PARAM_PATTERN,
       columnPattern: SOURCE_COLUMN_PATTERN,
       route: "/data-sources/<source>/<dataset>.<extension>",
+      trackLabelRoute: "/data-sources/<source>/<dataset>.audio/media-info",
+      trackCoverRoute: "/data-sources/<source>/<dataset>.audio/media-artwork",
       defaultPrefix: SOURCE_DEFAULT_PREFIX,
       reservedValuePrefix: "$",
       listSeparator: ",",

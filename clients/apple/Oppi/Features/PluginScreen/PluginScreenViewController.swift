@@ -958,6 +958,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// A `markdown` row: its document, reading host files in its folder through the page's server.
+    /// Its audio cards play through the connection's one player, as a chat's do, so a track
+    /// started here is the one the now-playing pill shows and outlives the page.
     private func configureMarkdown(_ cell: PluginScreenMarkdownCell, id: String) {
         guard let (row, section) = locate(id) else { return }
         let connection = connection
@@ -965,7 +967,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             FileViewerFileAccess(
                 source: .hostFile, serverId: connection?.currentServerId, workspaceId: "", worktreeId: nil,
                 sessionId: nil, workspaceRuntime: nil
-            ).markdownResourceAccess(api: api, audioPlayer: nil)
+            ).markdownResourceAccess(api: api, audioPlayer: connection?.audioPlayer)
         }
         cell.configure(
             row, identifier: identifier(row.id, in: section), access: access ?? .empty,

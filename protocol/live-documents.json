@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "description": "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
+    "description": "Data sources for live documents: the datasource: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, what a document may say (controls, stats, the live and headline marks), and real answers from sample data sources. A track (format audio) is sent as its file's own audio type in byte ranges, as GET /files/current sends a file (ETag, If-Range), with its label (the media-info.json shape, the answer's words over the file's tags) at path.trackLabelRoute and its cover at path.trackCoverRoute. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar; the app's LiveDocumentGrammar is tested against it.",
     "source": "server/src/sources.ts"
   },
   "path": {
@@ -10,6 +10,8 @@
     "paramPattern": "^[a-z][a-z0-9_]{0,31}$",
     "columnPattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
     "route": "/data-sources/<source>/<dataset>.<extension>",
+    "trackLabelRoute": "/data-sources/<source>/<dataset>.audio/media-info",
+    "trackCoverRoute": "/data-sources/<source>/<dataset>.audio/media-artwork",
     "defaultPrefix": "default.",
     "reservedValuePrefix": "$",
     "listSeparator": ","
@@ -22,6 +24,10 @@
     "geojson": {
       "extension": "geojson",
       "contentType": "application/geo+json"
+    },
+    "audio": {
+      "extension": "audio",
+      "contentType": "audio/*"
     }
   },
   "durationUnitsMs": {
@@ -60,6 +66,7 @@
     "unknownDataSourceSuggestion": "no data source \"{source}\" on this server; did you mean \"{suggestion}\"?",
     "wrongFormatRows": "{source} is a table; write {source}.csv",
     "wrongFormatMap": "{source} is a map; write {source}.geojson",
+    "wrongFormatAudio": "{source} is audio; write {source}.audio",
     "pathTooLong": "the path is {size} bytes (limit {cap})",
     "unknownParam": "{source} takes {params}; \"{param}\" is not one of them",
     "noParams": "{source} takes no parameters; \"{param}\" is not one of them",
@@ -886,6 +893,18 @@
           "t": "Time"
         },
         "extension": "sample"
+      },
+      {
+        "name": "sample/track",
+        "kind": "audio",
+        "description": "What plays now.",
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "columns": {},
+        "extension": "sample"
       }
     ]
   },
@@ -1019,6 +1038,34 @@
         "error": {
           "code": "wrong_format",
           "message": "sample/route is a map; write sample/route.geojson"
+        }
+      }
+    },
+    {
+      "request": "GET /data-sources/sample/track.csv",
+      "status": 406,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "wrong_format",
+          "message": "sample/track is audio; write sample/track.audio"
+        }
+      }
+    },
+    {
+      "request": "GET /data-sources/sample/series.audio",
+      "status": 406,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "wrong_format",
+          "message": "sample/series is a table; write sample/series.csv"
         }
       }
     },

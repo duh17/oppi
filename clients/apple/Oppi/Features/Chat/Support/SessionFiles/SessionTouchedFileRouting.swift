@@ -80,6 +80,7 @@ enum SessionFileFullScreenContentBuilder {
         hostMount: String? = nil,
         readSessionFile: ((_ path: String, _ held: FileVersion?) async throws -> FileRead)?,
         readSource: MarkdownResourceAccess.FetchSource? = nil,
+        makeSourceTrack: MarkdownResourceAccess.MakeSourceTrack? = nil,
         makeMarkdownVideoSource: MarkdownVideoMediaSourceProvider? = nil,
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
@@ -102,6 +103,7 @@ enum SessionFileFullScreenContentBuilder {
                 },
                 fetchHostFile: readSessionFile,
                 fetchSource: readSource,
+                makeSourceTrack: makeSourceTrack,
                 makeMarkdownVideoSource: makeMarkdownVideoSource,
                 makeMarkdownAudioSource: makeMarkdownAudioSource,
                 makeMarkdownUSDZFile: makeMarkdownUSDZFile,
@@ -240,6 +242,7 @@ struct SessionTouchedFileOrigin: Equatable {
             hostMount: hostMount,
             readSessionFile: { path, held in try await origin.read(api: api, path: path, holding: held) },
             readSource: { path, defaults, held in try await api.sourceRead(path, defaults: defaults, holding: held) },
+            makeSourceTrack: { path, defaults in try await api.makeSourceTrackMediaSource(path, defaults: defaults) },
             makeMarkdownVideoSource: { embed in
                 try await origin.mediaSource(
                     api: api,
