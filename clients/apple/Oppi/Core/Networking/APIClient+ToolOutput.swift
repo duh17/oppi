@@ -187,18 +187,8 @@ extension APIClient {
     ///
     /// Session attachments are server-owned artifacts (for example, voice_speak audio)
     /// stored in the Oppi data directory rather than the workspace checkout.
-    func fetchSessionAttachment(
-        scope: SessionRouteScope?,
-        sessionId: String,
-        attachmentId: String
-    ) async throws -> Data {
-        let pathSegments: [String]
-        if scope == .control {
-            pathSegments = ["control-sessions", sessionId, "attachments", attachmentId]
-        } else {
-            pathSegments = ["sessions", sessionId, "attachments", attachmentId]
-        }
-        let url = try makeURL(pathSegments: pathSegments)
+    func fetchSessionAttachment(sessionId: String, attachmentId: String) async throws -> Data {
+        let url = try makeURL(pathSegments: ["sessions", sessionId, "attachments", attachmentId])
         logger.debug("GET \(url.path)")
 
         let (data, response) = try await performAuthorized {

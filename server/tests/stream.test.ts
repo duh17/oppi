@@ -447,30 +447,6 @@ describe("BoundSessionStreamMux", () => {
     expect(ws.sentOfType("connected")).toHaveLength(0);
   });
 
-  it("opens Oppi Control streams and rejects both workspace and other workspace-less sessions", async () => {
-    const control = {
-      ...makeSession("control-session"),
-      serverDurable: { storeId: "control-session", role: "control" as const },
-    };
-    const workspace = makeSession("workspace-session", "w1");
-    const undeclared = makeSession("workspace-less-session");
-    const { ctx } = createMockContext([control, workspace, undeclared]);
-    const mux = new BoundSessionStreamMux(ctx);
-
-    const accepted = new FakeWebSocket();
-    await mux.handleControlWebSocket(control.id, accepted as unknown as WebSocket);
-    expect(accepted.sentOfType("stream_connected")).toHaveLength(1);
-    expect(accepted.sentOfType("connected", control.id)).toHaveLength(1);
-    expect(ctx.sessions.startSession).toHaveBeenCalledWith(control.id, undefined);
-
-    for (const session of [workspace, undeclared]) {
-      const rejected = new FakeWebSocket();
-      await mux.handleControlWebSocket(session.id, rejected as unknown as WebSocket);
-      expect(rejected.closeCode).toBe(1008);
-      expect(rejected.sent).toEqual([]);
-    }
-  });
-
   it("replays live surfaces at subscribe and sends each frame only to the shape it was built for", async () => {
     const session = makeSession("sess-surfaces", "w1");
     const { ctx, broadcastTo, surfaceAudiences, surfaceReplay } = createMockContext([session]);
@@ -688,36 +664,6 @@ describe("BoundSessionStreamMux", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(dataDir, { recursive: true, force: true });
-    }
-  });
-
-  it("opens a control stream after the Oppi Control session is reloaded from SQLite", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "oppi-control-stream-store-"));
-
-    try {
-      const writer = new Storage(dir);
-      const control = writer.createSession("Persisted control session");
-      control.serverDurable = { storeId: control.id, role: "control" };
-      writer.saveSession(control);
-
-      const reader = new Storage(dir);
-      const persisted = reader.getSession(control.id);
-      if (!persisted) throw new Error("Expected the control session to survive SQLite reload");
-      expect(persisted.serverDurable).toEqual(control.serverDurable);
-      expect(persisted.workspaceId).toBeUndefined();
-
-      const { ctx } = createMockContext([persisted]);
-      ctx.storage = reader;
-      const mux = new BoundSessionStreamMux(ctx);
-      const ws = new FakeWebSocket();
-
-      await mux.handleControlWebSocket(control.id, ws as unknown as WebSocket);
-
-      expect(ws.closeCode).toBeUndefined();
-      expect(ws.sentOfType("stream_connected")).toHaveLength(1);
-      expect(ws.sentOfType("connected", control.id)).toHaveLength(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 

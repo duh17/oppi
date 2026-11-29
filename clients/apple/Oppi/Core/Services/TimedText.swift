@@ -266,21 +266,16 @@ enum TimedText {
     }
 
     /// The one sidecar access per media origin.
-    static func access(
-        for route: MarkdownVideoMediaSourceRoute,
-        api: APIClient,
-        controlSessionId: String? = nil
-    ) -> Access {
+    static func access(for route: MarkdownVideoMediaSourceRoute, api: APIClient) -> Access {
         switch route {
         case .host:
-            let origin = APIClient.CurrentFileOrigin.host(controlSessionId: controlSessionId)
             return Access(
                 sourceKind: .host,
                 sidecarNames: { mediaPath in
-                    try await api.listCurrentFileSidecars(origin, mediaPath: mediaPath)
+                    try await api.listCurrentFileSidecars(.host, mediaPath: mediaPath)
                 },
                 fetchFile: { path in
-                    try await api.browseHostFile(path: path, controlSessionId: controlSessionId)
+                    try await api.browseHostFile(path: path)
                 }
             )
         case .session(_, let sessionID, _):

@@ -1932,22 +1932,13 @@ export class Server {
         return;
       }
       this.sockets.notePresence(ws);
-      if (route.sessionStreamMatch.scope === "workspace") {
-        void this.boundSessionStreamMux.handleWebSocket(
-          route.sessionStreamMatch.workspaceId,
-          sessionId,
-          ws,
-          route.upgradeReceivedAt,
-          route.authenticatedDeviceId,
-        );
-      } else {
-        void this.boundSessionStreamMux.handleControlWebSocket(
-          sessionId,
-          ws,
-          route.upgradeReceivedAt,
-          route.authenticatedDeviceId,
-        );
-      }
+      void this.boundSessionStreamMux.handleWebSocket(
+        route.sessionStreamMatch.workspaceId,
+        sessionId,
+        ws,
+        route.upgradeReceivedAt,
+        route.authenticatedDeviceId,
+      );
       return;
     }
     if (route.appEventStreamMatch) {

@@ -641,18 +641,12 @@ struct FileBrowserReviewCommentSelectionTests {
         #expect(target.worktreeId == "wt-feature")
     }
 
-    @Test func currentFileRoutingUsesSessionRawForWorkspaceAndHostBrowseForControl() throws {
+    @Test func currentFileRoutingUsesSessionRawForWorkspaceSessions() throws {
         let workspaceTarget = try #require(ChatViewController.currentToolFileTarget(
             serverId: "server-origin",
             routeScope: .workspace("workspace-origin"),
             sessionId: "session-origin",
             path: "/workspace/docs/current.md"
-        ))
-        let controlTarget = try #require(ChatViewController.currentToolFileTarget(
-            serverId: "server-origin",
-            routeScope: .control,
-            sessionId: "control-session",
-            path: "notes/current.md"
         ))
 
         #expect(workspaceTarget.kind == .sessionFile(
@@ -660,18 +654,6 @@ struct FileBrowserReviewCommentSelectionTests {
             fileName: "current.md",
             sessionId: "session-origin"
         ))
-        #expect(controlTarget.kind == .hostFile(
-            path: "notes/current.md",
-            fileName: "current.md"
-        ))
-        #expect(controlTarget.workspaceId.isEmpty)
-        #expect(controlTarget.controlSessionId == "control-session")
-        let controlContent = WorkspaceLinkedFileViewController.viewerConfiguration(
-            for: controlTarget,
-            workspaceRuntime: nil,
-            addToChatDestination: nil
-        )
-        #expect(controlContent.controlSessionId == "control-session")
         #expect(ChatViewController.currentToolFileTarget(
             serverId: "server-origin",
             routeScope: nil,
@@ -694,7 +676,7 @@ struct FileBrowserReviewCommentSelectionTests {
             let target = WorkspaceLinkedFileNavTarget(
                 serverId: "origin-server", workspaceId: "origin-workspace", worktreeId: "origin-worktree",
                 kind: kind, navigationContext: navigation, lineAnchor: anchor,
-                sourceSessionId: "review-session", controlSessionId: "control-session"
+                sourceSessionId: "review-session"
             )
             let content = WorkspaceLinkedFileViewController.viewerConfiguration(
                 for: target,
@@ -714,19 +696,16 @@ struct FileBrowserReviewCommentSelectionTests {
                 #expect(content.sessionId == "review-session")
                 #expect(content.worktreeId == "origin-worktree")
                 #expect(content.navigationContext == navigation)
-                #expect(content.controlSessionId == nil)
             case .sessionFile:
                 #expect(content.source == .sessionFile(sessionId: "exact-session"))
                 #expect(content.sessionId == "exact-session")
                 #expect(content.worktreeId == nil)
                 #expect(content.navigationContext == nil)
-                #expect(content.controlSessionId == nil)
             case .hostFile:
                 #expect(content.source == .hostFile)
                 #expect(content.sessionId == "review-session")
                 #expect(content.worktreeId == nil)
                 #expect(content.navigationContext == nil)
-                #expect(content.controlSessionId == "control-session")
             }
         }
     }

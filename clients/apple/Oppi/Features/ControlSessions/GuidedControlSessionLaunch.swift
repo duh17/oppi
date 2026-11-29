@@ -20,8 +20,9 @@ enum GuidedControlSessionInitialPrompt {
         userRequest: String,
         comments: ChatReviewCommentsController?
     ) -> PreparedPrompt {
-        PreparedPrompt(
-            message: ControlSessionStarterPrompt.make(
+        let context = comments?.contextItems(pathFormatting: pathFormatting(domain)) ?? []
+        return PreparedPrompt(
+            message: EditWithSession.prompt(
                 domain: domain,
                 intent: intent,
                 targetId: targetId,
@@ -29,19 +30,23 @@ enum GuidedControlSessionInitialPrompt {
                 targetPath: targetPath,
                 workspaceId: workspaceId,
                 workspaceName: workspaceName,
-                userRequest: userRequest
+                hasComments: !context.isEmpty,
+                request: userRequest
             ),
-            context: comments?.contextItems(
-                pathFormatting: ChatViewController.reviewCommentPathFormattingPolicy(controlDomain: domain)
-            ) ?? [],
+            context: context,
             sentComments: comments?.stagedComments ?? []
         )
+    }
+
+    /// Skill and extension sessions edit host files at their exact paths.
+    static func pathFormatting(_ domain: ControlSessionDomain) -> ReviewCommentPathFormatting {
+        domain == .skills || domain == .extensions ? .verbatim : .normalizedDisplay
     }
 }
 
 @MainActor
 struct GuidedControlSessionAtomicLaunch {
-    let request: APIClient.CreateControlSessionRequest
+    let request: EditWithSession.Request
     let sourceDraftText: String
     let initialPrompt: GuidedControlSessionInitialPrompt.PreparedPrompt
 
@@ -53,13 +58,15 @@ struct GuidedControlSessionAtomicLaunch {
         targetPath: String?,
         workspaceId: String?,
         workspaceName: String?,
+        sessionWorkspaceId: String,
         sourceDraftText: String,
         cleanRequest: String,
         sessionName: String,
         model: String?,
         thinking: ThinkingLevel,
         requestId: String,
-        comments: ChatReviewCommentsController?
+        comments: ChatReviewCommentsController?,
+        capabilities: ServerInfo.Capabilities?
     ) -> Self {
         let initialPrompt = GuidedControlSessionInitialPrompt.make(
             domain: domain,
@@ -72,14 +79,21 @@ struct GuidedControlSessionAtomicLaunch {
             userRequest: cleanRequest,
             comments: comments
         )
+        // As the chat sends them: an older server gets the comments as text.
+        let (text, context) = ReviewCommentsTextFallback.prompt(
+            text: initialPrompt.message,
+            context: initialPrompt.context,
+            capabilities: capabilities
+        )
         return Self(
-            request: .init(
-                prompt: initialPrompt.message,
-                context: initialPrompt.context.isEmpty ? nil : initialPrompt.context,
+            request: EditWithSession.Request(
+                workspaceId: sessionWorkspaceId,
                 name: sessionName,
                 model: model,
                 thinking: thinking,
-                launchIdempotencyKey: requestId
+                text: text,
+                context: context,
+                key: requestId
             ),
             sourceDraftText: sourceDraftText,
             initialPrompt: initialPrompt
@@ -103,43 +117,48 @@ struct GuidedControlSessionAtomicLaunch {
 enum GuidedControlSessionLaunchCoordinator {
     struct Completion {
         let session: Session
-        let starterPromptDelivered: Bool
         let sessionTarget: WorkspaceSessionNavTarget
         let sentCommentIdsToDispose: [String]
         let shouldClearDraft: Bool
         let hasUnsentContentAfterDisposal: Bool
     }
 
+    enum LaunchError: LocalizedError, Equatable {
+        case serverUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .serverUnavailable: "Could not open the new Oppi session"
+            }
+        }
+    }
+
+    /// Starts the frozen launch, then works out what the composer keeps: comments are
+    /// disposed of only when unchanged since they were sent, and the draft only when it is
+    /// still the text that went out.
     static func prepare(
         launch: GuidedControlSessionAtomicLaunch,
-        existingSession: Session?,
-        starterPromptDelivered: Bool,
         serverId: String?,
         fallbackServerId: String?,
         currentDraftText: String,
         currentComments: [ReviewComment],
-        create: (APIClient.CreateControlSessionRequest) async throws -> (session: Session, prompted: Bool),
-        onSessionCreated: (Session, Bool) -> Void
+        start: (EditWithSession.Request) async throws -> Session
     ) async throws -> Completion {
-        let prepared = try await ControlRevisionSessionLaunchCoordinator.prepare(
-            existingSession: existingSession,
-            starterPromptDelivered: starterPromptDelivered,
-            create: { try await create(launch.request) },
-            onSessionCreated: onSessionCreated
-        )
-        let target = try ControlRevisionCommentNavigation.makeAtomicLaunchSessionTarget(
-            serverId: serverId,
-            fallbackServerId: fallbackServerId,
-            toSessionId: prepared.session.id
-        )
+        guard let resolvedServerId = serverId ?? fallbackServerId else {
+            throw LaunchError.serverUnavailable
+        }
+        let session = try await start(launch.request)
         let sentCommentIdsToDispose = launch.unchangedSentCommentIds(in: currentComments)
         let sentCommentIdSet = Set(sentCommentIdsToDispose)
         let shouldClearDraft = launch.shouldClearDraft(currentText: currentDraftText)
         let hasRemainingComments = currentComments.contains { !sentCommentIdSet.contains($0.id) }
         return Completion(
-            session: prepared.session,
-            starterPromptDelivered: prepared.starterPromptDelivered,
-            sessionTarget: target,
+            session: session,
+            sessionTarget: WorkspaceSessionNavTarget(
+                serverId: resolvedServerId,
+                sessionId: session.id,
+                workspaceId: launch.request.workspaceId
+            ),
             sentCommentIdsToDispose: sentCommentIdsToDispose,
             shouldClearDraft: shouldClearDraft,
             hasUnsentContentAfterDisposal: !shouldClearDraft || hasRemainingComments

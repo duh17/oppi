@@ -1,6 +1,6 @@
 import UIKit
 
-/// A guided control session for one definition, as a router sheet: what it
+/// A guided session for one definition, as a router sheet: what it
 /// does, Cancel, and the guided composer. The presenter presents it with
 /// `.sheet.inNavigation()` as a `RouterScreen.controller`.
 @MainActor

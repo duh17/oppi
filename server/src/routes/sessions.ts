@@ -11,12 +11,10 @@ import {
 } from "../session-lifecycle-service.js";
 import {
   type ChatAttachmentRef,
-  type PromptContextItem,
   type ServerMessage,
   type Session,
   type Workspace,
 } from "../types.js";
-import { HttpStatusError } from "../http-status-error.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { createLogger } from "../logger.js";
 import { answerStatusError } from "./http.js";
@@ -27,7 +25,6 @@ import { WsMessageHandler } from "../ws-message-handler.js";
 import { normalizeSessionWorktreeId, resolveWorkspaceWorktree } from "../worktrees.js";
 import { admitSessionRoute } from "../session-route-scope.js";
 import { parseClientCommand } from "../session-command-parse.js";
-import { readPromptContext } from "../prompt-context.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
 import { isThinkingLevel } from "../thinking-levels.js";
 import { piToolListError } from "../pi-global-config.js";
@@ -149,20 +146,6 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         return null;
       case "wrong-workspace":
         helpers.error(res, 400, "Session does not belong to this workspace");
-        return null;
-    }
-  }
-
-  function requireControlSession(sessionId: string, res: ServerResponse): Session | null {
-    const result = admitSessionRoute(ctx.storage, { scope: "control", sessionId });
-    switch (result.kind) {
-      case "ok":
-        return result.session;
-      case "session-missing":
-        helpers.error(res, 404, "Session not found");
-        return null;
-      case "not-control":
-        helpers.error(res, 400, "Session is not a control session");
         return null;
     }
   }
@@ -324,66 +307,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     }
   }
 
-  async function handleCreateControlSession(
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): Promise<void> {
-    // `domain`, `intent`, `targetId`, and `targetName` from apps built for classic Pi Control
-    // are accepted and ignored: every create makes a durable Oppi Control session, and the
-    // client's first message names the target.
-    const body = await helpers.parseBody<{
-      name?: unknown;
-      model?: unknown;
-      thinking?: unknown;
-      prompt?: unknown;
-      context?: unknown;
-      launchIdempotencyKey?: unknown;
-    }>(req);
-    let context: PromptContextItem[] | undefined;
-    try {
-      context = readPromptContext(body.context);
-    } catch (error: unknown) {
-      helpers.error(res, 400, error instanceof Error ? error.message : String(error));
-      return;
-    }
-    if (
-      (body.name !== undefined && typeof body.name !== "string") ||
-      (body.model !== undefined && (typeof body.model !== "string" || !body.model.trim())) ||
-      (body.thinking !== undefined &&
-        (typeof body.thinking !== "string" || !isThinkingLevel(body.thinking))) ||
-      (body.prompt !== undefined && typeof body.prompt !== "string") ||
-      (body.launchIdempotencyKey !== undefined &&
-        (typeof body.launchIdempotencyKey !== "string" || !body.launchIdempotencyKey.trim()))
-    ) {
-      helpers.error(res, 400, "Invalid control session metadata");
-      return;
-    }
-
-    const reservedKey = reservedLaunchKeyError(body.launchIdempotencyKey);
-    if (reservedKey) {
-      helpers.error(res, 400, reservedKey);
-      return;
-    }
-
-    try {
-      const result = await lifecycle.createControlSession({
-        name: body.name,
-        model: typeof body.model === "string" ? body.model.trim() : undefined,
-        thinking: typeof body.thinking === "string" ? body.thinking : undefined,
-        prompt: body.prompt,
-        ...(context ? { context } : {}),
-        idempotencyKey:
-          typeof body.launchIdempotencyKey === "string"
-            ? body.launchIdempotencyKey.trim()
-            : undefined,
-      });
-      respondToLaunch(res, result);
-    } catch (error: unknown) {
-      respondToLaunchFailure(res, error);
-    }
-  }
-
-  /** Answer a workspace or control session launch: 409 when the required model failed, else 200/201. */
+  /** Answer a workspace session launch: 409 when the required model failed, else 200/201. */
   function respondToLaunch(res: ServerResponse, result: CreateWorkspaceSessionResult): void {
     const requiredModelFailure = requiredModelLaunchFailureMessage(result.session);
     if (requiredModelFailure) {
@@ -572,129 +496,6 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
   }
 
   return async ({ method, path, url, req, res }) => {
-    if (path === "/control-sessions" && method === "POST") {
-      await handleCreateControlSession(req, res);
-      return true;
-    }
-
-    const controlCommandMatch = path.match(/^\/control-sessions\/([^/]+)\/command$/);
-    if (controlCommandMatch && method === "POST") {
-      const session = requireControlSession(controlCommandMatch[1], res);
-      if (session) await dispatchSessionCommand(session, req, res);
-      return true;
-    }
-
-    const controlStopMatch = path.match(/^\/control-sessions\/([^/]+)\/stop$/);
-    if (controlStopMatch && method === "POST") {
-      const session = requireControlSession(controlStopMatch[1], res);
-      if (session) await stopKnownSession(session, res);
-      return true;
-    }
-
-    const controlResumeMatch = path.match(/^\/control-sessions\/([^/]+)\/resume$/);
-    if (controlResumeMatch && method === "POST") {
-      const session = requireControlSession(controlResumeMatch[1], res);
-      if (!session) return true;
-      try {
-        const result = await lifecycle.resumeControlConversation(session);
-        helpers.json(res, { session: result.session });
-      } catch (error: unknown) {
-        const status = error instanceof HttpStatusError ? error.status : 500;
-        helpers.error(res, status, safeErrorMessage(error));
-      }
-      return true;
-    }
-
-    const controlEventsMatch = path.match(/^\/control-sessions\/([^/]+)\/events$/);
-    if (controlEventsMatch && method === "GET") {
-      const session = requireControlSession(controlEventsMatch[1], res);
-      if (session) await handleGetSessionEventsForSession(session, url, res);
-      return true;
-    }
-
-    const controlTracePageMatch = path.match(/^\/control-sessions\/([^/]+)\/trace-page$/);
-    if (controlTracePageMatch && method === "GET") {
-      const session = requireControlSession(controlTracePageMatch[1], res);
-      if (session) await handleGetSessionTracePageForSession(req, session, url, res);
-      return true;
-    }
-
-    const controlTraceOutlineMatch = path.match(/^\/control-sessions\/([^/]+)\/trace-outline$/);
-    if (controlTraceOutlineMatch && method === "GET") {
-      const session = requireControlSession(controlTraceOutlineMatch[1], res);
-      if (session) await handleGetSessionTraceOutlineForSession(req, session, res);
-      return true;
-    }
-
-    const controlCardOutputMatch = path.match(
-      /^\/control-sessions\/([^/]+)\/input-card-output\/([^/]+)$/,
-    );
-    if (controlCardOutputMatch && method === "GET") {
-      const session = requireControlSession(controlCardOutputMatch[1], res);
-      if (session) await handleGetInputCardOutput(session, controlCardOutputMatch[2], res);
-      return true;
-    }
-
-    const controlInternalUrlMatch = path.match(
-      /^\/control-sessions\/([^/]+)\/internal-url(\/stop)?$/,
-    );
-    if (controlInternalUrlMatch && method === (controlInternalUrlMatch[2] ? "POST" : "GET")) {
-      const session = requireControlSession(controlInternalUrlMatch[1], res);
-      if (session)
-        await (controlInternalUrlMatch[2] ? handleStopInternalUrl : handleGetInternalUrl)(
-          session,
-          url,
-          res,
-        );
-      return true;
-    }
-
-    const controlToolOutputMatch = path.match(
-      /^\/control-sessions\/([^/]+)\/tool-output\/([^/]+)$/,
-    );
-    if (controlToolOutputMatch && (method === "GET" || method === "HEAD")) {
-      const session = requireControlSession(controlToolOutputMatch[1], res);
-      if (session) {
-        if (url.searchParams.get("full") === "true" || method === "HEAD") {
-          await handleGetFullToolOutputForSession(
-            session,
-            controlToolOutputMatch[2],
-            req,
-            res,
-            method,
-          );
-        } else {
-          await handleGetToolOutputForSession(session, controlToolOutputMatch[2], req, res);
-        }
-      }
-      return true;
-    }
-
-    const controlAttachmentMatch = path.match(
-      /^\/control-sessions\/([^/]+)\/attachments\/([^/]+)$/,
-    );
-    if (controlAttachmentMatch && (method === "GET" || method === "HEAD")) {
-      const session = requireControlSession(controlAttachmentMatch[1], res);
-      if (session) {
-        await handleGetSessionAttachment(session.id, controlAttachmentMatch[2], req, res, method);
-      }
-      return true;
-    }
-
-    const controlSessionMatch = path.match(/^\/control-sessions\/([^/]+)$/);
-    if (controlSessionMatch) {
-      const session = requireControlSession(controlSessionMatch[1], res);
-      if (!session) return true;
-      if (method === "GET") {
-        await handleGetSessionForSession(req, session, url, res);
-        return true;
-      }
-      if (method === "DELETE") {
-        await deleteKnownSession(session, res);
-        return true;
-      }
-    }
-
     // ── Session search ──
     if (path === "/sessions/search" && method === "GET") {
       handleSearchSessions(url, res);

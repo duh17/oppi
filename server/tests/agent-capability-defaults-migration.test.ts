@@ -56,7 +56,6 @@ const defaults = agentCapabilityDefaults(
     // The owner's link of the built-in is the built-in.
     row("background-jobs"),
     row("oppi-sql-explorer", { source: "built-in" }),
-    row("oppi-control", { source: "built-in" }),
     row("webtools"),
     row("drafts", { state: "off" }),
     row("durable-only", { classic: false, selectable: false }),

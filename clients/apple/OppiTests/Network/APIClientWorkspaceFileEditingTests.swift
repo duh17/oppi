@@ -119,7 +119,7 @@ struct APIClientWorkspaceFileEditingTests {
         // `workspaceFileEditing` enables editing.
         for capabilities in [
             #"{"currentFiles":{"version":1}}"#,
-            #"{"controlSessions":{"version":1}}"#,
+            #"{"sessionStream":{"version":1}}"#,
         ] {
             let client = makeClient()
             try await loadCapabilities(client, capabilities)
@@ -361,7 +361,7 @@ struct APIClientWorkspaceFileEditingTests {
         }
         let notebook = WorkspaceFileEditIdentity(serverId: "s1", hostPath: notebookPath)
         #expect(await client.resolveFileForEditing(
-            FileEditLocation(serverId: "s1", origin: .host(controlSessionId: nil), path: "~/notebook/tasks.org")
+            FileEditLocation(serverId: "s1", origin: .host, path: "~/notebook/tasks.org")
         ) == .editable(notebook, WorkspaceFileDiskSnapshot(bytes: bytes, etag: Self.tag), resolvedHostPath: notebookPath))
         #expect(await client.writeEditedFile(notebook, bytes: bytes, condition: .version(Self.tag)) == .saved(etag: Self.newTag))
         let put = try #require(EditURLProtocol.recorded.last)

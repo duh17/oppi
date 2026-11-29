@@ -179,8 +179,8 @@ struct WorkspaceCreateTests {
 
     // MARK: Screen
 
-    @Test("With no workspaces, Create with Oppi sends from the guided composer, closes both sheets, and opens the control session")
-    func createWithOppiSendsWithNoWorkspaces() async throws {
+    @Test("With no workspace, Create with Oppi makes Home once, starts its session there, and closes both sheets")
+    func createWithOppiStartsASessionInHome() async throws {
         let fixture = try await Fixture()
         for server in [fixture.first, fixture.second] {
             let store = try #require(fixture.coordinator.connection(for: server.id)).workspaceStore
@@ -219,15 +219,33 @@ struct WorkspaceCreateTests {
         let provider = try #require(AISharingConsent.Recipient.modelProvider("anthropic"))
         AISharingConsent.device.grant(provider, serverId: consentServerId)
         defer { AISharingConsent.device.withdraw(provider, serverId: consentServerId) }
+
         model.send()
 
-        let target = WorkspaceSessionNavTarget(serverId: fixture.second.id, sessionId: "control-1", routeScope: .control)
+        // The session runs in a host workspace, and this server has none: Home is made through
+        // the normal create path, in a folder the server makes, and the session starts there.
+        let target = WorkspaceSessionNavTarget(serverId: fixture.second.id, sessionId: "s1", workspaceId: "w-home")
         #expect(await waitForMainActorCondition(timeout: Self.patience) {
             presenter.presentedViewController == nil
                 && fixture.root.navigation.workspaceStackRouteElements.contains(.session(target))
         })
-        let posts = WorkspaceCreateURLProtocol.requests.filter { $0.method == "POST" && $0.path == "/control-sessions" }
-        #expect(posts.map(\.host) == [Fixture.secondHost])
+        let creates = WorkspaceCreateURLProtocol.requests.filter { $0.method == "POST" && $0.path == "/workspaces" }
+        #expect(creates.map(\.host) == [Fixture.secondHost])
+        let created = try #require(creates.first.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] })
+        #expect(created["name"] as? String == "Home")
+        #expect(created["hostMount"] == nil, "the server makes its folder; it refuses home itself")
+        #expect(created["runtime"] == nil, "a plain host workspace")
+        let store = try #require(fixture.coordinator.connection(for: fixture.second.id)).workspaceStore
+        #expect(store.workspacesByServer[fixture.second.id]?.map(\.name) == ["Home"], "Home lists like any workspace")
+
+        // The next start runs in Home, and Home is found on the server even when this app has
+        // not loaded it: no second one is made.
+        #expect(model.sessionWorkspace?.id == "w-home")
+        store.workspacesByServer[fixture.second.id] = []
+        let connection = try #require(fixture.coordinator.connection(for: fixture.second.id))
+        #expect(try await EditWithSession.homeWorkspace(connection: connection).id == "w-home")
+        #expect(WorkspaceCreateURLProtocol.requests.filter { $0.method == "POST" && $0.path == "/workspaces" }.count == 1)
+        #expect(store.workspacesByServer[fixture.second.id]?.map(\.id) == ["w-home"])
     }
 
     @Test("Both steps offer Create with Oppi, and a server with no connection does not")
@@ -490,6 +508,7 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
         let method: String
         let host: String
         let path: String
+        var body = Data()
     }
 
     private static let lock = NSLock()
@@ -516,8 +535,10 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         guard let url = request.url else { return }
+        let method = request.httpMethod ?? "GET"
+        let requestBody = Self.bodyData(request)
         Self.lock.withLock {
-            Self.recorded.append(Request(method: request.httpMethod ?? "GET", host: url.host ?? "", path: url.path))
+            Self.recorded.append(Request(method: method, host: url.host ?? "", path: url.path, body: requestBody))
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let body: String
@@ -549,8 +570,16 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
             body = #"{"skills":[]}"#
         case "/models":
             body = #"{"models":[{"id":"claude","name":"Claude","provider":"anthropic","contextWindow":200000,"isDefault":true}]}"#
-        case "/control-sessions":
-            body = #"{"session":{"id":"control-1","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0,"engine":"durable","serverDurable":{"role":"control"}},"prompted":true}"#
+        case "/workspaces/w-home/sessions", "/workspaces/w-home/sessions/s1/resume", "/sessions/s1":
+            body = #"{"session":{"id":"s1","workspaceId":"w-home","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}}"#
+        case "/workspaces/w-home/sessions/s1/command":
+            body = #"{"messages":[]}"#
+        case "/workspaces" where method == "GET":
+            // The server lists Home once a request made it.
+            let madeHome = Self.requests.contains { $0.method == "POST" && $0.path == "/workspaces" && Self.isHome($0.body) }
+            body = madeHome ? #"{"workspaces":[\#(Self.home)]}"# : #"{"workspaces":[]}"#
+        case "/workspaces" where Self.isHome(requestBody):
+            body = #"{"workspace":\#(Self.home)}"#
         case "/workspaces":
             body = #"{"workspace":{"id":"w-new","name":"Fresh","skills":[],"createdAt":0,"updatedAt":0}}"#
         default:
@@ -565,4 +594,26 @@ final class WorkspaceCreateURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+
+    private static let home = #"{"id":"w-home","name":"Home","skills":[],"createdAt":0,"updatedAt":0}"#
+
+    private static func isHome(_ body: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["name"] as? String == "Home"
+    }
+
+    /// URLSession hands a protocol a request body as a stream.
+    private static func bodyData(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
 }

@@ -259,7 +259,7 @@ export async function requestUI(
   const state = await api.readSignal(UIAnswer, request.id, context);
   if (state !== undefined) {
     // An answer took the request down when it was delivered; an expired deadline did not, nor did
-    // an answer that arrived before the request went up (Oppi Control's Apply All).
+    // an answer that arrived before the request went up.
     if ((await api.snapshot(DurableUI, api.conversationId, context))?.requests[request.id])
       await api.commit(async (tx) => {
         delete (await tx.doc(DurableUI, api.conversationId)).requests[request.id];

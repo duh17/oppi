@@ -54,7 +54,7 @@ Use `sessionIdleTimeoutMs` in config files. `workspaceIdleTimeoutMs` is retired:
 
 | Setting                  | Type    | Default | Description                                                                                                                                                         |
 | ------------------------ | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oppiDocsPrompt.enabled` | boolean | `false` | When `true`, new and reloaded Oppi-owned host sessions get a hint that names the packaged Oppi docs. Sandbox, Oppi Control, and terminal-owned `pi-tui` sessions skip it. |
+| `oppiDocsPrompt.enabled` | boolean | `false` | When `true`, new and reloaded Oppi-owned host sessions get a hint that names the packaged Oppi docs. Sandbox and terminal-owned `pi-tui` sessions skip it. |
 | `oppiCliPrompt.enabled`  | boolean | `false` | When `true`, the same sessions get a hint on driving other sessions with `oppi session`.                                                                              |
 
 The defaults are a new server's. A `config.json` without a saved value comes from a version where both hints were on: the server reads it as `true` and saves that on its first start, so an update changes nothing. The app's **Server Settings** saves both through `PUT /server/oppi-docs-prompt` and `PUT /server/oppi-cli-prompt`, which apply to the next session without a restart.

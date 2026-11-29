@@ -1,0 +1,1 @@
+- **Server:** Oppi Control is gone: the `/control-sessions` routes, the `oppi-control` built-in plugin, the `controlSessions` capability in `/server/info`, and `oppiHost().control()` for plugins. **Edit with Oppi** stays and starts ordinary sessions instead ([Edit with Oppi](docs/settings.md#edit-with-oppi)).

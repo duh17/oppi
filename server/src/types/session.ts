@@ -202,9 +202,7 @@ export interface Session {
   /**
    * Durable-engine enrollment, set only when the create request asked for
    * `engine: "durable"`; the binding is saved before first submission. Full
-   * `Session` payloads carry it as is. `SessionSummary` projects enrollment as
-   * `engine` and, for the control conversation only, `serverDurable.role`.
-   * `role: "control"` marks the one workspace-less control conversation per data directory.
+   * `Session` payloads carry it as is. `SessionSummary` projects enrollment as `engine`.
    * `storeId` is the root session id of the pi-durable store (server-internal; list rows omit it).
    * `branches`: every conversation of a session that navigated its tree, `conversationId` (the
    * current one) among them, mirrored from its `oppi.branches` document (server-internal).
@@ -213,7 +211,6 @@ export interface Session {
     storeId?: string;
     conversationId?: number;
     branches?: number[];
-    role?: "control";
   };
 
   // Trace metadata (used for trace recovery/replay)
@@ -270,11 +267,6 @@ export interface SessionSummary {
   parentSessionId?: string;
   /** Present only for durable-engine sessions; omitted means classic. */
   engine?: "durable";
-  /**
-   * Oppi Control marker on list rows. Omitted for every other session;
-   * the conversation id is not projected.
-   */
-  serverDurable?: { role: "control" };
   /** Cold-list ask badge count; omitted outside list endpoints. */
   pendingAskCount?: number;
 }

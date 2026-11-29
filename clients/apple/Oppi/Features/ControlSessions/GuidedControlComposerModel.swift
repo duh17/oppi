@@ -19,8 +19,8 @@ enum GuidedControlComposerPresentation: Equatable {
     }
 }
 
-/// What a screen asks of its guided control-session composer: the definition
-/// it creates or revises, the starting request, and staged review comments.
+/// What a screen asks of its guided composer: the definition it creates or
+/// revises, the starting request, and staged review comments.
 struct GuidedControlComposerConfiguration {
     let domain: ControlSessionDomain
     let intent: ControlSessionIntent
@@ -28,21 +28,25 @@ struct GuidedControlComposerConfiguration {
     var targetId: String?
     var targetName: String?
     var targetPath: String?
+    /// The workspace the session runs in when the entry belongs to one (a chat's,
+    /// Workspace Settings'); nil takes the window's or the last used one.
+    var sessionWorkspaceId: String?
     var initialRequest = ""
     var allowsEmptyRequest = false
     var placeholder: String
     var stagedComments: ChatReviewCommentsController?
 }
 
-/// The guided control-session composer's state and actions: Quick Session-style
-/// intake for server-scoped Agent, Schedule, Skill, Theme, Extension, and
-/// Workspace control sessions. `GuidedControlComposerController` draws it on
-/// the chat's composer owner.
+/// The guided composer's state and actions: Quick Session-style intake for an
+/// Agent, Schedule, Skill, Theme, Extension, or Workspace, which starts an
+/// ordinary session (`EditWithSession`). `GuidedControlComposerController` draws
+/// it on the chat's composer owner.
 ///
-/// A workspace is optional prompt context, offered only for Agents and
-/// Schedules (see `offersWorkspaceContext`). It never blocks input or Send.
-/// Control sessions stay workspace-less. The server gives them the `oppi` tool
-/// (writes confirm on cards) and host bash, file read, edit, and write.
+/// A workspace is optional context, offered only for Agents and Schedules (see
+/// `offersWorkspaceContext`). It never blocks input. The session runs in a host
+/// workspace (`EditWithSession.hostWorkspace`): the selected one when it is a host
+/// workspace, else the entry's, the window's, or the last used one; with none, the
+/// server's Home (`EditWithSession.homeWorkspace`).
 @MainActor @Observable
 final class GuidedControlComposerModel {
     private(set) var configuration: GuidedControlComposerConfiguration
@@ -51,6 +55,7 @@ final class GuidedControlComposerModel {
     /// (a chat's extension, a Skill file) pass that server.
     @ObservationIgnored private let serverConnection: @MainActor () -> ServerConnection
     @ObservationIgnored private let navigation: SceneNavigation
+    @ObservationIgnored private let locks: ScopedLockService
     /// Where a prepared session goes; nil opens it in the app's navigation.
     @ObservationIgnored var onSessionPrepared: ((WorkspaceSessionNavTarget) -> Void)?
 
@@ -81,17 +86,22 @@ final class GuidedControlComposerModel {
     var reviewCommentStashPresentation: ReviewCommentStripChrome.StashPresentation?
 
     @ObservationIgnored private var voiceComposerGeneration: Int?
-    @ObservationIgnored private var revisionLaunchState = ControlRevisionSessionRetryState()
+    /// The launch the last Send froze, kept until it lands: a retry resends exactly it,
+    /// under the same key, so a lost response never starts a second session.
+    @ObservationIgnored private var pendingLaunch: GuidedControlSessionAtomicLaunch?
+    @ObservationIgnored private var requestId = UUID().uuidString
     @ObservationIgnored private var initializeTask: Task<Void, Never>?
 
     init(
         configuration: GuidedControlComposerConfiguration,
         connection: @escaping @MainActor () -> ServerConnection,
-        navigation: SceneNavigation
+        navigation: SceneNavigation,
+        locks: ScopedLockService = .shared
     ) {
         self.configuration = configuration
         serverConnection = connection
         self.navigation = navigation
+        self.locks = locks
     }
 
     var connection: ServerConnection { serverConnection() }
@@ -342,14 +352,25 @@ final class GuidedControlComposerModel {
                 connection: connection,
                 from: nil
             ) else { return }
-            await createControlSession()
+            await createSession()
         }
     }
 
-    func createControlSession() async {
+    /// The host workspace the session runs in: the selected one, else the entry's,
+    /// the window's, or the last used one (`EditWithSession.hostWorkspace`).
+    var sessionWorkspace: Workspace? {
+        let window = navigation.currentPlace.workspace
+        return EditWithSession.hostWorkspace(
+            preferredId: workspaceContext?.id ?? configuration.sessionWorkspaceId,
+            windowWorkspaceId: window?.serverId == connection.currentServerId ? window?.workspace.id : nil,
+            in: workspaces
+        )
+    }
+
+    func createSession() async {
         let connection = connection
         // A hardware-keyboard Return reaches Send past a disabled bar's touch block.
-        guard acceptsInput, let apiClient = connection.apiClient, !isCreating else { return }
+        guard acceptsInput, connection.apiClient != nil, !isCreating else { return }
         let cleanRequest = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard configuration.allowsEmptyRequest || !cleanRequest.isEmpty else { return }
 
@@ -359,45 +380,53 @@ final class GuidedControlComposerModel {
         let sessionStore = connection.sessionStore
         let comments = configuration.stagedComments
         do {
-            let candidateLaunch = makeLaunch(cleanRequest: cleanRequest)
-            // An older server would drop the comments; a launch past the limits would fail.
-            // Either way nothing is posted and the comments stay staged.
-            if let refusal = connection.promptContextSendRefusal(candidateLaunch.initialPrompt.context) {
-                error = refusal
-                return
+            // Freeze every field and the exact comment snapshots before the first
+            // network attempt. A lost response cannot bind revised draft content to
+            // the old key.
+            let launch: GuidedControlSessionAtomicLaunch
+            if let pendingLaunch {
+                launch = pendingLaunch
+            } else {
+                // A server with no host workspace gets its Home first.
+                let workspace: Workspace
+                if let found = sessionWorkspace {
+                    workspace = found
+                } else {
+                    workspace = try await EditWithSession.homeWorkspace(connection: connection)
+                }
+                launch = makeLaunch(cleanRequest: cleanRequest, sessionWorkspaceId: workspace.id)
+                // A launch past the comment limits would fail: nothing is sent and the
+                // comments stay staged.
+                if let refusal = connection.promptContextSendRefusal(launch.request.context) {
+                    error = refusal
+                    return
+                }
             }
-            // Freeze every POST field and the exact comment snapshots before
-            // the first network attempt. A lost response cannot bind revised
-            // draft content to the old idempotency key.
-            let launch = revisionLaunchState.freeze(candidateLaunch)
+            // A locked workspace asks before anything starts in it. Cancel starts nothing and
+            // freezes nothing, so the next Send takes the draft as it is then.
+            guard let serverId = connection.currentServerId ?? sessionStore.activeServerId else {
+                throw GuidedControlSessionLaunchCoordinator.LaunchError.serverUnavailable
+            }
+            guard await locks.authorize(
+                .workspace(serverId: serverId, workspaceId: launch.request.workspaceId)
+            ) else { return }
+            pendingLaunch = launch
             let completion = try await GuidedControlSessionLaunchCoordinator.prepare(
                 launch: launch,
-                existingSession: revisionLaunchState.createdSession,
-                starterPromptDelivered: revisionLaunchState.starterPromptDelivered,
                 serverId: connection.currentServerId,
                 fallbackServerId: sessionStore.activeServerId,
                 currentDraftText: request,
                 currentComments: comments?.stagedComments ?? [],
-                create: { request in
-                    let response = try await apiClient.createControlSession(request)
-                    return (
-                        response.session,
-                        response.prompted ?? (response.session.firstMessage != nil)
-                    )
-                },
-                onSessionCreated: { [weak self] session, delivered in
-                    self?.revisionLaunchState.recordCreatedSession(session, promptDelivered: delivered)
-                    sessionStore.cacheSessionForNavigation(session)
-                }
+                start: { try await EditWithSession.start($0, connection: connection) }
             )
-            revisionLaunchState.starterPromptDelivered = completion.starterPromptDelivered
             comments?.clearSent(ids: completion.sentCommentIdsToDispose)
             sessionStore.cacheSessionForNavigation(completion.session)
 
             if completion.shouldClearDraft {
                 request = ""
             }
-            revisionLaunchState.resetForNextLaunch()
+            pendingLaunch = nil
+            requestId = UUID().uuidString
             if completion.hasUnsentContentAfterDisposal {
                 error = "Your earlier request was delivered. Revised text or comments are still ready to send."
                 return
@@ -418,9 +447,9 @@ final class GuidedControlComposerModel {
         }
     }
 
-    /// The launch this composer would post for `cleanRequest`: the workspace
-    /// context only for domains that take one and only when one is selected.
-    func makeLaunch(cleanRequest: String) -> GuidedControlSessionAtomicLaunch {
+    /// The launch this composer would start for `cleanRequest` in `sessionWorkspaceId`:
+    /// the workspace context only for domains that take one and only when one is selected.
+    func makeLaunch(cleanRequest: String, sessionWorkspaceId: String) -> GuidedControlSessionAtomicLaunch {
         GuidedControlSessionAtomicLaunch.make(
             domain: configuration.domain,
             intent: configuration.intent,
@@ -429,13 +458,15 @@ final class GuidedControlComposerModel {
             targetPath: configuration.targetPath,
             workspaceId: workspaceContext?.id,
             workspaceName: workspaceContext?.name,
+            sessionWorkspaceId: sessionWorkspaceId,
             sourceDraftText: request,
             cleanRequest: cleanRequest,
             sessionName: sessionName(request: cleanRequest),
             model: effectiveModelId,
             thinking: thinkingLevel,
-            requestId: revisionLaunchState.requestId,
-            comments: configuration.stagedComments
+            requestId: requestId,
+            comments: configuration.stagedComments,
+            capabilities: connection.serverCapabilities
         )
     }
 

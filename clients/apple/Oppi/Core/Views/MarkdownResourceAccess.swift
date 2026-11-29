@@ -24,7 +24,6 @@ import Foundation
 ///   (`serverBaseURL` and `workspaceID` unset);
 /// - a session reports the path it read, often an absolute one, so `hostMount` is
 ///   what tells a document inside the workspace from a document on the host;
-/// - a control session has a session and server but no workspace;
 /// - a plain file or an export has no server context (``empty``).
 ///
 /// It names where files come from, never which version of them: an equal

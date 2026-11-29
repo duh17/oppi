@@ -1,16 +1,13 @@
 import Foundation
 
-/// The sessions a reader read a file in the context of: the session whose chat
-/// held the link, and the control session whose directory a relative host path
-/// resolves against. The server judges a followed path in that context, so a
+/// The session a reader read a file in the context of: the session whose chat
+/// held the link. The server judges a followed path in that context, so a
 /// sandbox session's link never edits a file outside its sandbox.
 struct FileEditReadContext: Equatable {
     var sessionId: String?
-    var controlSessionId: String?
 
-    init(sessionId: String? = nil, controlSessionId: String? = nil) {
+    init(sessionId: String? = nil) {
         self.sessionId = sessionId?.isEmpty == false ? sessionId : nil
-        self.controlSessionId = controlSessionId?.isEmpty == false ? controlSessionId : nil
     }
 }
 
@@ -85,9 +82,8 @@ extension DocumentEditSubject {
 
     /// Where the owner asks the server who edits this file: the origin and path
     /// the reader read it through. A link followed from a session reads in that
-    /// session's context; a host path otherwise reads as a host file (relative to
-    /// its control session's directory when it has one). Nil for a record's
-    /// prompt and a snapshot, which have no file.
+    /// session's context; a host path otherwise reads as a host file. Nil for a
+    /// record's prompt and a snapshot, which have no file.
     func resolutionLocation(serverId: String?) -> FileEditLocation? {
         switch self {
         case .file(let file):
@@ -104,12 +100,10 @@ extension DocumentEditSubject {
                 if let skillFile {
                     origin = .skill(skillId: skillFile.skillId)
                     readPath = skillFile.path
-                } else if let controlSessionId = context.controlSessionId {
-                    origin = .host(controlSessionId: controlSessionId)
                 } else if let sessionId = context.sessionId {
                     origin = .session(sessionId: sessionId)
                 } else {
-                    origin = .host(controlSessionId: nil)
+                    origin = .host
                 }
             case .sessionFile(let sessionId):
                 origin = .session(sessionId: sessionId)

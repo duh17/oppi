@@ -390,51 +390,16 @@ export class BoundSessionStreamMux {
     upgradeReceivedAt?: number,
     authenticatedDeviceId?: string,
   ): Promise<void> {
-    await this.handleScopedWebSocket(
-      workspaceId,
-      sessionId,
-      ws,
-      upgradeReceivedAt,
-      authenticatedDeviceId,
-    );
-  }
-
-  async handleControlWebSocket(
-    sessionId: string,
-    ws: WebSocket,
-    upgradeReceivedAt?: number,
-    authenticatedDeviceId?: string,
-  ): Promise<void> {
-    await this.handleScopedWebSocket(
-      undefined,
-      sessionId,
-      ws,
-      upgradeReceivedAt,
-      authenticatedDeviceId,
-    );
-  }
-
-  private async handleScopedWebSocket(
-    workspaceId: string | undefined,
-    sessionId: string,
-    ws: WebSocket,
-    upgradeReceivedAt?: number,
-    authenticatedDeviceId?: string,
-  ): Promise<void> {
     const connectedAt = Date.now();
     const metrics = this.ctx.metrics;
     const owner = this.ctx.storage.getOwnerName();
     const connId = this.nextConnId();
     this.connectionIds.set(ws, connId);
-    const path = workspaceId
-      ? `/workspaces/${workspaceId}/sessions/${sessionId}/stream`
-      : `/control-sessions/${sessionId}/stream`;
+    const path = `/workspaces/${workspaceId}/sessions/${sessionId}/stream`;
 
     const admitted = admitSessionRoute(
       this.ctx.storage,
-      workspaceId
-        ? { scope: "workspace", workspaceId, sessionId }
-        : { scope: "control", sessionId },
+      { scope: "workspace", workspaceId, sessionId },
       { workspaceMustExist: false },
     );
     if (admitted.kind !== "ok") {

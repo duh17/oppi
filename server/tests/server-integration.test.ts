@@ -31,11 +31,7 @@ import { pushRegistrationMessage } from "../src/push/registration.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
 import { structuralHeifFixture } from "./harness/heic-fixture.js";
 import { gifFixture, pngFixture, webpFixture } from "./harness/image-fixtures.js";
-import type { ConversationId } from "@earendil-works/pi-durable";
-import { cardOf } from "../plugins/control/card.js";
 import { runCli } from "../src/cli/runner.js";
-import { DurableControlCli } from "../src/durable-control-cli.js";
-import type { ControlWrite } from "../src/durable-extension-api.js";
 import { WebSocket } from "ws";
 
 let dataDir: string;
@@ -448,7 +444,7 @@ describe("Workspace image and animated symbol icons", () => {
   });
 });
 
-// ── Image icons set from a host file by the CLI and the control tools ──
+// ── Image icons set from a host file by the CLI ──
 
 describe("--icon-image", () => {
   type Envelope = { ok: boolean; data?: Record<string, unknown>; error?: { message: string } };
@@ -533,38 +529,6 @@ describe("--icon-image", () => {
       expect(refused.error?.message).toContain(reason);
     }
     expect(await agentIcon(agentId)).toEqual({ kind: "emoji", value: "🦡" });
-  });
-
-  it("lets the control tools set it, with a card for the upload that names the file", async () => {
-    const created = await oppi(["agent", "create", "--name", "Otter"]);
-    const agentId = (created.data?.agent as { id: string }).id;
-    const file = hostFile("otter.webp", webpFixture());
-    const writes: ControlWrite[] = [];
-    const host = new DurableControlCli({ dataDir, sessionIdOf: () => "s-control" }).forConversation(
-      "control",
-      1 as ConversationId,
-    )!;
-    // The argv `agents_update({ id, iconImage })` runs.
-    const { envelope } = await host.run(["agent", "update", "--icon-image", file, "--", agentId], {
-      conversationId: 1 as ConversationId,
-      key: "9:0",
-      signal: new AbortController().signal,
-      onWrite: async (write) => {
-        writes.push(write);
-      },
-    });
-    expect(envelope.ok, JSON.stringify(envelope.error)).toBe(true);
-
-    expect(writes.map((write) => `${write.method} ${write.path.split("?")[0]}`)).toEqual([
-      "POST /icon-assets",
-      `PATCH /agents/${agentId}`,
-    ]);
-    const upload = writes[0]!;
-    expect(upload.body).toEqual({ file, sizeBytes: webpFixture().length });
-    const card = cardOf(upload);
-    expect(card.title).toBe("Store an icon image?");
-    expect(card.message).toContain(file);
-    expect(await agentIcon(agentId)).toMatchObject({ kind: "image" });
   });
 });
 

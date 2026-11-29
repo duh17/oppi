@@ -13,7 +13,6 @@
       "./sql-explorer",
       "./notify",
       "./live-voice",
-      "./control",
       "./mcp-screen",
       "./skills-screen",
       "./dictionary-screen",

@@ -1349,7 +1349,7 @@ export async function runCliMain(args: readonly string[] = process.argv.slice(2)
     cmdHelp(helpPathFor(command, positional), flags.json === "true");
     return;
   }
-  // `runCli` checks the flags of the commands it runs; it also runs in-process for Oppi Control.
+  // `runCli` checks the flags of the commands it runs.
   if (RUNNER_COMMANDS.has(command)) {
     const { runCli } = await import("./cli/runner.js");
     await runCli(invocationArgs);

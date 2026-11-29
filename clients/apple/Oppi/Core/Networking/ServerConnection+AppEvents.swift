@@ -173,7 +173,6 @@ extension ServerConnection {
     private func applyAppEventSummary(_ summary: SessionSummary, workspaceId: String?) {
         var normalized = summary
         if normalized.workspaceId == nil,
-           !normalized.session.isControlConversation,
            let workspaceId,
            !workspaceId.isEmpty {
             normalized.workspaceId = workspaceId

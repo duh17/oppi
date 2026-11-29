@@ -5,7 +5,7 @@ Part of [Oppi server architecture](../architecture-server.md). The wire that rep
 ## Gate and transport
 
 - `GET /server/info` advertises `capabilities.conversationStream: { version: 2 }` whenever the server has a durable runtime. A client sends version 2's [live tails](#live-tails) and `detach` only to version 2: a version 1 `attach` replaced the socket's only stream.
-- The stream rides the focused session socket (`/workspaces/:workspaceId/sessions/:sessionId/stream`, `/control-sessions/:sessionId/stream`) and its auth, because that socket already owns session open, startup dialogs, auth expiry, and command routing. `attach` is socket-only, not a `ClientMessage` command.
+- The stream rides the focused session socket (`/workspaces/:workspaceId/sessions/:sessionId/stream`) and its auth, because that socket already owns session open, startup dialogs, auth expiry, and command routing. `attach` is socket-only, not a `ClientMessage` command.
 - Every client that shows durable sessions attaches the stream, so a durable session's socket never gets the classic events the stream restates (`restatedByConversationStream` in `stream.ts`), `cache_miss` included, live or in the bootstrap replay; the event ring keeps them for `/events`. A `queue_state` answering the socket's own `get_queue` still goes out. Everything else (`state`, run boundaries, stop feedback, `error`, other notices, `session_ended`, `extension_ui_*`, `command_result`, audio, `git_status`) still reaches an attached socket, because no entry or document carries it yet; Live Activity and screen-awake still follow those events.
 
 ## Messages

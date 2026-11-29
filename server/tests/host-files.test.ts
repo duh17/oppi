@@ -93,18 +93,17 @@ function makeLogger(lines: HostFileLogLine[]): Logger {
 }
 
 function makeContext(
-  options: { dataDir?: string; controlSessionIds?: string[]; workspaceSessionIds?: string[] } = {},
+  options: { dataDir?: string; workspaceSessionIds?: string[]; workspaceMount?: string } = {},
 ): RouteContext {
   return {
     storage: {
-      getWorkspace: () => undefined,
+      getWorkspace: (id: string) =>
+        options.workspaceMount && id === "workspace-1"
+          ? { id, name: "workspace", hostMount: options.workspaceMount }
+          : undefined,
       getDataDir: () => options.dataDir ?? tmpdir(),
       getSession: (id: string) =>
-        options.controlSessionIds?.includes(id)
-          ? { id, serverDurable: { role: "control" } }
-          : options.workspaceSessionIds?.includes(id)
-            ? { id, workspaceId: "workspace-1" }
-            : undefined,
+        options.workspaceSessionIds?.includes(id) ? { id, workspaceId: "workspace-1" } : undefined,
     },
   } as unknown as RouteContext;
 }
@@ -121,16 +120,16 @@ async function dispatchHost(
     homeDir?: string;
     headers?: Record<string, string>;
     dataDir?: string;
-    controlSessionIds?: string[];
     workspaceSessionIds?: string[];
+    workspaceMount?: string;
   } = {},
 ): Promise<MockWritableResponse> {
   const logs: HostFileLogLine[] = [];
   const dispatch = createHostFileRoutes(
     makeContext({
       dataDir: options.dataDir,
-      controlSessionIds: options.controlSessionIds,
       workspaceSessionIds: options.workspaceSessionIds,
+      workspaceMount: options.workspaceMount,
     }),
     createRouteHelpers(),
     {
@@ -192,7 +191,7 @@ describe("expandExactHostPath", () => {
   });
 });
 
-describe("GET/HEAD /files/current host and control-session origins", () => {
+describe("GET/HEAD /files/current host and session origins", () => {
   const roots: string[] = [];
 
   afterEach(() => {
@@ -248,53 +247,32 @@ describe("GET/HEAD /files/current host and control-session origins", () => {
     expect(JSON.stringify(logs)).not.toContain(filePath);
   });
 
-  it("resolves relative paths only from an Oppi Control session cwd", async () => {
-    const dataDir = tempRoot("oppi-control-hostfile-");
-    const controlCwd = join(dataDir, "control-conversation", "cwd");
-    mkdirSync(controlCwd, { recursive: true });
-    writeFileSync(join(controlCwd, "note.md"), "control current bytes\n", "utf8");
-
-    const query = `origin=session&sessionId=control-1&path=note.md`;
-    const allowed = await dispatchHost("GET", `/files/current?${query}`, {
-      dataDir,
-      controlSessionIds: ["control-1"],
+  it("never resolves a relative host path", async () => {
+    const response = await dispatchHost("GET", "/files/current?origin=host&path=note.md", {
+      dataDir: tempRoot("oppi-hostfile-relative-"),
     });
-    expect(allowed.statusCode).toBe(200);
-    expect(allowed.body.toString("utf8")).toBe("control current bytes\n");
-    expect(allowed.headers["X-Oppi-Resolved-Path"]).toBe(realpathSync(join(controlCwd, "note.md")));
-
-    const unknown = await dispatchHost(
-      "GET",
-      "/files/current?origin=session&sessionId=missing-control&path=note.md",
-      { dataDir, controlSessionIds: ["control-1"] },
-    );
-    expect(unknown.statusCode).toBe(404);
-
-    const unscoped = await dispatchHost("GET", "/files/current?origin=host&path=note.md", {
-      dataDir,
-    });
-    expect(unscoped.statusCode).toBe(404);
+    expect(response.statusCode).toBe(404);
   });
 
   it.skipIf(process.getuid?.() === 0)(
-    "answers 500 without host paths when the control root cannot be inspected",
+    "answers 500 without host paths when a session's root cannot be inspected",
     async () => {
-      const dataDir = tempRoot("oppi-control-hostfile-");
-      const parent = join(dataDir, "control-conversation");
-      mkdirSync(join(parent, "cwd"), { recursive: true });
+      const parent = tempRoot("oppi-hostfile-locked-");
+      const mount = join(parent, "mount");
+      mkdirSync(mount);
       chmodSync(parent, 0o000);
       const logs: HostFileLogLine[] = [];
       try {
         const response = await dispatchHost(
           "GET",
-          "/files/current?origin=session&sessionId=control-1&path=note.md",
-          { dataDir, controlSessionIds: ["control-1"], logger: makeLogger(logs) },
+          "/files/current?origin=session&sessionId=workspace-1&path=note.md",
+          { workspaceSessionIds: ["workspace-1"], workspaceMount: mount, logger: makeLogger(logs) },
         );
         expect(response.statusCode).toBe(500);
         expect(JSON.parse(response.body.toString("utf8"))).toEqual({
           error: "Session root not found",
         });
-        expect(response.body.toString("utf8")).not.toContain(dataDir);
+        expect(response.body.toString("utf8")).not.toContain(parent);
         expect(logs).toContainEqual(
           expect.objectContaining({ level: "warn", event: "currentfile.session_root_failed" }),
         );
@@ -304,47 +282,14 @@ describe("GET/HEAD /files/current host and control-session origins", () => {
     },
   );
 
-  it("rejects relative paths from workspace sessions", async () => {
-    const dataDir = tempRoot("oppi-control-hostfile-");
-    const controlCwd = join(dataDir, "control-conversation", "cwd");
-    mkdirSync(controlCwd, { recursive: true });
-    writeFileSync(join(controlCwd, "note.md"), "must not serve\n");
+  it("answers 404 for a session whose workspace is gone", async () => {
     const response = await dispatchHost(
       "GET",
       "/files/current?origin=session&sessionId=workspace-1&path=note.md",
-      {
-        dataDir,
-        workspaceSessionIds: ["workspace-1"],
-      },
+      { workspaceSessionIds: ["workspace-1"] },
     );
     expect(response.statusCode).toBe(404);
   });
-
-  it.each(["parent", "cwd"])(
-    "rejects a symlinked control cwd %s instead of reading alternate bytes",
-    async (symlinkAt) => {
-      const dataDir = tempRoot("oppi-control-hostfile-");
-      const alternate = tempRoot("oppi-control-alternate-");
-      mkdirSync(join(alternate, "cwd"));
-      writeFileSync(join(alternate, "note.md"), "wrong root\n");
-      writeFileSync(join(alternate, "cwd", "note.md"), "wrong parent\n");
-      if (symlinkAt === "parent") {
-        symlinkSync(alternate, join(dataDir, "control-conversation"));
-      } else {
-        mkdirSync(join(dataDir, "control-conversation"));
-        symlinkSync(alternate, join(dataDir, "control-conversation", "cwd"));
-      }
-      const response = await dispatchHost(
-        "GET",
-        "/files/current?origin=session&sessionId=control-1&path=note.md",
-        {
-          dataDir,
-          controlSessionIds: ["control-1"],
-        },
-      );
-      expect(response.statusCode).toBe(404);
-    },
-  );
 
   it("serves a non-Latin filename through Node header validation", async () => {
     const root = tempRoot("oppi-hostfile-cjk-");

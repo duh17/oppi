@@ -3282,6 +3282,21 @@ describe("server durable managed runtime", () => {
     expect(f.storage.listRestartResume()).toEqual([]);
   });
 
+  it("never starts a queued session with no workspace, as a server with Oppi Control queued one", async () => {
+    const f = await fixture([]);
+    const crashed = await crashedQueuedTools(f);
+    const [a, b] = crashed.sessions;
+    // A former Oppi Control row reads back with no workspace; it once resumed without one.
+    f.storage.saveSession({ ...f.storage.getSession(b!.id)!, workspaceId: undefined });
+
+    await f.manager.resumeDurableSessions();
+    await Promise.all(crashed.tasks.map((id) => crashed.harness.waitForTask(id, context)));
+    expect(f.manager.isActive(a!.id)).toBe(true);
+    expect(f.manager.isActive(b!.id)).toBe(false);
+    expect(crashed.effects).toEqual([a!.serverDurable!.conversationId]);
+    expect(f.storage.listRestartResume()).toEqual([]);
+  });
+
   it.each([
     [
       "corrupt",

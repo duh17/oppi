@@ -12,7 +12,7 @@ Part of [Oppi client architecture](../architecture-client.md).
 | `ToolExpandedMarkdownSurface` / `ToolExpandedHostedSurface` | a tool row's expanded Markdown viewport / hosted media and document viewport, their constraints and teardown | header, gestures, which surface is active, outer scroll |
 | `APIClient` | authenticated HTTP and decoding | UI or store policy |
 | `WebSocketClient` | focused-session transport, reconnect policy | protocol side effects |
-| `SessionRouteScope` | workspace or `/control-sessions/:sessionId` paths, both feeding one `ChatSessionManager` | transport |
+| `SessionRouteScope` | the workspace session paths feeding one `ChatSessionManager` | transport |
 | `AppEventStreamClient` + coordinator | app-event stream (lists, attention) | focused timeline replay |
 | `SessionStreamCoordinator` | per-session stream continuations, queue sync, focused transport lifecycle | rendering |
 | `SessionStreamCatchUpTracker` | durable event sequence tracking for repair | transport, telemetry |

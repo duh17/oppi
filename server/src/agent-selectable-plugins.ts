@@ -19,13 +19,12 @@ export function withAgentSelectable(summary: ServerExtensionSummary): ServerExte
     Object.values(AGENT_TOGGLE_TOOLS).map((toggle) => toggle.plugin as string),
   );
   // A built-in feature plugin is an Agent's to name: a bare Agent is plain Pi, so it reaches one
-  // only by naming it. Not the core, a call's voice, or Oppi Control's.
+  // only by naming it. Not the core, or a call's voice.
   const builtInFeature =
     summary.source === "built-in" &&
     summary.plugin !== undefined &&
     !summary.plugin.required &&
-    summary.name !== "oppi-live-voice" &&
-    summary.name !== "oppi-control";
+    summary.name !== "oppi-live-voice";
   // An owner's Pi package is selectable whether it brings tools or only hooks (a permission
   // gate): either is what an Agent may want. A built-in that brings no tool follows its own
   // switch for every session.

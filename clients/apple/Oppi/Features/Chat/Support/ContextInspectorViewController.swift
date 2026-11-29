@@ -1431,7 +1431,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
 
     private weak var editSheet: UIViewController?
 
-    /// Starts a control session that edits the extension's file, then closes the
+    /// Starts a session that edits the extension's file, then closes the
     /// panel and opens that session.
     private func editExtension(_ resource: SessionResourceSnapshot) {
         guard let root = AppRootEnvironment.near(self) else { return }
@@ -1443,6 +1443,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
                 targetId: resource.path,
                 targetName: resource.name,
                 targetPath: resource.path,
+                sessionWorkspaceId: lastWorkspace?.id,
                 allowsEmptyRequest: true,
                 placeholder: "Describe how this extension should change…"
             ),

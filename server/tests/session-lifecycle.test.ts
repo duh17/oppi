@@ -4,10 +4,9 @@ import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
  * cleanup, prompt/steer/follow_up commands, extension UI protocol, and
  * turn dedupe. Complements stop-lifecycle.test.ts (stop/abort flows).
  */
-import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -1468,44 +1467,6 @@ describe("SessionManager prompt", () => {
     );
   });
 
-  it("materializes a control-conversation attachment under its cwd and sends the prompt", async () => {
-    const dataDir = makeTempDir("oppi-control-attach-");
-    const sessionId = "cc-attach";
-    const body = Buffer.from("control notes", "utf8");
-    try {
-      const upload = await stageSessionUpload(dataDir, sessionId, body);
-      const { manager, sdkBackend } = makeManagerHarness(
-        {
-          id: sessionId,
-          workspaceId: undefined,
-          status: "ready",
-          serverDurable: { role: "control" },
-        },
-        { dataDir },
-      );
-
-      await manager.sendPrompt(sessionId, "look at this", {
-        clientTurnId: "turn-attach",
-        attachments: [uploadRecordToAttachmentRef(upload)],
-      });
-
-      const cwd = join(dataDir, "control-conversation", "cwd");
-      const relativePath = ".pi/attachments/cc-attach/turn-attach/notes.txt";
-      const copied = join(cwd, relativePath);
-      const rootReal = await realpath(cwd);
-      const fileReal = await realpath(copied);
-      expect(fileReal.startsWith(`${rootReal}${sep}`)).toBe(true);
-      expect(await readFile(copied)).toEqual(body);
-      expect(sdkBackend.prompt).toHaveBeenCalledTimes(1);
-      expect(sdkBackend.prompt).toHaveBeenCalledWith(
-        expect.stringContaining(`notes.txt: ${relativePath}`),
-        expect.any(Object),
-      );
-    } finally {
-      await rm(dataDir, { recursive: true, force: true });
-    }
-  });
-
   it("materializes attachments for a sandbox workspace created with an empty folder", async () => {
     const dataDir = makeTempDir("oppi-sandbox-attach-");
     const isolatedHome = makeTempDir("oppi-sandbox-attach-home-");
@@ -1597,7 +1558,7 @@ describe("SessionManager prompt", () => {
     }
   });
 
-  it("rejects an attachment prompt when the session has neither a workspace nor a control role", async () => {
+  it("rejects an attachment prompt when the session has no workspace", async () => {
     const dataDir = makeTempDir("oppi-plain-attach-");
     const sessionId = "plain-attach";
     const body = Buffer.from("not admitted", "utf8");
@@ -1607,7 +1568,6 @@ describe("SessionManager prompt", () => {
         {
           id: sessionId,
           workspaceId: undefined,
-          control: undefined,
           status: "ready",
         },
         { dataDir },
@@ -1621,7 +1581,6 @@ describe("SessionManager prompt", () => {
       ).rejects.toThrow("Attachments require a workspace-backed session");
 
       expect(sdkBackend.prompt).not.toHaveBeenCalled();
-      expect(existsSync(join(dataDir, "control-conversation"))).toBe(false);
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }

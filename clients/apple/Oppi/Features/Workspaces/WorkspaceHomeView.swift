@@ -112,8 +112,6 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
     /// The heading a link names; the file opens scrolled to it.
     let headingAnchor: ReaderHeadingAnchor?
     let sourceSessionId: String?
-    /// Declared control-session cwd for resolving relative owner-host paths.
-    let controlSessionId: String?
 
     init(
         serverId: String,
@@ -123,8 +121,7 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
         navigationContext: FileBrowserNavigationContext? = nil,
         lineAnchor: SourceLineAnchor? = nil,
         headingAnchor: ReaderHeadingAnchor? = nil,
-        sourceSessionId: String? = nil,
-        controlSessionId: String? = nil
+        sourceSessionId: String? = nil
     ) {
         self.serverId = serverId
         self.workspaceId = workspaceId
@@ -134,7 +131,6 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
         self.lineAnchor = lineAnchor
         self.headingAnchor = headingAnchor
         self.sourceSessionId = sourceSessionId
-        self.controlSessionId = controlSessionId
     }
 
     static func workspaceFile(
@@ -200,8 +196,7 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
         fileName: String? = nil,
         lineAnchor: SourceLineAnchor? = nil,
         headingAnchor: ReaderHeadingAnchor? = nil,
-        sourceSessionId: String? = nil,
-        controlSessionId: String? = nil
+        sourceSessionId: String? = nil
     ) -> Self {
         let resolvedFileName: String
         if let fileName, !fileName.isEmpty {
@@ -216,8 +211,7 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
             kind: .hostFile(path: path, fileName: resolvedFileName),
             lineAnchor: lineAnchor,
             headingAnchor: headingAnchor,
-            sourceSessionId: sourceSessionId,
-            controlSessionId: controlSessionId
+            sourceSessionId: sourceSessionId
         )
     }
 }

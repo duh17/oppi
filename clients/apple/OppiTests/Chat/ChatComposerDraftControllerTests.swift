@@ -41,18 +41,6 @@ struct ChatComposerDraftControllerTests {
         #expect(ChatViewController.localSlashCommand(for: "please /compact") == nil)
     }
 
-    @Test func controlRouteResolvesCommentScopeBeforeSessionMetadataLoads() {
-        #expect(
-            ChatViewController.reviewCommentLocalScopeId(routeScope: .control)
-                == SessionRouteScope.control.composerDraftScopeID
-        )
-        #expect(
-            ChatViewController.reviewCommentLocalScopeId(routeScope: .workspace("workspace-1"))
-                == "workspace-1"
-        )
-        #expect(ChatViewController.reviewCommentLocalScopeId(routeScope: nil) == nil)
-    }
-
     @Test func endingReviewModeReturnsToPendingAskBeforeMessageMode() {
         let ask = AskRequest(
             id: "ask-1",

@@ -1412,16 +1412,6 @@ describe("sessions module", () => {
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       cost: 0,
     };
-    const control = {
-      id: "control-1",
-      status: "ready" as const,
-      createdAt: 1,
-      lastActivity: 2,
-      messageCount: 4,
-      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      cost: 0,
-      serverDurable: { storeId: "control-1", role: "control" },
-    };
     let wake = true;
     const awaitsNextTurn = vi.fn(async () => wake);
     const ctx = {
@@ -1432,14 +1422,14 @@ describe("sessions module", () => {
           hostMount: tmpdir(),
           runtime: "host",
         })),
-        getSession: vi.fn((id: string) => (id === control.id ? control : stored)),
+        getSession: vi.fn(() => stored),
       },
       sessions: { mobileRenderer: new MobileRendererRegistry() },
       sessionRuntimes: {
-        getCatchUp: vi.fn((id: string) => ({
+        getCatchUp: vi.fn(() => ({
           events: [],
           currentSeq: 3,
-          session: id === control.id ? control : stored,
+          session: stored,
           catchUpComplete: true,
         })),
         awaitsNextTurn,
@@ -1450,7 +1440,6 @@ describe("sessions module", () => {
     const paths = [
       "/workspaces/ws-1/sessions/s1/events",
       "/sessions/s1/events",
-      "/control-sessions/control-1/events",
       "/sessions/s1",
     ];
 
@@ -1463,13 +1452,11 @@ describe("sessions module", () => {
         req: {} as never,
         res: res as never,
       });
-      const snapshot = path.includes("control-") ? control : stored;
-      expect(JSON.parse(res.body).session, path).toEqual({ ...snapshot, pendingWake: true });
+      expect(JSON.parse(res.body).session, path).toEqual({ ...stored, pendingWake: true });
     }
     expect(awaitsNextTurn).toHaveBeenCalledTimes(paths.length);
     // The stored session is never marked: the flag is per response.
     expect(stored).not.toHaveProperty("pendingWake");
-    expect(control).not.toHaveProperty("pendingWake");
 
     wake = false;
     const res = makeResponse();
@@ -1560,17 +1547,6 @@ describe("sessions module", () => {
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       cost: 0,
     };
-    const control = {
-      id: "control-1",
-      status: "stopped" as const,
-      createdAt: 1,
-      lastActivity: 2,
-      messageCount: 4,
-      lastMessage: "done",
-      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      cost: 0,
-      serverDurable: { storeId: "control-1", role: "control" },
-    };
     const getCatchUp = vi.fn(() => null);
     const ensureSessionContextWindow = vi.fn((session: typeof stored) => ({
       ...session,
@@ -1584,11 +1560,7 @@ describe("sessions module", () => {
           hostMount: tmpdir(),
           runtime: "host",
         })),
-        getSession: vi.fn((id: string) => {
-          if (id === stored.id) return stored;
-          if (id === control.id) return control;
-          return undefined;
-        }),
+        getSession: vi.fn((id: string) => (id === stored.id ? stored : undefined)),
       },
       sessions: { mobileRenderer: new MobileRendererRegistry() },
       sessionRuntimes: { getCatchUp, awaitsNextTurn: vi.fn(async () => false) },
@@ -1604,10 +1576,6 @@ describe("sessions module", () => {
       {
         path: "/sessions/stopped-1/events",
         session: stored,
-      },
-      {
-        path: "/control-sessions/control-1/events",
-        session: control,
       },
     ];
     for (const testCase of cases) {
@@ -1630,7 +1598,6 @@ describe("sessions module", () => {
       });
     }
     expect(getCatchUp).toHaveBeenCalledWith("stopped-1", 7);
-    expect(getCatchUp).toHaveBeenCalledWith("control-1", 7);
     expect(ensureSessionContextWindow).toHaveBeenCalledTimes(cases.length);
   });
 
@@ -1653,7 +1620,6 @@ describe("sessions module", () => {
     const paths = [
       "/workspaces/ws-1/sessions/missing/events",
       "/sessions/missing/events",
-      "/control-sessions/missing/events",
     ];
     for (const path of paths) {
       const res = makeResponse();

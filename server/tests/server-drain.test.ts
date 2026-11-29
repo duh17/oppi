@@ -235,9 +235,6 @@ describe("server drain admission", () => {
       const lifecycle = {
         resumeWorkspaceSession: async ({ session }: { session: Session }) =>
           ({ session: await after.manager.startSession(session.id, workspace) }) as never,
-        resumeControlConversation: async () => {
-          throw new Error("not a control conversation");
-        },
       };
       await resumeSessionsAfterRestart({
         storage: restarted,
@@ -326,9 +323,6 @@ describe("server drain admission", () => {
       lifecycle: {
         resumeWorkspaceSession: async ({ session }) =>
           ({ session: await manager.startSession(session.id, workspace) }) as never,
-        resumeControlConversation: async () => {
-          throw new Error("not a control conversation");
-        },
       },
       isActive: (sessionId) => manager.isActive(sessionId),
       deliver: (sessionId) => manager.restartHold.deliver(sessionId),

@@ -35,17 +35,14 @@ function store(options: {
 }
 
 describe("matchFocusedSessionStreamPath", () => {
-  it("matches workspace and control paths without conflating their scopes", () => {
+  it("matches only the workspace session stream path", () => {
     expect(matchFocusedSessionStreamPath("/workspaces/ws-1/sessions/session-1/stream")).toEqual({
       scope: "workspace",
       workspaceId: "ws-1",
       sessionId: "session-1",
     });
-    expect(matchFocusedSessionStreamPath("/control-sessions/control-1/stream")).toEqual({
-      scope: "control",
-      sessionId: "control-1",
-    });
-    expect(matchFocusedSessionStreamPath("/sessions/control-1/stream")).toBeNull();
+    expect(matchFocusedSessionStreamPath("/control-sessions/control-1/stream")).toBeNull();
+    expect(matchFocusedSessionStreamPath("/sessions/session-1/stream")).toBeNull();
   });
 
   it("URL-decodes stream ids and rejects malformed encoding", () => {
@@ -54,7 +51,7 @@ describe("matchFocusedSessionStreamPath", () => {
       workspaceId: "ws/1",
       sessionId: "sess 1",
     });
-    expect(matchFocusedSessionStreamPath("/control-sessions/%")).toBeNull();
+    expect(matchFocusedSessionStreamPath("/workspaces/%/sessions/s/stream")).toBeNull();
   });
 });
 
@@ -62,12 +59,11 @@ describe("admitSessionRoute", () => {
   const ws = workspace("ws-1");
   const owned = session({ id: "sess-1", workspaceId: "ws-1" });
   const foreign = session({ id: "sess-2", workspaceId: "ws-2" });
-  const conversation = session({
-    id: "control-conversation",
+  const workspaceless = session({
+    id: "stray",
     workspaceId: undefined,
-    serverDurable: { role: "control", conversationId: 4 },
+    serverDurable: { storeId: "stray", conversationId: 4 },
   });
-  const undeclared = session({ id: "stray", workspaceId: undefined });
 
   it("admits a workspace session and reports missing workspace, missing session, and wrong workspace", () => {
     const lookup = store({
@@ -111,39 +107,16 @@ describe("admitSessionRoute", () => {
     ).toEqual({ kind: "wrong-workspace" });
   });
 
-  it("admits Oppi Control sessions, not other sessions", () => {
-    const lookup = store({
-      sessions: {
-        "control-conversation": conversation,
-        "sess-1": owned,
-        stray: undeclared,
-      },
-    });
-
-    expect(
-      admitSessionRoute(lookup, { scope: "control", sessionId: "control-conversation" }),
-    ).toEqual({ kind: "ok", session: conversation });
-    expect(admitSessionRoute(lookup, { scope: "control", sessionId: "sess-1" })).toEqual({
-      kind: "not-control",
-    });
-    expect(admitSessionRoute(lookup, { scope: "control", sessionId: "stray" })).toEqual({
-      kind: "not-control",
-    });
-    expect(admitSessionRoute(lookup, { scope: "control", sessionId: "missing" })).toEqual({
-      kind: "session-missing",
-    });
-  });
-
-  it("admits any existing session on the generic family, including Oppi Control", () => {
-    const lookup = store({ sessions: { "control-1": conversation, "sess-1": owned } });
+  it("admits any existing session on the generic family, workspace-less included", () => {
+    const lookup = store({ sessions: { stray: workspaceless, "sess-1": owned } });
 
     expect(admitSessionRoute(lookup, { scope: "generic", sessionId: "sess-1" })).toEqual({
       kind: "ok",
       session: owned,
     });
-    expect(admitSessionRoute(lookup, { scope: "generic", sessionId: "control-1" })).toEqual({
+    expect(admitSessionRoute(lookup, { scope: "generic", sessionId: "stray" })).toEqual({
       kind: "ok",
-      session: conversation,
+      session: workspaceless,
     });
     expect(admitSessionRoute(lookup, { scope: "generic", sessionId: "missing" })).toEqual({
       kind: "session-missing",

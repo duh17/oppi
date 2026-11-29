@@ -171,7 +171,7 @@ struct SessionTouchedFileOrigin: Equatable {
 
     private func currentFile(_ path: String) -> (APIClient.CurrentFileOrigin, String) {
         switch route(path) {
-        case .hostFile(let hostPath): (.host(controlSessionId: nil), hostPath)
+        case .hostFile(let hostPath): (.host, hostPath)
         case .sessionRaw(let rawPath): (.session(sessionId: sessionId), rawPath)
         }
     }

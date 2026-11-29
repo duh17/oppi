@@ -161,13 +161,6 @@ final class SessionStore {
         session(id: sessionId)?.routeScope
     }
 
-    /// Declared Pi Control and the durable control conversation: global list only.
-    private func isGlobalControlListSession(_ session: Session) -> Bool {
-        let hasWorkspace = session.workspaceId?.isEmpty == false
-        guard !hasWorkspace else { return false }
-        return session.usesControlRoutes
-    }
-
     // ── Cross-server queries ──
 
     /// Sessions for a specific server (regardless of which is active).
@@ -542,13 +535,9 @@ final class SessionStore {
             targetWorkspaceIds: targetWorkspaceIds,
             summaries: incomingSummaries
         )
-        let incomingControlSessions = incomingSummaries.map(\.session).filter {
-            isGlobalControlListSession($0) && !isDeletedSessionTombstoned($0.id)
-        }
-
         var backing = sessions
         var didMutateBacking = false
-        for session in incomingForWorkspaces + incomingControlSessions {
+        for session in incomingForWorkspaces {
             didMutateBacking = merge(
                 session,
                 into: &backing,
@@ -570,14 +559,6 @@ final class SessionStore {
             preserveRecentWindow: preserveRecentWindow,
             keepUntargetedRows: false
         )
-        for session in incomingControlSessions {
-            _ = merge(
-                session,
-                into: &nextProjection,
-                preserveNewerLifecycle: true,
-                preserveRicherChangeStats: true
-            )
-        }
         nextProjection.sort {
             if $0.lastActivity != $1.lastActivity { return $0.lastActivity > $1.lastActivity }
             return $0.id < $1.id
@@ -605,8 +586,6 @@ final class SessionStore {
         let singleWorkspaceId = targetWorkspaceIds.count == 1 ? targetWorkspaceIds.first : nil
         return incomingSummaries.map(\.session).compactMap { session -> Session? in
             guard !isDeletedSessionTombstoned(session.id) else { return nil }
-            // The control conversation shares the global list, never a workspace catalog.
-            guard !session.isControlConversation else { return nil }
             var normalized = session
             if normalized.workspaceId == nil, let singleWorkspaceId {
                 normalized.workspaceId = singleWorkspaceId
@@ -899,24 +878,14 @@ final class SessionStore {
             merged.contextWindow = existing.contextWindow
         }
 
-        if merged.serverDurableRole == nil {
-            merged.serverDurableRole = existing.serverDurableRole
-        }
-        if merged.isControlConversation {
-            merged.workspaceId = nil
-            merged.workspaceName = nil
-        } else if merged.workspaceId == nil || merged.workspaceId?.isEmpty == true {
+        if merged.workspaceId == nil || merged.workspaceId?.isEmpty == true {
             merged.workspaceId = existing.workspaceId
         }
-        if !merged.isControlConversation,
-           merged.workspaceName == nil || merged.workspaceName?.isEmpty == true {
+        if merged.workspaceName == nil || merged.workspaceName?.isEmpty == true {
             merged.workspaceName = existing.workspaceName
         }
         if merged.model == nil || merged.model?.isEmpty == true {
             merged.model = existing.model
-        }
-        if merged.control == nil {
-            merged.control = existing.control
         }
         // Launch parents are immutable; a sparse update must not detach a child.
         if merged.parentSessionId == nil {

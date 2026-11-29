@@ -145,8 +145,7 @@ struct ProgramStatus: Sendable, Equatable, Codable {
 }
 
 /// Agent engine behind a managed session. Summaries carry `engine: "durable"`;
-/// full `Session` payloads mark the durable engine with `serverDurable`. The control
-/// conversation also carries `serverDurable.role: "control"` on both. Absent is classic.
+/// full `Session` payloads mark the durable engine with `serverDurable`. Absent is classic.
 enum SessionEngine: String, Codable, Sendable {
     case classic
     case durable
@@ -179,6 +178,7 @@ struct PiTuiMirrorSessionMetadata: Codable, Sendable, Equatable {
     var protocolVersion: Int?
 }
 
+/// What a guided composer (the Oppi bar, Create with Oppi, Edit with Session) sets up.
 enum ControlSessionDomain: String, Codable, Sendable {
     case agents
     case extensions
@@ -187,7 +187,7 @@ enum ControlSessionDomain: String, Codable, Sendable {
     case themes
     case workspaces
 
-    /// The kind of thing a control session creates or revises, as titles name it.
+    /// The kind of thing a guided session creates or revises, as titles name it.
     var title: String {
         switch self {
         case .agents: "Agent"
@@ -205,54 +205,6 @@ enum ControlSessionIntent: String, Codable, Sendable {
     case revise
 }
 
-/// Server-declared control-session metadata.
-///
-/// The server may add domains and intents this build does not know. A row with an
-/// unknown value must still decode (and stay a control session) so one new
-/// session never fails a whole session page. The wire strings are kept verbatim;
-/// `domain` and `intent` are nil when this build does not recognize them.
-struct ControlSessionMetadata: Codable, Sendable, Equatable {
-    let domainValue: String
-    let intentValue: String
-    let targetId: String?
-    let targetName: String?
-
-    var domain: ControlSessionDomain? { ControlSessionDomain(rawValue: domainValue) }
-    var intent: ControlSessionIntent? { ControlSessionIntent(rawValue: intentValue) }
-
-    init(
-        domain: ControlSessionDomain,
-        intent: ControlSessionIntent,
-        targetId: String?,
-        targetName: String?
-    ) {
-        domainValue = domain.rawValue
-        intentValue = intent.rawValue
-        self.targetId = targetId
-        self.targetName = targetName
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case domain, intent, targetId, targetName
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        domainValue = try container.decode(String.self, forKey: .domain)
-        intentValue = try container.decode(String.self, forKey: .intent)
-        targetId = try container.decodeIfPresent(String.self, forKey: .targetId)
-        targetName = try container.decodeIfPresent(String.self, forKey: .targetName)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(domainValue, forKey: .domain)
-        try container.encode(intentValue, forKey: .intent)
-        try container.encodeIfPresent(targetId, forKey: .targetId)
-        try container.encodeIfPresent(targetName, forKey: .targetName)
-    }
-}
-
 /// Presentation-only subset of immutable session launch metadata.
 /// Execution identity remains server-owned through Agent ID and version.
 struct SessionLaunchMetadata: Codable, Sendable, Equatable {
@@ -263,62 +215,14 @@ struct SessionLaunchMetadata: Codable, Sendable, Equatable {
 /// Selects the server route family for operations on a focused session.
 enum SessionRouteScope: Sendable, Hashable {
     case workspace(String)
-    case control
 
-    var workspaceId: String? {
-        guard case .workspace(let id) = self else { return nil }
-        return id
-    }
-
-    var composerDraftScopeID: String {
+    var workspaceId: String {
         switch self {
         case .workspace(let id): id
-        case .control: "__oppi_control__"
         }
     }
-}
 
-/// The first message of a control session: context only. The server's system
-/// prompt for the session owns the workflow, approval, and tool rules.
-enum ControlSessionStarterPrompt {
-    static func make(
-        domain: ControlSessionDomain,
-        intent: ControlSessionIntent,
-        targetId: String? = nil,
-        targetName: String? = nil,
-        targetPath: String? = nil,
-        workspaceId: String? = nil,
-        workspaceName: String? = nil,
-        userRequest: String? = nil
-    ) -> String {
-        let subject = switch domain {
-        case .agents: "saved Agent"
-        case .extensions: "Pi extension"
-        case .schedules: "Schedule"
-        case .skills: "Skill"
-        case .themes: "iOS theme"
-        case .workspaces: "Workspace"
-        }
-        var lines = ["Help the user \(intent == .create ? "create" : "revise") an Oppi \(subject)."]
-        if intent == .revise {
-            lines.append("Canonical target ID: \(targetId ?? "unknown")")
-            lines.append("Canonical target name: \(targetName ?? "unknown")")
-        }
-        if let workspaceId {
-            lines.append("Canonical workspace ID: \(workspaceId)")
-            lines.append("Canonical workspace name: \(workspaceName ?? "unknown")")
-        }
-        if let targetPath {
-            lines.append("Selected existing host file: \(targetPath)")
-        }
-        let request = userRequest?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let request, !request.isEmpty {
-            lines.append("")
-            lines.append("User request:")
-            lines.append(request)
-        }
-        return lines.joined(separator: "\n")
-    }
+    var composerDraftScopeID: String { workspaceId }
 }
 
 /// Session model matching server's `Session` type.
@@ -359,7 +263,6 @@ struct Session: Identifiable, Sendable, Equatable {
     var runtime: SessionRuntimeKind? = nil
     var supportsPersistingDefaults: Bool { runtime != .piTui }
     var mirror: PiTuiMirrorSessionMetadata? = nil
-    var control: ControlSessionMetadata? = nil
     var launch: SessionLaunchMetadata? = nil
     /// Launching session; the inbox groups session threads by this edge.
     var parentSessionId: String? = nil
@@ -372,27 +275,11 @@ struct Session: Identifiable, Sendable, Equatable {
 
     var engine: SessionEngine = .classic
 
-    /// `serverDurable.role` when the server sent one. `"control"` is the durable
-    /// control conversation. Unknown roles stay stored and are not a control route.
-    var serverDurableRole: String? = nil
+    /// A session on the durable engine: the list's ∞ and the chat title's Durable mark.
+    var showsDurableMark: Bool { engine == .durable }
 
-    /// Durable control conversation. Distinct from a declared Pi Control session (`control != nil`).
-    var isControlConversation: Bool { Self.isControlRole(serverDurableRole) }
-
-    /// A workspace session on the durable engine: the list's ∞ and the chat title's Durable
-    /// mark. Oppi Control is always durable, so the mark would say nothing there.
-    var showsDurableMark: Bool { engine == .durable && !isControlConversation }
-
-    /// The one definition of the durable control role, shared with `SessionSummary`.
-    static func isControlRole(_ role: String?) -> Bool { role == "control" }
-
-    /// Declared Pi Control or the durable control conversation. Does not require
-    /// `workspaceId == nil`; the server's extra no-workspace check is not mirrored.
-    var usesControlRoutes: Bool { control != nil || isControlConversation }
-
-    /// Route family from session fields alone; nil without control or a workspace id.
+    /// Route family from session fields alone; nil without a workspace id.
     var routeScope: SessionRouteScope? {
-        if usesControlRoutes { return .control }
         guard let workspaceId, !workspaceId.isEmpty else { return nil }
         return .workspace(workspaceId)
     }
@@ -489,15 +376,11 @@ struct SessionSummary: Sendable, Equatable {
     var runtime: SessionRuntimeKind? = nil
     var supportsPersistingDefaults: Bool { runtime != .piTui }
     var mirror: PiTuiMirrorSessionMetadata? = nil
-    var control: ControlSessionMetadata? = nil
     var agentId: String? = nil
     var agentIcon: IconChoice? = nil
     var parentSessionId: String? = nil
     var ephemeral: Bool?
     var engine: SessionEngine = .classic
-    var serverDurableRole: String? = nil
-    /// Same predicate as `Session.usesControlRoutes`: classic Pi Control metadata or the durable control role.
-    var usesControlRoutes: Bool { control != nil || Session.isControlRole(serverDurableRole) }
     var pendingAskCount: Int {
         didSet { hasPendingAskCount = true }
     }
@@ -532,12 +415,10 @@ struct SessionSummary: Sendable, Equatable {
             thinkingLevel: thinkingLevel,
             runtime: runtime,
             mirror: mirror,
-            control: control,
             launch: agentId.map { SessionLaunchMetadata(agentId: $0, agentIcon: agentIcon) },
             parentSessionId: parentSessionId,
             ephemeral: ephemeral,
-            engine: engine,
-            serverDurableRole: serverDurableRole
+            engine: engine
         )
     }
 }
@@ -567,13 +448,11 @@ extension SessionSummary {
         self.thinkingLevel = session.thinkingLevel
         self.runtime = session.runtime
         self.mirror = session.mirror
-        self.control = session.control
         self.agentId = session.launch?.agentId
         self.agentIcon = session.launch?.agentIcon
         self.parentSessionId = session.parentSessionId
         self.ephemeral = session.ephemeral
         self.engine = session.engine
-        self.serverDurableRole = session.serverDurableRole
         self.pendingAskCount = 0
         self.hasPendingAskCount = false
     }
@@ -585,7 +464,7 @@ private enum SessionWireCodingKeys: String, CodingKey {
     case programStatus
     case model, messageCount, tokens, cost, changeStats
     case contextTokens, contextWindow, firstMessage, lastMessage
-    case thinkingLevel, runtime, mirror, control, launch, agentId, agentIcon, parentSessionId, ephemeral, warnings
+    case thinkingLevel, runtime, mirror, launch, agentId, agentIcon, parentSessionId, ephemeral, warnings
     case pendingAskCount
     case engine, serverDurable
 }
@@ -618,7 +497,6 @@ private struct DecodedSessionWireFields {
     let thinkingLevel: String?
     let runtime: SessionRuntimeKind?
     let mirror: PiTuiMirrorSessionMetadata?
-    let control: ControlSessionMetadata?
     let launch: SessionLaunchMetadata?
     let agentId: String?
     let agentIcon: IconChoice?
@@ -626,7 +504,6 @@ private struct DecodedSessionWireFields {
     let ephemeral: Bool?
     let warnings: [String]?
     let engine: SessionEngine
-    let serverDurableRole: String?
 
     init(from container: KeyedDecodingContainer<SessionWireCodingKeys>) throws {
         id = try container.decode(String.self, forKey: .id)
@@ -653,7 +530,6 @@ private struct DecodedSessionWireFields {
         thinkingLevel = try container.decodeIfPresent(String.self, forKey: .thinkingLevel)
         runtime = try container.decodeIfPresent(SessionRuntimeKind.self, forKey: .runtime)
         mirror = try container.decodeIfPresent(PiTuiMirrorSessionMetadata.self, forKey: .mirror)
-        control = try container.decodeIfPresent(ControlSessionMetadata.self, forKey: .control)
         launch = try container.decodeIfPresent(SessionLaunchMetadata.self, forKey: .launch)
         agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
         agentIcon = try container.decodeIfPresent(IconChoice.self, forKey: .agentIcon)
@@ -663,9 +539,7 @@ private struct DecodedSessionWireFields {
             ?? container.decodeIfPresent(LaunchParentWire.self, forKey: .launch)?.parentSessionId
         ephemeral = try container.decodeIfPresent(Bool.self, forKey: .ephemeral)
         warnings = try container.decodeIfPresent([String].self, forKey: .warnings)
-        let serverDurable = try container.decodeIfPresent(ServerDurableWire.self, forKey: .serverDurable)
-        // A present non-string role fails the session. An absent role is not the control conversation.
-        serverDurableRole = serverDurable?.role
+        let serverDurable = try container.decodeIfPresent([String: JSONValue].self, forKey: .serverDurable)
         // Summaries name the engine; full sessions carry the `serverDurable` enrollment.
         // An unknown future engine is not durable, so it reads as classic.
         if let engineName = try container.decodeIfPresent(String.self, forKey: .engine) {
@@ -675,29 +549,6 @@ private struct DecodedSessionWireFields {
         } else {
             engine = .classic
         }
-    }
-}
-
-private struct ServerDurableWire: Codable {
-    var role: String?
-
-    init(role: String?) {
-        self.role = role
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        // Absent role stays nil. A present non-string role is malformed.
-        role = try container.decodeIfPresent(String.self, forKey: .role)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(role, forKey: .role)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case role
     }
 }
 
@@ -730,13 +581,11 @@ private extension DecodedSessionWireFields {
             thinkingLevel: thinkingLevel,
             runtime: runtime,
             mirror: mirror,
-            control: control,
             launch: presentationLaunch,
             parentSessionId: parentSessionId,
             ephemeral: ephemeral,
             warnings: warnings,
-            engine: engine,
-            serverDurableRole: serverDurableRole
+            engine: engine
         )
     }
 
@@ -800,16 +649,12 @@ extension Session: Codable {
         try c.encodeIfPresent(thinkingLevel, forKey: .thinkingLevel)
         try c.encodeIfPresent(runtime, forKey: .runtime)
         try c.encodeIfPresent(mirror, forKey: .mirror)
-        try c.encodeIfPresent(control, forKey: .control)
         try c.encodeIfPresent(launch, forKey: .launch)
         try c.encodeIfPresent(parentSessionId, forKey: .parentSessionId)
         try c.encodeIfPresent(ephemeral, forKey: .ephemeral)
         try c.encodeIfPresent(warnings, forKey: .warnings)
         if engine == .durable {
             try c.encode(engine, forKey: .engine)
-        }
-        if let serverDurableRole {
-            try c.encode(ServerDurableWire(role: serverDurableRole), forKey: .serverDurable)
         }
 
         try c.encode(createdAt.timeIntervalSince1970 * 1000, forKey: .createdAt)

@@ -982,18 +982,6 @@ struct ServerConnectionStreamTests {
         #expect(conn.makeDictationStreamClient() != nil)
     }
 
-    @Test func controlSessionStreamUsesControlURL() async {
-        let (conn, _) = await makeTestConnection(sessionId: "control-1")
-        conn.setSplitStreamCapabilitiesForTesting(sessionStream: true)
-
-        conn.prepareFocusedSessionStreamEndpointForTesting(
-            sessionId: "control-1",
-            routeScope: .control
-        )
-
-        #expect(conn.focusedStreamBinder.streamURL?.path == "/control-sessions/control-1/stream")
-    }
-
     @Test func mismatchedSteerRebindsBeforeEmittingFrame() async throws {
         let (conn, _) = await makeTestConnection(sessionId: "session-a")
         conn.setSplitStreamCapabilitiesForTesting(sessionStream: true)

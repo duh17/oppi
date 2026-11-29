@@ -140,7 +140,7 @@ struct WorkspaceSettingsLockTests {
         defer { close(screen) }
 
         screen.controller.openEditSession(
-            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", routeScope: .control)
+            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", workspaceId: "w1")
         )
 
         // swiftlint:disable:next empty_count - Leaves.count tallies leave events, not a collection
@@ -152,7 +152,7 @@ struct WorkspaceSettingsLockTests {
         defer { close(screen) }
 
         screen.controller.openEditSession(
-            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", routeScope: .control)
+            WorkspaceSessionNavTarget(serverId: Self.serverId, sessionId: "s1", workspaceId: "w1")
         )
 
         #expect(screen.leaves.count == 1)

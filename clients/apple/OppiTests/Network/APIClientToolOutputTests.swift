@@ -33,8 +33,8 @@ struct APIClientToolOutputTests {
         return (data, response)
     }
 
-    @Test(arguments: [SessionRouteScope.workspace("ws-1"), .control])
-    func sidecarRawRangeRequestsExactBytes(_ scope: SessionRouteScope) async throws {
+    @Test func sidecarRawRangeRequestsExactBytes() async throws {
+        let scope = SessionRouteScope.workspace("ws-1")
         let client = makeClient()
         defer { cleanup() }
         let bytes = Data([0xFF, 0xC3, 0x28, 0x1B])
@@ -44,8 +44,7 @@ struct APIClientToolOutputTests {
             #expect(request.httpMethod == "GET")
             #expect(request.url?.query == "full=true")
             #expect(request.value(forHTTPHeaderField: "Range") == "bytes=6-9")
-            #expect(request.url?.path == (scope == .control
-                ? "/control-sessions/s1/tool-output/tc-1" : "/workspaces/ws-1/sessions/s1/tool-output/tc-1"))
+            #expect(request.url?.path == "/workspaces/ws-1/sessions/s1/tool-output/tc-1")
             return (bytes, (try #require(HTTPURLResponse(url: (testUnwrap(request.url)), statusCode: 206, httpVersion: nil,
                 headerFields: ["Content-Range": "bytes 6-9/10"]))))
         }
@@ -88,7 +87,7 @@ struct APIClientToolOutputTests {
             return (data, (try #require(HTTPURLResponse(url: (testUnwrap(request.url)), statusCode: 200, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"]))))
         }
-        let access = SessionToolOutputAccess(apiClient: client, scope: .control, sessionId: "s1")
+        let access = SessionToolOutputAccess(apiClient: client, scope: .workspace("ws-1"), sessionId: "s1")
         let body = NativeFullScreenTerminalBody(
             content: "held preview\n",
             command: nil,
@@ -125,7 +124,7 @@ struct APIClientToolOutputTests {
                 headerFields: ["Content-Range": "bytes 0-0/1"]))))
         }
         do {
-            _ = try await client.getTerminalOutputRange(scope: .control, sessionId: "s1", toolCallId: "tc-1", range: 0..<1)
+            _ = try await client.getTerminalOutputRange(scope: .workspace("ws-1"), sessionId: "s1", toolCallId: "tc-1", range: 0..<1)
             Issue.record("Expected an invalid ranged response to fail")
         } catch {
             guard case APIError.invalidResponse = error else { Issue.record("Unexpected error: \(error)"); return }

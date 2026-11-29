@@ -115,7 +115,7 @@ struct GuidedControlComposerPresentationTests {
 
         #expect(model.configuration.targetName == "Renamed")
         #expect(model.request == "Keep this")
-        let prompt = model.makeLaunch(cleanRequest: "Keep this").request.prompt ?? ""
+        let prompt = model.makeLaunch(cleanRequest: "Keep this", sessionWorkspaceId: "w1").request.text
         #expect(prompt.contains("Renamed"))
     }
 
@@ -140,11 +140,11 @@ struct GuidedControlComposerPresentationTests {
         model.request = "Make it hourly"
 
         model.isDisabled = true
-        await model.createControlSession()
+        await model.createSession()
         #expect(model.error == nil, "a disabled bar must not reach the server")
 
         model.isDisabled = false
-        await model.createControlSession()
+        await model.createSession()
         #expect(model.error != nil, "the same request goes out once the bar is enabled (here it fails offline)")
         model.disappear()
     }

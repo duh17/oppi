@@ -39,7 +39,7 @@ const DROPPED_COLUMNS = [
 ];
 
 /** A classic Pi Control row as an old server stored it: `control` is no longer a Session field. */
-const CONTROL_SESSION: Session & { control: object } = {
+const CONTROL_SESSION: Session & { control: object; serverDurable: { role: string } } = {
   id: "sess-control",
   name: "Revise Sensei",
   status: "stopped",
@@ -385,14 +385,27 @@ describe("session_state_sessions columns-only migration", () => {
  * What a full read returned before, minus the stored workspace name. Pre-0.53 line counts
  * and their bookkeeping are dropped.
  */
-function expectedAfterMigration(legacy: Session & { control?: object }): Session {
-  const { workspaceName: _, control: __, ...session } = legacy;
+function expectedAfterMigration(
+  legacy: Session & { control?: object; serverDurable?: { role?: string } },
+): Session {
+  const { workspaceName: _, control: __, ...rest } = legacy;
+  // A durable Oppi Control row keeps its store and conversation; its role is no longer read.
+  const session: Session = rest.serverDurable
+    ? { ...rest, serverDurable: withoutRole(rest.serverDurable) }
+    : rest;
   if (!session.changeStats) return session;
   const { mutatingToolCalls, filesChanged, changedFiles } = session.changeStats;
   return {
     ...session,
     changeStats: { mutatingToolCalls, filesChanged, changedFiles },
   };
+}
+
+function withoutRole(
+  binding: NonNullable<Session["serverDurable"]> & { role?: string },
+): Session["serverDurable"] {
+  const { role: _, ...kept } = binding;
+  return kept;
 }
 
 /** The table as the previous server wrote it, after the dead-schema cleanup. */

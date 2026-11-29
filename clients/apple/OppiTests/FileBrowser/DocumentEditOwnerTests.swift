@@ -558,7 +558,7 @@ struct DocumentEditOwnerTests {
             capability: capability,
             readSpy: spy,
             resolve: { location in
-                #expect(location.origin == .host(controlSessionId: nil))
+                #expect(location.origin == .host)
                 return .readOnly(reason: "protected")
             }
         )

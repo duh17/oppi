@@ -420,8 +420,8 @@ export interface ResolvedCurrentFile {
 }
 
 export type CurrentFileOrigin =
-  /** Absolute, `~`, and local `file://` paths; relative paths need `cwd`. */
-  | { kind: "host"; cwd?: () => string | null; homeDir?: string }
+  /** Absolute, `~`, and local `file://` paths. */
+  | { kind: "host"; homeDir?: string }
   /** Workspace or workspace-session root: worktree, host mount, or sandbox mount. */
   | { kind: "workspace"; workspace: Workspace; root: string }
   /** An editable Skill's directory; only Skill-relative paths inside it resolve. */
@@ -507,14 +507,7 @@ function resolveHostOriginPath(
   origin: Extract<CurrentFileOrigin, { kind: "host" }>,
   requestedPath: string,
 ): string | null {
-  const exact = expandExactHostPath(requestedPath, { homeDir: origin.homeDir });
-  if (exact) return exact;
-  if (!origin.cwd || !requestedPath || requestedPath.includes("\0")) return null;
-  if (requestedPath.startsWith("~") || requestedPath.toLowerCase().startsWith("file:")) {
-    return null;
-  }
-  const cwd = origin.cwd();
-  return cwd ? resolve(cwd, requestedPath) : null;
+  return expandExactHostPath(requestedPath, { homeDir: origin.homeDir });
 }
 
 /** Host workspaces: auth is the gate, so absolute, `~`, and `..` paths resolve. */

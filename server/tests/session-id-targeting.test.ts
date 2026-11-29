@@ -122,53 +122,6 @@ describe("session targeting uses Pi-native Session.id", () => {
       expect(startSession).toHaveBeenCalledWith(PI_SESSION_ID, expect.anything());
     });
 
-    it("GET /control-sessions/:id looks up Session.id only", async () => {
-      const session = makeSession({
-        workspaceId: undefined,
-        serverDurable: { storeId: "control-1", role: "control" },
-      });
-      const getSession = vi.fn((id: string) => (id === session.id ? session : undefined));
-      const ctx = {
-        sessions: { mobileRenderer: new MobileRendererRegistry() },
-        storage: {
-          getSession,
-          getDataDir: vi.fn(() => dataDir),
-        },
-        sessionRuntimes: {
-          refreshSessionState: vi.fn(async () => undefined),
-        },
-        ensureSessionContextWindow: vi.fn((value: Session) => value),
-      } as unknown as RouteContext;
-      const dispatch = createSessionRoutes(ctx, createRouteHelpers());
-
-      const getRes = makeResponse();
-      expect(
-        await dispatch({
-          method: "GET",
-          path: `/control-sessions/${PI_SESSION_ID}`,
-          url: new URL(`http://localhost/control-sessions/${PI_SESSION_ID}`),
-          req: makeRequest() as never,
-          res: getRes as never,
-        }),
-      ).toBe(true);
-      expect(getRes.statusCode).toBe(200);
-      expect(JSON.parse(getRes.body).session.id).toBe(PI_SESSION_ID);
-      expect(getSession).toHaveBeenCalledWith(PI_SESSION_ID);
-
-      const wrapperRes = makeResponse();
-      expect(
-        await dispatch({
-          method: "GET",
-          path: `/control-sessions/${WRAPPER_ID}`,
-          url: new URL(`http://localhost/control-sessions/${WRAPPER_ID}`),
-          req: makeRequest() as never,
-          res: wrapperRes as never,
-        }),
-      ).toBe(true);
-      expect(wrapperRes.statusCode).toBe(404);
-      expect(getSession).toHaveBeenCalledWith(WRAPPER_ID);
-    });
-
     it("does not resolve a leftover wrapper id or piSessionId alias", async () => {
       const session = makeSession();
       const getSession = vi.fn((id: string) => (id === session.id ? session : undefined));

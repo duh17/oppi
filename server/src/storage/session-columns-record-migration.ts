@@ -16,9 +16,10 @@ export const SESSION_COLUMNS_RECORD_MIGRATION_KEY = "session_state_columns_recor
 /**
  * `session_state_sessions` after this migration: the typed columns are the only record of a
  * session. Conversation stats the list shows but never filters or sorts on in SQL live in one
- * `summary_json` cache column. The durable binding is three columns so `(store, conversation)`
- * is an indexed lookup. The workspace name is not stored; readers resolve it from the workspace
- * store.
+ * `summary_json` cache column. The durable binding is columns so `(store, conversation)` is an
+ * indexed lookup. The workspace name is not stored; readers resolve it from the workspace
+ * store. `durable_role` and `control_json` are inert: nothing reads or writes them since Oppi
+ * Control was removed, and dropping them needs a schema migration.
  */
 export function createSessionStateSessionsTable(db: SqliteDatabase, table: string): void {
   db.exec(`

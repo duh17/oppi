@@ -518,11 +518,7 @@ extension ChatViewController {
         // The async sessionManager.connect() task starts shortly after appear,
         // but users can tap toolbar controls before that task has a chance to
         // refocus the connection on this session.
-        connection.prepareForSessionReentry(
-            sessionId,
-            workspaceIdHint: workspaceIdHint,
-            routeScope: focusedRouteScope
-        )
+        connection.prepareForSessionReentry(sessionId, workspaceIdHint: workspaceIdHint)
 
         sessionManager.markAppeared()
         sessionManager.claimFocusOnAppear(connection: connection, sessionStore: sessionStore)

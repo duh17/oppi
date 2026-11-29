@@ -72,12 +72,10 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
  * append them through Pi's resource loader; durable sessions render them as one `project-context`
  * section, ahead of their instructions.
  *
- * - The docs and CLI hints reach host sessions only: a sandbox prompt never names host paths, and
- *   an Oppi Control prompt already names both. Both are opt-in (`oppiDocsPrompt`,
- *   `oppiCliPrompt`): only a saved `enabled: true` adds one.
- * - Oppi Control sessions have no workspace prompt.
- * - The guide follows its setting in every managed session, Oppi Control included, but never
- *   after a saved Agent's replacement prompt. A terminal-owned session gets only the workspace
+ * - The docs and CLI hints reach host sessions only: a sandbox prompt never names host paths.
+ *   Both are opt-in (`oppiDocsPrompt`, `oppiCliPrompt`): only a saved `enabled: true` adds one.
+ * - The guide follows its setting in every managed session, but never after a saved Agent's
+ *   replacement prompt. A terminal-owned session gets only the workspace
  *   prompt.
  * - A sandbox session that offers host-side tools (an opted-in host extension's) is told first
  *   which of its tools run on the host.
@@ -85,7 +83,7 @@ export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): strin
  * Each append is named, so the Context panel can say which part of the prompt is which.
  */
 export function oppiAppendSystemPrompt(options: {
-  target: "host" | "sandbox" | "control" | "terminal";
+  target: "host" | "sandbox" | "terminal";
   promptHints: Pick<ServerConfig, "oppiDocsPrompt" | "oppiCliPrompt"> | undefined;
   workspacePrompt: string | undefined;
   /** The Mobile Output Guide setting. */
@@ -113,8 +111,7 @@ export function oppiAppendSystemPrompt(options: {
     const cli = options.promptText?.("cli-hint") ?? OPPI_CLI_SYSTEM_PROMPT_HINT;
     if (cli) prompts.push({ part: "cli-hint", text: cli });
   }
-  if (workspacePrompt && target !== "control")
-    prompts.push({ part: "workspace", text: workspacePrompt });
+  if (workspacePrompt) prompts.push({ part: "workspace", text: workspacePrompt });
   if (options.mobileOutputGuide && target !== "terminal" && !options.replace) {
     const guide = options.promptText?.("output-guide") ?? buildMobileOutputGuide();
     if (guide) prompts.push({ part: "output-guide", text: guide });

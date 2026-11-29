@@ -11,7 +11,7 @@ enum HostFileScreen {
         guard let serverId = connection.currentServerId else { return nil }
         if let api = connection.apiClient,
            case .editable(let identity, _, _) = await api.resolveFileForEditing(
-               FileEditLocation(serverId: serverId, origin: .host(controlSessionId: nil), path: path)
+               FileEditLocation(serverId: serverId, origin: .host, path: path)
            ),
            case .skill(let skillId) = identity.owner {
             return ServerSkillFileViewController(

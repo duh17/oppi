@@ -391,8 +391,8 @@ enum ResourceReferenceMatch: Hashable, Sendable {
     var choiceLabel: String {
         switch self {
         case .session(let session):
-            let workspace = session.workspaceName ?? "Oppi Control"
-            return "Session: \(session.displayName) — \(workspace) on \(serverLabel(name: session.serverName, id: session.serverID))"
+            let workspace = session.workspaceName.map { " — \($0)" } ?? ""
+            return "Session: \(session.displayName)\(workspace) on \(serverLabel(name: session.serverName, id: session.serverID))"
         case .workspaceFile(let file):
             let fileName = (file.path as NSString).lastPathComponent
             return "File: \(fileName) — \(file.workspaceName) on \(serverLabel(name: file.serverName, id: file.serverID))"
@@ -457,7 +457,7 @@ enum ResourceReferenceFileLookupPolicy {
 
 enum ResourceReferenceTapScope {
     /// Workspace-relative taps stay scoped to the rendered chat.
-    /// Host-file taps only need the source server, so control chats still work.
+    /// Host-file taps only need the source server.
     static func matches(
         _ reference: ResourceReference,
         serverID: String?,

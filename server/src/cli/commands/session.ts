@@ -21,7 +21,6 @@ import { inferWorkspaceIdFromCwdForCli, resolveWorkspaceIdForCli } from "../reso
 import { resolveThinkingFromFlags, resolveToolPolicyFromFlags } from "../launch-flags.js";
 import { resolveModelFlagForCli } from "../model-resolution.js";
 import { createLocalApiCommandContext, handleModelResolvingCliError } from "../command-support.js";
-import { isControlConversation } from "../../control-session.js";
 import {
   assertNotSelfTargetingSession,
   callerSessionIdFromEnvironment,
@@ -779,16 +778,8 @@ async function resolveSessionScopedPath(
   call: SessionListApiCall,
   suffix: string,
 ): Promise<string> {
-  const result = await call<{ session?: Partial<Session> }>(`/sessions/${encodeURIComponent(id)}`);
-  const session = result.session;
-  const workspaceId = session?.workspaceId?.trim();
-  if (workspaceId) {
-    return `/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(id)}${suffix}`;
-  }
-  if (session && isControlConversation({ serverDurable: session.serverDurable })) {
-    return `/control-sessions/${encodeURIComponent(id)}${suffix}`;
-  }
-  throw new Error("Session has no workspaceId");
+  const workspaceId = await resolveSessionWorkspaceId(id, call);
+  return `/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(id)}${suffix}`;
 }
 
 function savedAgentReference(agent: string | undefined): string | undefined {

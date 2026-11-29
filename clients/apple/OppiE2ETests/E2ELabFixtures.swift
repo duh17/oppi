@@ -112,8 +112,13 @@ extension E2ETestCase {
         var failures: [(id: String, reason: String)] = []
         var orphans: [String] = []
         for session in surplus.sessions {
-            let path = session.workspaceId.map { "/workspaces/\($0)/sessions/\(session.id)" }
-                ?? "/control-sessions/\(session.id)"
+            // A workspace-less session has no delete route: an orphan, as one whose workspace is gone.
+            guard let workspaceId = session.workspaceId else {
+                E2ELabBaseline.undeletable.insert(session.id)
+                orphans.append(session.id)
+                continue
+            }
+            let path = "/workspaces/\(workspaceId)/sessions/\(session.id)"
             do {
                 _ = try e2eLabAPIJSON(method: "DELETE", path: path)
             } catch E2ELabAPIError.httpStatus(404, let body) where !body.contains("Workspace not found") {

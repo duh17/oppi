@@ -6,7 +6,7 @@ import Observation
 /// the server. Every default matches the rich row Oppi has always shown.
 ///
 /// Optional built-in facts keep one fixed order. Status, privacy, context
-/// (workspace, worktree, terminal, Oppi Control), questions, unread completion,
+/// (workspace, worktree, terminal), questions, unread completion,
 /// search snippets, and Thread access are not optional.
 struct SessionRowDisplay: Equatable, Codable, Sendable {
     var showsModel = true

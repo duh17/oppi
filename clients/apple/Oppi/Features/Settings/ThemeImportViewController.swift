@@ -1,7 +1,7 @@
 import UIKit
 
 /// Custom Themes: the server's themes. Tap one to import and apply it, edit
-/// one with an Oppi control session (swipe or touch and hold), or describe a
+/// one in a session (swipe or touch and hold), or describe a
 /// new one in the guided composer, as Agents and Schedules do. An import is a
 /// copy saved on this device.
 ///

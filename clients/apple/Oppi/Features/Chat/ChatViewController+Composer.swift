@@ -870,7 +870,6 @@ extension ChatViewController {
         let (promptText, context) = ReviewCommentsTextFallback.prompt(
             text: originalInputText,
             context: reviewComments.contextItems(
-                pathFormatting: reviewCommentPathFormatting,
                 currentSourceRevision: { comment in
                     SemanticCommentFreshness.currentRevision(for: comment, timelineItems: timelineItems)
                 }

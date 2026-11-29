@@ -183,6 +183,9 @@ final class OppiPromptTextsViewController: ListScreenController<
                         targetName: title,
                         sourceLabel: (text?.path as NSString?)?.lastPathComponent ?? "",
                         sourcePath: text?.path ?? "",
+                        // The session edits Oppi's own file for the text, which a default
+                        // text has yet to create.
+                        targetPath: text?.path,
                         // As Pi's SYSTEM.md: a text that is still Oppi's default reads as an
                         // editable document whose editor starts from that default, so the first
                         // real edit creates the file and leaving it alone writes nothing.

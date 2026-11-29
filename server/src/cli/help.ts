@@ -1677,7 +1677,7 @@ const HELP_TOPICS: HelpTopic[] = [
   {
     path: ["session", "resume"],
     title: "Resume session",
-    summary: "Resume a stopped workspace or Oppi Control session through the local API.",
+    summary: "Resume a stopped workspace session through the local API.",
     usage: "oppi session resume <id> [--json]",
     arguments: [{ name: "<id>", summary: "session id or unique prefix" }],
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
@@ -2308,7 +2308,7 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi extensions list [--json]",
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
-      "One row per classic Pi extension and per plugin; a Pi package with both is one row under its classic ID. Oppi's built-ins are listed, the core ones marked required, Oppi Control's included.",
+      "One row per classic Pi extension and per plugin; a Pi package with both is one row under its classic ID. Oppi's built-ins are listed, the core ones marked required.",
       "JSON data: extensions, the rows of GET /server/resources/extensions?plugins=true (without the flag, rows that are only a plugin are left out): id, name, state (on, off, error), loadError, warnings (a removed or replaced built-in says so here), kinds (plugin, pi-extension), source (built-in, owner), and for a plugin, plugin: extension, required, enabled, runtimes, tools, hooks, sections, wraps, tasks, loadError, kept. pluginsUnavailable, when present, says why no plugin could be listed.",
     ],
     examples: [{ command: "oppi extensions list --json" }],
@@ -2348,7 +2348,7 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi extensions remove <name|id> [--json]",
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
-      "Names a row as enable does. Writes the plugin's name to experimental.durableExtensions.removed in the server config and reloads the plugins: its tools, prompt sections, and tasks leave every session, and a saved Agent that names it starts without it. Oppi Control needs oppi-control; Live Voice calls work without oppi-live-voice but have no speak tool.",
+      "Names a row as enable does. Writes the plugin's name to experimental.durableExtensions.removed in the server config and reloads the plugins: its tools, prompt sections, and tasks leave every session, and a saved Agent that names it starts without it. Live Voice calls work without oppi-live-voice but have no speak tool.",
       "The core built-ins (plugin.required in the list) and your own plugins cannot be removed; uninstall your own package instead.",
     ],
     examples: [{ command: "oppi extensions remove oppi-sql-explorer" }],

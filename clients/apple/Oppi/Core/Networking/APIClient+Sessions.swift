@@ -89,12 +89,7 @@ extension APIClient {
     }
 
     func focusedSessionPath(scope: SessionRouteScope, sessionId: String) -> String {
-        switch scope {
-        case .workspace(let workspaceId):
-            return "/workspaces/\(workspaceId)/sessions/\(sessionId)"
-        case .control:
-            return "/control-sessions/\(sessionId)"
-        }
+        "/workspaces/\(scope.workspaceId)/sessions/\(sessionId)"
     }
 
     /// Fetch sequenced durable session events after `since` for reconnect catch-up.
@@ -541,38 +536,6 @@ extension APIClient {
         return try JSONDecoder().decode(CreateSessionResponse.self, from: data)
     }
 
-    /// Body of `POST /control-sessions`. The prompt carries the target, request,
-    /// and staged review comments; the server delivers it once per launch key.
-    struct CreateControlSessionRequest: Codable, Sendable {
-        let prompt: String
-        /// Staged comments the server renders before `prompt` for the model only.
-        let context: [PromptContextItem]?
-        let name: String?
-        let model: String?
-        let thinking: ThinkingLevel?
-        let launchIdempotencyKey: String?
-
-        init(
-            prompt: String,
-            context: [PromptContextItem]? = nil,
-            name: String? = nil,
-            model: String? = nil,
-            thinking: ThinkingLevel? = nil,
-            launchIdempotencyKey: String? = nil
-        ) {
-            self.prompt = prompt
-            self.context = context
-            self.name = name
-            self.model = model
-            self.thinking = thinking
-            self.launchIdempotencyKey = launchIdempotencyKey
-        }
-    }
-
-    func createControlSession(_ request: CreateControlSessionRequest) async throws -> CreateSessionResponse {
-        try await post("/control-sessions", body: request, as: CreateSessionResponse.self)
-    }
-
     /// Response from session creation. Includes `prompted` when a prompt was provided.
     struct CreateSessionResponse: Decodable, Sendable {
         let session: Session
@@ -727,10 +690,7 @@ extension APIClient {
     }
 
     private func internalURLPathSegments(scope: SessionRouteScope, sessionId: String) -> [String] {
-        switch scope {
-        case .workspace(let workspaceId): ["workspaces", workspaceId, "sessions", sessionId, "internal-url"]
-        case .control: ["control-sessions", sessionId, "internal-url"]
-        }
+        ["workspaces", scope.workspaceId, "sessions", sessionId, "internal-url"]
     }
 
     /// List files touched (written/edited) by a specific session.

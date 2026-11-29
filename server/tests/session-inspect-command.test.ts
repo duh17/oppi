@@ -126,20 +126,16 @@ describe("session inspect command contract", () => {
     ]);
   });
 
-  it("uses the control-session outline route for workspace-less sessions", async () => {
+  it("refuses an outline for a workspace-less session, which has no outline route", async () => {
     const paths: string[] = [];
-    const result = await inspectSession("control/1", [], { view: "summary" }, (async <T>(
-      path: string,
-    ) => {
-      paths.push(path);
-      if (path === "/sessions/control%2F1") {
-        return { session: { id: "control/1", name: "Control" } } as T;
-      }
-      return { outline: { entries: [{ id: "u1", kind: "user", summary: "status" }] } } as T;
-    }) as ApiCall);
+    await expect(
+      inspectSession("former/1", [], { view: "summary" }, (async <T>(path: string) => {
+        paths.push(path);
+        return { session: { id: "former/1", name: "Oppi Control" } } as T;
+      }) as ApiCall),
+    ).rejects.toThrow("Session has no workspaceId");
 
-    expect(paths).toEqual(["/sessions/control%2F1", "/control-sessions/control%2F1/trace-outline"]);
-    expect(result.summary).toMatchObject({ sessionId: "control/1", workspaceId: undefined });
+    expect(paths).toEqual(["/sessions/former%2F1"]);
   });
 
   it("returns stable JSON shapes for summary and detailed views", async () => {

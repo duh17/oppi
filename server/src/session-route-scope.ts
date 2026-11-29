@@ -1,4 +1,3 @@
-import { isControlConversation } from "./control-session.js";
 import type { Session, Workspace } from "./types.js";
 
 /**
@@ -16,36 +15,28 @@ export type SessionRouteStore = {
 
 export type SessionRouteScope =
   | { scope: "workspace"; workspaceId: string; sessionId: string }
-  | { scope: "control"; sessionId: string }
   | { scope: "generic"; sessionId: string };
 
-export type FocusedSessionStreamPath = Exclude<SessionRouteScope, { scope: "generic" }>;
+export type FocusedSessionStreamPath = Extract<SessionRouteScope, { scope: "workspace" }>;
 
 export type SessionRouteAdmission =
   | { kind: "ok"; session: Session; workspace?: Workspace }
   | { kind: "workspace-missing" }
   | { kind: "session-missing" }
-  | { kind: "wrong-workspace" }
-  | { kind: "not-control" };
+  | { kind: "wrong-workspace" };
 
 export function matchFocusedSessionStreamPath(path: string): FocusedSessionStreamPath | null {
   const workspaceMatch = path.match(/^\/workspaces\/([^/]+)\/sessions\/([^/]+)\/stream$/);
-  const controlMatch = path.match(/^\/control-sessions\/([^/]+)\/stream$/);
+  if (!workspaceMatch) return null;
   try {
-    if (workspaceMatch) {
-      return {
-        scope: "workspace",
-        workspaceId: decodeURIComponent(workspaceMatch[1]),
-        sessionId: decodeURIComponent(workspaceMatch[2]),
-      };
-    }
-    if (controlMatch) {
-      return { scope: "control", sessionId: decodeURIComponent(controlMatch[1]) };
-    }
+    return {
+      scope: "workspace",
+      workspaceId: decodeURIComponent(workspaceMatch[1]),
+      sessionId: decodeURIComponent(workspaceMatch[2]),
+    };
   } catch {
     return null;
   }
-  return null;
 }
 
 type SessionMissing = { kind: "session-missing" };
@@ -64,10 +55,6 @@ export function admitSessionRoute(
   | { kind: "workspace-missing" }
   | SessionMissing
   | { kind: "wrong-workspace" };
-export function admitSessionRoute(
-  store: SessionRouteStore,
-  route: Extract<SessionRouteScope, { scope: "control" }>,
-): { kind: "ok"; session: Session } | SessionMissing | { kind: "not-control" };
 export function admitSessionRoute(
   store: SessionRouteStore,
   route: Extract<SessionRouteScope, { scope: "generic" }>,
@@ -97,8 +84,5 @@ export function admitSessionRoute(
 
   const session = store.getSession(route.sessionId);
   if (!session) return { kind: "session-missing" };
-  if (route.scope === "control" && !isControlConversation(session)) {
-    return { kind: "not-control" };
-  }
   return { kind: "ok", session };
 }

@@ -12,7 +12,6 @@ import {
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { RuntimeDisconnectedError, type RuntimeCommand } from "./agent-runtime-transport.js";
-import { isControlConversation, newControlSessionRow } from "./control-session.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import {
   canResumeStoppedMirrorAsOppi,
@@ -52,9 +51,6 @@ import {
   workspaceHasPendingWorktreeClaim,
   WorkspaceWorktreeError,
 } from "./worktrees.js";
-
-const CONTROL_LAUNCH_LEASE_OWNER = "control-session-create";
-const CONTROL_LAUNCH_LEASE_TTL_MS = 2 * 60_000;
 
 const log = createLogger({ base: { component: "session_lifecycle" } });
 
@@ -125,7 +121,7 @@ export interface CreateWorkspaceSessionResult {
 export function canResumeAfterServerRestart(session: Session): boolean {
   if (session.ephemeral) return false;
   if (session.runtime === "pi-tui") return false;
-  return session.workspaceId !== undefined || isControlConversation(session);
+  return session.workspaceId !== undefined;
 }
 
 export class SessionLifecycleError extends HttpStatusError {
@@ -275,218 +271,6 @@ export class SessionLifecycleService {
     };
   }
 
-  /**
-   * Create a durable Oppi Control session (`serverDurable.role: "control"`, its own store) on
-   * every server, whether or not `experimental.serverDurable` is on, and deliver its first
-   * prompt when the request has one. The row is saved as `launching` before the start, so a
-   * replay of the same launch key finds it and never delivers the prompt twice. Classic Pi
-   * Control sessions are no longer created; existing ones still resume.
-   */
-  async createControlSession(params: {
-    name?: string;
-    model?: string;
-    thinking?: string;
-    prompt?: string;
-    /** Places from panes, sent with the prompt (`prompt-context.ts`). */
-    context?: PromptContextItem[];
-    idempotencyKey?: string;
-  }): Promise<CreateWorkspaceSessionResult> {
-    const now = Date.now();
-    const requestedModel = params.model?.trim() || undefined;
-    const idempotencyKey = params.idempotencyKey?.trim() || undefined;
-    if (idempotencyKey) {
-      const existing = this.deps.storage.findSessionByLaunchIdempotencyKey(idempotencyKey);
-      if (existing) return this.existingControlLaunch(existing, params.prompt, params.context);
-    }
-    const session = newControlSessionRow({
-      now,
-      name: params.name?.trim() || "Oppi Control",
-      status: "ready",
-      model: requestedModel,
-      thinking: params.thinking,
-      launch: {
-        ...(requestedModel ? { modelPolicy: "required" as const } : {}),
-        status: "launching",
-        requestedAt: now,
-        ...(idempotencyKey
-          ? {
-              idempotencyKey,
-              lease: {
-                owner: CONTROL_LAUNCH_LEASE_OWNER,
-                acquiredAt: now,
-                expiresAt: now + CONTROL_LAUNCH_LEASE_TTL_MS,
-              },
-            }
-          : {}),
-      },
-    });
-    try {
-      this.deps.storage.saveSession(session);
-    } catch (error) {
-      const existing = idempotencyKey
-        ? this.deps.storage.findSessionByLaunchIdempotencyKey(idempotencyKey)
-        : undefined;
-      if (existing) return this.existingControlLaunch(existing, params.prompt, params.context);
-      throw error;
-    }
-    const createdSession = this.deps.ensureSessionContextWindow({ ...session });
-    return this.finishControlLaunch(
-      session,
-      params.prompt,
-      createdSession,
-      "created",
-      params.context,
-    );
-  }
-
-  private async existingControlLaunch(
-    existing: Session,
-    requestedPrompt: string | undefined,
-    context: PromptContextItem[] | undefined,
-  ): Promise<CreateWorkspaceSessionResult> {
-    if (!isControlConversation(existing)) {
-      throw new SessionLifecycleError(
-        "Control-session idempotency key belongs to a different session scope",
-        409,
-      );
-    }
-    const launch = existing.launch;
-    if (launch?.status === "launching") {
-      // `launching` is deliberately conservative. A process can die after Pi
-      // accepts the prompt but before the delivered receipt is saved, and the
-      // current persistence boundary cannot distinguish that from a pre-send
-      // crash. Expiry releases contention, not permission to duplicate a turn.
-      const leaseIsActive = launch.lease && launch.lease.expiresAt > Date.now();
-      throw new SessionLifecycleError(
-        leaseIsActive ? "launch_in_progress" : "launch_delivery_unknown",
-        409,
-      );
-    }
-    const shouldDispatchPersistedPrompt =
-      Boolean(requestedPrompt?.trim()) && launch?.promptDispatch === "not_sent";
-    if (shouldDispatchPersistedPrompt) {
-      const now = Date.now();
-      if (launch?.lease && launch.lease.expiresAt > now) {
-        throw new SessionLifecycleError("launch_in_progress", 409);
-      }
-      const recovered = this.deps.storage.claimSessionLaunchRecovery(
-        existing,
-        CONTROL_LAUNCH_LEASE_OWNER,
-        now,
-        CONTROL_LAUNCH_LEASE_TTL_MS,
-      );
-      if (!recovered) throw new SessionLifecycleError("launch_in_progress", 409);
-      const createdSession = this.deps.ensureSessionContextWindow(recovered);
-      return this.finishControlLaunch(
-        recovered,
-        requestedPrompt,
-        createdSession,
-        "existing",
-        context,
-      );
-    }
-    const session = this.deps.ensureSessionContextWindow(existing);
-    return {
-      session,
-      createdSession: session,
-      ...(requestedPrompt?.trim()
-        ? { prompted: existing.launch?.promptDispatch === "delivered" }
-        : {}),
-      launchKind: "existing",
-    };
-  }
-
-  private async finishControlLaunch(
-    session: Session,
-    requestedPrompt: string | undefined,
-    createdSession: Session,
-    launchKind: "created" | "existing",
-    context?: PromptContextItem[],
-  ): Promise<CreateWorkspaceSessionResult> {
-    const launch = session.launch;
-    if (!launch) throw new SessionLifecycleError("Control session launch metadata is unavailable");
-    const prompt = requestedPrompt?.trim();
-    if (!prompt) {
-      session.launch = {
-        ...launch,
-        status: "accepted",
-        promptDispatch: "not_sent",
-        completedAt: Date.now(),
-        lease: undefined,
-      };
-      this.deps.storage.saveSession(session);
-      return {
-        session: this.deps.ensureSessionContextWindow(session),
-        createdSession,
-        launchKind,
-      };
-    }
-
-    const turnId = launch.idempotencyKey ? `control-launch:${launch.idempotencyKey}` : undefined;
-    try {
-      await this.deps.sessions.startSession(session.id, undefined);
-      await this.deps.sessions.sendPrompt(session.id, prompt, {
-        ...(context ? { context } : {}),
-        ...(turnId ? { clientTurnId: turnId, requestId: turnId } : {}),
-      });
-    } catch (error: unknown) {
-      // SessionManager resolves sendPrompt only after authoritative preflight
-      // acceptance. Errors here are therefore safe to persist as retryable.
-      const failed = this.liveRow(session);
-      if (isRequiredModelUnavailableError(error)) applyLifecycle(failed, "launch_failed");
-      failed.launch = {
-        ...launch,
-        status: "failed",
-        promptDispatch: "not_sent",
-        promptError: error instanceof Error ? error.message : String(error),
-        completedAt: Date.now(),
-        lease: undefined,
-      };
-      this.deps.storage.saveSession(failed);
-      return {
-        session: this.deps.ensureSessionContextWindow(failed),
-        createdSession,
-        prompted: false,
-        launchKind,
-      };
-    }
-
-    // Do not catch this save with prompt preflight failures. If persistence
-    // fails after acceptance, the durable row remains `launching`; recovery
-    // must conservatively refuse redispatch because acceptance is ambiguous.
-    const started = this.liveRow(session);
-    started.firstMessage = prompt.slice(0, 200);
-    started.launch = {
-      ...launch,
-      status: "accepted",
-      promptDispatch: "delivered",
-      completedAt: Date.now(),
-      lease: undefined,
-    };
-    this.deps.storage.saveSession(started);
-    const summarySession = this.deps.ensureSessionContextWindow(started);
-    return {
-      session: summarySession,
-      createdSession,
-      summarySession,
-      prompted: true,
-      launchKind,
-    };
-  }
-
-  /**
-   * The row a launch outcome is written to after a start: the runtime's live copy, which later
-   * persists of the running session write back, else the stored row, which carries the
-   * conversation binding the start saved.
-   */
-  private liveRow(session: Session): Session {
-    return (
-      this.deps.sessionRuntimes.getActiveSession(session.id) ??
-      this.deps.storage.getSession(session.id) ??
-      session
-    );
-  }
-
   async resumeWorkspaceSession(params: {
     session: Session;
     workspace: Workspace;
@@ -520,30 +304,6 @@ export class SessionLifecycleService {
       owner: "oppi",
       startedSession: true,
       rebound: binding.rebound,
-    };
-  }
-
-  /** Attach a durable Oppi Control session to a runtime. It has no workspace. */
-  async resumeControlConversation(session: Session): Promise<OpenSessionResult> {
-    if (session.workspaceId !== undefined || !isControlConversation(session)) {
-      throw new SessionLifecycleError("Session is not a durable control session", 400);
-    }
-    if (this.deps.sessionRuntimes.isSessionConnected(session.id)) {
-      const active = this.deps.sessionRuntimes.getActiveSession(session.id);
-      return {
-        session: active ? this.deps.ensureSessionContextWindow(active) : session,
-        owner: "oppi",
-        startedSession: false,
-        rebound: false,
-      };
-    }
-
-    const started = await this.startManagedSession(session, undefined);
-    return {
-      session: this.deps.ensureSessionContextWindow(started),
-      owner: "oppi",
-      startedSession: true,
-      rebound: false,
     };
   }
 
@@ -1238,7 +998,6 @@ export class SessionLifecycleService {
   private async deleteWorkspaceSessionAttachmentCopies(session: Session): Promise<boolean> {
     // Cleanup must never create the directory it is cleaning.
     const resolved = await sessionWorkRoot(session, this.deps.storage, { create: false });
-    if (resolved.kind === "invalid-root") throw new Error(resolved.message);
     if (resolved.kind !== "ok") return false;
     const workRoot = resolved.root;
 

@@ -48,7 +48,6 @@ interface SessionRow {
   launch_metadata_json: string | null;
   durable_store_id: string | null;
   durable_conversation_id: number | null;
-  durable_role: string | null;
   durable_branches_json: string | null;
   program_status_json: string | null;
   summary_json: string;
@@ -137,7 +136,6 @@ const SESSION_COLUMNS = `
   launch_metadata_json,
   durable_store_id,
   durable_conversation_id,
-  durable_role,
   durable_branches_json,
   program_status_json,
   summary_json
@@ -846,13 +844,12 @@ function buildSession(row: SessionRow): Session {
   const launch = parseJsonValue<Session["launch"]>(row.launch_metadata_json, row.id, "launch");
   if (launch) session.launch = launch;
 
-  if (row.durable_store_id !== null || row.durable_conversation_id !== null || row.durable_role) {
+  if (row.durable_store_id !== null || row.durable_conversation_id !== null) {
     session.serverDurable = {
       ...(row.durable_store_id !== null ? { storeId: row.durable_store_id } : {}),
       ...(row.durable_conversation_id !== null
         ? { conversationId: row.durable_conversation_id }
         : {}),
-      ...(row.durable_role === "control" ? { role: "control" as const } : {}),
     };
     const branches = parseJsonValue<number[]>(row.durable_branches_json, row.id, "branches");
     if (branches?.length) session.serverDurable.branches = branches;
@@ -915,7 +912,6 @@ const SESSION_WRITE_COLUMNS = [
   "launch_metadata_json",
   "durable_store_id",
   "durable_conversation_id",
-  "durable_role",
   "durable_branches_json",
   "program_status_json",
   "summary_json",
@@ -943,7 +939,6 @@ function sessionRowValues(session: Session): unknown[] {
     session.launch ? JSON.stringify(session.launch) : null,
     session.serverDurable?.storeId ?? null,
     session.serverDurable?.conversationId ?? null,
-    session.serverDurable?.role ?? null,
     session.serverDurable?.branches ? JSON.stringify(session.serverDurable.branches) : null,
     session.programStatus ? JSON.stringify(session.programStatus) : null,
     encodeSummaryCache(session),
@@ -1057,13 +1052,12 @@ function normalizeDeclaredSession(session: Session): Session {
     normalized.thinkingLevel = session.thinkingLevel;
   }
   normalized.runtime = normalizeStoredSessionRuntimeKind(session.runtime) ?? "oppi";
-  // An empty binding (no store, conversation, or role) has no columns to live in, so it is
-  // dropped here and the cache agrees with what a later read decodes.
+  // An empty binding (no store or conversation) has no columns to live in, so it is dropped
+  // here and the cache agrees with what a later read decodes.
   if (
     session.serverDurable !== undefined &&
     (session.serverDurable.storeId !== undefined ||
-      session.serverDurable.conversationId !== undefined ||
-      session.serverDurable.role === "control")
+      session.serverDurable.conversationId !== undefined)
   ) {
     const id = session.serverDurable.conversationId;
     if (id !== undefined && (!Number.isSafeInteger(id) || id <= 0)) {
@@ -1078,7 +1072,6 @@ function normalizeDeclaredSession(session: Session): Session {
       ...(storeId === undefined ? {} : { storeId }),
       ...(id === undefined ? {} : { conversationId: id }),
       ...(branches?.length ? { branches: [...branches] } : {}),
-      ...(session.serverDurable.role === "control" ? { role: "control" as const } : {}),
     };
   }
   if (session.mirror !== undefined && session.mirror !== null) {

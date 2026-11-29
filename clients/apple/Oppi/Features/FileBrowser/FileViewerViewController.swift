@@ -27,7 +27,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         var title: String? = nil
         var source: FileBrowserContentSource = .workspaceFile
         var sessionId: String? = nil
-        var controlSessionId: String? = nil
         var workspaceRuntime: WorkspaceRuntime? = nil
         /// Known size from a directory listing; nil when opened elsewhere.
         var fileSize: Int? = nil
@@ -41,7 +40,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         /// own; the viewer must not draw a second one over previous-file.
         var showsReviewCommentStash = true
         /// Where selected-text comments go when the host owns them (a Skill
-        /// file stages them for its revision session). Nil: `reviewCommentSelectionScope`.
+        /// file stages them for Edit with Session). Nil: `reviewCommentSelectionScope`.
         var reviewCommentSelectionContext: ReviewCommentSelectionContext? = nil
         var reviewCommentSelectionScope: ReviewCommentSelectionScope? = nil
         /// A host file that is an editable Skill's own file. Only `.hostFile`.
@@ -64,7 +63,6 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
                 workspaceId: workspaceId,
                 worktreeId: worktreeId,
                 sessionId: sessionId,
-                controlSessionId: controlSessionId,
                 workspaceRuntime: workspaceRuntime,
                 revision: revision
             )
@@ -422,7 +420,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
             path: path,
             skillFile: path == configuration.filePath ? configuration.skillFile : nil,
             fileKind: FileKind.detect(from: path),
-            context: FileEditReadContext(sessionId: configuration.sessionId, controlSessionId: configuration.controlSessionId)
+            context: FileEditReadContext(sessionId: configuration.sessionId)
         )
     }
 
@@ -874,7 +872,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         case .hostFile:
             return .hostFile(
                 serverId: serverId, workspaceId: configuration.workspaceId, path: path,
-                sourceSessionId: configuration.sessionId, controlSessionId: configuration.controlSessionId
+                sourceSessionId: configuration.sessionId
             )
         case .sessionTouched:
             return nil

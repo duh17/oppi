@@ -1,5 +1,4 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import type {
   Agent,
   ConversationId,
@@ -149,11 +148,6 @@ export interface OppiDurableHost {
    * server binds its threads.
    */
   sessions(env: ExecutionEnv | undefined): DurableSessionsHost | undefined;
-  /**
-   * The `oppi` CLI, only when `env` runs an Oppi Control session's conversation; undefined for
-   * every other conversation.
-   */
-  control(env: ExecutionEnv | undefined): DurableControlHost | undefined;
   /**
    * `surface()`'s way in for the Session bound to the conversation running `env`: the panel
    * publishes into it, its actions answer from it, and its `conversation` reads and commits that
@@ -587,75 +581,6 @@ export interface DurableSessionsHost {
   ): Promise<SubagentWorktree>;
   /** Where a child's worktree stands: its commits ahead of its base and whether it is dirty. */
   worktreeState(worktree: SubagentWorktree): Promise<SubagentWorktreeState>;
-}
-
-// --- control (`oppi.control`) ----------------------------------------------------------------
-
-/** A JSON object; the CLI envelope is one, and a stored document must be JSON. */
-export type ControlJson = { [key: string]: JsonValue };
-
-/** The record in a `GET` answer: `{ agent: { … } }` is its one value, any other object is itself. */
-export function answerRecord(answer: JsonValue | undefined): ControlJson | undefined {
-  const only = (value: JsonValue | undefined): ControlJson | undefined =>
-    value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-  const outer = only(answer);
-  const wrapped =
-    outer && Object.keys(outer).length === 1 ? only(Object.values(outer)[0]) : undefined;
-  return wrapped ?? outer;
-}
-
-/** A path segment as the id it carries. */
-export function decodePathSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-/** One write the CLI is about to send, as the owner must see it before it goes out. */
-export interface ControlWrite {
-  method: string;
-  /** Path and query, as sent. */
-  path: string;
-  body?: JsonValue;
-  /**
-   * For a write on `/agents|schedules|sessions|workspaces/:id[/…]`: that record as it is now,
-   * read by the host; absent when it could not be read (or the path names no such record).
-   */
-  current?: JsonValue;
-  /** Why `current` could not be read. */
-  currentError?: string;
-  /**
-   * Names the host looked up for the ids in the path and body (workspace, Agent, and session
-   * ids), so the card can show them by name. An id it could not look up is absent.
-   */
-  names?: { [id: string]: string };
-}
-
-/** What the control tools need from Oppi (see `DurableControlCli`). */
-export interface DurableControlHost {
-  /**
-   * Run one `oppi` CLI invocation in this process and resolve its JSON envelope; never rejects
-   * for a failing command. `onWrite` is awaited before each non-GET request is sent and decides
-   * it by resolving or throwing (a thrown `code` becomes the envelope's error code); without
-   * `onWrite` every non-GET is refused. `key` is the tool call's task id, the same when a crashed
-   * call reruns: the host derives the one replay key a write carries from it, and replaces any
-   * key the caller passed. `wrote` is true once a write was approved.
-   */
-  run(
-    argv: readonly string[],
-    options: {
-      conversationId: ConversationId;
-      key: string;
-      signal: AbortSignal;
-      onWrite?: (write: ControlWrite) => Promise<void>;
-    },
-  ): Promise<{ envelope: ControlJson; wrote: boolean }>;
-  /** This server's directory of the owner's iOS themes: `themes/` in its data directory. */
-  readonly themesDir: string;
-  /** This server's Oppi documentation directory; absent when the install has none. */
-  readonly docsPath?: string;
 }
 
 // --- file tools (`oppi.file-tools`) ----------------------------------------------------------

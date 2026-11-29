@@ -1614,24 +1614,15 @@ final class ServerConnection {
     /// chat view's async connect loop is still spinning up its per-session timeline.
     func prepareForSessionReentry(
         _ sessionId: String,
-        workspaceIdHint: String? = nil,
-        routeScope: SessionRouteScope? = nil
+        workspaceIdHint: String? = nil
     ) {
         // Do not settle the claim here. Same-session re-entry is already
         // unblocked; releasing on appear re-opens the steal window before
         // streamSession binds.
-        bindSessionForReentry(
-            sessionId,
-            workspaceIdHint: workspaceIdHint,
-            routeScope: routeScope
-        )
+        bindSessionForReentry(sessionId, workspaceIdHint: workspaceIdHint)
     }
 
-    private func bindSessionForReentry(
-        _ sessionId: String,
-        workspaceIdHint: String?,
-        routeScope: SessionRouteScope?
-    ) {
+    private func bindSessionForReentry(_ sessionId: String, workspaceIdHint: String?) {
         _onPrepareForSessionReentryForTesting?(sessionId)
         guard !focusedStreamBinder.externalOpenClaimBlocks(sessionId) else {
             recordExternalSessionOpenClaimRefusal(sessionId, context: "reentry")
@@ -1644,16 +1635,10 @@ final class ServerConnection {
             return
         }
 
-        let resolvedScope: SessionRouteScope?
-        if routeScope == .control || session?.usesControlRoutes == true {
-            resolvedScope = .control
-        } else {
-            resolvedScope = sessionReentryWorkspaceId(
-                for: sessionId,
-                workspaceIdHint: workspaceIdHint
-            ).map(SessionRouteScope.workspace)
-        }
-        guard let resolvedScope else { return }
+        guard let resolvedScope = sessionReentryWorkspaceId(
+            for: sessionId,
+            workspaceIdHint: workspaceIdHint
+        ).map(SessionRouteScope.workspace) else { return }
 
         prepareFocusedSessionStreamEndpoint(sessionId: sessionId, routeScope: resolvedScope)
         connectStream()
@@ -1680,22 +1665,14 @@ final class ServerConnection {
             for: sessionId,
             workspaceIdHint: workspaceIdHint
         )
-        bindSessionForReentry(
-            sessionId,
-            workspaceIdHint: initialWorkspaceId,
-            routeScope: nil
-        )
+        bindSessionForReentry(sessionId, workspaceIdHint: initialWorkspaceId)
         await hydrateSessionDialogs(sessionId: sessionId)
         let resolvedWorkspaceId = sessionReentryWorkspaceId(
             for: sessionId,
             workspaceIdHint: initialWorkspaceId
         )
         if resolvedWorkspaceId != initialWorkspaceId {
-            bindSessionForReentry(
-                sessionId,
-                workspaceIdHint: resolvedWorkspaceId,
-                routeScope: nil
-            )
+            bindSessionForReentry(sessionId, workspaceIdHint: resolvedWorkspaceId)
         }
         // Re-assert the active session: a losing ChatViewController's connect loop can
         // still have overwritten this pointer during the awaits above.
@@ -1712,8 +1689,7 @@ final class ServerConnection {
         sessionStore.activeSessionId = sessionId
         bindSessionForReentry(
             sessionId,
-            workspaceIdHint: sessionReentryWorkspaceId(for: sessionId, workspaceIdHint: workspaceIdHint),
-            routeScope: nil
+            workspaceIdHint: sessionReentryWorkspaceId(for: sessionId, workspaceIdHint: workspaceIdHint)
         )
     }
 
@@ -1728,7 +1704,7 @@ final class ServerConnection {
         await hydrateSessionDialogs(sessionId: sessionId)
         let resolvedWorkspaceId = sessionReentryWorkspaceId(for: sessionId, workspaceIdHint: initialWorkspaceId)
         if resolvedWorkspaceId != initialWorkspaceId {
-            bindSessionForReentry(sessionId, workspaceIdHint: resolvedWorkspaceId, routeScope: nil)
+            bindSessionForReentry(sessionId, workspaceIdHint: resolvedWorkspaceId)
         }
     }
 
@@ -1878,8 +1854,7 @@ final class ServerConnection {
 
         prepareForSessionReentry(
             requestedSessionId,
-            workspaceIdHint: sessionReentryWorkspaceId(for: requestedSessionId),
-            routeScope: sessionStore.routeScope(for: requestedSessionId)
+            workspaceIdHint: sessionReentryWorkspaceId(for: requestedSessionId)
         )
 
         guard focusedStreamBinder.isBound,

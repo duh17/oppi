@@ -27,7 +27,7 @@ Before submitting a request, the Oppi CLI resolves `--model` for `session create
 ## Flow notes
 
 - Workspace “New Session” sends a model only when the caller explicitly selects one. Otherwise, Pi settings choose it.
-- Quick and Guided Control sessions start without a model override unless the user chooses one in the current composer.
+- Quick sessions start without a model override unless the user chooses one in the current composer.
 - Quick-action sessions inherit the selected or source session model when available. Otherwise, Pi settings choose it.
 - Fork sessions preserve the source session model before they fall back to Pi settings.
 - Local session imports use an explicit request model when present. Otherwise, Pi restores the imported trace’s original model.

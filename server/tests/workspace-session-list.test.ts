@@ -527,56 +527,40 @@ describe("workspace session list routes", () => {
     expect(response.sessions[1]).not.toHaveProperty("warnings");
   });
 
-  it("includes Oppi Control sessions in the global recent list", async () => {
+  it("keeps workspace-less sessions, live or stored, out of the global recent list", async () => {
     const mock = createMockContext();
     const now = Date.parse("2026-05-13T12:00:00Z");
+    // A former Oppi Control row reads back as a workspace-less durable session.
+    const workspaceless = makeSession({
+      id: "former-control",
+      workspaceId: undefined,
+      status: "busy",
+      lastActivity: now + 1_000,
+      serverDurable: { storeId: "former-control", conversationId: 9 },
+    });
     mock.storage.listAllWorkspaceSessionSnapshots.mockReturnValue([
       makeSession({ id: "workspace-row", lastActivity: now - 1_000 }),
     ]);
     mock.storage.listSessions.mockReturnValue([
       makeSession({ id: "workspace-row", lastActivity: now - 1_000 }),
-      makeSession({
-        id: "undeclared-workspace-less",
-        workspaceId: undefined,
-        lastActivity: now + 1_000,
-      }),
-      makeSession({
-        id: "control-conversation",
-        workspaceId: undefined,
-        lastActivity: now + 2_000,
-        serverDurable: { role: "control", conversationId: 9 },
-      }),
-      makeSession({
-        id: "durable-workspace",
-        workspaceId: "ws-1",
-        lastActivity: now - 2_000,
-        serverDurable: { conversationId: 3 },
-      }),
+      workspaceless,
     ]);
+    mock.sessions.getActiveSessionIds.mockReturnValue([workspaceless.id]);
+    mock.sessions.getActiveSession.mockReturnValue(workspaceless);
 
     await dispatch(mock, "/sessions/recent", "https://localhost/sessions/recent");
 
     const response = mock.responses[0]?.data as { sessions: Array<Session> };
-    expect(response.sessions.map((session) => session.id)).toEqual([
-      "control-conversation",
-      "workspace-row",
-    ]);
-    expect(response.sessions[0]).toMatchObject({
-      id: "control-conversation",
-      engine: "durable",
-      serverDurable: { role: "control" },
-    });
-    expect(response.sessions[0]?.workspaceId).toBeUndefined();
-    expect(response.sessions[0]).not.toHaveProperty("conversationId");
+    expect(response.sessions.map((session) => session.id)).toEqual(["workspace-row"]);
   });
 
-  it("does not leak Oppi Control sessions into workspace session collections", async () => {
+  it("does not leak workspace-less sessions into workspace session collections", async () => {
     const mock = createMockContext();
     const conversation = makeSession({
-      id: "control-conversation",
+      id: "former-control",
       workspaceId: undefined,
       status: "busy",
-      serverDurable: { role: "control", conversationId: 9 },
+      serverDurable: { storeId: "former-control", conversationId: 9 },
     });
     mock.sessions.getActiveSessionIds.mockReturnValue([conversation.id]);
     mock.sessions.getActiveSession.mockReturnValue(conversation);
@@ -591,36 +575,6 @@ describe("workspace session list routes", () => {
 
     const response = mock.responses[0]?.data as { active: Session[] };
     expect(response.active).toEqual([]);
-  });
-
-  it("keeps workspace-less sessions that are not control sessions out of the global recent list", async () => {
-    const mock = createMockContext();
-    const now = Date.parse("2026-05-13T12:00:00Z");
-    mock.storage.listAllWorkspaceSessionSnapshots.mockReturnValue([
-      makeSession({ id: "workspace-row", lastActivity: now - 1_000 }),
-    ]);
-    mock.storage.listSessions.mockReturnValue([
-      makeSession({ id: "workspace-row", lastActivity: now - 1_000 }),
-      makeSession({
-        id: "voice-row",
-        workspaceId: undefined,
-        lastActivity: now,
-      }),
-      makeSession({
-        id: "control-row",
-        workspaceId: undefined,
-        lastActivity: now + 1_000,
-        serverDurable: { role: "control", conversationId: 9 },
-      }),
-    ]);
-
-    await dispatch(mock, "/sessions/recent", "https://localhost/sessions/recent");
-
-    const response = mock.responses[0]?.data as { sessions: Array<Session> };
-    expect(response.sessions.map((session) => session.id)).toEqual([
-      "control-row",
-      "workspace-row",
-    ]);
   });
 
   it("counts pending mirror extension dialogs as workspace row attention", async () => {

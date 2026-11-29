@@ -923,7 +923,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let access = connection?.apiClient.map { api in
             FileViewerFileAccess(
                 source: .hostFile, serverId: connection?.currentServerId, workspaceId: "", worktreeId: nil,
-                sessionId: nil, controlSessionId: nil, workspaceRuntime: nil
+                sessionId: nil, workspaceRuntime: nil
             ).markdownResourceAccess(api: api, audioPlayer: nil)
         }
         cell.configure(

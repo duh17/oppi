@@ -85,7 +85,6 @@ const SESSION_ROOT_ERRORS: Record<Exclude<SessionWorkRoot["kind"], "ok">, string
   "workspace-missing": "Workspace not found",
   "root-missing": "Workspace root not found",
   "worktree-unavailable": "Session root not found",
-  "invalid-root": "Session root not found",
 };
 
 type CurrentFileRequest =
@@ -282,8 +281,8 @@ export function createHostFileRoutes(
    *   write needs a file under the home that no narrower origin owns and the
    *   refusal list allows (`file-edit-owner.ts`).
    * - `origin=workspace&workspaceId[&worktreeId]`: the selected checkout or mount.
-   * - `origin=session&sessionId`: the session's actual cwd (worktree, sandbox
-   *   mount, or control-session cwd).
+   * - `origin=session&sessionId`: the session's actual cwd (worktree or
+   *   sandbox mount).
    * - `origin=skill&skillId`: an editable Skill's own files, by Skill-relative
    *   path; a single-file Skill is that one file. Read-only Skills are 403.
    * - `origin=pi`: Pi's own agent files, by agent-relative path. The allowlist
@@ -368,15 +367,10 @@ export function createHostFileRoutes(
         if (resolved.kind !== "ok") {
           return { kind: "error", status: 404, message: SESSION_ROOT_ERRORS[resolved.kind] };
         }
-        // Workspace sessions read through their workspace (sandbox mounts stay
-        // confined); control sessions have no workspace and read their
-        // server-owned cwd as a host origin. Invalid control roots fail closed
-        // above instead of being followed to alternate bytes.
+        // A session reads through its workspace, so sandbox mounts stay confined.
         return {
           kind: "ok",
-          origin: resolved.workspace
-            ? { kind: "workspace", workspace: resolved.workspace, root: resolved.root }
-            : { kind: "host", cwd: () => resolved.root, homeDir },
+          origin: { kind: "workspace", workspace: resolved.workspace, root: resolved.root },
           path,
           originKind,
         };

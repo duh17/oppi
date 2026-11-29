@@ -1,6 +1,6 @@
 import UIKit
 
-/// The guided control-session composer: the launch error, the staged
+/// The guided composer: the launch error, the staged
 /// review-comment pill, and the chat's composer (`ChatComposerOwner`), with the
 /// workspace (Agents and Schedules only), model, and thinking pills in its
 /// action row. At accessibility

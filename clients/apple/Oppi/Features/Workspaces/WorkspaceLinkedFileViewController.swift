@@ -216,7 +216,7 @@ final class WorkspaceLinkedFileViewController: UIViewController {
 
     /// The viewer for `target`'s kind: a workspace file keeps its worktree,
     /// adjacent files, and runtime; a session file reads that session's copy;
-    /// a host file resolves against its control session's directory.
+    /// a host file reads from the host.
     static func viewerConfiguration(
         for target: WorkspaceLinkedFileNavTarget,
         workspaceRuntime: WorkspaceRuntime?,
@@ -247,7 +247,6 @@ final class WorkspaceLinkedFileViewController: UIViewController {
             fileName: file.name,
             source: source,
             sessionId: sessionId,
-            controlSessionId: source == .hostFile ? target.controlSessionId : nil,
             workspaceRuntime: source == .hostFile ? nil : workspaceRuntime,
             navigationContext: source == .workspaceFile ? target.navigationContext : nil,
             lineAnchor: target.lineAnchor,

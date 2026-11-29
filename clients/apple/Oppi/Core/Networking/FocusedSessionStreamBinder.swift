@@ -61,12 +61,7 @@ final class FocusedSessionStreamBinder {
             return nil
         }
         components.scheme = selection.baseURL.scheme == "https" ? "wss" : "ws"
-        switch routeScope {
-        case .workspace(let workspaceId):
-            components.path = "/workspaces/\(workspaceId)/sessions/\(sessionId)/stream"
-        case .control:
-            components.path = "/control-sessions/\(sessionId)/stream"
-        }
+        components.path = "/workspaces/\(routeScope.workspaceId)/sessions/\(sessionId)/stream"
         return components.url
     }
 

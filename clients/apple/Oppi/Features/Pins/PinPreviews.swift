@@ -85,7 +85,7 @@ final class PinPreviewStore {
         switch route {
         case .file(let origin, let path, _):
             let current: APIClient.CurrentFileOrigin = switch origin {
-            case .host: .host(controlSessionId: nil)
+            case .host: .host
             case .workspace(let id, let worktree): .workspace(workspaceId: id, worktreeId: worktree)
             case .session(let id): .session(sessionId: id)
             }

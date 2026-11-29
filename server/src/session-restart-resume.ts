@@ -27,7 +27,6 @@
  */
 
 import type { DurableHarness, SessionHost } from "./durable-harness.js";
-import { isControlConversation } from "./control-session.js";
 import { durableStoreLockStaleInMs } from "./durable-store-lock.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
@@ -81,14 +80,13 @@ function restartEntry(
 /**
  * A stored `ready` row that never had a runtime: a create-only shell nobody opened. A started
  * session records its Pi session file (classic) or conversation (durable) before it can idle,
- * so a `ready` row with neither has nothing to resume. A control row is always launched at once.
+ * so a `ready` row with neither has nothing to resume.
  */
 function neverStarted(session: Session): boolean {
   return (
     session.status === "ready" &&
     session.piSessionFile === undefined &&
-    session.serverDurable?.conversationId === undefined &&
-    !isControlConversation(session)
+    session.serverDurable?.conversationId === undefined
   );
 }
 
@@ -165,7 +163,7 @@ export function queueOrphanedSessionsForRestart(
 
 export interface RestartResumeDeps {
   storage: RestartStorage;
-  lifecycle: Pick<SessionLifecycleService, "resumeControlConversation" | "resumeWorkspaceSession">;
+  lifecycle: Pick<SessionLifecycleService, "resumeWorkspaceSession">;
   sendPrompt: (sessionId: string, text: string) => Promise<unknown>;
   sendFollowUp: (sessionId: string, text: string) => Promise<unknown>;
   /** The resumed session holds a notice about work an earlier process lost. */
@@ -217,12 +215,9 @@ async function resumeStoredSession(
   },
   session: Session,
 ): Promise<{ resumed: Session } | { outcome: "skipped" | "failed"; reason: string }> {
-  if (!canResumeAfterRestart(session)) return { outcome: "skipped", reason: "not resumable" };
+  if (!canResumeAfterRestart(session) || session.workspaceId === undefined)
+    return { outcome: "skipped", reason: "not resumable" };
   try {
-    // Only an Oppi Control session resumes without a workspace (`canResumeAfterRestart`).
-    if (session.workspaceId === undefined) {
-      return { resumed: (await deps.lifecycle.resumeControlConversation(session)).session };
-    }
     const workspace = deps.storage.getWorkspace(session.workspaceId);
     if (!workspace) return { outcome: "skipped", reason: "workspace deleted" };
     return {

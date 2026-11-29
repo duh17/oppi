@@ -71,7 +71,6 @@ function makeDeps(
     resumed,
     lifecycle: {
       resumeWorkspaceSession: ({ session }) => resume(session),
-      resumeControlConversation: (session) => resume(session),
     },
     sendPrompt: vi.fn(async () => undefined),
     sendFollowUp: vi.fn(async () => undefined),
@@ -112,9 +111,10 @@ describe("session restart resume", () => {
     saveSession(storage, "stopping", { ...ws, status: "stopping" });
     saveSession(storage, "incognito", { ...ws, status: "busy", ephemeral: true });
     saveSession(storage, "mirror", { ...ws, status: "busy", runtime: "pi-tui" });
-    saveSession(storage, "control", {
+    // A former Oppi Control row: workspace-less, so it has nothing to resume into.
+    saveSession(storage, "former-control", {
       status: "ready",
-      serverDurable: { storeId: "control", role: "control" },
+      serverDurable: { storeId: "former-control", conversationId: 3 },
     });
     saveSession(storage, "done", { ...ws, status: "stopped" });
     saveSession(storage, "failed", { ...ws, status: "error" });
@@ -127,10 +127,9 @@ describe("session restart resume", () => {
         { sessionId: "idle", wasBusy: false },
         { sessionId: "durable-idle", wasBusy: false },
         { sessionId: "starting", wasBusy: false },
-        { sessionId: "control", wasBusy: false },
       ]),
     );
-    expect(storage.listRestartResume()).toHaveLength(5);
+    expect(storage.listRestartResume()).toHaveLength(4);
     for (const id of [
       "busy",
       "idle",
@@ -139,7 +138,7 @@ describe("session restart resume", () => {
       "stopping",
       "incognito",
       "mirror",
-      "control",
+      "former-control",
     ]) {
       expect(storage.getSession(id)?.status, id).toBe("stopped");
     }
@@ -360,9 +359,9 @@ describe("session restart resume", () => {
       saveSession(storage, "mid-turn", { ...ws, status: "busy" }),
       saveSession(storage, "idle", { ...ws, status: "ready" }),
       saveSession(storage, "busy-on-its-own", { ...ws, status: "busy" }),
-      saveSession(storage, "control", {
+      saveSession(storage, "former-control", {
         status: "busy",
-        serverDurable: { storeId: "control", role: "control" },
+        serverDurable: { storeId: "former-control", conversationId: 3 },
       }),
       saveSession(storage, "incognito", { ...ws, status: "busy", ephemeral: true }),
     ];
@@ -377,12 +376,8 @@ describe("session restart resume", () => {
       "mid-turn": "continued",
       idle: "resumed",
       "busy-on-its-own": "continued",
-      control: "continued",
     });
-    expect(deps.sendPrompt.mock.calls.sort()).toEqual([
-      ["control", RESTART_CONTINUE_PROMPT],
-      ["mid-turn", RESTART_CONTINUE_PROMPT],
-    ]);
+    expect(deps.sendPrompt.mock.calls).toEqual([["mid-turn", RESTART_CONTINUE_PROMPT]]);
     expect(deps.sendFollowUp.mock.calls).toEqual([["busy-on-its-own", RESTART_CONTINUE_PROMPT]]);
     expect(storage.listRestartResume()).toEqual([]);
   });
@@ -394,11 +389,17 @@ describe("session restart resume", () => {
         { sessionId: "deleted", wasBusy: true },
         { sessionId: "orphan-workspace", wasBusy: true },
         { sessionId: "broken", wasBusy: true },
+        // Queued by a server that still had Oppi Control.
+        { sessionId: "former-control", wasBusy: true },
       ],
       1,
     );
     saveSession(storage, "orphan-workspace", { workspaceId: "gone", status: "stopped" });
     saveSession(storage, "broken", { workspaceId: workspace.id, status: "stopped" });
+    saveSession(storage, "former-control", {
+      status: "stopped",
+      serverDurable: { storeId: "former-control", conversationId: 3 },
+    });
 
     const deps = makeDeps(storage);
     deps.lifecycle.resumeWorkspaceSession = async () => {
@@ -411,9 +412,10 @@ describe("session restart resume", () => {
         { sessionId: "deleted", outcome: "skipped", reason: "session deleted" },
         { sessionId: "orphan-workspace", outcome: "skipped", reason: "workspace deleted" },
         { sessionId: "broken", outcome: "failed", reason: "model auth expired" },
+        { sessionId: "former-control", outcome: "skipped", reason: "not resumable" },
       ]),
     );
-    expect(results).toHaveLength(3);
+    expect(results).toHaveLength(4);
     expect(deps.sendPrompt).not.toHaveBeenCalled();
     expect(storage.listRestartResume()).toEqual([]);
   });

@@ -29,7 +29,7 @@ export async function iconChoiceFromImageFile(
 ): Promise<IconChoice> {
   const given = value.trim();
   if (!given) throw new Error("--icon-image must be a non-empty file path");
-  // Expanded here too: a control tool's argument never passes through a shell.
+  // Expanded here too: a quoted or programmatic argument never passes through a shell.
   const file = resolve(
     given === "~" || given.startsWith("~/") ? homedir() + given.slice(1) : given,
   );
@@ -50,7 +50,7 @@ export async function iconChoiceFromImageFile(
   try {
     ({ asset } = await call<{ asset: IconAssetRecord }>("/icon-assets", {
       method: "POST",
-      upload: { file, bytes },
+      upload: bytes,
     }));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

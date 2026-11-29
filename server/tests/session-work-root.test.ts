@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -141,73 +141,9 @@ describe("sessionWorkRoot", () => {
     });
   });
 
-  describe("control-route sessions", () => {
-    it("resolves the Oppi Control directory without a workspace", async () => {
-      const dataDir = tempDir("data");
-      const result = await sessionWorkRoot(
-        sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } }),
-        storeOf(dataDir),
-        { create: true },
-      );
-      const root = join(dataDir, "control-conversation", "cwd");
-      expect(result).toEqual({ kind: "ok", root });
-      expect(lstatSync(root).mode & 0o777).toBe(0o700);
-    });
-
-    it("never creates the control directory when create is false", async () => {
-      const dataDir = tempDir("data");
-      const session = sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } });
-      expect(await sessionWorkRoot(session, storeOf(dataDir), { create: false })).toEqual({
-        kind: "root-missing",
-      });
-      expect(existsSync(join(dataDir, "control-conversation"))).toBe(false);
-    });
-
-    it("finds an existing control directory without changing it", async () => {
-      const dataDir = tempDir("data");
-      const root = join(dataDir, "control-conversation", "cwd");
-      mkdirSync(root, { recursive: true });
-      const result = await sessionWorkRoot(
-        sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } }),
-        storeOf(dataDir),
-        { create: false },
-      );
-      expect(result).toEqual({ kind: "ok", root });
-    });
-
-    it("refuses a symlinked control parent or cwd and never follows it", async () => {
-      const dataDir = tempDir("data");
-      const outside = tempDir("outside");
-      symlinkSync(outside, join(dataDir, "control-conversation"));
-      const session = sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } });
-
-      for (const create of [false, true]) {
-        expect(await sessionWorkRoot(session, storeOf(dataDir), { create })).toEqual({
-          kind: "invalid-root",
-          message: "Control conversation cwd parent must be a real directory",
-        });
-      }
-      expect(existsSync(join(outside, "cwd"))).toBe(false);
-
-      const conversationData = tempDir("data");
-      mkdirSync(join(conversationData, "control-conversation"));
-      symlinkSync(outside, join(conversationData, "control-conversation", "cwd"));
-      expect(
-        await sessionWorkRoot(
-          sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } }),
-          storeOf(conversationData),
-          { create: false },
-        ),
-      ).toEqual({
-        kind: "invalid-root",
-        message: "Control conversation cwd must be a real directory",
-      });
-    });
-  });
-
-  it("has no directory for a workspace-less session that is not a control route", async () => {
+  it("has no directory for a workspace-less session, a former Oppi Control row included", async () => {
     const result = await sessionWorkRoot(
-      sessionOf({ workspaceId: undefined }),
+      sessionOf({ workspaceId: undefined, serverDurable: { storeId: "former-control" } }),
       storeOf(tempDir("data")),
       { create: true },
     );
@@ -245,15 +181,5 @@ describe("attachmentWorkRoot", () => {
     await expect(
       attachmentWorkRoot(sessionOf({ worktreeId: "wt_removed" }), store),
     ).rejects.toMatchObject({ status: 409 });
-  });
-
-  it("creates the control directory an attachment write needs", async () => {
-    const dataDir = tempDir("data");
-    const root = await attachmentWorkRoot(
-      sessionOf({ workspaceId: undefined, serverDurable: { role: "control" } }),
-      storeOf(dataDir),
-    );
-    expect(root).toBe(join(dataDir, "control-conversation", "cwd"));
-    expect(lstatSync(root as string).isDirectory()).toBe(true);
   });
 });

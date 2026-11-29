@@ -308,7 +308,6 @@ final class ChatViewController: UIViewController {
     }
 
     var focusedRouteScope: SessionRouteScope? {
-        if session?.usesControlRoutes == true { return .control }
         if let timelineWorkspaceId { return .workspace(timelineWorkspaceId) }
         return routeScope
     }
@@ -324,33 +323,7 @@ final class ChatViewController: UIViewController {
         return root?.liveVoiceCalls.call(serverId: resolvedServerId, sessionId: sessionId)
     }
 
-    var reviewCommentLocalScopeId: String? {
-        Self.reviewCommentLocalScopeId(routeScope: focusedRouteScope)
-    }
-
-    static func reviewCommentLocalScopeId(routeScope: SessionRouteScope?) -> String? {
-        switch routeScope {
-        case .control:
-            return SessionRouteScope.control.composerDraftScopeID
-        case .workspace(let workspaceId):
-            return workspaceId
-        case nil:
-            return nil
-        }
-    }
-
-    static func reviewCommentPathFormattingPolicy(
-        controlDomain: ControlSessionDomain?
-    ) -> ReviewCommentPathFormatting {
-        // Skill and extension sessions edit host files at their exact paths.
-        controlDomain == .skills || controlDomain == .extensions ? .verbatim : .normalizedDisplay
-    }
-
-    var reviewCommentPathFormatting: ReviewCommentPathFormatting {
-        // A durable control session carries no domain; it edits host files at their exact paths.
-        if session?.isControlConversation == true { return .verbatim }
-        return Self.reviewCommentPathFormattingPolicy(controlDomain: session?.control?.domain)
-    }
+    var reviewCommentLocalScopeId: String? { focusedRouteScope?.workspaceId }
 
     var composerDraftKey: ComposerDraftKey? {
         guard let serverID = connection.currentServerId ?? sessionStore.activeServerId,

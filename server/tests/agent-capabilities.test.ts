@@ -335,7 +335,6 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
     { name: "secret", tools: ["secret_run", "secret_list"] },
     { name: "oppi-live-voice", tools: ["speak"] },
     { name: "oppi-notify", tools: ["notify"] },
-    { name: "oppi-control", tools: ["agents_create", "sessions_send"] },
   ];
 
   it("keeps every unnamed plugin's tools out of an Agent, whatever its tools", () => {
@@ -351,7 +350,7 @@ describe("Oppi's own plugins, by the names its catalog uses", () => {
       { name: "Reviewer", capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} } },
       { builtinPlugins: catalog },
     );
-    for (const tool of ["sqlite_query", "secret_run", "background_job", "agents_create"]) {
+    for (const tool of ["sqlite_query", "secret_run", "background_job", "secret_list"]) {
       expect(compiled.excluded, tool).toContain(tool);
     }
   });

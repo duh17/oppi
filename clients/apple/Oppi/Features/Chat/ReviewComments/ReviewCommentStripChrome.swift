@@ -30,7 +30,7 @@ enum ReviewCommentStripChrome {
         case sheet
     }
 
-    /// Chat and control-session pills: tap peeks the drawer, double-tap opens the stash sheet.
+    /// The chat's pill: tap peeks the drawer, double-tap opens the stash sheet.
     static func pillAction(tapCount: Int) -> PillAction? {
         switch tapCount {
         case 1: return .peek

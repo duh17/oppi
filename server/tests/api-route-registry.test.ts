@@ -64,16 +64,6 @@ describe("api route registry", () => {
       "/sessions/:sessionId/command",
     );
     expect(normalizeRegisteredPathPattern("/sessions/s1/stop")).toBe("/sessions/:sessionId/stop");
-    expect(normalizeRegisteredPathPattern("/control-sessions")).toBe("/control-sessions");
-    expect(normalizeRegisteredPathPattern("/control-sessions/s1/trace-page")).toBe(
-      "/control-sessions/:sessionId/trace-page",
-    );
-    expect(normalizeRegisteredPathPattern("/control-sessions/s1/tool-output/tc-1")).toBe(
-      "/control-sessions/:sessionId/tool-output/:toolCallId",
-    );
-    expect(normalizeRegisteredPathPattern("/control-sessions/s1/stream")).toBe(
-      "/control-sessions/:sessionId/stream",
-    );
     expect(normalizeRegisteredPathPattern("/agents")).toBe("/agents");
     expect(normalizeRegisteredPathPattern("/agents/reviewer")).toBe("/agents/:agentId");
     expect(normalizeRegisteredPathPattern("/agents/reviewer/sessions")).toBe(

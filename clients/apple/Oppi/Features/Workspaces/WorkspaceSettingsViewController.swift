@@ -234,6 +234,7 @@ final class WorkspaceSettingsViewController: ListScreenController<
                 presentation: .compact,
                 targetId: workspace.id,
                 targetName: current.name,
+                sessionWorkspaceId: workspace.id,
                 placeholder: String(localized: "Describe a change…")
             ),
             root: root,

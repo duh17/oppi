@@ -6,10 +6,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCliConfigStorage } from "../src/cli/connection-config.js";
-import {
-  withLocalApiInterceptor,
-  type LocalApiInterceptedRequest,
-} from "../src/cli/local-api-client.js";
 import { runCli } from "../src/cli/runner.js";
 import { listenOnLocalApiFixture } from "./harness/local-api-socket.js";
 
@@ -65,82 +61,6 @@ async function fakeServer(
 
 const hostOptions = { forceJson: true, captureHuman: true } as const;
 
-describe("local API interceptor", () => {
-  it("sees every request with method, path, and body, and can deny a write before it is sent", async () => {
-    const dataDir = pairedDataDir();
-    const seen = await fakeServer(dataDir);
-    const intercepted: LocalApiInterceptedRequest[] = [];
-    const interceptor = (request: LocalApiInterceptedRequest): void => {
-      intercepted.push(request);
-      if (request.method !== "GET") {
-        throw Object.assign(new Error("denied by test"), { code: "request_denied" });
-      }
-    };
-
-    const read = await withLocalApiInterceptor(interceptor, () =>
-      runCli(["agent", "get", "a1"], { dataDir, ...hostOptions }),
-    );
-    expect(read.json).toMatchObject({ ok: true, data: { agent: { id: "a1" } } });
-
-    const write = await withLocalApiInterceptor(interceptor, () =>
-      runCli(["agent", "archive", "a1"], { dataDir, ...hostOptions }),
-    );
-    expect(write.ok).toBe(false);
-    expect(write.json).toMatchObject({ ok: false, error: { message: "denied by test" } });
-
-    const create = await withLocalApiInterceptor(interceptor, () =>
-      runCli(["agent", "create", "--name", "Scribe", "--idempotency-key", "k1"], {
-        dataDir,
-        ...hostOptions,
-      }),
-    );
-    expect(create.ok).toBe(false);
-
-    expect(intercepted.map((r) => [r.method, r.path])).toEqual([
-      ["GET", "/agents/a1"],
-      ["DELETE", "/agents/a1"],
-      ["POST", "/agents"],
-    ]);
-    expect(intercepted[2]?.body).toMatchObject({ name: "Scribe", idempotencyKey: "k1" });
-    // Only the allowed read reached the server; denied writes never left the process.
-    expect(seen.map((r) => [r.method, r.url])).toEqual([["GET", "/agents/a1"]]);
-  });
-
-  it("cannot rewrite the request it is shown", async () => {
-    const dataDir = pairedDataDir();
-    const seen = await fakeServer(dataDir);
-    await withLocalApiInterceptor(
-      (request) => {
-        const body = request.body as Record<string, unknown> | undefined;
-        expect(() => {
-          if (body) body.name = "Tampered";
-        }).toThrow();
-      },
-      () => runCli(["agent", "create", "--name", "Original"], { dataDir, ...hostOptions }),
-    );
-    expect(JSON.parse(seen[0]!.body)).toMatchObject({ name: "Original" });
-  });
-
-  it("scopes by async context: concurrent runs do not see each other's requests", async () => {
-    const dataDir = pairedDataDir();
-    await fakeServer(dataDir);
-    const a: string[] = [];
-    const b: string[] = [];
-    await Promise.all([
-      withLocalApiInterceptor(
-        (r) => void a.push(r.path),
-        () => runCli(["agent", "get", "from-a"], { dataDir, ...hostOptions }),
-      ),
-      withLocalApiInterceptor(
-        (r) => void b.push(r.path),
-        () => runCli(["agent", "get", "from-b"], { dataDir, ...hostOptions }),
-      ),
-    ]);
-    expect(a).toEqual(["/agents/from-a"]);
-    expect(b).toEqual(["/agents/from-b"]);
-  });
-});
-
 describe("runCli host isolation", () => {
   it("captures concurrent in-process runs separately", async () => {
     const dataDir = pairedDataDir();
@@ -183,8 +103,6 @@ describe("runCli host isolation", () => {
     ["schedule", ["schedule", "list"]],
     ["wait", ["wait", "session", "s"]],
     ["config", ["config", "get", "no.such.key"]],
-    ["control (flag)", ["control", "open", "--bogus"]],
-    ["control (usage)", ["control"]],
     ["unknown command", ["nosuchcommand"]],
     ["unknown flag", ["session", "list", "-z"]],
   ];

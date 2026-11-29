@@ -187,9 +187,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     const config = storage.getConfig();
     this.config = config;
     this.durableSessionsOn = readConfigSetting(config, "durableSessions").enabled;
-    // Every server runs the Harness: Oppi Control sessions are durable whether or not
-    // `experimental.serverDurable` is on. The flag decides only ordinary sessions: the engine a
-    // create that names none gets, whether one may name durable, and `capabilities.sessionEngines`.
+    // Every server runs the Harness: plugin screens and the extension list read it, and a bound
+    // durable session keeps resuming with `experimental.serverDurable` off. The flag decides only
+    // new sessions: the engine a create that names none gets, whether one may name durable, and
+    // `capabilities.sessionEngines`.
     // The server injects the inventory after construction, so both launch paths (a top-level start
     // and `subagent spawn`) read the field when they compile an Agent, never here: a launch that
     // missed it would hand a read-only Agent every built-in tool it did not name. Without one
@@ -633,7 +634,8 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
    * (`defaultSessionEngine`), and one may name either. Off, both are classic and naming durable
    * is refused. Read from config at startup and changed live by the Durable Sessions setting;
    * already-bound durable sessions run either way.
-   * Every server runs the Harness (Oppi Control is durable), so nothing else follows it.
+   * Every server runs the Harness (plugin screens, the extension list, bound durable sessions),
+   * so nothing else follows it.
    */
   durableSessionsAvailable(): boolean {
     return this.durableSessionsOn;
@@ -1138,10 +1140,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       for (const session of this.storage.listDurableStoreSessions(host.storeId)) {
         const conversationId = session.serverDurable?.conversationId as ConversationId | undefined;
         if (conversationId === undefined) continue;
-        // Only a queued session needs its workspace read (a file read per session per open).
-        const workspaceGone = (): boolean =>
-          Boolean(session.workspaceId && !this.storage.getWorkspace(session.workspaceId));
-        if (this.isActive(session.id) || (queued.has(session.id) && !workspaceGone())) continue;
+        // Only a queued session needs its workspace read (a file read per session per open). One
+        // with none (a former Oppi Control row) never resumes, so its work is fenced too.
+        const noWorkspace = (): boolean =>
+          !session.workspaceId || !this.storage.getWorkspace(session.workspaceId);
+        if (this.isActive(session.id) || (queued.has(session.id) && !noWorkspace())) continue;
         // `startSession` opens the store after writing "starting": keep a live session's work, but
         // still fence a stopped one being reopened so leftover jobs stay aborted.
         const prior = this.starting.get(this.sessionKey(session.id))?.start?.priorStatus;
@@ -1180,10 +1183,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     }
     const unusable = await openQueuedStores(runtime, storeIds, (hosts) => this.fenceStopped(hosts));
     for (const session of bound) {
+      // Only a workspace session resumes: a former Oppi Control row, which has none, stays stopped.
       const workspace = session.workspaceId
         ? this.storage.getWorkspace(session.workspaceId)
         : undefined;
-      if (session.workspaceId && !workspace) continue;
+      if (!workspace) continue;
       if (!this.storage.listRestartResume().some((entry) => entry.sessionId === session.id))
         continue;
       const storeFailure = unusable.get(durableStoreId(session) ?? "");

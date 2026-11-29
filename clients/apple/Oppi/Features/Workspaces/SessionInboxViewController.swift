@@ -932,9 +932,7 @@ final class SessionInboxViewController: UIViewController {
     /// none, so its lock and its list are its own.
     private func normalized(_ item: InboxItem) -> Session {
         var session = item.session
-        if session.control == nil,
-           !session.isControlConversation,
-           session.workspaceId == nil || session.workspaceId?.isEmpty == true {
+        if session.workspaceId == nil || session.workspaceId?.isEmpty == true {
             session.workspaceId = item.workspace?.id
         }
         if session.workspaceName == nil || session.workspaceName?.isEmpty == true {
@@ -1352,8 +1350,7 @@ enum SessionInboxSessionRouting {
     }
 
     static func allSessionsContext(for session: Session, workspaceName: String?) -> String? {
-        if session.isControlConversation { return "Oppi Control" }
-        return SessionRowPresentationBuilder.allSessionsWorkspaceContext(
+        SessionRowPresentationBuilder.allSessionsWorkspaceContext(
             for: session,
             workspaceName: workspaceName
         )

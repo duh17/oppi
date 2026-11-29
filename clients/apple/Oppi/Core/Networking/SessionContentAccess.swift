@@ -46,29 +46,19 @@ final class SessionContentAccess {
 
     // MARK: - Stored session attachments
 
-    func fetchSessionAttachment(
-        sessionId: String,
-        attachmentId: String,
-        routeScope: SessionRouteScope? = nil
-    ) async throws -> Data {
+    func fetchSessionAttachment(sessionId: String, attachmentId: String) async throws -> Data {
         let apiClient = try await waitForAPIClient()
-        return try await apiClient.fetchSessionAttachment(
-            scope: routeScope,
-            sessionId: sessionId,
-            attachmentId: attachmentId
-        )
+        return try await apiClient.fetchSessionAttachment(sessionId: sessionId, attachmentId: attachmentId)
     }
 
     func makeSessionAttachmentMediaSource(
         sessionId: String,
         attachmentId: String,
         contentTypeHint: String?,
-        sourceFileExtension: String?,
-        routeScope: SessionRouteScope? = nil
+        sourceFileExtension: String?
     ) async throws -> AuthenticatedMediaSource {
         let apiClient = try await waitForAPIClient()
         return try await apiClient.makeSessionAttachmentMediaSource(
-            scope: routeScope,
             sessionId: sessionId,
             attachmentId: attachmentId,
             contentTypeHint: contentTypeHint,
@@ -691,23 +681,18 @@ enum MarkdownVideoMediaSourceRoute: Equatable {
     }
 
     /// This route's file through its current-file read (`APIClient.currentFileRead`).
-    /// A host path resolves from `controlSessionId`'s cwd when one is given.
-    func read(
-        api: APIClient,
-        controlSessionId: String? = nil,
-        holding held: FileVersion?
-    ) async throws -> FileRead {
-        try await api.currentFileRead(origin(controlSessionId: controlSessionId), path: path, holding: held)
+    func read(api: APIClient, holding held: FileVersion?) async throws -> FileRead {
+        try await api.currentFileRead(origin, path: path, holding: held)
     }
 
     /// This route's bytes, for a reader that keeps no copy.
-    func data(api: APIClient, controlSessionId: String? = nil) async throws -> Data {
-        try await api.currentFileData(origin(controlSessionId: controlSessionId), path: path)
+    func data(api: APIClient) async throws -> Data {
+        try await api.currentFileData(origin, path: path)
     }
 
-    private func origin(controlSessionId: String?) -> APIClient.CurrentFileOrigin {
+    private var origin: APIClient.CurrentFileOrigin {
         switch self {
-        case .host: .host(controlSessionId: controlSessionId)
+        case .host: .host
         case .session(_, let sessionID, _): .session(sessionId: sessionID)
         case .workspace(let workspaceID, _, let worktreeID): .workspace(workspaceId: workspaceID, worktreeId: worktreeID)
         }

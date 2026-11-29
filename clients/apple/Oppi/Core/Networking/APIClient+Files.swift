@@ -31,9 +31,8 @@ extension APIClient {
     /// Namespace a current-file path resolves in. It selects resolution only;
     /// pairing/auth is the host-file gate and sandbox paths stay confined.
     enum CurrentFileOrigin: Sendable, Hashable {
-        /// Absolute or `~/` owner-host path; relative paths resolve from the
-        /// declared control session's cwd when one is given.
-        case host(controlSessionId: String?)
+        /// Absolute or `~/` owner-host path.
+        case host
         case workspace(workspaceId: String, worktreeId: String?)
         /// Workspace session cwd; the server resolves the session by id.
         case session(sessionId: String)
@@ -65,15 +64,8 @@ extension APIClient {
     ) throws -> URL {
         var queryItems: [URLQueryItem]
         switch origin {
-        case .host(let controlSessionId):
-            if let controlSessionId, !controlSessionId.isEmpty {
-                queryItems = [
-                    URLQueryItem(name: "origin", value: "session"),
-                    URLQueryItem(name: "sessionId", value: controlSessionId),
-                ]
-            } else {
-                queryItems = [URLQueryItem(name: "origin", value: "host")]
-            }
+        case .host:
+            queryItems = [URLQueryItem(name: "origin", value: "host")]
         case .workspace(let workspaceId, let worktreeId):
             queryItems = [
                 URLQueryItem(name: "origin", value: "workspace"),
@@ -201,7 +193,7 @@ extension APIClient {
     /// Exact-path existence check for an owner host file. 404 is unresolved.
     /// A 200 response yields the server's canonical realpath when present.
     func resolveHostFile(path: String) async throws -> String? {
-        let url = try makeCurrentFileURL(.host(controlSessionId: nil), path: path)
+        let url = try makeCurrentFileURL(.host, path: path)
         do {
             let (_, response) = try await request("HEAD", url: url)
             try checkStatus(response, data: Data())
@@ -212,22 +204,14 @@ extension APIClient {
     }
 
     /// Fetch an authenticated owner-host file through the host-origin current-file read.
-    func browseHostFile(
-        path: String,
-        controlSessionId: String? = nil
-    ) async throws -> Data {
-        try await browseHostFileContent(path: path, controlSessionId: controlSessionId).data
+    func browseHostFile(path: String) async throws -> Data {
+        try await browseHostFileContent(path: path).data
     }
 
-    /// Keep the server's canonical path with the bytes from the same GET.
-    /// Relative control files need it as the base for child Markdown links.
-    func browseHostFileContent(
-        path: String,
-        controlSessionId: String? = nil
-    ) async throws -> (data: Data, resolvedPath: String?) {
-        let (data, response) = try await request(
-            "GET", url: makeCurrentFileURL(.host(controlSessionId: controlSessionId), path: path)
-        )
+    /// Keep the server's canonical path with the bytes from the same GET: a `~/` or
+    /// symlinked file's Markdown resolves its relative links from it.
+    func browseHostFileContent(path: String) async throws -> (data: Data, resolvedPath: String?) {
+        let (data, response) = try await request("GET", url: makeCurrentFileURL(.host, path: path))
         try checkStatus(response, data: data)
         return (data, HostFileResolvedPathHeaders.resolvedPath(from: response))
     }
@@ -437,7 +421,7 @@ extension APIClient {
         case .skill(let skillId): .skill(skillId: skillId)
         case .pi: .pi
         case .oppi: .oppi
-        case .host: .host(controlSessionId: nil)
+        case .host: .host
         case .agent, .schedule: throw CocoaError(.featureUnsupported)
         }
         return try makeCurrentFileURL(origin, path: identity.path)
@@ -449,12 +433,11 @@ extension APIClient {
 extension APIClient {
     func makeHostFileMediaSource(
         path: String,
-        controlSessionId: String? = nil,
         contentTypeHint: String? = nil,
         sourceFileExtension: String? = nil
     ) throws -> AuthenticatedMediaSource {
         try makeCurrentFileMediaSource(
-            .host(controlSessionId: controlSessionId),
+            .host,
             path: path,
             contentTypeHint: contentTypeHint,
             sourceFileExtension: sourceFileExtension
@@ -517,17 +500,13 @@ extension APIClient {
 
     /// Build a bearer-authenticated media source for a session attachment.
     func makeSessionAttachmentMediaSource(
-        scope: SessionRouteScope?,
         sessionId: String,
         attachmentId: String,
         contentTypeHint: String? = nil,
         sourceFileExtension: String? = nil
     ) throws -> AuthenticatedMediaSource {
-        let pathSegments = scope == .control
-            ? ["control-sessions", sessionId, "attachments", attachmentId]
-            : ["sessions", sessionId, "attachments", attachmentId]
-        return AuthenticatedMediaSource(
-            url: try makeURL(pathSegments: pathSegments),
+        AuthenticatedMediaSource(
+            url: try makeURL(pathSegments: ["sessions", sessionId, "attachments", attachmentId]),
             authorizationProvider: mediaAuthorizationProvider(),
             tlsCertFingerprint: tlsCertFingerprint,
             tlsServerName: environment.tlsServerName,

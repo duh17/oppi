@@ -432,7 +432,8 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
         )
     }
 
-    func testAgentGuidedComposerLaunchesExistingControlSessionTimeline() throws {
+    func testAgentGuidedComposerStartsAWorkspaceSessionWithTheRequest() throws {
+        let workspaceId = try e2eWorkspaceId()
         openWorkspaceSidebar()
         tap(app.buttons["workspace.agents.open"], named: "Agents sidebar destination")
         XCTAssertTrue(app.navigationBars["Agents"].waitForExistence(timeout: 10))
@@ -454,17 +455,24 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
 
         XCTAssertTrue(
             app.navigationBars["Agent: Create a release reviewer"].waitForExistence(timeout: 15),
-            "Control session did not open in the existing chat destination"
+            "The session did not open in the chat"
         )
         XCTAssertTrue(
             app.textViews["chat.input"].waitForExistence(timeout: 15),
-            "Existing chat composer did not appear for the control session"
+            "The chat composer did not appear for the session"
         )
-        XCTAssertFalse(
-            app.buttons["chat.toolbar.files"].exists,
-            "Workspace-only Files control must stay absent from a control session"
+        // An ordinary session in the server's host workspace, so the chat has its files.
+        XCTAssertTrue(app.buttons["chat.toolbar.files"].exists, "A workspace session's Files control is missing")
+        let session = try e2eSession(sessionId: waitForFocusedSessionId(timeout: 20))
+        XCTAssertEqual(session["workspaceId"] as? String, workspaceId)
+        let firstMessage = try XCTUnwrap(session["firstMessage"] as? String, "The session has no first message")
+        XCTAssertTrue(firstMessage.contains("`oppi agent`"), "The prompt does not name the oppi CLI: \(firstMessage)")
+        // The row shows the whole message: the prompt, then the typed request.
+        XCTAssertTrue(
+            timelineText(containing: "Create a release reviewer").waitForExistence(timeout: 15),
+            "The typed request did not reach the session"
         )
-        try saveLabScreenshot(name: "iphone-control-session-existing-chat-e2e")
+        try saveLabScreenshot(name: "iphone-agent-composer-session-e2e")
     }
 
     func testNativeAgentEditorSavesReplacePromptAndThinking() throws {
@@ -725,18 +733,19 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
 
         XCTAssertTrue(
             app.navigationBars["Schedule: Brief me on coaching trends every Monday morning"].waitForExistence(timeout: 15),
-            "Schedule prompt did not open the control session"
+            "Schedule prompt did not open its session"
         )
         XCTAssertTrue(app.textViews["chat.input"].waitForExistence(timeout: 15))
         let sessionId = waitForFocusedSessionId(timeout: 20)
         let session = try e2eSession(sessionId: sessionId)
-        XCTAssertNil(session["workspaceId"], "Workspace context must not bind the control-session runtime")
+        // The selected workspace is a host workspace, so the session runs there too.
+        XCTAssertEqual(session["workspaceId"] as? String, expectedWorkspaceId)
         XCTAssertEqual(session["thinkingLevel"] as? String, "high")
         let actualModel = try XCTUnwrap(session["model"] as? String)
         XCTAssertTrue(actualModel == selectedModel || selectedModel.hasSuffix("/\(actualModel)"))
         XCTAssertTrue(
-            (session["firstMessage"] as? String)?.contains("Canonical workspace ID: \(expectedWorkspaceId)") == true,
-            "Tailored prompt did not include canonical workspace context"
+            timelineText(containing: expectedWorkspaceId).waitForExistence(timeout: 15),
+            "Tailored prompt did not include the workspace context"
         )
     }
 
@@ -1007,6 +1016,11 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
             waitForHittable(app.buttons["workspace.sidebar.open"], timeout: 5),
             "Sidebar did not close after selecting \(themeID)"
         )
+    }
+
+    /// A timeline text view whose text contains `text`.
+    private func timelineText(containing text: String) -> XCUIElement {
+        app.textViews.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     private func openWorkspaceSidebar() {

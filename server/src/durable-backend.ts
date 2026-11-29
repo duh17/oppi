@@ -72,9 +72,7 @@ import {
 import { piBaseSystemPrompt, piToolNames } from "./pi-global-config.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import type { AgentBackend, BackendRunState } from "./agent-backend.js";
-import { isControlConversation } from "./control-session.js";
 import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
-import { controlConversationTools } from "./durable-control-conversation.js";
 import { DurableRuntime, type SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
@@ -359,10 +357,8 @@ export class DurableBackend implements AgentBackend {
     const cwd = sandbox ? resolveSandboxGuestCwd(workspace) : hostCwd;
     const host = options.host;
     const agentDir = getAgentDir();
-    const control = isControlConversation(session);
     // Sandboxes see only the workspace, as SDK sandbox sessions: trusted.
-    const projectTrusted =
-      sandbox || (!control && (await resolveProjectTrust(hostCwd, agentDir, options)));
+    const projectTrusted = sandbox || (await resolveProjectTrust(hostCwd, agentDir, options));
     // The Pi Tools setting, as a classic session reads it. A sandbox reads only the global one:
     // the project's `.pi/settings.json` is in the guest-writable workspace. The attach holds this
     // manager for its other settings too, which are read live where they apply.
@@ -390,32 +386,31 @@ export class DurableBackend implements AgentBackend {
             },
           })
         : undefined;
-    // Only an Agent's compile needs the catalog: a plain or control session must not pay for the
-    // read, nor be refused because of one.
+    // Only an Agent's compile needs the catalog: a plain session must not pay for the read, nor be
+    // refused because of one.
     const builtinFacts =
-      !control && options.agentDefinition && options.getBuiltinPluginFacts
+      options.agentDefinition && options.getBuiltinPluginFacts
         ? await options.getBuiltinPluginFacts()
         : undefined;
-    const compiled =
-      !control && options.agentDefinition
-        ? compileAgentCapabilities({
-            definition: options.agentDefinition,
-            engine: "durable",
-            runtime: sandbox ? "sandbox" : "host",
-            mcpServers: await mcpServerFacts({
-              agentDir,
-              cwd,
-              projectTrusted,
-              ...(sandboxMcp ? { sandbox: sandboxMcp } : {}),
-              dataDir: options.dataDir,
-              ...(workspace && sandbox ? { toolScope: `sandbox:${workspace.id}` } : {}),
-            }),
-            mcpAvailable: options.mcpEnabled?.() !== false,
-            piToolNames: piToolNames(piSettings.getDefaultTools() ?? null),
-            ...(builtinFacts ? { builtinPlugins: builtinFacts } : {}),
-            ...(builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
-          })
-        : undefined;
+    const compiled = options.agentDefinition
+      ? compileAgentCapabilities({
+          definition: options.agentDefinition,
+          engine: "durable",
+          runtime: sandbox ? "sandbox" : "host",
+          mcpServers: await mcpServerFacts({
+            agentDir,
+            cwd,
+            projectTrusted,
+            ...(sandboxMcp ? { sandbox: sandboxMcp } : {}),
+            dataDir: options.dataDir,
+            ...(workspace && sandbox ? { toolScope: `sandbox:${workspace.id}` } : {}),
+          }),
+          mcpAvailable: options.mcpEnabled?.() !== false,
+          piToolNames: piToolNames(piSettings.getDefaultTools() ?? null),
+          ...(builtinFacts ? { builtinPlugins: builtinFacts } : {}),
+          ...(builtinFacts === null ? { builtinPluginsUnknown: true } : {}),
+        })
+      : undefined;
     const resolvedPiTools = sessionPiTools(compiled, piTools);
     // A plugin or Skill the Agent names that this engine cannot load is skipped: say so, rather
     // than start a session that quietly does less than its definition says.
@@ -432,30 +427,25 @@ export class DurableBackend implements AgentBackend {
         warnings,
       });
     }
-    const launched = control
-      ? undefined
-      : await DurableBackend.launchedAs(options, {
-          hostCwd,
-          cwd,
-          sandbox,
-          projectTrusted,
-          piTools: resolvedPiTools,
-          hostExtensionIds,
-          ...(compiled ? { compiled } : {}),
-        });
+    const launched = await DurableBackend.launchedAs(options, {
+      hostCwd,
+      cwd,
+      sandbox,
+      projectTrusted,
+      piTools: resolvedPiTools,
+      hostExtensionIds,
+      ...(compiled ? { compiled } : {}),
+    });
     // Owner plugins this runtime allows, or the exact selection the session launched with.
-    const exact = launched?.doc?.extensions?.packages;
-    const packageExtensions = control
-      ? []
-      : exact
-        ? host.runtime.loadedPackages
-            .filter(
-              (loaded) =>
-                exact.includes(loaded.name) &&
-                host.runtime.isExtensionEnabled(loaded.extension.name),
-            )
-            .map((loaded) => loaded.extension)
-        : host.runtime.packageExtensionsFor(sandbox ? "sandbox" : "host", hostExtensionIds);
+    const exact = launched.doc?.extensions?.packages;
+    const packageExtensions = exact
+      ? host.runtime.loadedPackages
+          .filter(
+            (loaded) =>
+              exact.includes(loaded.name) && host.runtime.isExtensionEnabled(loaded.extension.name),
+          )
+          .map((loaded) => loaded.extension)
+      : host.runtime.packageExtensionsFor(sandbox ? "sandbox" : "host", hostExtensionIds);
     // Of those, the opted-in host-only ones run on the host: the sandbox prompt names their tools.
     const hostTools = host.runtime.loadedPackages
       .filter(
@@ -465,29 +455,26 @@ export class DurableBackend implements AgentBackend {
           packageExtensions.includes(loaded.extension),
       )
       .flatMap((loaded) => (loaded.extension.tools ?? []).map((tool) => tool.name));
-    // An Oppi Control session presents no AGENTS files and no Skills, global or project, as
-    // with `/reload`. Oppi's appends read the settings and the workspace prompt each time, so an
-    // attach or `/reload` applies a change from the next request, as an SDK session's runtime
-    // rebuild does.
+    // Oppi's appends read the settings and the workspace prompt each time, so an attach or
+    // `/reload` applies a change from the next request, as an SDK session's runtime rebuild does.
     const loadResources = async (): Promise<PresentedResources> => {
       const appends = oppiAppendSystemPrompt({
-        target: control ? "control" : sandbox ? "sandbox" : "host",
+        target: sandbox ? "sandbox" : "host",
         promptHints: options.getPromptHints?.(),
         workspacePrompt: workspace?.systemPrompt,
         mobileOutputGuide: (
           options.getMobileOutputGuideSettings?.() ?? DEFAULT_MOBILE_OUTPUT_GUIDE_SETTINGS
         ).enabled,
-        replace: launched?.doc?.replacePrompt === true,
+        replace: launched.doc?.replacePrompt === true,
         hostTools,
         promptText: (name) => readOppiPromptText(options.dataDir, name).content,
       });
-      if (control) return { contextFiles: [], skills: [], appends };
       const files = await loadDurableProjectResources({
         hostCwd,
         agentDir,
         ...(sandboxEnv ? { sandbox: sandboxEnv } : {}),
         projectTrusted,
-        ...(launched?.doc?.resources ? { resources: launched.doc.resources } : {}),
+        ...(launched.doc?.resources ? { resources: launched.doc.resources } : {}),
       });
       return { ...files, appends };
     };
@@ -507,14 +494,13 @@ export class DurableBackend implements AgentBackend {
         warnings: resourceWarnings,
       });
     }
-    // An Oppi Control session selects an exact extension list; it gets no MCP tools, and an
-    // exact Extension selection without `builtin:mcp` gets none either. Nor does any session
+    // An exact Extension selection without `builtin:mcp` gets no MCP tools. Nor does any session
     // while the server's MCP switch is off; its attach closes the servers an earlier one opened.
     // The conversation's stored policy: what it launched with, an Agent's or `--tools`'s, and for
     // a child the narrowed copy of its parent's.
-    const launchPolicy = launched?.doc?.tools;
+    const launchPolicy = launched.doc?.tools;
     const mcp =
-      control || launched?.doc?.extensions?.mcp === false
+      launched.doc?.extensions?.mcp === false
         ? undefined
         : await host.replaceMcp(session.id, async () => {
             if (options.mcpEnabled?.() === false) return undefined;
@@ -672,8 +658,8 @@ export class DurableBackend implements AgentBackend {
       piTools: ReadonlySet<string>;
       /** The session's effective Pi settings, as its Pi Tools setting is read. */
       piSettings: SettingsManager;
-      launched: LaunchedAs | undefined;
-      /** The owner plugins' extensions this attach selects; none on control. */
+      launched: LaunchedAs;
+      /** The owner plugins' extensions this attach selects. */
       packageExtensions: readonly Extension[];
       sandboxEnv: GondolinExecutionEnv | undefined;
       resources: PresentedResources;
@@ -685,18 +671,17 @@ export class DurableBackend implements AgentBackend {
     const workspace = options.workspace;
     const sandbox = workspace?.runtime === "sandbox";
     const id = session.serverDurable?.conversationId;
-    const control = isControlConversation(session);
     // A child without the `allowNestedDelegation` grant has no `subagent` tool.
-    const spawn = launched?.spawn === true;
+    const spawn = launched.spawn;
     // Asked again on every attach: push may have turned on or off since the last one.
     const notifies = host.runtime.offersNotify(session.id);
     // A read-only Agent is offered codemode only through an admitted MCP server.
-    const codemode = launched?.doc?.extensions?.codemode !== false;
+    const codemode = launched.doc?.extensions?.codemode !== false;
     // A saved Agent's session launched before Agents chose built-ins has none recorded.
     const attached = host.runtime.attachedBuiltIns(
       spawn,
       notifies,
-      launched?.doc?.builtIns ?? (launched?.doc?.agent ? "allowed" : undefined),
+      launched.doc?.builtIns ?? (launched.doc?.agent ? "allowed" : undefined),
     );
     const builtIns = [...attached, ...(codemode ? [host.runtime.codemode] : [])];
     let conversation: Conversation;
@@ -735,39 +720,29 @@ export class DurableBackend implements AgentBackend {
       }
       // Bound conversations store exact extension/tool names. Enroll the native
       // UI ports and this attachment's MCP extension too, without overriding
-      // their launch tool policy. An Oppi Control session instead re-asserts its exact
-      // selection, so one created before an extension joined the list picks it up here.
+      // their launch tool policy.
       await conversation.configure(
-        control
-          ? {
-              extensions: [...host.runtime.controlExtensions],
-              tools: controlConversationTools(host.runtime.controlExtensions),
-            }
-          : {
-              extensions: {
-                // `fit-images` too: a conversation bound before it joined the defaults gets it.
-                add: [FitImages, ...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
-                // The host default selection includes all three.
-                remove: [
-                  ...(spawn || !host.runtime.sessionsExtension
-                    ? []
-                    : [host.runtime.sessionsExtension]),
-                  ...(notifies || !host.runtime.notifyExtension
-                    ? []
-                    : [host.runtime.notifyExtension]),
-                  ...(codemode ? [] : [host.runtime.codemode]),
-                ],
-              },
-            },
+        {
+          extensions: {
+            // `fit-images` too: a conversation bound before it joined the defaults gets it.
+            add: [FitImages, ...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
+            // The host default selection includes all three.
+            remove: [
+              ...(spawn || !host.runtime.sessionsExtension ? [] : [host.runtime.sessionsExtension]),
+              ...(notifies || !host.runtime.notifyExtension ? [] : [host.runtime.notifyExtension]),
+              ...(codemode ? [] : [host.runtime.codemode]),
+            ],
+          },
+        },
         BACKGROUND_CONTEXT,
       );
       const agent = await conversation.agent(BACKGROUND_CONTEXT);
       // The conversation's stored policy, so a tool its Agent turned off is not added back.
-      const policy = launched?.doc?.tools;
+      const policy = launched.doc?.tools;
       const selected = new Set(agent.tools.map((tool) => tool.name));
       // As Pi's `/reload`: a tool the Pi Tools setting newly enables joins; one it no longer
       // enables stays until the session ends.
-      const additions = (control ? [] : [CodingTools, ...builtIns, ...packageExtensions])
+      const additions = [CodingTools, ...builtIns, ...packageExtensions]
         .flatMap((extension) => extension.tools ?? [])
         .filter(
           (tool) => !selected.has(tool.name) && toolAllowed(policy, tool.name, target.piTools),
@@ -782,21 +757,15 @@ export class DurableBackend implements AgentBackend {
             if (!state.tools.includes(tool.name)) state.tools.push(tool.name);
         }, BACKGROUND_CONTEXT);
     } else {
-      const created = launched?.created;
-      // An Oppi Control session's instructions are its `oppi-control` prompt section.
-      const agent: AgentChange = created
-        ? {
-            ...created.change,
-            cwd,
-            // MCP offers its tools, codemode, and tool search when it attaches, before a prompt.
-            extensions: [...created.change.extensions, ...(mcp?.selection ?? [])],
-          }
-        : {
-            extensions: [...host.runtime.controlExtensions],
-            ...(await seedModel(models, hostCwd, session)),
-            cwd,
-            tools: controlConversationTools(host.runtime.controlExtensions),
-          };
+      // `launchedAs` resolves the agent of every conversation an attach creates.
+      const created = launched.created;
+      if (!created) throw new Error("An unbound server durable session has no resolved agent");
+      const agent: AgentChange = {
+        ...created.change,
+        cwd,
+        // MCP offers its tools, codemode, and tool search when it attaches, before a prompt.
+        extensions: [...created.change.extensions, ...(mcp?.selection ?? [])],
+      };
       conversation = await harness.createConversation(
         {
           ownership: { kind: "ownerless" },
@@ -805,14 +774,14 @@ export class DurableBackend implements AgentBackend {
             runtime.kind = sandbox ? "sandbox" : "host";
             if (sandbox) runtime.workspaceId = workspace.id;
             (await tx.doc(DurableSessionDoc, id)).sessionId = session.id;
-            if (created) Object.assign(await tx.doc(OppiAgentDoc, id), created.doc);
+            Object.assign(await tx.doc(OppiAgentDoc, id), created.doc);
           },
           // The resolved agent, committed with the conversation: one configure.
           agent,
         },
         BACKGROUND_CONTEXT,
       );
-      // Keep the rest of the enrollment (the control role) when binding.
+      // Keep the rest of the enrollment (the store) when binding.
       session.serverDurable = { ...session.serverDurable, conversationId: conversation.id };
       // Bind before any submit can be accepted. A crash before this save leaves
       // only an empty unbound conversation, never a duplicated user turn.
@@ -827,8 +796,8 @@ export class DurableBackend implements AgentBackend {
     if (target.sandboxEnv) options.host.bindSandboxEnv(conversation.id, target.sandboxEnv);
     await syncProjectContext(conversation, resources);
     // Its ticker runs from the registry, not the selection, so turning it off means not starting
-    // it. An Oppi Control session keeps its fixed selection.
-    if (control || host.runtime.isExtensionEnabled(WORKING_WORDS_EXTENSION)) {
+    // it.
+    if (host.runtime.isExtensionEnabled(WORKING_WORDS_EXTENSION)) {
       const words = host.runtime.installedTask(WORKING_WORDS_TASK);
       await conversation.commit(
         (tx) => ensureWorkingWords(tx, conversation.id, words),
@@ -877,12 +846,10 @@ export class DurableBackend implements AgentBackend {
       backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent);
       // Last, so nothing after it can fail with the toggle registered. The attach's `{ add }`
       // edit above dropped any `oppi.live-voice` a previous attachment left; this puts it back
-      // when a call is attached now. An Oppi Control session never takes calls.
-      if (!control)
-        backend.detachLiveVoice = host.runtime.boundLiveVoice?.attachRuntime(
-          session.id,
-          (attached) => backend.selectLiveVoice(attached),
-        );
+      // when a call is attached now.
+      backend.detachLiveVoice = host.runtime.boundLiveVoice?.attachRuntime(session.id, (attached) =>
+        backend.selectLiveVoice(attached),
+      );
       return backend;
     } catch (error) {
       await events.stop();

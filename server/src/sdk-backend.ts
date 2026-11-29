@@ -466,7 +466,7 @@ export function resolveSessionSeedModel(
  */
 export async function resolveSdkSessionCwdAsync(
   workspace?: Workspace,
-  session?: Pick<Session, "workspaceId" | "worktreeId" | "serverDurable">,
+  session?: Pick<Session, "workspaceId" | "worktreeId">,
   options: { dataDir?: string } = {},
 ): Promise<string> {
   const result = await resolveSessionWorkRoot(session ?? {}, workspace, options.dataDir, {
@@ -477,8 +477,6 @@ export async function resolveSdkSessionCwdAsync(
       return result.root;
     case "worktree-unavailable":
       throw result.error;
-    case "invalid-root":
-      throw new Error(result.message);
     case "no-workspace":
     case "workspace-missing":
       return homedir();

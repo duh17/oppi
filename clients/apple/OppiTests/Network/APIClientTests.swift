@@ -496,41 +496,6 @@ struct APIClientTests {
         #expect(summaries[1].pendingAskCount == 0)
     }
 
-    /// A server may add control domains/intents a shipped build does not know. The row
-    /// must stay a control session instead of failing the whole recent-sessions page.
-    @Test func recentSessionPageDecodesUnknownControlDomainAndIntent() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        MockURLProtocol.handler = { _ in
-            self.mockResponse(json: """
-            {"sessions":[
-                {"id":"known","status":"ready","createdAt":0,"lastActivity":3000,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0,"control":{"domain":"agents","intent":"create"}},
-                {"id":"future","status":"ready","createdAt":0,"lastActivity":2000,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0,"control":{"domain":"future-domain","intent":"future-intent","targetId":"t1"}},
-                {"id":"plain","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":1000,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}
-            ]}
-            """)
-        }
-
-        let summaries = try await client.listRecentWorkspaceSessionSummaries()
-        #expect(summaries.map(\.id) == ["known", "future", "plain"])
-        #expect(summaries[0].control?.domain == .agents)
-
-        let future = summaries[1].session
-        #expect(future.control != nil)
-        #expect(future.control?.domain == nil)
-        #expect(future.control?.intent == nil)
-        #expect(future.control?.targetId == "t1")
-        #expect(future.usesControlRoutes)
-        #expect(SessionInboxSessionRouting.routeScope(for: future) == .control)
-        #expect(summaries[2].control == nil)
-
-        // Cached copies keep the server's value rather than coercing it.
-        let encoded = try String(decoding: JSONEncoder().encode(future), as: UTF8.self)
-        #expect(encoded.contains("future-domain"))
-        #expect(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(future)) == future)
-    }
-
     @Test func getSessionRecordUsesGenericSessionRoute() async throws {
         let client = makeClient()
         defer { cleanup() }
@@ -825,7 +790,7 @@ struct APIClientTests {
 
     @Test(arguments: [Optional<String>.none, .some("openai-codex/gpt-5.6-sol")])
     @MainActor
-    func quickAndGuidedLaunchesOnlyEncodeExplicitModel(selectedModelId: String?) async throws {
+    func quickLaunchOnlyEncodesExplicitModel(selectedModelId: String?) async throws {
         let client = makeClient()
         defer { cleanup() }
         let modelOverride = NewSessionModelOverride(
@@ -849,30 +814,6 @@ struct APIClientTests {
             workspaceId: "w1",
             model: modelOverride.requestModelId
         )
-
-        let guidedLaunch = GuidedControlSessionAtomicLaunch.make(
-            domain: .agents,
-            intent: .create,
-            targetId: nil,
-            targetName: nil,
-            targetPath: nil,
-            workspaceId: "w1",
-            workspaceName: "Workspace",
-            sourceDraftText: "Create an agent",
-            cleanRequest: "Create an agent",
-            sessionName: "Create Agent",
-            model: modelOverride.requestModelId,
-            thinking: .medium,
-            requestId: "guided-model-policy",
-            comments: nil
-        )
-        let guidedBody = try #require(
-            JSONSerialization.jsonObject(
-                with: JSONEncoder().encode(guidedLaunch.request)
-            ) as? [String: Any]
-        )
-        #expect(guidedBody.keys.contains("model") == (selectedModelId != nil))
-        #expect(guidedBody["model"] as? String == selectedModelId)
     }
 
     @Test func createWorkspaceSessionEncodesWorktreeId() async throws {
@@ -1149,7 +1090,7 @@ struct APIClientTests {
         defer { cleanup() }
 
         MockURLProtocol.handler = { request in
-            #expect(request.url?.path == "/control-sessions/control-1/events")
+            #expect(request.url?.path == "/workspaces/w1/sessions/s1/events")
             #expect(request.url?.query == "since=4")
             return self.mockResponse(json: """
             {
@@ -1157,12 +1098,12 @@ struct APIClientTests {
               "currentSeq": 0,
               "catchUpComplete": false,
               "live": false,
-              "session": {"id":"control-1","status":"stopped","createdAt":0,"lastActivity":0,"messageCount":2,"tokens":{"input":0,"output":0},"cost":0,"control":{"domain":"agents","intent":"create"}}
+              "session": {"id":"s1","workspaceId":"w1","status":"stopped","createdAt":0,"lastActivity":0,"messageCount":2,"tokens":{"input":0,"output":0},"cost":0}
             }
             """)
         }
 
-        let response = try await client.getSessionEvents(scope: .control, id: "control-1", since: 4)
+        let response = try await client.getSessionEvents(scope: .workspace("w1"), id: "s1", since: 4)
         #expect(!response.live)
         #expect(!response.catchUpComplete)
         #expect(response.currentSeq == 0)
@@ -1774,10 +1715,8 @@ struct APIClientTests {
         ])
         let host = try await client.makeHostFileMediaSource(path: "~/Movies/clip.mp4")
         #expect(query(host) == ["origin": "host", "path": "~/Movies/clip.mp4"])
-        let control = try await client.makeHostFileMediaSource(path: "clip.mp4", controlSessionId: "c1")
-        #expect(query(control) == ["origin": "session", "sessionId": "c1", "path": "clip.mp4"])
         // Media info describes the same file through the same origin query.
-        for source in [session, workspace, host, control] {
+        for source in [session, workspace, host] {
             let mediaInfoURL = try #require(source.mediaInfoURL)
             #expect(mediaInfoURL.path == "/files/current/media-info")
             #expect(currentFileQuery(mediaInfoURL) == query(source))
@@ -1791,7 +1730,7 @@ struct APIClientTests {
             return self.mockResponse(json: #"{"names":["clip.srt","clip.en.srt"],"truncated":false}"#)
         }
         let names = try await client.listCurrentFileSidecars(
-            .host(controlSessionId: nil), mediaPath: "~/Movies/clip.mp4"
+            .host, mediaPath: "~/Movies/clip.mp4"
         )
         #expect(names == ["clip.srt", "clip.en.srt"])
     }
@@ -1854,7 +1793,6 @@ struct APIClientTests {
             workspaceId: "ws-1",
             worktreeId: "wt-1",
             sessionId: nil,
-            controlSessionId: nil,
             workspaceRuntime: nil,
             revision: "abc1234^"
         )
@@ -1888,7 +1826,6 @@ struct APIClientTests {
             workspaceId: "workspace-origin",
             worktreeId: nil,
             sessionId: "session-origin",
-            controlSessionId: nil,
             workspaceRuntime: nil
         )
         guard case .markdown(_, _, let reader, _, _) = access.fullScreenContent(
@@ -1947,7 +1884,7 @@ struct APIClientTests {
         defer { cleanup() }
         let access = FileViewerFileAccess(
             source: source, serverId: "server", workspaceId: "notes", worktreeId: nil,
-            sessionId: nil, controlSessionId: nil, workspaceRuntime: .host
+            sessionId: nil, workspaceRuntime: .host
         )
         let spec = #"{"title": "Weekly hours (\#(notePath))", "data": {"url": "training/weekly.csv"}, "mark": "bar", "encoding": {"x": {"field": "week", "type": "ordinal"}, "y": {"field": "hours", "type": "quantitative"}}}"#
         let note = "* Volume\n#+begin_src vega-lite\n\(spec)\n#+end_src\n"
@@ -1996,8 +1933,6 @@ struct APIClientTests {
             var query: [String: String]?
         }
         let cases: [Case] = [
-            .init(source: .hostFile, workspace: "", session: "control-session", kind: .hostFile,
-                  query: ["origin": "session", "sessionId": "control-session"]),
             .init(query: ["origin": "workspace", "workspaceId": "reference-workspace", "worktreeId": "origin-worktree"]),
             .init(session: "origin-session", query: ["origin": "session", "sessionId": "origin-session"]),
             .init(session: "origin-session", runtime: .sandbox, kind: .hostFile,
@@ -2015,7 +1950,7 @@ struct APIClientTests {
             let access = FileViewerFileAccess(
                 source: item.source, serverId: "origin-server", workspaceId: item.workspace,
                 worktreeId: "origin-worktree", sessionId: item.session,
-                controlSessionId: "control-session", workspaceRuntime: item.runtime
+                workspaceRuntime: item.runtime
             )
             guard case .markdown(_, _, let reader, _, _) = access.fullScreenContent(
                 text: "# Current", sourcePath: "docs/current.md", api: client, audioPlayer: nil
@@ -2056,66 +1991,6 @@ struct APIClientTests {
         }
     }
 
-    @Test func controlHostReadPreservesCanonicalParentForNestedLinksInOneGET() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-        let canonicalPath = "/data/control-sessions/cwd/notes/current.md"
-        MockURLProtocol.handler = { request in
-            #expect(request.httpMethod == "GET")
-            #expect(request.url?.path == "/files/current")
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: 200, httpVersion: nil,
-                headerFields: ["X-Oppi-Resolved-Path": canonicalPath]
-            )!
-            return (Data("[Child](child.md)".utf8), response)
-        }
-        let file = try await client.browseHostFileContent(path: "notes/current.md", controlSessionId: "control-1")
-        #expect(file.resolvedPath == canonicalPath)
-        let rewritten = MarkdownWikiLinkRewriter.rewrite(
-            blocks: parseCommonMark(try #require(String(data: file.data, encoding: .utf8))),
-            serverID: "server-origin", workspaceID: "", sessionID: "control-1",
-            sourceDirectory: (try #require(file.resolvedPath) as NSString).deletingLastPathComponent
-        )
-        guard case .paragraph(let inlines) = try #require(rewritten.first),
-              case .link(_, let destination) = try #require(inlines.first),
-              let destination, let url = URL(string: destination),
-              let reference = ResourceReferenceURL.parse(url) else {
-            Issue.record("Expected an owner-host child link with canonical parent")
-            return
-        }
-        #expect(reference.kind == .hostFile)
-        #expect(reference.fileCandidatePath == "/data/control-sessions/cwd/notes/child.md")
-        #expect(reference.sourceServerID == "server-origin")
-        #expect(reference.sourceSessionID == "control-1")
-    }
-
-    @Test func controlHostFileReadCarriesDeclaredSessionForRelativePath() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        MockURLProtocol.handler = { request in
-            #expect(request.url?.path == "/files/current")
-            #expect(self.currentFileQuery(request.url) == [
-                "origin": "session", "sessionId": "control-1", "path": "notes/current.md",
-            ])
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil
-            )!
-            return (Data("control bytes".utf8), response)
-        }
-
-        let data = try await client.browseHostFile(
-            path: "notes/current.md",
-            controlSessionId: "control-1"
-        )
-        let source = try await client.makeHostFileMediaSource(
-            path: "notes/current.md",
-            controlSessionId: "control-1"
-        )
-        #expect(String(data: data, encoding: .utf8) == "control bytes")
-        #expect(currentFileQuery(source.url)["sessionId"] == "control-1")
-    }
-
     @Test func hostFileHEADUsesCanonicalResolvedPathHeader() async throws {
         let client = makeClient()
         defer { cleanup() }
@@ -2150,7 +2025,6 @@ struct APIClientTests {
     @Test func sessionAttachmentMediaSourceUsesEncodedPathSegmentsAndBearerAuth() async throws {
         let client = makeClient()
         let source = try await client.makeSessionAttachmentMediaSource(
-            scope: nil,
             sessionId: "s1",
             attachmentId: "att_space +?#%& 日本語",
             contentTypeHint: "audio/wav",
@@ -2215,7 +2089,6 @@ struct APIClientTests {
 
         do {
             _ = try await client.fetchSessionAttachment(
-                scope: nil,
                 sessionId: "s1",
                 attachmentId: "att-image"
             )

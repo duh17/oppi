@@ -1,0 +1,2 @@
+- **Server:** Existing Oppi Control sessions stay in the session database but no list shows them and a restart never resumes them. Their conversations under `durable/sessions/<id>/` and the `control-conversation/` folder in the data directory are left in place; delete them by hand if you want the space back.
+- **Compatibility:** Update the app and the server together. An older app's **Edit with Oppi** and **Create with Oppi** get `404` from this server, and an older server can still list its Oppi Control sessions to this app, which cannot open them.

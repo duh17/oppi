@@ -131,7 +131,7 @@ An [Agent](agents.md) gets the plugins it names whether or not they are on here.
 
 ## Edit with Oppi
 
-Instead of editing a setting by hand, describe the change. Each request opens a new **Oppi Control** session in the regular chat, which inspects the current setup, shows the change, and applies it.
+Instead of editing a setting by hand, describe the change. Each request starts an ordinary session on the server's default engine, and opens its chat. Its first message is your request after a prompt that names what to change and how: the `oppi` CLI for Agents, schedules, and workspaces, the file's path for the rest.
 
 | To change | Where |
 |---|---|
@@ -140,6 +140,4 @@ Instead of editing a setting by hand, describe the change. Each request opens a 
 | Custom themes | The composer in **Settings → Appearance → Custom Themes**; swipe a theme for **Edit with Session** |
 | Skill files, extensions, Pi's `SYSTEM.md` | **Edit with Session** in the file reader's **…** menu, or the bar on the page |
 
-A change to an Agent, schedule, workspace, or session waits for a confirm card that shows each field's old and new value. Tap its button (such as **Apply Change**) or **Cancel**. No setting skips the card. File edits and shell commands get no card: the session is told to say what it will change and ask first, which is an instruction to the model, not an enforced confirmation.
-
-An Oppi Control session runs as the server's host user, with Oppi's own prompt. It loads none of your Pi extensions, MCP servers, plugins, Skills, or `AGENTS.md`.
+The session runs in a host workspace, because what it changes is on the host: the workspace the composer names when it is a host workspace, else the one it belongs to or the one you are in, else the last one you used. With no host workspace on the server, the first request creates one named **Home** and runs there; later requests use it too. Like **Let Oppi Create a Folder**, it gets a new folder in the server's data folder, because a workspace may not sit at your home folder itself. Home is an ordinary workspace: rename or delete it like any other. The session is like any other in its workspace, with your prompt, tools, extensions, and permissions; no extra confirmation step guards its changes.

@@ -662,90 +662,12 @@ struct AgentScheduleAPIClientTests {
         #expect(run.status == .completed)
     }
 
-    @Test func controlSessionCreatePostsPromptAndLaunchFields() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        let prompt = ControlSessionStarterPrompt.make(
-            domain: .agents,
-            intent: .revise,
-            targetId: "agent-1",
-            targetName: "Reviewer"
-        )
-        TestURLProtocol.handler = { request in
-            #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/control-sessions")
-            let json = try #require(
-                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
-            )
-            #expect(Set(json.keys) == ["prompt", "name", "model", "thinking", "launchIdempotencyKey"])
-            #expect(json["prompt"] as? String == prompt)
-            #expect(json["name"] as? String == "Revise Reviewer")
-            #expect(json["model"] as? String == "anthropic/claude-opus-4-8")
-            #expect(json["thinking"] as? String == "high")
-            #expect(json["launchIdempotencyKey"] as? String == "control-revision-request-1")
-            return mockResponse(status: 201, json: """
-            {"session":{"id":"control-1","name":"Revise Reviewer","status":"ready","createdAt":1000,"lastActivity":1000,"messageCount":1,"tokens":{"input":0,"output":0},"cost":0,"engine":"durable","serverDurable":{"role":"control"}},"prompted":true}
-            """)
-        }
-
-        let response = try await client.createControlSession(.init(
-            prompt: prompt,
-            name: "Revise Reviewer",
-            model: "anthropic/claude-opus-4-8",
-            thinking: .high,
-            launchIdempotencyKey: "control-revision-request-1"
-        ))
-
-        #expect(response.session.usesControlRoutes)
-        #expect(response.session.workspaceId == nil)
-        #expect(response.prompted == true)
-    }
-
-    @Test func focusedControlOperationsUseControlRouteFamily() async throws {
+    @Test func failedHTTPCommandThrowsInsteadOfClaimingPromptDelivery() async throws {
         let client = makeClient()
         defer { cleanup() }
 
         TestURLProtocol.handler = { request in
-            #expect(request.url?.path == "/control-sessions/control-1/trace-outline")
-            return mockResponse(json: "{}")
-        }
-        _ = try? await client.getSessionTraceOutline(scope: .control, sessionId: "control-1")
-
-        TestURLProtocol.handler = { request in
-            #expect(request.url?.path == "/control-sessions/control-1/events")
-            #expect(request.url?.query == "since=9")
-            return mockResponse(json: "{}")
-        }
-        _ = try? await client.getSessionEvents(scope: .control, id: "control-1", since: 9)
-
-        TestURLProtocol.handler = { request in
-            #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/control-sessions/control-1/command")
-            return mockResponse(json: """
-            {"messages":[{"type":"command_result","command":"stop","success":true}]}
-            """)
-        }
-        try await client.sendSessionCommand(
-            scope: .control,
-            sessionId: "control-1",
-            message: .stop()
-        )
-
-        TestURLProtocol.handler = { request in
-            #expect(request.httpMethod == "DELETE")
-            #expect(request.url?.path == "/control-sessions/control-1")
-            return mockResponse(json: "{}")
-        }
-        try await client.deleteSession(scope: .control, sessionId: "control-1")
-    }
-
-    @Test func failedHTTPControlCommandThrowsInsteadOfClaimingPromptDelivery() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        TestURLProtocol.handler = { request in
-            #expect(request.url?.path == "/control-sessions/control-1/command")
+            #expect(request.url?.path == "/workspaces/ws-1/sessions/s1/command")
             return mockResponse(json: """
             {"messages":[{"type":"command_result","command":"prompt","requestId":"request-1","success":false,"error":"Starter prompt was rejected"}]}
             """)
@@ -753,8 +675,8 @@ struct AgentScheduleAPIClientTests {
 
         do {
             try await client.sendSessionCommand(
-                scope: .control,
-                sessionId: "control-1",
+                scope: .workspace("ws-1"),
+                sessionId: "s1",
                 message: .prompt(message: "Start", requestId: "request-1")
             )
             Issue.record("A failed command_result must throw")
@@ -1568,69 +1490,6 @@ struct NativeScheduleEditingTests {
             promptDispatch: nil,
             error: nil
         )
-    }
-}
-
-@Suite("Control session starter prompts")
-struct ControlSessionStarterPromptTests {
-    @Test func createPromptCarriesWorkspaceAndRequestWithoutTargetLines() {
-        let prompt = ControlSessionStarterPrompt.make(
-            domain: .schedules,
-            intent: .create,
-            targetId: "ignored",
-            targetName: "ignored",
-            workspaceId: "ws-7",
-            workspaceName: "Dream",
-            userRequest: "  Brief me on coaching trends every Monday morning.\n"
-        )
-
-        #expect(prompt == """
-        Help the user create an Oppi Schedule.
-        Canonical workspace ID: ws-7
-        Canonical workspace name: Dream
-
-        User request:
-        Brief me on coaching trends every Monday morning.
-        """)
-    }
-
-    @Test func revisePromptNamesTheCanonicalTargetAndOmitsEmptyContext() {
-        let prompt = ControlSessionStarterPrompt.make(
-            domain: .agents,
-            intent: .revise,
-            targetId: "agent-1",
-            targetName: "Reviewer",
-            userRequest: "  \n"
-        )
-
-        #expect(prompt == """
-        Help the user revise an Oppi saved Agent.
-        Canonical target ID: agent-1
-        Canonical target name: Reviewer
-        """)
-    }
-
-    @Test(arguments: [
-        ControlSessionDomain.agents, .extensions, .schedules, .skills, .themes, .workspaces,
-    ])
-    func hostFileLineAppearsForEveryDomainWhenAPathIsGiven(domain: ControlSessionDomain) {
-        let path = "/Users/alex/.pi/agent/thing/FILE.md"
-        let withPath = ControlSessionStarterPrompt.make(
-            domain: domain,
-            intent: .revise,
-            targetId: "id-1",
-            targetName: "Thing",
-            targetPath: path
-        )
-        let withoutPath = ControlSessionStarterPrompt.make(
-            domain: domain,
-            intent: .revise,
-            targetId: "id-1",
-            targetName: "Thing"
-        )
-
-        #expect(withPath.contains("Selected existing host file: \(path)"))
-        #expect(!withoutPath.contains("Selected existing host file"))
     }
 }
 

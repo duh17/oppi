@@ -4,7 +4,7 @@ An Oppi theme is one JSON file of color tokens. The app ships Dark, OLED, Light,
 
 ## Create or change a theme
 
-- **With Oppi:** in **Settings → Appearance → Custom Themes**, describe a theme in the composer. An Oppi Control session writes the JSON file ([Edit with Oppi](settings.md#edit-with-oppi)). To change a theme, swipe it and choose **Edit with Session**.
+- **With Oppi:** in **Settings → Appearance → Custom Themes**, describe a theme in the composer. A session writes the JSON file ([Edit with Oppi](settings.md#edit-with-oppi)). To change a theme, swipe it and choose **Edit with Session**.
 - **By hand:** write the file in the themes folder, pull to refresh **Custom Themes**, tap the theme to import it, then pick it in the theme picker.
 
 ## Where files live

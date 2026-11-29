@@ -449,19 +449,6 @@ struct SceneNavigationShellRoutingTests {
         ))
     }
 
-    @Test func controlSessionNeverReceivesWorkspaceFallback() {
-        let target = WorkspaceSessionNavTarget(
-            serverId: "server-1",
-            sessionId: "control-1",
-            routeScope: .control
-        )
-
-        let resolved = target.withWorkspaceIdIfMissing("workspace-1")
-
-        #expect(resolved.routeScope == .control)
-        #expect(resolved.workspaceId == nil)
-    }
-
     @Test func splitSidebarFollowsTheTopScreenAndKeepsThePersonsChoiceForThatScreen() {
         let navigation = SceneNavigation()
         navigation.setWorkspaceNavigationPresentation(.split)

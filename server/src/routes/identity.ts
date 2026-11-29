@@ -493,7 +493,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       },
       capabilities: {
         sessionStream: { version: 1 },
-        controlSessions: { version: 1 },
         // `GET /schedules/calendar`: past runs with their sessions' outcomes, and upcoming
         // occurrences expanded from each schedule's trigger.
         scheduleCalendar: { version: 1 },
@@ -551,14 +550,14 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
           default: defaultSessionEngine(ctx.sessions.durableSessionsAvailable()),
         },
         // `attach` on a durable session's focused stream sends snapshot/update. Every server
-        // streams durable conversations: Oppi Control sessions are durable without the flag.
+        // streams durable conversations: a bound durable session keeps running with the flag off.
         // v2: `attach { mode: "live" }` streams the live tails of its subagents, and `detach`.
         conversationStream: { version: 2 },
         // Pane layout files: `GET /workspaces/{id}/layouts[/{name}]`, `workspace_layouts_changed`,
         // `layout_proposal` cards to sockets that declare `pane-layouts:v1`, and Save Layout…
         // creating `.oppi/layouts/<name>.json` through the file editor.
         paneLayouts: { version: 1 },
-        // `prompt`/`steer`/`follow_up` and `POST /control-sessions` take `context` items
+        // `prompt`/`steer`/`follow_up` take `context` items
         // (`prompt-context.ts`). An app sends staged comments only to a server that says so:
         // an older one would drop them and acknowledge the send.
         promptContext: { version: 1 },

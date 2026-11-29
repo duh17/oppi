@@ -38,7 +38,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
-import { controlConversationExtensions } from "./durable-control-conversation.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   SESSION_REPORTER_TASK,
@@ -50,7 +49,6 @@ import {
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
-import type { DurableControlCli } from "./durable-control-cli.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
 import { cancelAllUI } from "./durable-ui.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
@@ -287,7 +285,7 @@ export const BUILT_IN_PLUGINS_DIR = fileURLToPath(new URL("../plugins/", import.
  * The core: the built-in plugins a durable session needs to match plain Pi (`ls`, `find`, `grep`;
  * AGENTS.md, Skills and Oppi's appends). They load first or the runtime does not open, are always
  * on, and cannot be removed or replaced. Every other built-in is a feature: the code that names
- * one (Oppi Control's selection, `subagent`, `speak`) works without it, and the owner may turn it
+ * one (`subagent`, `speak`) works without it, and the owner may turn it
  * off, remove it, or replace it with a plugin of their own.
  */
 const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-project-context"]);
@@ -315,17 +313,15 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "oppi-example-source",
 ]);
 
-/** Selected only by Oppi Control sessions, never by default. */
-const CONTROL_EXTENSION = "oppi.control";
 /** Offers `subagent`; a session selects it only when it may spawn. */
 const SESSIONS_EXTENSION = "oppi.sessions";
 /** Offers `ask`. */
 const ASK_EXTENSION = "ask";
 /**
- * Built-ins no default selection carries: Oppi Control's, and `oppi.live-voice`,
- * which `DurableBackend` enrolls only while a Live Voice call is attached.
+ * Built-ins no default selection carries: `oppi.live-voice`, which `DurableBackend` enrolls only
+ * while a Live Voice call is attached.
  */
-const NEVER_DEFAULT = new Set([CONTROL_EXTENSION, LIVE_VOICE_EXTENSION]);
+const NEVER_DEFAULT = new Set([LIVE_VOICE_EXTENSION]);
 
 /**
  * The Session bound to a store's conversation: which Session a conversation's host bash reports,
@@ -367,7 +363,7 @@ async function sessionHostOf(
 }
 
 /**
- * What Oppi's built-ins get from `oppiHost()`: the subagent and control hosts scoped to the
+ * What Oppi's built-ins get from `oppiHost()`: the subagent host scoped to the
  * conversation that runs a tool call's env, and the file tools over the host or a sandbox VM. One object for
  * every runtime of the process, bound once before the first package loads.
  */
@@ -379,13 +375,6 @@ const durableHost: OppiDurableHost = {
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
-  },
-  control: (env) => {
-    const caller = conversationOfEnv(env);
-    return caller?.host.runtime.boundControl?.forConversation(
-      caller.host.storeId,
-      caller.conversationId,
-    );
   },
   notify: (env) => {
     const caller = conversationOfEnv(env);
@@ -1638,7 +1627,6 @@ export class DurableHarness {
   /** The plugin host; set when the runtime opens. */
   private pluginHost?: PluginHost;
   private threads?: DurableThreads;
-  private control?: DurableControlCli;
   private notifyBinding?: SessionNotifyPort;
   private liveVoiceBinding?: LiveVoiceRuntimePort;
   private liveStreamsBinding?: OppiLiveStreams;
@@ -1746,19 +1734,9 @@ export class DurableHarness {
     return this.notifyBinding?.offersNotify(sessionId) ?? false;
   }
 
-  /** Every Oppi Control session's exact selection. Never part of `defaultExtensions`. */
-  get controlExtensions(): readonly Extension[] {
-    return controlConversationExtensions(
-      (name) => this.installed(name),
-      this.codemode,
-      CodingTools,
-      FitImages,
-    );
-  }
-
   /**
-   * The Harness default selection: CodingTools, `fit-images`, every built-in but control and live
-   * voice, in install order, and codemode.
+   * The Harness default selection: CodingTools, `fit-images`, every built-in but live voice, in
+   * install order, and codemode.
    * A conversation whose stored selection is an `{ add }` edit starts from it, so it never picks
    * up another session's MCP extension from the registry.
    */
@@ -1801,8 +1779,7 @@ export class DurableHarness {
    * Whether workspace sessions select the durable extension `name`, built-in or from a Pi package
    * (`experimental.durableExtensions.disabled`, read at each use). A disabled extension stays
    * installed, so its pending tasks still find their definition; new sessions leave it out and a
-   * bound one drops it at its next attach. Oppi Control sessions keep their exact selection. A
-   * required built-in is always on; one that ships off is on only while `enabled` lists it.
+   * bound one drops it at its next attach. A required built-in is always on; one that ships off is on only while `enabled` lists it.
    */
   isExtensionEnabled(name: string): boolean {
     const builtIn = this.bundled.find((plugin) => plugin.extension.name === name);
@@ -1825,8 +1802,8 @@ export class DurableHarness {
   }
 
   /**
-   * The built-in feature plugins: every installed built-in that offers a tool, but the core,
-   * Oppi Control's, and Live Voice's (a call's, not an Agent's). A saved Agent selects exactly the
+   * The built-in feature plugins: every installed built-in that offers a tool, but the core and
+   * Live Voice's (a call's, not an Agent's). A saved Agent selects exactly the
    * ones it names (`resolveDurableAgent`).
    */
   get featureBuiltIns(): readonly LoadedPlugin[] {
@@ -1902,9 +1879,6 @@ export class DurableHarness {
   bindExtensionSwitches(read: () => DurableExtensionSwitches): void {
     this.extensionSwitches = read;
   }
-  bindControl(control: DurableControlCli): void {
-    this.control = control;
-  }
   bindNotify(binding: SessionNotifyPort): void {
     this.notifyBinding = binding;
   }
@@ -1954,9 +1928,6 @@ export class DurableHarness {
   get boundThreads(): DurableThreads | undefined {
     return this.threads;
   }
-  get boundControl(): DurableControlCli | undefined {
-    return this.control;
-  }
 
   get retrySettings(): HarnessSettings["retry"] {
     return this.runSettings?.retry;
@@ -1974,7 +1945,7 @@ export class DurableHarness {
   /**
    * Extensions loaded from Pi packages that a session of this runtime selects next to the
    * built-ins: those allowed in it (`pluginAllowedIn`), with a sandbox workspace's opted-in
-   * `hostExtensions`. Oppi Control sessions select none of them.
+   * `hostExtensions`.
    */
   packageExtensionsFor(
     runtime: PluginRuntime,

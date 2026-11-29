@@ -300,14 +300,8 @@ extension APIClientEndpoint {
         APIClientEndpoint("getSessionEvents(workspace)") {
             _ = try? await $0.getSessionEvents(scope: .workspace(Placeholder.workspace), id: Placeholder.session, since: 0)
         },
-        APIClientEndpoint("getSessionEvents(control)") {
-            _ = try? await $0.getSessionEvents(scope: .control, id: Placeholder.session, since: 0)
-        },
         APIClientEndpoint("getSession(scope:workspace)") {
             _ = try? await $0.getSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, traceView: .context)
-        },
-        APIClientEndpoint("getSession") {
-            _ = try? await $0.getSession(scope: .control, sessionId: Placeholder.session, traceView: .context)
         },
         APIClientEndpoint("getSessionRecord") {
             _ = try? await $0.getSessionRecord(sessionId: Placeholder.session)
@@ -318,31 +312,19 @@ extension APIClientEndpoint {
         APIClientEndpoint("getSessionTracePage(workspace)") {
             _ = try? await $0.getSessionTracePage(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },
-        APIClientEndpoint("getSessionTracePage(control)") {
-            _ = try? await $0.getSessionTracePage(scope: .control, sessionId: Placeholder.session)
-        },
         APIClientEndpoint("getSessionTraceOutline") {
-            _ = try? await $0.getSessionTraceOutline(scope: .control, sessionId: Placeholder.session)
+            _ = try? await $0.getSessionTraceOutline(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },
         APIClientEndpoint("stopSession(workspace)") {
             _ = try? await $0.stopSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },
-        APIClientEndpoint("stopSession(control)") {
-            _ = try? await $0.stopSession(scope: .control, sessionId: Placeholder.session)
-        },
         APIClientEndpoint("deleteSession(workspace)") {
             try? await $0.deleteSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
-        },
-        APIClientEndpoint("deleteSession(control)") {
-            try? await $0.deleteSession(scope: .control, sessionId: Placeholder.session)
         },
         APIClientEndpoint("sendSessionCommand(workspace)") {
             try? await $0.sendSessionCommand(
                 scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, message: .stop()
             )
-        },
-        APIClientEndpoint("sendSessionCommand(control)") {
-            try? await $0.sendSessionCommand(scope: .control, sessionId: Placeholder.session, message: .stop())
         },
         APIClientEndpoint("sendExtensionUIResponse(workspace)") {
             try? await $0.sendExtensionUIResponse(
@@ -350,14 +332,6 @@ extension APIClientEndpoint {
                 sessionId: Placeholder.session,
                 id: "ui1",
                 payload: ExtensionUIResponsePayload(value: "v")
-            )
-        },
-        APIClientEndpoint("sendExtensionUIResponse(control)") {
-            try? await $0.sendExtensionUIResponse(
-                scope: .control,
-                sessionId: Placeholder.session,
-                id: "ui1",
-                payload: ExtensionUIResponsePayload(cancelled: true)
             )
         },
         APIClientEndpoint("listWorkspaceCatalog") { _ = try? await $0.listWorkspaceCatalog() },
@@ -453,21 +427,9 @@ extension APIClientEndpoint {
         APIClientEndpoint("createWorkspaceSession") {
             _ = try? await $0.createWorkspaceSession(workspaceId: Placeholder.workspace, prompt: "hi")
         },
-        APIClientEndpoint("createControlSession") {
-            _ = try? await $0.createControlSession(APIClient.CreateControlSessionRequest(prompt: "hi"))
-        },
         APIClientEndpoint("createSessionAttachmentUpload(workspace)") {
             _ = try? await $0.createSessionAttachmentUpload(
                 scope: .workspace(Placeholder.workspace),
-                sessionId: Placeholder.session,
-                name: "a.png",
-                mimeType: "image/png",
-                sizeBytes: 8
-            )
-        },
-        APIClientEndpoint("createSessionAttachmentUpload(control)") {
-            _ = try? await $0.createSessionAttachmentUpload(
-                scope: .control,
                 sessionId: Placeholder.session,
                 name: "a.png",
                 mimeType: "image/png",
@@ -482,27 +444,10 @@ extension APIClientEndpoint {
                 data: Data("body".utf8)
             )
         },
-        APIClientEndpoint("uploadSessionAttachmentContent(control,data:)") {
-            _ = try? await $0.uploadSessionAttachmentContent(
-                scope: .control,
-                sessionId: Placeholder.session,
-                attachmentId: Placeholder.attachment,
-                data: Data("body".utf8)
-            )
-        },
         APIClientEndpoint("uploadSessionAttachmentContent(workspace,fileURL:)") {
             Placeholder.writeUploadFile()
             _ = try? await $0.uploadSessionAttachmentContent(
                 scope: .workspace(Placeholder.workspace),
-                sessionId: Placeholder.session,
-                attachmentId: Placeholder.attachment,
-                fileURL: Placeholder.upload
-            )
-        },
-        APIClientEndpoint("uploadSessionAttachmentContent(control,fileURL:)") {
-            Placeholder.writeUploadFile()
-            _ = try? await $0.uploadSessionAttachmentContent(
-                scope: .control,
                 sessionId: Placeholder.session,
                 attachmentId: Placeholder.attachment,
                 fileURL: Placeholder.upload
@@ -516,9 +461,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("resumeSession(workspace)") {
             _ = try? await $0.resumeSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },
-        APIClientEndpoint("resumeSession(control)") {
-            _ = try? await $0.resumeSession(scope: .control, sessionId: Placeholder.session)
-        },
         APIClientEndpoint("forkWorkspaceSession") {
             _ = try? await $0.forkWorkspaceSession(
                 workspaceId: Placeholder.workspace, sessionId: Placeholder.session, entryId: "e1"
@@ -526,7 +468,7 @@ extension APIClientEndpoint {
         },
         APIClientEndpoint("getInputCardOutput") {
             _ = try? await $0.getInputCardOutput(
-                scope: .control, sessionId: Placeholder.session, entryId: "e1"
+                scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, entryId: "e1"
             )
         },
         APIClientEndpoint("getInternalURLView(workspace)") {
@@ -534,27 +476,14 @@ extension APIClientEndpoint {
                 scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, url: "proc://bash-1", from: 12
             )
         },
-        APIClientEndpoint("getInternalURLView(control)") {
-            _ = try? await $0.getInternalURLView(
-                scope: .control, sessionId: Placeholder.session, url: "proc://bash-1", from: nil
-            )
-        },
         APIClientEndpoint("stopInternalURL(workspace)") {
             try? await $0.stopInternalURL(
                 scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, url: "proc://bash-1"
             )
         },
-        APIClientEndpoint("stopInternalURL(control)") {
-            try? await $0.stopInternalURL(scope: .control, sessionId: Placeholder.session, url: "proc://bash-1")
-        },
         APIClientEndpoint("getNonEmptyToolOutput(workspace)") {
             _ = try? await $0.getNonEmptyToolOutput(
                 scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
-            )
-        },
-        APIClientEndpoint("getNonEmptyToolOutput(control)") {
-            _ = try? await $0.getNonEmptyToolOutput(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
             )
         },
         APIClientEndpoint("getNonEmptyFullToolOutput(workspace)") {
@@ -562,40 +491,28 @@ extension APIClientEndpoint {
                 scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
             )
         },
-        APIClientEndpoint("getNonEmptyFullToolOutput(control)") {
-            _ = try? await $0.getNonEmptyFullToolOutput(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
-            )
-        },
         APIClientEndpoint("headFullToolOutput") {
             _ = try? await $0.headFullToolOutput(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
+                scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
             )
         },
         APIClientEndpoint("getTerminalOutputRange") {
             _ = try? await $0.getTerminalOutputRange(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall, range: 0..<16
+                scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall, range: 0..<16
             )
         },
         APIClientEndpoint("getFullToolOutputSidecarWindow") {
             _ = try? await $0.getFullToolOutputSidecarWindow(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall, startByte: 0
+                scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall, startByte: 0
             )
         },
         APIClientEndpoint("openFullToolOutputSidecar") {
             _ = try? await $0.openFullToolOutputSidecar(
-                scope: .control, sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
+                scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session, toolCallId: Placeholder.toolCall
             )
         },
-        APIClientEndpoint("fetchSessionAttachment(session)") {
-            _ = try? await $0.fetchSessionAttachment(
-                scope: nil, sessionId: Placeholder.session, attachmentId: Placeholder.attachment
-            )
-        },
-        APIClientEndpoint("fetchSessionAttachment(control)") {
-            _ = try? await $0.fetchSessionAttachment(
-                scope: .control, sessionId: Placeholder.session, attachmentId: Placeholder.attachment
-            )
+        APIClientEndpoint("fetchSessionAttachment") {
+            _ = try? await $0.fetchSessionAttachment(sessionId: Placeholder.session, attachmentId: Placeholder.attachment)
         },
         APIClientEndpoint("getSessionFileData") {
             _ = try? await $0.getSessionFileData(sessionId: Placeholder.session, path: Placeholder.path)
@@ -629,7 +546,7 @@ extension APIClientEndpoint {
         },
         APIClientEndpoint("resolveFileForEditing") {
             _ = await $0.resolveFileForEditing(
-                FileEditLocation(serverId: "s1", origin: .host(controlSessionId: nil), path: "/Users/alex/notes.md")
+                FileEditLocation(serverId: "s1", origin: .host, path: "/Users/alex/notes.md")
             )
         },
         APIClientEndpoint("resolveHostFile") {

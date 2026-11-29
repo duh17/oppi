@@ -10,7 +10,6 @@ struct FileViewerFileAccess {
     let workspaceId: String
     let worktreeId: String?
     let sessionId: String?
-    let controlSessionId: String?
     let workspaceRuntime: WorkspaceRuntime?
     /// Reads the file as Git stores it at this revision (a commit, its parent,
     /// or HEAD) in the workspace checkout, not the working tree.
@@ -36,7 +35,7 @@ struct FileViewerFileAccess {
     /// The current-file origin of every source but a touched file, which routes per path.
     private var currentFileOrigin: APIClient.CurrentFileOrigin {
         switch source {
-        case .hostFile, .sessionTouched: .host(controlSessionId: controlSessionId)
+        case .hostFile, .sessionTouched: .host
         case .sessionFile(let sessionId): .session(sessionId: sessionId)
         case .workspaceFile: .workspace(workspaceId: workspaceId, worktreeId: worktreeId)
         }
@@ -62,7 +61,6 @@ struct FileViewerFileAccess {
         case .hostFile:
             return try await api.makeHostFileMediaSource(
                 path: path,
-                controlSessionId: controlSessionId,
                 contentTypeHint: contentTypeHint,
                 sourceFileExtension: sourceFileExtension
             )
@@ -142,7 +140,7 @@ struct FileViewerFileAccess {
             mediaPath: path,
             kind: kind,
             locale: .current,
-            access: TimedText.access(for: route, api: api, controlSessionId: controlSessionId)
+            access: TimedText.access(for: route, api: api)
         )
     }
 
@@ -215,7 +213,7 @@ struct FileViewerFileAccess {
                     workspaceRuntime: access.workspaceRuntime
                 )
                 guard let route else { throw CocoaError(.fileNoSuchFile) }
-                return try await route.read(api: api, controlSessionId: access.controlSessionId, holding: held)
+                return try await route.read(api: api, holding: held)
             },
             makeMarkdownVideoSource: { embed in
                 try await access.markdownMediaSource(
@@ -269,7 +267,7 @@ struct FileViewerFileAccess {
             ) else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            data = try await route.data(api: api, controlSessionId: controlSessionId)
+            data = try await route.data(api: api)
         }
         let key = USDZLocalFileStore.cacheKey(
             kind: embed.reference.kind,
@@ -317,7 +315,6 @@ struct FileViewerFileAccess {
         case .host(let path):
             return try await api.makeHostFileMediaSource(
                 path: path,
-                controlSessionId: controlSessionId,
                 contentTypeHint: contentType,
                 sourceFileExtension: pathExtension
             )

@@ -204,8 +204,8 @@ function seed(): Fixture & { hostRoot: string; sandboxMount: string; outside: st
   writeFileSync(join(outside, "private.txt"), "host-secret");
   symlinkSync(join(outside, "private.txt"), join(sandboxMount, "escape.txt"));
   symlinkSync(outside, join(sandboxMount, "escape-dir"));
-  mkdirSync(join(dataDir, "control-conversation", "cwd"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(dataDir, "control-conversation", "cwd", "plan.md"), "control plan\n");
+  mkdirSync(join(dataDir, "drafts"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(dataDir, "drafts", "plan.md"), "draft plan\n");
 
   const workspaces: Workspace[] = [
     { id: "ws-host", name: "host", hostMount: hostRoot, createdAt: 1, updatedAt: 1 } as Workspace,
@@ -219,7 +219,6 @@ function seed(): Fixture & { hostRoot: string; sandboxMount: string; outside: st
     } as Workspace,
   ];
   const sessions = [
-    session({ id: "control-1", serverDurable: { role: "control" } }),
     session({ id: "host-session", workspaceId: "ws-host" }),
     session({ id: "sandbox-session", workspaceId: "ws-sandbox" }),
   ];
@@ -398,17 +397,6 @@ describe("GET/HEAD /files/current", () => {
 
   it("resolves session-relative paths from the session's actual cwd", async () => {
     const fixture = seed();
-
-    const control = await request(
-      fixture,
-      "GET",
-      `/files/current?${query({ origin: "session", sessionId: "control-1", path: "plan.md" })}`,
-    );
-    expect(control.statusCode).toBe(200);
-    expect(control.text()).toBe("control plan\n");
-    expect(control.headers["X-Oppi-Resolved-Path"]).toBe(
-      join(fixture.dataDir, "control-conversation", "cwd", "plan.md"),
-    );
 
     const hostSession = await request(
       fixture,
@@ -1615,12 +1603,12 @@ describe("credential reads", () => {
       "GET",
       `/files/current?${query({
         origin: "host",
-        path: join(fixture.dataDir, "control-conversation", "cwd", "plan.md"),
+        path: join(fixture.dataDir, "drafts", "plan.md"),
       })}`,
       EXPORT,
     );
     expect(plan.statusCode).toBe(200);
-    expect(plan.text()).toBe("control plan\n");
+    expect(plan.text()).toBe("draft plan\n");
 
     const keys = await request(
       fixture,

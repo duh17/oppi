@@ -5,7 +5,7 @@ import Foundation
 /// backend that hears dictation and Live Voice (App Review guideline 5.1.2(i)).
 ///
 /// One owner for the grants and the one gating decision every send path asks before user
-/// content leaves the device: the composer, Quick Session, Oppi Control, server dictation, and
+/// content leaves the device: the composer, Quick Session, server dictation, and
 /// Live Voice ask in-app and may show the consent sheet; Siri, Shortcuts, and the Share
 /// extension cannot, so they refuse and say to open Oppi.
 ///

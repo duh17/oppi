@@ -47,7 +47,7 @@ struct GuidedControlComposerModelTests {
         #expect(!withoutWorkspace.showsWorkspacePicker)
     }
 
-    @Test func agentsComposerWithNoSelectedWorkspaceStillAcceptsInputAndLaunchesWithoutWorkspace() async throws {
+    @Test func agentsComposerWithNoSelectedWorkspaceStillAcceptsInputAndNamesNoWorkspace() async throws {
         let connection = await makeConnection(workspaces: [])
         let model = makeModel(domain: .agents, connection: connection)
         try await appear(model)
@@ -57,9 +57,13 @@ struct GuidedControlComposerModelTests {
         #expect(model.selectedWorkspace == nil)
         #expect(model.showsWorkspacePicker)
         #expect(model.acceptsInput)
-        let prompt = model.makeLaunch(cleanRequest: "A careful reviewer").request.prompt ?? ""
-        #expect(prompt.contains("User request:\nA careful reviewer"))
-        #expect(!prompt.contains("Canonical workspace"))
+        // The session still needs somewhere to run: the server's host workspace.
+        #expect(model.sessionWorkspace?.id == "w1")
+        let launch = model.makeLaunch(cleanRequest: "A careful reviewer", sessionWorkspaceId: "w1")
+        #expect(launch.request.workspaceId == "w1")
+        #expect(launch.request.text.contains("`oppi agent`"))
+        #expect(launch.request.text.hasSuffix("My request:\nA careful reviewer"))
+        #expect(!launch.request.text.contains("It is for the workspace"))
     }
 
     @Test func agentsComposerLaunchNamesItsWorkspace() async throws {
@@ -71,9 +75,27 @@ struct GuidedControlComposerModelTests {
         let model = makeModel(domain: .agents, connection: connection)
         try await appear(model)
 
-        let prompt = model.makeLaunch(cleanRequest: "A reviewer").request.prompt ?? ""
-        #expect(prompt.contains("Canonical workspace ID: composer-only-ws"))
-        #expect(prompt.contains("Canonical workspace name: Composer Only"))
+        let prompt = model.makeLaunch(cleanRequest: "A reviewer", sessionWorkspaceId: "composer-only-ws").request.text
+        #expect(prompt.contains("It is for the workspace “Composer Only” (`composer-only-ws`)."))
+    }
+
+    /// A sandbox workspace is what the Agent is for, but its session could reach neither
+    /// the host's files nor the `oppi` CLI: the session runs in a host workspace.
+    @Test func aSandboxWorkspaceIsContextAndAHostWorkspaceRunsTheSession() async throws {
+        var sandbox = makeTestWorkspace(id: "composer-sandbox-ws", name: "Sandbox")
+        sandbox.runtime = .sandbox
+        let connection = await makeConnection(workspaces: [
+            sandbox, makeTestWorkspace(id: "composer-host-ws", name: "Host"),
+        ])
+        let model = makeModel(domain: .agents, connection: connection)
+        try await appear(model)
+        model.selectWorkspace(sandbox)
+
+        let session = try #require(model.sessionWorkspace)
+        #expect(session.id == "composer-host-ws")
+        let launch = model.makeLaunch(cleanRequest: "A reviewer", sessionWorkspaceId: session.id)
+        #expect(launch.request.workspaceId == "composer-host-ws")
+        #expect(launch.request.text.contains("It is for the workspace “Sandbox” (`composer-sandbox-ws`)."))
     }
 
     @Test func themesComposerSendsNoWorkspaceEvenWithServerWorkspaces() async throws {
@@ -86,8 +108,9 @@ struct GuidedControlComposerModelTests {
         #expect(model.acceptsInput)
         #expect(model.selectedWorkspace == nil)
         #expect(!model.showsWorkspacePicker)
-        let prompt = model.makeLaunch(cleanRequest: "A warm dark theme").request.prompt ?? ""
-        #expect(!prompt.contains("Canonical workspace"))
+        let prompt = model.makeLaunch(cleanRequest: "A warm dark theme", sessionWorkspaceId: "composer-only-ws").request.text
+        #expect(prompt.contains("themes folder"))
+        #expect(!prompt.contains("It is for the workspace"))
     }
 }
 

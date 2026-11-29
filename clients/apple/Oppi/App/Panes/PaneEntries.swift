@@ -53,7 +53,6 @@ enum PaneEntries {
                 return nil
             }
         case .linkedFile(let target):
-            guard target.controlSessionId == nil else { return nil }
             let line = target.lineAnchor?.range.lowerBound
             switch target.kind {
             case .workspaceFile(let path, _):

@@ -14,7 +14,6 @@ import {
   type PendingUIRequestProvider,
 } from "./session-attention.js";
 import { buildSessionSummary } from "./session-summary.js";
-import { isControlConversation } from "./control-session.js";
 import type { Storage } from "./storage.js";
 import type { LocalSession, Session, SessionSummary, Workspace } from "./types.js";
 import { resolveWorkspaceWorktree } from "./worktrees.js";
@@ -145,19 +144,9 @@ export class SessionListService {
       !hasExplicitTimeRange && params.recentDays > 0
         ? serverNow - params.recentDays * 86_400_000
         : undefined;
-    const controlSessions = this.deps.storage
-      .listSessions()
-      .filter(
-        (session) =>
-          isControlConversation(session) &&
-          session.workspaceId === undefined &&
-          isOpenableManagedListSession(session) &&
-          (cutoffMs === undefined || session.lastActivity >= cutoffMs),
-      );
-    const projectedSessions = [...workspaceSessions, ...controlSessions];
     const mergedSessions = mergeActiveSessionsAcrossWorkspaces(
       this.deps.sessionRuntimes,
-      projectedSessions,
+      workspaceSessions,
       new Map(workspaces.map((workspace) => [workspace.id, workspace.name])),
       cutoffMs === undefined ? {} : { cutoffMs },
     ).filter((session) => sessionMatchesInclusiveTimeRange(session, params));
@@ -471,7 +460,7 @@ function mergeActiveSessionsAcrossWorkspaces(
   const byId = new Map(projectedSessions.map((session) => [session.id, session]));
   for (const activeSessionId of sessionRuntimes.getActiveSessionIds()) {
     const active = sessionRuntimes.getActiveSession(activeSessionId);
-    if (!active || (!active.workspaceId && !isControlConversation(active))) {
+    if (!active?.workspaceId) {
       continue;
     }
     if (!sessionMatchesWorkspaceListFilters(active, filters)) {

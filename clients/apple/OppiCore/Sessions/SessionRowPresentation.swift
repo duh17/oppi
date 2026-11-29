@@ -226,9 +226,6 @@ enum SessionRowPresentationBuilder {
         for session: Session,
         workspaceName: String? = nil
     ) -> String? {
-        if session.usesControlRoutes {
-            return "Oppi Control"
-        }
-        return normalizedWorkspaceContext(session.workspaceName ?? workspaceName)
+        normalizedWorkspaceContext(session.workspaceName ?? workspaceName)
     }
 }

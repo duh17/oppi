@@ -1,10 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { lstat, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { stat } from "node:fs/promises";
 
-import { isControlConversation } from "./control-session.js";
 import { resolveHostPath } from "./host.js";
-import { ensureOwnerOnlyRealDirectory } from "./owner-directory.js";
 import type { Session, Workspace } from "./types.js";
 import { resolveWorkspaceSessionCwd, WorkspaceWorktreeError } from "./worktrees.js";
 
@@ -17,12 +14,11 @@ import { resolveWorkspaceSessionCwd, WorkspaceWorktreeError } from "./worktrees.
  *   Sandbox confinement is not decided here: the result carries the
  *   `workspace`, and `workspace.runtime === "sandbox"` is the one signal that
  *   current-file resolution confines reads to the mount.
- * - Oppi Control session: a server-owned owner-only directory under the data dir.
- * - any other workspace-less session: no directory (`no-workspace`).
+ * - a workspace-less session: no directory (`no-workspace`).
  *
  * `create: false` never touches the filesystem except to look (reads, cleanup).
- * `create: true` is for session start and attachment writes: it makes the
- * control directories and a sandbox's backing folder.
+ * `create: true` is for session start and attachment writes: it makes a
+ * sandbox's backing folder.
  *
  * Failure rule (one for every caller): expected unavailability comes back as a
  * result kind; unexpected failures (permissions, git crashing) throw. A caller
@@ -33,23 +29,16 @@ export interface SessionWorkRootStore {
   getDataDir(): string;
 }
 
-type WorkRootSession = Pick<Session, "workspaceId" | "worktreeId" | "serverDurable">;
+type WorkRootSession = Pick<Session, "workspaceId" | "worktreeId">;
 
 export type SessionWorkRoot =
-  | {
-      kind: "ok";
-      root: string;
-      /** Present for workspace sessions, absent for control-route sessions. */
-      workspace?: Workspace;
-    }
-  /** Workspace-less and not a control-route session. */
+  | { kind: "ok"; root: string; workspace: Workspace }
+  /** Workspace-less. */
   | { kind: "no-workspace" }
   /** The session names a workspace that no longer exists. */
   | { kind: "workspace-missing" }
   /** The session's host worktree is gone or cannot be resolved. */
   | { kind: "worktree-unavailable"; error: WorkspaceWorktreeError }
-  /** A control directory is a symlink or not a directory; never followed. */
-  | { kind: "invalid-root"; message: string }
   /** `create: false` only: the directory does not exist. */
   | { kind: "root-missing" };
 
@@ -77,7 +66,7 @@ export function sessionWorkRoot(
 
 /**
  * Same rule for a caller that already holds the workspace (session start).
- * `dataDir` is required only for control-route sessions and worktrees.
+ * `dataDir` is required only for worktrees.
  */
 export function resolveSessionWorkRoot(
   session: WorkRootSession,
@@ -97,7 +86,6 @@ export async function resolveSessionWorkRoot(
   dataDir: string | undefined,
   { create }: { create: boolean },
 ): Promise<SessionWorkRoot> {
-  if (isControlConversation(session)) return controlRoot(dataDir, create);
   if (!workspace) {
     return session.workspaceId ? { kind: "workspace-missing" } : { kind: "no-workspace" };
   }
@@ -138,7 +126,7 @@ export function workspaceMountRoot(workspace: Workspace, { create }: { create: b
 
 /**
  * Attachment root for a session: null when the session cannot take
- * attachments, a throw when its worktree or control directory is broken.
+ * attachments, a throw when its worktree is broken.
  */
 export async function attachmentWorkRoot(
   session: WorkRootSession,
@@ -150,42 +138,10 @@ export async function attachmentWorkRoot(
       return result.root;
     case "worktree-unavailable":
       throw result.error;
-    case "invalid-root":
-      throw new Error(result.message);
     case "no-workspace":
     case "workspace-missing":
       return null;
   }
-}
-
-type DirectoryState = "real" | "missing" | "invalid";
-
-async function inspectDirectory(path: string): Promise<DirectoryState> {
-  try {
-    const stats = await lstat(path);
-    return stats.isSymbolicLink() || !stats.isDirectory() ? "invalid" : "real";
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return "missing";
-    throw error;
-  }
-}
-
-/** The one owner-only directory every Oppi Control session runs in. */
-async function controlRoot(dataDir: string | undefined, create: boolean): Promise<SessionWorkRoot> {
-  if (!dataDir) throw new Error("The control conversation requires an Oppi data directory");
-  const parent = join(dataDir, "control-conversation");
-  const root = join(parent, "cwd");
-  const levels: Array<[path: string, message: string]> = [
-    [parent, "Control conversation cwd parent must be a real directory"],
-    [root, "Control conversation cwd must be a real directory"],
-  ];
-  for (const [path, message] of levels) {
-    const state = await inspectDirectory(path);
-    if (state === "invalid") return { kind: "invalid-root", message };
-    if (create) ensureOwnerOnlyRealDirectory(path, message);
-    else if (state === "missing") return { kind: "root-missing" };
-  }
-  return { kind: "ok", root };
 }
 
 async function pathExists(path: string): Promise<boolean> {

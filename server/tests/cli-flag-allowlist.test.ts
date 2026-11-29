@@ -42,7 +42,7 @@ describe("CLI flag allow-list", () => {
     expect(checked).toBeGreaterThan(100);
   });
 
-  it("accepts --json on every command runCli dispatches, which Oppi Control always adds", () => {
+  it("accepts --json on every command runCli dispatches", () => {
     const paths = listCliHelpTopicPaths().filter((path) => RUNNER_COMMANDS.has(path[0] ?? ""));
     expect(paths.length).toBeGreaterThan(RUNNER_COMMANDS.size);
     for (const path of paths) {

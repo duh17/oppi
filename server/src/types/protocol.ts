@@ -1355,7 +1355,7 @@ export type ServerMessage =
   };
 
 /**
- * `GET /sessions/:id/events`, plus the workspace and control-session equivalents.
+ * `GET /sessions/:id/events`, plus the workspace equivalent.
  *
  * `catchUpComplete` describes only a live ring: false is a ring miss (`live` stays
  * true, `events` is empty, and `currentSeq` is the ring cursor). `live: false` means

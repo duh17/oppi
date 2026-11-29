@@ -1,8 +1,7 @@
 /// Composite key for ChatViewController's local review-comment load task.
 ///
-/// Draft review comments are persisted by a local scope and session. Workspace
-/// sessions use their workspace ID; declared control sessions use a fixed local
-/// scope because they intentionally have no workspace owner.
+/// Draft review comments are persisted by a local scope and session: a session's
+/// workspace ID.
 struct ReviewCommentLoadKey: Equatable {
     let localScopeId: String?
     let sessionId: String

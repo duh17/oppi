@@ -361,10 +361,6 @@ final class ChatSessionManager {
     }
 
     func resolveRouteScope() -> SessionRouteScope? {
-        if routeScopeHint == .control
-            || effectsStatePort.session(id: sessionId)?.usesControlRoutes == true {
-            return .control
-        }
         if case .workspace(let workspaceId) = routeScopeHint,
            !workspaceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .workspace(workspaceId)

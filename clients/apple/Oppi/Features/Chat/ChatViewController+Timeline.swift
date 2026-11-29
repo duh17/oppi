@@ -116,16 +116,6 @@ extension ChatViewController {
                 path: path,
                 sourceSessionId: sessionId
             )
-        case .control:
-            // Control sessions are owner-host sessions and have no workspace
-            // route. Preserve that declared origin instead of inventing one.
-            return .hostFile(
-                serverId: serverId,
-                workspaceId: "",
-                path: path,
-                sourceSessionId: sessionId,
-                controlSessionId: sessionId
-            )
         case .workspace, nil:
             return nil
         }

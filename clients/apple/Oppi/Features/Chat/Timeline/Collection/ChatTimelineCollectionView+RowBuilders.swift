@@ -135,20 +135,15 @@ extension ChatTimelineController {
         return SessionMediaAccess(
             // Stored tool attachments belong to the session, not its workspace path.
             // Keep their fetchers available while workspace metadata is still resolving.
-            fetchAttachment: { [sessionId, routeScope] attachmentId in
-                try await sessionContent.fetchSessionAttachment(
-                    sessionId: sessionId,
-                    attachmentId: attachmentId,
-                    routeScope: routeScope
-                )
+            fetchAttachment: { [sessionId] attachmentId in
+                try await sessionContent.fetchSessionAttachment(sessionId: sessionId, attachmentId: attachmentId)
             },
-            makeAttachmentMediaSource: { [sessionId, routeScope] attachmentId, mimeType, sourceFileExtension in
+            makeAttachmentMediaSource: { [sessionId] attachmentId, mimeType, sourceFileExtension in
                 try await sessionContent.makeSessionAttachmentMediaSource(
                     sessionId: sessionId,
                     attachmentId: attachmentId,
                     contentTypeHint: mimeType,
-                    sourceFileExtension: sourceFileExtension,
-                    routeScope: routeScope
+                    sourceFileExtension: sourceFileExtension
                 )
             },
             // Session-file rows can be created from cached trace data before the API client or
@@ -202,13 +197,12 @@ extension ChatTimelineController {
         // A committed message's images are stored session attachments: fetch their bytes by
         // id, keeping the fetcher available even while workspace metadata is still resolving.
         let attachmentFetcher: ((String, String?) async throws -> Data)? = sessionContent.map { content in
-            { [sessionId, routeScope] attachmentId, ownerSessionId in
+            { [sessionId] attachmentId, ownerSessionId in
                 // A reference names the session that stores its bytes (a conversation can be
                 // bound to more than one); without it, this timeline's session is the owner.
                 try await content.fetchSessionAttachment(
                     sessionId: ownerSessionId ?? sessionId,
-                    attachmentId: attachmentId,
-                    routeScope: routeScope
+                    attachmentId: attachmentId
                 )
             }
         }

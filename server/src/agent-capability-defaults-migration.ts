@@ -47,14 +47,13 @@ export function agentCapabilityDefaults(
   for (const row of extensions) {
     if (row.state !== "on" || NOT_KEPT_BUILT_INS.has(row.name)) continue;
     if (row.source === "built-in") {
-      // A built-in feature: one with tools, not the core, a call's, or Oppi Control's. Every other
-      // built-in follows its own switch for every session.
+      // A built-in feature: one with tools, not the core or a call's. Every other built-in
+      // follows its own switch for every session.
       const feature =
         row.plugin !== undefined &&
         row.plugin.tools.length > 0 &&
         !row.plugin.required &&
-        row.name !== "oppi-live-voice" &&
-        row.name !== "oppi-control";
+        row.name !== "oppi-live-voice";
       if (!feature) continue;
       builtIns.push(row.name);
       plugins.push(row.name);

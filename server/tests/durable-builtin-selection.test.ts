@@ -23,7 +23,6 @@ import type { ServerConfig, ServerMessage, Session } from "../src/types.js";
 import { buildMobileOutputGuide, buildOppiSystemPromptAppend } from "../src/oppi-docs.js";
 import { OPPI_CLI_SYSTEM_PROMPT_HINT } from "../src/oppi-cli-prompt.js";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
-import { saveControlRow } from "./harness/control-row.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
@@ -110,100 +109,6 @@ const PINNED = {
       extensions: PLAIN_PI,
       tools: PLAIN_PI_TOOLS,
       sections: PLAIN_PI_SECTIONS,
-    },
-  },
-  control: {
-    created: {
-      stored: [
-        "ask",
-        "working-words",
-        "oppi.control",
-        "project-context",
-        "codemode",
-        "coding-tools",
-        "fit-images",
-      ],
-      extensions: [
-        "ask",
-        "working-words",
-        "oppi.control",
-        "project-context",
-        "codemode",
-        "coding-tools",
-        "fit-images",
-      ],
-      tools: [
-        "ask",
-        "oppi",
-        "agents_list",
-        "agents_get",
-        "agents_create",
-        "agents_update",
-        "agents_archive",
-        "schedules_list",
-        "schedules_get",
-        "schedules_create",
-        "schedules_update",
-        "schedules_run",
-        "sessions_create",
-        "sessions_send",
-        "sessions_wait",
-        "sessions_response",
-        "workspaces_list",
-        "workspaces_get",
-        "codemode",
-        "read",
-        "write",
-        "edit",
-        "bash",
-      ],
-      sections: ["ask-guidelines", "oppi-control", ...PROMPT_SECTIONS, "codemode"],
-    },
-    reattached: {
-      stored: [
-        "ask",
-        "working-words",
-        "oppi.control",
-        "project-context",
-        "codemode",
-        "coding-tools",
-        "fit-images",
-      ],
-      extensions: [
-        "ask",
-        "working-words",
-        "oppi.control",
-        "project-context",
-        "codemode",
-        "coding-tools",
-        "fit-images",
-      ],
-      tools: [
-        "ask",
-        "oppi",
-        "agents_list",
-        "agents_get",
-        "agents_create",
-        "agents_update",
-        "agents_archive",
-        "schedules_list",
-        "schedules_get",
-        "schedules_create",
-        "schedules_update",
-        "schedules_run",
-        "sessions_create",
-        "sessions_send",
-        "sessions_wait",
-        "sessions_response",
-        "workspaces_list",
-        "workspaces_get",
-        "codemode",
-        "read",
-        "write",
-        "edit",
-        "bash",
-      ],
-      sections: ["ask-guidelines", "oppi-control", ...PROMPT_SECTIONS, "codemode"],
     },
   },
 };
@@ -341,12 +246,10 @@ describe("durable built-in selection", () => {
       status: "accepted",
       requestedAt: Date.now(),
     } as unknown as Session["launch"]);
-    const control = saveControlRow(f.storage, { model: "faux/faux-1" });
     const pinned = {
       host: await createdAndReattached(f, host.session, host.workspace),
       sandbox: await createdAndReattached(f, sandbox.session, sandbox.workspace),
       child: await createdAndReattached(f, child.session, child.workspace),
-      control: await createdAndReattached(f, control),
     };
     expect(pinned).toEqual(PINNED);
   }, 30_000);
@@ -882,23 +785,6 @@ describe("durable prompt appends", () => {
     await f.manager.stopSession(created.session.id);
 
     expect(prompts[0]).toMatch(new RegExp(`Working directory: [^\\n]+\\n\\n${own}`));
-  });
-
-  it("gives an Oppi Control session the guide under the same setting, and no hints", async () => {
-    const { prompts, steps } = capturing(2);
-    const f = await fixture(steps, undefined, HINTS_ON);
-    const control = saveControlRow(f.storage, { model: "faux/faux-1" });
-    setGuide(f, true);
-    await f.manager.startSession(control.id);
-    await turn(f, control.id);
-    setGuide(f, false);
-    await f.manager.runCommand(control.id, { type: "reload" });
-    await turn(f, control.id);
-    await f.manager.stopSession(control.id);
-
-    expect(prompts.map((prompt) => prompt.includes(GUIDE))).toEqual([true, false]);
-    expect(prompts[0]).not.toContain(DOCS);
-    expect(prompts[0]).not.toContain(OPPI_CLI_SYSTEM_PROMPT_HINT);
   });
 
   it("renders the workspace prompt once for a conversation whose instructions still carry it", async () => {

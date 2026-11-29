@@ -104,37 +104,22 @@ struct SessionContentAccessTests {
         expectCurrentFile(request, origin: "session", sessionId: "s-bound", file: "tmp/a.png")
     }
 
-    @Test("Stored attachments keep session versus control-session origin")
-    func attachmentOriginFollowsRouteScope() async throws {
+    @Test("Stored attachments read from the session's attachment route")
+    func attachmentsUseTheSessionRoute() async throws {
         let connection = ServerConnection()
         connection.setAPIClientForTesting(try makeClient(host: "server-a.test"))
         let content = connection.sessionContent
 
         _ = try await content.fetchSessionAttachment(sessionId: "s1", attachmentId: "a1")
-        _ = try await content.fetchSessionAttachment(
-            sessionId: "s1",
-            attachmentId: "a2",
-            routeScope: .workspace("w1")
-        )
-        _ = try await content.fetchSessionAttachment(
-            sessionId: "s1",
-            attachmentId: "a3",
-            routeScope: .control
-        )
         let source = try await content.makeSessionAttachmentMediaSource(
             sessionId: "s1",
-            attachmentId: "a4",
+            attachmentId: "a2",
             contentTypeHint: "video/mp4",
-            sourceFileExtension: "mp4",
-            routeScope: .control
+            sourceFileExtension: "mp4"
         )
 
-        #expect(RecordingContentProtocol.requests.compactMap { $0.url?.path } == [
-            "/sessions/s1/attachments/a1",
-            "/sessions/s1/attachments/a2",
-            "/control-sessions/s1/attachments/a3",
-        ])
-        #expect(source.url.path == "/control-sessions/s1/attachments/a4")
+        #expect(RecordingContentProtocol.requests.compactMap { $0.url?.path } == ["/sessions/s1/attachments/a1"])
+        #expect(source.url.path == "/sessions/s1/attachments/a2")
         #expect(source.contentTypeHint == "video/mp4")
     }
 
@@ -490,7 +475,7 @@ struct SessionContentAccessTests {
         // The harness owns the connection the providers read through; keep it alive.
         let harness = makeTimelineHarness(sessionId: "s-control")
         defer { withExtendedLifetime(harness) {} }
-        let content = try makeControlSessionToolMarkdownContent(harness, markdown: "# Title\n\n![](diagram.png)")
+        let content = try makeWorkspacelessToolMarkdownContent(harness, markdown: "# Title\n\n![](diagram.png)")
         guard case .markdown(_, let filePath, let access, _, _) = content else {
             Issue.record("Expected Markdown full-screen content, got \(content)")
             return
@@ -510,12 +495,12 @@ struct SessionContentAccessTests {
         expectCurrentFile(request, origin: "host", file: "/tmp/diagram.png")
     }
 
-    @Test("Tool Markdown full-screen link in a control session opens a host file on the source server")
+    @Test("Tool Markdown full-screen link without workspace metadata opens a host file on the source server")
     func toolMarkdownFullScreenLinkRoutesToHostFileWithoutWorkspace() throws {
         let hostPath = "/Users/owner/docs/child.md"
         let harness = makeTimelineHarness(sessionId: "s-control")
         defer { withExtendedLifetime(harness) {} }
-        let content = try makeControlSessionToolMarkdownContent(harness, markdown: "[[\(hostPath)|Child]]")
+        let content = try makeWorkspacelessToolMarkdownContent(harness, markdown: "[[\(hostPath)|Child]]")
         guard case .markdown(let markdown, let filePath, let access, _, _) = content else {
             Issue.record("Expected Markdown full-screen content, got \(content)")
             return
@@ -556,9 +541,9 @@ struct SessionContentAccessTests {
         ))
     }
 
-    /// A tool row for `read docs/README.md` in a control session (server known, no workspace),
+    /// A tool row for `read docs/README.md` with the server known and no workspace,
     /// taken through the real timeline row builder to its full-screen content.
-    private func makeControlSessionToolMarkdownContent(
+    private func makeWorkspacelessToolMarkdownContent(
         _ harness: TimelineTestHarness,
         markdown: String
     ) throws -> FullScreenCodeContent {

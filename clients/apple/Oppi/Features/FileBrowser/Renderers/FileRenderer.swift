@@ -105,7 +105,7 @@ struct FileRenderInput {
     func bytes() async throws -> (data: Data, resolvedHostPath: String?)? {
         if let preread { return (preread, nil) }
         if access.source == .hostFile {
-            let file = try await api.browseHostFileContent(path: path, controlSessionId: access.controlSessionId)
+            let file = try await api.browseHostFileContent(path: path)
             guard isCurrent() else { return nil }
             return (file.data, file.resolvedPath)
         }

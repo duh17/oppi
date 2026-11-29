@@ -5,7 +5,6 @@
  */
 import { isAbsolute, normalize, relative as relativePath } from "node:path";
 
-import { isControlConversation } from "./control-session.js";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { plainRelativePath } from "./storage/pins-store.js";
 import { hasUrlScheme } from "./tool-mutations.js";
@@ -67,13 +66,11 @@ export function relativeChangedFiles(
 
 export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<DurableHarness> {
   const { storage } = owner;
-  const [{ DurableHarness }, { DurableThreads }, { DurableControlCli }, { bindInternalUrlHints }] =
-    await Promise.all([
-      import("./durable-harness.js"),
-      import("./durable-threads.js"),
-      import("./durable-control-cli.js"),
-      import("./durable-internal-urls.js"),
-    ]);
+  const [{ DurableHarness }, { DurableThreads }, { bindInternalUrlHints }] = await Promise.all([
+    import("./durable-harness.js"),
+    import("./durable-threads.js"),
+    import("./durable-internal-urls.js"),
+  ]);
   bindInternalUrlHints(() => storage.getConfig().oppiDocsPrompt?.enabled === true);
   const runtime = new DurableHarness(storage.getDataDir());
   runtime.onHostOpened = (host) => owner.fenceStopped([host]);
@@ -144,15 +141,6 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
         return streams.publish(name);
       },
       viewers: (name: string) => owner.liveStreams()?.viewers(name) ?? 0,
-    }),
-  );
-  runtime.bindControl(
-    new DurableControlCli({
-      dataDir: storage.getDataDir(),
-      sessionIdOf: (storeId, conversationId) => {
-        const session = storage.findSessionByDurableConversation(storeId, conversationId);
-        return session && isControlConversation(session) ? session.id : undefined;
-      },
     }),
   );
   return runtime;

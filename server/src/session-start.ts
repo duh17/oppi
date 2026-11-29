@@ -2,7 +2,6 @@ import type { AgentDefinition } from "./agent-launch-service.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
 import type { SessionBackendEvent } from "./pi-events.js";
 import { resolveSdkSessionCwdAsync, SdkBackend } from "./sdk-backend.js";
-import { isControlConversation } from "./control-session.js";
 import {
   DURABLE_STORE_MISSING,
   durableSessionConversations,
@@ -131,12 +130,9 @@ export class SessionStartCoordinator {
         // The setting decides whether durable sessions can be created. A bound
         // conversation always resumes on DurableBackend; a durable request that
         // never bound one goes back to the classic SDK backend while it is off.
-        // A durable Oppi Control session never falls back: it runs on the durable engine on
-        // every server.
         if (
           session.serverDurable &&
           session.serverDurable.conversationId === undefined &&
-          !isControlConversation(session) &&
           !this.deps.durableSessionsAvailable()
         ) {
           if (agentDefinition?.launchConstraints?.requiredEngine === "durable") {

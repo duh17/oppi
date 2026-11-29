@@ -151,7 +151,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var liveVoice: CapabilityVersion? = nil
         /// The server pushes end to end encrypted through this relay (`push.mode` relay).
         var pushNotifications: PushNotificationsCapability? = nil
-        /// Turn commands and control-session launches take `context` items (staged comments).
+        /// Turn commands take `context` items (staged comments).
         /// Missing means the server would drop them, so the app does not send them.
         var promptContext: CapabilityVersion? = nil
         /// Plugin screens: the sidebar's plugin entries and `WS /screens/stream`, one integer
