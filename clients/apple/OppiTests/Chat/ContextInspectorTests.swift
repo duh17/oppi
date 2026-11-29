@@ -562,11 +562,19 @@ struct ContextInspectorReloadTests {
     typealias Panel = ContextInspectorViewController
 
     /// `root` publishes the app's services to the window, so a tap that pushes a page can.
-    private func mount(row: LiveRow, recorder: Recorder, gate: Gate? = nil, root: AppRootEnvironment? = nil) -> Mounted {
+    private func mount(
+        row: LiveRow,
+        recorder: Recorder,
+        gate: Gate? = nil,
+        root: AppRootEnvironment? = nil,
+        workspace: Workspace? = nil,
+        connection: ServerConnection = ServerConnection(),
+        scene: UIWindowScene? = nil
+    ) -> Mounted {
         let panel = ContextInspectorViewController(
             session: { row.session },
-            workspace: { nil },
-            connection: ServerConnection(),
+            workspace: { workspace },
+            connection: connection,
             reviewCommentSelectionScope: nil,
             loadSessionStats: {
                 recorder.statsLoads += 1
@@ -585,7 +593,9 @@ struct ContextInspectorReloadTests {
             },
             onClose: {}
         )
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 844))
+        // A pushed page appears, and loads, only in a window on a scene.
+        let window = scene.map(UIWindow.init(windowScene:)) ?? makeTestWindow(frame: .zero)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 844)
         if let root { window.traitOverrides.appRootEnvironment = root }
         window.rootViewController = UINavigationController(rootViewController: panel)
         window.makeKeyAndVisible()
@@ -1044,5 +1054,128 @@ struct ContextInspectorReloadTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
             mounted.reloadStatusText == ChatActionHandler.reloadSuccessMessage
         })
+    }
+
+    // MARK: - Skill files
+
+    /// A read-only Skill file (a package Skill's) opened from this panel is still this chat's:
+    /// it opens by its host path, and a comment on its text is staged in the chat's comments,
+    /// which go with the next message.
+    @Test func aCommentInAReadOnlySkillFileGoesToThisChatsNextMessage() async throws {
+        ReviewCommentSelectionActiveRouter.resetForTesting()
+        defer { ReviewCommentSelectionActiveRouter.resetForTesting() }
+        let row = LiveRow()
+        let sessionId = row.session.id
+        // The chat's comments, registered under its session as the chat's canvas anchor does.
+        let defaults = try #require(UserDefaults(suiteName: "ContextInspectorSkillFile.\(UUID().uuidString)"))
+        let chatComments = ChatReviewCommentsController(
+            store: ReviewCommentStore(defaults: defaults, keyPrefix: "skill-file")
+        )
+        chatComments.load(localScopeId: "w1", sessionId: sessionId)
+        ReviewCommentSelectionActiveRouter.register(
+            ReviewCommentSelectionRouter(
+                dispatch: { _ in },
+                inlineSave: { body, request in
+                    chatComments.save(body: body, request: request, localScopeId: "w1", sessionId: sessionId) == nil
+                }
+            ),
+            sessionId: sessionId
+        )
+
+        let skillDirectory = "/opt/pi-packages/skill-pack/skills/pdf-kit"
+        let filePath = "\(skillDirectory)/scripts/extract.py"
+        let routes = TestURLProtocol.routeScope { request in
+            try Self.answerSkillFile(request, skillDirectory: skillDirectory, filePath: filePath)
+        }
+        defer { routes.end() }
+        let connection = ServerConnection()
+        connection.setPreviewServerId("server-1")
+        connection.setAPIClientForTesting(makeTestURLProtocolClient())
+        var workspace = makeTestWorkspace(id: "w1", hostMount: "/w")
+        workspace.runtime = .host
+
+        let recorder = Recorder()
+        recorder.stats = SessionStatsSnapshot(
+            tokens: SessionTokenStats(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0),
+            cost: 0,
+            cacheWaste: nil,
+            modelBreakdown: [],
+            contextComposition: nil,
+            loadedResources: SessionLoadedResourcesSnapshot(
+                skills: [SessionResourceSnapshot(name: "pdf-kit", description: "PDFs", path: skillDirectory)],
+                extensions: []
+            )
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let mounted = mount(
+            row: row, recorder: recorder, root: makeTestAppRoot(), workspace: workspace, connection: connection, scene: scene
+        )
+        defer { hideTestWindow(mounted.window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
+
+        try mounted.open(.skills)
+        try mounted.tap(.skill("pdf-kit"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.top is SkillDetailViewController })
+        let page = try #require(mounted.top as? SkillDetailViewController)
+        let rowId = "skill.detail.file.scripts/extract.py"
+        // The test window's display link does not tick: run the page's property pass by hand.
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            page.updatePropertiesIfNeeded()
+            return self.view(rowId, in: page.view) != nil
+        }, "the Skill's page lists its files")
+        try #require(view(rowId, in: page.view) as? UIButton).sendActions(for: .touchUpInside)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { mounted.top is WorkspaceLinkedFileViewController })
+        let route = try #require(mounted.top as? WorkspaceLinkedFileViewController)
+        #expect(route.target.kind == .hostFile(path: filePath, fileName: "extract.py"))
+        #expect(route.target.sourceSessionId == sessionId)
+
+        // The reader this route mounts for the file comments through its configuration.
+        let viewer = FileViewerViewController(
+            configuration: WorkspaceLinkedFileViewController.viewerConfiguration(
+                for: route.target, workspaceRuntime: nil, addToChatDestination: nil
+            ),
+            services: .init(apiClient: nil)
+        )
+        let reader = try #require(viewer.readerSelectionContext, "the file's reader takes comments")
+        let request = ReviewCommentSelectionRequest(
+            selectedText: "print('pdf')",
+            source: reader.sourceContext(surface: .fullScreenCode, filePath: filePath)
+        )
+        #expect(await reader.dispatcher.saveInlineComment(body: "Why print here?", request: request))
+        #expect(chatComments.stagedCount == 1, "the comment waits for this chat's next message")
+        #expect(chatComments.stagedComments.first?.body == "Why print here?")
+        #expect(chatComments.stagedComments.first?.reference.path == filePath)
+        #expect(await routes.settle())
+    }
+
+    /// The server's side: the package Skill's detail, for the panel's project folder, and its
+    /// file read on the host, for which the server names no editor.
+    private nonisolated static func answerSkillFile(
+        _ request: URLRequest,
+        skillDirectory: String,
+        filePath: String
+    ) throws -> (Data, HTTPURLResponse) {
+        let url = try #require(request.url)
+        let query = Dictionary(
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { first, _ in first }
+        )
+        switch (url.path, query) {
+        case ("/skills/pdf-kit", ["cwd": "/w"]):
+            let detail = """
+            {"skill":{"name":"pdf-kit","description":"Extract text from PDF files.","path":"\(skillDirectory)"},\
+            "content":"# PDF kit","files":["SKILL.md","scripts/extract.py"]}
+            """
+            return (Data(detail.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+        case ("/files/current", ["origin": "host", "path": filePath]):
+            let headers = ["Content-Type": "text/x-python", "X-Oppi-Edit-Refusal": "protected"]
+            return (
+                Data("print('pdf')\n".utf8),
+                try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers))
+            )
+        default:
+            throw TestURLProtocol.UnplannedRoute(route: "\(request.httpMethod ?? "GET") \(url.absoluteString)")
+        }
     }
 }

@@ -1057,7 +1057,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
             cwd: model.skillCwd,
             connection: connection,
             root: root,
-            reviewCommentSelectionScope: reviewCommentSelectionScope
+            reviewCommentSelectionScope: reviewCommentSelectionScope,
+            sourceSessionId: readSession()?.id
         )
         Router.push(page, from: self)
     }

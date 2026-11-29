@@ -364,15 +364,15 @@ function runAppleGuardrails(): GuardrailResult {
 
   // Readers come from the helpers. The UIKit screens that embed one as a
   // child are named here: the chat reader, the file viewer, the reviewable
-  // control Markdown screen, the editor's conflict review, a skill's file, and
-  // the extension detail's reader (a pushed route whose prompt section or tool
+  // control Markdown screen, the editor's conflict review, and the extension
+  // detail's reader (a pushed route whose prompt section or tool
   // schema is the whole page, with the reader's own floating Back), and the
   // internal-URL pane (a background job's output, mounted as a child with the
   // reader's buttons joining the pane's own bar), and an Ask option's detail
   // page (the reader above a pinned choice bar that pages between options).
   hits = filterAllowed(
     rgFiles("FullScreenCodeViewController\\(", ["Oppi/"], { cwd: appleRoot, type: "swift" }),
-    /(^|\/)(FullScreenCodeViewController|ChatReaderViewController|ToolTimelineRowHelpers|FileViewerViewController|WorkspaceFileEditChrome|ReviewableControlMarkdownViewController|SkillFileViewController|ServerExtensionReaderViewController|InternalURLViewController|AskOptionDetailViewController)\.swift$/,
+    /(^|\/)(FullScreenCodeViewController|ChatReaderViewController|ToolTimelineRowHelpers|FileViewerViewController|WorkspaceFileEditChrome|ReviewableControlMarkdownViewController|ServerExtensionReaderViewController|InternalURLViewController|AskOptionDetailViewController)\.swift$/,
   );
   if (hits.length > 0) {
     err(

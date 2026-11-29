@@ -1485,24 +1485,6 @@ struct APIClientTests {
         #expect(status.branch == "main")
     }
 
-    @Test func getSkillFileUsesQueryString() async throws {
-        let client = makeClient()
-        defer { cleanup() }
-
-        MockURLProtocol.handler = { request in
-            let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
-            let pathQuery = components?.queryItems?.first(where: { $0.name == "path" })?.value
-
-            #expect(request.url?.path == "/skills/fetch/file")
-            #expect(pathQuery == "nested dir/SKILL.md")
-            #expect(request.url?.absoluteString.contains("%3Fpath=") == false)
-            return self.mockResponse(json: "{\"content\":\"ok\"}")
-        }
-
-        let content = try await client.getSkillFile(name: "fetch", path: "nested dir/SKILL.md")
-        #expect(content == "ok")
-    }
-
     @Test func sessionFileReadSendsAbsoluteReportedPath() async throws {
         let client = makeClient()
         defer { cleanup() }
@@ -2601,45 +2583,29 @@ struct APIClientTests {
         #expect(error != nil)
     }
 
-    @Test func sessionAndSkillFileURLsUseQueryItemsForSpecialCharacters() async throws {
+    @Test func sessionFileURLUsesQueryItemsForSpecialCharacters() async throws {
         let client = makeClient()
         defer { cleanup() }
 
         let specialPath = "Sources/space +?#%&=/日本語.swift"
-        let specialSkillPath = "nested dir/+?#%&=/日本語.md"
         var step = 0
 
         MockURLProtocol.handler = { request in
             step += 1
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
-            let pathQuery = components?.queryItems?.first(where: { $0.name == "path" })?.value
-            if step == 1 {
-                #expect(components?.percentEncodedPath == "/files/current")
-                #expect(self.currentFileQuery(request.url) == [
-                    "origin": "session", "sessionId": "s1", "path": specialPath,
-                ])
-                let encodedQuery = components?.percentEncodedQuery ?? ""
-                #expect(encodedQuery.contains("%2B"))
-                #expect(encodedQuery.contains("%26"))
-                #expect(encodedQuery.contains("+") == false)
-            } else if step == 2 {
-                let encodedQuery = components?.percentEncodedQuery ?? ""
-                #expect(encodedQuery.contains("%2B"))
-                #expect(encodedQuery.contains("%26"))
-                #expect(encodedQuery.contains("%3D"))
-                #expect(encodedQuery.contains("+") == false)
-                #expect(components?.percentEncodedPath == "/skills/fetch/file")
-                #expect(pathQuery == specialSkillPath)
-            } else {
-                Issue.record("Unexpected request count: \(step)")
-            }
-            return self.mockResponse(json: step == 1 ? "{}" : "{\"content\":\"ok\"}")
+            #expect(components?.percentEncodedPath == "/files/current")
+            #expect(self.currentFileQuery(request.url) == [
+                "origin": "session", "sessionId": "s1", "path": specialPath,
+            ])
+            let encodedQuery = components?.percentEncodedQuery ?? ""
+            #expect(encodedQuery.contains("%2B"))
+            #expect(encodedQuery.contains("%26"))
+            #expect(encodedQuery.contains("+") == false)
+            return self.mockResponse(json: "{}")
         }
 
         _ = try await client.getSessionFileData(sessionId: "s1", path: specialPath)
-        let content = try await client.getSkillFile(name: "fetch", path: specialSkillPath)
-        #expect(content == "ok")
-        #expect(step == 2)
+        #expect(step == 1)
     }
 
     @Test func sessionChangesAndDiffUseResourceShapedRoutes() async throws {

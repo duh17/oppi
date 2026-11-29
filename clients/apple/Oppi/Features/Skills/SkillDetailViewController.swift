@@ -5,7 +5,8 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Skil
 
 /// A skill's SKILL.md content, its file count, and its file list, on one
 /// server. Opened from Workspace Skills (a project folder's skills) and from
-/// the chat's Context panel. A file opens `SkillFileViewController`.
+/// the chat's Context panel. A file opens on the host by its path in the
+/// Skill's directory (`HostFileScreen`), editable as the server allows.
 ///
 /// Stale-while-revalidate: a global skill (no `cwd`) shows its cached detail
 /// at once and refreshes from the server in the background. A project-local
@@ -26,6 +27,9 @@ final class SkillDetailViewController: UIViewController {
     private let connection: ServerConnection
     private let root: AppRootEnvironment
     private let reviewCommentSelectionScope: ReviewCommentSelectionScope?
+    /// The chat whose Context panel opened this page: a file's selected-text
+    /// comments go to its next message, as this page's own text's do.
+    private let sourceSessionId: String?
 
     private var detail: SkillDetail? {
         didSet { setNeedsUpdateProperties() }
@@ -56,13 +60,15 @@ final class SkillDetailViewController: UIViewController {
         cwd: String? = nil,
         connection: ServerConnection,
         root: AppRootEnvironment,
-        reviewCommentSelectionScope: ReviewCommentSelectionScope?
+        reviewCommentSelectionScope: ReviewCommentSelectionScope?,
+        sourceSessionId: String? = nil
     ) {
         self.skillName = skillName
         self.cwd = cwd
         self.connection = connection
         self.root = root
         self.reviewCommentSelectionScope = reviewCommentSelectionScope
+        self.sourceSessionId = sourceSessionId
         super.init(nibName: nil, bundle: nil)
         traitOverrides.appRootEnvironment = root
         title = skillName
@@ -308,17 +314,20 @@ final class SkillDetailViewController: UIViewController {
         }
     }
 
-    /// Pushes the file's reader on this screen's server and folder.
+    /// Pushes the file on this screen's server, by its host path: the Skill's
+    /// directory as the server named it, then the listed relative path.
     private func openFile(_ file: String) {
-        let reader = SkillFileViewController(
-            skillName: skillName,
-            filePath: file,
-            cwd: cwd,
-            connection: connection,
-            root: root,
-            reviewCommentSelectionScope: reviewCommentSelectionScope
-        )
-        Router.push(reader, from: self)
+        guard let directory = detail?.skill.path else { return }
+        let path = (directory as NSString).appendingPathComponent(file)
+        let connection = connection
+        let root = root
+        let sourceSessionId = sourceSessionId
+        Task { [weak self] in
+            guard let screen = await HostFileScreen.make(
+                path: path, connection: connection, root: root, sourceSessionId: sourceSessionId
+            ), let self else { return }
+            Router.push(screen, from: self)
+        }
     }
 
     // MARK: - Loading

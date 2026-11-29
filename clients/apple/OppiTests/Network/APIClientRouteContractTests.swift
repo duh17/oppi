@@ -400,9 +400,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("getSkillDetail") {
             _ = try? await $0.getSkillDetail(name: Placeholder.name)
         },
-        APIClientEndpoint("getSkillFile") {
-            _ = try? await $0.getSkillFile(name: Placeholder.name, path: "SKILL.md")
-        },
         APIClientEndpoint("getWorkspaceAttention") {
             _ = try? await $0.getWorkspaceAttention(workspaceId: Placeholder.workspace)
         },

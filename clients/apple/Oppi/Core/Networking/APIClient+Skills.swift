@@ -74,17 +74,4 @@ extension APIClient {
         }
         return try await get(url: makeURL(pathSegments: ["skills", name], queryItems: queryItems), as: SkillDetail.self)
     }
-
-    /// Get a single file's content from a skill directory.
-    func getSkillFile(name: String, path: String, cwd: String? = nil) async throws -> String {
-        var queryItems = [URLQueryItem(name: "path", value: path)]
-        if let cwd, !cwd.isEmpty {
-            queryItems.append(URLQueryItem(name: "cwd", value: cwd))
-        }
-        struct Response: Decodable { let content: String }
-        return try await get(
-            url: makeURL(pathSegments: ["skills", name, "file"], queryItems: queryItems),
-            as: Response.self
-        ).content
-    }
 }
