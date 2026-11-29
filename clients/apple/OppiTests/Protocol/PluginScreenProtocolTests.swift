@@ -42,6 +42,10 @@ struct PluginScreenProtocolTests {
     @Test func serverInfoListsTheEntriesThisAppDraws() throws {
         let info = try Self.info(try Self.fixture().serverInfo)
         #expect(info.capabilities?.screens?.v == PluginScreens.version)
+        // The stream serves the server menu's pages too, which the sidebar leaves out: Usage's
+        // route opens its document only where the server names it here.
+        #expect(info.capabilities?.screens?.entries?.isEmpty == false)
+        #expect(HostSwitcherDestination.usageOpensDocument(info.appCapabilities))
         let entries = try #require(info.appCapabilities?.pluginSidebar)
         #expect(entries.map(\.id) == info.sidebar?.map(\.id))
         // An entry with a workspace scope names its switch, which Workspace Settings finds it by.

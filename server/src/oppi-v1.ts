@@ -381,6 +381,7 @@ export type {
   OppiSessionLiveStreams,
   OppiSkillsHost,
   OppiToolLiveStream,
+  OppiUsageHost,
   PillFields,
   ResolvedSubagent,
   RestorableSurface,

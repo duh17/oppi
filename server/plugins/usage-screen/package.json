@@ -1,0 +1,7 @@
+{
+  "name": "oppi-server-usage",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi built-in: Server Usage. The usage sources a live document reads, and the Usage screen, a live document over them.",
+  "type": "module"
+}

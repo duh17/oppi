@@ -1,11 +1,12 @@
 /**
- * Aggregation logic for GET /server/stats.
+ * Aggregation logic for GET /server/stats, and the same aggregation as built-in plugins reach it
+ * (`oppiHost().usage()`, the Usage document's `usage/*` sources).
  *
  * Pure functions — no side effects — so we can unit-test without HTTP.
  */
-import { round2 } from "../metric-utils.js";
-import type { Session, Workspace } from "../types.js";
-import { resolveCacheWriteForModelBreakdown } from "../token-usage.js";
+import { round2 } from "./metric-utils.js";
+import type { Session, Workspace } from "./types.js";
+import { resolveCacheWriteForModelBreakdown } from "./token-usage.js";
 
 // ─── Response types ───
 
@@ -485,5 +486,65 @@ export function aggregateDailyDetail(
     },
     hourly,
     sessions: sessionList,
+  };
+}
+
+// ─── Usage for plugins ───
+
+/** What a plugin's filter reads of a stored session: the keys a Usage read narrows by. */
+export interface UsageSessionKey {
+  readonly model?: string;
+  readonly workspaceId?: string;
+  /** Its workspace's name now; absent once the workspace is gone. */
+  readonly workspaceName?: string;
+}
+
+/** The sessions a Usage read counts: those `keep` keeps, or every one without it. */
+interface UsageFilter {
+  readonly keep?: (session: UsageSessionKey) => boolean;
+}
+
+/**
+ * The server's token and cost usage as built-in plugins reach it (`oppiHost().usage()`): what
+ * `GET /server/stats` and `GET /server/stats/daily/{date}` aggregate, over the sessions a filter
+ * keeps. A session counts once, on the local day it was created, `tzOffsetMin` from UTC as the
+ * routes read `tz`.
+ */
+export interface OppiUsageHost {
+  /** The days, models, workspaces and totals of the last `rangeDays` (`Infinity`: every session). */
+  stats(
+    query: UsageFilter & { readonly rangeDays: number; readonly tzOffsetMin: number },
+  ): AggregateResult;
+  /** One local day (`YYYY-MM-DD`): its hours and its sessions. */
+  day(
+    query: UsageFilter & { readonly date: string; readonly tzOffsetMin: number },
+  ): DailyDetailResult;
+}
+
+/** The running server's usage for plugins; one process-wide slot like the Server Metrics one. */
+let usageServed: OppiUsageHost | undefined;
+
+export function usageForPlugins(): OppiUsageHost | undefined {
+  return usageServed;
+}
+
+/** Serves the sessions and workspaces `store` lists, which the stats routes read, to plugins. */
+export function serveUsageToPlugins(store: {
+  listSessions(): Session[];
+  listWorkspaces(): Workspace[];
+}): void {
+  const kept = ({ keep }: UsageFilter): Session[] => {
+    const sessions = store.listSessions();
+    return keep ? sessions.filter((session) => keep(session)) : sessions;
+  };
+  usageServed = {
+    stats: (query) =>
+      aggregateStats({
+        sessions: kept(query),
+        workspaces: store.listWorkspaces(),
+        rangeDays: query.rangeDays,
+        tzOffsetMin: query.tzOffsetMin,
+      }),
+    day: (query) => aggregateDailyDetail(kept(query), query.date, query.tzOffsetMin),
   };
 }

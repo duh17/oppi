@@ -20,6 +20,8 @@ import {
   skillPage,
   SKILLS_SIDEBAR_ENTRY,
 } from "../plugins/skills-screen/pages.js";
+import { SERVER_METRICS_ENTRY } from "../plugins/metrics-screen/pages.js";
+import { USAGE_ENTRY } from "../plugins/usage-screen/pages.js";
 import { SCREENS_VERSION } from "../src/plugin-screens.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
@@ -131,7 +133,19 @@ export function buildScreensFixture() {
   ];
   return {
     serverInfo: {
-      capabilities: { screens: { v: SCREENS_VERSION } },
+      // Every entry the stream serves, the server menu's unlisted pages too.
+      capabilities: {
+        screens: {
+          v: SCREENS_VERSION,
+          entries: [
+            SKILLS_SIDEBAR_ENTRY.id,
+            MCP_SIDEBAR_ENTRY.id,
+            DICTIONARY_ENTRY.id,
+            SERVER_METRICS_ENTRY.id,
+            USAGE_ENTRY.id,
+          ],
+        },
+      },
       features: SERVER_FEATURE_PRESETS.all,
       sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY, DICTIONARY_ENTRY],
     },

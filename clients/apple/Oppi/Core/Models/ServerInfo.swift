@@ -254,6 +254,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
     struct ScreensCapability: Codable, Sendable, Equatable {
         let v: Int
+        /// Every entry `WS /screens/stream` serves now, the server menu's unlisted pages too.
+        /// Nil from a server before 0.57, which does not say.
+        var entries: [String]? = nil
     }
 
     struct ExtensionNativeUICapability: Codable, Sendable, Equatable {

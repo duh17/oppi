@@ -43,15 +43,16 @@ function write(path: string, text: string): void {
 /**
  * A plugin whose screen lists the words `add` gave it, and can break its own page on purpose.
  * Without `feature` it is a sidebar entry only: no extension, and a workspace scope too.
+ * `unlisted` serves it without a sidebar row, as the server menu's pages are.
  */
-function screenPlugin(id: string, order: number, feature?: string): string {
+function screenPlugin(id: string, order: number, feature?: string, unlisted = false): string {
   return `
 import { defineExtension, defineFacet, defineScreen, Extensions, Sidebar } from "oppi/v1";
 const Screen = defineScreen(${JSON.stringify(id)});
 export default defineFacet((host, self) => {
   ${feature ? `self.contribute(Extensions, defineExtension({ name: ${JSON.stringify(id)} }));` : ""}
   self.contribute(Sidebar, { id: ${JSON.stringify(id)}, title: "Things", icon: "list.bullet",
-    order: ${order}, scopes: ${feature ? '["server"]' : '["server", "workspace"]'}, screen: Screen${feature ? `, feature: ${JSON.stringify(feature)}` : ""} });
+    order: ${order}, scopes: ${feature ? '["server"]' : '["server", "workspace"]'}, screen: Screen${feature ? `, feature: ${JSON.stringify(feature)}` : ""}${unlisted ? ", listed: false" : ""} });
   host.serve(Screen.contract, ({ scope, page }, self) => {
     const doc = self.state(Screen.document);
     const words = [];
@@ -85,12 +86,13 @@ async function loadedHost() {
     JSON.stringify({
       name: "test-built-ins",
       private: true,
-      chord: { plugins: ["./things", "./first"] },
+      chord: { plugins: ["./things", "./first", "./menu"] },
     }),
   );
   for (const [dir, source] of [
     ["things", screenPlugin("test.things", 20, "mcp")],
     ["first", screenPlugin("test.first", 10)],
+    ["menu", screenPlugin("test.menu", 30, undefined, true)],
   ] as const) {
     write(join(builtInDir, dir, "package.json"), JSON.stringify({ name: dir }));
     write(join(builtInDir, dir, "server.ts"), source);
@@ -224,7 +226,7 @@ describe("plugin screens", () => {
       loads += 1;
       return new Promise(() => undefined);
     });
-    expect(loading.capabilities.screens).toEqual({ v: 1 });
+    expect(loading.capabilities.screens).toEqual({ v: 1, entries: [] });
     expect(loading.sidebar).toEqual([]);
     await vi.waitFor(() => expect(loads).toBe(1));
 
@@ -248,13 +250,19 @@ describe("plugin screens", () => {
         feature: "mcp",
       },
     ]);
+    // The stream serves the unlisted one too, and says so, where no sidebar row shows it.
+    expect(loaded.capabilities.screens).toEqual({
+      v: 1,
+      entries: ["test.first", "test.things", "test.menu"],
+    });
     // A plugin that adds only a sidebar entry is no extension: sessions and the lists skip it.
     expect(host.plugins.map((plugin) => plugin.name)).toEqual(["things"]);
     expect(loaded.features).toEqual(SERVER_FEATURE_DEFAULTS);
 
-    // An entry whose feature is off is not listed; the switches say which are off.
+    // An entry whose feature is off is not listed, nor served; the switches say which are off.
     const mcpOff = await info(async () => host.screens(), { features: { mcp: false } });
     expect((mcpOff.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual(["test.first"]);
+    expect(mcpOff.capabilities.screens).toEqual({ v: 1, entries: ["test.first", "test.menu"] });
     expect(mcpOff.features).toEqual({ ...SERVER_FEATURE_DEFAULTS, mcp: false });
   });
 

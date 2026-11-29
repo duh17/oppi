@@ -2234,7 +2234,8 @@ final class ServerConnection {
         pins: Bool = false,
         promptContext: Bool = false,
         features: [String: Bool]? = nil,
-        pluginSidebar: [PluginScreenSidebarEntry]? = nil
+        pluginSidebar: [PluginScreenSidebarEntry]? = nil,
+        screens: ServerInfo.ScreensCapability? = nil
     ) {
         func version(_ enabled: Bool) -> ServerInfo.CapabilityVersion? {
             enabled ? ServerInfo.CapabilityVersion(version: 1) : nil
@@ -2260,6 +2261,7 @@ final class ServerConnection {
         serverCapabilities?.pins = pins ? ServerInfo.CapabilityVersion(version: 3) : nil
         serverCapabilities?.features = features
         serverCapabilities?.pluginSidebar = pluginSidebar
+        serverCapabilities?.screens = screens
         serverCapabilities?.promptContext = version(promptContext)
         dictationStreamUnsupportedByEndpoint = false
         missingRequiredSplitStreamCapabilities = capabilities.missingRequiredSplitStreamCapabilities

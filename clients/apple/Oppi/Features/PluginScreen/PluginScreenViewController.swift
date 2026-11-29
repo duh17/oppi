@@ -18,6 +18,8 @@ import UIKit
 /// that is a destination of the server menu (`serverMenu`) shows its server as that menu's bar
 /// pill instead, as the other server pages do. A page with `search` filters its item rows on the
 /// device; an item with `file` opens that host file in the app's own viewer (`HostFileScreen`).
+/// A page a pinned server route embeds (`PinnedServerRouting`) writes its bar into that route's
+/// item, and the route replaces it when its server changes.
 @MainActor
 final class PluginScreenViewController: ListScreenController<String, String> {
     let entry: String
@@ -33,8 +35,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// The server the pill last asked `loadServerMetricsEnabled` for, once per server.
     private var switcherServerId: String?
     /// The server the page watches when it is not the window's: a page opened from that
-    /// server's Server Settings. Nil follows the window's.
+    /// server's Server Settings, or embedded in a route pinned to it. Nil follows the window's.
     private let pinned: ServerConnection?
+
+    /// Embedded in a pinned server route, which owns the bar and what the server gets.
+    private var isPinnedPage: Bool { parent is any PinnedServerRouting }
 
     private let root: AppRootEnvironment
     private let fallbackTitle: String
@@ -211,10 +216,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case .ended(_, let reason):
             stopStallTimer()
             watchId = nil
-            if reason == "gone", !showsHost {
+            if reason == "gone", !showsHost, !isPinnedPage {
                 Router.finish(self)
             } else {
-                // The host page stays: another server may have it.
+                // The host page stays: another server may have it. A route's pinned page stays
+                // too: the route, not the page, decides what its server gets.
                 problem = switch reason {
                 case "off": String(localized: "This page is turned off on this server. Turn it on in Server Settings › Features.")
                 case "gone": String(localized: "This server does not have this page.")
@@ -337,13 +343,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 Router.finish(self)
             })
             barButtons["\u{1}cancel"] = cancel
-            ListScreen.setBarItems(trailing: [submitItem], leading: [cancel], on: navigationItem)
+            ListScreen.setBarItems(trailing: [submitItem], leading: [cancel], on: pinnedRouteNavigationItem)
             return
         }
         let items = (content?.bar ?? []).reversed().map(barButton)
         let leading = presentingViewController != nil && navigationController?.viewControllers.first === self
             ? [closeButton()] : []
-        ListScreen.setBarItems(trailing: serverPill() + items, leading: leading, on: navigationItem)
+        ListScreen.setBarItems(trailing: serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
     }
 
     /// The server menu's pill (on the Duo's rail, its symbol) for a page that is one of that

@@ -24,6 +24,19 @@ enum HostSwitcherDestination: Hashable {
     /// plugin page draws it. A server from before it says the page is not there.
     static let serverMetricsScreen = "oppi.server-metrics"
 
+    /// The server's Usage screen: a plugin screen (`server/plugins/usage-screen`) served and opened
+    /// as Server Metrics is, a live document over the server's `usage/*` sources.
+    static let usageScreen = "oppi.usage"
+
+    /// Whether a server's Usage is its live document (`usageScreen`): only where its screens
+    /// stream, in this app's vocabulary, says it serves that page. Anywhere else (a server before
+    /// 0.57, or one whose plugins have not loaded yet) it is the app's own Usage page.
+    /// `UsageRouteViewController` asks for each server it shows.
+    static func usageOpensDocument(_ capabilities: ServerInfo.Capabilities?) -> Bool {
+        guard let screens = capabilities?.screens, screens.v == PluginScreens.version else { return false }
+        return screens.entries?.contains(usageScreen) == true
+    }
+
     /// Server Metrics is opt-in: its row shows only once the server is known to
     /// sample. Server Settings is the on-ramp, so unknown hides it like off.
     static func menuItems(serverMetricsEnabled: Bool?) -> [Self] {

@@ -2,7 +2,14 @@
   "serverInfo": {
     "capabilities": {
       "screens": {
-        "v": 1
+        "v": 1,
+        "entries": [
+          "oppi.skills",
+          "oppi.mcp",
+          "oppi.dictionary",
+          "oppi.server-metrics",
+          "oppi.usage"
+        ]
       }
     },
     "features": {

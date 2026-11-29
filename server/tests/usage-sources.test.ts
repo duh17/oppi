@@ -1,0 +1,322 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { bindOppiHost, type OppiDurableHost } from "../src/durable-extension-api.js";
+import { serveUsageToPlugins, usageForPlugins } from "../src/server-stats.js";
+import { SourceReader, type SourceReply } from "../src/source-reads.js";
+import type { HostedSource } from "../src/sources.js";
+import type { Session, Workspace } from "../src/types.js";
+import { USAGE_DOCUMENT } from "../plugins/usage-screen/document.js";
+import { USAGE_SOURCES } from "../plugins/usage-screen/sources.js";
+import { makeTempDir } from "./harness/temp-dir.js";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Sunday, Nov 29 2026, 20:00 UTC: noon in Los Angeles (UTC-8). */
+const NOW = Date.UTC(2026, 10, 29, 20);
+
+/** The store the stats routes read, as the server serves it to plugins. */
+const store = { sessions: [] as Session[], workspaces: [] as Workspace[] };
+serveUsageToPlugins({
+  listSessions: () => store.sessions,
+  listWorkspaces: () => store.workspaces,
+});
+bindOppiHost({
+  files: { internalUrls: {} },
+  usage: usageForPlugins,
+} as unknown as OppiDurableHost);
+
+const SOURCES: HostedSource[] = USAGE_SOURCES.map((definition) => ({
+  definition: definition as HostedSource["definition"],
+  extension: "server-usage",
+}));
+
+function session(
+  id: string,
+  fields: Pick<Session, "model" | "cost" | "createdAt"> &
+    Partial<Session> & { tokens: Session["tokens"] },
+): Session {
+  return {
+    id,
+    status: "stopped",
+    lastActivity: fields.createdAt,
+    messageCount: 4,
+    ...fields,
+  } as Session;
+}
+
+const workspace = (id: string, name: string): Workspace =>
+  ({ id, name, systemPromptMode: "append", createdAt: 0, updatedAt: 0 }) as Workspace;
+
+function read(path: string): Promise<SourceReply> {
+  const url = new URL(`http://localhost${path}`);
+  const [, , source = "", file = ""] = url.pathname.split("/");
+  return new SourceReader().read(SOURCES, {
+    source,
+    file,
+    query: url.searchParams,
+    pathBytes: Buffer.byteLength(path),
+  });
+}
+
+/** The answer's CSV, header first: RFC 4180, as the server writes it. */
+async function table(path: string): Promise<string[][]> {
+  const reply = await read(path);
+  expect(reply.status, reply.body).toBe(200);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  const text = reply.body ?? "";
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char !== '"') cell += char;
+      else if (text[i + 1] === '"') cell += text[++i];
+      else quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (char === "\n") {
+      rows.push([...row, cell]);
+      row = [];
+      cell = "";
+    } else if (char !== "\r") cell += char;
+  }
+  if (cell || row.length > 0) rows.push([...row, cell]);
+  return rows;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  store.workspaces = [workspace("w1", "oppi"), workspace("w2", "kypu")];
+  store.sessions = [
+    // Opus, from two providers, one with a date stamp: one model.
+    session("a1111111aaaa", {
+      name: "Fix the chart",
+      model: "anthropic/claude-opus-4-6-20260101",
+      cost: 3,
+      createdAt: NOW - HOUR,
+      tokens: { input: 100, output: 400, cacheRead: 9000, cacheWrite: 500 },
+      workspaceId: "w1",
+      workspaceName: "oppi",
+    }),
+    // 06:00 UTC on the 29th is 22:00 on the 28th in Los Angeles.
+    session("b2222222bbbb", {
+      model: "openrouter/anthropic/claude-opus-4-6",
+      cost: 1,
+      createdAt: Date.UTC(2026, 10, 29, 6),
+      tokens: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 },
+      workspaceId: "w1",
+      workspaceName: "oppi",
+    }),
+    session("c3333333cccc", {
+      name: "Sync runs",
+      model: "openai-codex/gpt-5.5",
+      cost: 2,
+      createdAt: NOW - 3 * DAY,
+      tokens: { input: 300, output: 200, cacheRead: 0, cacheWrite: 0 },
+      workspaceId: "w2",
+      workspaceName: "kypu",
+    }),
+    // A local model: tokens, no cost.
+    session("d4444444dddd", {
+      name: "Local draft",
+      model: "omlx/qwen-3",
+      cost: 0,
+      createdAt: NOW - 2 * HOUR,
+      tokens: { input: 150, output: 50, cacheRead: 0, cacheWrite: 0 },
+      workspaceId: "w2",
+      workspaceName: "kypu",
+    }),
+    // Before every range but all.
+    session("e5555555eeee", {
+      model: "anthropic/claude-opus-4-6",
+      cost: 10,
+      createdAt: NOW - 40 * DAY,
+      tokens: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0 },
+      workspaceId: "w1",
+      workspaceName: "oppi",
+    }),
+  ];
+  return () => vi.useRealTimers();
+});
+
+describe("usage sources", () => {
+  it("counts a session once, on its local day in the reader's zone, one model across providers", async () => {
+    expect(await table("/sources/usage/daily.csv?tz=America/Los_Angeles")).toEqual([
+      ["day", "model", "value"],
+      ["2026-11-26", "gpt-5.5", "2"],
+      ["2026-11-28", "opus-4-6", "1"],
+      ["2026-11-29", "opus-4-6", "3"],
+    ]);
+    // In UTC both Opus sessions fall on the 29th, as one bar; the free model has no cost.
+    expect(await table("/sources/usage/daily.csv?tz=UTC")).toEqual([
+      ["day", "model", "value"],
+      ["2026-11-26", "gpt-5.5", "2"],
+      ["2026-11-29", "opus-4-6", "4"],
+    ]);
+    // All of time, by sessions: the free model counts, and so does the month-old session.
+    expect(await table("/sources/usage/daily.csv?range=all&metric=sessions&tz=UTC")).toEqual([
+      ["day", "model", "value"],
+      ["2026-10-20", "opus-4-6", "1"],
+      ["2026-11-26", "gpt-5.5", "1"],
+      ["2026-11-29", "opus-4-6", "2"],
+      ["2026-11-29", "qwen-3", "1"],
+    ]);
+  });
+
+  it("totals the range with the trend of its later days against its earlier ones", async () => {
+    expect(await table("/sources/usage/totals.csv")).toEqual([
+      ["key", "value", "detail"],
+      ["Sessions", "4", "↗ 200% vs. first half"],
+      ["Cost", "$6.00", "↗ 100% vs. first half"],
+      ["Tokens", "12K", "↗ 2140% vs. first half"],
+    ]);
+    // Every source narrows by model and workspace name alike.
+    expect(await table("/sources/usage/totals.csv?model=opus-4-6&workspace=oppi")).toEqual([
+      ["key", "value", "detail"],
+      ["Sessions", "2", ""],
+      ["Cost", "$4.00", ""],
+      ["Tokens", "11K", ""],
+    ]);
+    expect(await table("/sources/usage/workspaces.csv?model=gpt-5.5")).toEqual([
+      ["workspace", "sessions", "cost"],
+      ["kypu", "1", "2"],
+    ]);
+  });
+
+  it("lists models by their share of the chosen metric, leaving out those with none of it", async () => {
+    const byTokens = await table("/sources/usage/models.csv?metric=tokens");
+    expect(byTokens.map((row) => row.slice(0, 3))).toEqual([
+      ["model", "provider", "share"],
+      ["opus-4-6", "anthropic, openrouter", "94"],
+      ["gpt-5.5", "openai-codex", "4.3"],
+      ["qwen-3", "omlx", "1.7"],
+    ]);
+    expect(byTokens[1]?.slice(3, 6)).toEqual(["4", "11K", "2"]);
+    expect(byTokens[1]?.[6]).toMatch(/^\d+% · R 9K · W /);
+    const byCost = await table("/sources/usage/models.csv");
+    expect(byCost.map((row) => row[0])).toEqual(["model", "opus-4-6", "gpt-5.5"]);
+    expect(byCost[2]).toEqual(["gpt-5.5", "openai-codex", "33.3", "2", "500", "1", ""]);
+  });
+
+  it("offers the range's days newest first, and draws the chosen day or else the newest", async () => {
+    expect(await table("/sources/usage/days.csv?tz=UTC")).toEqual([
+      ["day", "title"],
+      ["2026-11-29", "Sun, Nov 29 · $4.00"],
+      ["2026-11-26", "Thu, Nov 26 · $2.00"],
+    ]);
+    expect(await table("/sources/usage/headlines.csv?metric=tokens&tz=UTC")).toEqual([
+      ["key", "value", "detail"],
+      ["range", "12K", "Tokens · last 7 days"],
+      ["day", "11K", "Sunday, Nov 29 · 3 sessions · $4.00"],
+    ]);
+    expect(await table("/sources/usage/hours.csv?tz=UTC")).toEqual([
+      ["hour", "model", "value"],
+      ["6", "opus-4-6", "1"],
+      ["19", "opus-4-6", "3"],
+    ]);
+    expect(await table("/sources/usage/sessions.csv?tz=UTC&top=2")).toEqual([
+      ["time", "name", "model", "cost", "tokens", "workspace"],
+      ["7:00 PM", "Fix the chart", "opus-4-6", "3", "10K", "oppi"],
+      ["6:00 AM", "Session b2222222", "opus-4-6", "1", "1K", "oppi"],
+    ]);
+    expect(await table("/sources/usage/sessions.csv?day=2026-11-26&tz=UTC")).toEqual([
+      ["time", "name", "model", "cost", "tokens", "workspace"],
+      ["8:00 PM", "Sync runs", "gpt-5.5", "2", "500", "kypu"],
+    ]);
+  });
+
+  it("refuses in words: a range in hours, a zone or a day that is not one", async () => {
+    const error = async (path: string) =>
+      (JSON.parse((await read(path)).body ?? "{}") as { error: { code: string; message: string } })
+        .error;
+    expect(await error("/sources/usage/totals.csv?range=24h")).toEqual({
+      code: "refused",
+      message: "range 24h: write days, weeks, months or years (7d, 30d, 90d, 1y) or all",
+    });
+    expect(await error("/sources/usage/sessions.csv?tz=Mars/Base")).toEqual({
+      code: "refused",
+      message: "tz Mars/Base is not a time zone: write one like America/Los_Angeles",
+    });
+    expect(await error("/sources/usage/hours.csv?day=2026-13-45")).toEqual({
+      code: "refused",
+      message: "day 2026-13-45 is not a date: write one like 2026-11-29",
+    });
+  });
+});
+
+describe("Usage as a document", () => {
+  /** The `source:` paths a text names, by dataset, without their own parameters. */
+  const sourceOf = (url: string): (typeof USAGE_SOURCES)[number] => {
+    const name = /^source:([a-z/]+)\.csv/.exec(url)?.[1];
+    const source = USAGE_SOURCES.find((candidate) => candidate.name === name);
+    expect(source, url).toBeDefined();
+    return source!;
+  };
+
+  it("passes check-view: every chart is native, and every field is a column of its source", () => {
+    const folder = makeTempDir("oppi-usage-document-");
+    const file = join(folder, "usage.view.md");
+    writeFileSync(file, USAGE_DOCUMENT);
+    const script = fileURLToPath(new URL("../../scripts/vega-lite/check-view.ts", import.meta.url));
+    // No server answers here: the checker leaves the source paths unchecked, with a warning.
+    const output = execFileSync("bun", [script, file, "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, OPPI_DATA_DIR: join(folder, "no-server") },
+    });
+    const report = JSON.parse(output) as { blocks: { verdict?: string }[] };
+    // Three charts, the stats table, and three embedded tables.
+    expect(report.blocks.map((block) => block.verdict)).toEqual(Array(7).fill("ok"));
+    // Fields against the sources' own declarations, which the checker needs a server for.
+    for (const [, spec] of USAGE_DOCUMENT.matchAll(/```vega-lite\n(.+)\n```/g)) {
+      const chart = JSON.parse(spec!) as {
+        data: { url: string };
+        encoding: Record<string, { field?: string }>;
+      };
+      const columns = Object.keys(sourceOf(chart.data.url).columns);
+      for (const channel of Object.values(chart.encoding))
+        if (channel.field)
+          expect(columns, `${chart.data.url} ${channel.field}`).toContain(channel.field);
+    }
+  });
+
+  it("feeds each control to a source that takes it, and reads each picker's columns", () => {
+    const params = (source: (typeof USAGE_SOURCES)[number]): string[] =>
+      Object.keys((source.params as unknown as { properties: object }).properties);
+    const controls = [...USAGE_DOCUMENT.matchAll(/^ {2}([a-z]+): +\{(.+)\}$/gm)];
+    expect(controls.map(([, name]) => name)).toEqual([
+      "range",
+      "metric",
+      "model",
+      "workspace",
+      "day",
+    ]);
+    for (const [, name, body] of controls) {
+      expect(
+        USAGE_SOURCES.some((source) => params(source).includes(name!)),
+        name,
+      ).toBe(true);
+      const from = /from: "([^"]+)"/.exec(body!)?.[1];
+      if (!from) continue;
+      const columns = Object.keys(sourceOf(from).columns);
+      for (const [, column] of body!.matchAll(/(?:value|title): ([a-z_]+)/g))
+        expect(columns, `${name}: ${column}`).toContain(column);
+    }
+  });
+
+  it("titles the day and hour charts with rows the headlines source answers", async () => {
+    const keys = [...USAGE_DOCUMENT.matchAll(/"headline":\{"url":"([^"]+)","key":"([^"]+)"\}/g)];
+    expect(keys.map((match) => match[2])).toEqual(["range", "day"]);
+    const answered = (await table("/sources/usage/headlines.csv")).map((row) => row[0]);
+    for (const [, url, key] of keys) {
+      expect(url).toBe("source:usage/headlines.csv");
+      expect(answered).toContain(key);
+    }
+  });
+});

@@ -8,7 +8,7 @@ import {
   parseRange,
   parseTzOffset,
   type AggregateInput,
-} from "../src/routes/server-stats.js";
+} from "../src/server-stats.js";
 
 // ─── Helpers ───
 

@@ -17,6 +17,7 @@
       "./skills-screen",
       "./dictionary-screen",
       "./metrics-screen",
+      "./usage-screen",
       "./cached-compaction",
       "./example-bookmarks",
       "./example-board",

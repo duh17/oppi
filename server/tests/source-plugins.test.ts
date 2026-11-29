@@ -146,7 +146,8 @@ describe("example-source, on and off", () => {
       expect(JSON.parse(off.body)).toEqual({
         error: { code: "unknown_source", message: 'no source "example/waves" on this server' },
       });
-      // The list holds the sources of every extension that is on: Server Metrics' ship on.
+      // The list holds the sources of every extension that is on: Server Metrics' and Usage's
+      // ship on.
       const listed = async () =>
         (
           JSON.parse((await get("/sources")).body) as {
@@ -157,15 +158,29 @@ describe("example-source, on and off", () => {
         ["metrics/now", "server-telemetry"],
         ["metrics/series", "server-telemetry"],
       ];
-      expect(await listed()).toEqual(metrics);
+      const usage = [
+        "daily",
+        "days",
+        "headlines",
+        "hours",
+        "models",
+        "sessions",
+        "totals",
+        "workspaces",
+      ].map((dataset) => [`usage/${dataset}`, "server-usage"]);
+      expect(await listed()).toEqual([...metrics, ...usage]);
 
       switches = { enabled: ["example-source"] };
       expect(await listed()).toEqual([
         ["example/places", "example-source"],
         ["example/waves", "example-source"],
         ...metrics,
+        ...usage,
       ]);
-      switches = { enabled: ["example-source"], disabled: ["server-telemetry"] };
+      switches = {
+        enabled: ["example-source"],
+        disabled: ["server-telemetry", "server-usage"],
+      };
       expect((await listed()).map(([name]) => name)).toEqual(["example/places", "example/waves"]);
       const on = await get("/sources/example/waves.csv?range=1h&period=5m");
       expect(on.status).toBe(200);

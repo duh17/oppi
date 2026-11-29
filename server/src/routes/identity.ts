@@ -35,7 +35,7 @@ import {
   getMemoryStats,
   parseRange,
   parseTzOffset,
-} from "./server-stats.js";
+} from "../server-stats.js";
 
 const PAIRING_MAX_FAILURES = 5;
 const PAIRING_WINDOW_MS = 60_000;
@@ -456,9 +456,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       .catch((error: unknown) => {
         log.warn("server_info.sidebar_unavailable", { error: String(error) });
       });
-    const sidebar = (loadedScreens()?.entries() ?? [])
-      .filter((entry) => sidebarEntryListed(entry) && sidebarEntryOn(entry, features))
-      .map(sidebarEntryInfo);
+    const screens = (loadedScreens()?.entries() ?? []).filter((entry) =>
+      sidebarEntryOn(entry, features),
+    );
+    const sidebar = screens.filter(sidebarEntryListed).map(sidebarEntryInfo);
     helpers.json(res, {
       name: hostname(),
       version: ctx.serverVersion,
@@ -570,8 +571,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // its viewer (a status, facts, a command, live output) and opens them from links.
         internalUrlViews: { version: 1, schemes: internalUrlViewSchemes() },
         // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`,
-        // one integer for the whole vocabulary.
-        screens: { v: SCREENS_VERSION },
+        // one integer for the whole vocabulary. `entries` names every entry the stream serves now,
+        // the server menu's too, which `sidebar` leaves out (an older app would list them): the
+        // app opens Usage's page only on a server that serves it.
+        screens: { v: SCREENS_VERSION, entries: screens.map((entry) => entry.id) },
         extensionNativeUI: {
           version: 1,
           capabilities: [...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES],

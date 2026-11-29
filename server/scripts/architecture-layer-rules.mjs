@@ -27,7 +27,6 @@ const SERVER_CLI_APP_STATE_DB_IMPORT_TARGETS = new Set([
 const SERVER_ROUTE_TO_ROUTE_ALLOWED_IMPORTERS = new Set(["server/src/routes/index.ts"]);
 const SERVER_ROUTE_TO_ROUTE_ALLOWED_TARGETS = new Set([
   "server/src/routes/http.ts",
-  "server/src/routes/server-stats.ts",
   "server/src/routes/session-files.ts",
   "server/src/routes/session-list-handlers.ts",
   "server/src/routes/session-trace-handlers.ts",

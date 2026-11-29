@@ -63,6 +63,11 @@ class PinnedServerRouteViewController<Page: UIViewController>: UIViewController,
     /// Closes what `page` pushed, before the route replaces it.
     func willReplace(_ page: Page) {}
 
+    /// Whether `page`, made for `server`, is no longer the page that server gets: a route whose
+    /// page follows what the server advertises (Usage) says so, and the route makes the page again.
+    /// Read under observation, so what it reads changing asks again.
+    func shouldReplace(_ page: Page, for server: PairedServer) -> Bool { false }
+
     /// What the route shows while no server is paired for it.
     func unavailableContent(palette: ThemePalette) -> UIContentUnavailableConfiguration {
         .loadState(.serverUnavailable, palette: palette)
@@ -84,7 +89,9 @@ class PinnedServerRouteViewController<Page: UIViewController>: UIViewController,
 
     private func observeSelection() {
         withObservationTracking {
-            _ = visibleServer()?.id
+            if let server = visibleServer(), let page, server.id == pinnedServerId {
+                _ = shouldReplace(page, for: server)
+            }
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -107,12 +114,13 @@ class PinnedServerRouteViewController<Page: UIViewController>: UIViewController,
 
     // MARK: - Page
 
-    /// Shows the visible server's page. A different server closes what the old page
-    /// pushed, then replaces it.
+    /// Shows the visible server's page. A different server, or a page that server no longer
+    /// gets, closes what the old page pushed, then replaces it.
     private func reconcile() {
         guard !isFinishing, isViewLoaded else { return }
         let server = visibleServer()
-        guard !hasShownPage || server?.id != pinnedServerId else { return }
+        let stale = server.flatMap { server in page.map { shouldReplace($0, for: server) } } ?? false
+        guard !hasShownPage || server?.id != pinnedServerId || stale else { return }
         hasShownPage = true
         if let page { willReplace(page) }
         removePage()

@@ -45,10 +45,11 @@ const PROMPT_SECTIONS = ["oppi_append", "project_context", "skills"];
 
 /**
  * A bare session is plain Pi: Pi's tools, the core built-ins (file tools, project context), the
- * working words, and codemode. Every feature built-in ships off. `server-telemetry` is the switch
- * of the Server Metrics sources (`plugins/metrics-screen`): a source must have an extension to
- * be turned off by, an enabled built-in joins every session of a runtime it lists, and this one
- * offers a session no tool and no prompt text.
+ * working words, and codemode. Every feature built-in ships off. `server-telemetry` and
+ * `server-usage` are the switches of the Server Metrics and Usage sources
+ * (`plugins/metrics-screen`, `plugins/usage-screen`): a source must have an extension to be
+ * turned off by, an enabled built-in joins every session of a runtime it lists, and these offer
+ * a session no tool and no prompt text.
  */
 const PLAIN_PI = [
   "coding-tools",
@@ -57,6 +58,7 @@ const PLAIN_PI = [
   "working-words",
   "project-context",
   "server-telemetry",
+  "server-usage",
   "codemode",
 ];
 const PLAIN_PI_TOOLS = ["read", "write", "edit", "bash"];

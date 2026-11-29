@@ -326,6 +326,7 @@ const EXPORTS: Record<string, readonly string[]> = {
     "type OppiSessionLiveStreams",
     "type OppiSkillsHost",
     "type OppiToolLiveStream",
+    "type OppiUsageHost",
     "type PillFields",
     "type PluginDefinition",
     "type PluginExtension",

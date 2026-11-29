@@ -40,6 +40,7 @@ import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-
 import { AgentScheduleRunner } from "./agent-schedule-runner.js";
 import { intervalFromEnv, ServerResourceSampler } from "./server-resource-sampler.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
+import { serveUsageToPlugins } from "./server-stats.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
 import { SearchIndex } from "./search-index.js";
 import { TelemetryEventWriter } from "./telemetry/event-writer.js";
@@ -1059,6 +1060,8 @@ export class Server {
     };
     // The Server Metrics screen and its sources (`plugins/metrics-screen`) read the same sampler.
     serveServerMetricsToPlugins(serverMetrics, serverStartedAt);
+    // The Usage screen's sources (`plugins/usage-screen`) read what `GET /server/stats` reads.
+    serveUsageToPlugins(this.storage);
 
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({

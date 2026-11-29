@@ -163,14 +163,15 @@ struct UsagePageTests {
         let window = try present(route)
         defer { window.isHidden = true; window.rootViewController = nil }
 
-        let first = try #require(route.page)
+        // These servers advertise no Usage document: the route shows the native page.
+        let first = try #require(route.page as? UsageViewController)
         #expect(route.pinnedServerId == "server-a")
         #expect(first.model.serverId == "server-a")
 
         _ = root.coordinator.restoreActiveServer("server-b")
 
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { route.pinnedServerId == "server-b" })
-        let second = try #require(route.page)
+        let second = try #require(route.page as? UsageViewController)
         #expect(second !== first)
         #expect(second.model !== first.model)
         #expect(second.model.serverId == "server-b")

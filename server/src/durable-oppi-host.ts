@@ -22,6 +22,7 @@ import { DurableSessionDoc } from "./durable-session-doc.js";
 import { mcpForPlugins } from "./mcp-service.js";
 import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
+import { usageForPlugins } from "./server-stats.js";
 import type { SurfaceLoop } from "./session-surfaces.js";
 
 /**
@@ -114,6 +115,7 @@ const durableHost: OppiDurableHost = {
   skills: skillsForPlugins,
   dictionary: dictionaryForPlugins,
   serverMetrics: serverMetricsForPlugins,
+  usage: usageForPlugins,
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);
