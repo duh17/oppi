@@ -446,7 +446,7 @@ final class LiveVoiceCallController {
                 memory.clearCallIdentity(forServer: serverKey)
                 failClosed(Self.endedText, closeChannel: true)
             }
-        case .commandResult(let command, let requestId, let success, _, let error):
+        case .commandResult(let command, let requestId, let success, _, let error, _):
             // The session's stream also carries other callers' command results (model, compact).
             guard command.hasPrefix("voice_") else { return }
             if command == "voice_call_barge_in" {
@@ -644,7 +644,7 @@ final class LiveVoiceCallController {
             endsOrphanedCall = false
             await sendEnd(callState: snapshot)
             resetLocalCall()
-        case .commandResult(_, let requestId, let success, _, _):
+        case .commandResult(_, let requestId, let success, _, _, _):
             // The stream also carries other callers' results; only the orphan's own request
             // failing means there is no call to finish. The person already pressed End, so it
             // closes quietly with no error left on the composer.

@@ -68,6 +68,34 @@ final class QuickSessionE2ETests: E2ETestCase {
         XCTAssertEqual(session["thinkingLevel"] as? String, "high")
     }
 
+    /// A new server has Durable Sessions on, and a device that never chose starts Quick Session
+    /// on Durable. `e2e.sh --durable` leaves both as installed, so the session Quick Session
+    /// creates is durable without anyone asking for it.
+    @MainActor
+    func testQuickSessionStartsDurableOnANewServer() throws {
+        guard E2ELabServerContext.durableSessions else {
+            throw XCTSkip("Needs e2e.sh --native --durable")
+        }
+        XCTAssertTrue(
+            waitForElementToExist(app.collectionViews["workspace.sessionList"], timeout: 20),
+            "Sessions inbox did not appear"
+        )
+        openQuickSession()
+        let enginePill = app.descendants(matching: .any)["quickSession.durableEngine"].firstMatch
+        XCTAssertTrue(
+            waitForElementToExist(enginePill, timeout: 10),
+            "Quick Session shows no engine pill on a server with Durable Sessions on"
+        )
+        XCTAssertEqual(enginePill.label, "Durable session")
+
+        let marker = "E2E_QS_DEFAULT_ENGINE \(UUID().uuidString.prefix(8))"
+        replaceText(in: app.textViews["chat.input"], with: marker)
+        tap(app.buttons["chat.send"], named: "quick session send", timeout: 5)
+        allowAISharingIfAsked()
+        let session = try e2eSession(sessionId: waitForFocusedSessionId(timeout: 30))
+        XCTAssertNotNil(session["serverDurable"], "Quick Session's default launch was not durable: \(session)")
+    }
+
     @MainActor
     func testQuickSessionStarSavesPiOrSelectedAgentDefault() throws {
         XCTAssertTrue(waitForElementToExist(app.collectionViews["workspace.sessionList"], timeout: 20))

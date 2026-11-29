@@ -237,7 +237,7 @@ struct ServerConnectionSendAckTests {
             Issue.record("Expected prompt rejection")
         } catch let error as SendAckError {
             switch error {
-            case .rejected(let rejectedCommand, let reason):
+            case .rejected(let rejectedCommand, let reason, _):
                 #expect(rejectedCommand == "prompt")
                 #expect(reason == "rejected-by-test")
             default:

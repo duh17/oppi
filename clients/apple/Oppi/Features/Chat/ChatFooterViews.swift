@@ -249,6 +249,7 @@ final class ChatFooterAboveView: UIView {
             showsNotifyChip: notifyState != nil
         )
         let reconnectFailure = chat.actionHandler.reconnectFailureMessage
+        let turnRefusal = chat.actionHandler.turnRefusal
 
         panelRow.setHiddenIfChanged(!showsStrip)
         if showsStrip {
@@ -303,7 +304,7 @@ final class ChatFooterAboveView: UIView {
             notifyDrawer.apply(notifyState, themeID: themeID)
         }
 
-        let notices = Notices(reconnectFailure: reconnectFailure, themeID: themeID)
+        let notices = Notices(reconnectFailure: reconnectFailure, turnRefusal: turnRefusal, themeID: themeID)
         if notices != shownNotices {
             shownNotices = notices
             for view in noticeStack.arrangedSubviews { view.removeFromSuperview() }
@@ -312,23 +313,50 @@ final class ChatFooterAboveView: UIView {
                     ChatFooterNoticeView(text: reconnectFailure, color: palette.ui.red, palette: palette)
                 )
             }
+            if let turnRefusal {
+                noticeStack.addArrangedSubview(ChatFooterNoticeView(
+                    text: turnRefusal.message,
+                    symbol: "key.fill",
+                    color: palette.ui.blue,
+                    palette: palette,
+                    identifier: "chat.turnRefusal.message",
+                    action: .init(title: turnRefusal.actionTitle, identifier: "chat.turnRefusal.action") { [weak chat] in
+                        chat?.performTurnRefusalAction(turnRefusal.action)
+                    }
+                ))
+            }
         }
         noticeStack.setHiddenIfChanged(notices.isEmpty)
         setHiddenIfChanged(!showsStrip && notices.isEmpty)
     }
 
-    /// The reconnect failure shown; rebuilt only when it changes.
+    /// The notices shown; rebuilt only when they change.
     private struct Notices: Equatable {
         let reconnectFailure: String?
+        let turnRefusal: TurnRefusalNotice?
         let themeID: ThemeID
 
-        var isEmpty: Bool { reconnectFailure == nil }
+        var isEmpty: Bool { reconnectFailure == nil && turnRefusal == nil }
     }
 }
 
-/// A reconnect failure above the composer.
+/// A notice above the composer: a reconnect failure, or a refused send with the one action
+/// that resolves it (`TurnRefusalNotice`).
 private final class ChatFooterNoticeView: UIView {
-    init(text: String, color: UIColor, palette: ThemePalette) {
+    struct Action {
+        let title: String
+        let identifier: String
+        let perform: () -> Void
+    }
+
+    init(
+        text: String,
+        symbol: String = "exclamationmark.triangle.fill",
+        color: UIColor,
+        palette: ThemePalette,
+        identifier: String? = nil,
+        action: Action? = nil
+    ) {
         super.init(frame: .zero)
         let card = UIView()
         card.layer.cornerRadius = 14
@@ -338,12 +366,28 @@ private final class ChatFooterNoticeView: UIView {
         card.clipsToBounds = true
         let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
         glass.contentView.backgroundColor = color.withAlphaComponent(0.08)
-        let icon = UIImageView(image: UIImage.scaledSymbol("exclamationmark.triangle.fill", style: .caption1, weight: .regular, color: color))
+        let icon = UIImageView(image: UIImage.scaledSymbol(symbol, style: .caption1, weight: .regular, color: color))
         icon.setContentHuggingPriority(.required, for: .horizontal)
         let label = ExtensionChromeFont.label(.caption1, lines: 0)
         label.text = text
         label.textColor = palette.ui.fg
-        for view in [glass, icon, label] as [UIView] {
+        label.accessibilityIdentifier = identifier
+        // The action sits under the text, so a long title or a large text size never squeezes it.
+        let body = UIStackView(arrangedSubviews: [label])
+        body.axis = .vertical
+        body.alignment = .leading
+        body.spacing = 8
+        if let action {
+            var configuration = UIButton.Configuration.borderedProminent()
+            configuration.title = action.title
+            configuration.buttonSize = .small
+            configuration.baseBackgroundColor = color
+            let button = UIButton(configuration: configuration)
+            button.accessibilityIdentifier = action.identifier
+            button.addAction(UIAction { _ in action.perform() }, for: .primaryActionTriggered)
+            body.addArrangedSubview(button)
+        }
+        for view in [glass, icon, body] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(view)
         }
@@ -355,12 +399,12 @@ private final class ChatFooterNoticeView: UIView {
             glass.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-            label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            body.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            body.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+            body.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
             icon.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            icon.topAnchor.constraint(equalTo: label.topAnchor, constant: 1),
+            icon.topAnchor.constraint(equalTo: body.topAnchor, constant: 1),
             icon.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -10),
             content.topAnchor.constraint(equalTo: topAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),

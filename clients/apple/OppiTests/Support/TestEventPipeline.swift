@@ -130,7 +130,7 @@ final class TestEventPipeline {
             coalescer.receive(.retryStart(sessionId: sessionId, attempt: attempt, maxAttempts: maxAttempts, delayMs: delayMs, errorMessage: errorMessage))
         case .retryEnd(let success, let attempt, let finalError):
             coalescer.receive(.retryEnd(sessionId: sessionId, success: success, attempt: attempt, finalError: finalError))
-        case .commandResult(let command, let requestId, let success, let data, let error):
+        case .commandResult(let command, let requestId, let success, let data, let error, _):
             if let requestId {
                 if command == "prompt" || command == "steer" || command == "follow_up" {
                     _ = conn.commands.resolveTurnCommandResult(

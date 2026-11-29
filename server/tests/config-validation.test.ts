@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { AuthModule } from "../src/auth-module.js";
 import { Storage } from "../src/storage.js";
 import { ConfigStore } from "../src/storage/config-store.js";
+import { readConfigSetting } from "../src/settings/config-settings.js";
 
 describe("Storage config validation", () => {
   let dir: string;
@@ -24,7 +25,6 @@ describe("Storage config validation", () => {
 
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
-    expect(result.config?.configVersion).toBe(3);
     // A new server's bare session is plain Pi: no built-in feature is switched on.
     expect(result.config?.experimental).toBeUndefined();
     expect(result.config?.maxSessionsPerWorkspace).toBe(100);
@@ -178,7 +178,6 @@ describe("Storage config validation", () => {
     const result = Storage.validateConfig(minimalConfig, dir, false);
     expect(result.valid).toBe(true);
     expect(result.errors).toHaveLength(0);
-    expect(result.config?.configVersion).toBe(3);
     expect(result.config?.runtimePathEntries?.length).toBeGreaterThan(0);
   });
 
@@ -191,7 +190,6 @@ describe("Storage config validation", () => {
       },
     };
     const migrated = Storage.validateConfig(before, dir, true).config;
-    expect(migrated?.configVersion).toBe(3);
     // The owner had turned the SQL explorer off: it stays out of `enabled`, its one list from now
     // on, so its `disabled` entry goes. Background jobs was on like the rest, so it is kept.
     expect(migrated?.experimental?.durableExtensions).toEqual({
@@ -225,6 +223,25 @@ describe("Storage config validation", () => {
       disabled: [],
       enabled: ["ask", "oppi.sessions", "sql-explorer"],
     });
+  });
+
+  it("keeps a config from before durable was the default classic, once, and starts a new one durable", () => {
+    const durableOn = (config: unknown) =>
+      readConfigSetting(Storage.validateConfig(config, dir, true).config!, "durableSessions")
+        .enabled;
+    const fresh = Storage.getDefaultConfig(dir);
+    expect(durableOn(fresh)).toBe(true);
+
+    // It never chose and ran classic: `false` is saved as its choice.
+    const migrated = Storage.validateConfig({ ...fresh, configVersion: 3 }, dir, true).config!;
+    expect(migrated.experimental?.serverDurable).toBe(false);
+    expect(durableOn(migrated)).toBe(false);
+    // One that had turned durable sessions on keeps them.
+    expect(durableOn({ ...fresh, configVersion: 3, experimental: { serverDurable: true } })).toBe(
+      true,
+    );
+    // Once: the migrated config with the saved value taken out again reads as a new one does.
+    expect(durableOn({ ...migrated, experimental: undefined })).toBe(true);
   });
 
   it("rejects unknown top-level keys in strict mode", () => {

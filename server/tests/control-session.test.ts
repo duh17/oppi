@@ -76,7 +76,9 @@ describe("Oppi Control sessions on the durable harness, experimental.serverDurab
       }),
     );
     const storage = new Storage(dir);
-    expect(storage.getConfig().experimental?.serverDurable).not.toBe(true);
+    storage.mutateConfig((config) => ({
+      experimental: { ...config.experimental, serverDurable: false },
+    }));
     return { dir, storage, faux };
   }
 

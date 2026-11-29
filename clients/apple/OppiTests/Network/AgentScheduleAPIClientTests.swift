@@ -763,6 +763,35 @@ struct AgentScheduleAPIClientTests {
         }
     }
 
+    /// Quick Session sends an Agent launch's prompt over HTTP and shows the error's description.
+    /// A refusal the server names reads in the app's words there; Pi's text, with `/login` and
+    /// paths on the server, does not.
+    @Test func aRefusalNamedOverHTTPReadsInTheAppsWords() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+
+        TestURLProtocol.handler = { _ in
+            mockResponse(json: """
+            {"messages":[{"type":"command_result","command":"prompt","requestId":"request-1","success":false,\
+            "error":"No API key found for the selected model. Use /login to log into a provider. See: /srv/node_modules/pi/docs/providers.md",\
+            "code":"model_provider_required"}]}
+            """)
+        }
+
+        do {
+            try await client.sendSessionCommand(
+                scope: .workspace("w1"),
+                sessionId: "s1",
+                message: .prompt(message: "Start", requestId: "request-1")
+            )
+            Issue.record("A failed command_result must throw")
+        } catch {
+            let shown = error.localizedDescription
+            #expect(shown == TurnRefusalNotice(code: "model_provider_required")?.message)
+            #expect(!shown.contains("/login") && !shown.contains("node_modules"))
+        }
+    }
+
     @Test func agentResourceCatalogStateDistinguishesUnloadedFailureEmptyAndContent() {
         #expect(AgentResourceCatalogState.resolve(
             hasLoaded: false,

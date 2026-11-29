@@ -802,6 +802,27 @@ struct APIClientTests {
         #expect(response.session.ephemeral == true)
     }
 
+    /// A server with Durable Sessions on starts a create that names no engine durable, so a
+    /// Classic launch must say classic; a launch with no engine choice names none.
+    @Test(arguments: [Optional<SessionEngine>.none, .some(.classic), .some(.durable)])
+    func createWorkspaceSessionNamesTheEngineItWasGiven(engine: SessionEngine?) async throws {
+        let client = makeClient()
+        defer { cleanup() }
+
+        MockURLProtocol.handler = { request in
+            let body = try #require(
+                JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
+            )
+            #expect(body.keys.contains("engine") == (engine != nil))
+            #expect(body["engine"] as? String == engine?.rawValue)
+            return self.mockResponse(json: """
+            {"session":{"id":"new","workspaceId":"w1","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}}
+            """)
+        }
+
+        _ = try await client.createWorkspaceSession(workspaceId: "w1", engine: engine)
+    }
+
     @Test(arguments: [Optional<String>.none, .some("openai-codex/gpt-5.6-sol")])
     @MainActor
     func quickAndGuidedLaunchesOnlyEncodeExplicitModel(selectedModelId: String?) async throws {

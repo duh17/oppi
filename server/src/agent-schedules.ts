@@ -9,6 +9,7 @@ import { openDatabase, type SqliteDatabase } from "./sqlite-compat.js";
 import { runSessionStateDeadSchemaCleanup } from "./storage/session-state-cleanup-migration.js";
 import { isThinkingLevel } from "./thinking-levels.js";
 import { isRecord } from "./json-shape.js";
+import type { SessionEngine } from "./types.js";
 
 export const SCHEDULE_IDEMPOTENCY_CONFLICT_CODE = "SCHEDULE_IDEMPOTENCY_CONFLICT";
 export const SCHEDULE_VERSION_CONFLICT_CODE = "SCHEDULE_VERSION_CONFLICT";
@@ -60,8 +61,8 @@ export type AgentScheduleAction =
       thinkingLevel?: ThinkingLevel;
       worktreeId?: string;
       name?: string;
-      /** "durable" starts a durable session (needs `experimental.serverDurable`); else classic. */
-      engine?: "durable";
+      /** The engine each run starts on; omitted is the server's default (`defaultSessionEngine`). */
+      engine?: SessionEngine;
     }
   | {
       type: "existing_session";
@@ -80,7 +81,7 @@ export type AgentScheduleActionPatch = {
   thinkingLevel?: ThinkingLevel | null;
   worktreeId?: string | null;
   name?: string | null;
-  engine?: "durable" | null;
+  engine?: SessionEngine | null;
   sessionId?: string;
   streamingBehavior?: "steer" | "followUp" | null;
 };
@@ -951,8 +952,8 @@ function validateActionPatch(input: unknown): AgentScheduleActionPatch {
     ]),
     "Schedule action",
   );
-  if (input.engine !== undefined && input.engine !== null && input.engine !== "durable") {
-    throw new Error('Schedule action engine must be "durable" or null');
+  if (input.engine !== undefined && input.engine !== null && !isSessionEngine(input.engine)) {
+    throw new Error('Schedule action engine must be "classic", "durable", or null');
   }
   if (
     input.type !== undefined &&
@@ -1010,6 +1011,10 @@ function validateTriggerShape(input: unknown): AgentScheduleTrigger {
   throw new Error("Schedule trigger type must be at, every, or cron");
 }
 
+function isSessionEngine(value: unknown): value is SessionEngine {
+  return value === "classic" || value === "durable";
+}
+
 function validateActionShape(input: unknown): AgentScheduleAction {
   if (!isRecord(input)) throw new Error("Schedule action must be an object");
   if (input.type === "new_session") {
@@ -1033,8 +1038,8 @@ function validateActionShape(input: unknown): AgentScheduleAction {
     for (const key of ["agentId", "model", "worktreeId", "name"] as const) {
       validateOptionalString(input[key], `Schedule action ${key}`);
     }
-    if (input.engine !== undefined && input.engine !== "durable") {
-      throw new Error('Schedule action engine must be "durable"');
+    if (input.engine !== undefined && !isSessionEngine(input.engine)) {
+      throw new Error('Schedule action engine must be "classic" or "durable"');
     }
     if (input.thinkingLevel !== undefined && !isThinkingLevel(input.thinkingLevel as string)) {
       throw new Error("Schedule action thinkingLevel is invalid");

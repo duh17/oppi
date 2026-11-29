@@ -1216,6 +1216,13 @@ export type ServerMessage =
         success: boolean;
         data?: unknown;
         error?: string;
+        /**
+         * On a failure a client can act on, a stable name for it beside `error`:
+         * `model_provider_required` when a prompt's model has no signed-in provider. A client
+         * shows its own words and action for a code it knows, never `error`, which is the
+         * runtime's text for the CLI and logs. Absent on every other failure.
+         */
+        code?: string;
       }
     // ── Compaction ──
     | { type: "compaction_start"; reason: string }

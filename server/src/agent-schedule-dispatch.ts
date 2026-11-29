@@ -1,5 +1,9 @@
 import { describeAgentConfigurationFailure } from "./agent-launch-errors.js";
-import { AgentLaunchService, type AgentDefinition } from "./agent-launch-service.js";
+import {
+  AgentLaunchService,
+  defaultSessionEngine,
+  type AgentDefinition,
+} from "./agent-launch-service.js";
 import { ScheduleDispatchError } from "./schedule-run-metrics.js";
 import type {
   AgentScheduleDispatchHooks,
@@ -25,6 +29,7 @@ export interface AgentScheduleDispatchDeps {
     | "saveSession"
   >;
   sessions: {
+    durableSessionsAvailable(): boolean;
     startSession(sessionId: string, workspace?: Workspace): Promise<Session>;
     sendPrompt(
       sessionId: string,
@@ -64,6 +69,9 @@ async function launchNewSession(
     ensureSessionContextWindow: deps.ensureSessionContextWindow,
   });
   const scheduledAgent = resolveScheduledAgent(deps, input);
+  // The Agent's required engine, else the action's, else the server's default at this run. A
+  // durable-only Agent launches durable, and session start refuses it while Durable Sessions is off.
+  const namedEngine = scheduledAgent.agent.launchConstraints?.requiredEngine ?? input.action.engine;
   const result = await launchService.launch({
     agent: scheduledAgent.agent,
     ...(scheduledAgent.agentId ? { agentId: scheduledAgent.agentId } : {}),
@@ -83,12 +91,9 @@ async function launchNewSession(
       slotKey: input.run.slotKey,
     },
     sessionName: input.action.name,
-    // The durable session resolves the saved Agent when it first attaches (`resolveDurableAgent`).
-    // A durable-only Agent launches durable; session start refuses it while durable sessions are off.
-    ...(input.action.engine === "durable" ||
-    scheduledAgent.agent.launchConstraints?.requiredEngine === "durable"
-      ? { engine: "durable" as const }
-      : {}),
+    // A durable session resolves the saved Agent when it first attaches (`resolveDurableAgent`).
+    engine: namedEngine ?? defaultSessionEngine(deps.sessions.durableSessionsAvailable()),
+    engineDefaulted: namedEngine === undefined,
   });
   if (result.kind === "launch_delivery_unknown") {
     throw new ScheduleDispatchError("other", "launch_delivery_unknown");

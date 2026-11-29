@@ -5,11 +5,16 @@ struct CreateWorkspaceSessionConflict: Error, Sendable {
     let message: String
 }
 
+/// A session command the server refused over HTTP. A refusal it names with a code the app
+/// knows (`command_result.code`) reads in the app's own words wherever this error is shown:
+/// Quick Session's Agent launch, the share sheet, a composer. Otherwise it is the runtime's
+/// text, which for Pi names `/login` and paths on the server.
 private struct SessionCommandRejectedError: LocalizedError {
     let message: String
+    let code: String?
 
     var errorDescription: String? {
-        UserFacingErrorText.normalize(message)
+        TurnRefusalNotice(code: code)?.message ?? UserFacingErrorText.normalize(message)
     }
 }
 
@@ -249,8 +254,8 @@ extension APIClient {
             body: message,
             as: Response.self
         )
-        for case .commandResult(_, _, false, _, let error) in response.messages {
-            throw SessionCommandRejectedError(message: error ?? "Session command failed")
+        for case .commandResult(_, _, false, _, let error, let code) in response.messages {
+            throw SessionCommandRejectedError(message: error ?? "Session command failed", code: code)
         }
     }
 
@@ -488,7 +493,7 @@ extension APIClient {
         worktreeId: String? = nil,
         attachments: [ChatAttachmentRef]? = nil,
         launchIdempotencyKey: String? = nil,
-        engine: SessionEngine = .classic
+        engine: SessionEngine? = nil
     ) async throws -> CreateSessionResponse {
         struct Body: Encodable {
             let name: String?
@@ -499,7 +504,8 @@ extension APIClient {
             let worktreeId: String?
             let attachments: [ChatAttachmentRef]?
             let launchIdempotencyKey: String?
-            /// Omitted for classic, the server default.
+            /// Omitted starts the session on the server's default engine
+            /// (`capabilities.sessionEngines.default`); Quick Session names its pill's choice.
             let engine: SessionEngine?
         }
         let (data, response) = try await request(
@@ -514,7 +520,7 @@ extension APIClient {
                 worktreeId: worktreeId,
                 attachments: attachments,
                 launchIdempotencyKey: launchIdempotencyKey,
-                engine: engine == .durable ? engine : nil
+                engine: engine
             )
         )
         if let http = response as? HTTPURLResponse, http.statusCode == 409 {

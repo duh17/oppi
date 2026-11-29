@@ -196,20 +196,18 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
         helpers.error(res, 400, "autoStop must be a boolean");
         return true;
       }
+      const durableUnsupported = durableUnsupportedFeature({ ephemeral: body.ephemeral === true });
       const requestedEngine = parseRequestedEngine(
         body.engine,
         () => ctx.sessions.durableSessionsAvailable(),
         agent.definition,
+        durableUnsupported !== undefined,
       );
       if ("error" in requestedEngine) {
         helpers.error(res, requestedEngine.status, requestedEngine.error);
         return true;
       }
-      const durableUnsupported =
-        requestedEngine.engine === "durable"
-          ? durableUnsupportedFeature({ ephemeral: body.ephemeral === true })
-          : undefined;
-      if (durableUnsupported) {
+      if (durableUnsupported && requestedEngine.engine === "durable") {
         helpers.error(
           res,
           400,
@@ -274,6 +272,7 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
         sessionName: body.sessionName,
         ephemeral: body.ephemeral,
         engine: requestedEngine.engine,
+        engineDefaulted: requestedEngine.defaulted,
       });
 
       if (result.kind === "launch_delivery_unknown") {
@@ -517,7 +516,7 @@ interface CreateAgentSessionRequest {
   ephemeral?: boolean;
   sessionName?: string;
   launchLeaseOwner?: string;
-  /** "classic" (default) or "durable"; durable needs `experimental.serverDurable`. */
+  /** "classic" or "durable"; omitted is the server's default (`parseRequestedEngine`). */
   engine?: unknown;
 }
 

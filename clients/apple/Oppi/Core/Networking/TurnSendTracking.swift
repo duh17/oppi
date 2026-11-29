@@ -73,17 +73,27 @@ struct TurnSendUnconfirmedError: LocalizedError {
 
 enum SendAckError: LocalizedError {
     case timeout(command: String)
-    case rejected(command: String, reason: String?)
+    /// `code` is the server's stable name for a refusal the app can act on
+    /// (`command_result.code`, `TurnRefusalNotice`); `reason` is the runtime's own text.
+    case rejected(command: String, reason: String?, code: String? = nil)
 
     var errorDescription: String? {
         switch self {
         case .timeout(let command):
             return "\(command) acknowledgement timed out"
-        case .rejected(let command, let reason):
+        case .rejected(let command, let reason, _):
             if let reason, !reason.isEmpty {
                 return "\(command) rejected: \(reason)"
             }
             return "\(command) rejected"
         }
+    }
+}
+
+extension TurnRefusalNotice {
+    /// The notice for a failed send, when the server refused it with a code this build knows.
+    init?(sendError: Error) {
+        guard case .rejected(_, _, let code)? = sendError as? SendAckError else { return nil }
+        self.init(code: code)
     }
 }

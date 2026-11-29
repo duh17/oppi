@@ -44,8 +44,14 @@ export interface AgentLaunchRequest {
   modelPolicy?: NonNullable<Session["launch"]>["modelPolicy"];
   sessionName?: string;
   ephemeral?: boolean;
-  /** Durable only when the caller asked for it; routes check server availability. */
+  /** The engine a new session starts on, as `parseRequestedEngine` resolved it; omitted is classic. */
   engine?: SessionEngine;
+  /**
+   * The caller named no engine, so `engine` is the server's default as it reads now. A replay of
+   * the idempotency key then returns the session the key made, whichever engine that was: the
+   * default may have changed since (the Durable Sessions switch, a server update).
+   */
+  engineDefaulted?: boolean;
 }
 
 export type PromptDispatchStatus = "delivered" | "not_sent";
@@ -121,19 +127,32 @@ export function requiredModelLaunchFailureMessage(session: Session): string | un
 }
 
 const DURABLE_OFF_HINT =
-  "turn on Durable Sessions in Server Settings or set experimental.serverDurable";
+  "turn on Durable Sessions in Server Settings or set experimental.serverDurable to true";
 
 /**
- * Parse a create request's `engine`. Omitted means classic, or the saved Agent's
- * `launchConstraints.requiredEngine`, which also refuses any other engine. Durable needs
- * `experimental.serverDurable`, which makes durable sessions available but
- * never enrolls a session on its own.
+ * The engine a new session starts on when its launch names none: durable while Durable Sessions
+ * is on, classic while it is off or when the launch holds something durable cannot carry
+ * (`classicOnly`: an Incognito session, an imported Pi session).
+ */
+export function defaultSessionEngine(
+  durableAvailable: boolean,
+  classicOnly = false,
+): SessionEngine {
+  return durableAvailable && !classicOnly ? "durable" : "classic";
+}
+
+/**
+ * Resolve a create request's `engine`. A saved Agent's `launchConstraints.requiredEngine` wins
+ * and refuses any other engine; a request that names none gets `defaultSessionEngine`, and
+ * `defaulted` says so. Naming classic always works; naming durable needs Durable Sessions on
+ * (`experimental.serverDurable`, on unless set to false).
  */
 export function parseRequestedEngine(
   engine: unknown,
   durableAvailable: () => boolean,
   agent?: Pick<AgentDefinition, "name" | "launchConstraints">,
-): { engine: SessionEngine } | { status: 400 | 409; error: string } {
+  classicOnly = false,
+): { engine: SessionEngine; defaulted: boolean } | { status: 400 | 409; error: string } {
   const required = agent?.launchConstraints?.requiredEngine;
   if (engine !== undefined && engine !== "classic" && engine !== "durable") {
     return { status: 400, error: 'engine must be "classic" or "durable"' };
@@ -144,8 +163,11 @@ export function parseRequestedEngine(
       error: `Agent ${agent?.name} runs only on the ${required} engine; omit engine or pass ${required}`,
     };
   }
-  const resolved = engine ?? required ?? "classic";
-  if (resolved === "classic") return { engine: "classic" };
+  const named = engine ?? required;
+  if (named === undefined) {
+    return { engine: defaultSessionEngine(durableAvailable(), classicOnly), defaulted: true };
+  }
+  if (named === "classic") return { engine: "classic", defaulted: false };
   if (!durableAvailable()) {
     return {
       status: 409,
@@ -154,7 +176,7 @@ export function parseRequestedEngine(
         : `Durable sessions are off on this server; ${DURABLE_OFF_HINT}`,
     };
   }
-  return { engine: "durable" };
+  return { engine: "durable", defaulted: false };
 }
 
 /**
@@ -216,7 +238,7 @@ export class AgentLaunchService {
       if (existing) {
         this.assertIdempotentDelegationMatches(existing, delegation);
         this.assertIdempotentAutoStopMatches(existing, autoStop);
-        this.assertIdempotentEngineMatches(existing, request.engine);
+        this.assertIdempotentEngineMatches(existing, request);
         if (this.launchDeliveryIsUnknown(existing, request, now)) {
           return {
             kind: "launch_delivery_unknown",
@@ -252,7 +274,7 @@ export class AgentLaunchService {
       if (existing) {
         this.assertIdempotentDelegationMatches(existing, delegation);
         this.assertIdempotentAutoStopMatches(existing, autoStop);
-        this.assertIdempotentEngineMatches(existing, request.engine);
+        this.assertIdempotentEngineMatches(existing, request);
         return this.resultForExistingLaunch(existing, now);
       }
       throw error;
@@ -523,8 +545,12 @@ export class AgentLaunchService {
     }
   }
 
-  private assertIdempotentEngineMatches(existing: Session, engine?: SessionEngine): void {
-    if ((engine === "durable") !== (existing.serverDurable !== undefined)) {
+  private assertIdempotentEngineMatches(
+    existing: Session,
+    request: Pick<AgentLaunchRequest, "engine" | "engineDefaulted">,
+  ): void {
+    if (request.engineDefaulted) return;
+    if ((request.engine === "durable") !== (existing.serverDurable !== undefined)) {
       throw new DelegationPolicyError(
         "Idempotency key is already associated with a different engine",
       );

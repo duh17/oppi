@@ -142,8 +142,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// writes a home file no other origin owns. Missing means only the origins
         /// above edit, by the reader's own identity.
         var fileEditOrigins: WorkspaceFileEditingCapability? = nil
-        /// Create requests may ask for `engine: "durable"` (`experimental.serverDurable`).
-        var durableSessions: CapabilityVersion? = nil
+        /// The engine a create that names none starts on. `"durable"` means Durable Sessions is on
+        /// and a create may name either engine; missing or `"classic"` means new sessions are classic.
+        var sessionEngines: SessionEnginesCapability? = nil
         /// `POST /speech` reads messages aloud with the server's configured TTS provider.
         var speech: CapabilityVersion? = nil
         /// The server's Live Voice backend is set up, so a call can start (`asr.liveVoiceBackend`).
@@ -189,6 +190,17 @@ struct ServerInfo: Codable, Sendable, Equatable {
             if feature == .herdr { return offers(.terminal) }
             return true
         }
+    }
+
+    struct SessionEnginesCapability: Codable, Sendable, Equatable {
+        let version: Int
+        /// Kept as sent, so an engine this app does not know still decodes.
+        let `default`: String
+
+        static let durable = Self(version: 1, default: SessionEngine.durable.rawValue)
+
+        /// Durable Sessions is on: new sessions start durable, and Quick Session offers Classic.
+        var offersDurable: Bool { version >= 1 && self.default == SessionEngine.durable.rawValue }
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

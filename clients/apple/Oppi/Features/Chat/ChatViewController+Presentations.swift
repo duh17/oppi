@@ -406,6 +406,18 @@ extension ChatViewController {
         }
     }
 
+    /// The one action of a refused send's notice above the composer (`TurnRefusalNotice`).
+    func performTurnRefusalAction(_ action: TurnRefusalNotice.Action) {
+        switch action {
+        case .modelProviders:
+            guard let serverId = resolvedServerId else { return }
+            appNavigation.open(
+                .page(.modelProviders(ModelProvidersNavTarget(serverId: serverId))),
+                from: .row(paneLeaf ?? appNavigation.panes.mainLeafID)
+            )
+        }
+    }
+
     /// A linked file over the chat, as narrow width opens it.
     private func openLinkedFileOverChat(_ target: WorkspaceLinkedFileNavTarget) {
         appNavigation.open(.page(.linkedFile(target)), from: .row(paneLeaf ?? appNavigation.panes.mainLeafID))

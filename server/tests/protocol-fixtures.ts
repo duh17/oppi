@@ -581,6 +581,16 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
     success: false,
     error: "Model not found",
   },
+  // A refusal the client acts on by `code`; `error` is the runtime's text for the CLI and logs.
+  command_result_refused: {
+    type: "command_result",
+    command: "prompt",
+    requestId: "req-004",
+    success: false,
+    error:
+      "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key.",
+    code: "model_provider_required",
+  },
 
   // Compaction
   compaction_start: {
@@ -1063,6 +1073,7 @@ const SERVER_MESSAGE_ORDER = [
   "turn_ack",
   "command_result_success",
   "command_result_error",
+  "command_result_refused",
   "command_result_remove_queued_message",
   "command_result_take_queue",
   "compaction_start",

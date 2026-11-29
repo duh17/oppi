@@ -321,7 +321,8 @@ enum AppPreferenceStore {
         /// Kept under the name it had on the Experiments page, so that choice carries over.
         static let startDurableKey = "\(AppIdentifiers.subsystem).experiments.durableSessionsDefault"
         /// What nothing stored means; `SettingsCatalog.startSessionsAsDurable` uses this same constant.
-        static let startDurableDefault = false
+        /// Durable is the default engine; a device that saved off keeps starting Classic.
+        static let startDurableDefault = true
 
         static var startsDurable: Bool {
             UserDefaults.standard.object(forKey: startDurableKey) as? Bool ?? startDurableDefault

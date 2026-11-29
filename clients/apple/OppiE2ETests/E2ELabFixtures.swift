@@ -730,6 +730,12 @@ enum E2ELabServerContext {
         environmentValue(for: ["OPPI_E2E_SESSION_ENGINE"]) == "durable"
     }
 
+    /// `e2e.sh --no-provider`: the server starts with no model provider signed in, as a new
+    /// install does, until a test saves a key for the faux provider.
+    static var noProvider: Bool {
+        environmentValue(for: ["OPPI_E2E_FAUX_PROVIDER"]) == "needs-key"
+    }
+
     static func environmentValue(for keys: [String]) -> String? {
         for key in keys {
             if let value = ProcessInfo.processInfo.environment[key]?

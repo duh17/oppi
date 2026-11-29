@@ -429,6 +429,7 @@ describe("sessions module", () => {
         },
         sessions: {
           mobileRenderer: new MobileRendererRegistry(),
+          durableSessionsAvailable: () => false,
           startSession: vi.fn(async () => session),
           sendPrompt: vi.fn(async () => undefined),
         },
@@ -499,6 +500,7 @@ describe("sessions module", () => {
       },
       sessions: {
         mobileRenderer: new MobileRendererRegistry(),
+        durableSessionsAvailable: () => false,
         startSession: vi.fn(async () => {
           throw modelError;
         }),

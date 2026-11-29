@@ -60,7 +60,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Badge Icon** | This server's badge in the switcher (this device) |
 | **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional additions to a session's prompt, all off on a new server |
 | **Server Metrics** | Sample the server's CPU, memory, disk, and GPU every 30 seconds for the **Server Metrics** page, which shows the last hour to the last 30 days. Off by default. Samples are kept 30 days under `diagnostics/telemetry/` in the data directory; `OPPI_SERVER_METRICS_RETENTION_DAYS` changes that. |
-| **Durable Sessions** | Offer [durable sessions](sessions.md#durable-sessions). **Start Sessions as Durable** (this device) shows under it while it is on. |
+| **Durable Sessions** | New sessions start on the [durable engine](sessions.md#durable-sessions), and Quick Session can start one Classic. Off, every new session is Classic. On for a new server. **Start Sessions as Durable** (this device, on unless you turn it off) shows under it while it is on. |
 | **Notifications** | **Push Notifications** and **Live Activities** for this device on this server ([Notifications](notifications.md)) |
 | **Lock Server** | Ask for Face ID, Touch ID, or the passcode before showing this server (this device) |
 | **Remove Server** | Unpair this device. Nothing on the server is deleted. |

@@ -76,6 +76,7 @@ oppi schedule create --workspace <workspace> --agent <agent> --prompt "Summarize
 
 - **Trigger:** `--at <iso>` runs once, `--every <duration>` repeats (`15m`, `1h`, `1d`), and `--cron <expr>` follows a cron expression. A one-time schedule moves to Archived after its run succeeds.
 - **Target:** a workspace, an Agent, or an existing session (`--session`). For an existing session, **Delivery** decides what happens when the session is mid-turn: **Automatic** and **Follow-up** queue the prompt after the turn, and **Steer** redirects the turn.
+- **Engine:** each run's new session starts on the server's [default engine](sessions.md#durable-sessions) at that time; `--engine classic` or `--engine durable` fixes it.
 - **Manage:** `oppi schedule list`, `run`, `runs`, `pause`, `resume`, and `archive`.
 
 In the app, **Schedules** opens as a **List** or a calendar (**Day**, **Week**, and **Month** on iPad).

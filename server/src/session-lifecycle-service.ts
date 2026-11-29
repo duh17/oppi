@@ -212,6 +212,7 @@ export class SessionLifecycleService {
     allowNestedDelegation?: boolean;
     autoStop?: boolean;
     engine?: SessionEngine;
+    engineDefaulted?: boolean;
   }): Promise<CreateWorkspaceSessionResult> {
     // A plain workspace session is not a saved Agent: its tool policy is this launch's only.
     const inlineAgent: AgentDefinition = {
@@ -248,6 +249,7 @@ export class SessionLifecycleService {
         sessionName: params.name,
         ephemeral: params.ephemeral,
         engine: params.engine,
+        engineDefaulted: params.engineDefaulted,
         source: "workspace-wrapper",
       });
     } catch (error) {

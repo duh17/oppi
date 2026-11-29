@@ -74,28 +74,29 @@ describe("settings through a running server", () => {
     });
   }, 30_000);
 
-  it("turns durable sessions on and off for the running server with one save each", async () => {
-    const capability = async () =>
+  it("turns durable sessions off and on for the running server with one save each", async () => {
+    const defaultEngine = async () =>
       (
         (await (await request("GET", "/server/info")).json()) as {
-          capabilities: { durableSessions?: { version: number } };
+          capabilities: { sessionEngines: { default: string } };
         }
-      ).capabilities.durableSessions;
-    expect(await capability()).toBeUndefined();
-
-    const on = await request("PUT", "/server/durable-sessions/settings", {
-      enabled: true,
-      baseRevision: 0,
-    });
-    expect(await on.json()).toEqual({ enabled: true, revision: 1 });
-    expect(await capability()).toEqual({ version: 1 });
+      ).capabilities.sessionEngines.default;
+    // A new server: durable is the default engine.
+    expect(await defaultEngine()).toBe("durable");
 
     const off = await request("PUT", "/server/durable-sessions/settings", {
       enabled: false,
+      baseRevision: 0,
+    });
+    expect(await off.json()).toEqual({ enabled: false, revision: 1 });
+    expect(await defaultEngine()).toBe("classic");
+
+    const on = await request("PUT", "/server/durable-sessions/settings", {
+      enabled: true,
       baseRevision: 1,
     });
-    expect(await off.json()).toEqual({ enabled: false, revision: 2 });
-    expect(await capability()).toBeUndefined();
+    expect(await on.json()).toEqual({ enabled: true, revision: 2 });
+    expect(await defaultEngine()).toBe("durable");
   }, 30_000);
 
   it("switches features: on by default except Live Streams, Plain Pi turns all off, one comes back, apps hear each change", async () => {

@@ -11,8 +11,8 @@ import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 /**
  * The Durable Sessions switch at `/server/durable-sessions/settings`: `experimental.serverDurable`,
  * saved like every revisioned setting (an optional `baseRevision`, a 409 `revision_conflict` when
- * it is stale). A save applies at once: new creates may ask for `engine: "durable"` and
- * `/server/info` advertises `capabilities.durableSessions` without a restart. `oppi config set`
+ * it is stale). A save applies at once: the engine a create that names none gets, whether one may
+ * name durable, and `capabilities.sessionEngines` in `/server/info` all follow without a restart. `oppi config set`
  * still applies at the next restart, so `enabled` is always what the running server does.
  */
 export function createDurableSessionsSettingsRoutes(

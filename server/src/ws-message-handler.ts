@@ -16,6 +16,7 @@ import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
   modelCandidatesFromModelInfo,
+  ModelProviderRequiredError,
   modelUnavailableMessage,
   resolveModelRequest,
 } from "./model-resolution.js";
@@ -699,6 +700,8 @@ export class WsMessageHandler {
       });
     } catch (err: unknown) {
       const message = safeErrorMessage(err);
+      // A refusal the client answers in its own words; the text stays for the CLI and logs.
+      const code = err instanceof ModelProviderRequiredError ? err.code : undefined;
 
       log.warn("ws.turn_command.failed", {
         connId: meta.connId,
@@ -709,10 +712,11 @@ export class WsMessageHandler {
         clientTurnId: msg.clientTurnId,
         durationMs: Date.now() - startedAt,
         error: message,
+        ...(code ? { code } : {}),
       });
 
       if (requestId) {
-        send(runtimeCommandFailure(command, requestId, message));
+        send(runtimeCommandFailure(command, requestId, message, code));
         return;
       }
       throw err;

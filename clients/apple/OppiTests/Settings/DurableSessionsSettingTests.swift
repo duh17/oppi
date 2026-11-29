@@ -5,7 +5,7 @@ import UIKit
 
 /// Server Settings' Durable Sessions switch writes the server's setting through its
 /// `SettingsStore`: a fake route answers the save, and the connection's
-/// `durableSessions` capability (which shows Quick Session's engine switch) follows what
+/// `sessionEngines` capability (which shows Quick Session's engine switch) follows what
 /// the store settles to. Start Sessions as Durable is this device's, shown while it is on.
 @Suite("Durable Sessions setting", .serialized)
 @MainActor
@@ -103,10 +103,15 @@ struct DurableSessionsSettingTests {
         #expect(h.transport.saves == [.init(endpoint: .durableSessions, fields: ["enabled": true], baseRevision: 4)])
         #expect(h.store.read(SettingsCatalog.durableSessionsEnabled) == .value(true, revision: 5))
 
-        // Start Sessions as Durable appears under it and saves on this device only.
-        try await flip(deviceSwitch, on: h.page, to: true)
+        // Start Sessions as Durable appears under it, on for a device that never chose, and
+        // saves on this device only.
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            h.defaults.bool(forKey: AppPreferenceStore.DurableSessions.startDurableKey)
+            h.page.view.layoutIfNeeded()
+            return Self.toggle(deviceSwitch, in: h.page.view)?.isOn == true
+        })
+        try await flip(deviceSwitch, on: h.page, to: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            h.defaults.object(forKey: AppPreferenceStore.DurableSessions.startDurableKey) as? Bool == false
         })
         #expect(h.transport.saves.count == 1)
 

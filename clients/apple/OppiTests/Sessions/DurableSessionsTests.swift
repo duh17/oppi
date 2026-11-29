@@ -76,6 +76,18 @@ struct DurableSessionsTests {
         }
     }
 
+    @Test func theRequestNamesAnEngineOnlyWhenThePillShowedTheChoice() {
+        // The pill's engine, Classic included: a server with Durable Sessions on would start a
+        // request that names none durable.
+        #expect(decide(offered: true, durableDefault: true).requestedEngine == .durable)
+        #expect(decide(offered: true, durableDefault: true, chose: .classic).requestedEngine == .classic)
+        #expect(decide(offered: true, agentRequires: .durable).requestedEngine == .durable)
+        // No pill, no engine: the server's default applies, which is classic for Incognito and
+        // on a server with Durable Sessions off.
+        #expect(decide(offered: true, durableDefault: true, incognito: true).requestedEngine == nil)
+        #expect(decide(offered: false, durableDefault: true, chose: .durable).requestedEngine == nil)
+    }
+
     @Test func aLaunchWhoseSavedAgentIsNotResolvedIsBlockedAndNeverDurable() {
         for resolution in [DurableSessions.AgentResolution.pending, .failed] {
             for chose in [nil, SessionEngine.durable] {
@@ -92,7 +104,7 @@ struct DurableSessionsTests {
         #expect(!decide(offered: false, agent: .failed).blocksLaunch)
     }
 
-    @Test func serverInfoAdvertisesDurableSessionsOnlyWhenPresent() throws {
+    @Test func theServerOffersDurableOnlyWhenItsDefaultEngineIsDurable() throws {
         func capabilities(_ extra: String) throws -> ServerInfo.Capabilities? {
             let json = """
             {"name":"t","version":"0.50.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"t",
@@ -102,7 +114,16 @@ struct DurableSessionsTests {
             """
             return try JSONDecoder().decode(ServerInfo.self, from: Data(json.utf8)).capabilities
         }
-        #expect(try capabilities(#","durableSessions":{"version":1}"#)?.durableSessions?.version == 1)
-        #expect(try capabilities("")?.durableSessions == nil)
+        func offersDurable(_ extra: String) throws -> Bool {
+            try capabilities(extra)?.sessionEngines?.offersDurable == true
+        }
+        #expect(try offersDurable(#","sessionEngines":{"version":1,"default":"durable"}"#))
+        #expect(try !offersDurable(#","sessionEngines":{"version":1,"default":"classic"}"#))
+        // An engine this build does not know is not durable, and still decodes.
+        #expect(try !offersDurable(#","sessionEngines":{"version":1,"default":"next"}"#))
+        // A server from before durable was the default: there an omitted engine is classic,
+        // so its `durableSessions` is not an offer this build takes.
+        #expect(try !offersDurable(#","durableSessions":{"version":1}"#))
+        #expect(try !offersDurable(""))
     }
 }

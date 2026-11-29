@@ -83,10 +83,12 @@ export function runtimeCommandSuccess(
   };
 }
 
+/** `code` names a refusal a client acts on instead of showing `error` (`command_result.code`). */
 export function runtimeCommandFailure(
   command: string,
   requestId: string | undefined,
   error: string,
+  code?: string,
 ): RuntimeCommandResultMessage {
   return {
     type: "command_result",
@@ -94,6 +96,7 @@ export function runtimeCommandFailure(
     requestId,
     success: false,
     error,
+    ...(code ? { code } : {}),
   };
 }
 

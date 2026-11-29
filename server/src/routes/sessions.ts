@@ -199,8 +199,14 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
       autoStop?: boolean;
       engine?: unknown;
     }>(req);
-    const requestedEngine = parseRequestedEngine(body.engine, () =>
-      ctx.sessions.durableSessionsAvailable(),
+    // What the durable engine cannot carry stays classic when the request names no engine, and is
+    // refused when it names durable.
+    const durableUnsupported = durableUnsupportedFeature({ ephemeral: body.ephemeral === true });
+    const requestedEngine = parseRequestedEngine(
+      body.engine,
+      () => ctx.sessions.durableSessionsAvailable(),
+      undefined,
+      Boolean(body.piSessionFile) || durableUnsupported !== undefined,
     );
     if ("error" in requestedEngine) {
       helpers.error(res, requestedEngine.status, requestedEngine.error);
@@ -210,11 +216,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
       helpers.error(res, 400, "Imported Pi sessions stay classic; omit engine");
       return;
     }
-    const durableUnsupported =
-      requestedEngine.engine === "durable"
-        ? durableUnsupportedFeature({ ephemeral: body.ephemeral === true })
-        : undefined;
-    if (durableUnsupported) {
+    if (durableUnsupported && requestedEngine.engine === "durable") {
       helpers.error(
         res,
         400,
@@ -314,6 +316,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         allowNestedDelegation: body.allowNestedDelegation === true,
         autoStop: body.autoStop,
         engine: requestedEngine.engine,
+        engineDefaulted: requestedEngine.defaulted,
       });
       respondToLaunch(res, result);
     } catch (error: unknown) {

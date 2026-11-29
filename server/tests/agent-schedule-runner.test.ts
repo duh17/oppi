@@ -108,7 +108,7 @@ describe("agent schedule runner", () => {
     const samples: Array<{ name: string; fields: unknown; tags?: Record<string, string> }> = [];
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session) => session,
       nowMs: () => 2_000,
       metrics: {
@@ -149,6 +149,40 @@ describe("agent schedule runner", () => {
     expect(store.listRuns(schedule.id)).toHaveLength(1);
   });
 
+  it("starts a run on the engine its schedule names, else on the server's default at that run", async () => {
+    let durableOn = true;
+    const runner = new AgentScheduleRunner({
+      storage: storage(),
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => durableOn },
+      ensureSessionContextWindow: (session) => session,
+      nowMs: () => 2_000,
+    });
+    const schedule = (name: string, engine?: "classic" | "durable") =>
+      store.createSchedule(
+        {
+          name,
+          trigger: { type: "at", at: 1_000, timeZone: "UTC" },
+          action: { ...action(), name, ...(engine ? { engine } : {}) },
+        },
+        500,
+      );
+    const durableByName = () =>
+      Object.fromEntries(
+        sessions.map((session) => [session.name, session.serverDurable !== undefined]),
+      );
+
+    schedule("no engine");
+    schedule("classic", "classic");
+    await runner.runOnce();
+    expect(durableByName()).toEqual({ "no engine": true, classic: false });
+
+    // Durable Sessions turned off: the next schedule that names no engine runs classic.
+    durableOn = false;
+    schedule("no engine, off");
+    await runner.runOnce();
+    expect(durableByName()).toMatchObject({ "no engine, off": false });
+  });
+
   it("records a due run during a restart drain and dispatches it after", async () => {
     const schedule = store.createSchedule(
       {
@@ -161,7 +195,7 @@ describe("agent schedule runner", () => {
     let draining = true;
     const deps = {
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session: Session) => session,
       nowMs: () => 2_000,
       dispatchPaused: () => draining,
@@ -196,7 +230,7 @@ describe("agent schedule runner", () => {
     let on = false;
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session: Session) => session,
       nowMs: () => now,
       schedulesOn: () => on,
@@ -242,7 +276,7 @@ describe("agent schedule runner", () => {
     });
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session) => session,
       nowMs: () => 2_000,
     });
@@ -276,7 +310,7 @@ describe("agent schedule runner", () => {
     );
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session) => session,
       nowMs: () => 2_000,
     });
@@ -308,7 +342,7 @@ describe("agent schedule runner", () => {
     });
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session) => session,
       nowMs: () => 2_000,
     });
@@ -368,7 +402,7 @@ describe("agent schedule runner", () => {
           ...storage(resolvedAgent),
           getWorkspace: vi.fn(() => ({ ...workspace, hostMount: process.cwd() }) as Workspace),
         },
-        sessions: { startSession, sendPrompt },
+        sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
         ensureSessionContextWindow: (session) => session,
         nowMs: () => 2_000,
       });
@@ -431,7 +465,7 @@ describe("agent schedule runner", () => {
         createAgentScheduleDispatchHooks(
           {
             storage: dispatchStorage,
-            sessions: { startSession, sendPrompt },
+            sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
             ensureSessionContextWindow: (session) => session,
             appEvents,
           },
@@ -459,7 +493,7 @@ describe("agent schedule runner", () => {
     store.createManualRun(schedule.id, "human-button", 1_000);
     const runner = new AgentScheduleRunner({
       storage: storage(),
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session) => session,
       nowMs: () => 900,
     });
@@ -638,7 +672,7 @@ describe("agent schedule runner", () => {
         createAgentScheduleDispatchHooks(
           {
             storage: dispatchStorage,
-            sessions: { startSession, sendPrompt },
+            sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
             ensureSessionContextWindow: (session) => session,
           },
           "worker-a",
@@ -663,7 +697,7 @@ describe("agent schedule runner", () => {
       createAgentScheduleDispatchHooks(
         {
           storage: dispatchStorage,
-          sessions: { startSession, sendPrompt },
+          sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
           ensureSessionContextWindow: (session) => session,
         },
         "worker-b",
@@ -718,7 +752,7 @@ describe("agent schedule runner", () => {
     function cronRunner(clock: { now: number }) {
       return new AgentScheduleRunner({
         storage: storage(),
-        sessions: { startSession, sendPrompt },
+        sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
         ensureSessionContextWindow: (session) => session,
         nowMs: () => clock.now,
       });

@@ -40,7 +40,7 @@ A session that started subagents is one row with a strip under it. The strip nam
 - an [Agent](agents.md), or none for plain Pi;
 - the model and thinking level. Type `@` in any composer to mention a file or a model;
 - **Incognito** (the eye-slash pill): the session lives in server memory only, with no transcript, search entry, or resume after a restart. Leaving its chat deletes it. Not offered with an Agent selected;
-- **Classic** or **Durable**, on a server with [durable sessions](#durable-sessions) on.
+- **Durable** or **Classic**, the [engine](#durable-sessions) the session runs on. The pill starts on **∞ Durable**.
 
 ## Prompt, steer, follow up, stop
 
@@ -98,14 +98,22 @@ Pin anything you open often: sessions, folders, files, web pages, [live streams]
 
 ## Durable sessions
 
-A durable session runs on the server's durable engine instead of classic Pi. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. Limits: a durable session runs only extensions that ship a [plugin](extensions/plugins.md), has no export, and cannot be Incognito.
+New sessions run on the server's durable engine. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. A durable session shows **∞** after its title.
 
-- **Turn it on:** **Server Settings → Durable Sessions** (off by default), for every device paired with the server. From the host: `oppi config set experimental.serverDurable true`, then restart. Turning it off stops new durable sessions; existing ones keep working.
-- **Per session:** Quick Session shows a **Classic** pill; tap it for **∞ Durable**. **Start Sessions as Durable**, under the server switch, makes durable this device's default.
+The other engine is **Classic**: Pi's own session runtime. It stays available, and gets fixes only; new session features come to durable sessions. Choose Classic for what a durable session lacks:
+
+- **Pi extensions.** A durable session runs [plugins](extensions/plugins.md), not Pi extensions: an extension without a plugin adds no tools, hooks, or commands there, and Pi prompt templates are not offered. **Extensions** marks each row **Plugin**, **Pi extension**, or both.
+- **Incognito** sessions and sessions imported from terminal Pi, which are always Classic.
+
+Where the engine is chosen:
+
+- **Per session:** Quick Session's **∞ Durable** pill; tap it for **Classic**. Sessions started elsewhere (the session list's new-session button, a Review quick action, Siri, Shortcuts, the share sheet, schedules, the CLI) use the server's default.
+- **Per device:** turn off **Server Settings → Start Sessions as Durable** and Quick Session on this device starts on **Classic**.
+- **Per server:** turn off **Server Settings → Durable Sessions** and every new session, from every paired device, is Classic. From the host: `oppi config set experimental.serverDurable false`, then restart. Sessions that are already durable keep working. A server set up before durable was the default starts with this off; turn it on to move to durable.
 - **Per Agent:** an Agent can [require the durable engine](agents.md#launch-constraints).
-- **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine durable`.
+- **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine classic`, and `--engine` on `oppi schedule create`.
 
-A durable session shows **∞** after its title. **Outline → Tree** shows its branches: pick an earlier message of an idle session and choose **Switch branch** to continue from there. The branch you left stays in the tree. To branch into a separate session, fork from a message.
+In a durable session, **Outline → Tree** shows the branches: pick an earlier message of an idle session and choose **Switch branch** to continue from there. The branch you left stays in the tree. To branch into a separate session, fork from a message.
 
 ### Subagents
 
@@ -121,4 +129,4 @@ The session's prompt mentions `agent://` and `history://` only when its Agent ha
 
 ## After a server restart
 
-Sessions that were running when the server stopped resume when it starts again. A session that was mid-turn gets a short message asking the agent to continue; your own message or **Stop** takes priority. Incognito and Mirror sessions are not resumed. To restart without interrupting turns, see [Restart](server-admin.md#restart).
+Sessions that were running when the server stopped resume when it starts again. A durable session continues the interrupted turn. A Classic session that was mid-turn gets a short message asking the agent to continue; your own message or **Stop** takes priority. Incognito and Mirror sessions are not resumed. To restart without interrupting turns, see [Restart](server-admin.md#restart).

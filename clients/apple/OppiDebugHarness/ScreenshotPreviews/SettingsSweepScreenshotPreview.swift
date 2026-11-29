@@ -875,6 +875,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 ModelInfo(id: "gpt-5-mini", name: "GPT-5 mini", provider: "openai", contextWindow: 400_000),
             ])),
             "/server/metrics/settings": Data(#"{"enabled":true,"revision":3}"#.utf8),
+            "/server/durable-sessions/settings": Data(#"{"enabled":true,"revision":1}"#.utf8),
             "/server/mobile-output-guide": Data(#"{"enabled":true,"revision":3}"#.utf8),
             "/server/oppi-docs-prompt": Data(#"{"enabled":true,"revision":1}"#.utf8),
             "/server/oppi-cli-prompt": Data(#"{"enabled":false,"revision":2}"#.utf8),

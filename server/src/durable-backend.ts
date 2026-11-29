@@ -14,7 +14,6 @@ import {
   InboxDoc,
   LiveDoc,
   type AgentChange,
-  type ModelRef,
   type Conversation,
   type Harness,
   type ConversationId,
@@ -95,13 +94,13 @@ import {
   readCacheMissSeed,
   readDurableSessionEntries,
 } from "./durable-history.js";
-import { splitCanonicalModelId } from "./model-resolution.js";
+import { seedModel } from "./durable-seed-model.js";
+import { modelProviderRequired, splitCanonicalModelId } from "./model-resolution.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";
 import type { SdkBackendDisposeResult } from "./sdk-backend.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
   SdkBackend,
-  resolveSessionSeedModel,
   resolveSdkSessionCwdAsync,
   toCommandLocation,
   type QueuedModelTurnBatch,
@@ -121,7 +120,7 @@ import {
   SessionRuntimeTransaction,
   type SessionRuntimeTransactionPermit,
 } from "./session-runtime-transaction.js";
-import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
+import type { ThinkingLevel } from "./thinking-levels.js";
 import type { MessageQueueState, ServerConfig, Session, Workspace } from "./types.js";
 import {
   DURABLE_QUEUE_REQUEST_ID_PREFIX,
@@ -265,35 +264,6 @@ interface LaunchedAs {
   created?: ReturnType<typeof resolveDurableAgent>;
 }
 
-/** The model and thinking level a new conversation starts with: the session's, else Pi's defaults. */
-function seedModel(
-  models: ModelRuntime,
-  hostCwd: string,
-  session: Session,
-): { model: ModelRef; thinkingLevel?: ThinkingLevel } {
-  const registry = new ModelRegistry(models);
-  const settings = SettingsManager.create(hostCwd, getAgentDir(), { projectTrusted: false });
-  const defaultModel =
-    settings.getDefaultProvider() && settings.getDefaultModel()
-      ? `${settings.getDefaultProvider()}/${settings.getDefaultModel()}`
-      : undefined;
-  const first = registry.getAvailable()[0];
-  const model = resolveSessionSeedModel(
-    registry,
-    session.model ?? defaultModel ?? (first ? `${first.provider}/${first.id}` : ""),
-    settings.getEnabledModels(),
-  );
-  if (!model) throw new Error(`Server durable model is unavailable: ${session.model ?? "default"}`);
-  const thinkingLevel =
-    session.thinkingLevel !== undefined && isThinkingLevel(session.thinkingLevel)
-      ? session.thinkingLevel
-      : settings.getDefaultThinkingLevel();
-  return {
-    model: { provider: model.provider, modelId: model.id },
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-  };
-}
-
 /**
  * Fork-list text for a user message, empty when the trace shows no user row for it. The trace
  * emits a row for text and for image/audio blocks that carry data, so a media-only message
@@ -365,6 +335,8 @@ export class DurableBackend implements AgentBackend {
     private resources: PresentedResources,
     private readonly loadResources: () => Promise<PresentedResources>,
     private readonly dataDir: string,
+    /** Where the session's Pi settings are read from, for `seedModel`. */
+    private readonly hostCwd: string,
     /** Reads a presented Skill file: the VM for a sandbox, the host otherwise. */
     private readonly readSkillFile: (path: string) => Promise<string>,
     /** The session's effective Pi settings, the same manager its Pi Tools setting came from. */
@@ -650,7 +622,7 @@ export class DurableBackend implements AgentBackend {
       ...(agentId && definition
         ? { saved: { id: agentId, version: session.launch?.agentVersion ?? 0, definition } }
         : {}),
-      ...seedModel(options.models, target.hostCwd, session),
+      ...(await seedModel(options.models, target.hostCwd, session)),
       ...(target.compiled ? { compiled: target.compiled } : {}),
       // A session without an Agent (`oppi session create --tools`, `--no-tools`) launches with
       // its row's policy, which the conversation then stores; an Agent's compiled policy wins,
@@ -821,7 +793,7 @@ export class DurableBackend implements AgentBackend {
           }
         : {
             extensions: [...host.runtime.controlExtensions],
-            ...seedModel(models, hostCwd, session),
+            ...(await seedModel(models, hostCwd, session)),
             cwd,
             tools: controlConversationTools(host.runtime.controlExtensions),
           };
@@ -897,6 +869,7 @@ export class DurableBackend implements AgentBackend {
         resources,
         target.loadResources,
         options.dataDir,
+        hostCwd,
         readInView,
         target.piSettings,
         options.navigation,
@@ -1290,6 +1263,7 @@ export class DurableBackend implements AgentBackend {
       DURABLE_RESERVED_REQUEST_ID_PREFIXES.some((prefix) => clientTurnId.startsWith(prefix))
     )
       throw new Error("clientTurnId uses a reserved durable requestId namespace");
+    await this.requireUsableModel();
     const requestId = clientTurnId ?? `${DURABLE_QUEUE_REQUEST_ID_PREFIX}${randomUUID()}`;
     // The model sees the expanded Skill; queue display keeps what the user typed.
     const expanded = await expandSkillCommand(message, this.resources, this.readSkillFile);
@@ -1327,6 +1301,40 @@ export class DurableBackend implements AgentBackend {
         });
     });
     if (duplicate) return { duplicate: true };
+  }
+
+  /**
+   * A prompt that starts a turn needs a model whose provider is signed in, checked as classic Pi
+   * checks it (`AgentSession.prompt`) and refused as classic refuses it, typed
+   * (`ModelProviderRequiredError`), before anything is stored. A run would instead end in a
+   * failure card with the provider's own error.
+   *
+   * A conversation created while nothing resolved has no model (`seedModel`): the first prompt
+   * that finds one takes it, as a new conversation would have, so sending again after signing in
+   * to a provider works.
+   */
+  private async requireUsableModel(): Promise<void> {
+    // A running turn has its model; this message steers it or waits behind it.
+    if (this.isStreaming) return;
+    // The view first; the committed choice decides, so a model picked a moment ago is kept.
+    let model = this.agent.model ?? (await (await this.models()).current()).model;
+    if (!model) {
+      model = (await seedModel(this.modelRuntime, this.hostCwd, this.session)).model;
+      if (model) {
+        await this.conversation.configure({ model }, BACKGROUND_CONTEXT);
+        // The row's model, which a session that started with one got from its first state snapshot.
+        this.session.model = `${model.provider}/${model.modelId}`;
+      }
+    }
+    const provider = model?.provider ?? this.piSettings.getDefaultProvider();
+    if (model) {
+      const signedIn =
+        this.modelRuntime.hasConfiguredAuth(model.provider) ||
+        (await this.modelRuntime.checkAuth(model.provider)) !== undefined;
+      // A signed-in provider answers; an OAuth login that lapsed fails in the run, with its reason.
+      if (signedIn || this.modelRuntime.isUsingOAuth(model.provider)) return;
+    }
+    throw await modelProviderRequired(provider);
   }
 
   /**

@@ -1116,7 +1116,7 @@ final class ChatSessionManager {
             }
             return
         }
-        if case .commandResult(_, let requestId?, let success, _, let error) = message {
+        if case .commandResult(_, let requestId?, let success, _, let error, _) = message {
             if let outcome = conversationStream?.commandResult(requestId: requestId, success: success, error: error) {
                 handleConversationCommandOutcome(outcome)
                 return
@@ -1579,7 +1579,9 @@ final class ChatSessionManager {
         case .sessionEnded, .cacheMiss, .notice, .compactionStart, .compactionEnd, .retryStart, .retryEnd:
             break
 
-        case .commandResult(let command, let requestId, let success, let data, let error):
+        case .commandResult(let command, let requestId, let success, let data, let serverError, let code):
+            // A refusal the server names is told in the app's words, never the runtime's.
+            let error = TurnRefusalNotice(code: code)?.message ?? serverError
             let consumed = effectsStatePort.handleCommandResult(
                 command: command, requestId: requestId,
                 success: success, data: data, error: error,
@@ -1636,7 +1638,8 @@ final class ChatSessionManager {
         case .error(_, _, let fatal) where fatal:
             // A fatal error (a sandbox VM that cannot start) suppresses auto-reconnect.
             focusedStreamPort.fatalSetupError = true
-        case .commandResult(let command, let requestId, let success, let data, let error):
+        case .commandResult(let command, let requestId, let success, let data, let serverError, let code):
+            let error = TurnRefusalNotice(code: code)?.message ?? serverError
             let consumed = effectsStatePort.handleCommandResult(
                 command: command, requestId: requestId,
                 success: success, data: data, error: error,

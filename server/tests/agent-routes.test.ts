@@ -1027,7 +1027,7 @@ describe("agent routes", () => {
           ),
           claimSessionLaunchRecovery: vi.fn(),
         },
-        sessions: { startSession, sendPrompt },
+        sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
         ensureSessionContextWindow: vi.fn((session: Session) => session),
         appEvents: { emitSessionCreated: vi.fn(), emitSessionSummary: vi.fn() },
       } as unknown as RouteContext;
@@ -1373,6 +1373,7 @@ describe("agent routes", () => {
           claimSessionLaunchRecovery: vi.fn(),
         },
         sessions: {
+          durableSessionsAvailable: () => false,
           startSession: vi.fn(async (sessionId: string) => {
             const session = sessions.find((candidate) => candidate.id === sessionId);
             if (!session) throw new Error("missing session");
@@ -1479,7 +1480,7 @@ describe("agent routes", () => {
           findSessionByLaunchIdempotencyKey: vi.fn(),
           claimSessionLaunchRecovery: vi.fn(),
         },
-        sessions: { startSession, sendPrompt },
+        sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
         ensureSessionContextWindow: vi.fn((session: Session) => session),
         appEvents: { emitSessionCreated: vi.fn(), emitSessionSummary: vi.fn() },
       } as unknown as RouteContext;
@@ -1523,7 +1524,7 @@ describe("agent routes", () => {
     }
   });
 
-  it("launches a saved Agent durable on request, and refuses what durable cannot run before saving a session", async () => {
+  it("launches a saved Agent on the named engine or the server's default, and refuses what durable cannot run before saving a session", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "oppi-agent-engine-refusal-"));
     const store = new AgentDefinitionStore(dataDir);
     const sessions: Session[] = [];
@@ -1596,6 +1597,15 @@ describe("agent routes", () => {
       expect(sessions.map((session) => session.serverDurable && session.launch?.agentId)).toEqual([
         agent.id,
         undefined,
+      ]);
+
+      // A launch that names no engine starts on the server's default, durable here, and stays
+      // classic when it is Incognito, which durable cannot carry.
+      expect((await launch({})).statusCode).toBe(201);
+      expect((await launch({ ephemeral: true })).statusCode).toBe(201);
+      expect(sessions.slice(2).map((session) => session.serverDurable !== undefined)).toEqual([
+        true,
+        false,
       ]);
     } finally {
       store.close();
@@ -1745,7 +1755,11 @@ describe("agent routes", () => {
           findSessionByLaunchIdempotencyKey: vi.fn(),
           claimSessionLaunchRecovery: vi.fn(),
         },
-        sessions: { startSession: vi.fn(), sendPrompt: vi.fn() },
+        sessions: {
+          startSession: vi.fn(),
+          sendPrompt: vi.fn(),
+          durableSessionsAvailable: () => false,
+        },
         ensureSessionContextWindow: vi.fn((session: Session) => session),
       } as unknown as RouteContext;
       const dispatch = createAgentRoutes(ctx, createRouteHelpers());
@@ -1792,7 +1806,11 @@ describe("agent routes", () => {
           findSessionByLaunchIdempotencyKey: vi.fn(),
           claimSessionLaunchRecovery: vi.fn(),
         },
-        sessions: { startSession: vi.fn(), sendPrompt: vi.fn() },
+        sessions: {
+          startSession: vi.fn(),
+          sendPrompt: vi.fn(),
+          durableSessionsAvailable: () => false,
+        },
         ensureSessionContextWindow: vi.fn((session: Session) => session),
       } as unknown as RouteContext;
       const dispatch = createAgentRoutes(ctx, createRouteHelpers());

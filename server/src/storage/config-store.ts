@@ -37,9 +37,11 @@ import type {
 import { isRecord } from "../json-shape.js";
 
 export const DEFAULT_DATA_DIR = join(homedir(), ".config", "oppi");
-const CONFIG_VERSION = 3;
+const CONFIG_VERSION = 4;
 /** The config version from which a bare durable session is plain Pi (`normalizeConfig`). */
 const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
+/** The config version from which durable is the default engine (`normalizeConfig`). */
+const DURABLE_DEFAULT_CONFIG_VERSION = 4;
 /**
  * The extensions of the built-in features that shipped on before version 3: `ask`, background
  * jobs, `subagent`'s `oppi.sessions` and the SQL explorer (`OFF_BY_DEFAULT_PLUGINS` in
@@ -484,6 +486,17 @@ function normalizeConfig(
       },
     };
     config.configVersion = MINIMAL_DEFAULTS_CONFIG_VERSION;
+    changed = true;
+  }
+  // Version 4: Durable Sessions is on unless `experimental.serverDurable` says false, and a
+  // session that names no engine is then durable. A config.json from before that never chose ran
+  // classic, so it keeps classic: `false` is saved as its choice, once. A new config.json has no
+  // value and starts durable.
+  if ((configVersion ?? 0) < DURABLE_DEFAULT_CONFIG_VERSION) {
+    if (config.experimental?.serverDurable === undefined) {
+      config.experimental = { ...config.experimental, serverDurable: false };
+    }
+    config.configVersion = DURABLE_DEFAULT_CONFIG_VERSION;
     changed = true;
   }
 

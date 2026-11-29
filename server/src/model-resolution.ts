@@ -1,5 +1,6 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { importPiDist } from "./pi-private.js";
 import { isLoopbackHostname } from "./request-trust.js";
 import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
 
@@ -14,6 +15,55 @@ export class RequiredModelUnavailableError extends Error {
     super(`Required model "${model}" is not available; refusing model fallback`);
     this.name = "RequiredModelUnavailableError";
   }
+}
+
+/** `command_result.code` of a prompt refused for want of a signed-in model provider. */
+export const MODEL_PROVIDER_REQUIRED = "model_provider_required";
+
+/**
+ * A prompt refused because its model has no signed-in provider, which is where a new install
+ * starts. The message is Pi's own text (`/login`, paths of its docs on the host), kept for the
+ * CLI and logs. A client acts on `code` and says it in its own words.
+ */
+export class ModelProviderRequiredError extends Error {
+  readonly code = MODEL_PROVIDER_REQUIRED;
+  constructor(message: string) {
+    super(message);
+    this.name = "ModelProviderRequiredError";
+  }
+}
+
+/**
+ * Pi's text for a prompt whose model's provider has no credential, the one `AgentSession.prompt`
+ * throws. "unknown" is the provider of Pi's placeholder model, worded "the selected model".
+ */
+async function piNoApiKeyFoundMessage(provider: string | undefined): Promise<string> {
+  const { formatNoApiKeyFoundMessage } = await importPiDist("core/auth-guidance.js", [
+    "formatNoApiKeyFoundMessage",
+  ]);
+  return (formatNoApiKeyFoundMessage as (provider: string) => string)(provider ?? "unknown");
+}
+
+/** The refusal of a prompt on `provider`, which has no credential, in Pi's words. */
+export async function modelProviderRequired(
+  provider: string | undefined,
+): Promise<ModelProviderRequiredError> {
+  return new ModelProviderRequiredError(await piNoApiKeyFoundMessage(provider));
+}
+
+/**
+ * `error` as `ModelProviderRequiredError` when it is Pi's own refusal for `provider`: classic Pi
+ * throws a plain `Error`, told apart only by the text its formatter makes. Any other error as
+ * it is.
+ */
+export async function typedProviderRefusal(
+  error: unknown,
+  provider: string | undefined,
+): Promise<unknown> {
+  if (!(error instanceof Error) || error instanceof ModelProviderRequiredError) return error;
+  return error.message === (await piNoApiKeyFoundMessage(provider))
+    ? new ModelProviderRequiredError(error.message)
+    : error;
 }
 
 export function isRequiredModelUnavailableMessage(message: string | undefined): boolean {

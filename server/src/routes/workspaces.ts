@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { serveGitBlob } from "../git-blobs.js";
 import { getCommitDetail, getCommitFileDiff, getCommitGraph } from "../git-commits.js";
+import { defaultSessionEngine } from "../agent-launch-service.js";
 import { gitTrustForWorkspace } from "../git-safe.js";
 import { getGitStatus } from "../git-status.js";
 import { isRecord } from "../json-shape.js";
@@ -911,6 +912,11 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     });
     const session = ctx.storage.createSession(launch.sessionName, modelSelection.model);
     session.workspaceId = workspace.id;
+    // The request names no engine, so the session starts on the server's default, like any other
+    // create that names none.
+    if (defaultSessionEngine(ctx.sessions.durableSessionsAvailable()) === "durable") {
+      session.serverDurable = { storeId: session.id };
+    }
     const quickActionWorktreeId = body.worktreeId?.trim() || selectedSession?.worktreeId?.trim();
     if (quickActionWorktreeId && quickActionWorktreeId !== "main") {
       session.worktreeId = quickActionWorktreeId;

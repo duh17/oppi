@@ -1092,7 +1092,7 @@ struct ServerMessageTests {
         {"type":"command_result","command":"set_model","requestId":"req-1","success":true,"data":{"id":"claude-sonnet-4"}}
         """
         let msg = try ServerMessage.decode(from: json)
-        guard case .commandResult(let command, let requestId, let success, let data, let error) = msg else {
+        guard case .commandResult(let command, let requestId, let success, let data, let error, _) = msg else {
             Issue.record("Expected .commandResult")
             return
         }
@@ -1108,7 +1108,7 @@ struct ServerMessageTests {
         {"type":"command_result","command":"bash","success":false,"error":"Permission denied"}
         """
         let msg = try ServerMessage.decode(from: json)
-        guard case .commandResult(let command, _, let success, _, let error) = msg else {
+        guard case .commandResult(let command, _, let success, _, let error, _) = msg else {
             Issue.record("Expected .commandResult")
             return
         }

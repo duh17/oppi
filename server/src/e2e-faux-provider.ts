@@ -23,11 +23,17 @@ const E2E_FAUX_TOKENS_PER_SECOND = 4;
 
 /**
  * Test-only scripted model for the iOS E2E harness (`e2e.sh --faux-model`). It needs both
- * `OPPI_E2E_UI_HARNESS=1` and `OPPI_E2E_FAUX_PROVIDER=1` in the server's environment: no
- * config key, route, or app request can turn it on.
+ * `OPPI_E2E_UI_HARNESS=1` and `OPPI_E2E_FAUX_PROVIDER` in the server's environment: no
+ * config key, route, or app request can turn it on. `OPPI_E2E_FAUX_PROVIDER=1` registers it
+ * signed in. `needs-key` (`e2e.sh --no-provider`) registers it signed out, which is how a new
+ * install starts: the server has no usable model until an API key is saved for the provider
+ * (Model Providers, `PUT /provider-auth/api-key`).
  */
 export function e2eFauxProviderEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.OPPI_E2E_UI_HARNESS === "1" && env.OPPI_E2E_FAUX_PROVIDER === "1";
+  return (
+    env.OPPI_E2E_UI_HARNESS === "1" &&
+    (env.OPPI_E2E_FAUX_PROVIDER === "1" || env.OPPI_E2E_FAUX_PROVIDER === "needs-key")
+  );
 }
 
 /** The scripted answer to one request: the same reply for the same prompt, every time. */
@@ -133,6 +139,7 @@ export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boo
       import("@earendil-works/pi-ai/providers/faux"),
       import("@earendil-works/pi-ai/models"),
     ]);
+  const needsKey = process.env.OPPI_E2E_FAUX_PROVIDER === "needs-key";
   const core = createFauxCore({
     api: E2E_FAUX_PROVIDER_ID,
     provider: E2E_FAUX_PROVIDER_ID,
@@ -161,7 +168,18 @@ export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boo
     createProvider({
       id: E2E_FAUX_PROVIDER_ID,
       name: "Oppi E2E Faux",
-      auth: { apiKey: { name: "Faux", resolve: async () => ({ auth: {} }) } },
+      auth: {
+        apiKey: {
+          name: "Faux",
+          // Any key signs in: the scripted model checks none.
+          login: async (interaction) => ({
+            type: "api_key",
+            key: await interaction.prompt({ type: "secret", message: "Enter Faux" }),
+          }),
+          resolve: async ({ credential }) =>
+            needsKey && !credential?.key ? undefined : { auth: {} },
+        },
+      },
       models: core.models,
       api: {
         stream,

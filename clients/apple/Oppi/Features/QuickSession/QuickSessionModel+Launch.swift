@@ -11,7 +11,7 @@ struct AgentQuickSessionSubmitKey: Equatable {
     let attachmentIds: [String]
     let modelId: String?
     let thinkingLevel: ThinkingLevel?
-    let engine: SessionEngine
+    let engine: SessionEngine?
 }
 
 /// One Agent launch's stable launch and turn ids, kept across retries until
@@ -161,7 +161,7 @@ extension QuickSessionModel {
         let coordinator = coordinator
         let serverId = selectedServerId ?? windowServerId ?? "default"
         let attachments = pendingAttachments
-        let launchEngine = self.engine
+        let launchEngine = engineDecision.requestedEngine
         let incognito = launchesIncognito
 
         Task { @MainActor in

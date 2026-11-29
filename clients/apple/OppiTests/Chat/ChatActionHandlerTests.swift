@@ -321,6 +321,63 @@ struct ChatActionHandlerTests {
         #expect(text == "Hello agent")
     }
 
+    /// A prompt the server refuses with a code it names (`model_provider_required`: no provider
+    /// signed in) becomes the notice above the composer, in the app's words. The runtime's
+    /// text, which names `/login` and paths on the host, reaches no timeline row, and the
+    /// message goes back to the composer. The next send takes the notice down.
+    @Test func aRefusalTheServerNamesShowsTheAppsNoticeInsteadOfTheRuntimesText() async {
+        let handler = ChatActionHandler()
+        let reducer = TimelineReducer()
+        let connection = ServerConnection()
+        connection._setActiveSessionIdForTesting("s1")
+        let pipe = TestEventPipeline(sessionId: "s1", connection: connection)
+        let runtimeText = "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  /host/node_modules/pi/docs/providers.md"
+        var providerSignedIn = false
+
+        connection._sendMessageForTesting = { message in
+            guard case .prompt(_, _, _, _, let requestId, let clientTurnId) = message,
+                  let requestId, let clientTurnId else { return }
+            if providerSignedIn {
+                pipe.handle(
+                    .turnAck(command: "prompt", clientTurnId: clientTurnId, stage: .dispatched, requestId: requestId, duplicate: false),
+                    sessionId: "s1"
+                )
+            } else {
+                // Through the stream boundary the app runs, as the server's frame arrives.
+                connection.routeStreamMessage(StreamMessage(
+                    sessionId: "s1",
+                    seq: 1,
+                    currentSeq: nil,
+                    message: .commandResult(
+                        command: "prompt", requestId: requestId, success: false, data: nil,
+                        error: runtimeText, code: "model_provider_required"
+                    )
+                ))
+            }
+        }
+
+        var returnedToComposer: [String] = []
+        func send() {
+            _ = handler.sendPrompt(
+                text: "Hello", attachments: [], isBusy: false,
+                connection: connection, reducer: reducer, sessionId: "s1",
+                onAsyncFailure: { text, _ in returnedToComposer.append(text) }
+            )
+        }
+
+        send()
+        #expect(await waitForTestCondition { await MainActor.run { handler.turnRefusal != nil } })
+        #expect(handler.turnRefusal?.action == .modelProviders)
+        #expect(handler.turnRefusal?.message.contains("/login") == false)
+        #expect(returnedToComposer == ["Hello"])
+        #expect(reducer.items.isEmpty, "Neither the unsent message nor the runtime's text stays in the timeline")
+
+        providerSignedIn = true
+        send()
+        #expect(await waitForTestCondition { await MainActor.run { handler.turnRefusal == nil && !handler.isSending } })
+        #expect(reducer.items.count == 1, "The message that was sent")
+    }
+
     @Test func sendPromptDoesNotAppendOptimisticMessageBeforeTaskStarts() {
         let handler = ChatActionHandler()
         let reducer = TimelineReducer()

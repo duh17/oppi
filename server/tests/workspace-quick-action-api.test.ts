@@ -579,6 +579,65 @@ describe("workspace prompt-template quick actions", () => {
     }
   });
 
+  it.each([
+    { durableSessions: true, engine: "durable" },
+    { durableSessions: false, engine: "classic" },
+  ])(
+    "starts a quick-action session on the server's default engine: $engine",
+    async ({ durableSessions, engine }) => {
+      const repoDir = mkdtempSync(join(tmpdir(), "oppi-workspace-quick-action-engine-"));
+      try {
+        initRepo(repoDir);
+        mkdirSync(join(repoDir, ".pi", "prompts"), { recursive: true });
+        writeFileSync(join(repoDir, ".pi", "prompts", "grill-me.md"), "Inspect:\n\n$ARGUMENTS\n");
+        writeFileSync(join(repoDir, "review.swift"), "let value = oldName\n", "utf8");
+        gitIn(repoDir, "add review.swift .pi/prompts/grill-me.md");
+        gitIn(repoDir, 'commit -m "initial commit"');
+        writeFileSync(join(repoDir, "review.swift"), "let value = newName\n", "utf8");
+
+        const created = makeSession("new-session", "w1");
+        // The engine a session starts on is the one its row carries when it starts.
+        let startedDurable: boolean | undefined;
+        const workspace = makeWorkspace(repoDir);
+        const ctx = makeQuickActionContext(repoDir, {
+          storage: {
+            getWorkspace: (workspaceId: string) => (workspaceId === "w1" ? workspace : undefined),
+            getDataDir: () => repoDir,
+            getSession: () => undefined,
+            createSession: () => created,
+            saveSession: vi.fn(),
+            deleteSession: vi.fn(),
+          },
+          sessions: {
+            durableSessionsAvailable: () => durableSessions,
+            setPendingExtensionFactories: vi.fn(),
+            startSession: vi.fn(async () => {
+              startedDurable = created.serverDurable !== undefined;
+              return created;
+            }),
+            getActiveSession: () => created,
+            stopSession: vi.fn(async () => undefined),
+          },
+        });
+
+        const res = makeResponse();
+        await new RouteHandler(ctx).dispatch(
+          "POST",
+          "/workspaces/w1/quick-actions/session",
+          new URL("http://localhost/workspaces/w1/quick-actions/session"),
+          makeRequest({ paths: ["review.swift"], promptTemplateName: "grill-me" }) as never,
+          res as never,
+        );
+
+        expect(res.statusCode).toBe(201);
+        expect(startedDurable).toBe(engine === "durable");
+        if (engine === "durable") expect(created.serverDurable).toEqual({ storeId: created.id });
+      } finally {
+        rmSync(repoDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("uses an explicit worktree id for prompt-template quick actions", async () => {
     const repoDir = mkdtempSync(join(tmpdir(), "oppi-workspace-explicit-worktree-quick-action-"));
     const dataDir = mkdtempSync(

@@ -23,6 +23,9 @@ final class ChatActionHandler {
     private(set) var isStopping = false
     private(set) var isSending = false
     private(set) var reconnectFailureMessage: String?
+    /// The last send was refused with a code the app answers itself (`TurnRefusalNotice`):
+    /// shown above the composer, where the refused message is back, until the next send.
+    private(set) var turnRefusal: TurnRefusalNotice?
     /// Set when the chat leaves (`cleanup()`), cleared by the next send. Leaving
     /// closes the chat's stream, which fails a just-sent turn's ack wait.
     private(set) var hasLeftChat = false
@@ -208,10 +211,7 @@ final class ChatActionHandler {
                         onNeedsReconnect?()
                     }
                     onAsyncFailure?(text, attachments)
-                    reducer.process(.error(
-                        sessionId: sessionId,
-                        message: Self.sendFailureMessage(error, prefix: "\(errorPrefix) failed")
-                    ))
+                    self.showSendFailure(error, prefix: "\(errorPrefix) failed", sessionId: sessionId, reducer: reducer)
                 }
             }
         } else {
@@ -285,10 +285,7 @@ final class ChatActionHandler {
                     if let messageId {
                         reducer.removeItem(id: messageId)
                     }
-                    reducer.process(.error(
-                        sessionId: sessionId,
-                        message: Self.sendFailureMessage(error, prefix: "Failed to send")
-                    ))
+                    self.showSendFailure(error, prefix: "Failed to send", sessionId: sessionId, reducer: reducer)
                 }
 
                 self.isSending = false
@@ -804,8 +801,19 @@ final class ChatActionHandler {
         return "\(prefix): \(error.localizedDescription)"
     }
 
+    /// A refusal the server names becomes the notice above the composer, in the app's words;
+    /// any other failure is an error row with the reason.
+    private func showSendFailure(_ error: Error, prefix: String, sessionId: String, reducer: TimelineReducer) {
+        if let refusal = TurnRefusalNotice(sendError: error) {
+            turnRefusal = refusal
+            return
+        }
+        reducer.process(.error(sessionId: sessionId, message: Self.sendFailureMessage(error, prefix: prefix)))
+    }
+
     private func beginSendTracking() {
         reconnectFailureMessage = nil
+        turnRefusal = nil
         isSending = true
     }
 
@@ -853,6 +861,7 @@ final class ChatActionHandler {
 
     func cleanup() {
         reconnectFailureMessage = nil
+        turnRefusal = nil
         isSending = false
         isAwaitingSendReadiness = false
         hasLeftChat = true

@@ -21,7 +21,7 @@ struct ProtocolSnapshotTests {
             let value = (try #require(messages["command_result_\(command)"]))
             let encoded = try JSONSerialization.data(withJSONObject: value)
             let decoded = try JSONDecoder().decode(ServerMessage.self, from: encoded)
-            guard case .commandResult(let name, _, let success, let result, _) = decoded else {
+            guard case .commandResult(let name, _, let success, let result, _, _) = decoded else {
                 Issue.record("Expected command result")
                 continue
             }
@@ -34,6 +34,22 @@ struct ProtocolSnapshotTests {
                 #expect(ServerMessageEffects.queueEffectsForCommandResult(command: command, success: success, data: result).applyQueueState == nil)
             }
         }
+    }
+
+    /// The server's refusal fixture names a code this app answers in its own words, with the
+    /// action that resolves it; the runtime's text beside it is for the CLI and logs.
+    @Test func aRefusedCommandCarriesTheCodeTheAppActsOn() throws {
+        guard case .commandResult("prompt", _, false, _, let error, let code) = try decodeMessage("command_result_refused") else {
+            Issue.record("Expected a failed prompt command result")
+            return
+        }
+        #expect(error?.contains("/login") == true)
+        let notice = try #require(TurnRefusalNotice(code: code))
+        #expect(notice.action == .modelProviders)
+        #expect(!notice.message.contains("/login"))
+        // A failure without a code, or with one this build does not know, keeps the server's text.
+        #expect(TurnRefusalNotice(code: nil) == nil)
+        #expect(TurnRefusalNotice(code: "a_later_servers_code") == nil)
     }
 
     // MARK: - Snapshot Loading

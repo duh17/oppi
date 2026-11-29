@@ -416,18 +416,18 @@ enum SettingsCatalog {
 
     // MARK: - Durable Sessions
 
-    /// Whether the server offers durable sessions to new creates, for every device that uses
-    /// it (`durableSessions` in `protocol/settings.json`, stored as `experimental.serverDurable`).
-    /// A save applies on the server at once; the connection's `durableSessions` capability
+    /// Whether the server's new sessions start durable, for every device that uses it
+    /// (`durableSessions` in `protocol/settings.json`, stored as `experimental.serverDurable`).
+    /// A save applies on the server at once; the connection's `sessionEngines` capability
     /// follows it (`SettingsStore.liveServerAfterWrite`).
     static let durableSessionsEnabled = SettingDeclaration<Bool>(
         id: "server.durableSessions.enabled",
         key: "enabled",
         storage: .server(.durableSessions, revisioned: true),
-        default: false,
+        default: true,
         copy: SettingCopy(
             title: String(localized: "Durable Sessions"),
-            footer: String(localized: "Lets new sessions on this server run on the durable engine, which saves each turn on the server and resumes interrupted work after a restart. When on, Quick Session shows a Classic / Durable switch. Durable sessions run only extensions that support them and have no session tree, export, or reload. Turning this off keeps sessions that are already durable working.")
+            footer: String(localized: "New sessions on this server start on the durable engine, which saves each turn on the server and resumes interrupted work after a restart. Quick Session's pill switches one session to Classic. Durable sessions run plugins, not Pi extensions, and cannot be Incognito. Off, every new session is Classic; sessions that are already durable keep working.")
         )
     )
 
@@ -440,7 +440,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.DurableSessions.startDurableDefault,
         copy: SettingCopy(
             title: String(localized: "Start Sessions as Durable"),
-            footer: String(localized: "New sessions from Quick Session start Durable instead of Classic on servers that have Durable Sessions on. The switch in Quick Session still changes one session.")
+            footer: String(localized: "Quick Session on this device starts sessions Durable on servers that have Durable Sessions on. Off, it starts them Classic. The pill in Quick Session still changes one session.")
         )
     )
 

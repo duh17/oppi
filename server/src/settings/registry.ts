@@ -256,10 +256,11 @@ const SETTINGS = {
     revisioned: true,
     validate: validateEnabledPatch,
   },
+  // A new server's value; a config.json from before durable was the default keeps it off.
   durableSessions: {
     scope: "server",
     storage: "config",
-    default: { enabled: false } as EnabledPatch,
+    default: { enabled: true } as EnabledPatch,
     revisioned: true,
     validate: validateEnabledPatch,
   },

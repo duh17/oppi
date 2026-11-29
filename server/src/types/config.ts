@@ -181,10 +181,15 @@ export interface ServerConfig {
    */
   features?: Partial<Record<ServerFeature, boolean>>;
 
-  /** Opt-in runtime experiments. Each needs a server restart unless its comment says otherwise. */
+  /**
+   * Runtime switches that began as experiments and keep their stored names. Each needs a server
+   * restart unless its comment says otherwise.
+   */
   experimental?: {
     /**
-     * Offers durable sessions: create requests may ask for `engine: "durable"`. The running
+     * Durable Sessions, on unless `false`: a create that names no engine starts durable and one
+     * may name either; off, new sessions are classic and naming durable is refused. A config.json
+     * from before durable was the default has `false` saved once (`normalizeConfig`). The running
      * server latches it at startup; a save through `PUT /server/durable-sessions/settings`
      * (the app's Server Settings switch) applies at once, `oppi config set` at the next restart.
      */

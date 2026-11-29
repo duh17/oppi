@@ -163,7 +163,8 @@ final class CommandTracker {
         command: String,
         requestId: String,
         success: Bool,
-        error: String?
+        error: String?,
+        code: String? = nil
     ) -> Bool {
         guard let pending = pendingTurnSendsByRequestId[requestId],
               pending.command == command else {
@@ -176,7 +177,7 @@ final class CommandTracker {
                 pending.waiter.resolve(.success(()))
             }
         } else {
-            pending.waiter.resolve(.failure(SendAckError.rejected(command: command, reason: error)))
+            pending.waiter.resolve(.failure(SendAckError.rejected(command: command, reason: error, code: code)))
         }
 
         return true

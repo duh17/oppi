@@ -129,7 +129,7 @@ describe("schedule routes", () => {
 
     ctx = {
       storage,
-      sessions: { startSession, sendPrompt },
+      sessions: { startSession, sendPrompt, durableSessionsAvailable: () => false },
       ensureSessionContextWindow: (session: Session) => session,
       appEvents: {
         emitSessionCreated: vi.fn(),

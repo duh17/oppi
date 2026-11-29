@@ -36,10 +36,13 @@ executing XCUITests through sim-pool.sh.
 
 Options:
   --native              Use a native local server instead of Docker.
-  --durable             Set experimental.serverDurable on the E2E server and have
+  --durable             Keep the server's default, Durable Sessions on, and have
                         E2ETestCase create sessions with engine "durable". Needs --native.
   --faux-model          Serve the scripted test-only model oppi-e2e-faux/oppi-e2e-faux-1
                         instead of DeepSeek (no provider credential needed). Needs --durable.
+  --no-provider         Start that model's provider signed out, as a new install is: the
+                        server has no usable model until a test saves a key for it
+                        (NoProviderFirstRunE2ETests). Needs --faux-model.
   --group GROUP         E2E target group: gate (default), extended, recovery, history, quick-session, extension-attention, all, smoke, regression, full-regression, media, or screenshot.
                         all, regression, and full-regression skip the two-server suites (they need server/scripts/e2e-two-server.ts).
   --only-testing TARGET Run one XCTest bundle, suite, or test target. May be repeated.
@@ -97,6 +100,7 @@ DURABLE_MODE=false
 [[ "${OPPI_E2E_DURABLE:-0}" == "1" ]] && DURABLE_MODE=true
 FAUX_MODEL=false
 [[ "${OPPI_E2E_FAUX_MODEL:-0}" == "1" ]] && FAUX_MODEL=true
+NO_PROVIDER=false
 E2E_GROUP="${OPPI_E2E_GROUP:-gate}"
 ONLY_TESTING=()
 ONLY_TESTING_EXPLICIT=false
@@ -112,6 +116,7 @@ while [[ $# -gt 0 ]]; do
         --native) NATIVE_MODE=true; shift ;;
         --durable) DURABLE_MODE=true; shift ;;
         --faux-model) FAUX_MODEL=true; shift ;;
+        --no-provider) NO_PROVIDER=true; shift ;;
         --group)
             if [[ $# -lt 2 ]]; then
                 echo "[e2e] ERROR: --group requires a value" >&2
@@ -286,8 +291,14 @@ if $FAUX_MODEL && ! $DURABLE_MODE; then
 fi
 E2E_SESSION_ENGINE=classic
 $DURABLE_MODE && E2E_SESSION_ENGINE=durable
+# The signed-out server is the faux provider without its key; a test signs it in.
+if $NO_PROVIDER && ! $FAUX_MODEL; then
+    echo "[e2e] ERROR: --no-provider needs --faux-model" >&2
+    exit 1
+fi
 E2E_FAUX_PROVIDER=0
 $FAUX_MODEL && E2E_FAUX_PROVIDER=1
+$NO_PROVIDER && E2E_FAUX_PROVIDER=needs-key
 
 E2E_RECORD_VIDEO=$(normalize_video_policy "$E2E_RECORD_VIDEO")
 apply_group_defaults
@@ -313,6 +324,7 @@ fi
 
 echo "[e2e] Session engine: $E2E_SESSION_ENGINE"
 $FAUX_MODEL && echo "[e2e] Model: scripted faux model (no provider calls)"
+$NO_PROVIDER && echo "[e2e] Model provider: signed out until a test saves the faux provider's key"
 echo "[e2e] E2E group: $E2E_GROUP"
 echo "[e2e] XCTest only-testing: ${ONLY_TESTING[*]}"
 if [[ ${#SKIP_TESTING[@]} -gt 0 ]]; then
@@ -467,8 +479,11 @@ if $NATIVE_MODE; then
             exit 1
         fi
         OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set tls '{"mode":"self-signed"}'
-        if [ "$E2E_SESSION_ENGINE" = "durable" ]; then
-            OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable true
+        # A new server has Durable Sessions on, and a create that names no engine is then
+        # durable. The durable lane runs on that default; the classic lanes name no engine
+        # either, so they turn it off.
+        if [ "$E2E_SESSION_ENGINE" != "durable" ]; then
+            OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable false
         fi
         # A bare session is plain Pi; the durable suites exercise ask, background jobs,
         # subagents, and the SQL explorer, which ship off.
@@ -735,6 +750,7 @@ TEST_RUNNER_E2E_SCHEME="$E2E_SCHEME" \
 TEST_RUNNER_PI_E2E_INVITE_URL="$INVITE_PAYLOAD" \
 TEST_RUNNER_OPPI_E2E_DEVICE_TOKEN="$APP_DEVICE_TOKEN" \
 TEST_RUNNER_OPPI_E2E_SESSION_ENGINE="$E2E_SESSION_ENGINE" \
+TEST_RUNNER_OPPI_E2E_FAUX_PROVIDER="$E2E_FAUX_PROVIDER" \
 OPPI_SIM_POOL_VIDEO_POLICY="$E2E_RECORD_VIDEO" \
   "$IOS_DIR/scripts/sim-pool.sh" run -- xcodebuild "${xcodebuild_args[@]}"
 TEST_EXIT=$?

@@ -92,6 +92,7 @@ import type { PluginCatalog } from "./plugin-host.js";
 import { loadedScreens, type ScreenHost } from "./plugin-screens.js";
 import { loadDurableHarness } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
+import { readConfigSetting } from "./settings/config-settings.js";
 import {
   durableSessionConversations,
   durableStoreId,
@@ -184,10 +185,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     if (metrics) this.opsMetrics = metrics;
     const config = storage.getConfig();
     this.config = config;
-    this.durableSessionsOn = config.experimental?.serverDurable === true;
+    this.durableSessionsOn = readConfigSetting(config, "durableSessions").enabled;
     // Every server runs the Harness: Oppi Control sessions are durable whether or not
-    // `experimental.serverDurable` is on. The flag gates only ordinary durable sessions
-    // (`engine: "durable"` creates and `capabilities.durableSessions`).
+    // `experimental.serverDurable` is on. The flag decides only ordinary sessions: the engine a
+    // create that names none gets, whether one may name durable, and `capabilities.sessionEngines`.
     // The server injects the inventory after construction, so both launch paths (a top-level start
     // and `subagent spawn`) read the field when they compile an Agent, never here: a launch that
     // missed it would hand a read-only Agent every built-in tool it did not name. Without one
@@ -627,8 +628,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
-   * Whether create requests may ask for `engine: "durable"`. Read from config at startup and
-   * changed live by the Durable Sessions setting; already-bound durable sessions run either way.
+   * Whether Durable Sessions is on: a create that names no engine is durable
+   * (`defaultSessionEngine`), and one may name either. Off, both are classic and naming durable
+   * is refused. Read from config at startup and changed live by the Durable Sessions setting;
+   * already-bound durable sessions run either way.
    * Every server runs the Harness (Oppi Control is durable), so nothing else follows it.
    */
   durableSessionsAvailable(): boolean {

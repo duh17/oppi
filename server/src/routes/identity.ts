@@ -13,6 +13,7 @@ import { inviteHostForTlsMode, proveSameTailscaleUser } from "../tailscale-whois
 import { SourceRateLimiter } from "../source-rate-limit.js";
 import { EXTENSION_NATIVE_UI_SERVER_CAPABILITIES } from "../extension-ui-contract.js";
 import { internalUrlViewSchemes } from "../internal-urls.js";
+import { defaultSessionEngine } from "../agent-launch-service.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
 import {
   loadedScreens,
@@ -540,8 +541,15 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         speech: voiceReady.has("speech") ? { version: 1 } : undefined,
         // A Live Voice call can start: its configured backend is ready.
         liveVoice: voiceReady.has("liveVoice") ? { version: 1 } : undefined,
-        // Create requests may ask for engine "durable" (experimental.serverDurable).
-        durableSessions: ctx.sessions.durableSessionsAvailable() ? { version: 1 } : undefined,
+        // `default` is the engine a create that names none starts on (`defaultSessionEngine`):
+        // "durable" while Durable Sessions is on, when a create may also name either engine;
+        // "classic" while it is off, when naming durable answers 409. It replaces
+        // `durableSessions`, under which an omitted engine meant classic: Build 59 and older
+        // omit it for a Classic launch, so they must not be offered the choice any more.
+        sessionEngines: {
+          version: 1,
+          default: defaultSessionEngine(ctx.sessions.durableSessionsAvailable()),
+        },
         // `attach` on a durable session's focused stream sends snapshot/update. Every server
         // streams durable conversations: Oppi Control sessions are durable without the flag.
         // v2: `attach { mode: "live" }` streams the live tails of its subagents, and `detach`.

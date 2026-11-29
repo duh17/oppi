@@ -126,24 +126,23 @@ describe("config command agent safety", () => {
     expect(set.humanOutput).toContain("7938");
   });
 
-  it("persists the experimental durable flag through config set and requires restart", async () => {
+  it("turns Durable Sessions off through config set and requires restart", async () => {
     const dataDir = makeDataDir();
     const options = { dataDir, captureHuman: true, forceJson: true } as const;
     const key = "experimental.serverDurable";
-    expect(createCliConfigStorage(dataDir).getConfig().experimental?.serverDurable ?? false).toBe(
-      false,
-    );
-    const set = await runCli(["config", "set", key, "true"], options);
+    // A new server has saved no value: Durable Sessions is on.
+    expect(createCliConfigStorage(dataDir).getConfig().experimental?.serverDurable).toBeUndefined();
+    const set = await runCli(["config", "set", key, "false"], options);
     expect(set.json).toMatchObject({
       ok: true,
       data: {
         key,
-        value: true,
+        value: false,
         restartHint: "Restart the Oppi server for this change to take effect.",
       },
     });
     expect(createCliConfigStorage(dataDir).getConfig().experimental).toEqual({
-      serverDurable: true,
+      serverDurable: false,
     });
     const bad = await runCli(["config", "set", key, "maybe"], options);
     expect(bad.ok).toBe(false);

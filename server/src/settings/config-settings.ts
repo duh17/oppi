@@ -58,7 +58,9 @@ export function readConfigSetting(
   if (key === "durableSessions") {
     const experimental = config.experimental;
     return {
-      enabled: experimental?.serverDurable === true,
+      // On unless saved off: durable is the default engine. A config.json from before that
+      // carries the `false` its migration saved (`normalizeConfig`).
+      enabled: experimental?.serverDurable !== false,
       revision: experimental?.serverDurableRevision ?? 0,
     };
   }

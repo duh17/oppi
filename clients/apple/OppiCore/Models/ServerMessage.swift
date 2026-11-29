@@ -228,8 +228,9 @@ enum ServerMessage: Sendable, Equatable {
     // Turn delivery acknowledgements
     case turnAck(command: String, clientTurnId: String, stage: TurnAckStage, requestId: String?, duplicate: Bool)
 
-    // Command responses (from forwarded commands)
-    case commandResult(command: String, requestId: String?, success: Bool, data: JSONValue?, error: String?)
+    // Command responses (from forwarded commands). On a failure the app can act on, `code` is
+    // its stable name (`TurnRefusalNotice`); `error` is the runtime's text.
+    case commandResult(command: String, requestId: String?, success: Bool, data: JSONValue?, error: String?, code: String? = nil)
 
     // Compaction
     case compactionStart(reason: String)
@@ -674,7 +675,8 @@ extension ServerMessage: Decodable {
             let success = try c.decode(Bool.self, forKey: .success)
             let data = try c.decodeIfPresent(JSONValue.self, forKey: .data)
             let error = try c.decodeIfPresent(String.self, forKey: .error)
-            self = .commandResult(command: cmd, requestId: reqId, success: success, data: data, error: error)
+            let code = try c.decodeIfPresent(String.self, forKey: .code)
+            self = .commandResult(command: cmd, requestId: reqId, success: success, data: data, error: error, code: code)
 
         case "compaction_start":
             let reason = try c.decode(String.self, forKey: .reason)

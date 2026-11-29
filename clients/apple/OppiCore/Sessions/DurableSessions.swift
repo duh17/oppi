@@ -1,8 +1,9 @@
 import Foundation
 
-/// Rules for Durable Sessions: with the server offering durable sessions (its Durable
-/// Sessions setting, advertised as `capabilities.durableSessions`), the composer can start
-/// a session durable. New sessions start Classic unless this device chose Durable by default.
+/// Rules for Durable Sessions: while the server's Durable Sessions setting is on (advertised as
+/// `capabilities.sessionEngines`), its new sessions start durable and the composer can start one
+/// Classic. This device's Start Sessions as Durable (on unless turned off) picks the engine
+/// Quick Session starts with.
 enum DurableSessions {
 
     /// Engine a new session's composer launches with, and what the composer shows for it.
@@ -19,6 +20,11 @@ enum DurableSessions {
 
         /// The pill switches this launch between Classic and Durable.
         var canToggle: Bool { showsPill && fixedReason == nil && !blocksLaunch }
+
+        /// The engine the create request names: the pill's, when the composer shows it. Without
+        /// the pill the request names none and the server's default applies, which is classic
+        /// for Incognito and on a server with Durable Sessions off.
+        var requestedEngine: SessionEngine? { showsPill ? engine : nil }
     }
 
     /// Whether the saved Agent a launch should use (a launch context's, or the remembered
@@ -42,8 +48,8 @@ enum DurableSessions {
 
     /// `durableByDefault` picks the engine a launch starts with; `chosenEngine` is the
     /// user's pill choice for this one launch and wins over the default. A selected Agent's
-    /// `requiredEngine` (launch constraint) wins over both. Without durable on the server
-    /// the launch goes out Classic, and the server refuses a durable-only Agent with its reason.
+    /// `requiredEngine` (launch constraint) wins over both. With Durable Sessions off on the
+    /// server the launch is Classic, and the server refuses a durable-only Agent with its reason.
     static func launchDecision(
         serverOffersDurable: Bool,
         durableByDefault: Bool,

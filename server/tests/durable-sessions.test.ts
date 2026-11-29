@@ -68,6 +68,8 @@ import { SessionRuntimes } from "../src/runtime-router.js";
 import { readDurableTrace } from "../src/durable-history.js";
 import { serverResourceId } from "../src/server-resource-id.js";
 import { Storage } from "../src/storage.js";
+import { importPiDist } from "../src/pi-private.js";
+import { MODEL_PROVIDER_REQUIRED, RequiredModelUnavailableError } from "../src/model-resolution.js";
 import { recordLiveSessionsForRestart } from "../src/session-restart-resume.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
@@ -151,7 +153,18 @@ function gitIn(cwd: string, args: string[]): string {
 
 async function fixture(
   responses: FauxResponseStep[],
-  options?: { serverDurable?: boolean; tokensPerSecond?: number; git?: boolean },
+  options?: {
+    serverDurable?: boolean;
+    tokensPerSecond?: number;
+    git?: boolean;
+    /**
+     * How the server starts, until `signIn()`: with no provider at all (a new install), or with
+     * the default model's provider signed out.
+     */
+    provider?: "none" | "signed-out";
+    /** Over the Pi settings every session reads; `undefined` takes a default out. */
+    settings?: Record<string, unknown>;
+  },
 ) {
   const dir = makeTempDir("oppi-durable-sessions-test-");
   const models = await ModelRuntime.create({
@@ -165,9 +178,25 @@ async function fixture(
     ...(options?.tokensPerSecond ? { tokensPerSecond: options.tokensPerSecond } : {}),
   });
   faux.setResponses(responses);
-  models.registerNativeProvider(faux.provider);
-  await models.setRuntimeApiKey("faux", "test-only-faux-credential");
-  await models.refresh({ allowNetwork: false });
+  // The faux provider answers without a key; the signed-out one needs the key `signIn()` saves.
+  if (options?.provider === "signed-out")
+    models.registerNativeProvider({
+      ...faux.provider,
+      auth: {
+        apiKey: {
+          name: "Faux",
+          resolve: async ({ credential }) => (credential?.key ? { auth: {} } : undefined),
+        },
+      },
+    });
+  else if (!options?.provider) models.registerNativeProvider(faux.provider);
+  const signIn = async () => {
+    if (options?.provider === "none") models.registerNativeProvider(faux.provider);
+    await models.setRuntimeApiKey("faux", "test-only-faux-credential");
+    await models.refresh({ allowNetwork: false });
+  };
+  if (options?.provider) await models.refresh({ allowNetwork: false });
+  else await signIn();
   vi.spyOn(ModelRuntime, "create").mockResolvedValue(models);
   vi.spyOn(SettingsManager, "create").mockImplementation(() =>
     SettingsManager.inMemory({
@@ -175,6 +204,7 @@ async function fixture(
       defaultModel: "faux-1",
       defaultThinkingLevel: "off",
       compaction: { enabled: false },
+      ...options?.settings,
     }),
   );
   // A git workspace: its own checkout inside the data dir, so the worktrees Oppi manages
@@ -232,6 +262,8 @@ async function fixture(
     manager,
     parent,
     session,
+    models,
+    signIn,
     openHost,
     openStore,
     harness: () => openStore(parent.id),
@@ -4017,6 +4049,182 @@ describe("durable host caller identity", () => {
   });
 });
 
+describe("a durable session on a server with no usable model", () => {
+  const noDefault = { defaultProvider: undefined, defaultModel: undefined };
+
+  it.each([
+    // A new install: no provider and no Pi default, so the session starts without a model, and
+    // after sign-in takes the first enabled one, not the registry's first.
+    {
+      provider: "none" as const,
+      settings: { ...noDefault, enabledModels: ["faux/faux-2"] },
+      refusedFor: "unknown",
+      takes: "faux-2",
+    },
+    // Pi's default model is configured and its provider signed out: the session starts on it.
+    { provider: "signed-out" as const, settings: {}, refusedFor: "faux", takes: "faux-1" },
+  ])(
+    "starts, refuses a prompt with a code and Pi's own words, and answers once a provider is signed in: $provider",
+    async ({ provider, settings, refusedFor, takes }) => {
+      const f = await fixture([fauxAssistantMessage("ANSWER_AFTER_SIGN_IN")], {
+        provider,
+        settings,
+      });
+      // What a first session is: it names no model.
+      const session = f.storage.createSession("First session");
+      session.serverDurable = { storeId: session.id };
+      session.workspaceId = f.workspace.id;
+      f.storage.saveSession(session);
+      const transcript = async () =>
+        (await f.manager.durableAccess.getServerDurableTrace(session.id, "full")) ?? [];
+
+      // Opening the chat starts the session, as it starts a classic one.
+      expect((await f.manager.startSession(session.id, f.workspace)).status).toBe("ready");
+
+      // The text classic Pi refuses the same prompt with (`AgentSession.prompt`).
+      const { formatNoApiKeyFoundMessage } = await importPiDist("core/auth-guidance.js", [
+        "formatNoApiKeyFoundMessage",
+      ]);
+      const refusal = (formatNoApiKeyFoundMessage as (provider: string) => string)(refusedFor);
+      await expect(f.manager.sendPrompt(session.id, "Hello")).rejects.toMatchObject({
+        code: MODEL_PROVIDER_REQUIRED,
+        message: refusal,
+      });
+      // Refused before anything was stored, and the session stays open for the next try.
+      expect(await transcript()).toEqual([]);
+      expect(f.manager.isActive(session.id)).toBe(true);
+
+      await f.signIn();
+      const end = observe(f.manager, session.id).next((message) => message.type === "agent_end");
+      await f.manager.sendPrompt(session.id, "Hello again");
+      await end;
+      expect(
+        (await transcript())
+          .filter((event) => event.type === "assistant")
+          .map((event) => event.text),
+      ).toEqual(["ANSWER_AFTER_SIGN_IN"]);
+      const agent = await (
+        await f.openStore(session.id)
+      ).snapshot(AgentDoc, conversationOf(f.storage, session), context);
+      expect(agent?.model).toEqual({ provider: "faux", modelId: takes });
+      // The session row names it too, as the row of a session that started with a model does.
+      await until(
+        () => f.storage.getSession(session.id)?.model === `faux/${takes}`,
+        "the session row's model",
+      );
+    },
+  );
+
+  /** What a new session of `f` starts on, named `model` on its row or naming none. */
+  async function startsOn(
+    f: Fixture,
+    row: { model?: string; required?: boolean } = {},
+  ): Promise<{ model?: string; thinkingLevel?: string }> {
+    const session = f.storage.createSession("First model", row.model);
+    session.serverDurable = { storeId: session.id };
+    session.workspaceId = f.workspace.id;
+    if (row.required) session.launch = { modelPolicy: "required" };
+    f.storage.saveSession(session);
+    await f.manager.startSession(session.id, f.workspace);
+    const agent = await (
+      await f.openStore(session.id)
+    ).snapshot(AgentDoc, conversationOf(f.storage, session), context);
+    return {
+      ...(agent?.model ? { model: `${agent.model.provider}/${agent.model.modelId}` } : {}),
+      ...(agent?.thinkingLevel ? { thinkingLevel: agent.thinkingLevel } : {}),
+    };
+  }
+
+  // As a classic session picks its first model (`SdkBackend.create`).
+  it.each([
+    {
+      because: "the first admitted model, when enabledModels leave Pi's default out",
+      settings: { enabledModels: ["faux/faux-2"] },
+      starts: "faux-2",
+    },
+    {
+      because: "Pi's default, when enabledModels admit it",
+      settings: { defaultModel: "faux-2", enabledModels: ["faux/*"] },
+      starts: "faux-2",
+    },
+    {
+      because: "the first admitted model, without a default",
+      settings: { ...noDefault, enabledModels: ["faux/faux-2"] },
+      starts: "faux-2",
+    },
+    {
+      because: "the model a plain pattern matches, as Pi resolves it",
+      settings: { ...noDefault, enabledModels: ["ux-2"] },
+      starts: "faux-2",
+    },
+    {
+      because:
+        "Pi's choice with no default (the first available), when enabledModels admit nothing",
+      settings: { ...noDefault, enabledModels: ["other/none"] },
+      starts: "faux-1",
+    },
+  ])("starts a session that names no model on $because", async ({ settings, starts }) => {
+    expect((await startsOn(await fixture([], { settings }))).model).toBe(`faux/${starts}`);
+  });
+
+  it("starts a new install's first session on the model Pi chose for its provider", async () => {
+    // The state after Model Providers: a built-in provider signed in, no Pi default, no
+    // enabledModels. The provider's first catalog entry is not the model Pi starts on.
+    const f = await fixture([], { provider: "none", settings: noDefault });
+    await f.models.setRuntimeApiKey("openai", "test-only-openai-credential");
+    await f.models.refresh({ allowNetwork: false });
+    const { defaultModelPerProvider } = await importPiDist("core/model-resolver.js", [
+      "defaultModelPerProvider",
+    ]);
+    const chosen = (defaultModelPerProvider as Record<string, string>).openai;
+    expect(f.models.getAvailableSnapshot()[0]?.id).not.toBe(chosen);
+
+    expect((await startsOn(f)).model).toBe(`openai/${chosen}`);
+  });
+
+  // As classic: a session's own level, else the pattern's, else the model's, else Pi's default.
+  it.each([
+    {
+      because: "the level its enabledModels pattern names",
+      settings: { enabledModels: ["faux/faux-2:high"] },
+      starts: { model: "faux/faux-2", thinkingLevel: "high" },
+    },
+    {
+      because: "the level Pi's settings keep for its model",
+      settings: { modelThinkingLevels: { "faux/faux-1": "low" } },
+      starts: { model: "faux/faux-1", thinkingLevel: "low" },
+    },
+    {
+      because: "Pi's default level, when neither names one",
+      settings: { defaultThinkingLevel: "medium", modelThinkingLevels: { "faux/faux-2": "low" } },
+      starts: { model: "faux/faux-1", thinkingLevel: "medium" },
+    },
+  ])("starts a session that names no thinking level on $because", async ({ settings, starts }) => {
+    expect(await startsOn(await fixture([], { settings }))).toEqual(starts);
+  });
+
+  it("starts a session on Pi's built-in thinking level when its settings keep none", async () => {
+    // A new install's Pi settings name no level; a classic session then starts on Pi's own.
+    const { DEFAULT_THINKING_LEVEL } = await importPiDist("core/defaults.js", [
+      "DEFAULT_THINKING_LEVEL",
+    ]);
+    const f = await fixture([], { settings: { defaultThinkingLevel: undefined } });
+    expect((await startsOn(f)).thinkingLevel).toBe(DEFAULT_THINKING_LEVEL);
+  });
+
+  it("falls back, as classic does, when the model a session names does not resolve", async () => {
+    // A quick-action session inherits its source session's model, which may be gone by now.
+    const f = await fixture([]);
+    expect((await startsOn(f, { model: "faux/retired" })).model).toBe("faux/faux-1");
+  });
+
+  it("fails a launch that requires a model no provider can serve", async () => {
+    const f = await fixture([], { provider: "none" });
+    const start = startsOn(f, { model: "faux/faux-1", required: true });
+    await expect(start).rejects.toBeInstanceOf(RequiredModelUnavailableError);
+  });
+});
+
 describe("durable engine on create requests", () => {
   async function route(
     f: Fixture,
@@ -4451,28 +4659,40 @@ describe("durable engine on create requests", () => {
     });
   });
 
-  it("keeps an omitted or classic engine classic while durable is available", async () => {
+  /** Creates a session with `engine` (or none) and returns whether it was enrolled durable. */
+  async function createdDurable(f: Fixture, body: Record<string, unknown>): Promise<boolean> {
+    const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, body);
+    expect(created.status).toBe(201);
+    const session = f.storage.getSession((created.body.session as Session).id)!;
+    return session.serverDurable !== undefined;
+  }
+
+  it("starts a create that names no engine durable, and one that names classic classic", async () => {
     const f = await fixture([]);
-    for (const engine of [undefined, "classic"]) {
-      const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
-        name: `Classic ${engine ?? "omitted"}`,
-        ...(engine ? { engine } : {}),
-      });
-      expect(created.status).toBe(201);
-      const session = f.storage.getSession((created.body.session as Session).id)!;
-      expect(session.serverDurable).toBeUndefined();
-    }
+    expect(await createdDurable(f, { name: "Engine omitted" })).toBe(true);
+    expect(await createdDurable(f, { name: "Engine classic", engine: "classic" })).toBe(false);
+
     const list = await route(f, "GET", `/workspaces/${f.workspace.id}/sessions?status=active`);
     const rows = list.body.active as Array<{ name?: string; engine?: string }>;
-    expect(rows.filter((row) => row.name?.startsWith("Classic"))).toHaveLength(2);
-    expect(rows.filter((row) => row.name?.startsWith("Classic") && row.engine)).toEqual([]);
-    expect((await route(f, "GET", "/server/info")).body.capabilities).toMatchObject({
-      durableSessions: { version: 1 },
-    });
+    const engineOf = (name: string) => rows.find((row) => row.name === name)?.engine;
+    expect(engineOf("Engine omitted")).toBe("durable");
+    expect(engineOf("Engine classic")).toBeUndefined();
+
+    // What Build 59 and older read to offer the engine choice is gone: they omit `engine` for a
+    // Classic launch, which this server would start durable.
+    const capabilities = (await route(f, "GET", "/server/info")).body.capabilities;
+    expect(capabilities.sessionEngines).toEqual({ version: 1, default: "durable" });
+    expect(capabilities).not.toHaveProperty("durableSessions");
   });
 
-  it("rejects a durable request while durable sessions are off, and says so in server info", async () => {
+  it("keeps what the durable engine cannot carry classic when no engine is named", async () => {
+    const f = await fixture([]);
+    expect(await createdDurable(f, { ephemeral: true })).toBe(false);
+  });
+
+  it("starts every create classic while Durable Sessions is off, and rejects one that names durable", async () => {
     const f = await fixture([], { serverDurable: false });
+    expect(await createdDurable(f, { name: "Engine omitted" })).toBe(false);
     const before = f.storage.listSessions().length;
     const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
       prompt: "Should not start",
@@ -4486,7 +4706,7 @@ describe("durable engine on create requests", () => {
     });
     expect(invalid.status).toBe(400);
     const info = await route(f, "GET", "/server/info");
-    expect(info.body.capabilities).not.toHaveProperty("durableSessions");
+    expect(info.body.capabilities.sessionEngines).toEqual({ version: 1, default: "classic" });
   });
 
   it("refuses durable requests the durable engine cannot run, before saving a session", async () => {
@@ -4501,15 +4721,9 @@ describe("durable engine on create requests", () => {
     expect(incognito.status).toBe(400);
     expect(incognito.body.error).toContain("Incognito sessions");
     expect(f.storage.listSessions()).toHaveLength(before);
-
-    // The same requests stay valid on the classic engine.
-    const classic = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
-      ephemeral: true,
-    });
-    expect(classic.status).toBe(201);
   });
 
-  it("refuses an idempotent replay that asks for the other engine", async () => {
+  it("refuses an idempotent replay that names the other engine, and answers one that names none", async () => {
     const f = await fixture([]);
     const create = (launchIdempotencyKey: string, engine?: string) =>
       route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
@@ -4519,15 +4733,21 @@ describe("durable engine on create requests", () => {
 
     expect((await create("durable-key", "durable")).status).toBe(201);
     expect((await create("durable-key", "durable")).status).toBe(200);
-    const classicReplay = await create("durable-key");
+    const classicReplay = await create("durable-key", "classic");
     expect(classicReplay.status).toBe(409);
     expect(classicReplay.body.error).toContain("different engine");
 
-    expect((await create("classic-key", "classic")).status).toBe(201);
-    expect((await create("classic-key")).status).toBe(200);
+    const classic = await create("classic-key", "classic");
+    expect(classic.status).toBe(201);
     const durableReplay = await create("classic-key", "durable");
     expect(durableReplay.status).toBe(409);
     expect(durableReplay.body.error).toContain("different engine");
+
+    // A replay that names no engine asks for the server's default, which is durable here. It
+    // gets the session its key made: the default may have changed since the first request.
+    const defaulted = await create("classic-key");
+    expect(defaulted.status).toBe(200);
+    expect((defaulted.body.session as Session).id).toBe((classic.body.session as Session).id);
   });
 });
 

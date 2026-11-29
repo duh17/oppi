@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical ServerMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 82
+    "messageCount": 83
   },
   "messages": {
     "connected": {
@@ -1398,6 +1398,14 @@
       "requestId": "req-003",
       "success": false,
       "error": "Model not found"
+    },
+    "command_result_refused": {
+      "type": "command_result",
+      "command": "prompt",
+      "requestId": "req-004",
+      "success": false,
+      "error": "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key.",
+      "code": "model_provider_required"
     },
     "command_result_remove_queued_message": {
       "type": "command_result",

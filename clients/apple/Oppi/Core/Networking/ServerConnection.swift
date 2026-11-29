@@ -181,8 +181,9 @@ final class ServerConnection {
         !dictationStreamUnsupportedByEndpoint && serverCapabilities?.dictationStream?.version ?? 0 >= 1
     }
     var appEventStreamAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 1 }
-    /// The server accepts durable-engine creates. With the experiment on, new sessions default durable.
-    var durableSessionsAvailable: Bool { serverCapabilities?.durableSessions?.version ?? 0 >= 1 }
+    /// Durable Sessions is on (`capabilities.sessionEngines`): new sessions start durable unless
+    /// a create names classic.
+    var durableSessionsAvailable: Bool { serverCapabilities?.sessionEngines?.offersDurable == true }
     /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
     var speechAvailable: Bool { serverCapabilities?.speech?.version ?? 0 >= 1 }
     /// A Live Voice call can start (`capabilities.liveVoice`): the server's backend is ready.
@@ -857,7 +858,7 @@ final class ServerConnection {
     /// The Durable Sessions setting as the server stored it. The server applies a save at
     /// once, so the loaded capabilities follow it until the next `/server/info` read.
     func noteDurableSessionsAvailable(_ available: Bool) {
-        serverCapabilities?.durableSessions = available ? ServerInfo.CapabilityVersion(version: 1) : nil
+        serverCapabilities?.sessionEngines = available ? .durable : nil
     }
 
     /// A feature switch as the server stored it (Server Settings → Features). The server applies
@@ -981,7 +982,7 @@ final class ServerConnection {
     /// Resolve command waiters at the stream boundary for every command_result
     /// with a requestId. Semantic effects still flow through session routing.
     private func resolveBoundaryCommandResult(_ message: ServerMessage, meta: InboundStreamMeta?) {
-        guard case .commandResult(let command, let requestId, let success, let data, let error) = message,
+        guard case .commandResult(let command, let requestId, let success, let data, let error, let code) = message,
               let requestId else {
             return
         }
@@ -992,7 +993,8 @@ final class ServerConnection {
                 command: command,
                 requestId: requestId,
                 success: success,
-                error: error
+                error: error,
+                code: code
             )
         } else {
             resolved = commands.resolveCommandResult(
@@ -2269,7 +2271,7 @@ final class ServerConnection {
             extensionNativeUI: extensionNativeUICapabilities.map {
                 ServerInfo.ExtensionNativeUICapability(version: 1, capabilities: $0)
             },
-            durableSessions: version(durableSessions),
+            sessionEngines: durableSessions ? .durable : nil,
             speech: version(speech),
             liveVoice: version(liveVoice),
             pushNotifications: pushRelay.map {

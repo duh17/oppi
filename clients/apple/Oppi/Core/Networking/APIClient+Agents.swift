@@ -160,7 +160,7 @@ extension APIClient {
         model: String? = nil,
         thinkingLevel: ThinkingLevel? = nil,
         sessionName: String? = nil,
-        engine: SessionEngine = .classic,
+        engine: SessionEngine? = nil,
         idempotencyKey: String = "ios-agent-launch-\(UUID().uuidString)"
     ) async throws -> AgentSessionLaunchResponse {
         struct PromptBody: Encodable {
@@ -193,7 +193,7 @@ extension APIClient {
             target: TargetBody(workspaceId: workspaceId, worktreeId: worktreeId?.nilIfBlank),
             overrides: overrides,
             sessionName: sessionName?.nilIfBlank,
-            engine: engine == .durable ? engine : nil,
+            engine: engine,
             idempotencyKey: idempotencyKey
         )
         let (data, response) = try await request(

@@ -66,7 +66,7 @@ The server's data directory defaults to `~/.config/oppi/` (change it with `OPPI_
 - Pi session JSONL files referenced by Oppi sessions and local-session imports.
 - Workspace files and files created or changed by server-side tools.
 - Session attachment copies under the workspace's `.pi/attachments/`, and generated media and stored copies of photos you send under `session-attachments/`.
-- Durable-session conversations (Durable Sessions experiment) under `durable/`.
+- Durable-session conversations under `durable/`.
 - Live Voice call records in `voice-calls.json`.
 - Upload records and blobs under the configured upload-store directory.
 - Optional diagnostics under `diagnostics/telemetry/`.

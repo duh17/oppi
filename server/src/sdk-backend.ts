@@ -84,6 +84,7 @@ import {
   RequiredModelUnavailableError,
   resolveModelRequest,
   stripModelThinkingLevel,
+  typedProviderRefusal,
 } from "./model-resolution.js";
 import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
 import { applyPendingProviderRegistrations } from "./extension-model-discovery.js";
@@ -2366,7 +2367,20 @@ export class SdkBackend implements AgentBackend {
       },
       (error: unknown) => {
         if (!accepted) {
-          rejectPreflight(error);
+          // Pi refuses a prompt whose model has no signed-in provider with a plain Error; name it,
+          // so the client gets the refusal's code as it does from a durable session.
+          void typedProviderRefusal(error, this.piSession.model?.provider).then(
+            rejectPreflight,
+            (classifyError: unknown) => {
+              // Pi's formatter could not be read (it moved): the prompt still fails with its
+              // text, without the code a client words itself.
+              log.warn("sdk.prompt.refusal_unclassified", {
+                sessionId: this.oppiSessionId,
+                error: safeErrorMessage(classifyError),
+              });
+              rejectPreflight(error);
+            },
+          );
           return;
         }
         log.error("sdk.prompt.failed", { error: safeErrorMessage(error) });
