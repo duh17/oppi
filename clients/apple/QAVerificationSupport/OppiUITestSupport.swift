@@ -156,6 +156,25 @@ extension PreviewUITestCase where Self: XCTestCase {
         }
         return condition()
     }
+
+    /// Waits until the software keyboard is on screen and `element` sits wholly
+    /// above it, before a tap or drag aimed at `element`. A surface over a
+    /// focused field (an alert with a text field, a sheet that focuses its field
+    /// when it appears) moves up when the keyboard arrives, and XCTest aims at
+    /// the frame it reads first: aimed earlier, the touch lands where the
+    /// surface was, or a tap that went down on a button ends off it.
+    /// The keyboard arrives late in two ways: `typeText` on a pool simulator
+    /// slides it off screen and back about a second after returning, and a
+    /// field focused in `viewDidAppear` raises it after the sheet has appeared,
+    /// later still on a loaded simulator. A keyboard off screen still exists,
+    /// framed below the screen, so the wait asks for a hittable one.
+    func waitUntilAboveTheKeyboard(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        return waitFor(
+            keyboard.exists && keyboard.isHittable && element.exists && element.frame.maxY <= keyboard.frame.minY,
+            timeout: timeout
+        )
+    }
 }
 
 /// Element waits without XCTest's one-second first check. `waitForExistence` and

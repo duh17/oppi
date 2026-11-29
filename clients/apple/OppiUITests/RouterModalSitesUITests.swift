@@ -460,7 +460,9 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "config")
         // The accessibility tree doubles an identified alert button (one inside the other, same identifier).
-        app.alerts["Rename Session"].buttons["sshTerminal.rexList.rename.confirm"].firstMatch.tap()
+        let rename = app.alerts["Rename Session"].buttons["sshTerminal.rexList.rename.confirm"].firstMatch
+        XCTAssertTrue(waitUntilAboveTheKeyboard(rename), "The rename alert must settle above the keyboard")
+        rename.tap()
         XCTAssertTrue(waitFor(dotfiles.label.hasPrefix("config,"), timeout: 10), "The row must take the new name from Rex's event")
 
         // Closing it, confirmed, removes it.
@@ -549,6 +551,11 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
 
     /// The Save Password toggle edits the host list's profile through the
     /// sheet, so its state round-trips through the presenter.
+    ///
+    /// The sheet focuses its password field once it has appeared, and the
+    /// keyboard then lifts the sheet: each step waits until the Save Password
+    /// row clears the keyboard, so its tap or drag lands on the sheet rather
+    /// than where it was (a drag begun there scrolls the list instead).
     func testPasswordSheetEditsTheProfileAndClosesByCancelAndSwipe() {
         launch(screen: "settings-sweep", environment: ["SCREENSHOT_SWEEP_PAGE": "ssh-hosts"])
         let host = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sshTerminal.host.row.")).firstMatch
@@ -558,7 +565,7 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
         host.tap()
         XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "Password sheet did not open in a navigation bar")
         let savePassword = app.switches["Save Password"]
-        XCTAssertTrue(savePassword.waitUntilExists(timeout: 5))
+        XCTAssertTrue(waitUntilAboveTheKeyboard(savePassword), "The password sheet must settle above the keyboard")
         XCTAssertEqual(savePassword.value as? String, "0")
         savePassword.tap()
         XCTAssertTrue(waitFor(savePassword.value as? String == "1"), "The toggle must round-trip through the host list")
@@ -569,6 +576,7 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
 
         host.tap()
         XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "Password sheet did not reopen")
+        XCTAssertTrue(waitUntilAboveTheKeyboard(savePassword), "The reopened sheet must settle above the keyboard")
         dragToBottom(sheet)
         XCTAssertTrue(sheet.waitUntilGone(timeout: 5), "Swipe-down must close the password sheet")
         XCTAssertTrue(host.isEnabled, "The host row must take taps again")

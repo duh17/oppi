@@ -433,7 +433,9 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
             XCTAssertTrue(field.waitUntilExists(timeout: 5), "Rename must ask for a name")
             field.tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count + 4) + name)
-            app.alerts["Rename Session"].buttons["sshTerminal.rexPanel.renameSession.confirm"].firstMatch.tap()
+            let confirm = app.alerts["Rename Session"].buttons["sshTerminal.rexPanel.renameSession.confirm"].firstMatch
+            XCTAssertTrue(waitUntilAboveTheKeyboard(confirm), "The rename alert must settle above the keyboard")
+            confirm.tap()
         }
         rename(to: "config")
         XCTAssertTrue(waitFor(row().label.hasPrefix("config")), "The row must take the new name from Rex: \(row().label)")
