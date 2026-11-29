@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   DefaultPackageManager,
@@ -7,10 +7,9 @@ import {
   type SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
-import { sandboxMountShadow, type SandboxMountShadow } from "./gondolin-manager.js";
 import { BUILTIN_EXTENSION_PATH_PREFIX, type McpBuiltinName } from "./host-mcp-extensions.js";
 import { createLogger } from "./logger.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import { piPackageRoot } from "./plugin-discovery.js";
@@ -46,20 +45,20 @@ export function keepAutoDiscoveryOffHost(packageManager: unknown): void {
   };
 }
 
-/** The workspace mount (`root`, canonical) and the shadow the VM applies to it. */
-interface SandboxMount {
-  root: string;
-  hides: SandboxMountShadow;
-}
-
 /**
- * Whether the sandbox guest can write `path`: its real path is in the workspace mount and not
- * hidden by the mount's shadow, as `.pi` is.
+ * Whether `path` is in the folder a sandbox mounts (`mountRoots`: the folder as named and as
+ * resolved, case-folded), by its own name or by where its symlinks lead. Everything there is
+ * the guest's, the folders the mount hides (`.pi`) included: the mount checks a file operation
+ * before it runs (`sandboxMountShadow`), which is no proof of who wrote a file. A path only
+ * named through the folder counts too, since the guest can retarget a link in it after this
+ * check. So does a path that does not resolve.
  */
-function guestWritable(path: string, mount: SandboxMount): boolean {
-  const real = canonicalServerResourcePath(path);
-  if (!isPathWithinRoot(real, mount.root)) return false;
-  return !mount.hides({ path: relative(mount.root, real).split(sep).join("/") });
+function inSandboxMount(path: string, mountRoots: readonly string[]): boolean {
+  const real = canonicalRealPath(path);
+  if (real === null) return true;
+  return [resolve(path), real].some((place) =>
+    mountRoots.some((root) => isPathWithinRoot(place.toLowerCase(), root)),
+  );
 }
 
 /** Scopes whose extensions a sandbox may load: the owner's and the workspace's `.pi`. */
@@ -71,15 +70,16 @@ const SANDBOX_EXTENSION_SCOPES = new Set(["user", "project"]);
  * `runtimes`. Absent means `["host"]`. A package adds `"sandbox"` only when its classic tools
  * act on nothing of the host (no host commands, files, or network), such as a tool that only
  * asks the user. A single-file extension has no package, so it is host-only. So is one whose
- * package or entry the guest can write (`guestWritable`): the guest could add the declaration
- * and its own code.
+ * package or entry is in the sandbox's own folder (`inSandboxMount`): the guest could have
+ * written the declaration and its own code.
  */
 async function classicRuntimes(
   resource: ResolvedResource,
-  mount: SandboxMount,
+  mountRoots: readonly string[],
 ): Promise<readonly PluginRuntime[]> {
   const root = piPackageRoot(resource.path, resource.metadata);
-  if (!root || guestWritable(root, mount) || guestWritable(resource.path, mount)) return ["host"];
+  if (!root || inSandboxMount(root, mountRoots) || inSandboxMount(resource.path, mountRoots))
+    return ["host"];
   let manifest: unknown;
   try {
     manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -136,10 +136,11 @@ export async function resolveSandboxExtensions(input: {
       !resource.path.startsWith(BUILTIN_EXTENSION_PATH_PREFIX),
   );
   const hostSide = new Set<string>();
-  const mountRoot = canonicalServerResourcePath(input.cwd);
-  const mount = { root: mountRoot, hides: sandboxMountShadow(mountRoot) };
+  const mountRoots = [resolve(input.cwd), canonicalRealPath(input.cwd) ?? resolve(input.cwd)].map(
+    (root) => root.toLowerCase(),
+  );
   const sandboxSafe = async (resource: ResolvedResource): Promise<boolean> =>
-    (await classicRuntimes(resource, mount)).includes("sandbox");
+    (await classicRuntimes(resource, mountRoots)).includes("sandbox");
 
   if (input.selectedPaths !== undefined) {
     const byPath = new Map(

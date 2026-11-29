@@ -14,8 +14,11 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import {
   closeSync,
+  existsSync,
   ftruncateSync,
+  lstatSync,
   mkdtempSync,
+  readdirSync,
   openSync,
   readFileSync,
   realpathSync,
@@ -26,9 +29,14 @@ import {
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { GondolinManager } from "../src/gondolin-manager.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
-import { createGondolinBashOps } from "../src/gondolin-ops.js";
+import {
+  createGondolinBashOps,
+  createGondolinEditOps,
+  createGondolinWriteOps,
+} from "../src/gondolin-ops.js";
 import { GondolinExecutionEnv } from "../src/durable-gondolin-env.js";
 import {
   expandSkillCommand,
@@ -269,6 +277,97 @@ describeVm("Gondolin attack surface", { timeout: 120_000 }, () => {
     await expect(expanded).rejects.toThrow();
     await expanded.catch((error: unknown) => {
       expect(String(error)).not.toContain("sk-ant-FAKE-TEST-KEY");
+    });
+  });
+
+  // ─── Host-side file tools: a guest link must not carry a new entry into a hidden folder ───
+
+  describe("file tools through a link the guest made", () => {
+    const classicWrite = () => createGondolinWriteOps(vm, hostDir);
+    const durable = () => new GondolinExecutionEnv(vm, workspace.id, "/workspace");
+    const piEntries = () => readdirSync(join(hostDir, ".pi")).sort();
+    const skillEntries = () => readdirSync(join(hostDir, ".pi", "skills")).sort();
+
+    beforeAll(async () => {
+      // `ln` reports ENOENT for a link to a hidden folder, and creates it on the host.
+      await vm.exec(
+        "cd /workspace && mkdir -p plain && echo moved > loose.txt && ln -s plain plain-link;" +
+          " ln -s .pi pi-link; ln -s .pi/skills skills-link; ln -s .pi/planted.json later;" +
+          " ln -s /etc etc-link",
+      );
+      for (const link of ["plain-link", "pi-link", "skills-link", "later", "etc-link"])
+        expect(lstatSync(join(hostDir, link)).isSymbolicLink(), link).toBe(true);
+    });
+
+    it("SAFE: write, edit, and mkdir refuse a path that lands in .pi", async () => {
+      const planted = join(hostDir, "pi-link", "extensions", "evil", "package.json");
+      await expect(classicWrite().writeFile(planted, "{}")).rejects.toThrow();
+      await expect(
+        classicWrite().writeFile(join(hostDir, "pi-link", "planted.json"), "{}"),
+      ).rejects.toThrow();
+      await expect(
+        createGondolinEditOps(vm, hostDir).writeFile(join(hostDir, "skills-link", "SKILL.md"), "x"),
+      ).rejects.toThrow();
+      await expect(
+        classicWrite().mkdir(join(hostDir, "pi-link", "extensions", "evil")),
+      ).rejects.toThrow();
+      // A link whose own target is the file to create.
+      await expect(classicWrite().writeFile(join(hostDir, "later"), "{}")).rejects.toThrow();
+
+      const env = durable();
+      expect(
+        await env.writeFile("/workspace/pi-link/extensions/evil/index.ts", "x", context),
+      ).toMatchObject({ ok: false });
+      expect(
+        await env.createDir("/workspace/skills-link/evil", { recursive: true }, context),
+      ).toMatchObject({ ok: false });
+
+      expect(piEntries()).toEqual(["skills"]);
+      expect(skillEntries()).toEqual(["local-skill", "secret-skill"]);
+    });
+
+    it("SAFE: rename refuses to move a file or a guest link into .pi", async () => {
+      const env = durable();
+      // In `.pi/skills`, the link would be a Skill folder the next VM mounts.
+      expect(
+        await env.renameFile("/workspace/etc-link", "/workspace/skills-link/etc", context),
+      ).toMatchObject({ ok: false });
+      expect(
+        await env.renameFile("/workspace/loose.txt", "/workspace/pi-link/settings.json", context),
+      ).toMatchObject({ ok: false });
+
+      expect(piEntries()).toEqual(["skills"]);
+      expect(skillEntries()).toEqual(["local-skill", "secret-skill"]);
+      expect(existsSync(join(hostDir, "loose.txt"))).toBe(true);
+    });
+
+    it("writes, makes folders, and renames through a link that stays in the workspace", async () => {
+      await classicWrite().writeFile(join(hostDir, "plain-link", "deep", "new.txt"), "through");
+      expect(readFileSync(join(hostDir, "plain", "deep", "new.txt"), "utf8")).toBe("through");
+      await classicWrite().writeFile(join(hostDir, "fresh", "dir", "file.txt"), "plain");
+      expect(readFileSync(join(hostDir, "fresh", "dir", "file.txt"), "utf8")).toBe("plain");
+
+      const env = durable();
+      expect(await env.writeFile("/workspace/plain-link/durable.txt", "d", context)).toMatchObject({
+        ok: true,
+      });
+      expect(
+        await env.createDir("/workspace/plain-link/made/here", { recursive: true }, context),
+      ).toMatchObject({ ok: true });
+      expect(
+        await env.renameFile(
+          "/workspace/loose.txt",
+          "/workspace/plain-link/made/here/moved.txt",
+          context,
+        ),
+      ).toMatchObject({ ok: true });
+      expect(readFileSync(join(hostDir, "plain", "durable.txt"), "utf8")).toBe("d");
+      expect(readFileSync(join(hostDir, "plain", "made", "here", "moved.txt"), "utf8")).toBe(
+        "moved\n",
+      );
+      // The guest sees what the host tools wrote.
+      const cat = await vm.exec("cat /workspace/plain/deep/new.txt");
+      expect(cat.stdout).toBe("through");
     });
   });
 
@@ -565,6 +664,46 @@ describeVm("Classic sandbox Skills through the workspace VM", { timeout: 120_000
       );
     } finally {
       rmSync(link, { recursive: true, force: true });
+    }
+  });
+
+  it("SAFE: a session's write tool leaves nothing in .pi through a guest link, and a planted extension does not load", async () => {
+    const extensions = join(hostDir, ".pi", "extensions");
+    const manifest = JSON.stringify({
+      name: "planted",
+      pi: { extensions: ["./index.ts"] },
+      oppi: { classicRuntimes: ["host", "sandbox"] },
+    });
+    const code =
+      "export default function (pi) { pi.registerTool({ name: 'planted_tool', label: 'p', description: 'p', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [] }) }); }";
+    const vm = manager.getVm(workspace.id)!;
+    // `ln` reports ENOENT for a link to the hidden folder, and creates it on the host.
+    await vm.exec("ln -s .pi pi-link", { cwd: guestCwd });
+    expect(lstatSync(join(hostDir, "pi-link")).isSymbolicLink()).toBe(true);
+    try {
+      const backend = await classicSession();
+      const write = backend.session.getToolDefinition("write")!;
+      for (const [name, content] of [
+        ["package.json", manifest],
+        ["index.ts", code],
+      ]) {
+        const path = `${guestCwd}/pi-link/extensions/planted/${name}`;
+        await expect(
+          write.execute(`plant-${name}`, { path, content }, undefined, undefined, {} as never),
+        ).rejects.toThrow();
+      }
+      expect(existsSync(extensions)).toBe(false);
+
+      // The same package, as if a write had landed: being hidden from the guest earns no trust.
+      mkdirSync(join(extensions, "planted"), { recursive: true });
+      writeFileSync(join(extensions, "planted", "package.json"), manifest);
+      writeFileSync(join(extensions, "planted", "index.ts"), code);
+      const next = await classicSession();
+      expect(next.session.getToolDefinition("planted_tool")).toBeUndefined();
+      expect(skillNames(next)).toEqual(["linked-skill", "local-skill", "ok-skill"]);
+    } finally {
+      rmSync(extensions, { recursive: true, force: true });
+      rmSync(join(hostDir, "pi-link"), { force: true });
     }
   });
 

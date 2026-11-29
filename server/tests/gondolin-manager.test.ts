@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -232,6 +235,10 @@ describe("defaultVmFactory", () => {
       return mounts["/workspace"] as {
         readdir(path: string): Promise<string[]>;
         stat(path: string): Promise<unknown>;
+        open(path: string, flags: string): Promise<{ close(): Promise<void> }>;
+        mkdir(path: string, options?: { recursive?: boolean }): Promise<unknown>;
+        rename(from: string, to: string): Promise<void>;
+        unlink(path: string): Promise<void>;
       };
     }
 
@@ -280,6 +287,89 @@ describe("defaultVmFactory", () => {
 
       const worktree = await workspaceMount(join(dataDir, "worktrees", "w1", "wt"));
       expect(await worktree.readdir("/")).toEqual(["README.md"]);
+    });
+
+    describe("entries created through a link", () => {
+      let srv: string;
+      let dataDir: string;
+      const denied = { errno: constants.errno.EACCES };
+
+      // The links are what a guest's `ln -s` leaves on the host: it reports ENOENT for a link to
+      // a hidden folder, and creates it.
+      beforeEach(() => {
+        process.env.HOME = join(root, "home");
+        srv = join(root, "srv");
+        dataDir = join(srv, "oppi-data");
+        process.env.OPPI_DATA_DIR = dataDir;
+        writeFixture(join(dataDir, "config.json"));
+        writeFixture(join(srv, ".pi", "settings.json"));
+        writeFixture(join(srv, "app", "README.md"));
+      });
+
+      it("refuses to create a file or folder in a hidden folder", async () => {
+        symlinkSync("oppi-data", join(srv, "data"));
+        symlinkSync(".pi", join(srv, "app", "pi"));
+        // A hidden folder named only from the mount root is reached through a link to the root.
+        symlinkSync(".", join(srv, "here"));
+        const mount = await workspaceMount(srv);
+
+        await expect(mount.open("/data/planted", "w")).rejects.toMatchObject(denied);
+        await expect(mount.open("/DATA/planted", "a")).rejects.toMatchObject(denied);
+        await expect(mount.open("/here/oppi-data/planted", "w")).rejects.toMatchObject(denied);
+        await expect(mount.open("/app/pi/extensions/evil/package.json", "w")).rejects.toMatchObject(
+          denied,
+        );
+        await expect(mount.mkdir("/data/a/b", { recursive: true })).rejects.toMatchObject(denied);
+        await expect(mount.mkdir("/app/pi/extensions")).rejects.toMatchObject(denied);
+
+        expect(readdirSync(dataDir)).toEqual(["config.json"]);
+        expect(readdirSync(join(srv, ".pi"))).toEqual(["settings.json"]);
+      });
+
+      it("refuses to move an entry into a hidden folder", async () => {
+        symlinkSync(".pi", join(srv, "pi"));
+        symlinkSync("/etc", join(srv, "app", "etc"));
+        const mount = await workspaceMount(srv);
+
+        // A link the guest made would otherwise become a Skill folder the next VM mounts.
+        await expect(mount.rename("/app/etc", "/pi/skills")).rejects.toMatchObject({
+          errno: constants.errno.EXDEV,
+        });
+        await expect(mount.rename("/app/README.md", "/pi/README.md")).rejects.toMatchObject({
+          errno: constants.errno.EXDEV,
+        });
+
+        expect(readdirSync(join(srv, ".pi"))).toEqual(["settings.json"]);
+        expect(existsSync(join(srv, "app", "README.md"))).toBe(true);
+      });
+
+      it("refuses to write through a link whose target does not exist yet", async () => {
+        symlinkSync("oppi-data/planted", join(srv, "file"));
+        symlinkSync(".pi/extensions", join(srv, "folder"));
+        const mount = await workspaceMount(srv);
+
+        await expect(mount.open("/file", "w")).rejects.toThrow();
+        await expect(mount.open("/folder/evil.ts", "w")).rejects.toThrow();
+        await expect(mount.mkdir("/folder/evil", { recursive: true })).rejects.toThrow();
+
+        expect(readdirSync(dataDir)).toEqual(["config.json"]);
+        expect(readdirSync(join(srv, ".pi"))).toEqual(["settings.json"]);
+      });
+
+      it("creates, moves, and removes entries through a link that stays in view", async () => {
+        symlinkSync("app", join(srv, "link"));
+        symlinkSync("nowhere", join(srv, "app", "broken"));
+        const mount = await workspaceMount(srv);
+
+        await (await mount.open("/link/new.txt", "w")).close();
+        await mount.mkdir("/link/sub/deep", { recursive: true });
+        await (await mount.open("/fresh.txt", "w")).close();
+        await mount.rename("/fresh.txt", "/link/sub/deep/moved.txt");
+        await mount.unlink("/link/broken");
+
+        expect(readdirSync(join(srv, "app")).sort()).toEqual(["README.md", "new.txt", "sub"]);
+        expect(readFileSync(join(srv, "app", "sub", "deep", "moved.txt"), "utf8")).toBe("");
+      });
     });
   });
 });

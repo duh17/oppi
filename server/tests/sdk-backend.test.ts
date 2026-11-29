@@ -1220,6 +1220,28 @@ describe("SdkBackend sandbox", () => {
         }
       });
 
+      it("does not take a sandbox declaration from a package in the workspace's hidden .pi", async () => {
+        const { backend, cleanup } = await start((agentDir, cwd) => {
+          // The mount hides `.pi` from the guest, but the folder is still inside the mount: a
+          // host-side write through a guest link has landed there.
+          writeGlobalExtension(join(cwd, ".pi"), "planted", "planted_tool", ["host", "sandbox"]);
+          // A name in the folder is the guest's to retarget, wherever it points today.
+          const shared = join(agentDir, "shared");
+          writeGlobalExtension(shared, "linked", "linked_tool", ["host", "sandbox"]);
+          symlinkSync(
+            join(shared, "extensions", "linked"),
+            join(cwd, ".pi", "extensions", "linked"),
+          );
+          return { runtime: "sandbox" };
+        });
+        try {
+          expect(backend.session.getToolDefinition("planted_tool")).toBeUndefined();
+          expect(backend.session.getToolDefinition("linked_tool")).toBeUndefined();
+        } finally {
+          await cleanup();
+        }
+      });
+
       it("leaves a host session's global extensions as Pi loads them", async () => {
         const { backend, cleanup } = await start((agentDir) => {
           writeGlobalExtension(agentDir, "host-shell", "host_shell");

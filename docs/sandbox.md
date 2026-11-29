@@ -64,7 +64,7 @@ oppi workspace update research --definition /tmp/sandbox.json
 
 Send `"hostExtensions": []` to clear the list. The session's prompt tells the agent which of its tools run on the host.
 
-A package inside the workspace folder loads only by opt-in, and then the guest can change code that runs on the host.
+A package inside the workspace folder, the folder's `.pi` included, loads only by opt-in, whatever it declares. Outside `.pi`, the guest can then change code that runs on the host.
 
 ## MCP servers in a sandbox
 

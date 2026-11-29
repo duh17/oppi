@@ -45,8 +45,57 @@ export type VmFactory = (
   options: VmFactoryOptions,
 ) => Promise<GondolinVm & { close(): Promise<void> }>;
 
-/** Whether a mount hides a path, given relative to the mount root (`/`, `/src/a.ts`). */
-export type SandboxMountShadow = (ctx: { path: string }) => boolean;
+/**
+ * Whether a mount hides a path, given relative to the mount root (`/`, `/src/a.ts`). Gondolin's
+ * file layer also names its operation (`op`, and an open's `flags`): one that changes the mount
+ * is asked about where its entry would land as well (`entryLanding`).
+ */
+export type SandboxMountShadow = (ctx: { path: string; op?: string; flags?: string }) => boolean;
+
+/** Gondolin `ShadowProvider` operations that change nothing. Any other may create an entry. */
+const READ_OPS = new Set(["stat", "lstat", "readdir", "access", "realpath", "readlink"]);
+
+function readsOnly(op: string, flags: string | undefined): boolean {
+  return READ_OPS.has(op) || (op === "open" && !/[wa+]/.test(flags ?? ""));
+}
+
+/** Whether nothing is at `path`, not even a link that does not resolve. */
+function isMissing(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+/**
+ * Where an operation on the mount path `path` would put its entry, relative to the mount `root`
+ * (canonical): the entry's folder with its symlinks resolved as far as the folder exists, then
+ * the names not made yet. Null when that leaves the mount or a link on the way does not resolve.
+ *
+ * Gondolin rechecks a path after symlinks only when the path exists, and a file about to be
+ * created does not. A guest can make `x -> .pi` (its `ln` fails, the link stays), and the host's
+ * write of `x/extensions/evil/package.json` then lands in the hidden folder. The entry's own name
+ * is not followed here: Gondolin refuses to create through a link with no target and rechecks
+ * one that resolves, and a rename or unlink acts on the link itself.
+ */
+function entryLanding(root: string, path: string): string | null {
+  const folder = posix.normalize(`/${path}`).split("/").filter(Boolean);
+  const unmade = folder.splice(-1);
+  for (;;) {
+    const host = join(root, ...folder);
+    const real = canonicalRealPath(host);
+    if (real !== null) {
+      if (!isPathWithinRoot(real, root)) return null;
+      return [...relative(root, real).split(sep).filter(Boolean), ...unmade].join("/");
+    }
+    const name = folder.pop();
+    if (name === undefined || !isMissing(host)) return null;
+    unmade.unshift(name);
+  }
+}
 
 /**
  * The shadow of a mount rooted at `hostRoot`, which hides from the guest:
@@ -59,9 +108,11 @@ export type SandboxMountShadow = (ctx: { path: string }) => boolean;
  *   credentials they hold the config, extensions, and Skills the host loads. A mount inside one
  *   (a managed worktree or sandbox folder in the data directory) gets nothing extra.
  *
- * The VM's mounts, the sandbox `ls` filter (`GondolinVm.hidesWorkspacePath`), and the extension
- * check `guestWritable` all use this one rule. Roots resolve once, when the shadow is made; case
- * is folded, as macOS volumes usually are case-insensitive.
+ * The VM's mounts and the sandbox `ls` filter (`GondolinVm.hidesWorkspacePath`) use this one
+ * rule. Roots resolve once, when the shadow is made; case is folded, as macOS volumes usually
+ * are case-insensitive. The check runs before the operation, so it does not stop a guest that
+ * swaps a folder for a link between the two; neither does Gondolin's own mount check. So code
+ * the host runs is never trusted for being hidden (`inSandboxMount`, `sandbox-host-extensions.ts`).
  */
 export function sandboxMountShadow(hostRoot: string): SandboxMountShadow {
   const root = canonicalRealPath(hostRoot) ?? resolve(hostRoot);
@@ -81,7 +132,7 @@ export function sandboxMountShadow(hostRoot: string): SandboxMountShadow {
       stateFolders.add(relative(root, candidate).split(sep).join("/").toLowerCase());
     }
   }
-  return ({ path }) => {
+  const hides = (path: string): boolean => {
     const rel = posix.normalize(`/${path}`).slice(1);
     const folded = rel.toLowerCase();
     for (const folder of stateFolders) {
@@ -89,6 +140,12 @@ export function sandboxMountShadow(hostRoot: string): SandboxMountShadow {
     }
     if (folded.split("/").includes(".pi")) return true;
     return isCredentialPath(join(root, rel), roots);
+  };
+  return ({ path, op, flags }) => {
+    if (hides(path)) return true;
+    if (op === undefined || readsOnly(op, flags)) return false;
+    const landing = entryLanding(root, path);
+    return landing === null || hides(landing);
   };
 }
 
