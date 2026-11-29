@@ -834,6 +834,22 @@ const rawApiRouteSpecs = [
   },
   {
     method: "GET",
+    path: "/sources",
+    operationId: "listSources",
+    surface: "core",
+    auth: "owner",
+    description: "Live-document sources of enabled extensions: params and columns.",
+  },
+  {
+    method: "GET",
+    path: "/sources/{source}/{file}",
+    operationId: "readSource",
+    surface: "core",
+    auth: "owner",
+    description: "One source read as CSV or GeoJSON, with ETag and max-age.",
+  },
+  {
+    method: "GET",
     path: "/mirror/v1/bridge",
     operationId: "openMirrorBridge",
     surface: "internal",

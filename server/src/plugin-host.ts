@@ -52,6 +52,13 @@ import {
   type SidebarContribution,
 } from "./plugin-screens.js";
 import { isPathWithinRoot } from "./path-utils.js";
+import {
+  serveSources,
+  sourceProblem,
+  Sources,
+  type HostedSource,
+  type SourceDefinition,
+} from "./sources.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import * as oppiV1Schema from "./oppi-v1-schema.js";
 import {
@@ -290,7 +297,11 @@ export class PluginHost {
   /** The built-ins the last load or reload left out on purpose: removed or replaced. */
   private unloaded: (Found & { readonly reason: string })[] = [];
   /** What the core facet's `compose` orders by: the plugin set Chord is committing or holds. */
-  private composition: Composition = { order: new Map(), builtIns: new Set() };
+  private composition: Composition = {
+    order: new Map(),
+    extensions: new Map(),
+    builtIns: new Set(),
+  };
   private classicIndex: ClassicPluginIndex = {
     bundled: new Set(),
     names: new Map(),
@@ -300,6 +311,8 @@ export class PluginHost {
   private reader?: RegistryReader;
   /** The composed sidebar entries: built-in plugins' only, by `order`. */
   private sidebar?: { readonly value: readonly SidebarContribution[] };
+  /** The composed sources, each with its plugin's extension name. */
+  private composedSources?: { readonly value: readonly HostedSource[] };
   /** The host's own extensions outside plugins: per-session MCP. */
   private readonly overlay: Registry = createRegistry();
   private readonly coreNames: ReadonlySet<string>;
@@ -431,6 +444,11 @@ export class PluginHost {
     };
   }
 
+  /** Every plugin's sources, enabled or not; `SessionManager.pluginSources` filters them. */
+  sources(): readonly HostedSource[] {
+    return this.composedSources?.value ?? [];
+  }
+
   async close(): Promise<void> {
     await this.host?.close(BACKGROUND_CONTEXT);
   }
@@ -463,6 +481,35 @@ export class PluginHost {
           else entries.push(value);
         }
         return entries.sort((a, b) => a.order - b.order);
+      },
+    });
+    // Any plugin may add a source; it follows its plugin's extension switch, and a name another
+    // plugin earlier in install order holds is a reported conflict.
+    host.serve(Sources, {
+      compose: (table, { report }) => {
+        const { order, extensions } = this.composition;
+        const sources: HostedSource[] = [];
+        const sorted = [...table].sort(
+          (a, b) => (order.get(a.plugin) ?? Infinity) - (order.get(b.plugin) ?? Infinity),
+        );
+        for (const { plugin, value } of sorted) {
+          const extension = extensions.get(plugin);
+          for (const definition of Array.isArray(value) ? value : [value]) {
+            const problem =
+              sourceProblem(definition) ??
+              (extension === undefined ? "its plugin contributes no extension" : undefined) ??
+              (sources.some((source) => source.definition.name === definition.name)
+                ? "its name is taken"
+                : undefined);
+            if (problem)
+              report({
+                message: `Source ${JSON.stringify((definition as Partial<SourceDefinition>)?.name)}: ${problem}`,
+                plugins: [plugin],
+              });
+            else sources.push({ definition, extension: extension as string });
+          }
+        }
+        return sources;
       },
     });
   });
@@ -750,6 +797,8 @@ export class PluginHost {
         const value = await host.registry(Extensions, BACKGROUND_CONTEXT);
         this.reader = withOverlay(registryReader(value, BACKGROUND_CONTEXT), this.overlay);
         this.sidebar = await host.registry(Sidebar, BACKGROUND_CONTEXT);
+        this.composedSources = await host.registry(Sources, BACKGROUND_CONTEXT);
+        serveSources(() => this.sources());
         serveScreens(this.screens());
       } else {
         const failed = accepted
@@ -928,10 +977,15 @@ function arranged(list: readonly Entry[]): Entry[] {
   ].map(({ loaded, facet }) => ({ loaded, facet }));
 }
 
-/** What `compose` orders by: each plugin's place, and which are built-ins. */
+/** What `compose` orders by: each plugin's place, which are built-ins, and their extensions. */
 function compositionOf(entries: readonly Entry[]): Composition {
   return {
     order: new Map(entries.map((entry, index) => [entry.loaded.name, index])),
+    extensions: new Map(
+      entries.flatMap((entry) =>
+        entry.loaded.extension ? [[entry.loaded.name, entry.loaded.extension.name] as const] : [],
+      ),
+    ),
     builtIns: new Set(
       entries.filter((entry) => entry.loaded.source === "built-in").map((e) => e.loaded.name),
     ),
@@ -940,6 +994,8 @@ function compositionOf(entries: readonly Entry[]): Composition {
 
 type Composition = {
   readonly order: ReadonlyMap<string, number>;
+  /** Each plugin's extension name; a plugin without one adds no source. */
+  readonly extensions: ReadonlyMap<string, string>;
   readonly builtIns: ReadonlySet<string>;
 };
 
@@ -1061,6 +1117,7 @@ function contributionOf(facet: Facet<chord.Principal>): {
 } {
   let contributed: unknown;
   let contributes = false;
+  let contributesSource = false;
   const host: FacetHost = {
     serve: () => undefined,
     references: () => ({
@@ -1072,11 +1129,17 @@ function contributionOf(facet: Facet<chord.Principal>): {
     contribute: (registry, value) => {
       contributes = true;
       if (registry.name === Extensions.name) contributed = value;
+      if (registry.name === Sources.name) contributesSource = true;
     },
   };
   facet.setup(host, self);
   if (contributed === undefined) {
     if (!contributes) throw new Error("The facet contributes nothing");
+    // A source follows its extension's switch: without one it could never be turned off.
+    if (contributesSource)
+      throw new Error(
+        "A plugin that contributes a source must contribute its extension too (defineExtension), so it can be turned off",
+      );
     return { runtimes: [] };
   }
   const problem = notAnExtension(contributed);

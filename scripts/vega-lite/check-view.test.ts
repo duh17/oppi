@@ -10,8 +10,10 @@ import {
   layoutDivs,
   loadSubset,
   reason,
+  sourcePaths,
   type FileProbe,
 } from "./check-view.ts";
+import { sourceRequest, type SourceDescription, type SourceProbe } from "./sources.ts";
 
 const subset = loadSubset();
 
@@ -736,5 +738,111 @@ describe("check-view on the guidance doc's example", () => {
     expect(links).toEqual([{ column: "mile", members: ["miles.csv", '"Mile splits"'] }]);
     expect(layouts).toEqual([{ line: expect.any(Number), columns: 2, cells: 2, warnings: [] }]);
     expect(pathWarnings).toEqual([]);
+  });
+});
+
+describe("check-view live sources", () => {
+  const series: SourceDescription = {
+    name: "metrics/series",
+    kind: "rows",
+    description: "Samples.",
+    params: {
+      properties: {
+        range: { type: "string", default: "24h", description: "How far back." },
+        period: { enum: ["auto", "1m", "5m"], default: "auto" },
+      },
+    },
+    columns: { t: "Time", host_cpu: "Host CPU, %" },
+    extension: "metrics",
+  };
+  const csv = "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,14\n";
+  const server = (answers: Record<string, { status: number; body: string }>): SourceProbe => ({
+    catalog: [series],
+    answers: new Map(Object.entries(answers)),
+  });
+  const chart = (url: string, encoding: object, rest: object = {}) =>
+    "```vega-lite\n" + JSON.stringify({ data: { url }, mark: "line", encoding, ...rest }) + "\n```\n";
+  const cpu = { x: { field: "t", type: "temporal" }, y: { field: "host_cpu", type: "quantitative" } };
+
+  test("finds every source path a document reads, in specs at any depth and in embeds", () => {
+    const doc =
+      chart("source:metrics/series.csv?range=7d", cpu, {
+        layer: [{ data: { url: "source:metrics/series.csv?shift=7d" }, mark: "line" }],
+      }) + "\n![](source:example/places.geojson)\n\n![[laps.csv]]\n";
+    expect(sourcePaths(doc, subset)).toEqual([
+      "source:metrics/series.csv?range=7d",
+      "source:metrics/series.csv?shift=7d",
+      "source:example/places.geojson",
+    ]);
+  });
+
+  test("a source the server answers is data: its rows count and its columns are the chart's fields", () => {
+    const url = "source:metrics/series.csv?range=7d";
+    const [ok] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
+    expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
+
+    // A field the source does not have draws nothing: invalid, with the source described.
+    const wrong = { ...cpu, y: { field: "cpu_pct", type: "quantitative" } };
+    const [bad] = checkView(chart(url, wrong), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }));
+    expect(bad?.verdict).toBe("invalid");
+    expect(bad?.errors).toEqual(['spec.encoding.y.field: "cpu_pct" is not a column of metrics/series (t, host_cpu)']);
+    expect(bad?.describe?.[0]).toBe("metrics/series.csv: Samples. (extension metrics)");
+
+    // A field a transform makes is the chart's own.
+    const derived = chart(url, { ...cpu, y: { field: "cpu_pct", type: "quantitative" } }, {
+      transform: [{ calculate: "datum.host_cpu / 100", as: "cpu_pct" }],
+    });
+    expect(checkView(derived, subset, probe({}), (path) => path, undefined, server({ [url]: { status: 200, body: csv } }))[0]?.errors).toEqual([]);
+  });
+
+  test("the server's refusal is the block's error, with the source's parameters and columns", () => {
+    const url = "source:metrics/series.csv?period=10m";
+    const body = JSON.stringify({
+      error: { code: "invalid_param", message: 'metrics/series: period is "10m"; choose auto, 1m or 5m', param: "period" },
+    });
+    const [result] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, server({ [url]: { status: 400, body } }));
+    expect(result?.verdict).toBe("invalid");
+    expect(result?.errors).toEqual(['spec.data: metrics/series: period is "10m"; choose auto, 1m or 5m']);
+    expect(result?.describe).toEqual([
+      "metrics/series.csv: Samples. (extension metrics)",
+      "  ?range= text, default 24h: How far back.",
+      "  ?period= one of auto | 1m | 5m, default auto",
+      "  columns:",
+      "    t: Time",
+      "    host_cpu: Host CPU, %",
+    ]);
+  });
+
+  test("a path whose name is outside the grammar is never sent to the server", () => {
+    expect(sourceRequest("source:metrics/series.csv?range=7d")).toEqual({
+      name: "metrics/series",
+      route: "/sources/metrics/series.csv?range=7d",
+    });
+    // Sent as written, the dot segments would reach another owner route with the owner token.
+    for (const path of [
+      "source:../../host/contents/etc/hosts",
+      "source:../../files/current?path=/etc/hosts",
+      "source:metrics/../../server/info.csv",
+      "source:metrics/series.x/../../y",
+    ])
+      expect(sourceRequest(path).route).toBeUndefined();
+    // An extension holding a slash stays one segment: the server answers wrong_format.
+    expect(sourceRequest("source:metrics/series.x/y").route).toBe("/sources/metrics/series.x%2Fy");
+  });
+
+  test("an unknown source lists what the server offers; an unreachable server leaves the path unchecked", () => {
+    const url = "source:metric/series.csv";
+    const body = JSON.stringify({ error: { code: "unknown_source", message: 'no source "metric/series" on this server; did you mean "metrics/series"?' } });
+    const [unknown] = checkDocument(`![](${url})\n`, {});
+    expect(unknown?.warnings[0]).toMatch(/is not checked/);
+    const [embed] = checkView(`![](${url})\n`, subset, probe({}), (path) => path, undefined, server({ [url]: { status: 404, body } }));
+    expect(embed?.errors).toEqual(['no source "metric/series" on this server; did you mean "metrics/series"?']);
+    expect(embed?.describe).toEqual(["the server offers: metrics/series"]);
+    const away: SourceProbe = { unavailable: "the Oppi server was not reached (no socket)", catalog: [], answers: new Map() };
+    const [unchecked] = checkView(chart(url, cpu), subset, probe({}), (path) => path, undefined, away);
+    expect(unchecked).toMatchObject({ verdict: "ok", errors: [] });
+    expect(unchecked?.warnings).toEqual([
+      "spec.data: source:metric/series.csv is not checked: the Oppi server was not reached (no socket)",
+    ]);
   });
 });

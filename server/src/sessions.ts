@@ -90,6 +90,7 @@ import type { DurableExtensionReport, DurableHarness, SessionHost } from "./dura
 import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
 import { loadedScreens, type ScreenHost } from "./plugin-screens.js";
+import { enabledSources, type HostedSource } from "./sources.js";
 import { loadDurableHarness } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
 import { readConfigSetting } from "./settings/config-settings.js";
@@ -652,6 +653,13 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   async pluginScreens(): Promise<ScreenHost | undefined> {
     await (await this.durableHarness).ensureShared();
     return loadedScreens();
+  }
+
+  /** The sources of enabled extensions, loading the plugins first (`routes/sources.ts`). */
+  async pluginSources(): Promise<readonly HostedSource[]> {
+    const harness = await this.durableHarness;
+    await harness.ensureShared();
+    return enabledSources((extension) => harness.isExtensionEnabled(extension));
   }
 
   /** Every plugin, installed or failed, as the extension list shows it (`listPlugins`). */

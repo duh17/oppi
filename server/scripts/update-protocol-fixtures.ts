@@ -30,6 +30,10 @@ import {
   serializeLiveStreamsFixture,
 } from "../tests/live-streams-fixtures.js";
 import {
+  LIVE_DOCUMENTS_SNAPSHOT_FILE,
+  serializeLiveDocumentsFixture,
+} from "../tests/live-documents-fixtures.js";
+import {
   buildSurfaceFixtures,
   serializeSurfaceFixture,
   SURFACE_FIXTURES_DIR,
@@ -81,6 +85,8 @@ const fixtures = [
   { path: PINS_HTTP_SNAPSHOT_FILE, content: serializePinsHttpFixture() },
   // The live stream bodies, control frames, and real media frames the app decodes.
   { path: LIVE_STREAMS_SNAPSHOT_FILE, content: serializeLiveStreamsFixture() },
+  // The source: path grammar, limits, error reasons, and sample source answers.
+  { path: LIVE_DOCUMENTS_SNAPSHOT_FILE, content: await serializeLiveDocumentsFixture() },
   // One surface per composite, plus the action, patch, and unknown-composite messages, decoded
   // by the server's tests and the Apple Codable tests from these same bytes.
   ...Object.entries(buildSurfaceFixtures()).map(([name, value]) => ({

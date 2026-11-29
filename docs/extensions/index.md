@@ -5,6 +5,7 @@ How to make a Pi extension work well in Oppi. For the extension API itself (pack
 - [Native UI](native-ui.md): prompts, widgets, and panels
 - [Attachments](attachments.md): images, audio, video
 - [Plugins](plugins.md): extensions for durable sessions
+- [Sources](sources.md): live data a plugin offers to charts, tables, and maps
 
 To turn extensions on and off as a user, see [Settings](../settings.md#extensions).
 

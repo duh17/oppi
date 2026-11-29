@@ -1,0 +1,299 @@
+{
+  "_meta": {
+    "description": "Live-document sources: the source: path grammar, the answer formats, duration units, the limits the server enforces, every error code with its HTTP status, the reason templates, and real answers from sample sources. Built by server/tests/live-documents-fixtures.ts from server/src/sources.ts and server/src/source-reads.ts; server/tests/live-documents-fixtures.test.ts fails when the committed bytes differ. scripts/vega-lite/check-view.ts reads the grammar.",
+    "source": "server/src/sources.ts"
+  },
+  "path": {
+    "scheme": "source:",
+    "form": "source:<source>/<dataset>.<extension>?<param>=<value>&…",
+    "namePattern": "^[a-z][a-z0-9-]{0,31}/[a-z][a-z0-9_-]{0,63}$",
+    "paramPattern": "^[a-z][a-z0-9_]{0,31}$",
+    "columnPattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+    "route": "/sources/<source>/<dataset>.<extension>",
+    "defaultPrefix": "default.",
+    "reservedValuePrefix": "$",
+    "listSeparator": ","
+  },
+  "formats": {
+    "rows": {
+      "extension": "csv",
+      "contentType": "text/csv; charset=utf-8"
+    },
+    "geojson": {
+      "extension": "geojson",
+      "contentType": "application/geo+json"
+    }
+  },
+  "durationUnitsMs": {
+    "m": 60000,
+    "h": 3600000,
+    "d": 86400000,
+    "w": 604800000,
+    "mo": 2592000000,
+    "y": 31536000000
+  },
+  "limits": {
+    "valueChars": 256,
+    "pathBytes": 2048,
+    "rows": 10000,
+    "bytes": 2097152,
+    "timeoutMs": 5000,
+    "maxTimeoutMs": 30000,
+    "cachedAnswers": 64
+  },
+  "errors": {
+    "unknown_source": 404,
+    "invalid_param": 400,
+    "wrong_format": 406,
+    "refused": 422,
+    "too_large": 413,
+    "timeout": 504,
+    "failed": 500
+  },
+  "reasons": {
+    "unknownSource": "no source \"{source}\" on this server",
+    "unknownSourceSuggestion": "no source \"{source}\" on this server; did you mean \"{suggestion}\"?",
+    "wrongFormatRows": "{source} is a table; write {source}.csv",
+    "wrongFormatMap": "{source} is a map; write {source}.geojson",
+    "pathTooLong": "the path is {size} bytes (limit {cap})",
+    "unknownParam": "{source} takes {params}; \"{param}\" is not one of them",
+    "noParams": "{source} takes no parameters; \"{param}\" is not one of them",
+    "repeatedParam": "{source}: {param} is given twice",
+    "valueTooLong": "{source}: {param} is longer than {cap} characters",
+    "reservedValue": "{source}: {param} starts with \"$\", which is reserved",
+    "notOffered": "{source}: {param} is \"{value}\"; choose {choices}",
+    "invalidValue": "{source}: {param} is \"{value}\"; {problem}",
+    "missingParam": "{source} needs {param}",
+    "tooManyRows": "{source}: {rows} rows (limit {cap}); narrow its parameters",
+    "tooLarge": "{source}: {size} (limit {cap})",
+    "timeout": "{source} did not answer ({seconds} s)",
+    "failed": "{source} did not answer"
+  },
+  "list": {
+    "sources": [
+      {
+        "name": "sample/route",
+        "kind": "geojson",
+        "description": "A track.",
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "columns": {},
+        "extension": "sample"
+      },
+      {
+        "name": "sample/series",
+        "kind": "rows",
+        "description": "One row per hour.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "range": {
+              "enum": [
+                "6h",
+                "24h"
+              ],
+              "default": "6h",
+              "description": "How far back."
+            },
+            "top": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3,
+              "description": "At most this many rows."
+            },
+            "host": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          "additionalProperties": false
+        },
+        "columns": {
+          "t": "Hour start, UTC ISO time",
+          "value": "Mean, %",
+          "note": "Words"
+        },
+        "extension": "sample"
+      },
+      {
+        "name": "sample/slow",
+        "kind": "rows",
+        "description": "Never answers in time.",
+        "params": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "columns": {
+          "t": "Time"
+        },
+        "extension": "sample"
+      }
+    ]
+  },
+  "reads": [
+    {
+      "request": "GET /sources/sample/series.csv?top=3&default.range=24h&default.zone=x",
+      "status": 200,
+      "headers": {
+        "ETag": "\"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\"",
+        "Cache-Control": "private, max-age=30",
+        "Content-Type": "text/csv; charset=utf-8"
+      },
+      "body": "t,value,note\n2026-11-27T12:00:00.000Z,10,\"first, \"\"quoted\"\"\"\n2026-11-27T13:00:00.000Z,,\n2026-11-27T14:00:00.000Z,12,\n"
+    },
+    {
+      "request": "GET /sources/sample/series.csv?top=3&default.range=24h (If-None-Match: \"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\")",
+      "status": 304,
+      "headers": {
+        "ETag": "\"Xl3Gx7s73Css3kpSuS3r8MKnkjQ\"",
+        "Cache-Control": "private, max-age=30"
+      }
+    },
+    {
+      "request": "GET /sources/sample/route.geojson",
+      "status": 200,
+      "headers": {
+        "ETag": "\"ghHc809lByThqxrKps0TeGb1nlT\"",
+        "Cache-Control": "private, no-cache",
+        "Content-Type": "application/geo+json"
+      },
+      "body": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              24.94,
+              60.17
+            ],
+            [
+              24.95,
+              60.18
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sampel/series.csv",
+      "status": 404,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "unknown_source",
+          "message": "no source \"sampel/series\" on this server; did you mean \"sample/series\"?"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/series.csv?stat=avg",
+      "status": 400,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "invalid_param",
+          "message": "sample/series takes range, top, host; \"stat\" is not one of them",
+          "param": "stat"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/series.csv?range=7d",
+      "status": 400,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "invalid_param",
+          "message": "sample/series: range is \"7d\"; choose 6h or 24h",
+          "param": "range"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/series.csv?top=9",
+      "status": 400,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "invalid_param",
+          "message": "sample/series: top is \"9\"; at most 3",
+          "param": "top"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/series.csv?host=$host",
+      "status": 400,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "invalid_param",
+          "message": "sample/series: host starts with \"$\", which is reserved",
+          "param": "host"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/route.csv",
+      "status": 406,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "wrong_format",
+          "message": "sample/route is a map; write sample/route.geojson"
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/series.csv?host=off",
+      "status": 422,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "refused",
+          "message": "Sampling is off. Turn it on in Server Settings."
+        }
+      }
+    },
+    {
+      "request": "GET /sources/sample/slow.csv",
+      "status": 504,
+      "headers": {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store"
+      },
+      "body": {
+        "error": {
+          "code": "timeout",
+          "message": "sample/slow did not answer (0.001 s)"
+        }
+      }
+    }
+  ]
+}

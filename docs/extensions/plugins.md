@@ -18,11 +18,11 @@ my-feature/
   index.ts       the classic Pi extension (classic sessions, terminal Pi)
 ```
 
-Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `defineFacet`, the `Extensions` registry, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders.
+Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `defineFacet`, the `Extensions` registry, [sources](sources.md) for live documents (`defineSource`, `Sources`), and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders.
 
 ## Examples
 
-Oppi ships four example plugins, off until you turn one on with `oppi extensions enable <name>`:
+Oppi ships five example plugins, off until you turn one on with `oppi extensions enable <name>`:
 
 | Plugin | Shows |
 |---|---|
@@ -30,6 +30,7 @@ Oppi ships four example plugins, off until you turn one on with `oppi extensions
 | [`example-bookmarks`](https://github.com/duh17/oppi/tree/main/server/plugins/example-bookmarks) | Two tools that keep state in a durable document |
 | [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | A panel with a pill, a drawer, and a button that saves ([A panel plugin](native-ui.md#a-panel-plugin)) |
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A panel of [tiles](native-ui.md#tiles), drawn by a hook |
+| [`example-source`](https://github.com/duh17/oppi/tree/main/server/plugins/example-source) | Two [sources](sources.md) a document charts: rows and a map |
 
 To start from one, copy its folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and any document `kind`. A copy that keeps a built-in's names fails to load.
 

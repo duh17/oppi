@@ -8,6 +8,14 @@
  * Contributor and agent guidance is `dev/vega-lite-views.md`.
  *
  *   bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]
+ *   bun scripts/vega-lite/check-view.ts --sources [--json]   what the running server offers
+ *
+ * Live sources: a `source:` data path (`source:metrics/series.csv?range=7d`, in `data.url` or an
+ * embed) is a read the running Oppi server answers. The checker asks it, as the `oppi` CLI does
+ * (`sources.ts`), reads each path, and reports the server's own words for a bad name or parameter
+ * with the source's description (parameters, their values, columns); a chart field that is not a
+ * column of its source is invalid too. A server it cannot reach leaves the paths unchecked, a
+ * warning.
  *
  * Paths resolve like the app resolves them. A `data.url`, a Markdown embed `![](laps.csv)` and a
  * wiki embed starting `./` or `../` read from the document's folder, or `--root` (the workspace
@@ -54,6 +62,14 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 
 import { analyzeLinks, type LinkGroup } from "./links.ts";
+import {
+  answerMessage,
+  askServer,
+  describeSourceLines,
+  isSourcePath,
+  sourceRequest,
+  type SourceProbe,
+} from "./sources.ts";
 
 export type Verdict = "ok" | "vega" | "card" | "invalid";
 
@@ -70,6 +86,8 @@ export interface BlockResult {
   /** Why the app shows the card instead of a chart. */
   card: string[];
   warnings: string[];
+  /** The description of each source an error names: its parameters, their values, its columns. */
+  describe?: string[];
 }
 
 export interface Subset {
@@ -595,6 +613,72 @@ function checkFile(
   }
 }
 
+/** What the server said about one `source:` path, as a block reports it. */
+interface SourceCheck {
+  error?: string;
+  warning?: string;
+  rows?: number;
+  /** The source's name and columns, once it answered. */
+  source?: { name: string; columns: string[] };
+  /** The source's description, or what the server offers, after an error. */
+  describe?: string[];
+}
+
+function checkSourcePath(url: string, sources: SourceProbe | undefined): SourceCheck {
+  const answer = sources?.answers.get(url);
+  if (!sources || sources.unavailable || !answer)
+    return { warning: `${url} is not checked: ${sources?.unavailable ?? "the server was not asked"}` };
+  const { name } = sourceRequest(url);
+  const description = sources.catalog.find((source) => source.name === name);
+  if (answer.status !== 200)
+    return {
+      error: answerMessage(answer),
+      describe: description
+        ? describeSourceLines(description)
+        : [
+            sources.catalog.length > 0
+              ? `the server offers: ${sources.catalog.map((source) => source.name).join(", ")}`
+              : "the server offers no sources (an extension that adds them may be off: oppi extensions list)",
+          ],
+    };
+  const map = description?.kind === "geojson";
+  const columns = description
+    ? Object.keys(description.columns)
+    : (answer.body.split("\n")[0] ?? "").split(",");
+  return { rows: countRows(answer.body, map ? "json" : "csv"), source: { name, columns } };
+}
+
+/**
+ * The fields a view's transforms add (every `as`, and the outputs `fold`, `density` and
+ * `quantile` name by default), or undefined when a transform adds fields no spec names
+ * (`pivot`, `lookup`, `flatten`): those views are not checked against columns.
+ */
+function transformOutputs(transforms: Json): Set<string> | undefined {
+  const names = new Set<string>();
+  const collect = (value: Json): void => {
+    if (Array.isArray(value)) return value.forEach(collect);
+    if (!isObject(value)) return;
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "as") {
+        for (const name of Array.isArray(item) ? item : [item])
+          if (typeof name === "string") names.add(name);
+      } else collect(item);
+    }
+  };
+  for (const transform of list(transforms)) {
+    if (!isObject(transform)) continue;
+    if (["pivot", "lookup", "flatten"].some((key) => transform[key] !== undefined)) return undefined;
+    if (transform.fold !== undefined && transform.as === undefined) ["key", "value"].forEach((n) => names.add(n));
+    if (transform.density !== undefined && transform.as === undefined) ["value", "density"].forEach((n) => names.add(n));
+    if (transform.quantile !== undefined && transform.as === undefined) ["prob", "value"].forEach((n) => names.add(n));
+    collect(transform);
+  }
+  return names;
+}
+
+/** Where a view's fields come from: its source's columns and what its transforms add. */
+type FieldScope = { source?: { name: string; columns: string[] }; derived?: Set<string> };
+
 /**
  * A csv, tsv or map fence that links, or one whose info string holds words after its language;
  * undefined for any other.
@@ -623,6 +707,7 @@ function checkEmbed(
   resolvePath: (path: string) => string,
   /** Whether the path was read from the workspace root, then the note's folder (`bareWikiPaths`). */
   readsTwoPlaces = false,
+  sources?: SourceProbe,
 ): BlockResult {
   const result: BlockResult = {
     line: embed.line,
@@ -635,6 +720,13 @@ function checkEmbed(
     warnings: [],
   };
   const isMap = embed.kind === "geojson" || embed.kind === "topojson";
+  if (isSourcePath(embed.target)) {
+    const source = checkSourcePath(embed.target, sources);
+    if (source.error) result.errors.push(source.error);
+    if (source.warning) result.warnings.push(source.warning);
+    if (source.describe) result.describe = source.describe;
+    return finish(result);
+  }
   if (/^[a-z][a-z0-9+.-]+:/i.test(embed.target) && !embed.target.startsWith("file:")) {
     // The app never reads an embed off the device: it shows the text as written.
     result.errors.push(reason(subset, "notLocalFile", { url: embed.target }));
@@ -695,6 +787,7 @@ function checkBlock(
   subset: Subset,
   files: FileProbe,
   resolvePath: (path: string) => string,
+  sources?: SourceProbe,
 ): BlockResult {
   const words = unknownFenceWords(block.info);
   const result: BlockResult = {
@@ -773,10 +866,23 @@ function checkBlock(
     if (typeof name !== "string" || !timeUnits.has(name))
       outside(`${where}: uses time unit \`${String(name)}\``);
   };
+  /** Each source path's answer, by the data object that names it, for its views' fields. */
+  const sourceOf = new Map<object, { name: string; columns: string[] }>();
+  const described = new Set<string>();
   const data = (value: Json, where: string): void => {
     if (!isObject(value) || checkedData.has(value)) return;
     checkedData.add(value);
-    if (typeof value.url === "string") {
+    if (typeof value.url === "string" && isSourcePath(value.url)) {
+      const source = checkSourcePath(value.url, sources);
+      rows += source.rows ?? 0;
+      if (source.error) error(`${where}: ${source.error}`);
+      if (source.warning) warn(`${where}: ${source.warning}`);
+      if (source.source) sourceOf.set(value, source.source);
+      if (source.describe && !described.has(value.url)) {
+        described.add(value.url);
+        (result.describe ??= []).push(...source.describe);
+      }
+    } else if (typeof value.url === "string") {
       const file = checkFile(
         value.url,
         fileKind(value.url, value.format),
@@ -966,7 +1072,27 @@ function checkBlock(
    * A view, as the app's parser reads it: `isTop` views may compose others (facet, repeat,
    * concat, or the facet channels), and a composed view's children may not compose again.
    */
-  const view = (value: JsonObject, where: string, isTop: boolean): void => {
+  /** A field that is not a column of its view's source, nor made by a transform: invalid. */
+  const columnField = (def: Json, where: string, scope: FieldScope): void => {
+    if (Array.isArray(def)) return def.forEach((item, index) => columnField(item, `${where}[${index}]`, scope));
+    const source = scope.source;
+    if (!isObject(def) || !source || !scope.derived || typeof def.field !== "string") return;
+    // A nested or escaped field (`a.b`, `a[0]`) is a path into a value, not a column name.
+    if (/[.[\\]/.test(def.field) || source.columns.includes(def.field) || scope.derived.has(def.field)) return;
+    const shown = source.columns.length > 6 ? `${source.columns.slice(0, 6).join(", ")}, …` : source.columns.join(", ");
+    error(`${where}.field: "${def.field}" is not a column of ${source.name} (${shown})`);
+    const description = sources?.catalog.find((entry) => entry.name === source.name);
+    if (description && !described.has(source.name)) {
+      described.add(source.name);
+      (result.describe ??= []).push(...describeSourceLines(description));
+    }
+  };
+  const view = (
+    value: JsonObject,
+    where: string,
+    isTop: boolean,
+    inherited: FieldScope = { derived: new Set() },
+  ): void => {
     const encoding = isObject(value.encoding) ? value.encoding : {};
     const composes =
       COMPOUND_KEYS.some((key) => value[key] !== undefined) ||
@@ -1006,6 +1132,12 @@ function checkBlock(
     list(value.transform).forEach((item, index) =>
       transform(item, `${where}.transform[${index}]`),
     );
+    // A view reads its own data, else its parent's; its transforms add to the fields it has.
+    const added = transformOutputs(value.transform);
+    const scope: FieldScope = {
+      source: isObject(value.data) ? sourceOf.get(value.data) : inherited.source,
+      ...(added && inherited.derived ? { derived: new Set([...inherited.derived, ...added]) } : {}),
+    };
     const viewParams = list(value.params).filter(isObject);
     if (viewParams.length > 0 && list(value.layer).length > 0) {
       error(
@@ -1110,6 +1242,7 @@ function checkBlock(
         else if (FACET_CHANNELS.includes(channel))
           facetField(def, `${where}.encoding.${channel}`);
         else fieldDef(def, `${where}.encoding.${channel}`, channel);
+        columnField(def, `${where}.encoding.${channel}`, scope);
       }
     }
     const compound = COMPOUND_KEYS.some((key) => value[key] !== undefined);
@@ -1117,7 +1250,7 @@ function checkBlock(
       error(`${where}: a chart needs a mark or a layer`);
     // Layers stay at this view's level; a facet's, repeat's or concat's views are one deeper.
     list(value.layer).forEach((layer, index) => {
-      if (isObject(layer)) view(layer, `${where}.layer[${index}]`, false);
+      if (isObject(layer)) view(layer, `${where}.layer[${index}]`, false, scope);
     });
     if (isObject(value.facet)) {
       const facet = value.facet;
@@ -1126,10 +1259,10 @@ function checkBlock(
         for (const key of ["row", "column"])
           facetField(facet[key], `${where}.facet.${key}`);
     }
-    if (isObject(value.spec)) view(value.spec, `${where}.spec`, false);
+    if (isObject(value.spec)) view(value.spec, `${where}.spec`, false, scope);
     for (const key of ["concat", "hconcat", "vconcat"])
       list(value[key]).forEach((child, index) => {
-        if (isObject(child)) view(child, `${where}.${key}[${index}]`, false);
+        if (isObject(child)) view(child, `${where}.${key}[${index}]`, false, scope);
       });
   };
   view(spec, "spec", true);
@@ -1186,8 +1319,9 @@ export function checkView(
   files: FileProbe,
   resolvePath: (path: string) => string,
   resolveWikiPath: (path: string) => string = resolvePath,
+  sources?: SourceProbe,
 ): BlockResult[] {
-  return checkViewWithLinks(text, subset, files, resolvePath, resolveWikiPath).blocks;
+  return checkViewWithLinks(text, subset, files, resolvePath, resolveWikiPath, sources).blocks;
 }
 
 /** `checkView`, with the document's link groups (`links.ts`), whose warnings it adds to its blocks, its layouts, and the wiki paths a note writes bare. */
@@ -1197,6 +1331,8 @@ export function checkViewWithLinks(
   files: FileProbe,
   resolvePath: (path: string) => string,
   resolveWikiPath: (path: string) => string = resolvePath,
+  /** What the running server answered for the document's `source:` paths (`sourcePaths`). */
+  sources?: SourceProbe,
 ): { blocks: BlockResult[]; links: LinkGroup[]; layouts: LayoutResult[]; pathWarnings: PathWarning[] } {
   const all = fencedBlocks(text);
   const blocks = all.filter((block) =>
@@ -1229,6 +1365,11 @@ export function checkViewWithLinks(
     });
   }
   const readFile = (url: string, resolve: (path: string) => string): string | undefined => {
+    // A source's rows link like a file's.
+    if (isSourcePath(url)) {
+      const answer = sources?.answers.get(url);
+      return answer?.status === 200 ? answer.body : undefined;
+    }
     if (/^[a-z][a-z0-9+.-]+:/i.test(url) && !url.startsWith("file:")) return undefined;
     const path = resolve(url);
     return files.size(path) === undefined ? undefined : files.read(path);
@@ -1248,15 +1389,38 @@ export function checkViewWithLinks(
   );
   const linked = new Set(report.linked);
   const results = [
-    ...blocks.map((block) => checkBlock(block, subset, files, resolvePath)),
+    ...blocks.map((block) => checkBlock(block, subset, files, resolvePath, sources)),
     ...all.flatMap((block) => checkDataBlock(block, subset, linked) ?? []),
-    ...embeds.map(({ embed, resolve, readsTwoPlaces }) => checkEmbed(embed, subset, files, resolve, readsTwoPlaces)),
+    ...embeds.map(({ embed, resolve, readsTwoPlaces }) =>
+      checkEmbed(embed, subset, files, resolve, readsTwoPlaces, sources),
+    ),
   ].sort((a, b) => a.line - b.line);
   for (const warning of report.warnings)
     results
       .find((item) => item.line === warning.line)
       ?.warnings.push(`[link] ${warning.message}`);
   return { blocks: results, links: report.groups, layouts: layoutDivs(text), pathWarnings };
+}
+
+/** Every `source:` path a document reads: a chart's `data.url` at any depth, and its embeds. */
+export function sourcePaths(text: string, subset: Subset): string[] {
+  const paths = new Set<string>();
+  const visit = (value: Json): void => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!isObject(value)) return;
+    if (typeof value.url === "string" && isSourcePath(value.url)) paths.add(value.url);
+    Object.values(value).forEach(visit);
+  };
+  for (const block of fencedBlocks(text)) {
+    if (!["vega-lite", "vegalite", "vl"].includes(block.lang)) continue;
+    try {
+      visit(JSON.parse(block.body) as Json);
+    } catch {
+      // Invalid JSON is the block's own error.
+    }
+  }
+  for (const embed of dataEmbeds(text, subset)) if (isSourcePath(embed.target)) paths.add(embed.target);
+  return [...paths];
 }
 
 export const diskProbe: FileProbe = {
@@ -1274,8 +1438,21 @@ function checkoutRoot(dir: string): string | undefined {
   return result.exitCode === 0 && root ? root : undefined;
 }
 
-function main(args: string[]): number {
+async function main(args: string[]): Promise<number> {
   const json = args.includes("--json");
+  if (args.includes("--sources")) {
+    // Discovery: what the running server offers, described as an error describes one.
+    const probe = await askServer([]);
+    if (probe.unavailable) {
+      console.error(`check-view --sources: ${probe.unavailable}`);
+      return 1;
+    }
+    if (json) console.log(JSON.stringify({ sources: probe.catalog }, null, 1));
+    else if (probe.catalog.length === 0)
+      console.log("The server offers no sources. An extension that adds them may be off: oppi extensions list");
+    else for (const source of probe.catalog) console.log(describeSourceLines(source).join("\n"));
+    return 0;
+  }
   const rootIndex = args.indexOf("--root");
   const root = rootIndex >= 0 ? args[rootIndex + 1] : undefined;
   const targets = args.filter(
@@ -1286,7 +1463,7 @@ function main(args: string[]): number {
   const target = targets[0];
   if (!target || targets.length > 1) {
     console.error(
-      "usage: bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]",
+      "usage: bun scripts/vega-lite/check-view.ts <file.view.md | -> [--root <dir>] [--json]\n       bun scripts/vega-lite/check-view.ts --sources [--json]",
     );
     return 2;
   }
@@ -1303,12 +1480,17 @@ function main(args: string[]): number {
         : path.startsWith("~/")
           ? join(process.env.HOME ?? "", path.slice(2))
           : resolve(dir, path);
+  const subset = loadSubset();
+  // The running server answers `source:` paths; it is asked only when the document has one.
+  const paths = sourcePaths(text, subset);
+  const sources = paths.length > 0 ? await askServer(paths) : undefined;
   const { blocks: results, links, layouts, pathWarnings } = checkViewWithLinks(
     text,
-    loadSubset(),
+    subset,
     diskProbe,
     from(base),
     from(workspace),
+    sources,
   );
   if (json) {
     console.log(
@@ -1331,6 +1513,7 @@ function main(args: string[]): number {
       // Why it is not native: it still draws, through the engine.
       for (const message of result.outside) console.log(`    → ${message}`);
       for (const message of result.warnings) console.log(`    · ${message}`);
+      for (const line of result.describe ?? []) console.log(`      ${line}`);
     }
     // Blocks link through a column they share: a chart's x or category, or an id-like column.
     if (links.length > 0) console.log("  links:");
@@ -1357,4 +1540,4 @@ function main(args: string[]): number {
     : 1;
 }
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)));
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

@@ -295,13 +295,12 @@ const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-
 /**
  * Built-in plugins that ship off, by plugin name: a bare session is plain Pi, so every feature that
  * adds a tool or prompt text is opted into: `ask`, background jobs (without it `bash` is Pi's),
- * `subagent` and the SQL explorer; the examples plugin authors read and copy; and
- * `cached-compaction`, which changes how a session's compactions are summarized. A session
- * without a saved Agent selects one only while the server config lists its extension in
- * `experimental.durableExtensions.enabled`; the `disabled` list is for every other plugin. A saved
- * Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not one: it
- * follows push, on for a top-level session while a device takes agent messages. A config.json
- * from before these shipped off keeps the ones it had on (`storage/config-store.ts`).
+ * `subagent`, the SQL explorer, the examples plugin authors copy, and `cached-compaction`, which
+ * changes how compactions are summarized. Without a saved Agent a session selects one only while
+ * `experimental.durableExtensions.enabled` lists its extension; `disabled` is for every other
+ * plugin. A saved Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not
+ * one: it follows push, on for a top-level session while a device takes agent messages. A
+ * config.json from before these shipped off keeps the ones it had on (`storage/config-store.ts`).
  */
 const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "ask",
@@ -313,6 +312,7 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "oppi-example-bookmarks",
   "oppi-example-release-notes",
   "oppi-example-shelf",
+  "oppi-example-source",
 ]);
 
 /** Selected only by Oppi Control sessions, never by default. */

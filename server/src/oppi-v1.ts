@@ -73,6 +73,20 @@ export {
   type SidebarContribution,
 } from "./plugin-screens.js";
 export type * from "./types/screens.js";
+/** Live-document sources: named read-only reads a document charts by a `source:` path. */
+export {
+  defineSource,
+  SourceError,
+  Sources,
+  timeWindow,
+  type SourceAnswer,
+  type SourceCell,
+  type SourceDefinition,
+  type SourceReadContext,
+  type SourceRow,
+  type TimeWindow,
+} from "./sources.js";
+export type { SourceKind } from "./types/sources.js";
 /** A message's typed text without the context block the server puts before it for the model. */
 export { stripPromptContext } from "./prompt-context.js";
 

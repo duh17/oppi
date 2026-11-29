@@ -34,6 +34,7 @@ Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/
 - [Native UI](extensions/native-ui.md): prompts, widgets, and panels
 - [Attachments](extensions/attachments.md): images, audio, video, and Markdown embeds
 - [Plugins](extensions/plugins.md): extensions for durable sessions
+- [Sources](extensions/sources.md): live data a plugin offers to charts, tables, and maps
 
 ## Reference
 

@@ -27,3 +27,4 @@ export type * from "./types/layout.js";
 export type * from "./types/screens.js";
 export type * from "./types/pins.js";
 export type * from "./types/live-streams.js";
+export type * from "./types/sources.js";

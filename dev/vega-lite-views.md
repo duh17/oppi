@@ -31,6 +31,7 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 - Charts sharing a file share one read and one parse per version (`VegaLiteChartLoader.readFile`): concurrent reads join, rows cache by `FileVersion` (32 MB), and an answer stands for `answerLifetime` for the other charts of an open.
 - Inline `values` stop at 200 rows; a CSV over 5 MB, JSON over 2 MB, or over 100,000 rows shows "Too large to draw here" unparsed.
 - A fence is read by its language alone (`MarkdownFence.language`).
+- A `source:` path (in `data.url` or an embed) is a plugin's read: `server/src/source-reads.ts` serves `GET /sources/{source}/{file}`; grammar in `protocol/live-documents.json`, guide `docs/extensions/sources.md`.
 - An embedded table or map file takes every embed's path: `MarkdownWikiLinkRewriter` makes a `MarkdownDataEmbed` after the origin check (Org's bare `[[file:x]]` arrives as `![](x)`), `FlatSegment` a `.dataTable(.file)` or `.geoJSONMap(.file)`, read by `VegaLiteChartLoader.loadTable` or `loadMap` (versioned like `data.url`; a map capped at the JSON budget).
 
 ## Layout rows
@@ -67,9 +68,10 @@ Mermaid `pie`, `xychart` and `quadrantChart` are charts: `MermaidParser.isChart`
 ```sh
 bun scripts/vega-lite/check-view.ts <file.view.md>                  # paths from the file's folder
 bun scripts/vega-lite/check-view.ts - --root <workspace> < reply.md  # paths from the workspace root
+bun scripts/vega-lite/check-view.ts --sources                       # what the running server offers
 ```
 
-It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`.
+It exits 1 when a block is `card` or `invalid`: `✗` is broken for every renderer (it runs the app's own Vega-Lite compiler on engine blocks), `⊘` is a card, `→` says why a `draws via Vega` block is not native. Its reasons come from the shared table. It checks embedded files like `data.url` (a bare wiki embed from `--root`, else the git checkout, then again from the note's folder as the app reads it), lists layouts, warns on fence words, and lists the bare wiki paths a note should write as `./…`. It reads a `source:` path from the running server with the CLI's owner credentials (`sources.ts`); a bad name, parameter or column fails with the source's description.
 
 ::: {layout-ncol=2}
 ![[./runs/miles.csv]]

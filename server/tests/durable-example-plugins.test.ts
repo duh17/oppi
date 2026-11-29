@@ -303,8 +303,10 @@ describe("example plugins", () => {
         state: "off",
       }),
       expect.objectContaining({ name: "oppi-example-shelf", source: "built-in", state: "off" }),
+      expect.objectContaining({ name: "oppi-example-source", source: "built-in", state: "off" }),
     ]);
     expect(examples.map((row) => row.plugin)).toEqual([
+      expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),

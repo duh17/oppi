@@ -28,6 +28,7 @@ import { createMcpRoutes } from "./mcp.js";
 import { createScheduleRoutes } from "./schedules.js";
 import { createPinRoutes } from "./pins.js";
 import { createLiveStreamRoutes } from "./live-streams.js";
+import { createSourceRoutes } from "./sources.js";
 import { createE2EUIHarnessRoutes } from "./e2e-ui-harness.js";
 import { createServerResourceRoutes } from "./server-resources.js";
 import { registeredMethodsForPath } from "./registry.js";
@@ -67,6 +68,7 @@ export class RouteHandler {
       createScheduleRoutes(this.ctx, this.helpers),
       createPinRoutes(this.ctx, this.helpers),
       createLiveStreamRoutes(this.ctx, this.helpers),
+      createSourceRoutes(this.ctx, this.helpers),
     ];
     this.e2eUIHarness = createE2EUIHarnessRoutes(this.ctx, this.helpers);
   }
