@@ -223,9 +223,7 @@ final class TimelineInlineVideoNativePlayE2ETests: E2ETestCase {
 
         // One Back must reach the session list; a restored media-overlay route
         // used to push the chat back under the tap.
-        let back = app.buttons["chat.toolbar.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 8), "Chat Back did not appear after full screen")
-        back.tap()
+        tapChatBack()
         XCTAssertTrue(
             waitForElementToExist(app.collectionViews["workspace.sessionList"], timeout: 15),
             "Back did not reach the session list. chatBack=\(app.buttons["chat.toolbar.back"].exists) backlog=\(app.collectionViews["workspace.sessionList"].exists ? "sessionList" : "none") probe=\(currentPlaybackProbe())"

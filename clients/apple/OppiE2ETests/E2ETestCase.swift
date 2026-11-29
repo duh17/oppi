@@ -1207,6 +1207,11 @@ class E2ETestCase: XCTestCase {
     /// Navigates back from a chat session to the workspace detail screen.
     func navigateBackToWorkspace() {
         dismissExtensionSheetIfNeeded(timeout: 1)
+        // A push still in flight shows the list underneath and drops a Back tap.
+        XCTAssertTrue(
+            waitForNavigationIdle(),
+            "Navigation transition did not finish before Back: \(navigationTransitionState())"
+        )
 
         let sessionList = app.collectionViews["workspace.sessionList"]
         if waitForElementToExist(sessionList, timeout: 1) {
@@ -1221,6 +1226,53 @@ class E2ETestCase: XCTestCase {
             waitForElementToExist(sessionList, timeout: 10),
             "Session list did not reappear after navigating back"
         )
+    }
+
+    /// Waits until no push, pop, or presentation is in flight anywhere in the
+    /// app (`e2e.nav.transition`, read live). A pushed screen's Back exists
+    /// from the push's first frame and is hittable throughout it, but UIKit
+    /// drops a pop asked for before the push ends: the tap lands and nothing
+    /// navigates.
+    func waitForNavigationIdle(timeout: TimeInterval = 10) -> Bool {
+        waitUntil(timeout: timeout) { navigationTransitionState() == "idle" }
+    }
+
+    private func navigationTransitionState() -> String {
+        let fact = app.staticTexts["e2e.nav.transition"]
+        return fact.exists ? fact.label : "missing"
+    }
+
+    /// Waits until a chat is the settled front screen: its own timeline is
+    /// there (Quick Session's composer shares `chat.input`, not the
+    /// timeline), exactly one Back takes touches (a chat-to-chat push shows
+    /// the outgoing and incoming Back together) at the same frame on two
+    /// reads a poll apart (the bar fills in after the chat's first frame, as
+    /// in `waitForSettledHittable`), and no navigation transition is in
+    /// flight (`waitForNavigationIdle`).
+    func waitForChatSettled(timeout: TimeInterval = 15) -> Bool {
+        let timeline = app.collectionViews["chat.timeline"]
+        let backs = app.buttons.matching(identifier: "chat.toolbar.back")
+        var previousFrame: CGRect?
+        return waitUntil(timeout: timeout) {
+            let back = backs.firstMatch
+            let frame = timeline.exists && backs.count == 1 && back.isHittable ? back.frame : nil
+            defer { previousFrame = frame }
+            guard let frame, !frame.isEmpty, frame == previousFrame else { return false }
+            return navigationTransitionState() == "idle"
+        }
+    }
+
+    /// Taps the chat's Back once the chat has settled (`waitForChatSettled`).
+    func tapChatBack(timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        let backs = app.buttons.matching(identifier: "chat.toolbar.back")
+        XCTAssertTrue(
+            waitForChatSettled(timeout: timeout),
+            "Chat did not settle before Back: timeline=\(app.collectionViews["chat.timeline"].exists) "
+                + "backs=\(backs.count) transition=\(navigationTransitionState())",
+            file: file,
+            line: line
+        )
+        tap(backs.firstMatch, named: "chat back button", timeout: 1)
     }
 
     private func navigationBackButton() -> XCUIElement? {

@@ -3,7 +3,8 @@ import UIKit
 
 /// What the E2E tests read of the active connection: one static text per fact,
 /// its identifier `e2e.*` and its accessibility label the value, refreshed
-/// every 100 ms while the view is in a window. Only an E2E launch shows it
+/// every 100 ms while the view is in a window (`e2e.nav.transition` is read
+/// live instead). Only an E2E launch shows it
 /// (`PI_E2E_INVITE_URL`, or `OPPI_E2E_DIAGNOSTICS=1`).
 ///
 /// The view is 1 pt square at 2% opacity and takes no touches: invisible, but
@@ -35,6 +36,9 @@ final class E2EDiagnosticsView: UIView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
         ])
         refresh()
+        stack.addArrangedSubview(LiveFactLabel(id: "e2e.nav.transition") { [weak self] in
+            self?.navigationTransitionState() ?? "missing"
+        })
     }
 
     @available(*, unavailable)
@@ -97,6 +101,23 @@ final class E2EDiagnosticsView: UIView {
         return label
     }
 
+    /// `e2e.nav.transition`: `transitioning` while any controller in the
+    /// window has a transition in flight (a push, pop, or presentation),
+    /// else `idle`. Read when the test asks, not on the 100 ms refresh: a
+    /// pushed chat's Back exists from the push's first frame, UIKit drops a
+    /// pop asked for before the push ends, and a refreshed value could still
+    /// say `idle` from just before the push began.
+    private func navigationTransitionState() -> String {
+        guard let root = window?.rootViewController else { return "missing" }
+        return Self.hasTransitionInFlight(root) ? "transitioning" : "idle"
+    }
+
+    private static func hasTransitionInFlight(_ controller: UIViewController) -> Bool {
+        controller.transitionCoordinator != nil
+            || controller.children.contains(where: hasTransitionInFlight)
+            || controller.presentedViewController.map(hasTransitionInFlight) == true
+    }
+
     private func wsStatus(_ connection: ServerConnection) -> String {
         switch connection.wsClient?.status {
         case .connected: "connected"
@@ -125,6 +146,29 @@ final class E2EDiagnosticsView: UIView {
         case .resubscribing: "resubscribing"
         }
         return "\(focusedSessionId):\(state)"
+    }
+}
+
+/// A diagnostic static text whose accessibility label is computed on each
+/// read instead of copied in on the refresh.
+private final class LiveFactLabel: UILabel {
+    private let read: @MainActor () -> String
+
+    init(id: String, read: @escaping @MainActor () -> String) {
+        self.read = read
+        super.init(frame: .zero)
+        // Text keeps the label laid out, and so in the accessibility tree.
+        text = id
+        font = .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .regular)
+        accessibilityIdentifier = id
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var accessibilityLabel: String? {
+        get { read() }
+        set {}
     }
 }
 #endif

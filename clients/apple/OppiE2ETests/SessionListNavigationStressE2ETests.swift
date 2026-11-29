@@ -100,11 +100,10 @@ final class SessionListNavigationStressE2ETests: E2ETestCase {
         var returnDurations: [TimeInterval] = []
         for cycle in 1...10 {
             tap(activeRow, named: "dense workspace active session", timeout: 10)
-            let backButton = app.buttons["chat.toolbar.back"]
-            XCTAssertTrue(backButton.waitForExistence(timeout: 15), "Chat did not open on cycle \(cycle)")
+            XCTAssertTrue(waitForChatSettled(timeout: 15), "Chat did not open on cycle \(cycle)")
 
             let startedAt = ProcessInfo.processInfo.systemUptime
-            tap(backButton, named: "chat back button", timeout: 5)
+            tapChatBack()
             XCTAssertTrue(
                 waitForHittable(activeRow, timeout: 3),
                 "Workspace list did not become interactive after chat pop on cycle \(cycle)"

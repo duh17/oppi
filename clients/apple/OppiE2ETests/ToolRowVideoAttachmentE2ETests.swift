@@ -52,9 +52,7 @@ final class ToolRowVideoAttachmentE2ETests: E2ETestCase {
             "Reader Back did not return to the chat"
         )
 
-        let chatBack = app.buttons["chat.toolbar.back"]
-        XCTAssertTrue(chatBack.waitForExistence(timeout: 10), "Chat Back did not appear after the reader")
-        chatBack.tap()
+        tapChatBack()
         XCTAssertTrue(
             waitForElementToExist(app.collectionViews["workspace.sessionList"], timeout: 15),
             "Chat Back did not reach the session list. chatBack=\(app.buttons["chat.toolbar.back"].exists)"

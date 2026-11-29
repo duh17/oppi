@@ -263,7 +263,7 @@ final class QuickSessionE2ETests: E2ETestCase {
         XCTAssertTrue(waitForTimelineTextContaining(marker, timeout: 30), "Incognito prompt did not reach the new chat")
         XCTAssertEqual(try e2eSession(sessionId: sessionId)["ephemeral"] as? Bool, true, "Session was not created incognito")
 
-        tap(app.buttons["chat.toolbar.back"], named: "chat back button", timeout: 5)
+        tapChatBack()
         XCTAssertTrue(
             waitForElementToExist(app.buttons["workspace.quickSession.start"], timeout: 10),
             "Did not return to the session list"
@@ -295,7 +295,7 @@ final class QuickSessionE2ETests: E2ETestCase {
         _ = waitForFocusedSessionId(timeout: 30)
         XCTAssertTrue(waitForTimelineTextContaining(text, timeout: 30), "Sent prompt did not reach the new chat")
 
-        tap(app.buttons["chat.toolbar.back"], named: "chat back button", timeout: 5)
+        tapChatBack()
         let launcher = app.buttons["workspace.quickSession.start"]
         XCTAssertTrue(waitForElementToExist(launcher, timeout: 10), "Did not return to the session list")
     }

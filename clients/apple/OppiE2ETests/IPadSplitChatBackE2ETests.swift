@@ -25,11 +25,9 @@ final class IPadSplitChatBackE2ETests: E2ETestCase {
         XCTAssertFalse(sessionId.isEmpty)
         XCTAssertNotEqual(sessionId, "none")
 
-        let back = app.buttons["chat.toolbar.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "chat.toolbar.back did not appear")
-        XCTAssertTrue(back.isHittable, "chat.toolbar.back was not hittable. Frame: \(back.frame)")
-        let backFrame = back.frame
-        tap(back, named: "chat back")
+        XCTAssertTrue(waitForChatSettled(), "Chat did not settle before Back")
+        let backFrame = app.buttons["chat.toolbar.back"].frame
+        tapChatBack()
 
         let sessionList = app.collectionViews["workspace.sessionList"]
         let deadline = Date().addingTimeInterval(10)
@@ -80,9 +78,7 @@ final class IPhoneStackChatBackE2ETests: E2ETestCase {
 
         let chatInput = app.textViews["chat.input"]
         XCTAssertTrue(chatInput.waitForExistence(timeout: 20), "Chat did not open before Back")
-        let back = app.buttons["chat.toolbar.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "chat.toolbar.back did not appear")
-        tap(back, named: "chat back")
+        tapChatBack()
 
         let sessionList = app.collectionViews["workspace.sessionList"]
         let deadline = Date().addingTimeInterval(10)
