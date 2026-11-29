@@ -103,7 +103,9 @@ final class SSHTerminalSettingsUITests: XCTestCase, PreviewUITestCase {
         field.typeText("rex.tail1234.ts.net")
         // The alert's button is exposed twice on iOS 27 (once as a key artifact), so
         // the tap takes the first match.
-        app.buttons["sshTerminal.rexTailnet.addConfirm"].firstMatch.tap()
+        let confirm = app.buttons["sshTerminal.rexTailnet.addConfirm"].firstMatch
+        XCTAssertTrue(waitUntilAboveTheKeyboard(confirm), "The add alert must settle above the keyboard")
+        confirm.tap()
 
         let row = element("settings.sshTerminal.rexTailnet.rex.tail1234.ts.net")
         XCTAssertTrue(row.waitUntilExists(timeout: 5), "The added Rex must be a row")
