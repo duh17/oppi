@@ -7,7 +7,7 @@ import {
   type SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
-import { shouldShadowSandboxWorkspacePath } from "./gondolin-manager.js";
+import { sandboxMountShadow, type SandboxMountShadow } from "./gondolin-manager.js";
 import { BUILTIN_EXTENSION_PATH_PREFIX, type McpBuiltinName } from "./host-mcp-extensions.js";
 import { createLogger } from "./logger.js";
 import { isPathWithinRoot } from "./path-utils.js";
@@ -46,17 +46,20 @@ export function keepAutoDiscoveryOffHost(packageManager: unknown): void {
   };
 }
 
+/** The workspace mount (`root`, canonical) and the shadow the VM applies to it. */
+interface SandboxMount {
+  root: string;
+  hides: SandboxMountShadow;
+}
+
 /**
- * Whether the sandbox guest can write `path`: its real path is in the workspace mount
- * (`mountRoot`, canonical) and not hidden by the mount's shadow, as `.pi` is.
+ * Whether the sandbox guest can write `path`: its real path is in the workspace mount and not
+ * hidden by the mount's shadow, as `.pi` is.
  */
-function guestWritable(path: string, mountRoot: string): boolean {
+function guestWritable(path: string, mount: SandboxMount): boolean {
   const real = canonicalServerResourcePath(path);
-  if (!isPathWithinRoot(real, mountRoot)) return false;
-  return !shouldShadowSandboxWorkspacePath({
-    op: "write",
-    path: `/${relative(mountRoot, real).split(sep).join("/")}`,
-  });
+  if (!isPathWithinRoot(real, mount.root)) return false;
+  return !mount.hides({ path: relative(mount.root, real).split(sep).join("/") });
 }
 
 /** Scopes whose extensions a sandbox may load: the owner's and the workspace's `.pi`. */
@@ -73,11 +76,10 @@ const SANDBOX_EXTENSION_SCOPES = new Set(["user", "project"]);
  */
 async function classicRuntimes(
   resource: ResolvedResource,
-  mountRoot: string,
+  mount: SandboxMount,
 ): Promise<readonly PluginRuntime[]> {
   const root = piPackageRoot(resource.path, resource.metadata);
-  if (!root || guestWritable(root, mountRoot) || guestWritable(resource.path, mountRoot))
-    return ["host"];
+  if (!root || guestWritable(root, mount) || guestWritable(resource.path, mount)) return ["host"];
   let manifest: unknown;
   try {
     manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -135,8 +137,9 @@ export async function resolveSandboxExtensions(input: {
   );
   const hostSide = new Set<string>();
   const mountRoot = canonicalServerResourcePath(input.cwd);
+  const mount = { root: mountRoot, hides: sandboxMountShadow(mountRoot) };
   const sandboxSafe = async (resource: ResolvedResource): Promise<boolean> =>
-    (await classicRuntimes(resource, mountRoot)).includes("sandbox");
+    (await classicRuntimes(resource, mount)).includes("sandbox");
 
   if (input.selectedPaths !== undefined) {
     const byPath = new Map(

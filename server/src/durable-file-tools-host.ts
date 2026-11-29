@@ -14,7 +14,6 @@ import {
   createSandboxGrepToolDefinition,
   createGondolinReadOps,
 } from "./gondolin-ops.js";
-import { shouldShadowSandboxWorkspacePath } from "./gondolin-manager.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import { internalUrls } from "./durable-internal-urls.js";
 
@@ -44,9 +43,6 @@ export const fileToolsHost: OppiFileToolsHost = {
                 env.env.vm,
                 env.env.workspaceRoot,
                 env.env.workspaceRoot,
-                {
-                  shouldShadow: (path) => shouldShadowSandboxWorkspacePath({ op: "readdir", path }),
-                },
               ),
             });
       const result = await tool.execute(api.callId, args as LsArgs, context.abortSignal);

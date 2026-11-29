@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHttpHooks, VM } from "@earendil-works/gondolin";
 import {
@@ -8,7 +16,7 @@ import {
   defaultVmFactory,
   GondolinManager,
   isQemuAvailable,
-  shouldShadowSandboxWorkspacePath,
+  sandboxMountShadow,
   withSandboxPiOverlayMounts,
   WORKSPACE_VM_IDLE_TEARDOWN_MS,
   type IdleTeardownScheduler,
@@ -16,6 +24,7 @@ import {
   type VmFactoryOptions,
 } from "../src/gondolin-manager.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
+import { isCredentialPath } from "../src/credential-paths.js";
 import type { Workspace } from "../src/types.js";
 
 const SANDBOX_PI_OVERLAY_HOST_DIR = join(tmpdir(), "oppi-sandbox-pi-overlay");
@@ -188,6 +197,90 @@ describe("defaultVmFactory", () => {
 
     const mounts = vi.mocked(VM.create).mock.calls.at(-1)?.[0]?.vfs?.mounts ?? {};
     expect(Object.keys(mounts)).toEqual([guestWorkspacePath]);
+  });
+
+  describe("host folders a mount contains", () => {
+    let root: string;
+    const previousHome = process.env.HOME;
+    const previousDataDir = process.env.OPPI_DATA_DIR;
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), "oppi-sandbox-hidden-"));
+      vi.mocked(VM.create).mockResolvedValue({
+        exec: vi.fn(async () => ({ stdout: "/bin/bash\n" })),
+      } as never);
+    });
+
+    afterEach(() => {
+      process.env.HOME = previousHome;
+      if (previousDataDir === undefined) delete process.env.OPPI_DATA_DIR;
+      else process.env.OPPI_DATA_DIR = previousDataDir;
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    // Gondolin's shadow answers ENOENT by errno; its `code` string is not Node's.
+    const missing = { errno: constants.errno.ENOENT };
+
+    function writeFixture(path: string): void {
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, "secret");
+    }
+
+    async function workspaceMount(hostCwd: string) {
+      await defaultVmFactory({ hostCwd });
+      const mounts = vi.mocked(VM.create).mock.calls.at(-1)?.[0]?.vfs?.mounts ?? {};
+      return mounts["/workspace"] as {
+        readdir(path: string): Promise<string[]>;
+        stat(path: string): Promise<unknown>;
+      };
+    }
+
+    it("hides ~/.config/oppi and ~/.config/gh from a workspace at ~/.config", async () => {
+      const home = join(root, "home");
+      process.env.HOME = home;
+      delete process.env.OPPI_DATA_DIR;
+      writeFixture(join(home, ".config", "oppi", "config.json"));
+      writeFixture(join(home, ".config", "gh", "hosts.yml"));
+      writeFixture(join(home, ".config", "gcloud", "credentials.db"));
+      writeFixture(join(home, ".config", "git", "config"));
+
+      const mount = await workspaceMount(join(home, ".config"));
+
+      expect(await mount.readdir("/")).toEqual(["git"]);
+      await expect(mount.stat("/oppi/config.json")).rejects.toMatchObject(missing);
+      await expect(mount.stat("/OPPI/config.json")).rejects.toMatchObject(missing);
+      await expect(mount.stat("/gh/hosts.yml")).rejects.toMatchObject(missing);
+      await expect(mount.stat("/git/config")).resolves.toBeDefined();
+    });
+
+    it("gives the VM's ls filter the mount's own shadow", async () => {
+      const home = join(root, "home");
+      process.env.HOME = home;
+      delete process.env.OPPI_DATA_DIR;
+      writeFixture(join(home, ".config", "op", "config"));
+      writeFixture(join(home, ".config", "git", "config"));
+
+      const vm = await defaultVmFactory({ hostCwd: join(home, ".config") });
+
+      expect(vm.hidesWorkspacePath?.("/op/config")).toBe(true);
+      expect(vm.hidesWorkspacePath?.("/git/config")).toBe(false);
+    });
+
+    it("hides an OPPI_DATA_DIR inside the mount but not a mount inside it", async () => {
+      process.env.HOME = join(root, "home");
+      const dataDir = join(root, "srv", "oppi-data");
+      process.env.OPPI_DATA_DIR = dataDir;
+      writeFixture(join(dataDir, "config.json"));
+      writeFixture(join(dataDir, "worktrees", "w1", "wt", "README.md"));
+      writeFixture(join(root, "srv", "app", "README.md"));
+
+      const covering = await workspaceMount(join(root, "srv"));
+      expect(await covering.readdir("/")).toEqual(["app"]);
+      await expect(covering.stat("/oppi-data/config.json")).rejects.toMatchObject(missing);
+
+      const worktree = await workspaceMount(join(dataDir, "worktrees", "w1", "wt"));
+      expect(await worktree.readdir("/")).toEqual(["README.md"]);
+    });
   });
 });
 
@@ -758,66 +851,131 @@ describe("isRunning / getVm", () => {
   });
 });
 
-describe("sandbox workspace shadow policy", () => {
-  it("hides common secret files and directories anywhere under the workspace mount", () => {
-    const shadowed = [
-      "/.env",
-      "/app/.env.local",
-      "/repo/.ssh/config",
-      "/repo/.aws/credentials",
-      "/repo/private.pem",
-      "/repo/service.key",
-    ];
+describe("sandboxMountShadow", () => {
+  let root: string;
+  const previousHome = process.env.HOME;
+  const previousDataDir = process.env.OPPI_DATA_DIR;
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 
-    for (const path of shadowed) {
-      expect(shouldShadowSandboxWorkspacePath({ op: "open", path })).toBe(true);
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "oppi-sandbox-shadow-")));
+    process.env.HOME = join(root, "home");
+    mkdirSync(process.env.HOME, { recursive: true });
+    delete process.env.OPPI_DATA_DIR;
+    process.env.PI_CODING_AGENT_DIR = join(root, "home", ".pi", "agent");
+  });
+
+  afterEach(() => {
+    process.env.HOME = previousHome;
+    for (const [key, value] of [
+      ["OPPI_DATA_DIR", previousDataDir],
+      ["PI_CODING_AGENT_DIR", previousAgentDir],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
+    rmSync(root, { recursive: true, force: true });
   });
 
-  it("hides children of /.config/gcloud, not only the directory exact path", () => {
-    expect(
-      shouldShadowSandboxWorkspacePath({
-        op: "open",
-        path: "/.config/gcloud/application_default_credentials.json",
-      }),
-    ).toBe(true);
-  });
-
-  it("hides case variants of .SSH", () => {
-    expect(shouldShadowSandboxWorkspacePath({ op: "open", path: "/.SSH/id_rsa" })).toBe(true);
-    expect(shouldShadowSandboxWorkspacePath({ op: "open", path: "/repo/.SSH/config" })).toBe(true);
-  });
+  function repo(): string {
+    const dir = join(root, "repo");
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
 
   it.each([
-    ["/.pi/agent/auth.json"],
-    ["/.git-credentials"],
-    ["/repo/.git-credentials"],
-    ["/.kube/config"],
-    ["/app/.kube/config"],
-    ["/.docker/config.json"],
-    ["/app/.docker/config.json"],
-    ["/.pgpass"],
-    ["/home/.pgpass"],
-    ["/certs/client.p12"],
-    ["/certs/client.pfx"],
-    ["/.CONFIG/gcloud/application_default_credentials.json"],
-  ] as const)("hides credential path %s", (path) => {
-    expect(shouldShadowSandboxWorkspacePath({ op: "open", path })).toBe(true);
+    [".env"],
+    ["app/.env.local"],
+    ["repo/.ssh/config"],
+    ["repo/.SSH/config"],
+    ["repo/.aws/credentials"],
+    ["repo/.azure/msal_token_cache.json"],
+    ["repo/private.pem"],
+    ["repo/service.key"],
+    ["certs/client.p12"],
+    ["certs/client.pfx"],
+    [".git-credentials"],
+    ["app/.kube/config"],
+    ["app/.docker/config.json"],
+    ["home/.pgpass"],
+    ["repo/.pypirc"],
+    ["tools/auth.json"],
+    ["tools/mcp-auth.json"],
+    [".pi/settings.json"],
+    ["packages/x/.pi/extensions/tool.ts"],
+  ] as const)("hides %s anywhere in a project mount", (path) => {
+    expect(sandboxMountShadow(repo())({ path: `/${path}` })).toBe(true);
   });
 
-  it("does not hide ordinary project files", () => {
-    const allowed = [
+  it("shows ordinary project files, committed env templates, and a project .docker folder", () => {
+    const hides = sandboxMountShadow(repo());
+    for (const path of [
       "/README.md",
       "/src/config.ts",
-      "/docs/keybindings.md",
       "/pem-notes.txt",
+      "/.env.example",
+      "/.env.template",
       "/.config/git/config",
       "/.docker/daemon.json",
-    ];
-
-    for (const path of allowed) {
-      expect(shouldShadowSandboxWorkspacePath({ op: "open", path })).toBe(false);
+      "/src/credentials.ts",
+      "/design/tokens.json",
+    ]) {
+      expect(hides({ path }), path).toBe(false);
     }
+  });
+
+  // The sandbox asks the editor's own rule (`isCredentialPath`) about each path's host location,
+  // so this table only has to show that the anchoring holds for every home credential store.
+  it.each([
+    [".docker/config.json"],
+    [".password-store/github.gpg"],
+    [".config/op/config"],
+    [".config/gh/hosts.yml"],
+    [".config/gcloud/application_default_credentials.json"],
+    [".local/share/keyrings/login.keyring"],
+    [".codex/auth.json"],
+    [".claude/.credentials.json"],
+    [".cargo/credentials.toml"],
+    [".gem/credentials"],
+    [".terraform.d/credentials.tfrc.json"],
+    [".vault-token"],
+    [".pi/agent/models.json"],
+    [".config/oppi/config.json"],
+  ] as const)("hides ~/%s, which the editor refuses, from a mount of the home", (path) => {
+    const home = realpathSync(process.env.HOME!);
+    const roots = {
+      home,
+      dataDir: join(home, ".config", "oppi"),
+      agentDir: join(home, ".pi", "agent"),
+    };
+    expect(isCredentialPath(join(home, path), roots)).toBe(true);
+    expect(sandboxMountShadow(home)({ path: `/${path}` })).toBe(true);
+  });
+
+  it("hides a credential store's contents from a mount at or inside it", () => {
+    const cargo = join(process.env.HOME!, ".cargo");
+    mkdirSync(join(cargo, "registry"), { recursive: true });
+    expect(sandboxMountShadow(cargo)({ path: "/credentials.toml" })).toBe(true);
+    expect(sandboxMountShadow(cargo)({ path: "/config.toml" })).toBe(false);
+    const ssh = join(process.env.HOME!, ".ssh");
+    mkdirSync(ssh, { recursive: true });
+    expect(sandboxMountShadow(ssh)({ path: "/id_ed25519" })).toBe(true);
+  });
+
+  it("hides a PI_CODING_AGENT_DIR not named .pi whole, but not a mount inside it", () => {
+    const agentDir = join(root, "srv", "pi-config");
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    mkdirSync(join(agentDir, "skills", "notes"), { recursive: true });
+
+    const covering = sandboxMountShadow(join(root, "srv"));
+    expect(covering({ path: "/pi-config" })).toBe(true);
+    expect(covering({ path: "/pi-config/extensions/tool.ts" })).toBe(true);
+    expect(covering({ path: "/Pi-Config/auth.json" })).toBe(true);
+    expect(covering({ path: "/app/README.md" })).toBe(false);
+
+    expect(sandboxMountShadow(join(agentDir, "skills", "notes"))({ path: "/SKILL.md" })).toBe(
+      false,
+    );
   });
 });
 

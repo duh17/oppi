@@ -116,8 +116,11 @@ describe("createSandboxLsOps", () => {
       if (path.endsWith("/.env") || path.endsWith("/.ssh")) throw new Error("ENOENT");
     });
     const stat = vi.fn(async () => ({ isDirectory: () => true }));
-    const vm = createMockVm(undefined, { listDir, access, stat });
-    const ops = createSandboxLsOps(vm, guestCwd, guestCwd, { shouldShadow: shadow });
+    const vm = {
+      ...createMockVm(undefined, { listDir, access, stat }),
+      hidesWorkspacePath: shadow,
+    };
+    const ops = createSandboxLsOps(vm, guestCwd, guestCwd);
 
     expect(await ops.readdir(guestCwd)).toEqual(["packet.md"]);
     expect(await ops.exists(`${guestCwd}/.env`)).toBe(false);

@@ -1587,7 +1587,6 @@ export class SdkBackend implements AgentBackend {
       let sandboxTools: any[] | undefined;
       if (sandboxVm) {
         const vm = sandboxVm;
-        const { shouldShadowSandboxWorkspacePath } = await import("./gondolin-manager.js");
         const {
           createGondolinBashOps,
           createGondolinReadOps,
@@ -1614,10 +1613,7 @@ export class SdkBackend implements AgentBackend {
             operations: createGondolinWriteOps(vm, sessionCwd, guestCwd),
           }),
           createLsToolDefinition(sessionCwd, {
-            operations: createSandboxLsOps(vm, sessionCwd, guestCwd, {
-              shouldShadow: (posixPath) =>
-                shouldShadowSandboxWorkspacePath({ op: "readdir", path: posixPath }),
-            }),
+            operations: createSandboxLsOps(vm, sessionCwd, guestCwd),
           }),
           createFindToolDefinition(sessionCwd, {
             operations: createGondolinFindOps(vm, sessionCwd, guestCwd),

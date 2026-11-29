@@ -18,7 +18,7 @@ In the app, create a workspace, turn on **Sandbox**, and pick a project folder, 
 | Surface | Default | Change it |
 |---|---|---|
 | Files | Only the workspace folder is mounted. `read`, `edit`, `write`, `ls`, `find`, and `grep` refuse a path outside it. | Pick another folder |
-| Secret files | Hidden from the mount: `.ssh`, `.aws`, `.config/gcloud`, `.pi`, `.kube`, `.env*`, `.npmrc`, `.git-credentials`, `.docker/config.json`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx` | Keep secrets outside the project |
+| Secret files | Hidden from the mount, the same credentials the file editor refuses to open for editing: anywhere, `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.pi`, `.env*` (but not `.env.example`, `.env.sample`, `.env.template`), `.envrc`, `.npmrc`, `.netrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `auth.json`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`; under the home, also `~/.docker`, `~/.password-store`, `~/.config/gh`, `~/.config/gcloud`, `~/.config/op`, `~/.local/share/keyrings`, and the Claude, Cargo, RubyGems, Terraform, and Vault logins. Oppi's data folder (`~/.config/oppi` or `OPPI_DATA_DIR`) and Pi's agent folder (`~/.pi` or `PI_CODING_AGENT_DIR`) are hidden whole when the workspace folder contains them. | Keep secrets outside the project |
 | `bash` | Runs in the VM, in the mounted folder | |
 | Network | All HTTP and TLS egress is allowed until you edit **Allowed Hosts** | [Network access](#network-access) |
 | Provider keys | Never in the VM. Model calls run on the host. | Use `sandboxConfig.env` for non-secret values such as `PATH`, never credentials |

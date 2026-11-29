@@ -31,9 +31,7 @@ import {
   fileEditTargetForOwner,
   type FileEditOwnerResult,
   type FileEditOwnerSources,
-  hasHomeCredentialName,
   hostFileEditTarget,
-  isCredentialPath,
   isInWorkspaceCheckout,
   oppiFileEditTarget,
   piFileEditTarget,
@@ -41,6 +39,7 @@ import {
   resolveFileEditOwner,
   workspaceFileEditTarget,
 } from "../file-edit-owner.js";
+import { hasHomeCredentialName, isCredentialPath } from "../credential-paths.js";
 import { decodeWorkspaceRoutePath, getContentType } from "../file-serving-policy.js";
 import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";

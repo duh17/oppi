@@ -32,10 +32,15 @@
 
 import { lstat, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isWorkspaceEditorTextPath } from "./file-serving-policy.js";
 import { LAYOUT_FILE_NAME, LAYOUTS_FOLDER } from "./layout-validation.js";
+import {
+  hasHomeCredentialName,
+  isCredentialPath,
+  type ProtectedRoots,
+} from "./credential-paths.js";
 import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
 import { piAgentCreatesIn, piAgentEditablePath } from "./pi-agent-files.js";
 import { OPPI_PROMPTS_DIRECTORY, oppiPromptEditablePath } from "./oppi-prompt-texts.js";
@@ -109,69 +114,8 @@ export interface FileEditConfinement {
 }
 
 /**
- * The credentials part of the refusal list (`isCredentialPath`): never edited,
- * and left out of an export (`EXCLUDE_CREDENTIALS_HEADER`). Credential, key, and
- * token stores under the home (the set the sandbox hides, and more), matched
- * home-relative and case-folded (macOS volumes are usually case-insensitive).
- */
-const CREDENTIAL_HOME_PATHS = [
-  ".ssh",
-  ".aws",
-  ".azure",
-  ".gnupg",
-  ".kube",
-  ".docker",
-  ".password-store",
-  ".git-credentials",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-  ".pgpass",
-  ".config/gh",
-  ".config/gcloud",
-  ".config/op",
-  ".local/share/keyrings",
-];
-
-/** Key-store folder names refused anywhere in the path. */
-const CREDENTIAL_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".kube"]);
-
-/**
- * Credential file names refused anywhere, in a checkout too: env files (but
- * not the `.example`, `.sample`, and `.template` copies a repository commits),
- * `.netrc` and `.npmrc`, auth stores (`auth.json`, `mcp-auth.json`), and key
- * material.
- */
-const CREDENTIAL_FILE_NAME =
-  /^(?:\.env(?:\.(?!(?:example|sample|template)$).*)?|\.envrc|\.netrc|\.npmrc|(?:.*[-_.])?auth\.json|.*\.(?:pem|key|p12|pfx))$/;
-
-/**
- * Names that hold credentials in the home folder but are ordinary files in a
- * repository (a design system's `tokens.json`, docs in `secrets.md`, a
- * `credentials.ts` module): refused only outside every workspace checkout
- * (`hasHomeCredentialName`).
- */
-const HOME_CREDENTIAL_FILE_NAME =
-  /^(?:\.?credentials(?:\.[a-z0-9]+)*|secrets?\.[a-z0-9]+|.*tokens?\.json)$/;
-
-/** Pi's config files that can hold literal API keys and headers, by agent-relative name. */
-const AGENT_DIR_CREDENTIALS = new Set(["models.json", "mcp.json"]);
-
-/**
- * Oppi's own secrets in its data directory, by top-level name: the config
- * (auth tokens) and its copies, the identity, ssh, TLS, and iroh keys, the
- * server's environment file, and anything named a backup (`backups`, which
- * migrations fill with copies of the config, and an archive folder such as
- * `runtime-backups`), since a backup can hold any of them. The rest of the
- * directory (worktrees, sandbox mounts, Skills, prompts) reads like any other
- * file.
- */
-const DATA_DIR_CREDENTIALS =
-  /^(?:config\.json.*|users\.json.*|identity_ed25519.*|env|ssh|tls|iroh|.*backup.*)$/;
-
-/**
  * Directories and files under the home that never edit as host files besides
- * the credentials, matched like them. Only editor text types reach this list
+ * the credentials (`isCredentialPath`), matched like them. Only editor text types reach this list
  * (`isWorkspaceEditorTextPath`), so extensionless dotfiles such as `.zshrc`
  * and `.gitconfig` are already read-only; these are the places where a
  * `.json`, `.toml`, `.sh`, `.py`, or `.js` file runs code the next time
@@ -251,44 +195,6 @@ const PROTECTED_FILE_NAME = /^(?:(?:site|user)customize\.py|\.?bunfig\.toml)$/;
 
 function isUnder(rel: string, prefix: string): boolean {
   return rel === prefix || rel.startsWith(`${prefix}/`);
-}
-
-/** Canonical roots refused as host files besides the fixed list. */
-export interface ProtectedRoots {
-  home: string;
-  dataDir: string | null;
-  agentDir: string | null;
-}
-
-/**
- * Whether a path is a credential wherever it is: a key or env file, a key
- * store folder, a credential store under the home, or one of Oppi's or Pi's
- * own secrets. The owner reads one like any file; it never edits as a host
- * file, and an export's read leaves it out, asked about the name the request
- * used and again after symlinks, so a link to a credential is left out too.
- * Outside every checkout, `hasHomeCredentialName` adds more.
- */
-export function isCredentialPath(absolutePath: string, roots: ProtectedRoots): boolean {
-  if (roots.dataDir && isPathWithinRoot(absolutePath, roots.dataDir)) {
-    const top = toPosix(relative(roots.dataDir, absolutePath)).toLowerCase().split("/")[0];
-    if (DATA_DIR_CREDENTIALS.test(top)) return true;
-  }
-  if (roots.agentDir && isPathWithinRoot(absolutePath, roots.agentDir)) {
-    const rel = toPosix(relative(roots.agentDir, absolutePath)).toLowerCase();
-    if (AGENT_DIR_CREDENTIALS.has(rel)) return true;
-  }
-  const rel = toPosix(relative(roots.home, absolutePath)).toLowerCase();
-  const segments = rel.split("/");
-  return (
-    CREDENTIAL_HOME_PATHS.some((path) => isUnder(rel, path)) ||
-    segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
-    CREDENTIAL_FILE_NAME.test(segments[segments.length - 1] ?? "")
-  );
-}
-
-/** Whether a file's name is a credential in the home folder (`HOME_CREDENTIAL_FILE_NAME`). */
-export function hasHomeCredentialName(absolutePath: string): boolean {
-  return HOME_CREDENTIAL_FILE_NAME.test(basename(absolutePath).toLowerCase());
 }
 
 /**

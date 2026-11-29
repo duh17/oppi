@@ -7,13 +7,16 @@
  */
 
 import { chmodSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, posix, relative, resolve, sep } from "node:path";
 import type { CreateHttpHooksOptions, CreateHttpHooksResult } from "@earendil-works/gondolin";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isCredentialPath, type ProtectedRoots } from "./credential-paths.js";
 import type { Workspace } from "./types.js";
 import { GUEST_WORKSPACE, type GondolinVm, type ReadonlyMount } from "./gondolin-ops.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
+import { canonicalRealPath, isPathWithinRoot } from "./path-utils.js";
 
 /** Stop an idle sandbox workspace VM after 15 minutes with no busy session. */
 export const WORKSPACE_VM_IDLE_TEARDOWN_MS = 15 * 60 * 1000;
@@ -42,48 +45,51 @@ export type VmFactory = (
   options: VmFactoryOptions,
 ) => Promise<GondolinVm & { close(): Promise<void> }>;
 
-const DEFAULT_SHADOW_PATHS = [
-  "/.env",
-  "/.env.local",
-  "/.env.development",
-  "/.env.production",
-  "/.envrc",
-  "/.npmrc",
-  "/.pypirc",
-  "/.netrc",
-  "/.aws",
-  "/.azure",
-  "/.config/gcloud",
-  "/.gnupg",
-  "/.ssh",
-  "/.pi",
-  "/.git-credentials",
-  "/.kube",
-  "/.docker/config.json",
-  "/.pgpass",
-];
+/** Whether a mount hides a path, given relative to the mount root (`/`, `/src/a.ts`). */
+export type SandboxMountShadow = (ctx: { path: string }) => boolean;
 
-const DEFAULT_SHADOW_FILE_NAMES = new Set([
-  ".env",
-  ".envrc",
-  ".npmrc",
-  ".pypirc",
-  ".netrc",
-  ".git-credentials",
-  ".pgpass",
-]);
-const DEFAULT_SHADOW_DIR_NAMES = new Set([".aws", ".azure", ".gnupg", ".ssh", ".pi", ".kube"]);
-
-// Prefix-closed at the mount root; basename/segment rules still hide the same
-// names anywhere under the mount. Case is folded first so `/.CONFIG/gcloud/...`
-// and `/.SSH` match the path list, not only exact case.
-function matchesShadowedPath(ctx: { path: string }): boolean {
-  const p = ctx.path;
-  for (const shadow of DEFAULT_SHADOW_PATHS) {
-    const normalized = shadow.toLowerCase();
-    if (p === normalized || p.startsWith(`${normalized}/`)) return true;
+/**
+ * The shadow of a mount rooted at `hostRoot`, which hides from the guest:
+ *
+ * - every credential the file editor refuses (`isCredentialPath`), asked about the path's host
+ *   location, so a workspace at `~/.config` hides `/gh` and `/gcloud`;
+ * - every `.pi` folder: a project's Pi resources load on the host;
+ * - Oppi's data directory (`~/.config/oppi`, or `OPPI_DATA_DIR`) and Pi's agent directory
+ *   (`~/.pi`, or `PI_CODING_AGENT_DIR`), whole, when the mount contains them. Besides their
+ *   credentials they hold the config, extensions, and Skills the host loads. A mount inside one
+ *   (a managed worktree or sandbox folder in the data directory) gets nothing extra.
+ *
+ * The VM's mounts, the sandbox `ls` filter (`GondolinVm.hidesWorkspacePath`), and the extension
+ * check `guestWritable` all use this one rule. Roots resolve once, when the shadow is made; case
+ * is folded, as macOS volumes usually are case-insensitive.
+ */
+export function sandboxMountShadow(hostRoot: string): SandboxMountShadow {
+  const root = canonicalRealPath(hostRoot) ?? resolve(hostRoot);
+  const home = canonicalRealPath(homedir()) ?? homedir();
+  const dataDir = resolve(process.env.OPPI_DATA_DIR?.trim() || join(home, ".config", "oppi"));
+  const agentDir = resolve(getAgentDir());
+  const roots: ProtectedRoots = {
+    home,
+    dataDir: canonicalRealPath(dataDir),
+    agentDir: canonicalRealPath(agentDir),
+  };
+  const stateFolders = new Set<string>();
+  for (const folder of [join(home, ".config", "oppi"), join(home, ".pi"), dataDir, agentDir]) {
+    // Both where the folder sits and where a symlink there points.
+    for (const candidate of [folder, canonicalRealPath(folder)]) {
+      if (!candidate || !isPathWithinRoot(candidate, root)) continue;
+      stateFolders.add(relative(root, candidate).split(sep).join("/").toLowerCase());
+    }
   }
-  return false;
+  return ({ path }) => {
+    const rel = posix.normalize(`/${path}`).slice(1);
+    const folded = rel.toLowerCase();
+    for (const folder of stateFolders) {
+      if (folder === "" || folded === folder || folded.startsWith(`${folder}/`)) return true;
+    }
+    if (folded.split("/").includes(".pi")) return true;
+    return isCredentialPath(join(root, rel), roots);
+  };
 }
 
 /** Guest path where Pi discovers selected skills. Must stay under workspace `.pi/skills`. */
@@ -164,27 +170,6 @@ function sandboxSkillMounts(hostCwd: string, guestWorkspacePath: string): Readon
     }
     return [{ hostPath, guestPath: posix.join(guestWorkspacePath, ".pi", "skills", name) }];
   });
-}
-
-export function shouldShadowSandboxWorkspacePath(ctx: { op: string; path: string }): boolean {
-  const normalized = posix
-    .normalize(ctx.path.startsWith("/") ? ctx.path : `/${ctx.path}`)
-    .toLowerCase();
-  if (matchesShadowedPath({ ...ctx, path: normalized })) return true;
-  if (normalized.endsWith("/.docker/config.json")) return true;
-
-  const segments = normalized.split("/").filter(Boolean);
-  if (segments.some((segment) => DEFAULT_SHADOW_DIR_NAMES.has(segment))) return true;
-
-  const name = posix.basename(normalized);
-  return (
-    DEFAULT_SHADOW_FILE_NAMES.has(name) ||
-    name.startsWith(".env.") ||
-    name.endsWith(".pem") ||
-    name.endsWith(".key") ||
-    name.endsWith(".p12") ||
-    name.endsWith(".pfx")
-  );
 }
 
 export interface VmSecretDefinition {
@@ -305,8 +290,9 @@ export async function defaultVmFactory(
 
   // Build VFS mounts: workspace + the read-only Skill directories
   const workspaceGuestPath = options.guestWorkspacePath ?? GUEST_WORKSPACE;
+  const workspaceShadow = sandboxMountShadow(options.hostCwd);
   const workspaceProvider = new ShadowProvider(new RealFSProvider(options.hostCwd), {
-    shouldShadow: shouldShadowSandboxWorkspacePath,
+    shouldShadow: workspaceShadow,
     writeMode: "deny",
   });
 
@@ -326,7 +312,7 @@ export async function defaultVmFactory(
     // Skill directories hide the same secret-bearing names the workspace does: a Skill
     // folder can hold `.env` or a key, or be the workspace root itself.
     mounts[guestPath] = new ShadowProvider(new ReadonlyProvider(new RealFSProvider(hostPath)), {
-      shouldShadow: shouldShadowSandboxWorkspacePath,
+      shouldShadow: sandboxMountShadow(hostPath),
       writeMode: "deny",
     });
   }
@@ -350,7 +336,10 @@ export async function defaultVmFactory(
   const shellProbe = await vm.exec(["/bin/sh", "-lc", "command -v bash || true"]);
   const shellPath = shellProbe.stdout.trim() || "/bin/sh";
 
-  return Object.assign(vm, { shellPath });
+  return Object.assign(vm, {
+    shellPath,
+    hidesWorkspacePath: (path: string) => workspaceShadow({ path }),
+  });
 }
 
 const log = createLogger({ base: { component: "gondolin_manager" } });

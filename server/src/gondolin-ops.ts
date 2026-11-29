@@ -53,6 +53,11 @@ export interface GondolinVm {
    * VM. Every session on the VM presents Skills from this list, whoever booted it.
    */
   readonly skillMounts?: readonly ReadonlyMount[];
+  /**
+   * Whether the workspace mount hides a path, given relative to the mount root: the VM's own
+   * shadow (`sandboxMountShadow`), set when it boots. Absent on a VM that hides nothing.
+   */
+  readonly hidesWorkspacePath?: (mountPath: string) => boolean;
 }
 
 export interface ReadonlyMount {
@@ -385,15 +390,15 @@ function guestPosixRelative(guestPath: string, guestWorkspace: string): string {
 
 /**
  * Guest ls through vm.fs.listDir/stat. Paths must stay inside the workspace
- * mount. Shadowed secret names are hidden. Host remount is not used.
+ * mount. What the VM's mount hides (`vm.hidesWorkspacePath`) is answered as
+ * missing, by name too. Host remount is not used.
  */
 export function createSandboxLsOps(
   vm: GondolinVm,
   localCwd: string,
   guestWorkspace: string = GUEST_WORKSPACE,
-  options: { shouldShadow?: (posixPath: string) => boolean } = {},
 ): LsOperations {
-  const shouldShadow = options.shouldShadow ?? (() => false);
+  const shouldShadow = vm.hidesWorkspacePath ?? (() => false);
   const listDir = vm.fs.listDir?.bind(vm.fs);
   const statFs = vm.fs.stat?.bind(vm.fs);
 
