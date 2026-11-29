@@ -46,7 +46,7 @@ enum ChatTimelineChromeStyle: Equatable {
     /// on the background, and work folded into a hugging "Worked · N steps" pill.
     case conversation
 
-    /// Chat uses the messaging layout; Full and Compact keep the transcript.
+    /// Chat uses the messaging layout; Full keeps the transcript.
     static func `for`(_ style: AppPreferences.ChatDisplay.Style) -> Self {
         style == .chat ? .conversation : .standard
     }
@@ -87,23 +87,14 @@ enum ChatTimelineChromeStyle: Equatable {
         }
     }
 
-    /// Folded work row: a full-width strip, or a leading pill that hugs its
-    /// text and sits inside the 44 pt touch row.
-    var workLine: TimelineChromeSurface {
-        switch self {
-        case .standard:
-            TimelineChromeSurface(
-                shape: .roundedRect(radius: TimelineBubbleStyle.bubbleCornerRadius, curve: .continuous),
-                padding: NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
-            )
-        case .conversation:
-            TimelineChromeSurface(
-                shape: .capsule,
-                padding: NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12),
-                margins: NSDirectionalEdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
-            )
-        }
-    }
+    /// The folded work row. Only Chat folds work, so this is the one work-row
+    /// surface: a leading pill that hugs its text and sits inside the 44 pt
+    /// touch row.
+    static let workPill = TimelineChromeSurface(
+        shape: .capsule,
+        padding: NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12),
+        margins: NSDirectionalEdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
+    )
 
     /// Widest a user bubble may be in a row this wide; nil spans the row.
     /// The 620 pt cap keeps wide (iPad, landscape) bubbles readable.
@@ -126,45 +117,23 @@ enum ChatTimelineChromeStyle: Equatable {
         }
     }
 
-    /// Work row colors. Standard strips use translucent accent fills to stay
-    /// in the tool-row family (`userMessageBg` is opaque in shipped themes,
-    /// so matching it read as a second user bubble). The conversation pill
-    /// is neutral beside the reply prose; only live work tints it.
-    func workLineColors(
+    /// Work pill colors. The pill is neutral beside the reply prose; only live
+    /// work tints it.
+    static func workPillColors(
         for workLine: QuietTimelineWorkLine,
         isHighlighted: Bool,
         palette: ThemePalette
-    ) -> (fill: UIColor, foreground: UIColor, border: UIColor) {
+    ) -> (fill: UIColor, foreground: UIColor) {
         let accent = palette.ui.blue
-        let foreground = workLine.isLive ? accent : palette.ui.fgDim
-        switch self {
-        case .conversation:
-            let fill: UIColor
-            if isHighlighted {
-                fill = palette.ui.fgDim.withAlphaComponent(0.22)
-            } else if workLine.isLive {
-                fill = accent.withAlphaComponent(0.14)
-            } else {
-                fill = palette.ui.bgHighlight
-            }
-            return (fill: fill, foreground: foreground, border: .clear)
-        case .standard:
-            let fillAlpha: CGFloat
-            if isHighlighted {
-                fillAlpha = 0.30
-            } else if workLine.isLive {
-                fillAlpha = 0.16
-            } else if workLine.isExpanded {
-                fillAlpha = 0.13
-            } else {
-                fillAlpha = 0.11
-            }
-            return (
-                fill: accent.withAlphaComponent(fillAlpha),
-                foreground: foreground,
-                border: accent.withAlphaComponent(workLine.isLive ? 0.45 : 0.25)
-            )
+        let fill: UIColor
+        if isHighlighted {
+            fill = palette.ui.fgDim.withAlphaComponent(0.22)
+        } else if workLine.isLive {
+            fill = accent.withAlphaComponent(0.14)
+        } else {
+            fill = palette.ui.bgHighlight
         }
+        return (fill: fill, foreground: workLine.isLive ? accent : palette.ui.fgDim)
     }
 
     private static let conversationCornerRadius: CGFloat = 18

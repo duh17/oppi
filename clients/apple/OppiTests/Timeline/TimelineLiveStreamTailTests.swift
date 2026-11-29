@@ -67,7 +67,7 @@ struct TimelineLiveStreamTailTests {
 
         func rowIDs(quiet: Bool, expanded: Set<String>) -> [String] {
             let rows = QuietTimelineProjection.make(
-                items: items, isQuiet: quiet, isBusy: true, expandedTurnIDs: expanded, displayStyle: .icons,
+                items: items, isQuiet: quiet, isBusy: true, expandedTurnIDs: expanded,
                 toolInspection: { item in
                     guard case .toolCall(_, let tool, _, let text, _, let error, let done) = item else { return nil }
                     return ToolContentDescriptorBuilder.inspect(tool: tool, outputPreview: text, isError: error, isDone: done,

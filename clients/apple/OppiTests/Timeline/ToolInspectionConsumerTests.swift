@@ -38,9 +38,8 @@ struct ToolInspectionConsumerTests {
         #expect(inspection.outlineSummary(argsSummary: "") == "Change document Sources/Example.swift")
         let projection = QuietTimelineProjection.make(items: reducer.items, isQuiet: true, isBusy: false,
             expandedTurnIDs: [], toolInspection: { reducer.toolInspection(for: $0) })
-        guard case .quietWork(let line) = projection.rows.first else { Issue.record("Missing work strip"); return }
+        guard case .quietWork(let line) = projection.rows.first else { Issue.record("Missing work pill"); return }
         #expect(line.buckets == [.init(kind: .edit, count: 1, editStats: .init(added: resultPatch ? 1 : 3, removed: 1))])
-        #expect(line.workSummary == (resultPatch ? "edit +1 −1" : "edit +3 −1"))
     }
 
     @Test func quietVisibilityUsesFactsAndResolvesEachFoldedToolOnce() {

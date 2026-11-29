@@ -543,7 +543,6 @@ func makeTimelineConfiguration(
     routeScope: SessionRouteScope? = nil,
     ownsTimelineProjection: Bool = false,
     quietModeEnabled: Bool = false,
-    workStripStyle: AppPreferences.ChatDisplay.WorkStripStyle = .icons,
     chromeStyle: ChatTimelineChromeStyle = .standard,
     sessionManager: ChatSessionManager? = nil,
     hasOlderServerPage: Bool = false,
@@ -589,7 +588,6 @@ func makeTimelineConfiguration(
         bottomOverlap: bottomOverlap,
         ownsTimelineProjection: ownsTimelineProjection,
         quietModeEnabled: quietModeEnabled,
-        workStripStyle: workStripStyle,
         chromeStyle: chromeStyle,
         sessionManager: sessionManager
     )

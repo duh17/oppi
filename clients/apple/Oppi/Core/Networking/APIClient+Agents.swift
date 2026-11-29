@@ -115,6 +115,8 @@ extension APIClient {
         context: AgentContext?,
         model: String?,
         thinkingLevel: ThinkingLevel?,
+        chatStyle: AgentChatStyle? = nil,
+        previouslyHadChatStyle: Bool = false,
         launchConstraints: AgentLaunchConstraints? = nil,
         previouslyHadLaunchConstraints: Bool = false,
         expectedVersion: Int? = nil
@@ -130,10 +132,40 @@ extension APIClient {
                 capabilities: capabilities,
                 context: context,
                 sessionDefaults: .init(model: model, thinkingLevel: thinkingLevel),
+                chatStyle: chatStyle,
+                includesChatStyle: chatStyle != nil || previouslyHadChatStyle,
                 launchConstraints: launchConstraints,
                 includesLaunchConstraints: launchConstraints != nil
                     || previouslyHadLaunchConstraints
             ),
+            as: AgentResponse.self
+        ).agent
+    }
+
+    /// One Agent's chat style, or none for the app's own Style setting, leaving
+    /// the rest of its definition alone.
+    func setAgentChatStyle(
+        agentId: String,
+        chatStyle: AgentChatStyle?,
+        expectedVersion: Int? = nil
+    ) async throws -> StoredAgentDefinition {
+        struct Patch: Encodable {
+            let chatStyle: AgentChatStyle?
+
+            private enum CodingKeys: String, CodingKey { case chatStyle }
+
+            // None must reach the server as an explicit null (which clears the
+            // Agent's own style), not as an omitted field.
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encodeNullable(chatStyle, forKey: .chatStyle)
+            }
+        }
+        let encodedAgentId = try percentEncodePathSegment(agentId)
+        let query = expectedVersion.map { "?expectedVersion=\($0)" } ?? ""
+        return try await patch(
+            "/agents/\(encodedAgentId)\(query)",
+            body: Patch(chatStyle: chatStyle),
             as: AgentResponse.self
         ).agent
     }
@@ -391,6 +423,8 @@ private struct NativeAgentUpdateBody: Encodable {
     let capabilities: AgentCapabilities?
     let context: AgentContext?
     let sessionDefaults: SessionDefaults
+    let chatStyle: AgentChatStyle?
+    let includesChatStyle: Bool
     let launchConstraints: AgentLaunchConstraints?
     let includesLaunchConstraints: Bool
 
@@ -412,7 +446,7 @@ private struct NativeAgentUpdateBody: Encodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, description, instructions, capabilities, context, sessionDefaults, launchConstraints
+        case name, description, instructions, capabilities, context, sessionDefaults, chatStyle, launchConstraints
     }
 
     func encode(to encoder: Encoder) throws {
@@ -423,6 +457,12 @@ private struct NativeAgentUpdateBody: Encodable {
         try container.encodeNullable(capabilities.map(Capabilities.init), forKey: .capabilities)
         try container.encodeNullable(context.map(Context.init), forKey: .context)
         try container.encode(sessionDefaults, forKey: .sessionDefaults)
+        // Sent only when the Agent has or gets a style, so a server that predates
+        // the field still takes every other edit; null goes back to following the
+        // app setting.
+        if includesChatStyle {
+            try container.encodeNullable(chatStyle, forKey: .chatStyle)
+        }
         if includesLaunchConstraints {
             try container.encodeNullable(launchConstraints.map(LaunchConstraints.init), forKey: .launchConstraints)
         }

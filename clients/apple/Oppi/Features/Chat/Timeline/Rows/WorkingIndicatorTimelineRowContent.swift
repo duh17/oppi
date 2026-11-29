@@ -23,11 +23,10 @@ struct WorkingIndicatorTimelineRowConfiguration: UIContentConfiguration {
 
 /// The running turn's folded work, carried by the working row: its time and
 /// steps sit at the trailing end, and a tap opens or closes its steps exactly as
-/// the line's own pill or strip does. Once the turn ends, the line draws as that
-/// pill or strip again.
+/// the line's own pill does. Once the turn ends, the line draws as that pill
+/// again.
 struct WorkingRowWork {
     let workLine: QuietTimelineWorkLine
-    let chromeStyle: ChatTimelineChromeStyle
     let onTap: () -> Void
 }
 
@@ -260,41 +259,25 @@ final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {
         chevronView.tintColor = palette.ui.fgDim
         workButton.isAccessibilityElement = true
         workButton.accessibilityIdentifier = line.id
-        let workWords = switch work.chromeStyle {
-        case .conversation: line.conversationDetail(now: now)
-        case .standard: line.wordsSummary(now: now)
-        }
+        let workWords = line.conversationDetail(now: now)
         workButton.accessibilityLabel = [workingLabel.text, workWords].compactMap(\.self).joined(separator: ", ")
         workButton.accessibilityValue = "Working, \(line.accessibilityValue)"
         workButton.accessibilityHint = "Shows or hides work for this turn"
         workButton.accessibilityTraits = line.isExpanded ? [.button, .selected] : [.button]
     }
 
-    /// What the work line's pill or strip says after its verb, in the row's dim
-    /// style: the time and steps (`11s · 2 steps`), or a strip's own summary
-    /// (icons or words) and time.
+    /// What the work pill says after its verb, in the row's dim style: the time
+    /// and steps (`11s · 2 steps`).
     static func workDetail(
         for work: WorkingRowWork,
         foreground: UIColor,
         font: UIFont,
         now: Date
     ) -> NSAttributedString {
-        let line = work.workLine
-        let plain: (String) -> NSAttributedString = {
-            NSAttributedString(string: $0, attributes: [.font: font, .foregroundColor: foreground])
-        }
-        switch work.chromeStyle {
-        case .conversation:
-            return plain(line.conversationDetail(now: now) ?? "")
-        case .standard:
-            let duration = line.durationString(now: now)
-            guard !line.isThinkingOnly else { return plain(duration ?? "") }
-            let result = NSMutableAttributedString(attributedString: line.displayStyle == .icons
-                ? QuietWorkLineTimelineRowContentView.iconSummary(for: line, foreground: foreground, font: font)
-                : QuietWorkLineTimelineRowContentView.wordsSummary(for: line, foreground: foreground, font: font))
-            if let duration { result.append(plain(" · \(duration)")) }
-            return result
-        }
+        NSAttributedString(
+            string: work.workLine.conversationDetail(now: now) ?? "",
+            attributes: [.font: font, .foregroundColor: foreground]
+        )
     }
 
     /// The time after the text ticks each second while the row is on screen.

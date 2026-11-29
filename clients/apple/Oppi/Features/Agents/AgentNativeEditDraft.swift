@@ -44,9 +44,9 @@ final class AgentNativeEditDraft {
     var instructionText: String
     var model: String
     var thinkingLevel: ThinkingLevel?
-    /// This device's chat style for the Agent's sessions; nil follows
-    /// Settings → Chat → Style. Never sent to the server.
-    var chatStyle: AppPreferences.ChatDisplay.Style?
+    /// The Agent's chat style, saved on its definition; nil follows
+    /// Settings → Chat → Style.
+    var chatStyle: AgentChatStyle?
 
     /// The Pi tools this Agent's sessions start with, as Pi's `defaultTools` names them.
     /// `toolsAll` follows the server's Pi Tools setting; otherwise `selectedTools` is that set,
@@ -113,9 +113,7 @@ final class AgentNativeEditDraft {
         instructionText = definition.instructions?.text ?? ""
         model = defaults?.model ?? ""
         thinkingLevel = defaults?.thinkingLevel
-        chatStyle = connection.currentServerId.flatMap {
-            AppPreferences.ChatDisplay.agentStyle(serverId: $0, agentId: agent.id)
-        }
+        chatStyle = definition.chatStyle
         toolsAll = capabilities?.tools == nil
         selectedTools = Set(capabilities?.tools ?? [])
         storedOrder = capabilities?.tools ?? []
@@ -477,8 +475,8 @@ final class AgentNativeEditDraft {
 
     // MARK: Saving
 
-    /// Sends the definition, then keeps the chat style on this device.
-    /// Nil when the save failed; `error` says why.
+    /// Sends the definition, chat style included. Nil when the save failed;
+    /// `error` says why.
     func save(apiClient: APIClient?) async -> StoredAgentDefinition? {
         guard let apiClient else {
             error = "Server is offline"
@@ -499,6 +497,8 @@ final class AgentNativeEditDraft {
                 context: resolvedContext,
                 model: model.managementNilIfBlank,
                 thinkingLevel: thinkingLevel,
+                chatStyle: chatStyle,
+                previouslyHadChatStyle: agent.definition.chatStyle != nil,
                 launchConstraints: resolvedLaunchConstraints,
                 previouslyHadLaunchConstraints: agent.definition.launchConstraints != nil,
                 // The version this form opened: a prompt edited in the editor
@@ -506,7 +506,9 @@ final class AgentNativeEditDraft {
                 expectedVersion: agent.version
             )
             if let serverId = connection.currentServerId {
-                AppPreferences.ChatDisplay.setAgentStyle(chatStyle, serverId: serverId, agentId: agent.id)
+                // The saved definition is the server's answer: an open chat of this
+                // Agent follows it without another read.
+                AgentChatStyleDirectory.remember(updated, serverId: serverId)
             }
             return updated
         } catch {

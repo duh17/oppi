@@ -48,7 +48,7 @@ import os
 /// `CHAT_ROUTES_TRACE_FILE=<path>` appends the trace events in that file (a JSON array, the
 /// `trace` of `oppi session trace --json`) after the fixture rows, so the chat shows a real session.
 /// `CHAT_ROUTES_THEME_FILE=<path>` imports that theme JSON and shows the chat in it.
-/// `CHAT_ROUTES_CHAT_STYLE=chat|full|compact` picks the Chat style.
+/// `CHAT_ROUTES_CHAT_STYLE=chat|full` picks the Settings → Chat → Style the chat draws in.
 /// `CHAT_ROUTES_QUEUE=followup` queues one follow-up; the `chatRoutes.queueFollowUp` control queues
 /// one later, as a busy-time send does (the chat never connects, so the composer cannot send).
 /// `CHAT_ROUTES_LIVE_WORK=1` ends the timeline on a running tool call (with `CHAT_ROUTES_STATUS=busy`,

@@ -620,12 +620,11 @@ extension ChatTimelineController {
                 cell.contentConfiguration = WorkingIndicatorTimelineRowConfiguration(
                     modelId: currentModel,
                     surface: currentExtensionSurface,
-                    work: WorkingRowWork(workLine: workLine, chromeStyle: chromeStyle, onTap: onTap)
+                    work: WorkingRowWork(workLine: workLine, onTap: onTap)
                 )
             } else {
                 cell.contentConfiguration = QuietWorkLineTimelineRowConfiguration(
                     workLine: workLine,
-                    chromeStyle: chromeStyle,
                     onTap: onTap
                 )
             }

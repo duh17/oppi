@@ -117,7 +117,7 @@ A custom theme is used exactly as written, so check these rules yourself:
 | | `thinkingText` | Thinking-block body |
 | User and assistant | `userMessageBg` | User card fill (the only elevated chat card) |
 | | `userMessageText` | User card text |
-| | `assistantMessageBg` | Optional assistant fill in the **Full** and **Compact** styles. Omit or empty: no fill |
+| | `assistantMessageBg` | Optional assistant fill in the **Full** style. Omit or empty: no fill |
 | | `userMessageAccent` | Optional 3 pt strip on the leading edge of the user card. Omit or empty: no strip |
 | Tool state | `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` | Tool row while running, after success, after failure |
 | | `toolTitle` | Tool name |

@@ -50,6 +50,8 @@ export interface AgentDefinitionSummary {
     model?: string;
     thinkingLevel?: NonNullable<AgentDefinition["sessionDefaults"]>["thinkingLevel"];
   };
+  /** The Agent's chat style; omitted follows the app's own Style setting. */
+  chatStyle?: AgentDefinition["chatStyle"];
   status: AgentDefinitionStatus;
   version: number;
   createdAt: number;
@@ -128,6 +130,7 @@ const AGENT_DEFINITION_KEYS = new Set([
   "description",
   "instructions",
   "sessionDefaults",
+  "chatStyle",
   "capabilities",
   "context",
   "launchConstraints",
@@ -739,6 +742,7 @@ export function agentSummary(agent: StoredAgentDefinition): AgentDefinitionSumma
       ? { launchConstraints: agent.definition.launchConstraints }
       : {}),
     ...(sessionDefaults ? { sessionDefaults } : {}),
+    ...(agent.definition.chatStyle ? { chatStyle: agent.definition.chatStyle } : {}),
     status: agent.status,
     version: agent.version,
     createdAt: agent.createdAt,
@@ -803,6 +807,7 @@ export function validateAgentDefinition(input: unknown): AgentDefinition {
   const capabilities = validateCapabilities(input.capabilities);
   const context = validateContext(input.context);
   const sessionDefaults = validateSessionDefaults(input.sessionDefaults);
+  const chatStyle = validateChatStyle(input.chatStyle);
   const launchConstraints = validateLaunchConstraints(input.launchConstraints);
 
   return {
@@ -813,6 +818,7 @@ export function validateAgentDefinition(input: unknown): AgentDefinition {
     ...(capabilities !== undefined ? { capabilities } : {}),
     ...(context !== undefined ? { context } : {}),
     ...(sessionDefaults !== undefined ? { sessionDefaults } : {}),
+    ...(chatStyle !== undefined ? { chatStyle } : {}),
     ...(launchConstraints !== undefined ? { launchConstraints } : {}),
   };
 }
@@ -857,6 +863,7 @@ function mergeAgentDefinition(current: AgentDefinition, patch: unknown): AgentDe
   removeNullValue(merged, "capabilities");
   removeNullValue(merged, "context");
   removeNullValue(merged, "sessionDefaults");
+  removeNullValue(merged, "chatStyle");
   removeNullValue(merged, "launchConstraints");
   if (isRecord(merged.capabilities)) removeNullValues(merged.capabilities);
   if (isRecord(merged.context)) removeNullValues(merged.context);
@@ -973,6 +980,14 @@ function validateSessionDefaults(value: unknown): AgentDefinition["sessionDefaul
       : {}),
     ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
   };
+}
+
+function validateChatStyle(value: unknown): AgentDefinition["chatStyle"] | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "full" && value !== "chat") {
+    throw new Error("chatStyle must be full or chat");
+  }
+  return value;
 }
 
 function validateLaunchConstraints(

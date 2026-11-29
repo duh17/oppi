@@ -1,7 +1,7 @@
 import UIKit
 
-/// Settings > Chat: motion, the busy animation, the chat style and its work
-/// strip, the Top Bar page, and Quick Comments. Values are
+/// Settings > Chat: motion, the busy animation, the chat style and its pill,
+/// the Top Bar page, and Quick Comments. Values are
 /// `AppPreferences.ChatDisplay` / `.ChatTopBar`, which open chats observe, so a
 /// change reaches them without reopening the chat. Everything here is saved on
 /// this device.
@@ -10,7 +10,7 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
     enum Item: Hashable, Sendable {
         case motion
         case spinnerStyle, spinnerPreview
-        case chatStyle, workStripStyle, workStripPreview, conversationPreview
+        case chatStyle, conversationPreview
         case topBar
         case quickComments
     }
@@ -73,13 +73,10 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         // Read every value so any change re-runs this pass.
         _ = settingInputs(SettingsCatalog.motion)
         _ = (AppPreferences.Appearance.spinnerStyle, AppPreferences.ChatDisplay.style)
-        _ = (AppPreferences.ChatDisplay.workStripStyle, AppPreferences.ChatTopBar.layout)
+        _ = AppPreferences.ChatTopBar.layout
         var style: [Item] = [.chatStyle]
-        switch chatStyle {
-        case .full: break
-        case .compact: style.append(contentsOf: [.workStripStyle, .workStripPreview])
-        case .chat: style.append(.conversationPreview)
-        }
+        // Chat folds work into a pill; Full has nothing to preview.
+        if chatStyle == .chat { style.append(.conversationPreview) }
         return [
             ListSection(.motion, footer: SettingsCatalog.motion.copy.footer, items: [.motion]),
             ListSection(
@@ -107,7 +104,6 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         case .motion: AnyHashable(settingInputs(SettingsCatalog.motion))
         case .spinnerStyle, .spinnerPreview: AnyHashable(AppPreferences.Appearance.spinnerStyle.rawValue)
         case .chatStyle: AnyHashable(chatStyle.rawValue)
-        case .workStripStyle, .workStripPreview: AnyHashable(AppPreferences.ChatDisplay.workStripStyle.rawValue)
         case .conversationPreview: AnyHashable(chatStyle.rawValue)
         case .topBar: AnyHashable(topBarLayout)
         case .quickComments: AnyHashable("")
@@ -121,7 +117,6 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         turnID: "settings-conversation-pill-preview",
         sourceItemIDs: [],
         buckets: [.init(kind: .read, count: 1), .init(kind: .tooling, count: 1)],
-        displayStyle: .icons,
         isExpanded: false,
         isLive: false,
         liveStartedAt: Date(timeIntervalSince1970: 0),
@@ -133,8 +128,6 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         switch style {
         case .full:
             String(localized: "Every tool call and thinking block stays in the transcript.")
-        case .compact:
-            String(localized: "Each turn's tool calls and thinking fold into one strip you tap to expand. Messages, asks, system events, cache misses, and audio stay visible.")
         case .chat:
             String(localized: "Your messages are bubbles and replies are cards. Each turn's tool calls and thinking fold into a pill you tap to expand.")
         }
@@ -205,9 +198,9 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
         switch item {
         case .motion, .spinnerStyle:
             collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
-        case .chatStyle, .workStripStyle:
+        case .chatStyle:
             collectionView.dequeueConfiguredReusableCell(using: segmentedRow, for: indexPath, item: item)
-        case .spinnerPreview, .workStripPreview, .conversationPreview:
+        case .spinnerPreview, .conversationPreview:
             collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
         case .topBar, .quickComments:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
@@ -226,58 +219,21 @@ final class SettingsChatViewController: ListScreenController<SettingsChatViewCon
                 AppPreferences.ChatDisplay.setStyle(style)
                 self?.setNeedsUpdateProperties()
             }
-        case .workStripStyle:
-            let current = AppPreferences.ChatDisplay.workStripStyle
-            cell.configure(
-                title: String(localized: "Work Strip"),
-                identifier: "settings.workStripStyle",
-                options: AppPreferences.ChatDisplay.WorkStripStyle.allCases.map { ($0.label, $0 == current) }
-            ) { [weak self] index in
-                let style = AppPreferences.ChatDisplay.WorkStripStyle.allCases[index]
-                AppPreferences.ChatDisplay.setWorkStripStyle(style)
-                self?.setNeedsUpdateProperties()
-            }
         default:
             break
         }
     }
 
-    /// The counts the Work Strip preview shows.
-    static let workStripSample = QuietTimelineWorkLine(
-        id: "settings-work-strip-preview",
-        turnID: "settings-work-strip-preview",
-        sourceItemIDs: [],
-        buckets: [
-            .init(kind: .read, count: 4),
-            .init(kind: .tooling, count: 7),
-            .init(kind: .write, count: 1),
-            .init(kind: .edit, count: 1, editStats: .init(added: 12, removed: 3)),
-        ],
-        displayStyle: .icons,
-        isExpanded: false,
-        isLive: true,
-        liveStartedAt: Date(timeIntervalSince1970: 0)
-    )
-
-    /// The real work strip and conversation pill, so the preview cannot drift
-    /// from the timeline's geometry.
+    /// The real work pill, so the preview cannot drift from the timeline's
+    /// geometry.
     private func configurePreview(_ cell: SettingsWorkPreviewCell, item: Item) {
         let value = SettingsStyle.current.value
         switch item {
         case .spinnerPreview:
             cell.configureSpinner(labelColor: value)
-        case .workStripPreview:
-            cell.configureWorkLine(
-                Self.workStripSample,
-                style: AppPreferences.ChatDisplay.workStripStyle,
-                caption: String(localized: "Live Preview"),
-                symbol: "rectangle.compress.vertical",
-                labelColor: value
-            )
         case .conversationPreview:
             cell.configureWorkLine(
                 Self.conversationSample,
-                chromeStyle: .conversation,
                 caption: String(localized: "Preview"),
                 symbol: "bubble.left.and.text.bubble.right",
                 labelColor: value
@@ -385,7 +341,7 @@ final class SettingsSegmentedRowCell: UICollectionViewListCell {
     }
 }
 
-/// The busy spinner and the work strip previews, drawn with the real timeline
+/// The busy spinner and the work pill preview, drawn with the real timeline
 /// views.
 final class SettingsWorkPreviewCell: UICollectionViewListCell {
     private let caption = UILabel()
@@ -473,8 +429,6 @@ final class SettingsWorkPreviewCell: UICollectionViewListCell {
 
     func configureWorkLine(
         _ workLine: QuietTimelineWorkLine,
-        style: AppPreferences.ChatDisplay.WorkStripStyle? = nil,
-        chromeStyle: ChatTimelineChromeStyle = .standard,
         caption text: String,
         symbol: String,
         labelColor: UIColor
@@ -484,11 +438,7 @@ final class SettingsWorkPreviewCell: UICollectionViewListCell {
         captionIcon.image = UIImage(systemName: symbol)
         captionIcon.tintColor = labelColor
         let row = QuietWorkLineTimelineRowContentView(
-            configuration: QuietWorkLineTimelineRowConfiguration(
-                workLine: workLine,
-                style: style,
-                chromeStyle: chromeStyle
-            )
+            configuration: QuietWorkLineTimelineRowConfiguration(workLine: workLine)
         )
         install(row, size: nil)
     }

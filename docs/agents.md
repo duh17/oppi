@@ -7,7 +7,7 @@ A session without an Agent is plain Pi: Pi's tools and prompt, with your Pi sett
 ## Create and edit an Agent
 
 - **In the app:** open **Agents** in the sidebar. Describe a new Agent in the list's composer ([Edit with Oppi](settings.md#edit-with-oppi)), or open an Agent and choose **Edit Agent**.
-- **From the host:** `oppi agent create`, `oppi agent update <agent>`, `oppi agent list`, and `oppi agent archive <agent>`. `oppi agent create --help` lists every flag.
+- **From the host:** `oppi agent create`, `oppi agent update <agent>`, `oppi agent list`, and `oppi agent archive <agent>`. `oppi agent create --help` lists every flag. `--chat-style full|chat` sets how its chats look; `--chat-style default` follows **Settings → Chat → Style** again.
 
 | Section | Sets |
 |---|---|
@@ -17,7 +17,7 @@ A session without an Agent is plain Pi: Pi's tools and prompt, with your Pi sett
 | **Tools** | What the Agent may do ([below](#tools)) |
 | **Context** | **Read AGENTS.md** (on) and **Read past sessions** (off) |
 | **Launch Constraints** | The engine, runtime, and workspaces it may start in ([below](#launch-constraints)) |
-| **Chat Style** | How its chats look on this device: **Full**, **Compact**, **Chat**, or the app setting |
+| **Chat Style** | How its chats look: **Full**, **Chat**, or the app setting. Saved on the Agent, so every device and `oppi agent create --chat-style chat` agree |
 
 ### Tools
 

@@ -62,7 +62,7 @@ struct BuiltInToolFactsTests {
         let projection = QuietTimelineProjection.make(items: reducer.items, isQuiet: true, isBusy: false,
             expandedTurnIDs: [], toolInspection: { reducer.toolInspection(for: $0) })
         guard case .quietWork(let line) = projection.rows.first else { Issue.record("Expected edit bucket"); return }
-        #expect(line.workSummary == "edit +2 −1")
+        #expect(line.buckets == [.init(kind: .edit, count: 1, editStats: .init(added: 2, removed: 1))])
     }
 
     @Test func oldServerAskSettlesOnceLiveAndAfterReload() throws {

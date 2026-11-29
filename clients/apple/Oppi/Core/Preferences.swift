@@ -337,102 +337,36 @@ enum AppPreferences {
 
     // MARK: - Chat Display
 
-    /// Device-local chat style. It applies to every session, classic and
-    /// durable, at every width, and never changes session or Agent data sent
-    /// over the wire. An Agent may carry its own style on this device (Edit
-    /// Agent → Chat Style); its sessions use that instead of `style`.
+    /// The chat style every session uses unless its Agent states one. It applies
+    /// at every width and never changes session data sent over the wire. An Agent's
+    /// own style lives on its definition (`AgentDefinition.chatStyle`).
     enum ChatDisplay {
-        /// How chats look. Full shows every tool call and thinking block;
-        /// Compact folds each turn's work into a strip drawn in
-        /// `WorkStripStyle`; Chat uses the messaging layout
-        /// (`ChatTimelineChromeStyle.conversation`) with a
-        /// "Worked \u{00B7} N steps" pill, which ignores `WorkStripStyle`.
-        enum Style: String, CaseIterable, Identifiable {
-            case full
-            case compact
-            case chat
+        /// The app's Style setting speaks the Agent definition's vocabulary, so a
+        /// stored setting and an Agent's style compare directly.
+        typealias Style = AgentChatStyle
 
-            var id: String { rawValue }
-
-            var label: String {
-                switch self {
-                case .full: return "Full"
-                case .compact: return "Compact"
-                case .chat: return "Chat"
-                }
-            }
-
-            /// Compact and Chat fold each turn's tool calls and thinking.
-            var foldsWork: Bool { self != .full }
-        }
-
-        enum WorkStripStyle: String, CaseIterable, Identifiable {
-            case icons
-            case words
-
-            var id: String { rawValue }
-
-            var label: String {
-                switch self {
-                case .icons: return "Icons"
-                case .words: return "Words"
-                }
-            }
-        }
+        /// What the app stored for the removed Compact style. Reading one rewrites
+        /// it to Chat, once (`style`, `LegacyAgentChatStyles`).
+        static let removedCompactValue = "compact"
 
         static let styleKey = "\(AppIdentifiers.subsystem).chatDisplay.style"
-        static let workStripStyleKey = "\(AppIdentifiers.subsystem).chatDisplay.workStripStyle"
-        /// `[serverId: [agentId: Style.rawValue]]`. Agent IDs are per server.
-        static let agentStylesKey = "\(AppIdentifiers.subsystem).chatDisplay.agentStyles"
         static let didChangeNotification = Notification.Name("oppi.chatDisplay.didChange")
 
+        /// Compact became Chat: a stored Compact style reads as Chat and is
+        /// rewritten to it, so the migration runs once.
         static var style: Style {
-            UserDefaults.standard.string(forKey: styleKey).flatMap(Style.init(rawValue:)) ?? .full
-        }
-
-        /// The style a session shows: its Agent's style on this device, else
-        /// the Settings style.
-        static func style(serverId: String?, agentId: String?) -> Style {
-            guard let serverId, let agentId else { return style }
-            return agentStyle(serverId: serverId, agentId: agentId) ?? style
-        }
-
-        /// The style this Agent's sessions use on this device; nil follows `style`.
-        static func agentStyle(serverId: String, agentId: String) -> Style? {
-            agentStyles[serverId]?[agentId].flatMap(Style.init(rawValue:))
-        }
-
-        static func setAgentStyle(_ style: Style?, serverId: String, agentId: String) {
-            guard style != agentStyle(serverId: serverId, agentId: agentId) else { return }
-            var all = agentStyles
-            var server = all[serverId] ?? [:]
-            server[agentId] = style?.rawValue
-            all[serverId] = server.isEmpty ? nil : server
-            UserDefaults.standard.set(all, forKey: agentStylesKey)
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
-        }
-
-        private static var agentStyles: [String: [String: String]] {
-            UserDefaults.standard.dictionary(forKey: agentStylesKey) as? [String: [String: String]] ?? [:]
-        }
-
-        static var workStripStyle: WorkStripStyle {
-            guard let raw = UserDefaults.standard.string(forKey: workStripStyleKey),
-                  let style = WorkStripStyle(rawValue: raw) else {
-                return .icons
+            let defaults = UserDefaults.standard
+            guard let raw = defaults.string(forKey: styleKey) else { return .full }
+            if raw == removedCompactValue {
+                defaults.set(Style.chat.rawValue, forKey: styleKey)
+                return .chat
             }
-            return style
+            return Style(rawValue: raw) ?? .full
         }
 
         static func setStyle(_ style: Style) {
             guard style != self.style else { return }
             UserDefaults.standard.set(style.rawValue, forKey: styleKey)
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
-        }
-
-        static func setWorkStripStyle(_ style: WorkStripStyle) {
-            guard style != workStripStyle else { return }
-            UserDefaults.standard.set(style.rawValue, forKey: workStripStyleKey)
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
     }
@@ -659,4 +593,18 @@ enum AppPreferences {
             UserDefaults.standard.set(enabled, forKey: enabledKey)
         }
     }
+}
+
+extension AgentChatStyle {
+    /// The name Settings → Chat → Style and Edit Agent → Chat Style show.
+    var label: String {
+        switch self {
+        case .full: return "Full"
+        case .chat: return "Chat"
+        }
+    }
+
+    /// Chat folds each turn's tool calls and thinking into one pill; Full keeps
+    /// every row in the transcript.
+    var foldsWork: Bool { self == .chat }
 }

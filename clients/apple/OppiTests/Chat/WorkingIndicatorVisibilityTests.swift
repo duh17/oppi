@@ -122,8 +122,7 @@ struct WorkingIndicatorVisibilityTests {
             turnID: "tool-1",
             sourceItemIDs: ["tool-1"],
             buckets: [QuietWorkBucket(kind: .terminal, count: 1)],
-            displayStyle: .icons,
-            isExpanded: expanded,
+                        isExpanded: expanded,
             isLive: live,
             liveStartedAt: Date(timeIntervalSince1970: 0)
         )

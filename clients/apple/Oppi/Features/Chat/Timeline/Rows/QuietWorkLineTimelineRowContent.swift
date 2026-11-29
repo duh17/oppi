@@ -2,23 +2,17 @@ import UIKit
 
 struct QuietWorkLineTimelineRowConfiguration: UIContentConfiguration {
     let workLine: QuietTimelineWorkLine
-    let style: AppPreferences.ChatDisplay.WorkStripStyle
-    let chromeStyle: ChatTimelineChromeStyle
     let onTap: () -> Void
     let isHighlighted: Bool
     let isSelected: Bool
 
     init(
         workLine: QuietTimelineWorkLine,
-        style: AppPreferences.ChatDisplay.WorkStripStyle? = nil,
-        chromeStyle: ChatTimelineChromeStyle = .standard,
         onTap: @escaping () -> Void = {},
         isHighlighted: Bool = false,
         isSelected: Bool = false
     ) {
         self.workLine = workLine
-        self.style = style ?? workLine.displayStyle
-        self.chromeStyle = chromeStyle
         self.onTap = onTap
         self.isHighlighted = isHighlighted
         self.isSelected = isSelected
@@ -32,8 +26,6 @@ struct QuietWorkLineTimelineRowConfiguration: UIContentConfiguration {
         guard let cellState = state as? UICellConfigurationState else { return self }
         return Self(
             workLine: workLine,
-            style: style,
-            chromeStyle: chromeStyle,
             onTap: onTap,
             isHighlighted: cellState.isHighlighted,
             isSelected: cellState.isSelected
@@ -41,14 +33,12 @@ struct QuietWorkLineTimelineRowConfiguration: UIContentConfiguration {
     }
 }
 
-/// Full-width compact-work strip. The whole row is the control; expanded vs
-/// collapsed is fill, not a chevron. The configured density shows either
-/// bucket icons with counts or a stable words summary.
+/// The Chat work pill: a leading capsule that hugs
+/// "Worked 9s \u{00B7} 2 steps \u{203A}", whose chevron turns down while expanded.
+/// The whole row is the control; expanded vs collapsed is fill, not a chevron
+/// turn alone.
 ///
-/// Conversation chrome instead draws a leading pill that hugs
-/// "Worked 9s \u{00B7} 2 steps \u{203A}"; the chevron turns down while expanded.
-///
-/// While the turn runs, its live line is drawn by the working row instead
+/// While the turn runs, its live pill is drawn by the working row instead
 /// (`ChatTimelineApplyPlan.workingRowLine`), whose spinner is the one moving
 /// part. This row draws live work only when an extension hid the working
 /// indicator, and then nothing in it moves but the ticking time.
@@ -60,16 +50,14 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
     private let summaryLabel = UILabel()
     private let durationLabel = UILabel()
     private let chevronView = UIImageView()
-    private var standardConstraints: [NSLayoutConstraint] = []
-    private var conversationConstraints: [NSLayoutConstraint] = []
-    private var standardStackedConstraints: [NSLayoutConstraint] = []
-    private var conversationStackedConstraints: [NSLayoutConstraint] = []
+    private var pillConstraints: [NSLayoutConstraint] = []
+    private var stackedConstraints: [NSLayoutConstraint] = []
     private var stackedBottomWithDetail: NSLayoutConstraint?
     private var stackedBottomWithoutDetail: NSLayoutConstraint?
     /// Centres the glyph on the summary's first line; the constant follows the font.
     private var glyphCenterOnFirstLine: NSLayoutConstraint?
-    /// The constraint set in force; `applyChromeLayout` swaps sets only when this changes.
-    private var appliedLayout: ChromeLayout?
+    /// Whether the stacked set is in force; `applyChromeLayout` swaps sets only when this changes.
+    private var appliedStacked: Bool?
     private var currentConfiguration: QuietWorkLineTimelineRowConfiguration
     nonisolated(unsafe) private var durationTimer: Timer?
     private var durationStartedAt: Date?
@@ -114,13 +102,11 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         summaryLabel.numberOfLines = 1
         summaryLabel.textAlignment = .left
         summaryLabel.adjustsFontForContentSizeCategory = true
-        summaryLabel.adjustsFontSizeToFitWidth = true
-        summaryLabel.minimumScaleFactor = 0.75
-        summaryLabel.font = Self.font(weight: .semibold, compatibleWith: nil)
+        summaryLabel.font = Self.font(compatibleWith: nil)
         summaryLabel.lineBreakMode = .byTruncatingTail
         durationLabel.isUserInteractionEnabled = false
         durationLabel.numberOfLines = 1
-        durationLabel.textAlignment = .right
+        durationLabel.textAlignment = .left
         durationLabel.adjustsFontForContentSizeCategory = true
         durationLabel.font = summaryLabel.font
         durationLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -173,18 +159,6 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
             summaryLabel.centerYAnchor.constraint(equalTo: chipView.centerYAnchor),
             durationLabel.centerYAnchor.constraint(equalTo: chipView.centerYAnchor),
         ]
-        let strip = ChatTimelineChromeStyle.standard.workLine
-        let stripEdges = [
-            chipView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: strip.margins.leading),
-            chipView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -strip.margins.trailing),
-            chipView.topAnchor.constraint(equalTo: topAnchor, constant: strip.margins.top),
-            chipView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -strip.margins.bottom),
-        ]
-        standardConstraints = stripEdges + contained + centered + [
-            summaryLabel.leadingAnchor.constraint(equalTo: chipView.leadingAnchor, constant: strip.padding.leading),
-            durationLabel.leadingAnchor.constraint(greaterThanOrEqualTo: summaryLabel.trailingAnchor, constant: 8),
-            durationLabel.trailingAnchor.constraint(equalTo: chipView.trailingAnchor, constant: -strip.padding.trailing),
-        ]
         // The pill's glyph sits where its text used to start, and the text follows it.
         let glyphCenter = glyphView.centerYAnchor.constraint(equalTo: summaryLabel.firstBaselineAnchor)
         glyphCenterOnFirstLine = glyphCenter
@@ -195,13 +169,13 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
                 glyphCenter,
             ]
         }
-        let pill = ChatTimelineChromeStyle.conversation.workLine
+        let pill = ChatTimelineChromeStyle.workPill
         let pillEdges = [
             chipView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pill.margins.leading),
             chipView.topAnchor.constraint(equalTo: topAnchor, constant: pill.margins.top),
             chipView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -pill.margins.bottom),
         ]
-        conversationConstraints = pillEdges + contained + centered + glyphLeads(inset: pill.padding.leading) + [
+        pillConstraints = pillEdges + contained + centered + glyphLeads(inset: pill.padding.leading) + [
             chipView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -pill.margins.trailing),
             durationLabel.leadingAnchor.constraint(equalTo: summaryLabel.trailingAnchor, constant: 5),
             chevronView.leadingAnchor.constraint(equalTo: durationLabel.trailingAnchor, constant: 6),
@@ -219,12 +193,7 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         // a hidden detail label leaves no gap. `syncStackedBottom` picks.
         stackedBottomWithDetail = durationLabel.bottomAnchor.constraint(equalTo: chipView.bottomAnchor, constant: -Self.stackedVerticalPadding)
         stackedBottomWithoutDetail = summaryLabel.bottomAnchor.constraint(equalTo: chipView.bottomAnchor, constant: -Self.stackedVerticalPadding)
-        standardStackedConstraints = stripEdges + stackedText + [
-            summaryLabel.leadingAnchor.constraint(equalTo: chipView.leadingAnchor, constant: stackedPadding),
-            summaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: chipView.trailingAnchor, constant: -stackedPadding),
-            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: chipView.trailingAnchor, constant: -stackedPadding),
-        ]
-        conversationStackedConstraints = pillEdges + stackedText + glyphLeads(inset: stackedPadding) + [
+        stackedConstraints = pillEdges + stackedText + glyphLeads(inset: stackedPadding) + [
             chipView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pill.margins.trailing),
             chevronView.trailingAnchor.constraint(equalTo: chipView.trailingAnchor, constant: -stackedPadding),
             summaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevronView.leadingAnchor, constant: -6),
@@ -251,51 +220,30 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
         traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
 
-    private struct ChromeLayout: Equatable {
-        let isConversation: Bool
-        let isStacked: Bool
-
-        @MainActor
-        func constraints(in view: QuietWorkLineTimelineRowContentView) -> [NSLayoutConstraint] {
-            switch (isConversation, isStacked) {
-            case (false, false): view.standardConstraints
-            case (true, false): view.conversationConstraints
-            case (false, true): view.standardStackedConstraints
-            case (true, true): view.conversationStackedConstraints
-            }
-        }
-    }
-
     /// The row's text font: the subheadline's standard-size base, scaled once.
     /// `preferredFont(...).pointSize` is already scaled at an accessibility size,
-    /// so the base comes from the standard size instead.
-    private static func font(weight: UIFont.Weight, compatibleWith traits: UITraitCollection?) -> UIFont {
+    /// so the base comes from the standard size instead. Monospaced digits keep
+    /// the live time from shifting the chevron each tick.
+    private static func font(compatibleWith traits: UITraitCollection?) -> UIFont {
         UIFontMetrics(forTextStyle: .subheadline).scaledFont(
-            for: .monospacedDigitSystemFont(ofSize: textBaseSize, weight: weight),
+            for: .monospacedDigitSystemFont(ofSize: textBaseSize, weight: .regular),
             compatibleWith: traits
         )
     }
 
-    private func applyChromeLayout(_ chromeStyle: ChatTimelineChromeStyle) {
-        let isConversation = chromeStyle == .conversation
+    private func applyChromeLayout() {
         // A highlight or stream update reapplies the same layout: touching constraints
         // there would force the timeline cell to size itself again.
-        let layout = ChromeLayout(isConversation: isConversation, isStacked: isStacked)
-        if layout != appliedLayout {
-            if let appliedLayout { NSLayoutConstraint.deactivate(appliedLayout.constraints(in: self)) }
-            NSLayoutConstraint.activate(layout.constraints(in: self))
-            appliedLayout = layout
+        if appliedStacked != isStacked {
+            NSLayoutConstraint.deactivate(isStacked ? pillConstraints : stackedConstraints)
+            NSLayoutConstraint.activate(isStacked ? stackedConstraints : pillConstraints)
+            appliedStacked = isStacked
         }
         syncStackedBottom()
-        chevronView.isHidden = !isConversation
-        glyphView.isHidden = !isConversation
-        // Standard strips truncate a long bucket summary; the pill's text is
-        // short and must stay whole. At accessibility sizes both wrap instead.
-        summaryLabel.adjustsFontSizeToFitWidth = !isConversation && !isStacked
+        // The pill's text is short and must stay whole; at accessibility sizes it wraps.
         summaryLabel.numberOfLines = isStacked ? 0 : 1
         durationLabel.numberOfLines = isStacked ? 0 : 1
-        durationLabel.textAlignment = isConversation || isStacked ? .left : .right
-        let font = Self.font(weight: isConversation ? .regular : .semibold, compatibleWith: traitCollection)
+        let font = Self.font(compatibleWith: traitCollection)
         if summaryLabel.font != font {
             summaryLabel.font = font
             lastSummaryIdentity = nil
@@ -308,7 +256,7 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
 
     /// Stacked, the chip's bottom edge follows the detail line while it shows.
     private func syncStackedBottom() {
-        let stacked = appliedLayout?.isStacked == true
+        let stacked = appliedStacked == true
         let showsDetail = !durationLabel.isHidden
         stackedBottomWithDetail?.isActive = stacked && showsDetail
         stackedBottomWithoutDetail?.isActive = stacked && !showsDetail
@@ -316,37 +264,26 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
 
     private func apply(configuration: QuietWorkLineTimelineRowConfiguration) {
         currentConfiguration = configuration
-        applyChromeLayout(configuration.chromeStyle)
-        let colors = configuration.chromeStyle.workLineColors(
+        applyChromeLayout()
+        let colors = ChatTimelineChromeStyle.workPillColors(
             for: configuration.workLine,
             isHighlighted: configuration.isHighlighted,
             palette: ThemeRuntimeState.currentPalette()
         )
         // A capsule is for one line; a wrapped, two-line pill is a rounded rectangle.
-        chipView.shape = configuration.chromeStyle == .conversation && isStacked
+        chipView.shape = isStacked
             ? .roundedRect(radius: Self.stackedCornerRadius, curve: .continuous)
-            : configuration.chromeStyle.workLine.shape
+            : ChatTimelineChromeStyle.workPill.shape
         chipView.backgroundColor = colors.fill
-        switch configuration.chromeStyle {
-        case .standard:
-            // Hairline accent border keeps the strip in the tool-row family
-            // (translucent accent fill) and clearly distinct from the opaque,
-            // borderless user-message bubble.
-            chipView.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
-            chipView.layer.borderColor = colors.border.cgColor
-        case .conversation:
-            chipView.layer.borderWidth = 0
-            chipView.layer.borderColor = nil
-            chevronView.image = UIImage(
-                systemName: configuration.workLine.isExpanded ? "chevron.down" : "chevron.right"
-            )
-            chevronView.tintColor = colors.foreground
-            let glyph = configuration.workLine.isThinkingOnly ? "brain" : "apple.terminal"
-            if glyphView.image != UIImage(systemName: glyph) {
-                glyphView.image = UIImage(systemName: glyph)
-            }
-            glyphView.tintColor = colors.foreground
+        chevronView.image = UIImage(
+            systemName: configuration.workLine.isExpanded ? "chevron.down" : "chevron.right"
+        )
+        chevronView.tintColor = colors.foreground
+        let glyph = configuration.workLine.isThinkingOnly ? "brain" : "apple.terminal"
+        if glyphView.image != UIImage(systemName: glyph) {
+            glyphView.image = UIImage(systemName: glyph)
         }
+        glyphView.tintColor = colors.foreground
         durationLabel.textColor = colors.foreground
         durationLabel.font = summaryLabel.font
         refreshDurationText()
@@ -363,188 +300,49 @@ final class QuietWorkLineTimelineRowContentView: UIView, UIContentView {
 
     static func accessibilitySummary(
         for workLine: QuietTimelineWorkLine,
-        chromeStyle: ChatTimelineChromeStyle = .standard,
         now: Date = Date()
     ) -> String {
-        switch chromeStyle {
-        case .standard: workLine.wordsSummary(now: now)
-        case .conversation: workLine.conversationSummary(now: now)
-        }
+        workLine.conversationSummary(now: now)
     }
 
     private func refreshDurationText(now: Date = Date()) {
         refreshSummaryIfNeeded()
         let workLine = currentConfiguration.workLine
-        switch currentConfiguration.chromeStyle {
-        case .standard: durationLabel.text = workLine.durationString(now: now)
-        case .conversation: durationLabel.text = workLine.conversationDetail(now: now)
-        }
+        durationLabel.text = workLine.conversationDetail(now: now)
         durationLabel.isHidden = durationLabel.text == nil
         syncStackedBottom()
-        button.accessibilityLabel = Self.accessibilitySummary(
-            for: workLine,
-            chromeStyle: currentConfiguration.chromeStyle,
-            now: now
-        )
+        button.accessibilityLabel = Self.accessibilitySummary(for: workLine, now: now)
     }
 
     /// Duration ticks must not rewrite the summary's attributed text.
     private func refreshSummaryIfNeeded() {
         let workLine = currentConfiguration.workLine
-        let colors = currentConfiguration.chromeStyle.workLineColors(
+        let colors = ChatTimelineChromeStyle.workPillColors(
             for: workLine,
             isHighlighted: currentConfiguration.isHighlighted,
             palette: ThemeRuntimeState.currentPalette()
         )
         let identity = SummaryIdentity(
             themeID: ThemeRuntimeState.currentThemeID(),
-            style: currentConfiguration.style,
-            chromeStyle: currentConfiguration.chromeStyle,
             isLive: workLine.isLive,
             isHighlighted: currentConfiguration.isHighlighted,
             isThinkingOnly: workLine.isThinkingOnly,
-            work: workLine.workSummary,
-            buckets: workLine.buckets
+            title: workLine.conversationTitle
         )
         guard lastSummaryIdentity != identity else { return }
         lastSummaryIdentity = identity
-
-        if currentConfiguration.chromeStyle == .conversation {
-            summaryLabel.attributedText = Self.conversationTitle(
-                for: workLine,
-                foreground: colors.foreground,
-                font: summaryLabel.font
-            )
-            return
-        }
-
-        if workLine.isThinkingOnly {
-            summaryLabel.attributedText = nil
-            summaryLabel.textColor = colors.foreground
-            summaryLabel.text = workLine.workSummary
-            return
-        }
-        // Do not assign summaryLabel.textColor here. UILabel would recolor the
-        // whole attributed string and wipe the green/red edit counts.
-        switch currentConfiguration.style {
-        case .icons:
-            summaryLabel.attributedText = Self.iconSummary(
-                for: workLine,
-                foreground: colors.foreground,
-                font: summaryLabel.font
-            )
-        case .words:
-            summaryLabel.text = nil
-            summaryLabel.attributedText = Self.wordsSummary(
-                for: workLine,
-                foreground: colors.foreground,
-                font: summaryLabel.font
-            )
-        }
+        summaryLabel.attributedText = NSAttributedString(
+            string: identity.title,
+            attributes: [.font: summaryLabel.font as Any, .foregroundColor: colors.foreground]
+        )
     }
 
     private struct SummaryIdentity: Equatable {
         let themeID: ThemeID
-        let style: AppPreferences.ChatDisplay.WorkStripStyle
-        let chromeStyle: ChatTimelineChromeStyle
         let isLive: Bool
         let isHighlighted: Bool
         let isThinkingOnly: Bool
-        let work: String
-        let buckets: [QuietWorkBucket]
-    }
-
-    /// The pill verb. The glyph is `glyphView`, and the detail
-    /// (`9s \u{00B7} 2 steps`) lives in the duration label so the live tick
-    /// never rebuilds this.
-    private static func conversationTitle(
-        for workLine: QuietTimelineWorkLine,
-        foreground: UIColor,
-        font: UIFont
-    ) -> NSAttributedString {
-        NSAttributedString(
-            string: workLine.conversationTitle,
-            attributes: [.font: font, .foregroundColor: foreground]
-        )
-    }
-
-    static func iconSummary(
-        for workLine: QuietTimelineWorkLine,
-        foreground: UIColor,
-        font: UIFont
-    ) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        for (index, bucket) in workLine.buckets.enumerated() {
-            if index > 0 {
-                result.append(NSAttributedString(string: "   ", attributes: [.font: font]))
-            }
-            let attachment = NSTextAttachment()
-            attachment.image = UIImage(
-                systemName: bucket.kind.symbolName,
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            )?.withTintColor(foreground, renderingMode: .alwaysOriginal)
-            attachment.bounds = CGRect(x: 0, y: -2, width: 15, height: 15)
-            result.append(NSAttributedString(attachment: attachment))
-            result.append(NSAttributedString(
-                string: " ",
-                attributes: [.font: font, .foregroundColor: foreground]
-            ))
-
-            if bucket.kind == .edit, let stats = bucket.editStats {
-                Self.appendEditStats(stats, to: result, font: font)
-            } else {
-                result.append(NSAttributedString(
-                    string: "\(bucket.count)",
-                    attributes: [.font: font, .foregroundColor: foreground]
-                ))
-            }
-        }
-        return result
-    }
-
-    static func wordsSummary(
-        for workLine: QuietTimelineWorkLine,
-        foreground: UIColor,
-        font: UIFont
-    ) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        for (index, bucket) in workLine.buckets.enumerated() {
-            if index > 0 {
-                result.append(NSAttributedString(
-                    string: "  ",
-                    attributes: [.font: font, .foregroundColor: foreground]
-                ))
-            }
-            if bucket.kind == .edit, let stats = bucket.editStats {
-                result.append(NSAttributedString(
-                    string: "edit ",
-                    attributes: [.font: font, .foregroundColor: foreground]
-                ))
-                Self.appendEditStats(stats, to: result, font: font)
-            } else {
-                result.append(NSAttributedString(
-                    string: bucket.words,
-                    attributes: [.font: font, .foregroundColor: foreground]
-                ))
-            }
-        }
-        return result
-    }
-
-    private static func appendEditStats(
-        _ stats: QuietWorkBucket.EditStats,
-        to result: NSMutableAttributedString,
-        font: UIFont
-    ) {
-        let palette = ThemeRuntimeState.currentPalette()
-        result.append(NSAttributedString(
-            string: "+\(stats.added)",
-            attributes: [.font: font, .foregroundColor: palette.ui.green]
-        ))
-        result.append(NSAttributedString(
-            string: " −\(stats.removed)",
-            attributes: [.font: font, .foregroundColor: palette.ui.red]
-        ))
+        let title: String
     }
 
     private func updateDurationTimer() {

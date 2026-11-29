@@ -99,10 +99,9 @@ struct WorkingIndicatorTimelineRowContentTests {
         let work = WorkingRowWork(
             workLine: QuietTimelineWorkLine(
                 id: "quiet-work-line:t", turnID: "t", sourceItemIDs: ["t"],
-                buckets: [QuietWorkBucket(kind: .terminal, count: 1)], displayStyle: .icons,
+                buckets: [QuietWorkBucket(kind: .terminal, count: 1)],
                 isExpanded: false, isLive: true, liveStartedAt: Date()
             ),
-            chromeStyle: .conversation,
             onTap: {}
         )
         for work in [nil, work] {

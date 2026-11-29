@@ -103,6 +103,8 @@ export async function cmdAgent(
         flags,
       );
       if (!definition.name) throw new Error("--name or definition.name is required");
+      // `--chat-style default` clears a style; a new Agent has none to clear.
+      if (definition.chatStyle === null) delete definition.chatStyle;
       if (hasFlag(flags, "icon-image")) {
         definition.icon = await iconChoiceFromImageFile(call, flags["icon-image"] ?? "");
       }
@@ -297,10 +299,27 @@ function applyAgentFieldFlags(
   if (hasFlag(flags, "clear-description")) next.description = null;
   if (hasFlag(flags, "icon")) next.icon = iconChoiceFromFlag(flags.icon ?? "");
   if (hasFlag(flags, "clear-icon")) next.icon = null;
+  applyChatStyleFlag(next, flags);
   applyInstructionFlags(next, flags);
   applyCapabilityFlags(next, flags);
   applyLaunchConstraintFlags(next, flags);
   return next;
+}
+
+/**
+ * `definition.chatStyle` is the Agent's own chat style; `default` clears it so its
+ * chats follow the app's Style setting again.
+ */
+function applyChatStyleFlag(
+  definition: Record<string, unknown>,
+  flags: Record<string, string>,
+): void {
+  if (!hasFlag(flags, "chat-style")) return;
+  const style = flags["chat-style"]?.trim();
+  if (style !== "full" && style !== "chat" && style !== "default") {
+    throw new Error("--chat-style must be full, chat, or default");
+  }
+  definition.chatStyle = style === "default" ? null : style;
 }
 
 function applyInstructionFlags(

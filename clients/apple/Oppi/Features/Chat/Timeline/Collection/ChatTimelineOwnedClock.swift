@@ -417,7 +417,6 @@ extension ChatTimelineController {
         // was built from is the only one that says whether rows must rebuild.
         return ownedClock.configuredWorkingVisible != workingVisible
             || previous.quietModeEnabled != next.quietModeEnabled
-            || previous.workStripStyle != next.workStripStyle
             || previous.chromeStyle != next.chromeStyle
             || previous.extensionHiddenThinkingLabel != next.extensionHiddenThinkingLabel
             || previous.agentId != next.agentId
@@ -438,7 +437,6 @@ extension ChatTimelineController {
             isQuiet: configuration.quietModeEnabled,
             isBusy: configuration.isBusy,
             expandedTurnIDs: ownedClock.expandedQuietTurnIDs,
-            displayStyle: configuration.workStripStyle,
             toolInspection: { reducer.toolInspection(for: $0) },
             isInteractiveTool: { reducer.isInteractiveTool($0) },
             settledEnds: ownedClock.quietSettledEnds

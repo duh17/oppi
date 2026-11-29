@@ -76,6 +76,7 @@ const AGENT_EDITOR_FLAGS = [
   "allowed-workspaces",
   "required-runtime",
   "required-engine",
+  "chat-style",
   "clear-description",
   "clear-icon",
   "clear-instructions",

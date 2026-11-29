@@ -1827,7 +1827,7 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Create saved Agent",
     summary: "Create a saved Agent from first-class flags and optional file or inline JSON.",
     usage:
-      "oppi agent create [--name <name>] [--description <text>] [--icon <text> | --icon-image <file>] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--mcp <none|csv>] [--skills <all|csv>] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--required-runtime <host|sandbox>] [--required-engine durable] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--idempotency-key <key>] [--json]",
+      "oppi agent create [--name <name>] [--description <text>] [--icon <text> | --icon-image <file>] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--mcp <none|csv>] [--skills <all|csv>] [--context-files | --no-context-files] [--session-history | --no-session-history] [--chat-style <full|chat|default>] [--allowed-workspaces <csv>] [--required-runtime <host|sandbox>] [--required-engine durable] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--idempotency-key <key>] [--json]",
     flags: [
       {
         name: "--name",
@@ -1908,6 +1908,12 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "writes context.sessionHistory=true; --no-session-history seals the Agent",
       },
       {
+        name: "--chat-style",
+        value: "<full|chat|default>",
+        summary:
+          "writes chatStyle: how this Agent's chats look in the app; default follows the app setting",
+      },
+      {
         name: "--allowed-workspaces",
         value: "<csv>",
         summary: "writes launchConstraints.allowedWorkspaceIds (workspace IDs); must not be empty",
@@ -1949,7 +1955,8 @@ const HELP_TOPICS: HelpTopic[] = [
       "With --idempotency-key, replaying the same create request returns the Agent the key already created and creates nothing. Reusing the key with a different definition fails with code AGENT_IDEMPOTENCY_CONFLICT.",
       "Choose at most one of --definition or --definition-json; --name or definition.name is required. JSON is bulk/round-trip; first-class flags cover native-editor fields.",
       "--model and --thinking write sessionDefaults and overlay the same keys from --definition / --definition-json; --thinking wins over a --model :thinking suffix.",
-      "Allowed AgentDefinition keys: name, icon, description, instructions, sessionDefaults, capabilities, context, launchConstraints.",
+      "Allowed AgentDefinition keys: name, icon, description, instructions, sessionDefaults, chatStyle, capabilities, context, launchConstraints.",
+      "--chat-style full keeps every tool call and thinking block in the Agent's chats; chat gives them the messaging layout with one pill of folded work per turn; default (or omitted) follows the app's Settings > Chat > Style. It changes how a chat looks, never what the session does.",
       "Forbidden launch-only keys: target, workspaceId, worktreeId, cwd, schedule, attachments, images.",
       "An Agent states capabilities, never Pi wiring: --tools by name, the ask/notify/subagent switches, --plugins by name, and --mcp by server name. Omit --tools for the server's Pi Tools setting; pass none for no Pi tool. Omitted --plugins or --mcp mean none: an Agent reaches only the plugins and servers it names, Oppi's built-in feature plugins (background-jobs, oppi-sql-explorer) included. The ask, notify, subagent and session-history switches are off until turned on.",
       "--skills takes Skill names (a Skill's folder name), not paths: omit it for Pi discovery, pass all to clear a selection. --no-context-files stops the workspace AGENTS.md and prompt from reaching the session; --no-session-history stops history:// and agent:// reads.",
@@ -1981,7 +1988,7 @@ const HELP_TOPICS: HelpTopic[] = [
     title: "Update saved Agent",
     summary: "Patch a saved Agent from first-class flags and optional file or inline JSON.",
     usage:
-      "oppi agent update <agent> [--name <name>] [--description <text>] [--clear-description] [--icon <text> | --icon-image <file>] [--clear-icon] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--clear-instructions] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--clear-plugins] [--mcp <none|csv>] [--clear-mcp] [--skills <all|csv>] [--clear-skills] [--context-files | --no-context-files] [--session-history | --no-session-history] [--allowed-workspaces <csv>] [--clear-allowed-workspaces] [--required-runtime <host|sandbox>] [--clear-required-runtime] [--required-engine durable] [--clear-required-engine] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--expected-version <version>] [--json]",
+      "oppi agent update <agent> [--name <name>] [--description <text>] [--clear-description] [--icon <text> | --icon-image <file>] [--clear-icon] [--instructions <text> | --instructions-file <file>] [--instructions-mode <append|replace>] [--clear-instructions] [--tools <all|none|csv>] [--ask | --no-ask] [--notify | --no-notify] [--subagent | --no-subagent] [--plugins <none|csv>] [--clear-plugins] [--mcp <none|csv>] [--clear-mcp] [--skills <all|csv>] [--clear-skills] [--context-files | --no-context-files] [--session-history | --no-session-history] [--chat-style <full|chat|default>] [--allowed-workspaces <csv>] [--clear-allowed-workspaces] [--required-runtime <host|sandbox>] [--clear-required-runtime] [--required-engine durable] [--clear-required-engine] [--definition <file> | --definition-json <json-object>] [--model <model[:thinking]>] [--thinking <level>] [--expected-version <version>] [--json]",
     arguments: [{ name: "<agent>", summary: "agent id or unique name" }],
     flags: [
       {
@@ -2074,6 +2081,12 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "sets context.sessionHistory true; --no-session-history sets it false",
       },
       {
+        name: "--chat-style",
+        value: "<full|chat|default>",
+        summary:
+          "sets chatStyle: how this Agent's chats look in the app; default clears it to follow the app setting",
+      },
+      {
         name: "--allowed-workspaces",
         value: "<csv>",
         summary:
@@ -2135,6 +2148,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Run 'oppi agent get <agent>' first, then patch only the changed fields; --expected-version with the reviewed version returns a conflict instead of overwriting newer changes.",
       "--model and --thinking overlay the same sessionDefaults keys from --definition / --definition-json; --thinking wins over a --model :thinking suffix.",
       "--tools, --plugins, --skills, --mcp overlay capabilities/context; --plugins/--skills/--mcp take a CSV or 'none' for [], --skills also 'all' to follow Pi discovery again, and an empty value is refused; the matching --clear-* sets null.",
+      "--chat-style full or chat sets the Agent's own chat style, so its chats look that way on every device; default sets null, so they follow the app's Settings > Chat > Style again.",
       "--allowed-workspaces overlays launchConstraints.allowedWorkspaceIds (workspace IDs) and must not be empty; --clear-allowed-workspaces sets null (any). --required-runtime overlays launchConstraints.requiredRuntime; --clear-required-runtime sets null (either). --required-engine durable overlays launchConstraints.requiredEngine, so every launch runs durable and --engine classic is refused; --clear-required-engine sets null (either engine).",
       "Explicit flags override corresponding JSON keys without dropping sibling nested fields. Instructions replace as a whole. --name overlays definition.name.",
       "--instructions and --instructions-file are mutually exclusive. --instructions-mode requires --instructions, --instructions-file, or instructions.text in the definition JSON rather than dropping stored text.",

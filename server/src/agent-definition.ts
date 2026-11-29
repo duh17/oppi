@@ -74,6 +74,13 @@ export interface AgentSessionDefaults {
   readonly thinkingLevel?: ThinkingLevel;
 }
 
+/**
+ * How this Agent's chats look in the app: the whole transcript (`full`), or the
+ * messaging layout with one pill of folded work per turn (`chat`). Omitted follows
+ * the app's own Style setting; it never changes what the session does.
+ */
+export type AgentChatStyle = "full" | "chat";
+
 /** A saved Agent, as stored and as launched. */
 export interface AgentDefinition {
   readonly name: string;
@@ -81,6 +88,7 @@ export interface AgentDefinition {
   readonly description?: string;
   readonly instructions?: AgentInstructions;
   readonly sessionDefaults?: AgentSessionDefaults;
+  readonly chatStyle?: AgentChatStyle;
   readonly capabilities?: AgentCapabilities;
   readonly context?: AgentContext;
   readonly launchConstraints?: AgentLaunchConstraints;

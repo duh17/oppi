@@ -12,6 +12,17 @@ enum AgentInstructionMode: String, Codable, CaseIterable, Sendable, Equatable {
     case replace
 }
 
+/// How an Agent's chats look in the app: the whole transcript, or the messaging
+/// layout with one pill of folded work per turn. It is the app's own chat style
+/// vocabulary (`AppPreferences.ChatDisplay.Style`), stored on the Agent so every
+/// device sees the same choice.
+enum AgentChatStyle: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case full
+    case chat
+
+    var id: String { rawValue }
+}
+
 struct AgentInstructions: Codable, Sendable, Equatable {
     var mode: AgentInstructionMode
     var text: String
@@ -166,7 +177,10 @@ struct AgentDefinition: Codable, Sendable, Equatable {
     var context: AgentContext?
     var sessionDefaults: AgentSessionDefaults?
     var launchConstraints: AgentLaunchConstraints?
+    /// How this Agent's chats look; nil follows the app's own Style setting.
+    var chatStyle: AgentChatStyle?
 
+    /// `chatStyle` comes last, after the fields the editor and its callers already name.
     init(
         name: String,
         icon: IconChoice = .defaultValue,
@@ -175,7 +189,8 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         capabilities: AgentCapabilities? = nil,
         context: AgentContext? = nil,
         sessionDefaults: AgentSessionDefaults? = nil,
-        launchConstraints: AgentLaunchConstraints? = nil
+        launchConstraints: AgentLaunchConstraints? = nil,
+        chatStyle: AgentChatStyle? = nil
     ) {
         self.name = name
         self.icon = icon
@@ -185,10 +200,11 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         self.context = context
         self.sessionDefaults = sessionDefaults
         self.launchConstraints = launchConstraints
+        self.chatStyle = chatStyle
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, icon, description, instructions, capabilities, context, sessionDefaults, launchConstraints
+        case name, icon, description, instructions, capabilities, context, sessionDefaults, chatStyle, launchConstraints
     }
 
     init(from decoder: Decoder) throws {
@@ -200,6 +216,7 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         capabilities = try container.decodeIfPresent(AgentCapabilities.self, forKey: .capabilities)
         context = try container.decodeIfPresent(AgentContext.self, forKey: .context)
         sessionDefaults = try container.decodeIfPresent(AgentSessionDefaults.self, forKey: .sessionDefaults)
+        chatStyle = try container.decodeIfPresent(AgentChatStyle.self, forKey: .chatStyle)
         launchConstraints = try container.decodeIfPresent(AgentLaunchConstraints.self, forKey: .launchConstraints)
     }
 
@@ -212,6 +229,7 @@ struct AgentDefinition: Codable, Sendable, Equatable {
         try container.encodeIfPresent(capabilities, forKey: .capabilities)
         try container.encodeIfPresent(context, forKey: .context)
         try container.encodeIfPresent(sessionDefaults, forKey: .sessionDefaults)
+        try container.encodeIfPresent(chatStyle, forKey: .chatStyle)
         try container.encodeIfPresent(launchConstraints, forKey: .launchConstraints)
     }
 }
@@ -223,6 +241,8 @@ struct AgentDefinitionSummary: Identifiable, Sendable, Equatable {
     var description: String?
     var launchConstraints: AgentLaunchConstraints? = nil
     var sessionDefaults: AgentSessionDefaults? = nil
+    /// The Agent's own chat style; nil follows the app's Style setting.
+    var chatStyle: AgentChatStyle? = nil
     var status: AgentDefinitionStatus
     var version: Int
     var createdAt: Date
@@ -245,7 +265,7 @@ struct StoredAgentDefinition: Identifiable, Sendable, Equatable {
 
 extension AgentDefinitionSummary: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, icon, description, launchConstraints, sessionDefaults, status, version, createdAt, updatedAt, archivedAt
+        case id, name, icon, description, launchConstraints, sessionDefaults, chatStyle, status, version, createdAt, updatedAt, archivedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -256,6 +276,7 @@ extension AgentDefinitionSummary: Codable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         launchConstraints = try c.decodeIfPresent(AgentLaunchConstraints.self, forKey: .launchConstraints)
         sessionDefaults = try c.decodeIfPresent(AgentSessionDefaults.self, forKey: .sessionDefaults)
+        chatStyle = try c.decodeIfPresent(AgentChatStyle.self, forKey: .chatStyle)
         status = try c.decode(AgentDefinitionStatus.self, forKey: .status)
         version = try c.decode(Int.self, forKey: .version)
         createdAt = try c.decodeUnixMilliseconds(forKey: .createdAt)
@@ -271,6 +292,7 @@ extension AgentDefinitionSummary: Codable {
         try c.encodeIfPresent(description, forKey: .description)
         try c.encodeIfPresent(launchConstraints, forKey: .launchConstraints)
         try c.encodeIfPresent(sessionDefaults, forKey: .sessionDefaults)
+        try c.encodeIfPresent(chatStyle, forKey: .chatStyle)
         try c.encode(status, forKey: .status)
         try c.encode(version, forKey: .version)
         try c.encodeUnixMilliseconds(createdAt, forKey: .createdAt)

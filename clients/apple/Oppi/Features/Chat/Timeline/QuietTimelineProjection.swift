@@ -81,17 +81,6 @@ enum QuietWorkBucketKind: String, CaseIterable, Equatable {
     case media
     case write
     case edit
-
-    var symbolName: String {
-        switch self {
-        case .read: return "magnifyingglass"
-        case .write: return "pencil"
-        case .edit: return "arrow.left.arrow.right"
-        case .terminal: return "dollarsign"
-        case .media: return "photo"
-        case .tooling: return "wrench.fill"
-        }
-    }
 }
 
 struct QuietWorkBucket: Equatable {
@@ -109,26 +98,6 @@ struct QuietWorkBucket: Equatable {
         self.count = count
         self.editStats = editStats
     }
-
-    var words: String {
-        switch kind {
-        case .read:
-            return "read \(count) \(count == 1 ? "file" : "files")"
-        case .write:
-            return "write \(count) \(count == 1 ? "file" : "files")"
-        case .edit:
-            if let editStats {
-                return "edit +\(editStats.added) −\(editStats.removed)"
-            }
-            return "edit \(count)"
-        case .media:
-            return "media \(count)"
-        case .terminal:
-            return "run \(count) \(count == 1 ? "command" : "commands")"
-        case .tooling:
-            return "run \(count) \(count == 1 ? "tool" : "tools")"
-        }
-    }
 }
 
 struct QuietTimelineWorkLine: Equatable, Identifiable {
@@ -137,7 +106,6 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
     let turnID: String
     let sourceItemIDs: [String]
     let buckets: [QuietWorkBucket]
-    let displayStyle: AppPreferences.ChatDisplay.WorkStripStyle
     let isExpanded: Bool
     let isLive: Bool
     /// Interval start: preceding assistant or user timestamp.
@@ -150,7 +118,6 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
         turnID: String,
         sourceItemIDs: [String],
         buckets: [QuietWorkBucket],
-        displayStyle: AppPreferences.ChatDisplay.WorkStripStyle,
         isExpanded: Bool,
         isLive: Bool,
         liveStartedAt: Date?,
@@ -160,7 +127,6 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
         self.turnID = turnID
         self.sourceItemIDs = sourceItemIDs
         self.buckets = buckets
-        self.displayStyle = displayStyle
         self.isExpanded = isExpanded
         self.isLive = isLive
         self.liveStartedAt = liveStartedAt
@@ -168,13 +134,6 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
     }
 
     var isThinkingOnly: Bool { buckets.isEmpty }
-
-    var workSummary: String {
-        if isThinkingOnly {
-            return isLive ? "Thinking…" : "Thought"
-        }
-        return buckets.map(\.words).joined(separator: "  ")
-    }
 
     func durationString(now: Date) -> String? {
         guard let liveStartedAt else { return nil }
@@ -217,13 +176,7 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
         return "\(conversationTitle) \(detail)"
     }
 
-    func wordsSummary(now: Date) -> String {
-        let work = workSummary
-        guard let duration = durationString(now: now) else { return work }
-        return work.isEmpty ? duration : "\(work) · \(duration)"
-    }
-
-    /// Keep seconds visible; Compact turns has room and SessionRow's compact
+    /// Keep seconds visible; the Chat pill has room and SessionRow's compact
     /// `5m` form would hide the live tick.
     static func liveDurationString(since date: Date, now: Date) -> String {
         let elapsed = max(0, Int(now.timeIntervalSince(date)))
@@ -239,12 +192,13 @@ struct QuietTimelineWorkLine: Equatable, Identifiable {
     var accessibilityValue: String { isExpanded ? "Expanded" : "Collapsed" }
 }
 
-/// Projects the complete reducer timeline for Compact turns without deleting
-/// or rewriting reducer rows. Tools and thinking fold together, including a
-/// finished thinking-only strip so the thought does not vanish after settle.
-/// Each strip keeps a durable interval clock. While the turn runs, the live
-/// strip is drawn as the working row (`ChatTimelineApplyPlan.workingRowLine`).
-/// Ask cards and non-tool errors stay visible.
+/// Projects the complete reducer timeline for Chat turns without deleting or
+/// rewriting reducer rows. Tools and thinking fold into one pill per turn,
+/// including a finished thinking-only pill so the thought does not vanish after
+/// settle. Each pill keeps a durable interval clock. While the turn runs, the
+/// live pill is drawn as the working row
+/// (`ChatTimelineApplyPlan.workingRowLine`). Ask cards and non-tool errors stay
+/// visible.
 struct QuietTimelineProjection: Equatable {
     let rows: [TimelineDisplayRow]
     let fullTimelineItemIDs: [String]
@@ -265,7 +219,6 @@ struct QuietTimelineProjection: Equatable {
         isQuiet: Bool,
         isBusy: Bool,
         expandedTurnIDs: Set<String>,
-        displayStyle: AppPreferences.ChatDisplay.WorkStripStyle = .icons,
         toolInspection: (ChatItem) -> ToolInspection? = { _ in nil },
         isInteractiveTool: ((String) -> Bool)? = nil,
         now: Date = Date(),
@@ -315,7 +268,6 @@ struct QuietTimelineProjection: Equatable {
                 turnID: turnID,
                 sourceItemIDs: sourceItemIDs,
                 buckets: buckets,
-                displayStyle: displayStyle,
                 isExpanded: isExpanded,
                 isLive: false,
                 liveStartedAt: precedingTimestamp,
@@ -380,7 +332,6 @@ struct QuietTimelineProjection: Equatable {
                         turnID: workLine.turnID,
                         sourceItemIDs: workLine.sourceItemIDs,
                         buckets: workLine.buckets,
-                        displayStyle: workLine.displayStyle,
                         isExpanded: workLine.isExpanded,
                         isLive: true,
                         liveStartedAt: workLine.liveStartedAt,

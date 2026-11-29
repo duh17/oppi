@@ -363,6 +363,7 @@ describe("agent routes", () => {
             capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
             context: { skills: ["reviewer"] },
             sessionDefaults: { model: "openai-codex/gpt-5.5", thinkingLevel: "medium" },
+            chatStyle: "chat",
             launchConstraints: {
               allowedWorkspaceIds: ["review-workspace"],
               requiredRuntime: "sandbox",
@@ -396,6 +397,7 @@ describe("agent routes", () => {
             model: "openai-codex/gpt-5.5",
             thinkingLevel: "medium",
           },
+          chatStyle: "chat",
           status: "active",
         }),
       ]);
@@ -415,6 +417,7 @@ describe("agent routes", () => {
           description: "Reviews diffs",
           capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
           context: { skills: ["reviewer"] },
+          chatStyle: "chat",
         },
       });
 
@@ -440,6 +443,20 @@ describe("agent routes", () => {
         description: "Reviews risky diffs",
       });
 
+      const chatStyleRes = makeResponse();
+      await dispatch({
+        method: "PATCH",
+        path: `/agents/${created.id}`,
+        url: new URL(`http://localhost/agents/${created.id}`),
+        req: makeRequest({ chatStyle: "full" }) as never,
+        res: chatStyleRes as never,
+      });
+      expect(JSON.parse(chatStyleRes.body).agent).toMatchObject({
+        id: created.id,
+        version: 3,
+        definition: { chatStyle: "full" },
+      });
+
       const clearRes = makeResponse();
       await dispatch({
         method: "PATCH",
@@ -451,6 +468,7 @@ describe("agent routes", () => {
           capabilities: null,
           context: null,
           sessionDefaults: { model: null, thinkingLevel: null },
+          chatStyle: null,
         }) as never,
         res: clearRes as never,
       });
@@ -459,6 +477,7 @@ describe("agent routes", () => {
       expect(cleared.definition).not.toHaveProperty("instructions");
       expect(cleared.definition).not.toHaveProperty("capabilities");
       expect(cleared.definition).not.toHaveProperty("context");
+      expect(cleared.definition).not.toHaveProperty("chatStyle");
       expect(cleared.definition.sessionDefaults).toEqual({});
 
       const archiveRes = makeResponse();
@@ -1935,6 +1954,17 @@ describe("agent routes", () => {
       expect(JSON.parse(nestedRes.body)).toEqual({
         error: "sessionDefaults has unexpected field: compactTurns",
       });
+
+      const chatStyleRes = makeResponse();
+      await dispatch({
+        method: "PATCH",
+        path: `/agents/${agent.id}`,
+        url: new URL(`http://localhost/agents/${agent.id}`),
+        req: makeRequest({ chatStyle: "compact" }) as never,
+        res: chatStyleRes as unknown as ServerResponse,
+      });
+      expect(chatStyleRes.statusCode).toBe(400);
+      expect(JSON.parse(chatStyleRes.body)).toEqual({ error: "chatStyle must be full or chat" });
 
       const emptyRes = makeResponse();
       await dispatch({

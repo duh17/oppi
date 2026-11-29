@@ -36,7 +36,6 @@ struct QuietTimelineProjectionTests {
         let workLine = try #require(workLines(in: projection).first)
         #expect(workLine.sourceItemIDs == ["think-1", "tool-1", "tool-error"])
         #expect(workLine.buckets == [.init(kind: .terminal, count: 2)])
-        #expect(workLine.wordsSummary(now: timestamp) == "run 2 commands")
     }
 
     @Test func failedToolStaysInOneStripBetweenAssistantMessages() throws {
@@ -89,7 +88,7 @@ struct QuietTimelineProjectionTests {
         let line = try #require(workLines(in: projection).last)
         #expect(line.isThinkingOnly)
         #expect(line.isLive)
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 1_007)) == "Thinking… · 7s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 1_007)) == "Thinking 7s")
     }
 
     @Test func historicalThinkingOnlyGroupsKeepAFinishedThought() throws {
@@ -112,7 +111,7 @@ struct QuietTimelineProjectionTests {
         #expect(!line.isLive)
         #expect(line.liveStartedAt == start)
         #expect(line.intervalEndedAt == end)
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought · 12s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
     }
 
     @Test func bucketSummaryGroupsBashAndOtherTools() throws {
@@ -134,7 +133,6 @@ struct QuietTimelineProjectionTests {
             .init(kind: .read, count: 1),
             .init(kind: .terminal, count: 1), .init(kind: .tooling, count: 3),
         ])
-        #expect(line.wordsSummary(now: timestamp) == "read 1 file  run 1 command  run 3 tools")
     }
 
     @Test func editSummaryUsesStoredStatsWhenEveryEditHasArgs() throws {
@@ -157,7 +155,6 @@ struct QuietTimelineProjectionTests {
         #expect(line.buckets == [
             .init(kind: .edit, count: 2, editStats: .init(added: 3, removed: 2)),
         ])
-        #expect(line.wordsSummary(now: timestamp) == "edit +3 −2")
     }
 
     @Test func editSummaryFallsBackToFileCountWhenAnyStatsAreMissing() throws {
@@ -174,7 +171,6 @@ struct QuietTimelineProjectionTests {
 
         let line = try #require(workLines(in: projection).first)
         #expect(line.buckets == [.init(kind: .edit, count: 2)])
-        #expect(line.wordsSummary(now: timestamp) == "edit 2")
     }
 
     @Test func eachAssistantBoundaryKeepsHistoricalStripsBetweenReplies() {
@@ -302,9 +298,9 @@ struct QuietTimelineProjectionTests {
         let line = try #require(workLines(in: projection).last)
         #expect(line.isLive)
         #expect(line.liveStartedAt == Date(timeIntervalSince1970: 1_000))
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 1_007)) == "run 1 command · 7s")
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 1_075)) == "run 1 command · 1m 15s")
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 4_723)) == "run 1 command · 1h 2m 3s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 1_007)) == "Working 7s · 1 step")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 1_075)) == "Working 1m 15s · 1 step")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 4_723)) == "Working 1h 2m 3s · 1 step")
     }
 
     @Test func historicalStripFreezesDurationBetweenAssistantTimestamps() throws {
@@ -323,7 +319,7 @@ struct QuietTimelineProjectionTests {
         #expect(!line.isLive)
         #expect(line.liveStartedAt == Date(timeIntervalSince1970: 1_000))
         #expect(line.intervalEndedAt == Date(timeIntervalSince1970: 1_037))
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 9_999)) == "run 1 command · 37s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Worked 37s · 1 step")
     }
 
     @Test func trailingSettledStripFreezesDurationWithoutFollowingRow() throws {
@@ -345,7 +341,7 @@ struct QuietTimelineProjectionTests {
         #expect(!line.isLive)
         #expect(line.liveStartedAt == start)
         #expect(line.intervalEndedAt == settledAt)
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought · 12s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
     }
 
     @Test func trailingSettledStripKeepsFrozenEndAcrossRemakes() throws {
@@ -374,7 +370,7 @@ struct QuietTimelineProjectionTests {
         )
         let remadeLine = try #require(workLines(in: remade).first)
         #expect(remadeLine.intervalEndedAt == firstEnd)
-        #expect(remadeLine.wordsSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought · 12s")
+        #expect(remadeLine.conversationSummary(now: Date(timeIntervalSince1970: 9_999)) == "Thought 12s")
     }
 
     @Test func liveClockUsesPrecedingUserTimestampWhenNoAssistant() throws {
@@ -391,7 +387,7 @@ struct QuietTimelineProjectionTests {
         let line = try #require(workLines(in: projection).last)
         #expect(line.isLive)
         #expect(line.liveStartedAt == Date(timeIntervalSince1970: 2_003))
-        #expect(line.wordsSummary(now: Date(timeIntervalSince1970: 2_007)) == "run 1 command · 4s")
+        #expect(line.conversationSummary(now: Date(timeIntervalSince1970: 2_007)) == "Working 4s · 1 step")
     }
 
     /// Opening the running turn's steps lists them under its row; the turn is
@@ -428,30 +424,6 @@ struct QuietTimelineProjectionTests {
         #expect(line.liveStartedAt == timestamp)
     }
 
-    @Test func styleIsPartOfWorkLinePresentationPayload() throws {
-        let items: [ChatItem] = [
-            .toolCall(id: "tool-1", tool: "bash", argsSummary: "run", outputPreview: "", outputByteCount: 0, isError: false, isDone: true),
-        ]
-        let icons = projectFixture(
-            items: items,
-            isQuiet: true,
-            isBusy: false,
-            expandedTurnIDs: [],
-            displayStyle: .icons
-        )
-        let words = projectFixture(
-            items: items,
-            isQuiet: true,
-            isBusy: false,
-            expandedTurnIDs: [],
-            displayStyle: .words
-        )
-
-        #expect(try #require(workLines(in: icons).first).displayStyle == .icons)
-        #expect(try #require(workLines(in: words).first).displayStyle == .words)
-        #expect(icons != words)
-    }
-
     @Test func renderWindowCoordinatesRemainSourceItemIDs() {
         let items: [ChatItem] = [
             .userMessage(id: "u1", text: "One", timestamp: timestamp),
@@ -472,13 +444,12 @@ struct QuietTimelineProjectionTests {
         isQuiet: Bool,
         isBusy: Bool,
         expandedTurnIDs: Set<String>,
-        displayStyle: AppPreferences.ChatDisplay.WorkStripStyle = .icons,
         toolArgs: (String) -> [String: JSONValue]? = { _ in nil },
         now: Date = Date(),
         settledEnds: [String: Date] = [:]
     ) -> QuietTimelineProjection {
         QuietTimelineProjection.make(items: items, isQuiet: isQuiet, isBusy: isBusy,
-            expandedTurnIDs: expandedTurnIDs, displayStyle: displayStyle,
+            expandedTurnIDs: expandedTurnIDs,
             toolInspection: { item in
                 guard case .toolCall(let id, let tool, _, let text, _, let error, let done) = item else { return nil }
                 let output: ToolOutputPresentation? = [

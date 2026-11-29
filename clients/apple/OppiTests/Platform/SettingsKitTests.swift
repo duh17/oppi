@@ -827,7 +827,7 @@ private final class KitRowsPage: ListScreenController<KitRowsPage.Section, KitRo
         cell.configure(
             title: "Style",
             identifier: "test.segmented",
-            options: [("Full", false), ("Compact", false), ("Chat", true)]
+            options: [("Full", false), ("Chat", true)]
         ) { _ in }
     }
 
@@ -835,7 +835,6 @@ private final class KitRowsPage: ListScreenController<KitRowsPage.Section, KitRo
     private lazy var workRow = UICollectionView.CellRegistration<SettingsWorkPreviewCell, Row> { cell, _, _ in
         cell.configureWorkLine(
             SettingsChatViewController.conversationSample,
-            chromeStyle: .conversation,
             caption: "Preview",
             symbol: "bubble.left.and.text.bubble.right",
             labelColor: .secondaryLabel

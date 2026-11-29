@@ -62,8 +62,7 @@ struct ChatTimelineApplyPlanTests {
             turnID: "u1",
             sourceItemIDs: ["think-1", "tool-1"],
             buckets: [.init(kind: .tooling, count: 1)],
-            displayStyle: .icons,
-            isExpanded: false,
+                        isExpanded: false,
             isLive: false,
             liveStartedAt: nil
         )
@@ -111,8 +110,7 @@ struct ChatTimelineApplyPlanTests {
                 turnID: "think-1",
                 sourceItemIDs: ["think-1"],
                 buckets: [.init(kind: .tooling, count: toolCount)],
-                displayStyle: .icons,
-                isExpanded: false,
+                                isExpanded: false,
                 isLive: true,
                 liveStartedAt: Date(timeIntervalSince1970: 1_000)
             )

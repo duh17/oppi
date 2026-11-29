@@ -29,8 +29,7 @@ struct ChatTimelineCoordinatorTests {
             turnID: "u1",
             sourceItemIDs: ["think-1", "tool-1"],
             buckets: [.init(kind: .tooling, count: 1)],
-            displayStyle: .icons,
-            isExpanded: false,
+                        isExpanded: false,
             isLive: false,
             liveStartedAt: nil
         )
@@ -874,8 +873,7 @@ struct ChatTimelineCoordinatorTests {
             turnID: "turn-1",
             sourceItemIDs: ["thinking-1", "tool-1"],
             buckets: [.init(kind: .tooling, count: 1)],
-            displayStyle: .icons,
-            isExpanded: false,
+                        isExpanded: false,
             isLive: false,
             liveStartedAt: nil
         )

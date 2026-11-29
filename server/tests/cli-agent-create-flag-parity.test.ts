@@ -84,6 +84,35 @@ describe("agent create/update editor-flag parity", () => {
     });
   });
 
+  it("writes --chat-style on create and clears it with default on update", async () => {
+    await runAgent("create", [], { name: "Reviewer", "chat-style": "chat" });
+    expect(postedBody()).toEqual({ name: "Reviewer", chatStyle: "chat" });
+
+    // A new Agent already follows the app setting; the server refuses a null style.
+    request.mockClear();
+    await runAgent("create", [], { name: "Reviewer", "chat-style": "default" });
+    expect(postedBody()).toEqual({ name: "Reviewer" });
+
+    request.mockClear();
+    request.mockResolvedValueOnce(updated as never);
+    await runAgent("update", ["Reviewer"], { "chat-style": "default" });
+    expect(patchedBody()).toEqual({ chatStyle: null });
+
+    request.mockClear();
+    request.mockResolvedValueOnce(updated as never);
+    await runAgent("update", ["Reviewer"], { "chat-style": "full" });
+    expect(patchedBody()).toEqual({ chatStyle: "full" });
+
+    request.mockClear();
+    const refused = await runAgent("create", [], { name: "Reviewer", "chat-style": "compact" });
+    expect(refused.exitCode).toBe(1);
+    expect(JSON.parse(refused.stdout)).toMatchObject({
+      ok: false,
+      error: { message: "--chat-style must be full, chat, or default" },
+    });
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("lets create omission inherit defaults instead of sending empty editor fields", async () => {
     await runAgent("create", [], { name: "Reviewer" });
     expect(postedBody()).toEqual({ name: "Reviewer" });

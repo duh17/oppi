@@ -1027,6 +1027,16 @@ final class OppiApp {
             workspaceRefreshOutcome = refreshOutcome.workspace
             sessionRefreshOutcome = refreshOutcome.session
         }
+
+        // 6. Each Agent's chat style lives on the server. Reading them also moves
+        // the per-Agent styles an older build kept on this device onto their
+        // Agents, once, so the chats look as they did.
+        if LegacyAgentChatStyles.hasStoredChoices {
+            for paired in serverStore.servers {
+                guard let api = coordinator.connection(for: paired.id)?.apiClient else { continue }
+                AgentChatStyleDirectory.load(serverId: paired.id, api: api)
+            }
+        }
     }
 
     func loadLaunchSessionCache(

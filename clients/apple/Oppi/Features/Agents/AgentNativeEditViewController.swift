@@ -167,12 +167,11 @@ final class AgentNativeEditViewController: ListScreenController<
                 header: "Pi Session Defaults",
                 items: [.model] + (draft.model.isEmpty ? [] : [.useServerModel]) + [.thinking]
             ),
-            // The chat style is this device's own, so the section says it.
+            // The style is saved with the Agent, so every device shows the same.
             .init(
                 .chat,
                 header: "Chat",
-                footer: "How this Agent's sessions look. Settings follows Settings \u{2192} Chat \u{2192} Style. Other devices keep their own choice.",
-                scope: .device,
+                footer: "How this Agent's chats look, saved with the Agent so every device shows the same. Settings follows Settings \u{2192} Chat \u{2192} Style.",
                 items: [.chatStyle]
             ),
             .init(

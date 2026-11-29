@@ -316,6 +316,11 @@ extension ChatViewController {
     override func updateProperties() {
         super.updateProperties()
         installLeavesIfNeeded()
+        // The Agent's chat style is the server's, read once per run; the read's
+        // notification redraws this chat in it. A chat without an Agent never asks.
+        if let serverId = resolvedServerId, session?.launch?.agentId != nil, connection.offers(.agents) {
+            AgentChatStyleDirectory.load(serverId: serverId, api: apiClient)
+        }
         let root = root
         view.backgroundColor = root?.themeStore.backgroundColor
         footerBacking.color = root?.themeStore.backgroundColor
@@ -449,6 +454,13 @@ extension ChatViewController {
         notificationObservers = [
             center.addObserver(
                 forName: AppPreferences.ChatDisplay.didChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.chatDisplayRefresh += 1 }
+            },
+            center.addObserver(
+                forName: AgentChatStyleDirectory.didChangeNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in

@@ -635,6 +635,9 @@ extension APIClientEndpoint {
                 thinkingLevel: nil
             )
         },
+        APIClientEndpoint("setAgentChatStyle") {
+            _ = try? await $0.setAgentChatStyle(agentId: Placeholder.agent, chatStyle: .chat)
+        },
         APIClientEndpoint("updateAgentIcon") {
             _ = try? await $0.updateAgentIcon(agentId: Placeholder.agent, icon: .symbol("star"))
         },

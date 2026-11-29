@@ -350,7 +350,9 @@ private enum RouterRoutesFixtures {
             // An exact workspace list, so the editor shows Allowed Workspaces.
             launchConstraints: AgentLaunchConstraints(
                 allowedWorkspaceIds: [oppiWorkspaceId, sandboxWorkspaceId]
-            )
+            ),
+            // A style the server states, so the editor's Chat Style row shows one.
+            chatStyle: .chat
         ),
         createdAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 1),

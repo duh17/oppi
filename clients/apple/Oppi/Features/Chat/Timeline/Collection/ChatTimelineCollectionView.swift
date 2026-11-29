@@ -97,7 +97,6 @@ struct ChatTimelineConfiguration {
     /// `TimelineReducer` and owns projection / render window / quiet state.
     let ownsTimelineProjection: Bool
     let quietModeEnabled: Bool
-    let workStripStyle: AppPreferences.ChatDisplay.WorkStripStyle
     let chromeStyle: ChatTimelineChromeStyle
     let sessionManager: ChatSessionManager?
     var outlineAvailability: ChatTimelineOutlineAvailability?
@@ -153,7 +152,6 @@ struct ChatTimelineConfiguration {
         onVisibleAudioStripItemIDsChange: ((Set<String>) -> Void)? = nil,
         ownsTimelineProjection: Bool = false,
         quietModeEnabled: Bool = false,
-        workStripStyle: AppPreferences.ChatDisplay.WorkStripStyle = .icons,
         chromeStyle: ChatTimelineChromeStyle = .standard,
         sessionManager: ChatSessionManager? = nil,
         outlineAvailability: ChatTimelineOutlineAvailability? = nil,
@@ -207,7 +205,6 @@ struct ChatTimelineConfiguration {
         self.onVisibleAudioStripItemIDsChange = onVisibleAudioStripItemIDsChange
         self.ownsTimelineProjection = ownsTimelineProjection
         self.quietModeEnabled = quietModeEnabled
-        self.workStripStyle = workStripStyle
         self.chromeStyle = chromeStyle
         self.sessionManager = sessionManager
         self.outlineAvailability = outlineAvailability

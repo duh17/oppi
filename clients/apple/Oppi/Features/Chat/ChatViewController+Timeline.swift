@@ -4,20 +4,20 @@ import UIKit
 // surfaces, the reader, and the destinations a row opens.
 
 extension ChatViewController {
-    /// The Agent's chat style on this device when it has one, else Settings →
-    /// Chat → Style, at every width.
+    /// The Agent's own chat style when it states one, else Settings → Chat →
+    /// Style, at every width. Until this app run has read the server's Agents the
+    /// Settings style draws the chat (`AgentChatStyleDirectory`).
     var chatDisplayStyle: AppPreferences.ChatDisplay.Style {
         _ = model.chatDisplayRefresh
-        return AppPreferences.ChatDisplay.style(serverId: resolvedServerId, agentId: session?.launch?.agentId)
+        guard let serverId = resolvedServerId,
+              let agentId = session?.launch?.agentId,
+              let agentStyle = AgentChatStyleDirectory.style(serverId: serverId, agentId: agentId)
+        else { return AppPreferences.ChatDisplay.style }
+        return agentStyle
     }
 
     var timelineChromeStyle: ChatTimelineChromeStyle {
         .for(chatDisplayStyle)
-    }
-
-    private var workStripStyle: AppPreferences.ChatDisplay.WorkStripStyle {
-        _ = model.chatDisplayRefresh
-        return AppPreferences.ChatDisplay.workStripStyle
     }
 
     /// The session's extension surfaces without the working text. The working
@@ -295,7 +295,6 @@ extension ChatViewController {
             },
             ownsTimelineProjection: true,
             quietModeEnabled: chatDisplayStyle.foldsWork,
-            workStripStyle: workStripStyle,
             chromeStyle: timelineChromeStyle,
             sessionManager: sessionManager,
             outlineAvailability: outlineAvailability
@@ -324,7 +323,6 @@ extension ChatViewController {
             topOverlap: timelineTopOverlap,
             bottomOverlap: footerHeight,
             quietMode: chatDisplayStyle.foldsWork,
-            workStripStyle: workStripStyle,
             chromeStyle: timelineChromeStyle,
             reviewTemplates: reviewCommentSelectionRouter.inlineQuickComments.map(\.id)
         )
@@ -351,7 +349,6 @@ struct ChatTimelineChromeKey: Equatable {
     let topOverlap: CGFloat
     let bottomOverlap: CGFloat
     let quietMode: Bool
-    let workStripStyle: AppPreferences.ChatDisplay.WorkStripStyle
     let chromeStyle: ChatTimelineChromeStyle
     let reviewTemplates: [UUID]
 }
