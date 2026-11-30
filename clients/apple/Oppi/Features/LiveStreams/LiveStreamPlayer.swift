@@ -1,9 +1,15 @@
+import AVFoundation
 import CoreMedia
 import Foundation
+import MediaPlayer
 import Observation
+import OSLog
 
-/// One viewer of one live stream: the socket while the viewer is active, the decoder, and the
-/// phase its screen shows. The full-screen viewer and the Markdown embed each own one.
+private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "LiveStream")
+
+/// One viewer of one live stream: the socket while the viewer is active, the decoders, the
+/// viewer's sound, and the phase its screen shows. The full-screen viewer and the Markdown embed
+/// each own one.
 ///
 /// Active means on screen in an active scene; the view decides that (`setActive`). Inactive,
 /// the socket closes and the picture is removed, so nothing streams off screen or in the
@@ -14,6 +20,23 @@ import Observation
 /// whether or not its view is on screen or the app is active, until Picture in Picture closes.
 /// Its pause closes the socket and keeps the last picture; its play opens another.
 ///
+/// Sound (`Sound`): a publish that carries AAC plays it in sync with the picture, both on one
+/// clock a small playout delay behind the newest frame (`LiveStreamPlayout`). The viewer starts
+/// with its sound on and the embed muted (`startsMuted`); Picture in Picture turns it on, and
+/// for a view that starts muted, off again when it closes. The socket carries only the tracks
+/// the viewer uses (`LiveStreamSubscription`): no audio while muted, no video while nothing
+/// shows the picture. Sound that plays holds the app's one now-playing slot
+/// (`AudioPlayerService.claimPlayback`): it stops the app's other playback, other playback or
+/// another stream's sound mutes it, and the lock screen names the stream, with play and pause.
+/// A publish that comes back with audio takes the slot again by itself only while nothing else
+/// plays. An interruption (a call) pauses the sound and resumes it when the system says to; a
+/// lost output route (headphones out) pauses it for good.
+///
+/// Listening: a view whose scene goes to the background or locks (`setActive(false,
+/// inBackground: true)`) while its sound plays keeps the socket, audio only, so the stream goes
+/// on with the lock screen's controls; back on screen, the picture starts again at the relay's
+/// cached keyframe group. The picture is removed meanwhile, as for any inactive view.
+///
 /// A paused stream (Stop stream, `oppi stream pause`) keeps the socket: the server says so in
 /// `hello` and `state`, and says so again when the stream is resumed, so every viewer of it
 /// follows a Resume from anywhere.
@@ -23,6 +46,7 @@ import Observation
 /// between bursts (a tool that stops publishing while its agent thinks) does not blank the view.
 /// The frame lives only in the picture's renderer: going inactive still removes it, and so does
 /// a pause, which does not end by itself. A viewer that never showed a frame says not live.
+/// The sound stops with the publish, and the slot goes with it.
 ///
 /// A socket that closes on its own reconnects with capped backoff while active. Three ends are
 /// final until Retry: `ended` from the server (the stream was removed, or Live Streams turned
@@ -33,7 +57,8 @@ import Observation
 /// round-trip speed. Only playback resets the backoff and that count: a socket whose frames have
 /// gone to the renderer for a second with no decode failure, which would have ended the socket.
 /// The renderer reports failures, never a decoded frame: its displayed pixel buffer outlives
-/// `clear()`, and stays empty while it is not on screen.
+/// `clear()`, and stays empty while it is not on screen. Audio this device cannot decode turns
+/// the sound off for that publish and leaves the picture alone.
 ///
 /// Each active period is one `app.live_stream_visit` event when it ends: the wait for its first
 /// picture, its reconnects and decode failures, Retry taps, and what it showed at the end. It
@@ -66,6 +91,17 @@ final class LiveStreamPlayer {
         case undecodable
     }
 
+    /// The viewer's sound.
+    enum Sound: Equatable {
+        /// Muted: no audio from the relay, no audio output, nothing on the lock screen.
+        case off
+        /// The stream's audio plays whenever its publish has some.
+        case on
+        /// Paused from the lock screen or Picture in Picture, or by an interruption: silent, and
+        /// the lock screen still names the stream, so Play brings it back.
+        case paused
+    }
+
     /// Decode failures in a row, with no playback between them, that end in `.undecodable`.
     private static let decodeFailureLimit = 3
     /// How long a socket's frames play with no decode failure before the stream counts as
@@ -83,11 +119,20 @@ final class LiveStreamPlayer {
     private(set) var isInPictureInPicture = false
     /// Picture in Picture's pause: no socket, and the last picture stays. Not Stop Stream.
     private(set) var isPlaybackPaused = false
+    private(set) var sound: Sound
+    /// The current publish carries audio (`hello`, `tracks`): the mute control shows only then.
+    private(set) var hasAudio = false
+
+    /// The sound is not playing (muted or paused): what the mute control shows.
+    var isMuted: Bool { sound != .on }
 
     @ObservationIgnored private let open: () -> LiveStreamClient?
     /// Whether the stream's server offers Live Streams now (its switch): off, nothing connects.
     @ObservationIgnored private let isOffered: () -> Bool
+    /// The sound a view starts with, and goes back to when Picture in Picture closes.
+    @ObservationIgnored private let startsMuted: Bool
     @ObservationIgnored private let decoder = LiveStreamDecoder()
+    @ObservationIgnored private let playout = LiveStreamPlayout()
     /// A display sink, not state: the view owns it.
     @ObservationIgnored private weak var picture: LiveStreamPictureView?
     @ObservationIgnored private var client: LiveStreamClient?
@@ -104,12 +149,28 @@ final class LiveStreamPlayer {
     @ObservationIgnored private var playingSince: ContinuousClock.Instant?
     /// The view shows the stream: on screen, in an active, unlocked scene.
     @ObservationIgnored private var shown = false
-    /// Streaming: shown or in Picture in Picture, and not paused there.
+    /// The view still holds the stream, but its scene is in the background or locked.
+    @ObservationIgnored private var inBackground = false
+    /// Streaming: shown, in Picture in Picture, or listening, and not paused there.
     @ObservationIgnored private var active = false
+    /// The picture has been cleared for a socket that only listens.
+    @ObservationIgnored private var listening = false
     /// The active period being measured; nil while inactive, or active on a final end.
     @ObservationIgnored private var visit: Visit?
     /// The codec of the last configuration frame.
     @ObservationIgnored private var codec: LiveStreamCodec?
+    /// This socket has the publish's AAC configuration.
+    @ObservationIgnored private var audioConfigured = false
+    /// The sound holds the app's now-playing slot (`AudioPlayerService.claimPlayback`).
+    @ObservationIgnored private var holdsSoundSlot = false
+    /// The listener asked for sound (a start unmuted, Unmute, Picture in Picture, Play): the
+    /// next claim stops other playback. A claim a returning publish makes on its own does not.
+    @ObservationIgnored private var claimsOverOtherPlayback: Bool
+    /// An interruption paused the sound; its end may resume it.
+    @ObservationIgnored private var interruptedSound = false
+    /// What the lock screen shows now, so it is written only when that changes.
+    @ObservationIgnored private var nowPlaying: Sound?
+    @ObservationIgnored private var captureReleaseObserver: UUID?
 
     /// One active period, for its `app.live_stream_visit` event.
     private struct Visit {
@@ -132,13 +193,24 @@ final class LiveStreamPlayer {
     init(
         name: String,
         surface: String,
+        startsMuted: Bool = false,
         open: @escaping () -> LiveStreamClient?,
         isOffered: @escaping () -> Bool = { true }
     ) {
         self.name = name
         self.surface = surface
+        self.startsMuted = startsMuted
         self.open = open
         self.isOffered = isOffered
+        sound = startsMuted ? .off : .on
+        claimsOverOtherPlayback = !startsMuted
+    }
+
+    isolated deinit {
+        if let captureReleaseObserver { VoiceInputManager.shared.removeCaptureReleaseObserver(captureReleaseObserver) }
+        // A view lets go before it goes; this is for one that did not. The slot's weak hold on
+        // this player is already empty here, so only the lock screen needs clearing.
+        if holdsSoundSlot { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
     }
 
     /// The backoff before reconnect attempt `attempt` (from 1).
@@ -157,22 +229,44 @@ final class LiveStreamPlayer {
         picture.onDecodeFailed = { [weak self] in self?.decodeFailed() }
     }
 
-    /// On screen in an active scene, or not.
-    func setActive(_ isActive: Bool) {
+    /// On screen in an active scene, or not. `inBackground`: not shown only because the scene is
+    /// in the background or locked; the view still holds the stream, so sound that plays goes on.
+    func setActive(_ isActive: Bool, inBackground: Bool = false) {
         shown = isActive
-        updateActive()
+        self.inBackground = inBackground && !isActive
+        refresh()
+    }
+
+    /// The viewer's mute control. Unmuted, the stream's sound takes the app's playback slot.
+    func setMuted(_ muted: Bool) {
+        if muted {
+            sound = .off
+        } else if sound != .on {
+            sound = .on
+            claimsOverOtherPlayback = true
+        }
+        interruptedSound = false
+        refresh()
     }
 
     /// Picture in Picture started or closed. Closed, it lets go of the stream unless its view
     /// shows it, forgets its pause, and drops the picture its pause or a card kept. Its time is a visit of its own (`surface` `pip`): the
     /// view's visit ends where it starts, and a view that still shows the stream when it closes
-    /// starts another.
+    /// starts another. It plays with sound; a view that starts muted is muted again after.
     func setPictureInPicture(_ isOn: Bool) {
         guard isOn != isInPictureInPicture else { return }
         endVisit()
         isInPictureInPicture = isOn
-        if !isOn { isPlaybackPaused = false }
-        updateActive()
+        if isOn, sound == .off {
+            sound = .on
+            claimsOverOtherPlayback = true
+        }
+        if !isOn {
+            if isPlaybackPaused, sound == .paused { sound = .on }
+            isPlaybackPaused = false
+            if startsMuted { sound = .off }
+        }
+        refresh()
         if !isOn, !active || picture?.showsCard == true {
             // What the window kept goes with it: its pause kept the last picture for a view that
             // is gone, and its card stood in for the frame. A view that still shows the stream
@@ -184,28 +278,139 @@ final class LiveStreamPlayer {
         if active, !isFinal, visit == nil { visit = Visit() }
     }
 
-    /// Picture in Picture's pause and play; nothing outside it.
+    /// Picture in Picture's pause and play; nothing outside it. Its pause pauses the sound too.
     func setPlaybackPaused(_ paused: Bool) {
         guard isInPictureInPicture else { return }
         isPlaybackPaused = paused
-        updateActive()
+        if paused, sound == .on { sound = .paused }
+        if !paused, sound == .paused { sound = .on }
+        refresh()
     }
 
+    /// Everything that follows the inputs: the socket, the tracks it carries, and the sound.
+    private func refresh() {
+        updateActive()
+        updateTracks()
+        updateSound()
+    }
+
+    /// The picture is wanted: on screen, or in Picture in Picture.
+    private var wantsVideo: Bool { shown || isInPictureInPicture }
+
     private func updateActive() {
-        let streams = (shown || isInPictureInPicture) && !isPlaybackPaused
-        guard streams != active else { return }
-        active = streams
-        if streams {
-            if !isFinal {
-                visit = Visit()
-                start()
+        let listens = inBackground && sound == .on && hasAudio
+        let streams = (wantsVideo || listens) && !isPlaybackPaused
+        if streams != active {
+            active = streams
+            if streams {
+                if !isFinal {
+                    visit = Visit()
+                    start()
+                }
+            } else {
+                endVisit()
+                // A pause keeps the last picture in the Picture in Picture window.
+                stop(clearingPicture: !isPlaybackPaused)
+                if !isFinal { phase = .idle }
             }
-        } else {
-            endVisit()
-            // A pause keeps the last picture in the Picture in Picture window.
-            stop(clearingPicture: !isPlaybackPaused)
-            if !isFinal { phase = .idle }
         }
+        // Listening: the picture goes, as it does for any view off screen, and comes back from
+        // the next keyframe group the socket gets once the view shows it again.
+        let listening = active && !wantsVideo
+        guard listening != self.listening else { return }
+        self.listening = listening
+        guard listening else { return }
+        clearPicture()
+        decoder.reset()
+        if phase == .live { phase = .waiting }
+        if phase == .frozen { phase = .notLive }
+    }
+
+    /// The socket carries the picture while it is wanted, and the audio while the sound is on.
+    private func updateTracks() {
+        client?.subscribe(LiveStreamSubscription(video: wantsVideo, audio: sound == .on))
+    }
+
+    /// The now-playing slot, the audio renderer, and the audio session follow the sound.
+    private func updateSound() {
+        let holds = hasAudio && sound != .off && (wantsVideo || inBackground)
+        if holds != holdsSoundSlot {
+            if holds {
+                if !claimsOverOtherPlayback, AudioPlayerService.activePlaybackOwner?.isPlaybackActiveForCapture == true {
+                    // A publish came back while something else plays: that stays, muted here.
+                    sound = .off
+                    return refresh()
+                }
+                claimsOverOtherPlayback = false
+                holdsSoundSlot = true
+                AudioPlayerService.claimPlayback(for: self)
+                observeCaptureRelease()
+            } else {
+                holdsSoundSlot = false
+                let owned = AudioPlayerService.externalPlaybackOwner === self
+                AudioPlayerService.releasePlayback(for: self)
+                if let captureReleaseObserver { VoiceInputManager.shared.removeCaptureReleaseObserver(captureReleaseObserver) }
+                captureReleaseObserver = nil
+                nowPlaying = nil
+                playout.setSound(false)
+                if owned { Self.deactivateSession() }
+            }
+        }
+        let audible = holds && sound == .on && active && audioConfigured && !playout.audioFailed
+        if audible != playout.soundOn {
+            if audible, !Self.activateSession() {
+                sound = .paused
+                return refresh()
+            }
+            playout.setSound(audible)
+        }
+        if holds, nowPlaying != sound {
+            nowPlaying = sound
+            writeNowPlaying()
+        }
+    }
+
+    /// The lock screen and Control Center: the stream's name, live, playing or paused.
+    private func writeNowPlaying() {
+        guard AudioPlayerService.externalPlaybackOwner === self else { return }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: name,
+            MPMediaItemPropertyArtist: String(localized: "Live stream"),
+            MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate: sound == .on ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+        ]
+    }
+
+    /// The playback session, as the app's other media take it (`MediaPlaybackAudioSession`);
+    /// during dictation the stream plays on the capture session's route instead.
+    private static func activateSession() -> Bool {
+        guard MediaPlaybackAudioSession.prepareSharedSession() else { return false }
+        guard !VoiceInputManager.shared.ownsCaptureAudioSession else { return true }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            return true
+        } catch {
+            logger.warning("Live stream sound could not start: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Other apps' audio comes back once the stream's sound is done.
+    private static func deactivateSession() {
+        let session = AVAudioSession.sharedInstance()
+        guard !VoiceInputManager.shared.ownsCaptureAudioSession, session.category == .playback else { return }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// After dictation, sound that still plays gets the playback route back.
+    private func observeCaptureRelease() {
+        guard captureReleaseObserver == nil else { return }
+        captureReleaseObserver = VoiceInputManager.shared.observeCaptureRelease(
+            isPlaybackActive: { [weak self] in self?.playout.soundOn == true },
+            restorePlaybackSession: { Self.activateSession() }
+        )
     }
 
     /// Starts again after an end, a refusal, or a stream that would not decode.
@@ -278,6 +483,7 @@ final class LiveStreamPlayer {
         }
         self.client = client
         let events = client.connect()
+        updateTracks()
         consume = Task { [weak self] in
             for await event in events {
                 guard let self, current == self.generation else { return }
@@ -295,6 +501,8 @@ final class LiveStreamPlayer {
         client?.disconnect()
         client = nil
         decoder.reset()
+        playout.reset()
+        audioConfigured = false
         playingSince = nil
         if clearingPicture { clearPicture() }
     }
@@ -317,52 +525,83 @@ final class LiveStreamPlayer {
         } else {
             scheduleReconnect(generation)
         }
+        updateSound()
     }
 
     private func handle(_ event: LiveStreamClient.Event, generation current: Int) {
         switch event {
-        case .control(.hello(_, let live, let paused)), .control(.state(let live, let paused)):
-            decoder.reset()
-            if paused {
-                clearPicture()
-                phase = .paused
-                visit?.waitingSince = nil
-            } else if live {
-                if phase != .live { phase = .waiting }
-                if visit?.waitingSince == nil { visit?.waitingSince = .now }
-            } else if holdsPicture {
-                // No flush: the next publish starts at a keyframe (the decoder was reset), as a
-                // new socket's does, and its first frame replaces this one.
-                phase = .frozen
-                visit?.waitingSince = nil
-            } else {
-                clearPicture()
-                phase = .notLive
-                visit?.waitingSince = nil
-            }
+        case .control(.hello(_, let live, let paused, let audio)):
+            publishChanged(live: live, paused: paused, audio: live && audio)
+        case .control(.state(let live, let paused)):
+            // A publish starts without audio, and takes its audio with it when it ends.
+            publishChanged(live: live, paused: paused, audio: false)
+        case .control(.tracks(let audio)):
+            hasAudio = audio
+            refresh()
         case .control(.ended(let reason)):
             stop(clearingPicture: true)
             phase = .ended(reason)
+            hasAudio = false
+            refresh()
         case .control:
             break
         case .frame(let header, let data):
-            show(header, payload: data[(data.startIndex + header.payloadOffset)...])
+            let payload = data[(data.startIndex + header.payloadOffset)...]
+            switch header.track {
+            case .video:
+                // A socket that only listens may still get a group sent before it said so: a
+                // picture decoded in the background fails.
+                if wantsVideo { show(header, payload: payload) }
+            case .aac:
+                hear(header, payload: payload)
+            }
         case .closed(let refused):
             client = nil
             consume = nil
             if refused {
                 stop(clearingPicture: true)
                 phase = .unavailable
+                hasAudio = false
+                refresh()
             } else {
                 scheduleReconnect(current)
             }
         }
     }
 
+    /// A `hello` or `state`: the publish, the stream's pause, and whether it has audio now.
+    private func publishChanged(live: Bool, paused: Bool, audio: Bool) {
+        decoder.reset()
+        // The next publish's clock starts over, from its own first frame.
+        playout.reset()
+        playout.timePicture(nil)
+        audioConfigured = false
+        hasAudio = audio
+        if paused {
+            clearPicture()
+            phase = .paused
+            visit?.waitingSince = nil
+        } else if live {
+            if phase != .live { phase = .waiting }
+            if visit?.waitingSince == nil { visit?.waitingSince = .now }
+        } else if holdsPicture {
+            // No flush: the next publish starts at a keyframe (the decoder was reset), as a
+            // new socket's does, and its first frame replaces this one.
+            phase = .frozen
+            visit?.waitingSince = nil
+        } else {
+            clearPicture()
+            phase = .notLive
+            visit?.waitingSince = nil
+        }
+        refresh()
+    }
+
     private func show(_ header: LiveStreamFrameHeader, payload: Data) {
         if header.config {
-            codec = header.codec
-            if decoder.configure(codec: header.codec, record: payload) {
+            guard case .video(let codec) = header.track else { return }
+            self.codec = codec
+            if decoder.configure(codec: codec, record: payload) {
                 pictureSize = decoder.dimensions
             } else {
                 // Its frames never decode: the view waits, and the visit says why.
@@ -370,7 +609,18 @@ final class LiveStreamPlayer {
             }
             return
         }
-        guard let sample = decoder.sampleBuffer(header: header, payload: payload) else { return }
+        // With audio, the picture runs on the sound's clock; without, it shows as it decodes.
+        let timed = hasAudio
+        playout.timePicture(timed ? picture?.videoRenderer : nil)
+        guard let sample = decoder.sampleBuffer(header: header, payload: payload, timed: timed) else { return }
+        if timed {
+            playout.arrived(
+                CMTime(value: Int64(header.dts), timescale: 1000),
+                presentation: CMSampleBufferGetPresentationTimeStamp(sample),
+                audio: false,
+                serverTimeMs: header.serverTimeMs
+            )
+        }
         let now = ContinuousClock.now
         if let playingSince {
             // The stream decodes here, so the backoff and the failure count start over. A hello
@@ -394,6 +644,25 @@ final class LiveStreamPlayer {
         }
     }
 
+    /// AAC: its configuration, or a frame for the clock and, while the sound plays, the speaker.
+    private func hear(_ header: LiveStreamFrameHeader, payload: Data) {
+        if header.config {
+            audioConfigured = playout.configureAudio(record: payload)
+            if !audioConfigured {
+                logger.warning("Live stream audio configuration this device cannot read; playing without sound")
+            }
+            updateSound()
+            return
+        }
+        guard audioConfigured, let sample = playout.audioSample(header: header, payload: payload) else { return }
+        let time = CMSampleBufferGetPresentationTimeStamp(sample)
+        playout.arrived(time, presentation: time, audio: true, serverTimeMs: header.serverTimeMs)
+        if !playout.enqueueAudio(sample) {
+            logger.warning("Live stream audio did not decode; playing without sound")
+            updateSound()
+        }
+    }
+
     private func scheduleReconnect(_ current: Int) {
         guard active, current == generation else { return }
         attempt += 1
@@ -405,6 +674,68 @@ final class LiveStreamPlayer {
             guard let self, !Task.isCancelled, current == self.generation, self.active else { return }
             self.start()
         }
+    }
+}
+
+// The lock screen and the audio session reach the sound that holds the app's playback slot.
+extension LiveStreamPlayer: ExternalPlaybackOwner {
+    func yieldPlayback() {
+        // Other playback has the slot and the session now: leave both to it.
+        holdsSoundSlot = false
+        nowPlaying = nil
+        if let captureReleaseObserver { VoiceInputManager.shared.removeCaptureReleaseObserver(captureReleaseObserver) }
+        captureReleaseObserver = nil
+        playout.setSound(false)
+        sound = .off
+        refresh()
+    }
+
+    func remotePlay() {
+        interruptedSound = false
+        claimsOverOtherPlayback = true
+        if isInPictureInPicture, isPlaybackPaused { return setPlaybackPaused(false) }
+        guard sound != .on else { return }
+        sound = .on
+        refresh()
+    }
+
+    func remotePause() {
+        interruptedSound = false
+        if isInPictureInPicture { return setPlaybackPaused(true) }
+        guard sound == .on else { return }
+        sound = .paused
+        refresh()
+    }
+
+    func remoteStop() {
+        setMuted(true)
+    }
+
+    var isRemotePaused: Bool { sound != .on || isPlaybackPaused }
+
+    func handleInterruption(_ type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions) {
+        switch type {
+        case .began:
+            guard sound == .on else { return }
+            sound = .paused
+            interruptedSound = true
+            refresh()
+        case .ended:
+            guard interruptedSound else { return }
+            interruptedSound = false
+            guard options.contains(.shouldResume), sound == .paused else { return }
+            sound = .on
+            refresh()
+        @unknown default:
+            break
+        }
+    }
+
+    func handleOutputRouteLost() {
+        interruptedSound = false
+        guard sound == .on else { return }
+        sound = .paused
+        refresh()
     }
 }
 

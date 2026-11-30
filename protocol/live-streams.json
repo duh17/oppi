@@ -101,21 +101,28 @@
       "v": 1,
       "name": "sim",
       "live": true,
-      "paused": false
+      "paused": false,
+      "audio": true
     },
     {
       "type": "hello",
       "v": 1,
       "name": "desk",
       "live": false,
-      "paused": false
+      "paused": false,
+      "audio": false
     },
     {
       "type": "hello",
       "v": 1,
       "name": "browser",
       "live": false,
-      "paused": true
+      "paused": true,
+      "audio": false
+    },
+    {
+      "type": "tracks",
+      "audio": true
     },
     {
       "type": "state",
@@ -139,6 +146,22 @@
     {
       "type": "ended",
       "reason": "off"
+    }
+  ],
+  "client": [
+    {
+      "type": "subscribe",
+      "video": true,
+      "audio": true
+    },
+    {
+      "type": "subscribe",
+      "video": false,
+      "audio": true
+    },
+    {
+      "type": "subscribe",
+      "audio": false
     }
   ],
   "media": [
@@ -219,6 +242,45 @@
       },
       "payloadHex": "000000090201d009788230a0c4",
       "frameHex": "01001802000000010000019ac8798fc10000006400000000000000090201d009788230a0c4"
+    },
+    {
+      "header": {
+        "codec": "aac",
+        "keyframe": false,
+        "config": true,
+        "sequence": 0,
+        "serverTimeMs": 1764300002100,
+        "dts": 0,
+        "cts": 0
+      },
+      "payloadHex": "138856e500",
+      "frameHex": "01021803000000000000019ac87993340000000000000000138856e500"
+    },
+    {
+      "header": {
+        "codec": "aac",
+        "keyframe": true,
+        "config": false,
+        "sequence": 0,
+        "serverTimeMs": 1764300002103,
+        "dts": 0,
+        "cts": 0
+      },
+      "payloadHex": "dc004c61766336332e312e31303200023cad5ca9e47d2aab55aee1ebea71b5d525b724dc9139421ec40fcf7e77d6bd77b8bba7fe5ffeff1bfe249032245feeb050ddc52203925108a5a4a1cb237ed93c161eb28c453628aa982c395a15d2ca297828ea6191294918780989007e83e75e2bd95cdbb3b46eb6ec9e4ad8bb7b15c5b09b6b1b8ac6d8ac362b0d6ac35a9dad6371d8db15c6c559b1566b559ad2954a552954a552954a552954a552954a552954a552954a5512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512545145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145170",
+      "frameHex": "01011803000000000000019ac87993370000000000000000dc004c61766336332e312e31303200023cad5ca9e47d2aab55aee1ebea71b5d525b724dc9139421ec40fcf7e77d6bd77b8bba7fe5ffeff1bfe249032245feeb050ddc52203925108a5a4a1cb237ed93c161eb28c453628aa982c395a15d2ca297828ea6191294918780989007e83e75e2bd95cdbb3b46eb6ec9e4ad8bb7b15c5b09b6b1b8ac6d8ac362b0d6ac35a9dad6371d8db15c6c559b1566b559ad2954a552954a552954a552954a552954a552954a552954a5512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512512545145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145145170"
+    },
+    {
+      "header": {
+        "codec": "aac",
+        "keyframe": true,
+        "config": false,
+        "sequence": 1,
+        "serverTimeMs": 1764300002149,
+        "dts": 46,
+        "cts": 0
+      },
+      "payloadHex": "01129edad373b6d434e05d988506e9b8985ea7fe9ff3af6977ab755cbe3f4fffb3ffbfdec5ea6927fc7ffc5ffafe21abe1c64cffa7ffb7ff6ea43a972e03b7b4a300919d9d9d9d9d9d9d9d9d9da7afd4c57b09c5b01ac1b00da09c4d695c6f5b4db58dc77a73314abef689d0dd504834c12120d2cd3049c372af009388a599694e3831b54d82c25284b35e5c9797f2f5a5a5a918995143128280ad20044e6e353f246f4a609aea4eb97442e78181d647ab6282643e5810862fd3d129e8a29c3cf451740799ab51ae7555d9af5b3c289ed648d694114fc68ce655ab9395501ae850a0c6bd28a2fa3030ebd7818912cf16f73bb9f338",
+      "frameHex": "01011803000000010000019ac87993650000002e0000000001129edad373b6d434e05d988506e9b8985ea7fe9ff3af6977ab755cbe3f4fffb3ffbfdec5ea6927fc7ffc5ffafe21abe1c64cffa7ffb7ff6ea43a972e03b7b4a300919d9d9d9d9d9d9d9d9d9da7afd4c57b09c5b01ac1b00da09c4d695c6f5b4db58dc77a73314abef689d0dd504834c12120d2cd3049c372af009388a599694e3831b54d82c25284b35e5c9797f2f5a5a5a918995143128280ad20044e6e353f246f4a609aea4eb97442e78181d647ab6282643e5810862fd3d129e8a29c3cf451740799ab51ae7555d9af5b3c289ed648d694114fc68ce655ab9395501ae850a0c6bd28a2fa3030ebd7818912cf16f73bb9f338"
     },
     {
       "header": {

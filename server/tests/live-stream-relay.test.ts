@@ -30,31 +30,48 @@ class FakeViewer implements ViewerSocket {
     this.readyState = 3;
   }
 
-  /** What arrived, in order: control frames by type, media by kind and sequence. */
+  /**
+   * What arrived, in order: control frames by type, video by kind and sequence, audio as
+   * `aconfig` and `A` with its sequence.
+   */
   log(): string[] {
     return this.sent.map((item) => {
       if (typeof item === "string") {
-        const message = JSON.parse(item) as { type: string; live?: boolean; reason?: string };
+        const message = JSON.parse(item) as {
+          type: string;
+          live?: boolean;
+          reason?: string;
+          audio?: boolean;
+        };
         return message.type === "state"
           ? `state:${message.live}`
           : message.type === "ended"
             ? `ended:${message.reason}`
-            : message.type;
+            : message.type === "tracks"
+              ? `tracks:${message.audio}`
+              : message.type;
       }
       const header = readMediaFrameHeader(item);
+      if (header.codec === "aac") return header.config ? "aconfig" : `A${header.sequence}`;
       return header.config ? "config" : `${header.keyframe ? "K" : "P"}${header.sequence}`;
     });
   }
 
-  mediaBytes(): number {
+  mediaBytes(codec?: string): number {
     return this.sent.reduce(
-      (total, item) => total + (typeof item === "string" ? 0 : item.length),
+      (total, item) =>
+        total +
+        (typeof item === "string" || (codec && readMediaFrameHeader(item).codec !== codec)
+          ? 0
+          : item.length),
       0,
     );
   }
 }
 
 const RECORD = Buffer.from([1, 0x64, 0, 0x1f, 0xff]);
+/** AAC-LC, 44.1 kHz, stereo. */
+const AUDIO_RECORD = Buffer.from([0x12, 0x10]);
 
 function relayWith(clock: { now: number }): { relay: LiveStreamRelay; sink: PublishSink } {
   const relay = new LiveStreamRelay({ now: () => clock.now });
@@ -66,6 +83,10 @@ function relayWith(clock: { now: number }): { relay: LiveStreamRelay; sink: Publ
 
 function frame(sink: PublishSink, keyframe: boolean, bytes = 100, dts = 0): void {
   sink.frame("h264", keyframe, dts, 0, Buffer.alloc(bytes, keyframe ? 0x65 : 0x41));
+}
+
+function sound(sink: PublishSink, dts = 0, bytes = 300): void {
+  sink.audioFrame("aac", dts, Buffer.alloc(bytes, 0x21));
 }
 
 describe("LiveStreamRelay", () => {
@@ -260,6 +281,8 @@ describe("LiveStreamRelay", () => {
       duration_ms: 4_000,
       frames: 3,
       ingest_bytes: 3_000,
+      audio_frames: 0,
+      audio_ingest_bytes: 0,
       viewer_joins: 2,
       viewers_peak: 2,
       sent_bytes: early.mediaBytes() + late.mediaBytes(),
@@ -310,6 +333,165 @@ describe("LiveStreamRelay", () => {
   });
 });
 
+describe("LiveStreamRelay audio", () => {
+  /** A publish with video and AAC, interleaved as ffmpeg sends them. */
+  function publishWithAudio(relay: LiveStreamRelay, sink: PublishSink, viewers: FakeViewer[]) {
+    for (const viewer of viewers) relay.watch("sim", viewer);
+    sink.config("h264", RECORD);
+    sink.audioConfig("aac", AUDIO_RECORD);
+    frame(sink, true, 1000, 0);
+    sound(sink, 0);
+    sound(sink, 23);
+    frame(sink, false, 1000, 33);
+    sound(sink, 46);
+  }
+
+  it("gives a viewer that never subscribes the video it always got, and no audio bytes", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const before = new FakeViewer();
+    publishWithAudio(relay, sink, [before]);
+    const late = new FakeViewer();
+    relay.watch("sim", late);
+
+    // An app that predates audio: the same frames as a video-only publish, and one control
+    // frame it does not know, which it skips.
+    expect(before.log()).toEqual(["hello", "config", "tracks:true", "K0", "P1"]);
+    expect(late.log()).toEqual(["hello", "config", "K0", "P1"]);
+    expect(before.mediaBytes("aac")).toBe(0);
+    expect(late.mediaBytes("aac")).toBe(0);
+    // Its hello says audio is there to subscribe to.
+    expect(JSON.parse(late.sent[0] as string)).toMatchObject({ type: "hello", audio: true });
+  });
+
+  it("sends audio only to a viewer that subscribed, from the AAC configuration on", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const muted = new FakeViewer();
+    const listening = new FakeViewer();
+    publishWithAudio(relay, sink, [muted, listening]);
+
+    relay.subscribe("sim", listening, { audio: true });
+    sound(sink, 69);
+    frame(sink, false, 1000, 66);
+    // Unmuted, it starts at the configuration, then live frames: no cached audio.
+    expect(listening.log().slice(-3)).toEqual(["aconfig", "A3", "P2"]);
+    expect(muted.log().slice(-1)).toEqual(["P2"]);
+
+    // Muted again: the next audio frame does not reach it, its video does.
+    relay.subscribe("sim", listening, { audio: false });
+    sound(sink, 92);
+    frame(sink, false, 1000, 99);
+    expect(listening.log().slice(-1)).toEqual(["P3"]);
+    expect(muted.mediaBytes("aac")).toBe(0);
+    // The payload is the publisher's, as it sent it.
+    const config = listening.sent.find(
+      (item) => typeof item !== "string" && readMediaFrameHeader(item).codec === "aac",
+    ) as Buffer;
+    expect(config.subarray(readMediaFrameHeader(config).payloadOffset)).toEqual(AUDIO_RECORD);
+  });
+
+  it("stops video to a listening viewer, and starts it again at the cached group", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const viewer = new FakeViewer();
+    publishWithAudio(relay, sink, [viewer]);
+    relay.subscribe("sim", viewer, { audio: true, video: false });
+    const listened = viewer.sent.length;
+    frame(sink, false, 1000, 66);
+    sound(sink, 69);
+    frame(sink, false, 1000, 99);
+    sound(sink, 92);
+    // Audio only: no video bytes while it listens, even a frame it needs.
+    expect(viewer.log().slice(listened)).toEqual(["A3", "A4"]);
+
+    relay.subscribe("sim", viewer, { video: true });
+    frame(sink, false, 1000, 133);
+    // Back on at the configuration and the cached group, video only, then live frames.
+    expect(viewer.log().slice(listened + 2)).toEqual(["config", "K0", "P1", "P2", "P3", "P4"]);
+  });
+
+  it("waits for the next keyframe when video comes back with no cached group", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    relay.subscribe("sim", viewer, { video: false, audio: true });
+    sink.config("h264", RECORD);
+    sink.audioConfig("aac", AUDIO_RECORD);
+    frame(sink, false, 100, 0);
+    relay.subscribe("sim", viewer, { video: true });
+    frame(sink, false, 100, 33);
+    frame(sink, true, 100, 66);
+    expect(viewer.log()).toEqual(["hello", "tracks:true", "aconfig", "config", "K2"]);
+  });
+
+  it("keeps a slow viewer's audio while its video skips, and drops only audio that does not fit", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const viewer = new FakeViewer();
+    publishWithAudio(relay, sink, [viewer]);
+    relay.subscribe("sim", viewer, { audio: true });
+    // The link stalls near its cap: the next P-frame is dropped and video waits for a keyframe.
+    viewer.bufferedAmount = MIN_BACKLOG_BYTES - 500;
+    const stalled = viewer.sent.length;
+    frame(sink, false, 1000, 66);
+    sound(sink, 69, 300);
+    // A frame past the cap is dropped on its own.
+    sound(sink, 92, 600);
+    viewer.bufferedAmount = 0;
+    frame(sink, false, 1000, 99);
+    sound(sink, 115, 300);
+    frame(sink, true, 1000, 133);
+    expect(viewer.log().slice(stalled)).toEqual(["A3", "A5", "K4"]);
+  });
+
+  it("announces audio once a publish, and forgets it when the publish ends", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const viewer = new FakeViewer();
+    relay.watch("sim", viewer);
+    relay.subscribe("sim", viewer, { audio: true });
+    sink.config("h264", RECORD);
+    sound(sink, 0); // Before its configuration: nothing to decode it with.
+    sink.audioConfig("aac", AUDIO_RECORD);
+    sink.audioConfig("aac", AUDIO_RECORD); // Repeated: nothing new.
+    sound(sink, 23);
+    sink.end("publisher_left");
+    expect(viewer.log()).toEqual([
+      "hello",
+      "config",
+      "tracks:true",
+      "aconfig",
+      "A0",
+      "state:false",
+    ]);
+    const late = new FakeViewer();
+    relay.watch("sim", late);
+    expect(JSON.parse(late.sent[0] as string)).toMatchObject({ type: "hello", audio: false });
+  });
+
+  it("records a publish's audio apart, and audio it refused, logged once", () => {
+    const written: TelemetryEventRecord[] = [];
+    const metrics = new ServerTelemetry({ write: (_origin, batch) => written.push(...batch) });
+    const relay = new LiveStreamRelay({ metrics });
+    relay.define([{ name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa" }]);
+    const sink = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
+    publishWithAudio(relay, sink, []);
+    sink.end("publisher_left");
+    const mp3 = relay.publish("sim-key-aaaaaaaaaaaaaaaaaaaaaa", "rtmp", () => {}) as PublishSink;
+    mp3.config("h264", RECORD);
+    mp3.audioRefused("MP3 audio");
+    mp3.audioRefused("MP3 audio");
+    frame(mp3, true);
+    mp3.end("publisher_left");
+    metrics.flush();
+
+    expect(written.map((record) => record.tags.stream_audio)).toEqual(["aac", "unsupported"]);
+    expect(written[0]?.fields).toMatchObject({
+      frames: 2,
+      ingest_bytes: 2_000,
+      audio_frames: 3,
+      audio_ingest_bytes: 900,
+    });
+    expect(written[1]?.fields).toMatchObject({ frames: 1, audio_frames: 0 });
+  });
+});
+
 /** A local reader whose backlog the test sets; what it got, parsed back from FLV. */
 class FakeReader implements StreamReader {
   backlog = 0;
@@ -324,18 +506,29 @@ class FakeReader implements StreamReader {
     this.ended = reason;
   }
 
-  /** Tags in order: `config`, then each frame as K or P and its decode time. */
+  /**
+   * Tags in order: `config`, then each frame as K or P and its decode time; audio as `aconfig`
+   * and `A` with its decode time.
+   */
   log(): string[] {
     const entries: string[] = [];
     const reader = new FlvStreamReader({
       name: "read",
       config: () => entries.push("config"),
       frame: (_codec, keyframe, dts) => entries.push(`${keyframe ? "K" : "P"}${dts}`),
+      audioConfig: () => entries.push("aconfig"),
+      audioFrame: (_codec, dts) => entries.push(`A${dts}`),
+      audioRefused: (detail) => entries.push(`refused:${detail}`),
       end: () => {},
     });
     const invalid = reader.write(Buffer.concat(this.chunks));
     if (invalid) throw new Error(invalid);
     return entries;
+  }
+
+  /** The FLV header's flags: 1 video, 5 video and audio. */
+  headerFlags(): number | undefined {
+    return this.chunks[0]?.[4];
   }
 }
 
@@ -426,6 +619,7 @@ describe("LiveStreamRelay local readers", () => {
     sink.config("h264", RECORD);
     const paused = new FakeReader();
     relay.read("sim", paused);
+    at(sink, true, 0);
     relay.define([
       { name: "sim", key: "sim-key-aaaaaaaaaaaaaaaaaaaaaa", paused: true },
       { name: "desk", key: "desk-key-aaaaaaaaaaaaaaaaaaaaa" },
@@ -442,6 +636,39 @@ describe("LiveStreamRelay local readers", () => {
     expect(relay.read("sim", new FakeReader())).toBeUndefined();
     relay.endAll("off");
     expect(off.ended).toBe("off");
+  });
+
+  it("writes a publish's audio with its video from the keyframe the read starts at", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    const waiting = new FakeReader();
+    relay.read("sim", waiting);
+    sink.config("h264", RECORD);
+    sink.audioConfig("aac", AUDIO_RECORD);
+    sound(sink, 0); // Before the read's first keyframe: not in it.
+    at(sink, true, 10);
+    sound(sink, 23);
+    at(sink, false, 43);
+    sound(sink, 46);
+    const late = new FakeReader();
+    relay.read("sim", late);
+    sound(sink, 69);
+
+    // The header says audio follows, so ffmpeg sets up both streams; the cached group keeps the
+    // publish's audio in order for a late reader.
+    expect(waiting.headerFlags()).toBe(5);
+    expect(waiting.log()).toEqual(["config", "aconfig", "K10", "A23", "P43", "A46", "A69"]);
+    expect(late.headerFlags()).toBe(5);
+    expect(late.log()).toEqual(["config", "aconfig", "K10", "A23", "P43", "A46", "A69"]);
+  });
+
+  it("says video only in a read of a publish without audio", () => {
+    const { relay, sink } = relayWith({ now: 0 });
+    sink.config("h264", RECORD);
+    at(sink, true, 0);
+    const reader = new FakeReader();
+    relay.read("sim", reader);
+    expect(reader.headerFlags()).toBe(1);
+    expect(reader.log()).toEqual(["config", "K0"]);
   });
 
   it("counts readers in the publish's totals apart from viewers", () => {

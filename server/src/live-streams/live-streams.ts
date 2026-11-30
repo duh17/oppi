@@ -13,7 +13,8 @@
  *   takes `auth_renew` like the other device streams, and is pinged by the server. Revocation
  *   and token expiry close it with the device's other sockets.
  * - The relay (`relay.ts`) holds the configuration and the last keyframe group and drops a slow
- *   viewer to the next keyframe.
+ *   viewer to the next keyframe. A viewer picks its tracks with `subscribe` (video and no audio
+ *   until it does), which this lane reads beside `auth_renew`.
  * - An extension publishes in process (`publish`, behind `oppiHost().liveStreams(env)`): an FLV
  *   byte stream into the relay under the stream's own key, which never leaves this class. A
  *   stream it adds is a plugin stream: held in memory, never in the store, and removed once it
@@ -38,6 +39,7 @@ import {
 } from "../stream-auth-renewal.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import type {
+  LiveStreamClientMessage,
   LiveStreamCreateResponse,
   LiveStreamIngestStatus,
   LiveStreamListResponse,
@@ -394,7 +396,13 @@ export class LiveStreams {
       } catch {
         return;
       }
-      const token = isRecord(parsed) ? authRenewToken(parsed) : undefined;
+      if (!isRecord(parsed)) return;
+      const tracks = subscription(parsed);
+      if (tracks) {
+        this.relay.subscribe(name, ws, tracks);
+        return;
+      }
+      const token = authRenewToken(parsed);
       if (token === undefined) return;
       answerAuthRenew(renew, ws, token, "media", (message) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
@@ -559,6 +567,16 @@ export class LiveStreams {
       ...(this.listenError ? { error: this.listenError } : {}),
     };
   }
+}
+
+/** A viewer's `subscribe` frame; a field that is not a boolean is left as it is. */
+function subscription(message: Record<string, unknown>): LiveStreamClientMessage | undefined {
+  if (message.type !== "subscribe") return undefined;
+  return {
+    type: "subscribe",
+    ...(typeof message.video === "boolean" ? { video: message.video } : {}),
+    ...(typeof message.audio === "boolean" ? { audio: message.audio } : {}),
+  };
 }
 
 /** Why an extension's publish ended (`OppiLiveStreamEnd` in `oppi/v1`). */

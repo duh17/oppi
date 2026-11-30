@@ -58,6 +58,8 @@ final class PluginScreenStream {
     private var loop: Task<Void, Never>?
     /// The socket's keepalive; it drops the socket when a pong does not come.
     private var keepAlive: Task<Void, Never>?
+    /// The last frame send; the next waits for it (`send(_:on:)`).
+    private var sending: Task<Void, Never>?
     private var watches: [String: Watch] = [:]
     private var calls: [String: CheckedContinuation<Result, Never>] = [:]
     private var nextId = 0
@@ -230,6 +232,7 @@ final class PluginScreenStream {
         renewer?.stop()
         socket?.cancel(.goingAway, nil)
         socket = nil
+        sending = nil
         failCalls()
     }
 
@@ -248,11 +251,16 @@ final class PluginScreenStream {
         }
     }
 
-    /// A send that fails means the socket is gone: replace it rather than lose the frame.
+    /// A send that fails means the socket is gone: replace it rather than lose the frame. The
+    /// transport's send is nonisolated and runs on the thread pool, so two sends started in one
+    /// turn could reach the socket in either order (an `unwatch` before its `watch`): each waits
+    /// for the one before it.
     private func send(_ message: PluginScreenClientMessage, on socket: PersistentWebSocketTransport) {
         guard let data = try? JSONEncoder().encode(message),
               let text = String(data: data, encoding: .utf8) else { return }
-        Task { [weak self] in
+        let previous = sending
+        sending = Task { [weak self] in
+            await previous?.value
             do {
                 try await socket.send(.string(text))
             } catch {

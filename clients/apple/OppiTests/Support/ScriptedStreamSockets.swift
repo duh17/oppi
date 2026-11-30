@@ -38,6 +38,15 @@ final class ScriptedStreamSockets {
 
     /// The configuration, keyframe and P-frame of the fixture's H.264 stream, as binary frames.
     static func h264Frames() throws -> [Data] {
+        try fixtureFrames { $0 == "h264" && $1 < 2 }
+    }
+
+    /// The fixture's AAC: its configuration, then two frames 46 ms apart, from 0.
+    static func aacFrames() throws -> [Data] {
+        try fixtureFrames { codec, _ in codec == "aac" }
+    }
+
+    private static func fixtureFrames(_ include: (String, UInt32) -> Bool) throws -> [Data] {
         struct Fixture: Decodable {
             struct Media: Decodable {
                 struct Header: Decodable { let codec: String; let sequence: UInt32 }
@@ -47,7 +56,7 @@ final class ScriptedStreamSockets {
             let media: [Media]
         }
         let fixture = try JSONDecoder().decode(Fixture.self, from: ProtocolFixtures.data("live-streams.json"))
-        return fixture.media.filter { $0.header.codec == "h264" && $0.header.sequence < 2 }.map { media in
+        return fixture.media.filter { include($0.header.codec, $0.header.sequence) }.map { media in
             var bytes: [UInt8] = []
             var index = media.frameHex.startIndex
             while index < media.frameHex.endIndex {
@@ -65,6 +74,10 @@ final class ScriptedStreamSocket {
     typealias Message = URLSessionWebSocketTask.Message
 
     private(set) var closeCode: URLSessionWebSocketTask.CloseCode?
+    /// The text frames the app sent on it, in the order they reached it.
+    private(set) var sent: [String] = []
+    /// How long each of the next sends takes to reach the socket, in turn: a slow first send.
+    var sendDelays: [Duration] = []
     private var queued: [Message] = []
     private var pendingReceive: CheckedContinuation<Message, Error>?
     private var status: Int?
@@ -76,6 +89,11 @@ final class ScriptedStreamSocket {
         receive: { [weak self] in
             guard let self else { throw CancellationError() }
             return try await self.receive()
+        },
+        // The transport's send is nonisolated: it records on the main actor, where `sent` is read.
+        send: { [weak self] message in
+            guard case .string(let text) = message else { return }
+            await self?.record(text)
         },
         sendPing: { handler in handler(nil) },
         cancel: { [weak self] code, _ in self?.cancel(code) },
@@ -90,13 +108,31 @@ final class ScriptedStreamSocket {
     func yield(_ data: Data) { deliver(.data(data)) }
 
     /// The lane's first frame, as the relay writes it (`protocol/live-streams.json`).
-    func hello(live: Bool, paused: Bool = false) {
-        yield(#"{"type":"hello","v":1,"name":"sim","live":\#(live),"paused":\#(paused)}"#)
+    func hello(live: Bool, paused: Bool = false, audio: Bool = false) {
+        yield(#"{"type":"hello","v":1,"name":"sim","live":\#(live),"paused":\#(paused),"audio":\#(audio)}"#)
+    }
+
+    /// The publish's audio came after `hello` or `state`.
+    func tracks(audio: Bool) {
+        yield(#"{"type":"tracks","audio":\#(audio)}"#)
+    }
+
+    /// The tracks the app last asked for on this socket, as `video,audio`; nil before any.
+    var subscription: (video: Bool, audio: Bool)? {
+        guard let last = sent.last(where: { $0.contains(#""subscribe""#) }),
+              let object = try? JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any],
+              let video = object["video"] as? Bool, let audio = object["audio"] as? Bool else { return nil }
+        return (video, audio)
     }
 
     /// A publisher came or went, or the stream was paused or resumed.
     func state(live: Bool, paused: Bool = false) {
         yield(#"{"type":"state","live":\#(live),"paused":\#(paused)}"#)
+    }
+
+    private func record(_ text: String) async {
+        if !sendDelays.isEmpty { try? await Task.sleep(for: sendDelays.removeFirst()) }
+        sent.append(text)
     }
 
     /// The socket ends: a close, or with `status` an upgrade the server refused.

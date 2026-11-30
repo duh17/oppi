@@ -12,14 +12,16 @@ import { makeTempDir } from "./harness/temp-dir.js";
 /**
  * `ffmpeg -f lavfi -i testsrc2=size=160x120:rate=10 -f lavfi -i sine=frequency=440:sample_rate=22050
  * -t 1 -c:v libx264 -preset ultrafast -tune zerolatency -g 5 -bf 0 -pix_fmt yuv420p -c:a aac -b:a 32k
- * -f flv` (ffmpeg 9.0.2): an `onMetaData` script tag, AAC audio, and 10 H.264 frames 100 ms apart
- * from 46 ms, keyframes first and sixth, interleaved as an extension's ffmpeg writes them to a pipe.
+ * -f flv` (ffmpeg 9.0.2): an `onMetaData` script tag, 23 AAC frames 46 ms apart from 0 ms, and 10
+ * H.264 frames 100 ms apart from 46 ms, keyframes first and sixth, interleaved as an extension's
+ * ffmpeg writes them to a pipe.
  */
 const FLV = readFileSync(
   join(import.meta.dirname, "fixtures", "live-streams", "ffmpeg-h264-aac.flv"),
 );
 const FRAMES = ["K", "P", "P", "P", "P", "K", "P", "P", "P", "P"];
 const DTS = [46, 146, 246, 346, 446, 546, 646, 746, 846, 946];
+const AUDIO_FRAMES = 23;
 
 class Viewer implements ViewerSocket {
   readyState = 1;
@@ -41,15 +43,17 @@ class Viewer implements ViewerSocket {
         return message.type === "state" ? `state:${message.live}` : message.type;
       }
       const header = readMediaFrameHeader(item);
-      return header.config ? `config:${header.codec}` : header.keyframe ? "K" : "P";
+      if (header.config) return `config:${header.codec}`;
+      return header.codec === "aac" ? "A" : header.keyframe ? "K" : "P";
     });
   }
 
-  dts(): number[] {
+  /** The decode times of its frames of `codec`. */
+  dts(codec = "h264"): number[] {
     return this.sent.flatMap((item) => {
       if (typeof item === "string") return [];
       const header = readMediaFrameHeader(item);
-      return header.config ? [] : [header.dts];
+      return header.config || header.codec !== codec ? [] : [header.dts];
     });
   }
 }
@@ -86,12 +90,30 @@ describe("an extension's publish into a live stream", () => {
     streams.relay.watch("browser", viewer);
     publish.write(FLV);
 
-    expect(viewer.log()).toEqual(["hello", "config:h264", ...FRAMES]);
+    expect(viewer.log()).toEqual(["hello", "config:h264", "tracks", ...FRAMES]);
     expect(viewer.dts()).toEqual(DTS);
     // A device that joins now starts at the last keyframe.
     const late = new Viewer();
     streams.relay.watch("browser", late);
     expect(late.log()).toEqual(["hello", "config:h264", ...FRAMES.slice(5)]);
+  });
+
+  it("carries the publish's AAC, on the video's clock, to a device that subscribed", async () => {
+    const streams = liveStreams();
+    const publish = await streams.publish("browser");
+    const viewer = new Viewer();
+    streams.relay.watch("browser", viewer);
+    streams.relay.subscribe("browser", viewer, { audio: true });
+    publish.write(FLV);
+
+    const log = viewer.log();
+    expect(log.slice(0, 4)).toEqual(["hello", "config:h264", "tracks", "config:aac"]);
+    expect(log.filter((entry) => entry === "A")).toHaveLength(AUDIO_FRAMES);
+    expect(log.filter((entry) => entry === "K" || entry === "P")).toEqual(FRAMES);
+    // 1024 samples at 22.05 kHz: about 46 ms a frame, from the publish's start.
+    const audio = viewer.dts("aac");
+    expect(audio[0]).toBe(0);
+    expect(audio.at(-1)).toBe(1021);
   });
 
   it("reads tags split anywhere the same as whole", async () => {
@@ -103,7 +125,7 @@ describe("an extension's publish into a live stream", () => {
     for (let offset = 0, size = 1; offset < FLV.length; offset += size, size = (size % 13) + 1)
       publish.write(FLV.subarray(offset, offset + size));
 
-    expect(viewer.log()).toEqual(["hello", "config:h264", ...FRAMES]);
+    expect(viewer.log()).toEqual(["hello", "config:h264", "tracks", ...FRAMES]);
     expect(viewer.dts()).toEqual(DTS);
   });
 
@@ -148,7 +170,7 @@ describe("an extension's publish into a live stream", () => {
       ["server.live_stream_refused", { reason: "busy", ingest: "plugin" }],
       [
         "server.live_stream_publish",
-        { reason: "publisher_left", ingest: "plugin", video_codec: "h264" },
+        { reason: "publisher_left", ingest: "plugin", video_codec: "h264", stream_audio: "aac" },
       ],
       ["server.live_stream_publish", { reason: "protocol_error", ingest: "plugin" }],
       ["server.live_stream_refused", { reason: "paused", ingest: "plugin" }],

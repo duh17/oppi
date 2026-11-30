@@ -48,26 +48,27 @@ final class LiveStreamDecoder {
     }
 
     /// A sample for one access unit, or nil while waiting for a keyframe or for a frame that
-    /// cannot be shown (which waits for the next keyframe).
-    func sampleBuffer(header: LiveStreamFrameHeader, payload: Data) -> CMSampleBuffer? {
-        guard header.codec == codec, var format else { return nil }
+    /// cannot be shown (which waits for the next keyframe). `timed`: it shows at its time on the
+    /// stream's clock, beside its sound (`LiveStreamPlayout`); otherwise as soon as it decodes.
+    func sampleBuffer(header: LiveStreamFrameHeader, payload: Data, timed: Bool = false) -> CMSampleBuffer? {
+        guard case .video(let frameCodec) = header.track, frameCodec == codec, var format else { return nil }
         if waitingForKeyframe, !header.keyframe { return nil }
         guard let units = Self.units(in: payload, lengthSize: lengthSize) else {
             waitingForKeyframe = true
             return nil
         }
         if header.keyframe {
-            let inBand = units.filter { Self.isParameterSet($0.type, codec: header.codec) }.map { Data(payload[$0.range]) }
+            let inBand = units.filter { Self.isParameterSet($0.type, codec: frameCodec) }.map { Data(payload[$0.range]) }
             if !inBand.isEmpty, inBand != parameterSets,
-               let replaced = Self.makeFormat(codec: header.codec, parameterSets: inBand) {
+               let replaced = Self.makeFormat(codec: frameCodec, parameterSets: inBand) {
                 format = replaced
                 self.format = replaced
                 parameterSets = inBand
             }
         }
-        let pictures = units.filter { Self.isPicture($0.type, codec: header.codec) }
+        let pictures = units.filter { Self.isPicture($0.type, codec: frameCodec) }
         guard !pictures.isEmpty,
-              let sample = Self.makeSample(payload: payload, units: pictures, format: format, header: header) else {
+              let sample = Self.makeSample(payload: payload, units: pictures, format: format, header: header, timed: timed) else {
             waitingForKeyframe = true
             return nil
         }
@@ -226,7 +227,8 @@ final class LiveStreamDecoder {
         payload: Data,
         units: [Unit],
         format: CMVideoFormatDescription,
-        header: LiveStreamFrameHeader
+        header: LiveStreamFrameHeader,
+        timed: Bool
     ) -> CMSampleBuffer? {
         let length = units.reduce(0) { $0 + 4 + $1.range.count }
         var block: CMBlockBuffer?
@@ -286,8 +288,9 @@ final class LiveStreamDecoder {
             func set(_ key: CFString, _ value: CFBoolean) {
                 CFDictionarySetValue(dictionary, Unmanaged.passUnretained(key).toOpaque(), Unmanaged.passUnretained(value).toOpaque())
             }
-            // Live: show each frame as it decodes, not at its timestamp.
-            set(kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue)
+            // Live without sound: show each frame as it decodes, not at its timestamp. With sound,
+            // the stream's clock shows it at its time, beside the audio it goes with.
+            if !timed { set(kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue) }
             // Without these the decoder takes a P-frame for a sync sample and fails it.
             set(kCMSampleAttachmentKey_DependsOnOthers, header.keyframe ? kCFBooleanFalse : kCFBooleanTrue)
             if !header.keyframe { set(kCMSampleAttachmentKey_NotSync, kCFBooleanTrue) }

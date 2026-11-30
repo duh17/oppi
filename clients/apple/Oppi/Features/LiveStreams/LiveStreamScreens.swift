@@ -3,12 +3,14 @@ import UIKit
 extension AppRootEnvironment {
     /// A viewer of stream `name` on server `serverId`: that server's connection, never the active
     /// one. Each connect asks it for a socket, so a connection made after the viewer still serves it.
-    /// `surface` names where it shows, for its telemetry.
-    func liveStreamPlayer(serverId: String, name: String, surface: String) -> LiveStreamPlayer {
+    /// `surface` names where it shows, for its telemetry; `startsMuted`, whether its sound starts
+    /// off.
+    func liveStreamPlayer(serverId: String, name: String, surface: String, startsMuted: Bool) -> LiveStreamPlayer {
         let coordinator = coordinator
         return LiveStreamPlayer(
             name: name,
             surface: surface,
+            startsMuted: startsMuted,
             open: { PaneEntries.connection(serverId, coordinator)?.makeLiveStreamClient(name: name) },
             isOffered: { PaneEntries.connection(serverId, coordinator)?.offers(.liveStreams) ?? true }
         )
@@ -41,7 +43,8 @@ enum LiveStreamScreens {
         guard case .stream(let name) = entry.route,
               PaneEntries.connection(entry.serverId, root.coordinator) != nil else { return nil }
         return LiveStreamViewController(
-            player: root.liveStreamPlayer(serverId: entry.serverId, name: name, surface: "viewer"),
+            // Opened on purpose, so it plays with sound.
+            player: root.liveStreamPlayer(serverId: entry.serverId, name: name, surface: "viewer", startsMuted: false),
             controls: root.liveStreamControls(serverId: entry.serverId, name: name)
         )
     }

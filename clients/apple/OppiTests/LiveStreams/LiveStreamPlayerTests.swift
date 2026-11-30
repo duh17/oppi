@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Foundation
+import MediaPlayer
 import os
 import Testing
 @testable import Oppi
@@ -12,8 +13,8 @@ import Testing
 @Suite("LiveStreamPlayer", .serialized)
 @MainActor
 struct LiveStreamPlayerTests {
-    private func makePlayer(_ sockets: ScriptedStreamSockets) -> LiveStreamPlayer {
-        LiveStreamPlayer(name: "sim", surface: "viewer", open: {
+    private func makePlayer(_ sockets: ScriptedStreamSockets, startsMuted: Bool = false) -> LiveStreamPlayer {
+        LiveStreamPlayer(name: "sim", surface: startsMuted ? "inline" : "viewer", startsMuted: startsMuted, open: {
             LiveStreamClient(
                 url: URL(string: "wss://127.0.0.1:7749/media/v1/streams/sim")!,
                 token: { "test-token" },
@@ -445,6 +446,238 @@ struct LiveStreamPlayerTests {
         playback.pictureInPictureController(controller, setPlaying: true)
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == 2 })
         #expect(player.phase == .idle)
+    }
+
+    // MARK: Sound
+
+    /// A publish with audio, as the relay sends one to a viewer that subscribed to it.
+    private func publishWithAudio(on socket: ScriptedStreamSocket) throws {
+        socket.hello(live: true, audio: true)
+        let video = try ScriptedStreamSockets.h264Frames()
+        let audio = try ScriptedStreamSockets.aacFrames()
+        socket.yield(video[0])
+        socket.yield(audio[0])
+        socket.yield(video[1])
+        for frame in audio.dropFirst() { socket.yield(frame) }
+    }
+
+    private func subscription(_ socket: ScriptedStreamSocket, video: Bool, audio: Bool) async -> Bool {
+        await waitForMainActorCondition { socket.subscription.map { $0 == (video, audio) } ?? false }
+    }
+
+    /// The viewer plays a stream's sound from the start: it asks the relay for audio, takes the
+    /// app's playback slot once the publish has some, and names the stream on the lock screen.
+    /// Muted, it asks for no audio and lets the slot and the lock screen go.
+    @Test(.timeLimit(.minutes(1)))
+    func theViewerPlaysTheStreamsSoundUntilMuted() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        #expect(await subscription(socket, video: true, audio: true))
+        #expect(AudioPlayerService.externalPlaybackOwner == nil, "no audio yet: nothing else is stopped")
+
+        try publishWithAudio(on: socket)
+        #expect(await waitForMainActorCondition { player.phase == .live && player.hasAudio })
+        #expect(player.sound == .on)
+        #expect(AudioPlayerService.externalPlaybackOwner === player)
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        #expect(info?[MPMediaItemPropertyTitle] as? String == "sim")
+        #expect(info?[MPNowPlayingInfoPropertyIsLiveStream] as? Bool == true)
+        #expect(info?[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1)
+
+        player.setMuted(true)
+        #expect(await subscription(socket, video: true, audio: false))
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
+        #expect(player.phase == .live, "muting leaves the picture alone")
+        player.setActive(false)
+    }
+
+    /// An embed starts muted: no audio over its socket and nothing taken from other playback,
+    /// though it knows the stream has sound, so its speaker shows. Unmuted, it plays.
+    @Test(.timeLimit(.minutes(1)))
+    func anEmbedStartsMutedUntilItsSpeakerIsTapped() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets, startsMuted: true)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        #expect(await subscription(socket, video: true, audio: false))
+        socket.hello(live: true, audio: true)
+        #expect(await waitForMainActorCondition { player.hasAudio })
+        #expect(player.isMuted)
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+
+        player.setMuted(false)
+        #expect(await subscription(socket, video: true, audio: true))
+        #expect(AudioPlayerService.externalPlaybackOwner === player)
+        player.setActive(false)
+        #expect(AudioPlayerService.externalPlaybackOwner == nil, "off screen, the sound goes with the socket")
+    }
+
+    /// Subscriptions reach the socket in the order they were made, even when the first is slow
+    /// to send: the relay keeps the last one it reads, so a mute made right after an unmute
+    /// (a publish back while other audio plays) must arrive last.
+    @Test(.timeLimit(.minutes(1)))
+    func subscriptionsReachTheSocketInTheOrderTheyWereMade() async throws {
+        let sockets = ScriptedStreamSockets()
+        let client = LiveStreamClient(
+            url: URL(string: "wss://127.0.0.1:7749/media/v1/streams/sim")!,
+            token: { "test-token" },
+            renewer: nil,
+            tlsCertFingerprint: nil,
+            tlsServerName: nil,
+            tailnetRoute: .direct,
+            pingInterval: .seconds(60),
+            webSocketFactory: sockets.makeTransport
+        )
+        let events = client.connect()
+        defer { withExtendedLifetime(events) {} }
+        let socket = try await sockets.socket(0)
+        socket.sendDelays = [.milliseconds(150)]
+        client.subscribe(LiveStreamSubscription(video: true, audio: true))
+        client.subscribe(LiveStreamSubscription(video: true, audio: false))
+        #expect(await waitForMainActorCondition { socket.sent.count == 2 })
+        #expect(socket.sent.map { $0.contains(#""audio":true"#) } == [true, false])
+        client.disconnect()
+    }
+
+    /// A publish that ends leaves its last picture, Paused, and stops its sound: the slot and
+    /// the lock screen go. The next publish's audio takes them back by itself while nothing
+    /// else plays.
+    @Test(.timeLimit(.minutes(1)))
+    func aPublishThatEndsStopsTheSoundAndTheNextOneBringsItBack() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        try publishWithAudio(on: socket)
+        #expect(await waitForMainActorCondition { player.phase == .live && AudioPlayerService.externalPlaybackOwner === player })
+
+        socket.state(live: false)
+        #expect(await waitForMainActorCondition { player.phase == .frozen })
+        #expect(!player.hasAudio)
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
+        #expect(player.sound == .on, "still unmuted for the next publish")
+
+        socket.state(live: true)
+        socket.tracks(audio: true)
+        #expect(await waitForMainActorCondition { AudioPlayerService.externalPlaybackOwner === player })
+        player.setActive(false)
+    }
+
+    /// In the background with its sound on, the viewer listens: the socket stays, asks for audio
+    /// only, the picture goes and video that still arrives is dropped. Back on screen, it asks
+    /// for video again and plays from the keyframe group the relay sends. A muted viewer in the
+    /// background lets its socket go, as before.
+    @Test(.timeLimit(.minutes(1)))
+    func inTheBackgroundItListensAndBackOnScreenThePictureReturns() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        let picture = LiveStreamPictureView()
+        defer { withExtendedLifetime(picture) {} }
+        player.attach(picture)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        try publishWithAudio(on: socket)
+        #expect(await waitForMainActorCondition { player.phase == .live && player.hasAudio })
+
+        player.setActive(false, inBackground: true)
+        #expect(await subscription(socket, video: false, audio: true))
+        #expect(socket.closeCode == nil && sockets.count == 1)
+        #expect(player.phase == .waiting, "no picture while it listens")
+        #expect(AudioPlayerService.externalPlaybackOwner === player, "the lock screen keeps the stream")
+        // A group the relay sent before it heard: dropped, not decoded in the background.
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        for frame in try ScriptedStreamSockets.aacFrames().dropFirst() { socket.yield(frame) }
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { player.phase == .waiting })
+
+        player.setActive(true)
+        #expect(await subscription(socket, video: true, audio: true))
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        #expect(sockets.count == 1)
+
+        player.setMuted(true)
+        player.setActive(false, inBackground: true)
+        #expect(socket.closeCode == .goingAway)
+        #expect(player.phase == .idle)
+    }
+
+    /// Picture in Picture plays with sound, even from an embed that started muted; its pause
+    /// pauses the sound and keeps the stream on the lock screen, paused; its play brings the
+    /// sound back. Closed, the embed is muted again.
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPicturePlaysWithSoundAndItsPausePausesIt() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets, startsMuted: true)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true, audio: true)
+        #expect(await waitForMainActorCondition { player.hasAudio })
+
+        player.setPictureInPicture(true)
+        #expect(player.sound == .on)
+        #expect(await subscription(socket, video: true, audio: true))
+        #expect(AudioPlayerService.externalPlaybackOwner === player)
+
+        player.setActive(false)
+        player.setPlaybackPaused(true)
+        #expect(player.sound == .paused)
+        #expect(AudioPlayerService.externalPlaybackOwner === player)
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
+        #expect(player.isRemotePaused)
+
+        // The lock screen's play is the window's play.
+        player.remotePlay()
+        #expect(!player.isPlaybackPaused)
+        #expect(player.sound == .on)
+        _ = try await sockets.socket(1)
+
+        player.setPictureInPicture(false)
+        #expect(player.sound == .off)
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+    }
+
+    /// One sound at a time: the app's other playback starting mutes the stream. The lock screen's
+    /// pause pauses it and keeps its name up; a call pauses it and its end resumes it.
+    @Test(.timeLimit(.minutes(1)))
+    func otherPlaybackMutesItAndTheLockScreenAndACallPauseIt() async throws {
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true, audio: true)
+        #expect(await waitForMainActorCondition { AudioPlayerService.externalPlaybackOwner === player })
+
+        player.remotePause()
+        #expect(player.sound == .paused)
+        #expect(await subscription(socket, video: true, audio: false))
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "sim")
+        player.remotePlay()
+        #expect(player.sound == .on)
+
+        player.handleInterruption(.began, options: [])
+        #expect(player.sound == .paused)
+        player.handleInterruption(.ended, options: .shouldResume)
+        #expect(player.sound == .on)
+        player.handleOutputRouteLost()
+        player.handleInterruption(.ended, options: .shouldResume)
+        #expect(player.sound == .paused, "headphones out stays paused")
+        player.remotePlay()
+
+        // What `AudioPlayerService` does as its own playback starts.
+        AudioPlayerService.silenceExternalPlayback()
+        #expect(player.sound == .off)
+        #expect(await subscription(socket, video: true, audio: false))
+        player.setActive(false)
     }
 
     /// The renderer inside a picture view, whose failures the test posts as the system does.

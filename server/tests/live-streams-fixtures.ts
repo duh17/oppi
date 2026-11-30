@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { FlvStreamReader } from "../src/live-streams/flv-stream.js";
 import { encodeMediaFrame, type MediaFrameHeader } from "../src/live-streams/media-frame.js";
 import type {
+  LiveStreamClientMessage,
   LiveStreamCreateResponse,
   LiveStreamListResponse,
   LiveStreamOrigin,
@@ -11,11 +14,12 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
 
 /**
  * `protocol/live-streams.json`: the `GET`/`POST /media/v1/streams` bodies, a device's answer to
- * `POST /media/v1/streams/{name}/pause`, the lane's control frames, and media frames as hex with
- * the header each one carries. The media are the first
+ * `POST /media/v1/streams/{name}/pause`, the lane's control frames both ways, and media frames as
+ * hex with the header each one carries. The media are the first
  * frames of two real 64x64 streams, as the relay sent them from an ffmpeg publish: x264 (its IDR
  * carries x264's SEI before the slice) and x265 over Enhanced RTMP, each a configuration record,
- * a keyframe and the P-frame after it, so the app decodes them.
+ * a keyframe and the P-frame after it, so the app decodes them; then the AAC of ffmpeg's native
+ * encoder (AAC-LC, 22.05 kHz mono), its AudioSpecificConfig and first two raw frames, 46 ms apart.
  *
  * Only this serializer defines the bytes. `live-streams-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it. Apple
@@ -59,6 +63,29 @@ const HEVC_IDR = [
   "a106b52202ff6ce65df5b50b9e52599f4619177509435856a974a2d40ca3b676d02e8bb8f8",
 ].join("");
 const HEVC_P = "000000090201d009788230a0c4";
+
+/**
+ * The AudioSpecificConfig and the first two raw AAC frames of the ffmpeg FLV the extension
+ * publish tests replay, read as the relay reads them.
+ */
+function aacFromFfmpeg(): { config: string; frames: string[] } {
+  const audio = { config: "", frames: [] as string[] };
+  const reader = new FlvStreamReader({
+    name: "fixture",
+    config: () => {},
+    frame: () => {},
+    audioConfig: (_codec, record) => (audio.config = record.toString("hex")),
+    audioFrame: (_codec, _dts, data) => audio.frames.push(data.toString("hex")),
+    audioRefused: (detail) => {
+      throw new Error(detail);
+    },
+    end: () => {},
+  });
+  reader.write(
+    readFileSync(join(import.meta.dirname, "fixtures", "live-streams", "ffmpeg-h264-aac.flv")),
+  );
+  return { config: audio.config, frames: audio.frames.slice(0, 2) };
+}
 
 function stream(
   codec: MediaFrameHeader["codec"],
@@ -146,18 +173,43 @@ export function buildLiveStreamsFixture() {
     stream: { name: "sim", live: false, paused: true, viewers: 1 },
   };
   const control: LiveStreamServerMessage[] = [
-    { type: "hello", v: 1, name: "sim", live: true, paused: false },
-    { type: "hello", v: 1, name: "desk", live: false, paused: false },
-    { type: "hello", v: 1, name: "browser", live: false, paused: true },
+    { type: "hello", v: 1, name: "sim", live: true, paused: false, audio: true },
+    { type: "hello", v: 1, name: "desk", live: false, paused: false, audio: false },
+    { type: "hello", v: 1, name: "browser", live: false, paused: true, audio: false },
+    { type: "tracks", audio: true },
     { type: "state", live: false, paused: false },
     { type: "state", live: true, paused: false },
     { type: "state", live: false, paused: true },
     { type: "ended", reason: "removed" },
     { type: "ended", reason: "off" },
   ];
+  const client: LiveStreamClientMessage[] = [
+    // Unmuted in the foreground, the app in the background (listening), muted.
+    { type: "subscribe", video: true, audio: true },
+    { type: "subscribe", video: false, audio: true },
+    { type: "subscribe", audio: false },
+  ];
+  const aac = aacFromFfmpeg();
+  const audioStart = 1_764_300_002_100;
+  const audioHeader = (fields: Partial<MediaFrameHeader>): MediaFrameHeader => ({
+    codec: "aac",
+    keyframe: true,
+    config: false,
+    sequence: 0,
+    serverTimeMs: audioStart,
+    dts: 0,
+    cts: 0,
+    ...fields,
+  });
   const frames = [
     ...stream("h264", 1_764_300_000_100, H264_RECORD, H264_IDR, H264_P),
     ...stream("hevc", 1_764_300_001_100, HEVC_RECORD, HEVC_IDR, HEVC_P),
+    { header: audioHeader({ keyframe: false, config: true }), payload: aac.config },
+    { header: audioHeader({ serverTimeMs: audioStart + 3 }), payload: aac.frames[0]! },
+    {
+      header: audioHeader({ sequence: 1, serverTimeMs: audioStart + 49, dts: 46 }),
+      payload: aac.frames[1]!,
+    },
     // The header's limits: a sequence and a publisher clock at their wrap, a negative offset.
     {
       header: {
@@ -175,6 +227,7 @@ export function buildLiveStreamsFixture() {
   return {
     http: { deviceList, ownerList, created, paused },
     control,
+    client,
     media: frames.map(({ header, payload }) => ({
       header,
       payloadHex: payload,

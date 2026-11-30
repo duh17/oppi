@@ -36,9 +36,11 @@ enum LiveStreamEmbedLayout {
 /// document's server's stream. It connects only while it shows on screen in an active, unlocked
 /// scene; scrolled away or under its scroll view's bars or composer, inside a hidden view,
 /// backgrounded or removed, its socket closes. "Not live" while nothing publishes; when a
-/// publish it showed ends, its last picture stays, marked Paused, until the next one. A tap opens
-/// the stream's viewer, beside the chat where there is room. Its hold menu's Picture in Picture
-/// hands the stream to the floating window (`LiveStreamPictureInPicture`), which keeps it playing
+/// publish it showed ends, its last picture stays, marked Paused, until the next one. It starts
+/// muted; while the publish carries audio a speaker in its corner turns the sound on and off,
+/// and with the sound on, the app going to the background keeps the stream playing, audio only.
+/// A tap opens the stream's viewer, beside the chat where there is room. Its hold menu's Picture
+/// in Picture hands the stream to the floating window (`LiveStreamPictureInPicture`), which keeps it playing
 /// when the embed scrolls away or is reused for another stream; it has no menu where the device
 /// has no Picture in Picture.
 ///
@@ -50,6 +52,7 @@ final class NativeMarkdownLiveStreamView: UIView {
     /// Replaced when Picture in Picture keeps the current one past a change of embed.
     private var picture = LiveStreamPictureView()
     private let overlay = LiveStreamStatusOverlay(compact: true)
+    private let soundButton = SoundButton()
     private let card = UILabel()
     private var heightConstraint: NSLayoutConstraint?
     /// The box's width for a sized embed; without a size it spans the column.
@@ -59,6 +62,9 @@ final class NativeMarkdownLiveStreamView: UIView {
     private var renderingMode: ContentRenderingMode = .live
     private var displayWidth: CGFloat = 320
     private var player: LiveStreamPlayer?
+    /// What the accessibility actions offer now (export, sound, muted), so a scroll that changes
+    /// none of it does not make them again.
+    private var actionsShown: (still: Bool, sound: Bool, muted: Bool)?
     private var scrollObservation: NSKeyValueObservation?
     /// The host shows this view only while an agent's turn runs (a tool row's live view): a
     /// paused picture waits for the agent (`LiveStreamStatus`).
@@ -82,6 +88,11 @@ final class NativeMarkdownLiveStreamView: UIView {
         for subview in [picture, overlay, card] as [UIView] {
             fill(box, with: subview)
         }
+        soundButton.accessibilityIdentifier = "markdown.liveStream.sound"
+        soundButton.isHidden = true
+        soundButton.addAction(UIAction { [weak self] _ in self?.toggleSound() }, for: .primaryActionTriggered)
+        soundButton.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(soundButton)
         let height = heightAnchor.constraint(equalToConstant: LiveStreamEmbedLayout.height(forWidth: 320, size: nil, picture: nil))
         height.priority = .required - 1
         let sized = box.widthAnchor.constraint(equalToConstant: 320)
@@ -89,6 +100,8 @@ final class NativeMarkdownLiveStreamView: UIView {
         let full = box.trailingAnchor.constraint(equalTo: trailingAnchor)
         NSLayoutConstraint.activate([
             height, full,
+            soundButton.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
+            soundButton.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
             box.topAnchor.constraint(equalTo: topAnchor),
             box.bottomAnchor.constraint(equalTo: bottomAnchor),
             box.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -126,6 +139,7 @@ final class NativeMarkdownLiveStreamView: UIView {
                 picture.removeFromSuperview()
                 picture = LiveStreamPictureView()
                 fill(box, with: picture, below: overlay)
+                box.bringSubviewToFront(soundButton)
             }
             player = nil
             self.embed = embed
@@ -133,16 +147,11 @@ final class NativeMarkdownLiveStreamView: UIView {
         }
         accessibilityLabel = String(localized: "Live stream \(embed.displayLabel)")
         let still = renderingMode == .export
-        // The hold menu's action, for VoiceOver and automation.
-        accessibilityCustomActions = !still && LiveStreamPictureInPicture.isSupported ? [
-            UIAccessibilityCustomAction(name: String(localized: "Picture in Picture")) { [weak self] _ in
-                self?.togglePictureInPicture()
-                return true
-            },
-        ] : nil
         picture.isHidden = still
         overlay.isHidden = still
+        soundButton.isHidden = still || player?.hasAudio != true
         card.isHidden = !still
+        applyActions()
         card.text = "\(embed.displayLabel)\n" + String(localized: "Live stream")
         box.backgroundColor = still ? UIColor(white: 0.12, alpha: 1) : .black
         sizedWidth?.isActive = embed.size != nil
@@ -182,15 +191,23 @@ final class NativeMarkdownLiveStreamView: UIView {
     override func updateProperties() {
         super.updateProperties()
         guard let embed, renderingMode != .export else { return }
-        let showing = isShowingOnScreen && AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
+        let onScreen = isShowingOnScreen
+        let sceneShows = AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
+        let showing = onScreen && sceneShows
         if showing, player == nil, let root = AppRootEnvironment.near(self),
            let serverID = embed.serverID ?? root.opener.windowServerId {
-            let player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline")
+            let player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline", startsMuted: true)
             player.attach(picture)
             self.player = player
         }
-        guard let player else { return }
-        player.setActive(showing)
+        applyActions()
+        guard let player else {
+            soundButton.isHidden = true
+            return
+        }
+        player.setActive(showing, inBackground: onScreen && !sceneShows)
+        soundButton.isHidden = !player.hasAudio
+        soundButton.setMuted(player.isMuted)
         overlay.apply(
             LiveStreamStatus(
                 player.phase, name: embed.name, inPictureInPicture: player.isInPictureInPicture, waitsForAgent: waitsForAgent
@@ -246,6 +263,39 @@ final class NativeMarkdownLiveStreamView: UIView {
         }
     }
 
+    /// The hold menu's Picture in Picture, and the speaker's Mute or Unmute while the stream has
+    /// sound, for VoiceOver and automation.
+    private func applyActions() {
+        let shown = (still: renderingMode == .export, sound: player?.hasAudio == true, muted: player?.isMuted != false)
+        if let actionsShown, actionsShown == shown { return }
+        actionsShown = shown
+        guard !shown.still else {
+            accessibilityCustomActions = nil
+            return
+        }
+        var actions: [UIAccessibilityCustomAction] = []
+        if shown.sound {
+            let title = shown.muted ? String(localized: "Unmute") : String(localized: "Mute")
+            actions.append(UIAccessibilityCustomAction(name: title) { [weak self] _ in
+                self?.toggleSound()
+                return true
+            })
+        }
+        if LiveStreamPictureInPicture.isSupported {
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "Picture in Picture")) { [weak self] _ in
+                self?.togglePictureInPicture()
+                return true
+            })
+        }
+        accessibilityCustomActions = actions.isEmpty ? nil : actions
+    }
+
+    /// The speaker: mutes or unmutes this embed's stream.
+    func toggleSound() {
+        guard let player else { return }
+        player.setMuted(!player.isMuted)
+    }
+
     /// Opens the stream's viewer: a tap, accessibility activation, and a host's Open button.
     @objc func openViewer() {
         guard let embed, renderingMode != .export, let root = AppRootEnvironment.near(self) else { return }
@@ -270,7 +320,7 @@ final class NativeMarkdownLiveStreamView: UIView {
             player = current
         } else {
             guard let serverID = embed.serverID ?? root.opener.windowServerId else { return }
-            player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline")
+            player = root.liveStreamPlayer(serverId: serverID, name: embed.name, surface: "inline", startsMuted: true)
             player.attach(picture)
             self.player = player
         }
@@ -310,5 +360,44 @@ extension NativeMarkdownLiveStreamView: UIContextMenuInteractionDelegate {
         ) { [weak self] _ in self?.togglePictureInPicture() }
         action.accessibilityIdentifier = "markdown.liveStream.pictureInPicture"
         return action
+    }
+}
+
+/// The embed's speaker: a small dark circle over the picture's corner, a speaker or a struck-out
+/// one, that takes touches a little past its edge so it is easy to hit.
+private final class SoundButton: UIButton {
+    private static let side: CGFloat = 30
+    private static let touchMargin: CGFloat = 7
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        var configuration = UIButton.Configuration.filled()
+        configuration.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
+        configuration.baseForegroundColor = .white
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = .zero
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        self.configuration = configuration
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Self.side),
+            heightAnchor.constraint(equalToConstant: Self.side),
+        ])
+        setMuted(true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    private var muted: Bool?
+
+    func setMuted(_ muted: Bool) {
+        guard muted != self.muted else { return }
+        self.muted = muted
+        configuration?.image = UIImage(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        accessibilityLabel = muted ? String(localized: "Unmute") : String(localized: "Mute")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -Self.touchMargin, dy: -Self.touchMargin).contains(point)
     }
 }

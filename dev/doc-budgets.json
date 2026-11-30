@@ -94,8 +94,8 @@
       "reason": "Plugin screen owners on both sides, the stream's invariants, the generic-UI guard, the Settings placement, the markdown row's file data, the one unlisted entry, and their tests. About 355 words, plus 15 for the markdown row as a live document's host (2026-11-28) and 45 for the text floor's owners and its unknown-kind invariant (2026-11-29); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/live-streams.md": {
-      "words": 1140,
-      "reason": "Live stream owners on both sides (store, listener, ingest, FLV tags, a plugin's FLV publish, relay, media header, routes, CLI, stream pins, stream origins and the stream-start push; the app's client, player, viewer controls, stream directory and live indicator, decoder, route, Markdown embed and tool-row live view), the invariants agents break (loopback only, key handling, device-only lane, backlog cap, final ends, pause kept across restarts with viewers kept and the key denied, the rate-limited refusal log, what devices may change, origins as attribution, the sandbox boundary, the sample attachments), and their tests. 989 words (2026-11-29); headroom max(15%, 100 words)."
+      "words": 1213,
+      "reason": "Live stream owners on both sides (store, listener, ingest, FLV video and audio tags, a plugin's FLV publish, relay, media header, routes, CLI, stream pins, stream origins and the stream-start push; the app's client, player, sound playout and its playback slot, viewer controls, stream directory and live indicator, decoder, route, Markdown embed and tool-row live view), the invariants agents break (loopback only, key handling, device-only lane, backlog cap, the audio subscription default old apps rely on, final ends, pause kept across restarts with viewers kept and the key denied, the rate-limited refusal log, what devices may change, origins as attribution, the sandbox boundary, the sample attachments), and their tests. 1054 words (2026-11-29); headroom max(15%, 100 words)."
     }
   }
 }

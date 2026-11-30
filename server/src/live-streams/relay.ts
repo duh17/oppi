@@ -14,6 +14,15 @@
  * keyframe bigger than the cap of a stream that was static would otherwise cost a waiting viewer
  * the whole group.
  *
+ * Audio (AAC) rides beside the video on the same publisher clock. Each viewer subscribes to the
+ * tracks it wants (`subscribe`): video and no audio until it says otherwise, so an app that
+ * predates audio gets what it always got, a muted viewer gets no audio bytes, and a viewer that
+ * only listens (the app in the background) gets no video. Video turned back on starts as a join
+ * does, at the configuration and the cached group. Every AAC frame decodes on its own, so audio
+ * never waits for a keyframe: an audio frame goes to a viewer whose backlog has room for it, and
+ * one that does not fit is dropped alone. The cached group keeps the publish's audio frames in
+ * order for readers; a viewer joins audio at the live frames, which is all it plays.
+ *
  * Publish keys are held as SHA-256 digests. A publish's key is compared with every stream's in
  * constant time, so how long a refusal takes says nothing about how close a guess came.
  *
@@ -25,27 +34,38 @@
  * their sockets. Media frames go out with `compress: false`; video does not deflate.
  *
  * Readers are local programs reading one publish as FLV (`oppi stream read`), apart from viewers:
- * `viewers` stays the devices watching. A reader waits for a publish's configuration, gets it with
- * the cached group, and ends when that publish ends or sends a new configuration, so one read is
- * one coherent file; the stream's removal or the switch going off ends a waiting one too. The
- * same backlog rule as a viewer's skips a slow reader to the next keyframe. A frame's FLV tag is
- * made once, when a reader first needs it, and shared.
+ * `viewers` stays the devices watching. A reader starts at a publish's keyframe, with the
+ * configurations (video, and AAC once the publisher sent it) and the cached group, so its FLV
+ * header can say whether audio follows; it ends when that publish ends or sends a new video
+ * configuration, so one read is one coherent file. The stream's removal or the switch going off
+ * ends a waiting one too. The same backlog rule as a viewer's skips a slow reader to the next
+ * keyframe. A frame's FLV tag is made once, when a reader first needs it, and shared.
  *
  * Each publish ends in one `server.live_stream_publish` event: counts and bytes for the whole
  * publish, viewers and readers apart, never the stream's name or a viewer's identity.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createLogger } from "../logger.js";
 import type { EventTags } from "../telemetry/catalog.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import type {
+  LiveStreamAudioCodec,
   LiveStreamCodec,
   LiveStreamEndReason,
   LiveStreamReadEndReason,
   LiveStreamServerMessage,
   LiveStreamSummary,
 } from "../types.js";
-import { FLV_HEADER, flvConfigTag, flvFrameTag } from "./flv-writer.js";
+import {
+  flvAudioConfigTag,
+  flvAudioFrameTag,
+  flvConfigTag,
+  flvFrameTag,
+  flvHeader,
+} from "./flv-writer.js";
 import { encodeMediaFrame, MEDIA_HEADER_BYTES } from "./media-frame.js";
+
+const log = createLogger({ base: { component: "live_streams" } });
 
 /** The part of a `ws` WebSocket the relay uses. */
 export interface ViewerSocket {
@@ -63,8 +83,8 @@ export const MIN_BACKLOG_BYTES = 512 * 1024;
 export const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
 
 /**
- * The backlog rule for a viewer or a reader: whether a frame of `size` bytes goes out to one with
- * `backlog` bytes unsent. A refusal skips it to the next keyframe.
+ * The backlog rule for a viewer or a reader: whether a video frame of `size` bytes goes out to
+ * one with `backlog` bytes unsent. A refusal skips it to the next keyframe.
  */
 function admit(
   delivery: Delivery,
@@ -81,6 +101,12 @@ function admit(
   }
   delivery.needsKeyframe = false;
   return true;
+}
+
+/** The backlog rule for an audio frame: it goes out when it fits, and a drop skips nothing else. */
+function admitAudio(delivery: Delivery, backlog: number, size: number, cap: number): boolean {
+  if (backlog <= cap) delivery.joinAllowance = 0;
+  return backlog === 0 || backlog + size <= Math.max(cap, delivery.joinAllowance);
 }
 
 function keyDigest(key: string): Buffer {
@@ -104,6 +130,12 @@ export interface StreamReader {
   end(reason: LiveStreamReadEndReason): void;
 }
 
+/** The tracks a viewer gets (`subscribe`); a field left out keeps its value. */
+export interface ViewerTracks {
+  video?: boolean;
+  audio?: boolean;
+}
+
 /** Why a publish ended. */
 export type PublishEndReason = EventTags<"server.live_stream_publish">["reason"];
 /** How a publisher reached the relay: the RTMP listener, or an extension in process. */
@@ -114,6 +146,12 @@ export interface PublishSink {
   readonly name: string;
   config(codec: LiveStreamCodec, record: Buffer): void;
   frame(codec: LiveStreamCodec, keyframe: boolean, dts: number, cts: number, data: Buffer): void;
+  /** An AAC AudioSpecificConfig: the audio track's decoder configuration. */
+  audioConfig(codec: LiveStreamAudioCodec, record: Buffer): void;
+  /** One raw AAC frame at `dts`, the publisher's ms clock, which its video shares. */
+  audioFrame(codec: LiveStreamAudioCodec, dts: number, data: Buffer): void;
+  /** Audio the relay does not carry, and why; the video goes on. */
+  audioRefused(detail: string): void;
   end(reason: PublishEndReason): void;
 }
 
@@ -125,6 +163,8 @@ export interface PublishRefusal {
 
 interface Frame {
   wire: Buffer;
+  /** An AAC frame; a video frame otherwise. */
+  audio: boolean;
   keyframe: boolean;
   dts: number;
   cts: number;
@@ -139,6 +179,10 @@ interface PublishStats {
   startedAt: number;
   frames: number;
   ingestBytes: number;
+  audioFrames: number;
+  audioIngestBytes: number;
+  /** The publisher sent audio the relay does not carry; logged once. */
+  audioRefused: boolean;
   viewerJoins: number;
   viewersPeak: number;
   sentBytes: number;
@@ -159,6 +203,10 @@ interface Delivery {
 
 interface Viewer extends Delivery {
   socket: ViewerSocket;
+  /** It gets video: on until it subscribes otherwise. */
+  video: boolean;
+  /** It gets audio: off until it subscribes. */
+  audio: boolean;
 }
 
 interface Reader extends Delivery {
@@ -177,11 +225,15 @@ class Channel {
   codec: LiveStreamCodec | undefined;
   config: Frame | undefined;
   record: Buffer | undefined;
+  /** The publish's AAC configuration, once its publisher sent one. */
+  audioConfig: Frame | undefined;
+  audioRecord: Buffer | undefined;
   gop: Frame[] = [];
   gopBytes = 0;
   /** The cache holds a whole group from its keyframe. */
   gopValid = false;
   sequence = 0;
+  audioSequence = 0;
   secondStart = 0;
   secondBytes = 0;
   lastSecondBytes = 0;
@@ -216,6 +268,8 @@ class Channel {
     this.codec = undefined;
     this.config = undefined;
     this.record = undefined;
+    this.audioConfig = undefined;
+    this.audioRecord = undefined;
     this.clearGop();
   }
 
@@ -223,6 +277,14 @@ class Channel {
     this.gop = [];
     this.gopBytes = 0;
     this.gopValid = false;
+  }
+
+  /** Appends a frame to a group the cache holds; past its limit, the cache lets go. */
+  cache(frame: Frame): void {
+    if (!this.gopValid) return;
+    this.gop.push(frame);
+    this.gopBytes += frame.wire.length;
+    if (this.gopBytes > GOP_CACHE_MAX_BYTES) this.clearGop();
   }
 }
 
@@ -333,6 +395,9 @@ export class LiveStreamRelay {
       startedAt: this.now(),
       frames: 0,
       ingestBytes: 0,
+      audioFrames: 0,
+      audioIngestBytes: 0,
+      audioRefused: false,
       viewerJoins: channel.viewers.size,
       viewersPeak: channel.viewers.size,
       sentBytes: 0,
@@ -344,6 +409,7 @@ export class LiveStreamRelay {
     };
     channel.clearMedia();
     channel.sequence = 0;
+    channel.audioSequence = 0;
     const current = (): boolean => channel.publisher === publisher;
     for (const viewer of channel.viewers) {
       viewer.needsKeyframe = true;
@@ -357,6 +423,18 @@ export class LiveStreamRelay {
       },
       frame: (codec, keyframe, dts, cts, data) => {
         if (current()) this.onFrame(channel, codec, keyframe, dts, cts, data);
+      },
+      audioConfig: (codec, record) => {
+        if (current()) this.onAudioConfig(channel, codec, record);
+      },
+      audioFrame: (codec, dts, data) => {
+        if (current()) this.onAudioFrame(channel, codec, dts, data);
+      },
+      audioRefused: (detail) => {
+        const stats = channel.stats;
+        if (!current() || !stats || stats.audioRefused) return;
+        stats.audioRefused = true;
+        log.warn("live_stream.unsupported_audio", { stream: channel.name, detail });
       },
       end: (reason) => {
         if (!current()) return;
@@ -374,13 +452,19 @@ export class LiveStreamRelay {
 
   /**
    * Adds a viewer of stream `name`: `hello`, then the configuration and the cached group when
-   * the stream is live. Returns the call that removes it (the socket closed), or undefined for
-   * a stream that is not defined.
+   * the stream is live. It gets video and no audio until it subscribes otherwise. Returns the
+   * call that removes it (the socket closed), or undefined for a stream that is not defined.
    */
   watch(name: string, socket: ViewerSocket): (() => void) | undefined {
     const channel = this.channels.get(name);
     if (!channel) return undefined;
-    const viewer: Viewer = { socket, needsKeyframe: true, joinAllowance: 0 };
+    const viewer: Viewer = {
+      socket,
+      needsKeyframe: true,
+      joinAllowance: 0,
+      video: true,
+      audio: false,
+    };
     channel.viewers.add(viewer);
     if (channel.stats) {
       channel.stats.viewerJoins += 1;
@@ -392,22 +476,57 @@ export class LiveStreamRelay {
       name,
       live: channel.live,
       paused: channel.paused,
+      audio: channel.audioConfig !== undefined,
     });
-    if (channel.config) this.sendFrame(channel, socket, channel.config.wire);
-    if (channel.gopValid) {
-      for (const frame of channel.gop) this.sendFrame(channel, socket, frame.wire);
-      viewer.needsKeyframe = false;
-      viewer.joinAllowance = channel.gopBytes;
-    }
+    this.startVideo(channel, viewer);
     return () => {
       channel.viewers.delete(viewer);
     };
   }
 
   /**
-   * Adds a local reader of stream `name`. With a configuration at hand it starts at once: the FLV
-   * header, the configuration, and the cached group; otherwise it waits for one. Returns the call
-   * that removes it (the program went away), or undefined for a stream that is not defined.
+   * Viewer `socket` of stream `name` changes the tracks it gets. Audio turned on starts at the
+   * publish's AAC configuration, then its live frames; video turned on starts at the
+   * configuration and the cached group, as a join does, or waits for the next keyframe.
+   */
+  subscribe(name: string, socket: ViewerSocket, tracks: ViewerTracks): void {
+    const channel = this.channels.get(name);
+    let viewer: Viewer | undefined;
+    for (const candidate of channel?.viewers ?? []) {
+      if (candidate.socket === socket) viewer = candidate;
+    }
+    if (!channel || !viewer) return;
+    if (tracks.audio !== undefined && tracks.audio !== viewer.audio) {
+      viewer.audio = tracks.audio;
+      if (viewer.audio && channel.audioConfig) {
+        this.sendFrame(channel, socket, channel.audioConfig.wire);
+      }
+    }
+    if (tracks.video !== undefined && tracks.video !== viewer.video) {
+      viewer.video = tracks.video;
+      if (viewer.video) this.startVideo(channel, viewer);
+    }
+  }
+
+  /** A viewer's video from here: the configuration and the cached group, or the next keyframe. */
+  private startVideo(channel: Channel, viewer: Viewer): void {
+    viewer.needsKeyframe = true;
+    viewer.joinAllowance = 0;
+    if (channel.config) this.sendFrame(channel, viewer.socket, channel.config.wire);
+    if (!channel.gopValid) return;
+    for (const frame of channel.gop) {
+      if (frame.audio) continue;
+      this.sendFrame(channel, viewer.socket, frame.wire);
+      viewer.joinAllowance += frame.wire.length;
+    }
+    viewer.needsKeyframe = false;
+  }
+
+  /**
+   * Adds a local reader of stream `name`. With a cached group at hand it starts at once: the FLV
+   * header, the configurations, and the group; otherwise it starts at the publish's next
+   * keyframe. Returns the call that removes it (the program went away), or undefined for a stream
+   * that is not defined.
    */
   read(name: string, sink: StreamReader): (() => void) | undefined {
     const channel = this.channels.get(name);
@@ -418,32 +537,30 @@ export class LiveStreamRelay {
       channel.stats.readerJoins += 1;
       channel.stats.readersPeak = Math.max(channel.stats.readersPeak, channel.readers.size);
     }
-    if (channel.codec && channel.record) {
-      this.startReader(channel, reader, channel.codec, channel.record);
-      if (channel.gopValid) {
-        for (const frame of channel.gop) {
-          const tag = this.flvTag(channel.codec, frame);
-          this.writeReader(channel, sink, tag);
-          reader.joinAllowance += frame.flvBytes ?? 0;
-        }
-        reader.needsKeyframe = false;
+    if (channel.codec && channel.gopValid) {
+      this.startReader(channel, reader);
+      for (const frame of channel.gop) {
+        const tag = this.flvTag(channel.codec, frame);
+        this.writeReader(channel, sink, tag);
+        reader.joinAllowance += frame.flvBytes ?? 0;
       }
+      reader.needsKeyframe = false;
     }
     return () => {
       channel.readers.delete(reader);
     };
   }
 
-  private startReader(
-    channel: Channel,
-    reader: Reader,
-    codec: LiveStreamCodec,
-    record: Buffer,
-  ): void {
+  /** The FLV header and the publish's configurations; its frames follow from a keyframe. */
+  private startReader(channel: Channel, reader: Reader): void {
+    if (!channel.codec || !channel.record) return;
     reader.started = true;
     reader.needsKeyframe = true;
-    this.writeReader(channel, reader.sink, [FLV_HEADER]);
-    this.writeReader(channel, reader.sink, flvConfigTag(codec, record));
+    this.writeReader(channel, reader.sink, [flvHeader(channel.audioRecord !== undefined)]);
+    this.writeReader(channel, reader.sink, flvConfigTag(channel.codec, channel.record));
+    if (channel.audioRecord) {
+      this.writeReader(channel, reader.sink, flvAudioConfigTag(channel.audioRecord));
+    }
   }
 
   /**
@@ -460,13 +577,10 @@ export class LiveStreamRelay {
 
   private flvTag(codec: LiveStreamCodec, frame: Frame): Buffer[] {
     if (!frame.flv) {
-      frame.flv = flvFrameTag(
-        codec,
-        frame.keyframe,
-        frame.dts,
-        frame.cts,
-        frame.wire.subarray(MEDIA_HEADER_BYTES),
-      );
+      const payload = frame.wire.subarray(MEDIA_HEADER_BYTES);
+      frame.flv = frame.audio
+        ? flvAudioFrameTag(frame.dts, payload)
+        : flvFrameTag(codec, frame.keyframe, frame.dts, frame.cts, payload);
       frame.flvBytes = frame.flv.reduce((total, piece) => total + piece.length, 0);
     }
     return frame.flv;
@@ -475,9 +589,9 @@ export class LiveStreamRelay {
   private onConfig(channel: Channel, codec: LiveStreamCodec, record: Buffer): void {
     // Some publishers repeat their sequence header; only a change resets viewers.
     if (channel.codec === codec && channel.record?.equals(record)) return;
-    // A started read ends here, so it stays one coherent file; a waiting one starts.
+    // A started read ends here, so it stays one coherent file; a waiting one starts at the next
+    // keyframe.
     this.endReadersOf(channel, "changed", false);
-    for (const reader of channel.readers) this.startReader(channel, reader, codec, record);
     channel.codec = codec;
     channel.record = Buffer.from(record);
     channel.config = {
@@ -493,12 +607,14 @@ export class LiveStreamRelay {
         },
         record,
       ),
+      audio: false,
       keyframe: false,
       dts: 0,
       cts: 0,
     };
     channel.clearGop();
     for (const viewer of channel.viewers) {
+      if (!viewer.video) continue;
       this.sendFrame(channel, viewer.socket, channel.config.wire);
       viewer.needsKeyframe = true;
     }
@@ -528,6 +644,7 @@ export class LiveStreamRelay {
         },
         data,
       ),
+      audio: false,
       keyframe,
       dts,
       cts,
@@ -539,19 +656,15 @@ export class LiveStreamRelay {
     }
 
     if (keyframe) {
-      channel.gop = [frame];
-      channel.gopBytes = frame.wire.length;
+      channel.clearGop();
       channel.gopValid = true;
-    } else if (channel.gopValid) {
-      channel.gop.push(frame);
-      channel.gopBytes += frame.wire.length;
     }
-    if (channel.gopBytes > GOP_CACHE_MAX_BYTES) channel.clearGop();
+    channel.cache(frame);
 
     const cap = channel.backlogCap();
     for (const viewer of channel.viewers) {
       const socket = viewer.socket;
-      if (socket.readyState !== OPEN) continue;
+      if (!viewer.video || socket.readyState !== OPEN) continue;
       const waiting = viewer.needsKeyframe && !frame.keyframe;
       if (admit(viewer, socket.bufferedAmount, frame.wire.length, frame.keyframe, cap)) {
         this.sendFrame(channel, socket, frame.wire);
@@ -560,12 +673,97 @@ export class LiveStreamRelay {
       }
     }
     for (const reader of channel.readers) {
+      if (!reader.started && frame.keyframe) this.startReader(channel, reader);
       if (!reader.started || (reader.needsKeyframe && !frame.keyframe)) continue;
       const tag = this.flvTag(codec, frame);
       if (admit(reader, reader.sink.backlog, frame.flvBytes ?? 0, frame.keyframe, cap)) {
         this.writeReader(channel, reader.sink, tag);
       } else if (channel.stats) {
         channel.stats.readerSkips += 1;
+      }
+    }
+  }
+
+  private onAudioConfig(channel: Channel, codec: LiveStreamAudioCodec, record: Buffer): void {
+    // A repeated sequence header changes nothing.
+    if (channel.audioRecord?.equals(record)) return;
+    const announce = channel.audioConfig === undefined;
+    channel.audioRecord = Buffer.from(record);
+    channel.audioConfig = {
+      wire: encodeMediaFrame(
+        {
+          codec,
+          keyframe: false,
+          config: true,
+          sequence: channel.audioSequence,
+          serverTimeMs: this.now(),
+          dts: 0,
+          cts: 0,
+        },
+        record,
+      ),
+      audio: true,
+      keyframe: false,
+      dts: 0,
+      cts: 0,
+    };
+    for (const viewer of channel.viewers) {
+      if (announce) this.sendJson(viewer.socket, { type: "tracks", audio: true });
+      if (viewer.audio) this.sendFrame(channel, viewer.socket, channel.audioConfig.wire);
+    }
+    // FLV takes a new AAC configuration mid-file; a started read keeps going.
+    for (const reader of channel.readers) {
+      if (reader.started) this.writeReader(channel, reader.sink, flvAudioConfigTag(record));
+    }
+  }
+
+  private onAudioFrame(
+    channel: Channel,
+    codec: LiveStreamAudioCodec,
+    dts: number,
+    data: Buffer,
+  ): void {
+    if (!channel.audioConfig || data.length === 0) return;
+    const now = this.now();
+    const frame: Frame = {
+      wire: encodeMediaFrame(
+        {
+          codec,
+          keyframe: true,
+          config: false,
+          sequence: channel.audioSequence++,
+          serverTimeMs: now,
+          dts,
+          cts: 0,
+        },
+        data,
+      ),
+      audio: true,
+      keyframe: true,
+      dts,
+      cts: 0,
+    };
+    channel.countBytes(now, frame.wire.length);
+    if (channel.stats) {
+      channel.stats.audioFrames += 1;
+      channel.stats.audioIngestBytes += data.length;
+    }
+    channel.cache(frame);
+
+    const cap = channel.backlogCap();
+    for (const viewer of channel.viewers) {
+      const socket = viewer.socket;
+      if (!viewer.audio || socket.readyState !== OPEN) continue;
+      if (admitAudio(viewer, socket.bufferedAmount, frame.wire.length, cap)) {
+        this.sendFrame(channel, socket, frame.wire);
+      }
+    }
+    for (const reader of channel.readers) {
+      // A read's audio starts with its video, at a keyframe.
+      if (!reader.started || reader.needsKeyframe || !channel.codec) continue;
+      const tag = this.flvTag(channel.codec, frame);
+      if (admitAudio(reader, reader.sink.backlog, frame.flvBytes ?? 0, cap)) {
+        this.writeReader(channel, reader.sink, tag);
       }
     }
   }
@@ -582,12 +780,15 @@ export class LiveStreamRelay {
     const stats = channel.stats;
     channel.stats = undefined;
     if (!stats) return;
+    const audio = stats.audioFrames > 0 ? "aac" : stats.audioRefused ? "unsupported" : undefined;
     this.metrics?.record(
       "server.live_stream_publish",
       {
         duration_ms: Math.max(0, this.now() - stats.startedAt),
         frames: stats.frames,
         ingest_bytes: stats.ingestBytes,
+        audio_frames: stats.audioFrames,
+        audio_ingest_bytes: stats.audioIngestBytes,
         viewer_joins: stats.viewerJoins,
         viewers_peak: stats.viewersPeak,
         sent_bytes: stats.sentBytes,
@@ -597,7 +798,12 @@ export class LiveStreamRelay {
         read_bytes: stats.readBytes,
         reader_skips: stats.readerSkips,
       },
-      { reason, ingest: stats.ingest, ...(channel.codec ? { video_codec: channel.codec } : {}) },
+      {
+        reason,
+        ingest: stats.ingest,
+        ...(channel.codec ? { video_codec: channel.codec } : {}),
+        ...(audio ? { stream_audio: audio } : {}),
+      },
     );
   }
 

@@ -1,13 +1,14 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import Testing
 import VideoToolbox
 @testable import Oppi
 
-/// `protocol/live-streams.json`: the lane's control frames and media frames, as the server's relay
-/// writes them (`server/tests/live-streams-fixtures.ts`). Its media are the first frames of two
-/// real ffmpeg publishes, H.264 and HEVC, so this side decodes what the relay really sends, down
-/// to VideoToolbox.
+/// `protocol/live-streams.json`: the lane's control frames both ways and media frames, as the
+/// server's relay writes them (`server/tests/live-streams-fixtures.ts`). Its media are the first
+/// frames of two real ffmpeg publishes, H.264 and HEVC, and the AAC of one, so this side decodes
+/// what the relay really sends, down to VideoToolbox and the AAC decoder.
 @Suite("Live stream protocol contract")
 @MainActor
 struct LiveStreamProtocolTests {
@@ -37,6 +38,7 @@ struct LiveStreamProtocolTests {
 
         let http: HTTP
         let control: [JSONValue]
+        let client: [JSONValue]
         let media: [Media]
     }
 
@@ -49,15 +51,33 @@ struct LiveStreamProtocolTests {
             try JSONDecoder().decode(LiveStreamServerMessage.self, from: JSONEncoder().encode($0))
         }
         #expect(decoded == [
-            .hello(name: "sim", live: true, paused: false),
-            .hello(name: "desk", live: false, paused: false),
-            .hello(name: "browser", live: false, paused: true),
+            .hello(name: "sim", live: true, paused: false, audio: true),
+            .hello(name: "desk", live: false, paused: false, audio: false),
+            .hello(name: "browser", live: false, paused: true, audio: false),
+            .tracks(audio: true),
             .state(live: false, paused: false),
             .state(live: true, paused: false),
             .state(live: false, paused: true),
             .ended(.removed),
             .ended(.off),
         ])
+    }
+
+    /// A server that predates audio says nothing of it: no audio.
+    @Test func aHelloWithoutAudioHasNone() throws {
+        let hello = #"{"type":"hello","v":1,"name":"sim","live":true,"paused":false}"#
+        #expect(try JSONDecoder().decode(LiveStreamServerMessage.self, from: Data(hello.utf8))
+            == .hello(name: "sim", live: true, paused: false, audio: false))
+    }
+
+    /// What the app says of the tracks it wants encodes as the relay reads it.
+    @Test func subscriptionsEncodeAsTheFixtureHasThem() throws {
+        let client = try Self.fixture().client
+        let encoded = try [
+            LiveStreamSubscription(video: true, audio: true),
+            LiveStreamSubscription(video: false, audio: true),
+        ].map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }
+        #expect(encoded == Array(client.prefix(2)))
     }
 
     /// A device's stream list and its answer to a pause: states, never a publish URL.
@@ -88,7 +108,7 @@ struct LiveStreamProtocolTests {
         for media in try Self.fixture().media {
             let frame = Data(hexString: media.frameHex)
             let header = try #require(LiveStreamFrameHeader.parse(frame))
-            #expect(header.codec.rawValue == media.header.codec)
+            #expect(Self.codecName(header.track) == media.header.codec)
             #expect(header.keyframe == media.header.keyframe)
             #expect(header.config == media.header.config)
             #expect(header.sequence == media.header.sequence)
@@ -114,7 +134,8 @@ struct LiveStreamProtocolTests {
             let header = try #require(LiveStreamFrameHeader.parse(frame))
             let payload = frame[(frame.startIndex + header.payloadOffset)...]
             if header.config {
-                #expect(decoder.configure(codec: header.codec, record: payload))
+                guard case .video(let codec) = header.track else { continue }
+                #expect(decoder.configure(codec: codec, record: payload))
             } else {
                 samples.append(try #require(decoder.sampleBuffer(header: header, payload: payload)))
             }
@@ -131,12 +152,84 @@ struct LiveStreamProtocolTests {
             let frame = Data(hexString: item.frameHex)
             let header = try #require(LiveStreamFrameHeader.parse(frame))
             let payload = frame[(frame.startIndex + header.payloadOffset)...]
-            if header.config {
-                decoder.configure(codec: header.codec, record: payload)
+            if header.config, case .video(let codec) = header.track {
+                decoder.configure(codec: codec, record: payload)
             } else if !header.keyframe {
                 #expect(decoder.sampleBuffer(header: header, payload: payload) == nil)
             }
         }
+    }
+
+    /// The relay's AAC configuration and frames make samples back to back on the publisher's
+    /// clock, which the AAC decoder turns into sound: 1024 PCM frames each, not silence.
+    @Test func theRelaysAudioDecodes() throws {
+        let decoder = LiveStreamAudioDecoder()
+        var samples: [CMSampleBuffer] = []
+        for media in try Self.fixture().media where media.header.codec == "aac" {
+            let frame = Data(hexString: media.frameHex)
+            let header = try #require(LiveStreamFrameHeader.parse(frame))
+            #expect(header.track == .aac)
+            let payload = frame[(frame.startIndex + header.payloadOffset)...]
+            if header.config {
+                #expect(decoder.configure(record: payload))
+            } else {
+                samples.append(try #require(decoder.sampleBuffer(header: header, payload: payload)))
+            }
+        }
+        #expect(decoder.config == .init(objectType: 2, sampleRate: 22_050, channels: 1, framesPerPacket: 1024))
+        // The second frame's 46 ms is 1014 samples by the millisecond clock; it lands where the
+        // first ends.
+        #expect(samples.map { CMSampleBufferGetPresentationTimeStamp($0) } == [
+            CMTime(value: 0, timescale: 22_050), CMTime(value: 1024, timescale: 22_050),
+        ])
+        let pcm = try Self.decodedAudio(samples, format: try #require(decoder.format))
+        #expect(pcm.frames == 2 * 1024)
+        #expect(pcm.peak > 0.01)
+    }
+
+    private static func codecName(_ track: LiveStreamTrack) -> String {
+        switch track {
+        case .video(let codec): codec.rawValue
+        case .aac: "aac"
+        }
+    }
+
+    /// Decodes AAC `samples` with `AVAudioConverter`: the PCM frames it made and their peak.
+    private static func decodedAudio(_ samples: [CMSampleBuffer], format: CMAudioFormatDescription) throws -> (frames: Int, peak: Float) {
+        let input = AVAudioFormat(cmAudioFormatDescription: format)
+        let output = try #require(AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: input.channelCount))
+        let converter = try #require(AVAudioConverter(from: input, to: output))
+        // The converter asks for input synchronously, inside `convert`.
+        nonisolated(unsafe) var pending = samples
+        var frames = 0
+        var peak: Float = 0
+        while true {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: output, frameCapacity: 4096))
+            var error: NSError?
+            let status = converter.convert(to: buffer, error: &error) { _, inputStatus in
+                guard !pending.isEmpty else {
+                    inputStatus.pointee = .endOfStream
+                    return nil
+                }
+                let sample = pending.removeFirst()
+                let length = CMSampleBufferGetTotalSampleSize(sample)
+                let packet = AVAudioCompressedBuffer(format: input, packetCapacity: 1, maximumPacketSize: length)
+                guard let block = CMSampleBufferGetDataBuffer(sample) else { return nil }
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: packet.data)
+                packet.byteLength = UInt32(length)
+                packet.packetCount = 1
+                packet.packetDescriptions?.pointee = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(length))
+                inputStatus.pointee = .haveData
+                return packet
+            }
+            #expect(error == nil, "\(String(describing: error))")
+            frames += Int(buffer.frameLength)
+            if let channel = buffer.floatChannelData?[0] {
+                for index in 0 ..< Int(buffer.frameLength) { peak = max(peak, abs(channel[index])) }
+            }
+            if status == .endOfStream || status == .error || buffer.frameLength == 0 { break }
+        }
+        return (frames, peak)
     }
 
     /// Decodes `samples` in order with VideoToolbox and counts the pictures it made.

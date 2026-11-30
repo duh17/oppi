@@ -6,28 +6,39 @@
  * | 0 | version u8 = 1 |
  * | 1 | flags u8: bit 0 keyframe, bit 1 configuration |
  * | 2 | header size u8 = 24; a reader skips to it, so a later version can grow the header |
- * | 3 | codec u8: 1 H.264, 2 HEVC; audio codecs take later numbers on the same header |
- * | 4 | sequence u32be: frames of this publish, counting from 0; a gap is a dropped frame |
+ * | 3 | codec u8: 1 H.264, 2 HEVC, 3 AAC |
+ * | 4 | sequence u32be: frames of this publish's track (video or audio), counting from 0; a gap is a dropped frame |
  * | 8 | server time u64be: epoch ms when the relay received the frame |
  * | 16 | decode timestamp u32be: the publisher's ms clock |
  * | 20 | composition offset i32be: presentation = decode timestamp + offset |
  * | 24 | payload |
  *
- * A configuration frame carries the decoder configuration record as the publisher sent it
- * (`avcC` for H.264, `hvcC` for HEVC); every frame after it carries one access unit as NAL units
- * with that record's length prefix. Fixture: `protocol/live-streams.json`.
+ * A video configuration frame carries the decoder configuration record as the publisher sent it
+ * (`avcC` for H.264, `hvcC` for HEVC); every video frame after it carries one access unit as NAL
+ * units with that record's length prefix.
+ *
+ * AAC is the FLV audio tag's payload as is: the configuration frame carries the
+ * AudioSpecificConfig (ISO 14496-3), every frame after it one raw AAC frame (no ADTS header) on
+ * the same publisher clock as the video, with offset 0. Every AAC frame decodes without the ones
+ * before it, so each carries the keyframe flag. A viewer gets audio only once it subscribes
+ * (`LiveStreamClientMessage`), so an app that predates audio never sees codec 3.
+ *
+ * Fixture: `protocol/live-streams.json`.
  */
-import type { LiveStreamCodec } from "../types.js";
+import type { LiveStreamAudioCodec, LiveStreamCodec } from "../types.js";
 
 export const MEDIA_HEADER_BYTES = 24;
 export const MEDIA_WIRE_VERSION = 1;
 export const MEDIA_FLAG_KEYFRAME = 1 << 0;
 export const MEDIA_FLAG_CONFIG = 1 << 1;
 
-export const MEDIA_CODEC_ID: Readonly<Record<LiveStreamCodec, number>> = { h264: 1, hevc: 2 };
+/** A codec of either track, as the header names it. */
+export type MediaCodec = LiveStreamCodec | LiveStreamAudioCodec;
+
+export const MEDIA_CODEC_ID: Readonly<Record<MediaCodec, number>> = { h264: 1, hevc: 2, aac: 3 };
 
 export interface MediaFrameHeader {
-  codec: LiveStreamCodec;
+  codec: MediaCodec;
   keyframe: boolean;
   config: boolean;
   sequence: number;
@@ -55,7 +66,7 @@ export function encodeMediaFrame(header: MediaFrameHeader, payload: Buffer): Buf
 /** The header of an encoded frame; for tests and the fixture. */
 export function readMediaFrameHeader(frame: Buffer): MediaFrameHeader & { payloadOffset: number } {
   const codecId = frame[3];
-  const codec = (Object.keys(MEDIA_CODEC_ID) as LiveStreamCodec[]).find(
+  const codec = (Object.keys(MEDIA_CODEC_ID) as MediaCodec[]).find(
     (name) => MEDIA_CODEC_ID[name] === codecId,
   );
   if (frame[0] !== MEDIA_WIRE_VERSION || !codec) throw new Error("Not a live stream media frame");

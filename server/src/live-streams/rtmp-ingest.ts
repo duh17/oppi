@@ -5,7 +5,7 @@
  *
  * Written here rather than taken from a package because the publish side is small and fixed:
  * the plain handshake, chunk stream reassembly, the AMF0 `connect` / `createStream` /
- * `publish` exchange, and FLV video tags (`flv-video.ts`). RTMP playback, RTMPS, AMF3 objects,
+ * `publish` exchange, FLV video tags (`flv-video.ts`) and AAC audio tags (`flv-audio.ts`). RTMP playback, RTMPS, AMF3 objects,
  * and the digest handshake are not served: ffmpeg, librtmp (OBS) and GStreamer accept the plain
  * handshake from a server whose S1 version is zero.
  *
@@ -13,8 +13,9 @@
  * refused with `NetStream.Publish.BadName` and the connection closes, and so is a key whose
  * stream is paused, with `NetStream.Publish.Denied`. The key is never logged, and refusals are
  * logged at most once a minute for each stream and reason (`RefusalLog`), because a producer
- * of a paused stream keeps trying (a loop, OBS's reconnect). Audio and data messages
- * (`onMetaData`) are read and dropped; the relay carries video only.
+ * of a paused stream keeps trying (a loop, OBS's reconnect). Data messages (`onMetaData`) are
+ * read and dropped. Audio the relay does not carry (not AAC) is dropped too, and the video goes
+ * on: the relay logs why once a publish.
  *
  * Until it publishes, a connection has shown no key, so it gets little: a few seconds for each
  * step from accept to the publish, and `MAX_PENDING_BYTES_BEFORE_PUBLISH` of unfinished
@@ -31,6 +32,7 @@ import { createLogger } from "../logger.js";
 import type { EventTags } from "../telemetry/catalog.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import { Amf0Error, decodeAmf0, encodeAmf0, type Amf0Encodable, type Amf0Value } from "./amf0.js";
+import { parseAudioTag } from "./flv-audio.js";
 import { parseVideoTag } from "./flv-video.js";
 import type { LiveStreamRelay, PublishEndReason, PublishRefusal, PublishSink } from "./relay.js";
 
@@ -73,6 +75,7 @@ const MSG_USER_CONTROL = 4;
 const MSG_WINDOW_ACK_SIZE = 5;
 const MSG_SET_PEER_BANDWIDTH = 6;
 const MSG_ACK = 3;
+const MSG_AUDIO = 8;
 const MSG_VIDEO = 9;
 const MSG_AMF3_COMMAND = 17;
 const MSG_AMF0_COMMAND = 20;
@@ -613,6 +616,9 @@ class RtmpConnection {
       case MSG_VIDEO:
         this.onVideo(timestamp, message);
         return;
+      case MSG_AUDIO:
+        this.onAudio(timestamp, message);
+        return;
       case MSG_AMF0_COMMAND:
         this.onCommand(streamId, decodeAmf0(message));
         return;
@@ -621,7 +627,7 @@ class RtmpConnection {
         if (message[0] === 0) this.onCommand(streamId, decodeAmf0(message.subarray(1)));
         return;
       default:
-        // Acknowledgements, peer bandwidth, audio, data (`onMetaData`), shared objects and
+        // Acknowledgements, peer bandwidth, data (`onMetaData`), shared objects and
         // aggregates: nothing the relay uses.
         return;
     }
@@ -748,6 +754,25 @@ class RtmpConnection {
       case "unsupported":
         log.warn("live_stream.unsupported_video", { stream: sink.name, detail: tag.detail });
         this.destroy("unsupported_video");
+        return;
+    }
+  }
+
+  private onAudio(timestamp: number, message: Buffer): void {
+    const sink = this.sink;
+    if (!sink) return;
+    const tag = parseAudioTag(message);
+    switch (tag.kind) {
+      case "config":
+        sink.audioConfig(tag.codec, tag.record);
+        return;
+      case "frame":
+        sink.audioFrame(tag.codec, timestamp, tag.data);
+        return;
+      case "none":
+        return;
+      case "unsupported":
+        sink.audioRefused(tag.detail);
         return;
     }
   }

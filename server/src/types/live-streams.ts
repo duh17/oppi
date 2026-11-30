@@ -9,6 +9,9 @@ export type LiveStreamName = string;
 /** A video codec a stream carries; the media header names it by number (`live-streams/media-frame.ts`). */
 export type LiveStreamCodec = "h264" | "hevc";
 
+/** The audio codec a stream may carry beside its video: AAC, as standard RTMP carries it. */
+export type LiveStreamAudioCodec = "aac";
+
 /**
  * Who started a stream, or the publish into it now, so the owner always knows what the Mac
  * streams. Attribution, not authentication: the CLI reports the session it runs in from the
@@ -111,13 +114,23 @@ export type LiveStreamEndReason = "removed" | "off";
  * a 24-byte header, then a decoder configuration record or one access unit
  * (`live-streams/media-frame.ts`). A socket that closes without `ended` is transient: the app
  * reconnects. A paused stream keeps its viewers: they hear the pause and the resume as `state`.
+ *
+ * A viewer gets video and no audio until it says otherwise (`LiveStreamClientMessage`), so an
+ * app that predates audio gets what it always got.
  */
 export type LiveStreamServerMessage =
   /**
    * First frame. `live`: a publisher is connected; its configuration and frames follow.
-   * `paused`: the stream is stopped, so nothing publishes until it is resumed.
+   * `paused`: the stream is stopped, so nothing publishes until it is resumed. `audio`: the
+   * publish carries audio a viewer can subscribe to; absent from a server that predates audio.
    */
-  | { type: "hello"; v: 1; name: LiveStreamName; live: boolean; paused: boolean }
+  | { type: "hello"; v: 1; name: LiveStreamName; live: boolean; paused: boolean; audio: boolean }
+  /**
+   * The publish's audio came (`audio: true`, its publisher sent an AAC configuration) after
+   * `hello` or the `state` that said it went live. A publish starts without audio, and ends with
+   * its `state`.
+   */
+  | { type: "tracks"; audio: boolean }
   /**
    * The publisher connected (`live: true`) or left (`live: false`), or the stream was paused
    * (`paused: true`, its publish ended with it) or resumed.
@@ -125,3 +138,11 @@ export type LiveStreamServerMessage =
   | { type: "state"; live: boolean; paused: boolean }
   /** Terminal: the socket closes next and the app does not reconnect. */
   | { type: "ended"; reason: LiveStreamEndReason };
+
+/**
+ * App → server control frames on `WS /media/v1/streams/{name}` (text), besides `auth_renew`.
+ * `subscribe` says which tracks this viewer gets from now on; a field left out keeps its value.
+ * Before any, a viewer gets video and no audio. Video turned on again starts at the stream's
+ * configuration and cached keyframe group, as a join does; audio starts at its configuration.
+ */
+export type LiveStreamClientMessage = { type: "subscribe"; video?: boolean; audio?: boolean };

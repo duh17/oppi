@@ -79,8 +79,8 @@ export function producerCommands(url: string): Record<string, string> {
   const x264 = "-c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p";
   return {
     simulator: `idb video-stream --udid <simulator-udid> --format mjpeg --fps 30 | ffmpeg -hide_banner -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 -f mjpeg -i - -fps_mode passthrough ${x264} ${target}`,
-    testPattern: `ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 ${x264} ${target}`,
-    anyInput: `ffmpeg -hide_banner -re -i <input> -an ${x264} ${target}`,
+    testPattern: `ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 ${x264} -c:a aac ${target}`,
+    anyInput: `ffmpeg -hide_banner -re -i <input> ${x264} -c:a aac ${target}`,
   };
 }
 
@@ -171,9 +171,9 @@ export async function cmdStream(
           writeHumanLine("");
           writeHumanLine("  Simulator (idb, no screen recording grant):");
           writeHumanLine(`    ${commands.simulator}`);
-          writeHumanLine("  Test pattern (x264, zero latency):");
+          writeHumanLine("  Test pattern with a tone (x264, zero latency, AAC):");
           writeHumanLine(`    ${commands.testPattern}`);
-          writeHumanLine("  A file or URL (x264, zero latency):");
+          writeHumanLine("  A file or URL with its sound (x264, zero latency, AAC):");
           writeHumanLine(`    ${commands.anyInput}`);
         });
         return;

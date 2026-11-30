@@ -1,6 +1,6 @@
 # Live streams
 
-Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, or anything else that publishes RTMP. Live streams are view only. Programs on the Mac can [read a stream](#read-a-stream) too, to record it or take a frame.
+Watch live video, with its sound, from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, or anything else that publishes RTMP. Live streams are view only. Programs on the Mac can [read a stream](#read-a-stream) too, to record it or take a frame.
 
 ## Turn it on
 
@@ -48,12 +48,13 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | Source | How |
 |---|---|
 | iOS Simulator | `idb video-stream --udid <udid> --format mjpeg --fps 30 \| ffmpeg -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 -f mjpeg -i - -fps_mode passthrough -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'`. Needs [idb](https://fbidb.io); no Screen Recording permission. The Simulator need not be on screen. idb's own `--format h264` works with `-c copy`, but arrives about 100 ms later and with a keyframe only every few seconds. |
-| Test pattern | `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
-| A file or a URL | `ffmpeg -re -i <input> -an -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'` |
-| The screen | A recorder that publishes RTMP, such as OBS (Settings → Stream → Custom: the server `rtmp://127.0.0.1:1935/live` and the part after `live/` as the key) or rec-rs. The recorder asks macOS for Screen Recording itself. |
+| Test pattern with a tone | `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -c:a aac -f flv '<push URL>'` |
+| A file or a URL, with its sound | `ffmpeg -re -i <input> -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -c:a aac -f flv '<push URL>'`. Add `-an` for the picture alone. |
+| The screen | A recorder that publishes RTMP, such as OBS (Settings → Stream → Custom: the server `rtmp://127.0.0.1:1935/live` and the part after `live/` as the key) or rec-rs. The recorder asks macOS for Screen Recording itself. OBS sends its desktop audio and microphone as AAC unless you mute them in its mixer. |
 | A plugin's tool | The tool publishes through the server, adding its stream, and never sees the key ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). A stream a plugin adds is not saved: it goes about 10 minutes after it was last live or watched, and with a server restart. The example [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) plugin streams the browser an agent drives with its own tools, under the tool row at work. |
 
-- Video is H.264, or HEVC over Enhanced RTMP. Audio is ignored.
+- Video is H.264, or HEVC over Enhanced RTMP. Audio is AAC, the audio RTMP carries by default: point any RTMP publisher with AAC audio at your stream key, and Oppi plays the sound. AAC-LC and HE-AAC (v1 and v2) play. Other audio (MP3, Opus, Speex, another AAC profile) is dropped and the video plays on; the server logs why once a publish (`live_stream.unsupported_audio`).
+- A publish needs video: audio alone stays at **Starting…**.
 - For low delay, send a keyframe every second or two and no B-frames. With ffmpeg, encode with x264 and `-tune zerolatency`: its VideoToolbox encoders hold back 5 to 12 frames (about 170 to 400 ms) even with `-realtime 1`, where x264 takes about 5 ms.
 - One program publishes to a stream at a time. A push with a key that names no stream is refused.
 - A push to a paused stream is refused with `NetStream.Publish.Denied`: ffmpeg prints `Stream <name> is paused` and exits, and a producer that tries again (a shell loop, a recorder's reconnect) is refused each time. The server logs these refusals at most once a minute per stream, without the key.
@@ -67,6 +68,8 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - A tool that streams its work names the stream on its row, and an agent can put a stream under the call it runs with `oppi stream show <name>`. While the turn runs, the chat shows the stream live under the newest row that names it, with **Open**; when the turn ends, the view goes.
 - **Stop Stream**, in the viewer's **…** menu, asks first, then stops the stream on the server: the program publishing to it is disconnected and refused until someone resumes it. Every viewer of it shows **Stopped**, and the viewer offers **Resume**. A stop or resume from any device, or from `oppi stream pause|resume`, shows on every screen that shows the stream.
 - **Picture in Picture**, the button beside **…** in the viewer and an item in a live view's hold menu, plays the stream in a floating window over other sessions and other apps. Pause in the window disconnects and keeps the last picture; play connects again. The window says **Paused**, **Not live**, **Stopped** or **Can't play this stream** in place of the picture. Its restore button returns to the viewer, or opens it again. Closing the window disconnects. One stream plays in Picture in Picture at a time: starting another replaces it. A Mac without Picture in Picture offers neither.
+- A stream with sound plays it in step with the picture: the viewer and Picture in Picture with sound on, a live view in a reply, a note or a tool row muted. The speaker shows while the publish has sound: in the viewer's bar, and in a live view's corner. Its sound and picture wait just long enough for the latest frames to arrive in time, so an uneven moment on the network does not break up the sound: about a quarter of a second behind ffmpeg on the same Mac, more over a slower network, and less again once it settles. A stream without sound shows each picture as it arrives.
+- One sound plays at a time. A stream's sound stops other audio the app plays (a voice reply, an audio file), and other audio starting mutes the stream. The lock screen and Control Center show the stream's name, with play and pause. A call pauses the sound and it comes back after; unplugged headphones pause it until you play it again.
 - **Pin Stream**, in the same menu, keeps the stream on the **Pinned** screen, which says whether it is **Live**, **Not live**, or **Stopped**. A tap opens it. A stream link's hold menu and an iPad pane's menu pin it too.
 
 | It says | Meaning |
@@ -80,11 +83,11 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | **Can't play this stream** | The device failed to decode the stream three times in a row, as with 10-bit or 4:4:4 HEVC. **Retry** tries again. |
 | **Stream removed**, **No stream named …**, **Live Streams is off** | Nothing to show. **Retry** tries again. |
 
-A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing, so a paused picture is gone when it comes back. A stream in Picture in Picture stays connected until you close its window, even with the app in the background or locked. An image or PDF export of a reply or note shows a card with the stream's name instead.
+A live view connects only while it is on screen. Scrolled away, in the background, or behind App Lock, it disconnects and shows nothing, so a paused picture is gone when it comes back. A view playing sound is the exception: in the background or behind App Lock it keeps playing the sound alone, with the lock screen's controls, and the picture comes back when you return. Scrolled away or closed, it stops. A stream in Picture in Picture stays connected until you close its window, even with the app in the background or locked. An image or PDF export of a reply or note shows a card with the stream's name instead.
 
 ## Read a stream
 
-`oppi stream read <name>` writes a stream to stdout as FLV: the stream's last keyframe and the frames since, then each frame as it arrives, with the publisher's timestamps. Pipe it to ffmpeg or any program that reads FLV.
+`oppi stream read <name>` writes a stream to stdout as FLV: the stream's last keyframe and the frames since, then each frame as it arrives, video and AAC audio, with the publisher's timestamps. Pipe it to ffmpeg or any program that reads FLV.
 
 | To | Run |
 |---|---|

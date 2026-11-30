@@ -5,8 +5,9 @@ import UIKit
 /// hands over its player and picture (`start`); Picture in Picture shows that picture's layer
 /// in the floating window and holds the player (`LiveStreamPlayer.setPictureInPicture`), so the
 /// stream keeps playing off screen, in other sessions, and with the app in the background (the
-/// `audio` background mode covers Picture in Picture). Starting another replaces it; closing it
-/// lets go of the stream, which disconnects unless its view shows it.
+/// `audio` background mode covers Picture in Picture). It plays the stream's sound, and its pause
+/// and play are the lock screen's. Starting another replaces it; closing it lets go of the
+/// stream, which disconnects unless its view shows it.
 ///
 /// The window shows only the pictures the layer gets, so a state with words in place of a
 /// picture (Paused, Not live, Stopped, Can't play) draws them as a still (`LiveStreamPictureView
@@ -31,6 +32,8 @@ final class LiveStreamPictureInPicture: NSObject {
         /// The attempts to start, until the window says it will.
         var starting: Task<Void, Never>?
         var started = false
+        /// The pause the window's button last showed.
+        var windowShowsPaused = false
 
         init(
             player: LiveStreamPlayer,
@@ -109,13 +112,18 @@ final class LiveStreamPictureInPicture: NSObject {
     }
 
     /// Draws the player's state in the window while it has words in place of a picture, and
-    /// follows it while this session lasts.
+    /// follows it while this session lasts. A pause or play from the lock screen shows on the
+    /// window's own button.
     private func follow(_ current: Int) {
         guard let session, current == generation else { return }
-        let phase = withObservationTracking {
-            session.player.phase
+        let (phase, paused) = withObservationTracking {
+            (session.player.phase, session.player.isPlaybackPaused)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow(current) }
+        }
+        if paused != session.windowShowsPaused {
+            session.windowShowsPaused = paused
+            session.controller.invalidatePlaybackState()
         }
         if let card = LiveStreamStatus.pictureInPictureCard(phase, name: session.player.name) {
             session.picture.showCard(title: card.title, detail: card.detail, shape: session.player.pictureSize)

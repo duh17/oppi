@@ -660,6 +660,12 @@ enum TelemetryTag {
         case hevc
     }
 
+    /// A live stream publish's audio: AAC the relay carried, or audio it does not carry (another codec or AAC object type), which it dropped while the video went on. Absent for a publish without audio.
+    enum StreamAudio: String, Sendable, CaseIterable {
+        case aac
+        case unsupported
+    }
+
     /// What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.
     enum Interruption: String, Sendable, CaseIterable {
         case audioSession = "audio_session"

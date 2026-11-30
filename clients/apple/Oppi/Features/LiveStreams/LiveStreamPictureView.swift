@@ -27,6 +27,9 @@ final class LiveStreamPictureView: UIView, UIScrollViewDelegate {
     /// The layer Picture in Picture shows (`LiveStreamPictureInPicture`).
     var displayLayer: AVSampleBufferDisplayLayer? { videoView.sampleLayer }
 
+    /// The renderer that a stream with sound runs on its clock (`LiveStreamPlayout`).
+    var videoRenderer: AVSampleBufferVideoRenderer? { videoView.sampleLayer?.sampleBufferRenderer }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -71,8 +74,9 @@ final class LiveStreamPictureView: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// Shows `sample` as soon as it decodes. False when the renderer has failed and needs
-    /// `clear()` and a keyframe before it decodes again.
+    /// Shows `sample` as soon as it decodes, or at its time on the stream's clock when the
+    /// renderer runs on one. False when the renderer has failed and needs `clear()` and a
+    /// keyframe before it decodes again.
     @discardableResult
     func enqueue(_ sample: CMSampleBuffer) -> Bool {
         if let format = CMSampleBufferGetFormatDescription(sample) {

@@ -9,7 +9,13 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Live
 /// (`auth_renew`), and pinged so a socket the network dropped is noticed while no frames come.
 ///
 /// One `connect()` is one socket: its events end with `.closed`, and the viewer decides whether
-/// to connect again (`LiveStreamPlayer`).
+/// to connect again (`LiveStreamPlayer`). `subscribe` says which tracks the socket gets; a
+/// subscription made before the socket opens goes out first thing, and every new socket repeats
+/// the last one.
+///
+/// The socket carries only what the viewer asks for. Its hello and a publish's first video
+/// group are sent before a subscription can reach the relay, so a socket opened to listen gets
+/// that group, which the player drops.
 @MainActor
 final class LiveStreamClient {
     enum Event {
@@ -32,8 +38,13 @@ final class LiveStreamClient {
     private let webSocketFactory: (URLRequest) -> PersistentWebSocketTransport
     private let pingInterval: Duration
     private var socket: PersistentWebSocketTransport?
+    /// The tracks the viewer asked for last; nil before it asked, when the relay's default
+    /// (video, no audio) holds.
+    private var subscription: LiveStreamSubscription?
     private var loop: Task<Void, Never>?
     private var keepAlive: Task<Void, Never>?
+    /// The last subscription send; the next waits for it (`send(_:on:)`).
+    private var sending: Task<Void, Never>?
 
     init(
         url: URL,
@@ -88,12 +99,33 @@ final class LiveStreamClient {
         return events
     }
 
+    /// Asks the relay for these tracks from now on: on the open socket, or the next one's first.
+    func subscribe(_ tracks: LiveStreamSubscription) {
+        guard tracks != subscription else { return }
+        subscription = tracks
+        if let socket { send(tracks, on: socket) }
+    }
+
+    private func send(_ tracks: LiveStreamSubscription, on socket: PersistentWebSocketTransport) {
+        guard let data = try? JSONEncoder().encode(tracks), let text = String(data: data, encoding: .utf8) else { return }
+        // The transport's send is nonisolated and runs on the thread pool, so two sends started
+        // in one turn can reach the socket in either order, and the relay keeps the last one it
+        // reads: a muted viewer could stay on audio. Each send waits for the one before it.
+        let previous = sending
+        sending = Task {
+            await previous?.value
+            try? await socket.send(.string(text))
+        }
+    }
+
     /// Closes the socket with `goingAway`, so the server does not wait out its ping.
     func disconnect() {
         loop?.cancel()
         loop = nil
         keepAlive?.cancel()
         keepAlive = nil
+        // A new socket's sends do not wait on the old one's.
+        sending = nil
         renewer?.stop()
         socket?.cancel(.goingAway, nil)
         socket = nil
@@ -109,6 +141,7 @@ final class LiveStreamClient {
         let socket = webSocketFactory(request)
         self.socket = socket
         socket.resume()
+        if let subscription { send(subscription, on: socket) }
         renewer?.start(token: token, send: { text in try await socket.send(.string(text)) }, onRenewed: { _ in })
         keepAlive = Task { [weak self, pingInterval] in
             while !Task.isCancelled {

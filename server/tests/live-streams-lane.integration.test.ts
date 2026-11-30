@@ -50,6 +50,9 @@ function enroll(storage: Storage): { id: string; token: string } {
 /** One lane socket: its text frames by type and its media frames by kind and sequence. */
 class Watcher {
   readonly entries: string[] = [];
+  /** Media bytes it got of each track, headers included. */
+  audioBytes = 0;
+  videoBytes = 0;
   readonly opened: Promise<void>;
   readonly closed: Promise<{ code: number; reason: string }>;
   readonly refused: Promise<number>;
@@ -76,14 +79,34 @@ class Watcher {
         this.entries.push(
           message.type === "hello" || message.type === "state"
             ? `${String(message.type)}:${String(message.live)}${message.paused === true ? ":paused" : ""}`
-            : `${String(message.type)}:${String(message.reason)}`,
+            : message.type === "tracks"
+              ? `tracks:${String(message.audio)}`
+              : `${String(message.type)}:${String(message.reason)}`,
         );
         return;
       }
       const header = readMediaFrameHeader(bytes);
+      if (header.codec === "aac") {
+        this.audioBytes += bytes.length;
+        this.entries.push(header.config ? "aconfig" : `A${header.sequence}`);
+        return;
+      }
+      this.videoBytes += bytes.length;
       this.entries.push(
         header.config ? "config" : `${header.keyframe ? "K" : "P"}${header.sequence}`,
       );
+    });
+  }
+
+  /**
+   * Says which tracks this device wants, and resolves once the server has read it: a ping after
+   * it is answered only after the frames before it.
+   */
+  async subscribe(tracks: { video?: boolean; audio?: boolean }): Promise<void> {
+    this.ws.send(JSON.stringify({ type: "subscribe", ...tracks }));
+    await new Promise<void>((resolve) => {
+      this.ws.once("pong", () => resolve());
+      this.ws.ping();
     });
   }
 
@@ -263,7 +286,13 @@ describe("live stream lane", { timeout: 30_000 }, () => {
 
     const publisher = await publish(PUBLISH_STILL_LIVE);
     await early.until("K10");
-    expect(early.entries.slice(0, 4)).toEqual(["hello:false", "state:true", "config", "K0"]);
+    expect(early.entries.slice(0, 5)).toEqual([
+      "hello:false",
+      "state:true",
+      "config",
+      "tracks:true",
+      "K0",
+    ]);
 
     const late = watch(device.token);
     await late.until("K10");
@@ -274,6 +303,39 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     publisher.end();
     await late.until("state:false");
     await early.until("state:false");
+  });
+
+  it("sends a device audio and video only while it asks for them", async () => {
+    const device = enroll(storage);
+    const listener = watch(device.token);
+    const muted = watch(device.token);
+    await listener.until("hello:false");
+    await muted.until("hello:false");
+    // The app in the background: sound, no picture.
+    await listener.subscribe({ audio: true, video: false });
+
+    await publish(PUBLISH_STILL_LIVE);
+    await muted.until("P11");
+    await listener.until("A10");
+    expect(listener.entries.slice(0, 4)).toEqual([
+      "hello:false",
+      "state:true",
+      "tracks:true",
+      "aconfig",
+    ]);
+    expect(listener.videoBytes).toBe(0);
+    // A device that never asked for audio gets none of it: an app that predates audio.
+    expect(muted.audioBytes).toBe(0);
+    expect(muted.entries.filter((entry) => entry.startsWith("A"))).toEqual([]);
+
+    // Back in the foreground: video starts again at the configuration and the cached group.
+    const heard = listener.entries.length;
+    await listener.subscribe({ video: true });
+    await listener.until("P11");
+    expect(listener.entries.slice(heard)).toEqual(["config", "K10", "P11"]);
+    // Unmuted mid-publish: the AAC configuration at once, then the live frames.
+    await muted.subscribe({ audio: true });
+    expect(muted.entries.at(-1)).toBe("aconfig");
   });
 
   it("lists streams for devices without publish URLs, and keeps adding and removing to the owner", async () => {
@@ -468,11 +530,11 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     publisher.end();
     const ended = await read.ended;
     expect(ended.trailer).toBe("ended");
-    // Joined late: the configuration, then the cached group from its keyframe.
-    expect(ended.tags[0]).toBe("config");
-    expect(ended.tags[1]).toMatch(/^K/);
+    // Joined late: the configurations, then the cached group from its keyframe, with its sound.
+    expect(ended.tags.slice(0, 2)).toEqual(["config", "aconfig"]);
+    expect(ended.tags[2]).toMatch(/^K/);
     expect(ended.tags.filter((tag) => tag.startsWith("K"))).toHaveLength(1);
-    expect(ended.tags.length).toBeGreaterThan(2);
+    expect(ended.tags.filter((tag) => tag.startsWith("A")).length).toBeGreaterThan(0);
   });
 
   it("says who started a stream and its publish, and tells the owner once of a session's", async () => {
@@ -588,6 +650,9 @@ function localRead(name: string): {
     name,
     config: () => tags.push("config"),
     frame: (_codec, keyframe, dts) => tags.push(`${keyframe ? "K" : "P"}${dts}`),
+    audioConfig: () => tags.push("aconfig"),
+    audioFrame: (_codec, dts) => tags.push(`A${dts}`),
+    audioRefused: (detail) => tags.push(`refused:${detail}`),
     end: () => {},
   });
   let settleStatus: (status: number) => void = () => {};

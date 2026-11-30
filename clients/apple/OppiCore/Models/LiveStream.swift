@@ -2,8 +2,9 @@ import Foundation
 
 /// The live stream lane, `WS /media/v1/streams/{name}` (`protocol/live-streams.json`): a local
 /// program publishes RTMP to the server, and a paired device watches it here, view only. Text
-/// frames are control (`LiveStreamServerMessage`); binary frames are a 24-byte header
-/// (`LiveStreamFrameHeader`), then a decoder configuration record or one access unit.
+/// frames are control (`LiveStreamServerMessage`, and the app's `LiveStreamSubscription`); binary
+/// frames are a 24-byte header (`LiveStreamFrameHeader`), then a decoder configuration record or
+/// one access unit, of the video or of its AAC audio.
 enum LiveStreamWire {
     static let pathPrefix = "/media/v1/streams"
     static let version: UInt8 = 1
@@ -41,15 +42,23 @@ struct ToolLiveStream: Hashable, Sendable {
     }
 }
 
-/// The video codec a stream carries; the header names it by number.
+/// The video codec a stream carries.
 enum LiveStreamCodec: String, Sendable, Equatable {
     case h264
     case hevc
+}
+
+/// What a frame carries, as its header names it by number: video of a codec, or AAC audio, the
+/// one audio codec the lane carries.
+enum LiveStreamTrack: Sendable, Equatable {
+    case video(LiveStreamCodec)
+    case aac
 
     init?(wireID: UInt8) {
         switch wireID {
-        case 1: self = .h264
-        case 2: self = .hevc
+        case 1: self = .video(.h264)
+        case 2: self = .video(.hevc)
+        case 3: self = .aac
         default: return nil
         }
     }
@@ -58,11 +67,13 @@ enum LiveStreamCodec: String, Sendable, Equatable {
 /// A binary frame's header. A later version may grow the header: the payload starts at
 /// `payloadOffset`, the size the frame states.
 struct LiveStreamFrameHeader: Equatable, Sendable {
-    var codec: LiveStreamCodec
+    var track: LiveStreamTrack
+    /// Every AAC frame is one: it decodes without the frames before it.
     var keyframe: Bool
-    /// The payload is a decoder configuration record (`avcC`, `hvcC`), not an access unit.
+    /// The payload is a decoder configuration record (`avcC`, `hvcC`, or AAC's
+    /// AudioSpecificConfig), not an access unit.
     var config: Bool
-    /// Frames of one publish, from 0; a gap is a frame the relay dropped.
+    /// Frames of one publish's track, from 0; a gap is a frame the relay dropped.
     var sequence: UInt32
     /// Epoch ms when the server's relay received the frame.
     var serverTimeMs: UInt64
@@ -73,7 +84,7 @@ struct LiveStreamFrameHeader: Equatable, Sendable {
     var payloadOffset: Int
 
     /// Nil for a frame of another version, a codec this build does not know, or one shorter
-    /// than its header.
+    /// than its header. A build that predates audio returns nil for AAC, and so skips it.
     static func parse(_ frame: Data) -> Self? {
         guard frame.count >= LiveStreamWire.headerBytes else { return nil }
         let base = frame.startIndex
@@ -82,10 +93,10 @@ struct LiveStreamFrameHeader: Equatable, Sendable {
         }
         let size = Int(frame[base + 2])
         guard frame[base] == LiveStreamWire.version, size >= LiveStreamWire.headerBytes, size <= frame.count,
-              let codec = LiveStreamCodec(wireID: frame[base + 3]) else { return nil }
+              let track = LiveStreamTrack(wireID: frame[base + 3]) else { return nil }
         let flags = frame[base + 1]
         return Self(
-            codec: codec,
+            track: track,
             keyframe: flags & LiveStreamWire.flagKeyframe != 0,
             config: flags & LiveStreamWire.flagConfig != 0,
             sequence: u32(4),
@@ -107,18 +118,21 @@ enum LiveStreamEndReason: String, Sendable, Equatable {
 
 /// A control frame of the lane.
 enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
-    /// First frame: whether a publisher is connected now, and whether the stream is paused
-    /// (stopped: nothing publishes until it is resumed).
-    case hello(name: String, live: Bool, paused: Bool)
+    /// First frame: whether a publisher is connected now, whether the stream is paused
+    /// (stopped: nothing publishes until it is resumed), and whether the publish carries audio
+    /// (false from a server that predates audio).
+    case hello(name: String, live: Bool, paused: Bool, audio: Bool)
     /// The publisher connected or left, or the stream was paused or resumed. A paused
-    /// stream keeps its viewers.
+    /// stream keeps its viewers. A publish starts without audio.
     case state(live: Bool, paused: Bool)
+    /// The publish's audio came after `hello` or the `state` that said it went live.
+    case tracks(audio: Bool)
     /// Terminal: the socket closes next and the app does not reconnect.
     case ended(LiveStreamEndReason)
     case authRenewResult(StreamAuthRenewResult)
     case unknown
 
-    private enum Keys: String, CodingKey { case type, name, live, paused, reason }
+    private enum Keys: String, CodingKey { case type, name, live, paused, reason, audio }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -127,8 +141,11 @@ enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
             self = .hello(
                 name: try container.decode(String.self, forKey: .name),
                 live: try container.decode(Bool.self, forKey: .live),
-                paused: try container.decode(Bool.self, forKey: .paused)
+                paused: try container.decode(Bool.self, forKey: .paused),
+                audio: try container.decodeIfPresent(Bool.self, forKey: .audio) ?? false
             )
+        case "tracks":
+            self = .tracks(audio: try container.decode(Bool.self, forKey: .audio))
         case "state":
             self = .state(
                 live: try container.decode(Bool.self, forKey: .live),
@@ -183,6 +200,19 @@ struct LiveStreamOrigin: Decodable, Equatable, Sendable {
         sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId)
         sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName)
         agentName = try container.decodeIfPresent(String.self, forKey: .agentName)
+    }
+}
+
+/// The tracks this viewer wants from now on (`subscribe`, app → server). Before it sends one the
+/// relay sends video and no audio, as it does to a build that predates audio.
+struct LiveStreamSubscription: Encodable, Equatable, Sendable {
+    private let type = "subscribe"
+    var video: Bool
+    var audio: Bool
+
+    init(video: Bool, audio: Bool) {
+        self.video = video
+        self.audio = audio
     }
 }
 

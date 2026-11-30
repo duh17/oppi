@@ -87,9 +87,9 @@ class Viewer implements ViewerSocket {
         return message.type === "state" ? `state:${message.live}` : message.type;
       }
       const header = readMediaFrameHeader(item);
-      return header.config
-        ? `config:${header.codec}`
-        : `${header.keyframe ? "K" : "P"}${header.sequence}`;
+      if (header.config) return `config:${header.codec}`;
+      if (header.codec === "aac") return `A${header.sequence}`;
+      return `${header.keyframe ? "K" : "P"}${header.sequence}`;
     });
   }
 
@@ -184,10 +184,12 @@ describe("RTMP ingest", () => {
 
     expect(reply.toString("latin1")).toContain("NetConnection.Connect.Success");
     expect(reply.toString("latin1")).toContain("NetStream.Publish.Start");
+    // A viewer that never subscribed to audio, as an app that predates it: video only.
     expect(viewer.log()).toEqual([
       "hello",
       "state:true",
       "config:h264",
+      "tracks",
       "K0",
       "P1",
       "P2",
@@ -225,13 +227,45 @@ describe("RTMP ingest", () => {
     await viewer.until("state:false");
 
     const log = viewer.log();
-    expect(log.slice(0, 4)).toEqual(["hello", "state:true", "config:hevc", "K0"]);
+    expect(log.slice(0, 5)).toEqual(["hello", "state:true", "config:hevc", "tracks", "K0"]);
     expect(log.filter((entry) => entry.startsWith("K"))).toEqual(["K0", "K5", "K10"]);
     const config = viewer.media()[0]!;
     expect(readMediaFrameHeader(config).codec).toBe("hevc");
     // An hvcC record starts with configurationVersion 1.
     expect(config[readMediaFrameHeader(config).payloadOffset]).toBe(1);
     expect(relay.list()).toEqual([{ name: "fixture", live: false, paused: false, viewers: 1 }]);
+  });
+
+  it("relays a real ffmpeg publish's AAC to a viewer that subscribed, interleaved with its video", async () => {
+    const { relay, port } = await startIngest(FIXTURE_KEY);
+    const viewer = new Viewer();
+    relay.watch("fixture", viewer);
+    relay.subscribe("fixture", viewer, { audio: true });
+
+    await replay(port, H264_PUBLISH);
+    await viewer.until("state:false");
+
+    const log = viewer.log();
+    expect(log.slice(0, 6)).toEqual([
+      "hello",
+      "state:true",
+      "config:h264",
+      "tracks",
+      "config:aac",
+      "A0",
+    ]);
+    expect(log.filter((entry) => /^K|^P/.test(entry))).toHaveLength(12);
+    const audio = viewer.media().filter((frame) => readMediaFrameHeader(frame).codec === "aac");
+    const [config, ...frames] = audio;
+    // An AudioSpecificConfig of AAC-LC: object type 2 in its first five bits.
+    expect(config![readMediaFrameHeader(config!).payloadOffset]! >> 3).toBe(2);
+    expect(frames.length).toBeGreaterThan(10);
+    // Every frame counts on in its own track, on the publisher's clock with the video.
+    expect(frames.map((frame) => readMediaFrameHeader(frame).sequence)).toEqual(
+      frames.map((_, index) => index),
+    );
+    const times = frames.map((frame) => readMediaFrameHeader(frame).dts);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
   });
 
   it("refuses a publish whose key names no stream and drops the connection", async () => {
@@ -351,7 +385,7 @@ describe("RTMP ingest", () => {
     expect(written.map((record) => [record.name, record.tags])).toEqual([
       [
         "server.live_stream_publish",
-        { reason: "publisher_left", ingest: "rtmp", video_codec: "h264" },
+        { reason: "publisher_left", ingest: "rtmp", video_codec: "h264", stream_audio: "aac" },
       ],
       ["server.live_stream_refused", { reason: "unknown_key", ingest: "rtmp" }],
       ["server.live_stream_refused", { reason: "protocol_error", ingest: "rtmp" }],

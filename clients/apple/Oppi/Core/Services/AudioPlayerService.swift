@@ -1755,6 +1755,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
         if let activeOwner = Self.activePlaybackOwner, activeOwner !== self {
             activeOwner.stop()
         }
+        Self.silenceExternalPlayback()
         Self.installRemoteCommandTargetsIfNeeded()
         Self.installAudioSessionObserversIfNeeded()
         Self.activePlaybackOwner = self

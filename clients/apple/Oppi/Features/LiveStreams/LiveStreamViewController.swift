@@ -20,14 +20,18 @@ struct LiveStreamControls {
 /// so in place of the picture meanwhile. Where the device has no Picture in Picture (some Macs),
 /// the button does not show.
 ///
+/// The bar's speaker mutes and unmutes the stream's sound; it shows while the publish carries
+/// audio, which the viewer plays from the start.
+///
 /// The bar's … menu pins the stream and stops it. Stop Stream asks first, then pauses the
 /// stream on the server: its publish ends and the producer is refused until Resume, which shows
 /// in place of the picture while it is stopped. Both only ask the server; the picture follows
 /// what the stream's socket says, so a stop or resume from anywhere shows the same way. Nothing
 /// spins while they wait: the control that asked is unavailable until the server answers.
 ///
-/// It streams only while it shows in an active, unlocked scene (`LiveStreamPlayer.setActive`);
-/// it never names a producer, only the stream.
+/// It streams only while it shows in an active, unlocked scene (`LiveStreamPlayer.setActive`),
+/// or, with its sound on, while that scene is in the background or locked: then it listens, with
+/// no picture. It never names a producer, only the stream.
 @MainActor
 final class LiveStreamViewController: UIViewController {
     private enum Request { case stopping, resuming }
@@ -49,6 +53,15 @@ final class LiveStreamViewController: UIViewController {
             title: String(localized: "More"), image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [makeMenuElement()])
         )
         item.accessibilityIdentifier = "liveStream.more"
+        return item
+    }()
+
+    /// Mutes or unmutes the stream's sound.
+    private lazy var soundItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(primaryAction: UIAction(
+            title: String(localized: "Mute"), image: UIImage(systemName: "speaker.wave.2.fill")
+        ) { [weak self] _ in self?.toggleSound() })
+        item.accessibilityIdentifier = "liveStream.sound"
         return item
     }()
 
@@ -125,7 +138,8 @@ final class LiveStreamViewController: UIViewController {
     /// again when any changes.
     override func updateProperties() {
         super.updateProperties()
-        player.setActive(appeared && AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked)
+        let sceneShows = AppScenePhase.shared.phase == .active && !AppLockService.shared.isLocked
+        player.setActive(appeared && sceneShows, inBackground: appeared && !sceneShows)
         let inPictureInPicture = player.isInPictureInPicture
         let status = LiveStreamStatus(player.phase, name: player.name, inPictureInPicture: inPictureInPicture)
         overlay.apply(status, showsDetail: true)
@@ -141,13 +155,24 @@ final class LiveStreamViewController: UIViewController {
         pictureInPictureItem.image = UIImage(systemName: inPictureInPicture ? "pip.exit" : "pip.enter")
         pictureInPictureItem.accessibilityLabel = inPictureInPicture
             ? String(localized: "Close Picture in Picture") : String(localized: "Picture in Picture")
+        let muted = player.isMuted
+        soundItem.image = UIImage(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        soundItem.accessibilityLabel = muted ? String(localized: "Unmute") : String(localized: "Mute")
         // The … holds Pin and Stop: it shows while either has something to offer.
         let offersMenu = status.stops || controls.pins() != nil
         moreItem.isEnabled = request == nil
-        let items = (offersMenu ? [moreItem] : []) + (LiveStreamPictureInPicture.isSupported ? [pictureInPictureItem] : [])
+        let items = (offersMenu ? [moreItem] : [])
+            + (LiveStreamPictureInPicture.isSupported ? [pictureInPictureItem] : [])
+            + (player.hasAudio ? [soundItem] : [])
         if navigationItem.rightBarButtonItems?.elementsEqual(items, by: ===) != true {
             navigationItem.rightBarButtonItems = items
         }
+    }
+
+    // MARK: Sound
+
+    func toggleSound() {
+        player.setMuted(!player.isMuted)
     }
 
     // MARK: Picture in Picture

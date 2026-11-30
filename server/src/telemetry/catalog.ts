@@ -665,6 +665,12 @@ const TAGS = {
     values: ["h264", "hevc"],
     description: "Video codec of a live stream, from its publisher's configuration.",
   },
+  stream_audio: {
+    kind: "enum",
+    values: ["aac", "unsupported"],
+    description:
+      "A live stream publish's audio: AAC the relay carried, or audio it does not carry (another codec or AAC object type), which it dropped while the video went on. Absent for a publish without audio.",
+  },
   interruption: {
     kind: "enum",
     values: ["audio_session", "route_lost", "backend_drop"],
@@ -1894,12 +1900,14 @@ const EVENTS = {
   // ─── Server: live streams ───
   "server.live_stream_publish": {
     description:
-      "How did one live-stream publish go, recorded when it ended: how long, the video frames the relay took from its publisher and their payload bytes, the viewers who joined and the most at once, the bytes relayed to them, and how often a slow viewer skipped ahead to the next keyframe? reader_* fields count local FLV readers (`oppi stream read`) the same way, apart from viewers. reason says why it ended: the publisher stopped or hung up, went idle, was closed by the server (the stream was removed or Live Streams turned off), sent video the relay does not carry, broke the protocol (for an extension, sent an invalid FLV stream), the stream was paused, or the server stopped. ingest says whether the publisher came over RTMP or was an extension (plugin).",
+      "How did one live-stream publish go, recorded when it ended: how long, the video frames the relay took from its publisher and their payload bytes, its AAC audio frames and their payload bytes apart (audio_*; stream_audio says whether the publish carried AAC or sent audio the relay drops), the viewers who joined and the most at once, the bytes relayed to them, and how often a slow viewer skipped ahead to the next keyframe? reader_* fields count local FLV readers (`oppi stream read`) the same way, apart from viewers. reason says why it ended: the publisher stopped or hung up, went idle, was closed by the server (the stream was removed or Live Streams turned off), sent video the relay does not carry, broke the protocol (for an extension, sent an invalid FLV stream), the stream was paused, or the server stopped. ingest says whether the publisher came over RTMP or was an extension (plugin).",
     group: "media",
     fields: {
       duration_ms: "ms",
       frames: "count",
       ingest_bytes: "bytes",
+      audio_frames: "count",
+      audio_ingest_bytes: "bytes",
       viewer_joins: "count",
       viewers_peak: "count",
       sent_bytes: "bytes",
@@ -1924,6 +1932,7 @@ const EVENTS = {
       },
       ingest: { required: true },
       video_codec: {},
+      stream_audio: {},
     },
   },
   "server.live_stream_refused": {
