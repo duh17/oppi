@@ -11,6 +11,10 @@
  * filter keeps only matching events in that field's series. SLO status is per
  * device family (server series once): devices are never pooled into one verdict.
  * Foreground minutes for per-minute SLOs come from the catalog's foreground clock.
+ * Ingest stores every refused upload event as `server.telemetry_dropped` with the
+ * client's build and device; a device whose events for an SLO were dropped in the
+ * window reads `missing` there, not ok, and the drops are listed by event, reason,
+ * build, and device.
  *
  * `--models` is read-only operational telemetry: success is not accepted-task
  * correctness. `--http` breaks `server.http_request` down by method and path
@@ -95,21 +99,26 @@ interface MetricStats {
   max: number;
 }
 
-/** One device's verdict on one SLO; `device` is `server` for server series. */
+/**
+ * One device's verdict on one SLO; `device` is `server` for server series. `missing`: the
+ * device's events for the SLO were dropped at ingest (`dropped` of them), so a passing value
+ * cannot be trusted; an over value stays `over`. `value` is null when nothing was left to judge.
+ */
 interface SloDeviceResult extends MetricStats {
   device: string;
-  value: number;
-  status: "pass" | "over";
+  value: number | null;
+  status: "pass" | "over" | "missing";
   /** A split scope's own limit (`<device> <as>`); absent where the SLO's limit applies. */
   limit?: number;
+  dropped?: number;
 }
 
 interface MetricResult extends MetricStats {
   unit: string;
   slo: { kind: SloKind; limit: number; over?: number; unit: string } | null;
   group: string;
-  /** Worst device verdict; `no_data` when an SLO could not be judged on any device. */
-  status: "pass" | "over" | "no_slo" | "no_data";
+  /** Worst device verdict (over, then missing); `no_data` when no device could be judged. */
+  status: "pass" | "over" | "missing" | "no_slo" | "no_data";
   /** Per-device verdicts of an SLO series. */
   devices: SloDeviceResult[];
 }
@@ -121,12 +130,24 @@ interface BuildInfo {
   lastSeen: number;
 }
 
+/** Upload events ingest refused, summed per event, reason, build, and device. */
+export interface DropRow {
+  event: string;
+  reason: string;
+  /** `build@commit` (`buildLabel`). */
+  build: string;
+  device: string;
+  count: number;
+}
+
 interface LoadResult {
   values: Record<string, MetricBucket>;
   byBuild: Record<string, Record<string, MetricBucket>>;
   buildSummary: Record<string, BuildInfo>;
   samples: LoadedSample[];
   records: LoadedRecord[];
+  /** `server.telemetry_dropped` records, kept out of `records` and the series. */
+  drops: DropRow[];
   /** Foreground minutes per device family, from the catalog's foreground clock. */
   foregroundMinutes: Record<string, number>;
   /** Events read inside the window. */
@@ -159,7 +180,10 @@ interface ReviewSummary {
   filesRead: number;
   violations: number;
   sloMetricCount: number;
-  /** Counts per (SLO, device); `missing` is an SLO no device could be judged on. */
+  /**
+   * Counts per (SLO, device); `missing` is an SLO no device could be judged on, or a
+   * device whose events for it were dropped.
+   */
   groups: Record<string, { pass: number; over: number; missing: number }>;
   statusBasis: "slo_per_device";
   /** Client events per device family (`--device` narrows them to one). */
@@ -199,6 +223,8 @@ interface ReviewOutput {
   metrics: Record<string, MetricResult>;
   builds: Record<string, BuildInfo & { metrics: Record<string, MetricStats & { unit: string }> }>;
   breakdowns: BreakdownSection[];
+  /** Refused upload events in the window, largest first. */
+  drops: DropRow[];
   dictationAssets: DictationAssetSummary | null;
   dictationConfig: DictationConfigSummary | null;
   fetchedAt: string;
@@ -275,6 +301,9 @@ const MODEL_REVIEW_EVENTS = new Set([
 ]);
 
 const EVENT_FILE_PREFIXES = ["app-events-", "server-events-"];
+
+/** Ingest's record of refused upload events; it carries the uploading client. */
+const DROP_EVENT = "server.telemetry_dropped";
 
 /** `<event>.<field>`. */
 export function seriesName(event: string, field: string): string {
@@ -456,6 +485,7 @@ export function loadSamples(
   const buildSummary: Record<string, BuildInfo> = {};
   const samples: LoadedSample[] = [];
   const records: LoadedRecord[] = [];
+  const drops = new Map<string, DropRow>();
   const foregroundSamples: Record<string, number> = {};
   let filesRead = 0;
 
@@ -474,6 +504,7 @@ export function loadSamples(
       buildSummary,
       samples,
       records,
+      drops: [],
       foregroundMinutes: {},
       totalSamples: 0,
       filesRead: 0,
@@ -488,7 +519,22 @@ export function loadSamples(
       const record = parseRecord(line);
       if (!record || record.ts < cutoffMs) continue;
       if (device && record.device && record.device !== device) continue;
-      if (commit && record.name.startsWith("app.") && !isCommit(record.gitCommit, commit)) continue;
+      // A drop record is a client event's stand-in: the commit filter applies to it too.
+      const fromClient = record.name.startsWith("app.") || record.name === DROP_EVENT;
+      if (commit && fromClient && !isCommit(record.gitCommit, commit)) continue;
+      if (record.name === DROP_EVENT) {
+        const row: Omit<DropRow, "count"> = {
+          event: record.tags.dropped_event ?? "unknown",
+          reason: record.tags.drop_reason ?? "unknown",
+          build: buildLabel(record),
+          device: record.device ?? "unknown",
+        };
+        const key = [row.event, row.reason, row.build, row.device].join("\u0000");
+        const existing = drops.get(key);
+        if (existing) existing.count += record.fields.count ?? 0;
+        else drops.set(key, { ...row, count: record.fields.count ?? 0 });
+        continue;
+      }
       records.push(record);
       if (record.name === FOREGROUND_CLOCK.event) {
         const scope = sloScope(record.name, record.device);
@@ -542,6 +588,7 @@ export function loadSamples(
     buildSummary,
     samples,
     records,
+    drops: [...drops.values()].sort((a, b) => b.count - a.count),
     foregroundMinutes: foregroundMinutesOf(foregroundSamples),
     totalSamples: records.length,
     filesRead,
@@ -1191,7 +1238,9 @@ function seriesGroup(metric: string, gated: boolean): string {
 /**
  * Pooled stats of one series and, for an SLO series, one verdict per scope in
  * `byScope` (device family or `server`). `foregroundMinutes` holds every scope a
- * per-minute SLO is judged on, so a device with no slow updates passes at zero.
+ * per-minute SLO is judged on, so a device with no slow updates passes at zero,
+ * unless `droppedByDevice` says ingest refused that device's events of the series'
+ * event: then zero (or any passing value) proves nothing and the verdict is `missing`.
  */
 function buildMetricResult(
   metric: string,
@@ -1199,26 +1248,31 @@ function buildMetricResult(
   unit: string,
   byScope: Record<string, number[]>,
   foregroundMinutes: Record<string, number>,
+  droppedByDevice: Record<string, number>,
 ): MetricResult {
   const stats = computeStats(vals);
   const slo = SLO_THRESHOLDS[metric];
   const devices: SloDeviceResult[] = [];
   if (slo) {
-    const scopes = new Set(Object.keys(byScope));
+    const scopes = new Set([...Object.keys(byScope), ...Object.keys(droppedByDevice)]);
     if (slo.kind === "per_minute") {
       for (const scope of Object.keys(foregroundMinutes)) scopes.add(scope);
     }
     for (const scope of [...scopes].sort()) {
       const sorted = [...(byScope[scope] ?? [])].sort((a, b) => a - b);
       const value = sloValue(slo, sorted, foregroundMinutes[scope]);
-      if (value === undefined) continue;
+      // A split scope (`iPad bluetooth`) shares its device's drops.
+      const dropped = droppedByDevice[scope.split(" ", 1)[0]!];
+      if (value === undefined && !dropped) continue;
       const limit = splitLimit(slo, scope);
+      const over = value !== undefined && !sloPasses(slo, value, limit ?? slo.limit);
       devices.push({
         ...computeStats(sorted),
         device: scope,
-        value,
-        status: sloPasses(slo, value, limit ?? slo.limit) ? "pass" : "over",
+        value: value ?? null,
+        status: over ? "over" : dropped ? "missing" : "pass",
         ...(limit === undefined ? {} : { limit }),
+        ...(dropped ? { dropped } : {}),
       });
     }
   }
@@ -1240,7 +1294,9 @@ function buildMetricResult(
         ? "no_data"
         : devices.some((row) => row.status === "over")
           ? "over"
-          : "pass",
+          : devices.some((row) => row.status === "missing")
+            ? "missing"
+            : "pass",
     devices,
   };
 }
@@ -1346,6 +1402,7 @@ function buildBreakdowns(
           bucket.unit,
           scoped[metric] ?? {},
           {},
+          {},
         );
         sampleCount += bucket.vals.length;
       }
@@ -1392,6 +1449,13 @@ export function review(
   const metrics: Record<string, MetricResult> = {};
   const scoped = valuesByScope(data.samples);
   const sloMetrics = Object.keys(SLO_THRESHOLDS);
+  // Dropped client events per event and device; only app events have a device scope.
+  const droppedByEvent: Record<string, Record<string, number>> = {};
+  for (const drop of data.drops) {
+    if (!drop.event.startsWith("app.")) continue;
+    const byDevice = (droppedByEvent[drop.event] ??= {});
+    byDevice[drop.device] = (byDevice[drop.device] ?? 0) + drop.count;
+  }
 
   for (const metric of new Set([...Object.keys(data.values), ...sloMetrics])) {
     if (!shouldIncludeMetric(metric, options.dictationOnly)) continue;
@@ -1403,6 +1467,7 @@ export function review(
       unit,
       scoped[metric] ?? {},
       data.foregroundMinutes,
+      droppedByEvent[seriesSource(metric)?.event ?? ""] ?? {},
     );
     // An SLO series with no events and no verdict is simply absent from the window.
     if (bucket || result.devices.length > 0) metrics[metric] = result;
@@ -1439,7 +1504,8 @@ export function review(
       if (row.status === "over") {
         counts.over += 1;
         violations += 1;
-      } else counts.pass += 1;
+      } else if (row.status === "missing") counts.missing += 1;
+      else counts.pass += 1;
     }
   }
 
@@ -1461,6 +1527,7 @@ export function review(
     metrics,
     builds,
     breakdowns: buildBreakdowns(data, options.byTags, options.dictationOnly),
+    drops: data.drops,
     dictationAssets: options.dictationOnly
       ? loadDictationAssetSummary(options.dataDir, options.days)
       : null,
@@ -1612,6 +1679,14 @@ function statusPalette(status: MetricResult["status"]): {
       stroke: "#f43f5e",
       text: "#9f1239",
       line: "#e11d48",
+    };
+  }
+  if (status === "missing") {
+    return {
+      fill: "#fffbeb",
+      stroke: "#f59e0b",
+      text: "#92400e",
+      line: "#d97706",
     };
   }
   if (status === "pass") {
@@ -1766,13 +1841,15 @@ export function buildTelemetryTrendSvg(
         return Math.max(max, value);
       }, 0);
       const unit = slo.displayUnit;
-      const deviceValues = metricResult.devices.map((row) => row.value);
+      const deviceValues = metricResult.devices.flatMap((row) =>
+        row.value === null ? [] : [row.value],
+      );
       const chartMax = Math.max(1e-9, maxSeriesValue, ...deviceValues, slo.limit);
       const thresholdY = chartY + chartHeight - (slo.limit / chartMax) * chartHeight;
       const verdicts = metricResult.devices
         .map(
           (row) =>
-            `${row.device} ${fmtValue(row.value, unit)}${row.limit === undefined ? "" : ` (${fmtLimit(rowSlo(slo, row))})`}`,
+            `${row.device} ${fmtOptional(row.value, unit)}${row.limit === undefined ? "" : ` (${fmtLimit(rowSlo(slo, row))})`}${row.dropped ? ` (${row.dropped} dropped)` : ""}`,
         )
         .join(" · ");
       const sparkPathData = seriesPath(series, chartX, chartY, chartWidth, chartHeight, chartMax);
@@ -1787,7 +1864,7 @@ export function buildTelemetryTrendSvg(
         `<text class="metric-meta" x="${cardX + 16}" y="${cardY + 40}">${escapeXml(verdicts)} / slo ${escapeXml(fmtLimit(slo))}</text>`,
       );
       pieces.push(
-        `<text class="status" x="${cardX + cardWidth - 16}" y="${cardY + 22}" text-anchor="end" fill="${palette.text}">${metricResult.status === "over" ? "OVER" : "OK"}</text>`,
+        `<text class="status" x="${cardX + cardWidth - 16}" y="${cardY + 22}" text-anchor="end" fill="${palette.text}">${metricResult.status === "over" ? "OVER" : metricResult.status === "missing" ? "MISSING" : "OK"}</text>`,
       );
       pieces.push(
         `<text class="metric-meta" x="${cardX + cardWidth - 16}" y="${cardY + 40}" text-anchor="end">${metricResult.count.toLocaleString()} samples</text>`,
@@ -2024,6 +2101,38 @@ function formatJudgedBuilds(summary: ReviewSummary): string {
   return `judged builds${scope}: ${builds || "none"}`;
 }
 
+/** Refused upload events by event, reason, build, and device; nothing when there were none. */
+function printDrops(drops: DropRow[], c: ReturnType<typeof makeColors>): void {
+  if (drops.length === 0) return;
+  const total = drops.reduce((sum, row) => sum + row.count, 0);
+  console.log(`${c.bold}${c.yellow}Dropped upload events${c.reset} ${c.dim}(${total})${c.reset}`);
+  console.log(
+    `  ${c.dim}${"Event".padEnd(40)} ${"Reason".padEnd(20)} ${"Device".padEnd(8)} ${"Count".padStart(8)}  Build${c.reset}`,
+  );
+  for (const row of drops) {
+    console.log(
+      `  ${row.event.padEnd(40)} ${row.reason.padEnd(20)} ${row.device.padEnd(8)} ${row.count.toLocaleString().padStart(8)}  ${row.build}`,
+    );
+  }
+  console.log();
+}
+
+/** A verdict's status word: missing names the drops that left it unjudgeable. */
+function fmtStatus(row: SloDeviceResult, c: ReturnType<typeof makeColors>, wide: boolean): string {
+  if (row.status === "over") return `${c.red}${wide ? "- " : ""}OVER${c.reset}`;
+  if (row.status === "missing") {
+    return `${c.yellow}${wide ? "? " : ""}missing (${row.dropped} dropped)${c.reset}`;
+  }
+  return `${c.green}${wide ? "+ " : ""}ok${c.reset}`;
+}
+
+/** Device verdicts left unjudgeable because ingest dropped their events. */
+function missingVerdicts(result: ReviewOutput): number {
+  return Object.values(result.metrics)
+    .flatMap((r) => r.devices)
+    .filter((row) => row.status === "missing").length;
+}
+
 function formatDevices(devices: Record<string, number>): string {
   const entries = Object.entries(devices).sort((a, b) => b[1] - a[1]);
   if (entries.length === 0) return "none";
@@ -2039,10 +2148,14 @@ function printNarrow(result: ReviewOutput, args: ParsedArgs): void {
       : summary.totalSamples >= 1_000
         ? `${(summary.totalSamples / 1_000).toFixed(0)}K`
         : String(summary.totalSamples);
+  const missing = missingVerdicts(result);
+  const overStr = `${summary.violations > 0 ? c.red : ""}${summary.violations} over${c.reset}`;
   const violStr =
-    summary.violations > 0
-      ? `${c.red}${summary.violations} over${c.reset}`
-      : `${c.green}all ok${c.reset}`;
+    missing > 0
+      ? `${overStr}, ${c.yellow}${missing} missing (dropped)${c.reset}`
+      : summary.violations > 0
+        ? overStr
+        : `${c.green}all ok${c.reset}`;
   const title = args.dictation ? "Dictation Telemetry" : "Telemetry";
   console.log(
     `${c.bold}${title}${c.reset} ${c.dim}${summary.days}d ${samplesStr} samples  status:${summary.statusBasis}${c.reset}  ${violStr}`,
@@ -2077,14 +2190,16 @@ function printNarrow(result: ReviewOutput, args: ParsedArgs): void {
       rows.forEach((row, index) => {
         const over = row.status === "over";
         const label = (index === 0 ? name : "").padEnd(NAME_W);
-        const value = fmtValue(row.value, slo.displayUnit).padStart(VAL_W);
+        const value = fmtOptional(row.value, slo.displayUnit).padStart(VAL_W);
         console.log(
-          `  ${label} ${row.device.padEnd(DEVICE_W)} ${over ? c.red : ""}${value}${c.reset} ${fmtLimit(rowSlo(slo, row))}  ${over ? `${c.red}OVER${c.reset}` : `${c.green}ok${c.reset}`}`,
+          `  ${label} ${row.device.padEnd(DEVICE_W)} ${over ? c.red : ""}${value}${c.reset} ${fmtLimit(rowSlo(slo, row))}  ${fmtStatus(row, c, false)}`,
         );
       });
     }
     console.log();
   }
+
+  printDrops(result.drops, c);
 
   if (args.dictation && result.breakdowns.length > 0) printBreakdowns(result, c);
   if (args.dictation && result.dictationAssets) printDictationAssets(result.dictationAssets, c);
@@ -2146,12 +2261,12 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
         if (fields.has("max")) vals.push(fmtValue(row.max, r.unit).padStart(8));
         if (fields.has("slo")) {
           vals.push(
-            (over ? c.red : "") + fmtValue(row.value, slo.displayUnit).padStart(10) + c.reset,
+            (over ? c.red : "") + fmtOptional(row.value, slo.displayUnit).padStart(10) + c.reset,
             fmtLimit(rowSlo(slo, row)),
           );
         }
         if (fields.has("status")) {
-          vals.push(over ? `${c.red}- OVER${c.reset}` : `${c.green}+ ok${c.reset}`);
+          vals.push(fmtStatus(row, c, true));
         }
         console.log(vals.join(" "));
       }
@@ -2183,6 +2298,7 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
     }
   }
 
+  printDrops(result.drops, c);
   if (args.dictation && result.breakdowns.length > 0) printBreakdowns(result, c);
   if (args.dictation && result.dictationAssets) printDictationAssets(result.dictationAssets, c);
 
@@ -2191,6 +2307,12 @@ function printWide(result: ReviewOutput, args: ParsedArgs): void {
       `${c.yellow}${result.summary.violations} SLO verdict(s) over threshold (per device)${c.reset}`,
     );
   else console.error(`${c.green}All metrics within SLO thresholds${c.reset}`);
+  const missing = missingVerdicts(result);
+  if (missing > 0) {
+    console.error(
+      `${c.yellow}${missing} SLO verdict(s) missing: ingest dropped their device's events${c.reset}`,
+    );
+  }
 }
 
 function printCompact(result: ReviewOutput, args: ParsedArgs): void {
@@ -2219,6 +2341,7 @@ function printCompact(result: ReviewOutput, args: ParsedArgs): void {
       s: result.summary,
       m: metrics,
       b: result.breakdowns,
+      d: result.drops,
       a: result.dictationAssets,
       c: result.dictationConfig,
     }),
@@ -2421,7 +2544,7 @@ function main(): void {
   const telemetryDir = join(dataDir, "diagnostics", "telemetry");
   const data = loadSamples(telemetryDir, args.days, args.device, args.commit);
 
-  if (data.totalSamples === 0) {
+  if (data.totalSamples === 0 && data.drops.length === 0) {
     const err = {
       error: "no_data",
       message: `No telemetry data found at ${telemetryDir}`,

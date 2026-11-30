@@ -3,6 +3,9 @@
  *   diagnostics/telemetry/app-events-YYYY-MM-DD.jsonl     (uploaded by Apple clients)
  *   diagnostics/telemetry/server-events-YYYY-MM-DD.jsonl  (server emitters and resource samples)
  *
+ * The upload route's own writer also appends `server.telemetry_dropped` records
+ * to server-events; each writer instance counts the daily cap separately.
+ *
  * Files are named by the server's UTC write date; readers filter by each
  * record's `ts`. Retention and daily byte caps come from the environment:
  *

@@ -190,6 +190,77 @@ describe("POST /telemetry/events", () => {
     ]);
   });
 
+  it("stores each upload's drops by event and reason with the client's build and device", async () => {
+    const ts = Date.now();
+    const client = {
+      kind: "ios",
+      appVersion: "1.4.0",
+      buildNumber: "61",
+      gitCommit: "abc1234",
+      deviceModel: "iPad16,1",
+    };
+    // A new-format apply sent to a server whose catalog lacks the field.
+    const apply = {
+      ts,
+      name: "app.timeline_apply",
+      fields: { duration_ms: 12, items: 40, changed: 2, future_field_ms: 1 },
+    };
+    const { body } = await post("/telemetry/events", {
+      generatedAt: ts,
+      client,
+      events: [
+        apply,
+        apply,
+        { ...apply, fields: { duration_ms: 1, items: 3, changed: 1 } },
+        { ts, name: "app.ttft", fields: { duration_ms: 900 } },
+        { ts, name: "https://example.com/x", fields: {} },
+      ],
+    });
+
+    // The response is unchanged: counts by reason only.
+    expect(body).toEqual({
+      ok: true,
+      accepted: 1,
+      dropped: { unknown_field: 2, emit_policy: 1, unknown_event: 1 },
+    });
+    const stored = readFileSync(join(telemetryDir(), `server-events-${today()}.jsonl`), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as TelemetryEventRecord);
+    expect(
+      stored.map(({ name, origin, fields, tags, client }) => ({
+        name,
+        origin,
+        fields,
+        tags,
+        client,
+      })),
+    ).toEqual([
+      {
+        name: "server.telemetry_dropped",
+        origin: "server",
+        fields: { count: 2 },
+        tags: { dropped_event: "app.timeline_apply", drop_reason: "unknown_field" },
+        client,
+      },
+      {
+        name: "server.telemetry_dropped",
+        origin: "server",
+        fields: { count: 1 },
+        tags: { dropped_event: "app.timeline_apply", drop_reason: "emit_policy" },
+        client,
+      },
+      // A location-shaped name is never stored as sent.
+      {
+        name: "server.telemetry_dropped",
+        origin: "server",
+        fields: { count: 1 },
+        tags: { dropped_event: "unknown", drop_reason: "unknown_event" },
+        client,
+      },
+    ]);
+  });
+
   describe("drop logging", () => {
     function droppingUpload(client: Record<string, string>): unknown {
       const ts = Date.now();
@@ -226,7 +297,7 @@ describe("POST /telemetry/events", () => {
       return { logger, lines };
     }
 
-    it("logs drops by reason with the client build, once per reason and build", async () => {
+    it("logs drops by reason with the client build, once per reason, build, and device", async () => {
       const { logger, lines } = capturingLogger();
       const ctx = { storage: { getDataDir: () => dataDir } } as unknown as RouteContext;
       const dispatch = createTelemetryRoutes(ctx, createRouteHelpers(), logger);
@@ -234,9 +305,14 @@ describe("POST /telemetry/events", () => {
       await postWith(dispatch, droppingUpload({ ...CLIENT, buildNumber: "412" }));
       await postWith(dispatch, droppingUpload({ ...CLIENT, buildNumber: "412" }));
       await postWith(dispatch, droppingUpload({ ...CLIENT, buildNumber: "413" }));
+      await postWith(
+        dispatch,
+        droppingUpload({ ...CLIENT, buildNumber: "413", deviceModel: "iPad16,1" }),
+      );
 
       const drops = lines.filter((line) => line.event === "telemetry_events.dropped");
-      expect(drops).toHaveLength(2);
+      expect(drops).toHaveLength(3);
+      expect(drops[2]).toMatchObject({ buildNumber: "413", deviceModel: "iPad16,1" });
       expect(drops[0]).toMatchObject({
         level: "warn",
         dropped: { unknown_event: 1 },
@@ -294,15 +370,22 @@ describe("POST /telemetry/events", () => {
     expect(body).toMatchObject({ accepted: 2, dropped: { emit_policy: 1 } });
   });
 
-  it("caps an upload and counts the overflow", async () => {
+  it("caps an upload and stores the overflow as one unread drop, whatever its names", async () => {
     const ts = Date.now();
-    const events = Array.from({ length: 503 }, () => ({
-      ts,
-      name: "app.ws_ping",
-      fields: { rtt_ms: 30, socks_generation: 0 },
-    }));
+    const ping = { ts, name: "app.ws_ping", fields: { rtt_ms: 30, socks_generation: 0 } };
+    const events = [
+      ...Array.from({ length: 500 }, () => ping),
+      ...Array.from({ length: 3 }, (_, index) => ({ ...ping, name: `app.distinct_${index}` })),
+    ];
     const { body } = await post("/telemetry/events", { generatedAt: ts, client: CLIENT, events });
     expect(body).toMatchObject({ accepted: 500, dropped: { over_batch_limit: 3 } });
+    const stored = readFileSync(join(telemetryDir(), `server-events-${today()}.jsonl`), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as TelemetryEventRecord);
+    expect(stored.map(({ fields, tags }) => ({ fields, tags }))).toEqual([
+      { fields: { count: 3 }, tags: { dropped_event: "unknown", drop_reason: "over_batch_limit" } },
+    ]);
   });
 
   it("rejects an upload without the client envelope", async () => {

@@ -33,6 +33,7 @@ function dataOf(records: LoadedRecord[]): ReviewData {
     buildSummary: {},
     samples: [],
     records,
+    drops: [],
     foregroundMinutes: {},
     totalSamples: records.length,
     filesRead: 1,
@@ -63,6 +64,7 @@ function makeReviewData(endTs: number): ReviewData {
     buildSummary: {},
     samples,
     records: [],
+    drops: [],
     // Five slow applies in one foreground minute.
     foregroundMinutes: { iPhone: 1 },
     totalSamples: samples.length,
@@ -336,6 +338,112 @@ describe("telemetry-review on v2 events", () => {
         const ipad = review(loadSamples(dir, 1, "iPad"), options);
         expect(ipad.metrics["app.timeline_apply.duration_ms"]?.status).toBe("pass");
         expect(ipad.summary.violations).toBe(1);
+      },
+    );
+  });
+
+  it("reads a device's SLO as missing, not ok, when ingest dropped its events for that SLO", () => {
+    const now = Date.now();
+    const client = (deviceModel: string) => ({
+      kind: "ios",
+      appVersion: "1.4.0",
+      buildNumber: "61",
+      gitCommit: "abc1234",
+      deviceModel,
+    });
+    const resources = (deviceModel: string, count: number) =>
+      Array.from({ length: count }, () => ({
+        v: 2,
+        ts: now,
+        origin: "app",
+        name: "app.device_resources",
+        fields: { memory_available_mb: 2_000, thermal_state: 0 },
+        tags: {},
+        client: client(deviceModel),
+      }));
+    const dropped = (event: string, reason: string, count: number, deviceModel: string) => ({
+      v: 2,
+      ts: now,
+      origin: "server",
+      name: "server.telemetry_dropped",
+      fields: { count },
+      tags: { dropped_event: event, drop_reason: reason },
+      client: client(deviceModel),
+    });
+    withTelemetryDir(
+      {
+        // Both devices were in the foreground and stored no timeline applies.
+        "app-events-2026-11-28.jsonl": [
+          ...resources("iPhone17,1", 6),
+          ...resources("iPad16,1", 12),
+        ],
+        // Only the iPad's applies were refused, in two uploads.
+        "server-events-2026-11-28.jsonl": [
+          dropped("app.timeline_apply", "unknown_field", 30, "iPad16,1"),
+          dropped("app.timeline_apply", "unknown_field", 10, "iPad16,1"),
+          dropped("app.ttft", "unknown_tag", 2, "iPhone17,1"),
+        ],
+      },
+      (dir) => {
+        const result = review(loadSamples(dir, 1), {
+          days: 1,
+          dataDir: "/tmp/oppi-test-data",
+          dictationOnly: false,
+          byTags: [],
+        });
+        const verdicts = (metric: string) =>
+          Object.fromEntries(
+            (result.metrics[metric]?.devices ?? []).map((row) => [
+              row.device,
+              [row.value, row.status, row.dropped],
+            ]),
+          );
+
+        // Zero slow applies is a pass only where nothing was dropped.
+        expect(verdicts(APPLY)).toEqual({
+          iPad: [0, "missing", 40],
+          iPhone: [0, "pass", undefined],
+        });
+        expect(result.metrics[APPLY]?.status).toBe("missing");
+        // A device with drops and no events at all still gets a verdict row.
+        expect(verdicts(TTFT)).toEqual({ iPhone: [null, "missing", 2] });
+        expect(result.summary.violations).toBe(0);
+        expect(result.drops).toEqual([
+          {
+            event: "app.timeline_apply",
+            reason: "unknown_field",
+            build: "61@abc1234",
+            device: "iPad",
+            count: 40,
+          },
+          {
+            event: "app.ttft",
+            reason: "unknown_tag",
+            build: "61@abc1234",
+            device: "iPhone",
+            count: 2,
+          },
+        ]);
+        // Drop records are not client events.
+        expect(result.summary.devices).toEqual({ iPhone: 6, iPad: 12 });
+
+        // The narrow headline does not call a window with missing verdicts all ok.
+        const telemetryDir = join(dir, "data", "diagnostics", "telemetry");
+        mkdirSync(telemetryDir, { recursive: true });
+        for (const file of ["app-events-2026-11-28.jsonl", "server-events-2026-11-28.jsonl"]) {
+          cpSync(join(dir, file), join(telemetryDir, file));
+        }
+        const cli = spawnSync(
+          "bun",
+          [
+            join(process.cwd(), "scripts", "telemetry-review.ts"),
+            ...["--data-dir", join(dir, "data"), "--days", "1", "--no-color"],
+          ],
+          { encoding: "utf8" },
+        );
+        const headline = cli.stdout.split("\n")[0] ?? "";
+        expect(headline).toContain("0 over, 2 missing (dropped)");
+        expect(headline).not.toContain("all ok");
       },
     );
   });

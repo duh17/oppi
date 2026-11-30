@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isSensitiveLogKey, redactLogString, REDACTED } from "../log-redact.js";
 import { createLogger, type Logger } from "../logger.js";
 import { TelemetryEventWriter } from "../telemetry/event-writer.js";
-import { validateEvent } from "../telemetry/validate.js";
+import { sanitizeNameTag, validateEvent } from "../telemetry/validate.js";
 import {
   telemetryUploadsEnabledFromEnv,
   type ClientKind,
@@ -277,46 +277,86 @@ function metricKitRecord(request: MetricKitUploadRequest): Record<string, unknow
 
 // ── App events ──
 
+/** An upload's drops by reason (the response) and by event name and reason (the stored record). */
+interface UploadDrops {
+  byReason: Partial<Record<TelemetryDropReason, number>>;
+  byEvent: Map<string, Partial<Record<TelemetryDropReason, number>>>;
+}
+
+const DROPPED_EVENT_RECORD = "server.telemetry_dropped";
+
 function countDrop(
-  dropped: Partial<Record<TelemetryDropReason, number>>,
+  drops: UploadDrops,
+  candidate: unknown,
   reason: TelemetryDropReason,
   count = 1,
 ): void {
-  dropped[reason] = (dropped[reason] ?? 0) + count;
+  drops.byReason[reason] = (drops.byReason[reason] ?? 0) + count;
+  // The client's name is untrusted: stored as a `name` tag, so anything unsafe is `unknown`.
+  const rawName = isRecord(candidate) ? candidate.name : undefined;
+  const name = typeof rawName === "string" ? sanitizeNameTag(rawName) : "unknown";
+  let reasons = drops.byEvent.get(name);
+  if (!reasons) drops.byEvent.set(name, (reasons = {}));
+  reasons[reason] = (reasons[reason] ?? 0) + count;
+}
+
+/**
+ * One `server.telemetry_dropped` record per (event, reason) of an upload, carrying the
+ * upload's client envelope so the review can attribute drops to a build and device.
+ */
+function dropRecords(drops: UploadDrops, client: TelemetryClient): TelemetryEventRecord[] {
+  const ts = Date.now();
+  const records: TelemetryEventRecord[] = [];
+  for (const [event, reasons] of drops.byEvent) {
+    for (const [reason, count] of Object.entries(reasons)) {
+      const result = validateEvent(
+        "server",
+        DROPPED_EVENT_RECORD,
+        { count },
+        { dropped_event: event, drop_reason: reason },
+      );
+      // Both tags are already safe names, so only a catalog edit can refuse this.
+      if (!result.ok) continue;
+      const { name, fields, tags } = result.event;
+      records.push({ v: 2, ts, origin: "server", name, fields, tags, client });
+    }
+  }
+  return records;
 }
 
 /**
  * Validate an events upload against the catalog. Returns null for a malformed
- * envelope; otherwise the records to store and the drop counts by reason.
+ * envelope; otherwise the records to store and the drops.
  */
 function parseEventsRequest(body: unknown): {
   client: TelemetryClient;
   records: TelemetryEventRecord[];
-  dropped: Partial<Record<TelemetryDropReason, number>>;
+  drops: UploadDrops;
 } | null {
   if (!isRecord(body) || !Array.isArray(body.events)) return null;
   const client = parseTelemetryClient(body.client);
   if (!client) return null;
 
   const records: TelemetryEventRecord[] = [];
-  const dropped: Partial<Record<TelemetryDropReason, number>> = {};
+  const drops: UploadDrops = { byReason: {}, byEvent: new Map() };
+  // The tail past the cap is never read, so one upload cannot store a record per distinct name.
   if (body.events.length > EVENTS_MAX_PER_UPLOAD) {
-    countDrop(dropped, "over_batch_limit", body.events.length - EVENTS_MAX_PER_UPLOAD);
+    countDrop(drops, undefined, "over_batch_limit", body.events.length - EVENTS_MAX_PER_UPLOAD);
   }
 
   for (const candidate of body.events.slice(0, EVENTS_MAX_PER_UPLOAD)) {
     if (!isRecord(candidate)) {
-      countDrop(dropped, "malformed");
+      countDrop(drops, candidate, "malformed");
       continue;
     }
     const ts = candidate.ts;
     if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) {
-      countDrop(dropped, "invalid_timestamp");
+      countDrop(drops, candidate, "invalid_timestamp");
       continue;
     }
     const result = validateEvent("app", candidate.name, candidate.fields, candidate.tags);
     if (!result.ok) {
-      countDrop(dropped, result.reason);
+      countDrop(drops, candidate, result.reason);
       continue;
     }
     const sessionId = sanitizeRedactedString(candidate.sessionId, EVENT_ID_MAX_CHARS);
@@ -334,7 +374,7 @@ function parseEventsRequest(body: unknown): {
     });
   }
 
-  return { client, records, dropped };
+  return { client, records, drops };
 }
 
 // ── Client logs ──
@@ -477,7 +517,7 @@ function clientLogRecord(request: ClientLogUploadRequest): Record<string, unknow
   };
 }
 
-/** Distinct (reason, build) pairs remembered for drop logging before the set resets. */
+/** Distinct (reason, build, device) keys remembered for drop logging before the set resets. */
 const DROP_LOG_MEMORY = 256;
 
 export function createTelemetryRoutes(
@@ -492,8 +532,9 @@ export function createTelemetryRoutes(
 
   /**
    * An uploaded event the catalog refuses is lost to the client, which is told
-   * only in the response. Log it once per reason and client build so a build
-   * that emits a stale name or tag is visible without a log line per upload.
+   * only in the response. Every drop is stored as `server.telemetry_dropped`;
+   * the log line comes once per reason, client build, and device model so a
+   * build that emits a stale name or tag is visible without a line per upload.
    */
   function logDrops(
     dropped: Partial<Record<TelemetryDropReason, number>>,
@@ -502,7 +543,7 @@ export function createTelemetryRoutes(
     const build = `${client.appVersion ?? "?"}+${client.buildNumber ?? "?"}`;
     const fresh: Partial<Record<TelemetryDropReason, number>> = {};
     for (const [reason, count] of Object.entries(dropped) as [TelemetryDropReason, number][]) {
-      const key = `${reason}|${build}|${client.kind}`;
+      const key = `${reason}|${build}|${client.kind}|${client.deviceModel ?? "?"}`;
       if (loggedDrops.has(key)) continue;
       if (loggedDrops.size >= DROP_LOG_MEMORY) loggedDrops.clear();
       loggedDrops.add(key);
@@ -515,6 +556,7 @@ export function createTelemetryRoutes(
       appVersion: client.appVersion,
       buildNumber: client.buildNumber,
       gitCommit: client.gitCommit,
+      deviceModel: client.deviceModel,
     });
   }
 
@@ -556,11 +598,12 @@ export function createTelemetryRoutes(
     }
 
     writer().write("app", parsed.records);
-    logDrops(parsed.dropped, parsed.client);
+    writer().write("server", dropRecords(parsed.drops, parsed.client));
+    logDrops(parsed.drops.byReason, parsed.client);
     const response: TelemetryEventUploadResponse = {
       ok: true,
       accepted: parsed.records.length,
-      dropped: parsed.dropped,
+      dropped: parsed.drops.byReason,
     };
     helpers.json(res, response);
   }

@@ -745,6 +745,16 @@ const TAGS = {
     description:
       "A feature that had no usage signal of its own: the session outline, a reader task edit, timed lyrics or transcript, the HTML element picker, Vim mode, the Living π scene, the Game of Life spinner, the markup canvas, a keyboard shortcut, an App Lock or scoped-lock prompt, the review-comment stash, the Herdr sheet, or device calendar events in Schedules.",
   },
+  dropped_event: {
+    kind: "name",
+    description:
+      "Name of an uploaded app event that ingest refused, as the client sent it (`unknown` when it was not a string or not a safe identifier).",
+  },
+  drop_reason: {
+    kind: "name",
+    description:
+      "Why ingest refused an uploaded app event: a `TelemetryDropReason` (`unknown_field`, `emit_policy`, …). A name tag so the server-only vocabulary stays out of the generated Swift.",
+  },
 } as const satisfies Readonly<Record<string, TagDef>>;
 
 export type TagKey = keyof typeof TAGS;
@@ -1807,6 +1817,13 @@ const EVENTS = {
     fields: { requests: "count", errors: "count" },
     tags: { method: { required: true }, path_pattern: { required: true } },
     storage: { aggregate: { requests: "sum", errors: "sum" } },
+  },
+  "server.telemetry_dropped": {
+    description:
+      "Which uploaded app events did ingest refuse, why, and from which build and device? One record per event name and reason in an upload, carrying the upload's client envelope. The review marks a device's SLO on that event missing, not ok.",
+    group: "server_ops",
+    fields: { count: "count" },
+    tags: { dropped_event: { required: true }, drop_reason: { required: true } },
   },
   "server.mcp_connect": {
     description:

@@ -52,7 +52,7 @@ npm run telemetry:review:gate -- --commit <rc> # release gate, per device
 
 The catalog is pure data and types; everything else derives from it or is checked against it:
 
-- `POST /telemetry/events` (`routes/telemetry.ts`, `telemetry/validate.ts`) validates name, origin, fields and units, tags, and emit policy, dropping failures with counts by reason.
+- `POST /telemetry/events` (`routes/telemetry.ts`, `telemetry/validate.ts`) validates name, origin, fields and units, tags, and emit policy, dropping failures with counts by reason. Each upload's drops are stored as `server.telemetry_dropped` (event, reason, client envelope); the review reads a device's SLO on that event as `missing`, not ok.
 - `ServerTelemetry.record(name, fields, tags, ids?)` takes catalog types, so an unknown event, field, tag, or value does not compile; the collector folds `storage.aggregate` events per 60 s window.
 - `server/scripts/generate-telemetry-catalog.ts` writes `clients/apple/Oppi/Core/Telemetry/TelemetryCatalog.generated.swift`; never edit it by hand.
 - `server/scripts/check-telemetry.ts` (in `npm run check`) enforces the invariants below, fails on stale generated Swift or tables, and checks the review script's event and field names against the catalog.
@@ -82,7 +82,7 @@ Each tag key has exactly one meaning and one kind (`TAGS`): `enum` (closed, narr
 
 ### Apple client recording
 
-- One path: `Telemetry.record(<generated struct>, sessionId:, workspaceId:)` (`clients/apple/Oppi/Core/Telemetry/Telemetry.swift`). It applies `emit` rules first (the catalog is the only place a threshold lives), drops non-finite fields (one NaN fails JSON encoding for the whole batch), and hands off to `TelemetryEventUploader`. A 2xx never requeues; dropped events are logged and never resent (the server logs `telemetry_events.dropped` once per reason and build).
+- One path: `Telemetry.record(<generated struct>, sessionId:, workspaceId:)` (`clients/apple/Oppi/Core/Telemetry/Telemetry.swift`). It applies `emit` rules first (the catalog is the only place a threshold lives), drops non-finite fields (one NaN fails JSON encoding for the whole batch), and hands off to `TelemetryEventUploader`. A 2xx never requeues; dropped events are logged and never resent (the server stores them as `server.telemetry_dropped` and logs `telemetry_events.dropped` once per reason, build, and device model).
 - `Telemetry.record` drops durations that overlapped a background period (`TelemetryBackgroundSpans`); catalog `spansBackground` opts an event out.
 - `TelemetryContext` is the one provider of ambient `screen`, `stream_state`, `agents`, `voice`; unknown is `unknown`, never absent.
 - `TelemetryErrorKind.classify` is the one mapping from errors to `error_kind`. `OppiCore` vocabularies are enums whose raw values are catalog values; a test fails on any case without a catalog counterpart.
@@ -264,6 +264,7 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 | `server.session_end` | Why did sessions end? | none | `reason`*: `completed`, `stopped`, `error`, `idle_timeout`, `server_restart`, `store_failed`, `other` | none |
 | `server.http_request` | How long did an HTTP request take, how long until its first body byte, and how many body bytes did it write? A streamed response (spoken audio, a file piped from disk) lasts as long as it streams, so its wait is first_byte_ms, not duration_ms. Fast successful routine routes are omitted. | `duration_ms` ms<br>`first_byte_ms` ms (optional)<br>`response_bytes` bytes (optional) | `method`*<br>`path_pattern`*<br>`status_code`*<br>`response_body` | none |
 | `server.http_requests` | How many HTTP requests did each route answer, and how many failed (status 400 or more)? Every request counts, the fast routine ones server.http_request leaves out included. | `requests` count<br>`errors` count | `method`*<br>`path_pattern`* | aggregate per 60 s: sum `requests`, sum `errors` |
+| `server.telemetry_dropped` | Which uploaded app events did ingest refuse, why, and from which build and device? One record per event name and reason in an upload, carrying the upload's client envelope. The review marks a device's SLO on that event missing, not ok. | `count` count | `dropped_event`*<br>`drop_reason`* | none |
 | `server.mcp_connect` | How long did a durable session's first connect to an MCP server take, at session start or at the first call of a codemode-only server, and did it fail? | `duration_ms` ms | `status`*: `ok`, `error`<br>`error_kind`: `auth`, `connect`, `config` | none |
 | `server.schedule_run` | How long did dispatching a schedule run take, and why did it fail? | `duration_ms` ms | `run_kind`*<br>`status`*: `ok`, `error`<br>`reason`: `lease_lost`, `not_found`, `launch_in_progress`, `other` | none |
 | `server.push` | How did a push send resolve, and how long did seal-and-relay take? | `send_ms` ms (optional) | `notification`*<br>`result`*: `delivered`, `gone`, `rejected`, `unavailable`, `failed`, `throttled`, `no_activity` | none |
