@@ -11,12 +11,60 @@ import UIKit
 /// capture then draws charts, tables and map stills that are already there
 /// instead of "Loading chart…" and an empty map box.
 ///
-/// The knobs it uses (`textLayoutWidth`, `exportPadding`, `imageScale`,
-/// `exportImageFormat`, `maxImageHeight`, `currentBackgroundColor`) are
-/// `FileShareService`'s Export Configuration, so image and PDF exports stay one
-/// page size and one background.
+/// The page it draws on is a `MarkdownExportPage`. Share → Image and PDF use
+/// `.share`, built from `FileShareService`'s Export Configuration
+/// (`textLayoutWidth`, `exportPadding`, `imageScale`, `maxImageHeight`), so
+/// image and PDF exports stay one page size and one background
+/// (`currentBackgroundColor`). A render preview draws the same view on a
+/// device-sized page, cut into several (`markdownExportPages`).
+///
+/// Never visible: the view is laid out in a bare host view that is in no
+/// window, and nothing changes the app's theme or text size.
 extension FileShareService {
-    /// The width of the export's "page": the layout width less its padding.
+    /// The page a Markdown export draws on.
+    ///
+    /// The document is one strip: `padding` on every side of the laid-out
+    /// view. The strip is cut into pages `pageHeight` tall from its top, the
+    /// last one as tall as what is left, and drawing stops after `maxPages`.
+    struct MarkdownExportPage: Equatable, Sendable {
+        /// The width the document is laid out at.
+        var contentWidth: CGFloat
+        /// Pixels per point.
+        var scale: CGFloat
+        /// Around the document, on every side of the strip.
+        var padding: CGFloat
+        /// The tallest a page is, in points.
+        var pageHeight: CGFloat
+        /// The most pages drawn.
+        var maxPages: Int
+
+        /// A page's width in points.
+        var width: CGFloat { contentWidth + padding * 2 }
+
+        /// Share → Image and PDF: one 800 pt image at 3×, its content capped
+        /// at `maxImageHeight`.
+        @MainActor static var share: Self {
+            Self(
+                contentWidth: markdownExportContentWidth,
+                scale: imageScale,
+                padding: exportPadding,
+                pageHeight: maxImageHeight + exportPadding * 2,
+                maxPages: 1
+            )
+        }
+    }
+
+    /// A document drawn as pages, with what each of its blocks drew.
+    struct MarkdownExportPages {
+        /// Each page drawn, as PNG, in order: at most the page's `maxPages`.
+        let pngs: [Data]
+        /// The pages the whole document takes at this page height: more than
+        /// `pngs.count` when the drawing stopped at the page limit.
+        let neededPages: Int
+        let report: RenderPreviewDeviceReport
+    }
+
+    /// The width of the Share page: the layout width less its padding.
     static var markdownExportContentWidth: CGFloat {
         textLayoutWidth - exportPadding * 2
     }
@@ -29,13 +77,14 @@ extension FileShareService {
     static func makeMarkdownExportView(
         _ source: String,
         sourceFilePath: String? = nil,
-        resourceAccess: MarkdownResourceAccess = .empty
+        resourceAccess: MarkdownResourceAccess = .empty,
+        width: CGFloat = markdownExportContentWidth
     ) -> AssistantMarkdownContentView {
         let view = AssistantMarkdownContentView()
         view.backgroundColor = currentBackgroundColor
         // Commit video geometry at the snapshot content width so the static
         // card keeps 16:9 instead of a 320pt fallback stretched page-wide.
-        view.bounds = CGRect(x: 0, y: 0, width: markdownExportContentWidth, height: 1)
+        view.bounds = CGRect(x: 0, y: 0, width: width, height: 1)
         view.apply(configuration: .make(
             content: source,
             isStreaming: false,
@@ -48,26 +97,70 @@ extension FileShareService {
         return view
     }
 
-    /// The image an image export shares for `document`.
+    /// The image an image export shares for `document`: the first page of
+    /// `page`, which for `.share` is the whole document up to `maxImageHeight`.
     static func markdownExportImage(
         document: String,
         sourceFilePath: String?,
-        resourceAccess: MarkdownResourceAccess
+        resourceAccess: MarkdownResourceAccess,
+        page: MarkdownExportPage = .share
     ) async -> UIImage {
-        await MarkdownExportPreparation.prepare(
-            document: document,
-            resourceAccess: resourceAccess,
-            sourceFilePath: sourceFilePath,
-            width: markdownExportContentWidth,
-            scale: imageScale,
-            background: currentBackgroundColor
+        let laidOut = await layOutMarkdownExport(
+            document: document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, page: page
         )
-        return snapshotView(
-            makeMarkdownExportView(document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess),
-            width: textLayoutWidth,
-            padding: exportPadding,
-            backgroundColor: currentBackgroundColor
+        guard let first = laidOut.cuts.first else { return placeholderImage() }
+        return pageRenderer(first, page: page).image { context in
+            draw(laidOut.view, cut: first, page: page, in: context)
+        }
+    }
+
+    /// `document` drawn as PNG pages of `page`, one page in memory at a time,
+    /// and the report of what each block drew and where. The report's
+    /// `renderer` takes `idiom`, `surface` and `window` from the caller (the
+    /// request), and the theme, text size and build from the app.
+    static func markdownExportPages(
+        document: String,
+        sourceFilePath: String?,
+        resourceAccess: MarkdownResourceAccess,
+        page: MarkdownExportPage,
+        idiom: RenderPreviewDeviceReport.Idiom,
+        surface: RenderPreviewDeviceReport.Surface,
+        window: CGFloat
+    ) async -> MarkdownExportPages {
+        let laidOut = await layOutMarkdownExport(
+            document: document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, page: page
         )
+        var pngs: [Data] = []
+        for cut in laidOut.cuts {
+            // Each page's bitmap is encoded and let go before the next is drawn.
+            pngs.append(autoreleasepool {
+                pageRenderer(cut, page: page).pngData { context in
+                    draw(laidOut.view, cut: cut, page: page, in: context)
+                }
+            })
+        }
+        let report = RenderPreviewDeviceReport(
+            renderer: RenderPreviewDeviceReport.Renderer(
+                idiom: idiom,
+                surface: surface,
+                window: Double(window),
+                contentWidth: Double(page.contentWidth),
+                scale: Double(page.scale),
+                theme: ThemeRuntimeState.currentThemeID().rawValue,
+                textSize: currentTextSize,
+                build: currentBuild
+            ),
+            pages: laidOut.cuts.enumerated().map { index, cut in
+                // In whole pixels, as the PNG has them.
+                RenderPreviewDeviceReport.Page(
+                    n: index + 1,
+                    width: Double(page.width),
+                    height: Double((cut.height * page.scale).rounded(.up) / page.scale)
+                )
+            },
+            blocks: reportBlocks(in: laidOut.view, prepared: laidOut.prepared, page: page)
+        )
+        return MarkdownExportPages(pngs: pngs, neededPages: laidOut.neededPages, report: report)
     }
 
     /// The PDF an export shares for an Org document: the same page, drawn as an
@@ -132,45 +225,239 @@ extension FileShareService {
         )
     }
 
-    /// Snapshot a view at the given width with padding: a page of
-    /// `width` points, its content laid out offscreen at `width - padding * 2`.
-    ///
-    /// Used for markdown/org exports, which layout correctly offscreen. Code and
-    /// JSON use attributed string drawing instead (see `renderCodeToImage`).
-    private static func snapshotView(
-        _ view: UIView,
-        width: CGFloat,
-        padding: CGFloat,
-        backgroundColor: UIColor
-    ) -> UIImage {
-        let contentWidth = width - padding * 2
+    // MARK: - Layout and pages
 
+    /// One page of the document's strip: where it starts, in strip points, and
+    /// how tall it is.
+    private struct PageCut {
+        let top: CGFloat
+        let height: CGFloat
+    }
+
+    /// The export view of `document`, prepared and laid out at the page's
+    /// content width, and the pages it cuts into.
+    private struct LaidOutExport {
+        /// Held so the view stays laid out: it is the view's only superview,
+        /// and in no window.
+        let host: UIView
+        let view: UIView
+        let prepared: [MarkdownExportPreparation.Prepared]
+        /// The pages drawn: at most `maxPages`.
+        let cuts: [PageCut]
+        let neededPages: Int
+    }
+
+    private static func layOutMarkdownExport(
+        document: String,
+        sourceFilePath: String?,
+        resourceAccess: MarkdownResourceAccess,
+        page: MarkdownExportPage
+    ) async -> LaidOutExport {
+        let prepared = await MarkdownExportPreparation.prepare(
+            document: document,
+            resourceAccess: resourceAccess,
+            sourceFilePath: sourceFilePath,
+            width: page.contentWidth,
+            scale: page.scale,
+            background: currentBackgroundColor
+        )
+        let view = makeMarkdownExportView(
+            document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, width: page.contentWidth
+        )
         view.translatesAutoresizingMaskIntoConstraints = false
-        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: contentWidth, height: 10000))
-        hostView.addSubview(view)
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: page.contentWidth, height: 10000))
+        host.addSubview(view)
         NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
-            view.topAnchor.constraint(equalTo: hostView.topAnchor),
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            view.topAnchor.constraint(equalTo: host.topAnchor),
         ])
-        hostView.layoutIfNeeded()
+        host.layoutIfNeeded()
 
         let contentHeight = view.bounds.height
-        guard contentHeight > 0 else { return placeholderImage() }
-
-        let clampedHeight = min(contentHeight, maxImageHeight)
-
-        let imageSize = CGSize(
-            width: width,
-            height: clampedHeight + padding * 2
-        )
-
-        let renderer = UIGraphicsImageRenderer(size: imageSize, format: exportImageFormat)
-        return renderer.image { ctx in
-            backgroundColor.setFill()
-            ctx.fill(CGRect(origin: .zero, size: imageSize))
-            ctx.cgContext.translateBy(x: padding, y: padding)
-            view.layer.render(in: ctx.cgContext)
+        guard contentHeight > 0, page.pageHeight > 0, page.maxPages > 0 else {
+            return LaidOutExport(host: host, view: view, prepared: prepared, cuts: [], neededPages: 0)
         }
+        let stripHeight = contentHeight + page.padding * 2
+        let neededPages = Int((stripHeight / page.pageHeight).rounded(.up))
+        let cuts = (0 ..< min(neededPages, page.maxPages)).map { index in
+            let top = CGFloat(index) * page.pageHeight
+            return PageCut(top: top, height: min(page.pageHeight, stripHeight - top))
+        }
+        return LaidOutExport(host: host, view: view, prepared: prepared, cuts: cuts, neededPages: neededPages)
+    }
+
+    private static func pageRenderer(_ cut: PageCut, page: MarkdownExportPage) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = page.scale
+        return UIGraphicsImageRenderer(size: CGSize(width: page.width, height: cut.height), format: format)
+    }
+
+    /// Draws the strip's `cut` into a page-sized context: the whole laid-out
+    /// view, moved up by the page's top, so the context's bounds keep only the
+    /// page and no bitmap of the whole document is ever made.
+    private static func draw(
+        _ view: UIView, cut: PageCut, page: MarkdownExportPage, in context: UIGraphicsImageRendererContext
+    ) {
+        currentBackgroundColor.setFill()
+        context.fill(CGRect(origin: .zero, size: context.format.bounds.size))
+        context.cgContext.translateBy(x: page.padding, y: page.padding - cut.top)
+        view.layer.render(in: context.cgContext)
+    }
+
+    // MARK: - Report
+
+    /// Each block the report names, from its view in the laid-out `document`
+    /// view: what it shows, where, and what preparation loaded for it.
+    ///
+    /// Preparation reads the export view's own segments, and the applier makes
+    /// one view per segment, so the block views, found in document order, are
+    /// `prepared` one for one.
+    private static func reportBlocks(
+        in document: UIView,
+        prepared: [MarkdownExportPreparation.Prepared],
+        page: MarkdownExportPage
+    ) -> [RenderPreviewDeviceReport.Block] {
+        let views = blockViews(in: document)
+        assert(
+            views.count == prepared.count && zip(views, prepared).allSatisfy { isView($0, of: $1.kind) },
+            "Block views \(views.map { type(of: $0) }) are not the prepared blocks \(prepared.map(\.kind))"
+        )
+        var blocks: [RenderPreviewDeviceReport.Block] = []
+        for (view, block) in zip(views, prepared) {
+            let (outcome, reason, rows) = reportOutcome(of: view, block)
+            let frame = view.convert(view.bounds, to: document)
+            let top = frame.minY + page.padding
+            let pageIndex = Int((top / page.pageHeight).rounded(.down))
+            blocks.append(RenderPreviewDeviceReport.Block(
+                kind: block.kind,
+                outcome: outcome,
+                reason: reason,
+                rows: rows,
+                page: pageIndex + 1,
+                frame: [
+                    frame.minX + page.padding,
+                    top - CGFloat(pageIndex) * page.pageHeight,
+                    frame.width,
+                    frame.height,
+                ].map { Double($0.rounded()) }
+            ))
+        }
+        return blocks
+    }
+
+    /// The block views under `view`, depth first, in the order they draw.
+    private static func blockViews(in view: UIView) -> [UIView] {
+        view.subviews.flatMap { subview -> [UIView] in
+            switch subview {
+            case is NativeVegaLiteBlockView, is NativeDataTableBlockView, is NativeGeoJSONBlockView,
+                 is NativeMermaidBlockView, is NativeLatexBlockView, is NativeMarkdownImageView:
+                [subview]
+            default:
+                blockViews(in: subview)
+            }
+        }
+    }
+
+    private static func isView(_ view: UIView, of kind: RenderPreviewDeviceReport.Kind) -> Bool {
+        switch kind {
+        case .chart: view is NativeVegaLiteBlockView
+        case .table, .stats: view is NativeDataTableBlockView
+        case .map: view is NativeGeoJSONBlockView
+        case .diagram: view is NativeMermaidBlockView
+        case .math: view is NativeLatexBlockView
+        case .image: view is NativeMarkdownImageView
+        }
+    }
+
+    /// What a block view shows: its card (a chart's, table's or map's, or a
+    /// live data gate) with the card's own reason; else the block drawn, a chart
+    /// native or by the engine as preparation loaded it; else whatever it shows
+    /// in place of its drawing, as a card with that text.
+    private static func reportOutcome(
+        of view: UIView, _ block: MarkdownExportPreparation.Prepared
+    ) -> (RenderPreviewDeviceReport.Outcome, reason: String?, rows: Int?) {
+        if let card = first(VegaLiteFallbackCardView.self, in: view) {
+            return (.card, card.reason, nil)
+        }
+        let drawn = switch block.kind {
+        // A chart block names itself so once its raster shows.
+        case .chart: view.accessibilityIdentifier?.hasPrefix("vegaLite.chart.open") == true
+        case .map: first(UIImageView.self, in: view) { $0.accessibilityIdentifier == "geojson.still" && $0.image != nil } != nil
+        case .image: first(UIImageView.self, in: view) { $0.image != nil } != nil
+        case .table, .stats:
+            first(DelimitedTableRenderView.self, in: view) != nil || first(LiveDocumentStatsView.self, in: view) != nil
+        case .diagram: (view as? NativeMermaidBlockView)?.isDisplayingRenderedDiagram == true
+        case .math: (view as? NativeLatexBlockView)?.isDisplayingRenderedFormula == true
+        }
+        // The report's words are for the agent that reads it, not localized.
+        guard drawn else {
+            let shown: String? = switch block.kind {
+            case .diagram: "Shown as its Mermaid source: the diagram did not draw."
+            case .math: "Shown as its LaTeX source: the formula did not draw."
+            default: first(UILabel.self, in: view) { !($0.text ?? "").isEmpty }?.text
+            }
+            return (.card, shown ?? "Not drawn.", nil)
+        }
+        switch block.loaded {
+        case .chart(.chart(let chart), let outside):
+            switch chart.drawing {
+            // Its largest layer's rows, as `ChartDrawTelemetry` counts them: a
+            // chart's layers draw the same rows.
+            case .native(let native): return (.native, nil, native.layers.map(\.table.count).max())
+            case .scene: return (.engine, outside, chart.engineRows)
+            }
+        case .chart(.fallback(let fallback), _):
+            // Drawn with no card while preparation fell back: the loader's word.
+            return (.card, fallback.failure.reason, nil)
+        case .table(.success(let table)):
+            return (.drawn, nil, table.count)
+        case .table(.failure), nil:
+            return (.drawn, nil, nil)
+        }
+    }
+
+    /// The first visible `T` under `view` (itself included), depth first,
+    /// that `matches`; nothing inside a hidden view, a button or a code block.
+    private static func first<T: UIView>(
+        _ type: T.Type, in view: UIView, where matches: (T) -> Bool = { _ in true }
+    ) -> T? {
+        guard !view.isHidden, view.alpha > 0 else { return nil }
+        if let match = view as? T, matches(match) { return match }
+        guard !(view is UIButton), !(view is NativeCodeBlockView) else { return nil }
+        for subview in view.subviews {
+            if let match = first(type, in: subview, where: matches) { return match }
+        }
+        return nil
+    }
+
+    /// The app's text size: its Dynamic Type size, with its message text scale
+    /// when that is not 100%.
+    private static var currentTextSize: String {
+        let category = UIApplication.shared.preferredContentSizeCategory
+        let size = switch category {
+        case .extraSmall: "XS"
+        case .small: "S"
+        case .medium: "M"
+        case .large: "L"
+        case .extraLarge: "XL"
+        case .extraExtraLarge: "XXL"
+        case .extraExtraExtraLarge: "XXXL"
+        case .accessibilityMedium: "AX1"
+        case .accessibilityLarge: "AX2"
+        case .accessibilityExtraLarge: "AX3"
+        case .accessibilityExtraExtraLarge: "AX4"
+        case .accessibilityExtraExtraExtraLarge: "AX5"
+        default: category.rawValue
+        }
+        let percent = Int((FontPreferences.messageTextScale * 100).rounded())
+        return percent == 100 ? size : "\(size) \(percent)%"
+    }
+
+    /// `<version> (<build>)` of this app.
+    private static var currentBuild: String {
+        let client = TelemetryClientIdentity.current
+        let version = client.appVersion ?? "unknown"
+        return client.buildNumber.map { "\(version) (\($0))" } ?? version
     }
 }

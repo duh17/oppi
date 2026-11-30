@@ -644,7 +644,9 @@ final class NativeVegaLiteBlockView: UIView {
         return RasterBox(image: image.image, size: image.size, layout: layout)
     }
 
-    nonisolated private static let rasterScale: CGFloat = 3
+    /// Every inline chart rasters at this scale, whatever the screen's or an
+    /// export page's: an export draws its stills at it (`MarkdownExportPreparation`).
+    nonisolated static let rasterScale: CGFloat = 3
 
     /// The still layers, rastered and cached; the selection layers draw live above.
     nonisolated private static func raster(_ document: VegaLiteChartDocument, config: RenderConfiguration) -> RasterBox? {
@@ -824,6 +826,9 @@ final class VegaLiteFallbackCardView: UIView {
     /// What the block would have shown.
     enum Subject { case chart, table, map }
 
+    /// The card's one line on why, as it shows it (an export's report quotes it).
+    let reason: String
+
     init(
         fallback: VegaLiteFallback,
         subject: Subject = .chart,
@@ -831,6 +836,7 @@ final class VegaLiteFallbackCardView: UIView {
         palette: ThemePalette,
         sendToAgent: (() -> Void)? = nil
     ) {
+        reason = Self.reasonLine(fallback.failure, subject)
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgHighlight
         layer.cornerRadius = 8
@@ -865,13 +871,13 @@ final class VegaLiteFallbackCardView: UIView {
         headingRow.addArrangedSubview(headingLabel)
         stack.addArrangedSubview(headingRow)
 
-        let reason = UILabel()
-        reason.font = AppFont.systemSmall
-        reason.textColor = palette.ui.comment
-        reason.numberOfLines = 0
-        reason.text = Self.reasonLine(fallback.failure, subject)
-        reason.accessibilityIdentifier = "vegaLite.card.reason"
-        stack.addArrangedSubview(reason)
+        let reasonLabel = UILabel()
+        reasonLabel.font = AppFont.systemSmall
+        reasonLabel.textColor = palette.ui.comment
+        reasonLabel.numberOfLines = 0
+        reasonLabel.text = reason
+        reasonLabel.accessibilityIdentifier = "vegaLite.card.reason"
+        stack.addArrangedSubview(reasonLabel)
 
         if let sendToAgent {
             var configuration = UIButton.Configuration.plain()
@@ -909,6 +915,12 @@ final class VegaLiteFallbackCardView: UIView {
     /// document can name any source the server has enabled, so none is read
     /// until the person asks.
     init(liveDataGate path: String, title: String?, subject: Subject = .chart, palette: ThemePalette) {
+        let name = (try? LiveDocumentSourcePath(path))?.name ?? path
+        reason = switch subject {
+        case .chart: String(localized: "This chart reads \(name) from the server.")
+        case .table: String(localized: "This table reads \(name) from the server.")
+        case .map: String(localized: "This map reads \(name) from the server.")
+        }
         super.init(frame: .zero)
         backgroundColor = palette.ui.bgHighlight
         layer.cornerRadius = 8
@@ -920,16 +932,11 @@ final class VegaLiteFallbackCardView: UIView {
         headingLabel.textColor = palette.ui.fg
         headingLabel.numberOfLines = 0
         headingLabel.text = [title, String(localized: "Live data")].compactMap { $0 }.joined(separator: " · ")
-        let reason = UILabel()
-        reason.font = AppFont.systemSmall
-        reason.textColor = palette.ui.comment
-        reason.numberOfLines = 0
-        let name = (try? LiveDocumentSourcePath(path))?.name ?? path
-        reason.text = switch subject {
-        case .chart: String(localized: "This chart reads \(name) from the server.")
-        case .table: String(localized: "This table reads \(name) from the server.")
-        case .map: String(localized: "This map reads \(name) from the server.")
-        }
+        let reasonLabel = UILabel()
+        reasonLabel.font = AppFont.systemSmall
+        reasonLabel.textColor = palette.ui.comment
+        reasonLabel.numberOfLines = 0
+        reasonLabel.text = reason
         var configuration = UIButton.Configuration.plain()
         configuration.title = String(localized: "Load live data")
         configuration.image = UIImage(systemName: "arrow.down.circle")
@@ -949,7 +956,7 @@ final class VegaLiteFallbackCardView: UIView {
         button.accessibilityIdentifier = "liveData.gate.load"
         button.accessibilityHint = String(localized: "Reads this document's data sources from the server")
 
-        let stack = UIStackView(arrangedSubviews: [headingLabel, reason, button])
+        let stack = UIStackView(arrangedSubviews: [headingLabel, reasonLabel, button])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false

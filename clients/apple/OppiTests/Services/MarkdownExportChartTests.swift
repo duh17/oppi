@@ -235,6 +235,25 @@ struct MarkdownExportChartTests {
         }
     }
 
+    /// An HTML table the parser rewrites as a Markdown table, with a chart fence
+    /// right below it: the export prepares the chart the export view draws, so
+    /// the image shows it rather than "Loading chart…".
+    @Test func chartFenceRightBelowAnHTMLTableDrawsInTheExport() async {
+        let document = """
+        <table><tr><th>lap</th><th>pace</th></tr><tr><td>1</td><td>5.2</td></tr></table>
+        ```vega-lite
+        \(Self.inlineSpec)
+        ```
+        """
+        let view = await Self.preparedExportView(document, access: WorkspaceReads().access)
+        let charts = Self.descendants(of: view, NativeVegaLiteBlockView.self)
+        #expect(charts.count == 1, "The export view draws the fence as a chart")
+        #expect(
+            charts.allSatisfy { $0.accessibilityIdentifier == "vegaLite.chart.open" },
+            "The chart preparation drew is the one the export view shows"
+        )
+    }
+
     /// A chart and a table of a credential (an agent's dashboard over a key or
     /// env file) draw for their reader, who may read any file, but an export
     /// leaves the file out: the server refuses the export's read, and each
