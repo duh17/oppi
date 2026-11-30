@@ -100,7 +100,7 @@ final class PinPreviewStore {
             }
         case .browser(let url):
             return await page(url, key: key)
-        case .session(let id), .thread(let id), .panel(let id, _):
+        case .session(let id), .thread(let id), .panel(let id?, _, _, _):
             return checksPresence ? await session(id, api: api) : nil
         default:
             return nil

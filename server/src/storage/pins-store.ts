@@ -190,11 +190,27 @@ export function validatePinRoute(value: unknown): PinRoute {
       }
       return { kind: "files", workspace: v.workspace as string, path: path || null };
     }
-    case "panel":
-      if (!has("session", "id") || !isName(v.session) || !isName(v.id)) {
-        bad("panel pin names a session and a panel id");
+    case "panel": {
+      // An app from before view links sends, and a list written then holds, `session` and `id`
+      // alone. A pin names a session's panel or view: an app from before view links fails the
+      // whole list on a panel pin without one.
+      const legacy = has("session", "id");
+      if (
+        (!legacy && !has("session", "workspace", "id", "page")) ||
+        !isName(v.session) ||
+        !isName(v.id) ||
+        (!legacy && (v.workspace !== null || !nullable(v.page)))
+      ) {
+        bad("panel pin names a session and a panel or view id");
       }
-      return { kind: "panel", session: v.session as string, id: v.id as string };
+      return {
+        kind: "panel",
+        session: v.session as string,
+        workspace: null,
+        id: v.id as string,
+        page: legacy ? null : (v.page as string | null),
+      };
+    }
     case "read":
       if (!has("session", "url") || !isName(v.session) || !isInternalURL(v.url)) {
         bad("read pin names a session and an internal URL");
@@ -265,7 +281,10 @@ function storedPin(value: Record<string, unknown>, target: unknown): Pin | undef
   if (typeof value.createdAt !== "number") return undefined;
   try {
     const route = validatePinRoute(target);
-    if (pinRouteKey(route) !== pinRouteKey(target as PinRoute)) return undefined;
+    // A panel pin written before view links holds `session` and `id` alone: canonical once read.
+    const legacyPanel =
+      isRecord(target) && target.kind === "panel" && Object.keys(target).length === 3;
+    if (!legacyPanel && pinRouteKey(route) !== pinRouteKey(target as PinRoute)) return undefined;
     const label = validatePinLabel(value.label);
     if (label !== value.label) return undefined;
     return {

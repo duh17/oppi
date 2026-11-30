@@ -53,7 +53,10 @@ enum PaneRoute: Hashable, Sendable {
     case hostFiles(path: String?)
     case git(workspace: String, worktree: String?)
     case commit(workspace: String, sha: String)
-    case panel(session: String, id: String)
+    /// A chat's panel or a plugin view, by `id`, in its scope: a session's
+    /// (`session`, a panel or chat view beside that chat), a workspace's, or
+    /// with neither the server's. `page` is the view's page; nil is its first.
+    case panel(session: String?, id: String, workspace: String? = nil, page: String? = nil)
     /// One of a session's internal URLs (`proc://bash-3`) in the viewer: its
     /// status, facts, command, and live output.
     case read(session: String, url: String)
@@ -73,7 +76,7 @@ extension PaneRoute {
     /// it shows only there, and closes with that chat.
     var chatPanelSessionId: String? {
         switch self {
-        case .panel(let session, _), .read(let session, _): session
+        case .panel(let session?, _, _, _), .read(let session, _): session
         default: nil
         }
     }
@@ -86,6 +89,7 @@ extension PaneRoute {
         switch self {
         case .sessions(let id): id
         case .files(let id, _), .git(let id, _), .commit(let id, _), .file(.workspace(let id, _), _, _): id
+        case .panel(_, _, let id?, _): id
         case .session, .thread, .file(.session, _, _), .file(.host, _, _), .hostFiles, .panel, .read,
              .browser, .stream, .local, .unsupported: nil
         }

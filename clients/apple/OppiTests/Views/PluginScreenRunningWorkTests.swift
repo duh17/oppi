@@ -203,6 +203,32 @@ struct PluginScreenRunningWorkTests {
         await settle(screen) { self.items(in: "finished", of: screen).isEmpty }
     }
 
+    @Test("a section whose fold comes or goes gets the other header in place")
+    func foldFlipReloadsTheHeader() async throws {
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        func page(collapsed: Bool?) -> JSONValue {
+            var section: [String: JSONValue] = [
+                "id": .string("jobs"), "header": .string("Jobs"),
+                "rows": .array([.object(["kind": .string("item"), "id": .string("a"), "title": .string("lint")])]),
+            ]
+            if let collapsed { section["collapsed"] = .bool(collapsed) }
+            return .object(["title": .string("Jobs"), "sections": .array([.object(section)])])
+        }
+        screen.receive(.value(watch: "w", value: page(collapsed: nil)))
+        await settle(screen)
+        #expect(header("jobs", of: screen) == nil, "a section without a fold has the plain heading")
+
+        screen.receive(.value(watch: "w", value: page(collapsed: false)))
+        await settle(screen) { self.header("jobs", of: screen) != nil }
+        #expect(header("jobs", of: screen)?.accessibilityValue == "Expanded")
+
+        screen.receive(.value(watch: "w", value: page(collapsed: nil)))
+        await settle(screen) { self.header("jobs", of: screen) == nil }
+        #expect(type(of: try #require(headerView("jobs", of: screen))) == UICollectionViewListCell.self)
+    }
+
     @Test("an item's detail opens in place under it, one step in, from its chevron")
     func detailOpensInPlace() async throws {
         let screen = screen()

@@ -126,6 +126,8 @@ final class ChatViewController: UIViewController {
     let reviewComments = ChatReviewCommentsController()
     let outlineAvailability = ChatTimelineOutlineAvailability()
     let shareReview = ShareSessionRedactionReview()
+    /// This chat's views, their pills by the composer (`followChatViews`).
+    let chatViews = ChatViewIndex()
     let model: ChatScreenModel
 
     let timeline = ChatTimelineController()

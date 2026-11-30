@@ -338,6 +338,8 @@ export default definePlugin({
 - **Its switch.** A chat view shows while its plugin's extension is on and lists the chat's runtime in `runtimes`: a chat in a sandbox workspace runs `sandbox`. It does not wait for a session to select the extension.
 - `oppi view show oppi.chat --scope session:<id>` prints a chat's pills, and `oppi view show <view id> --scope session:<id>` one view. A unique prefix of the session id works too.
 - The chat draws its pills from its index, a page the server serves per chat; an app from before chat views shows none.
+- **In the app.** The pill sits in the strip above the composer with the chat's other pills and shows the summary's title, symbol, status word and tone, a count from `since`, and `progress` as a percentage. Only the count moves. The drawer holds the view's page as any page draws, sized by `size`. Its **…** menu has **Open in Side Pane** and **Pin**, both of which use the view's link.
+- **Links.** `oppi://panel?session=<id>&id=<view>` opens a chat's view beside that chat. Without `session`, `oppi://panel?id=<view>` opens a server view in a pane, and `&workspace=<id>` opens one workspace's view. `&page=<path>` opens a page other than the first. A pin names a chat's view.
 
 ## Stream a tool's work live
 

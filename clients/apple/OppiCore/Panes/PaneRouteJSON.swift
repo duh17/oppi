@@ -7,7 +7,7 @@ import Foundation
 /// `.unsupported` route has no link and does not encode.
 extension PaneRoute: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, id, workspace, worktree, origin, session, path, line, sha, url, name
+        case kind, id, workspace, worktree, origin, session, path, line, sha, url, name, page
     }
 
     init(from decoder: any Decoder) throws {
@@ -31,7 +31,11 @@ extension PaneRoute: Codable {
         case "files": self = .files(workspace: try string(.workspace), path: try optional(.path))
         case "git": self = .git(workspace: try string(.workspace), worktree: try optional(.worktree))
         case "commit": self = .commit(workspace: try string(.workspace), sha: try string(.sha))
-        case "panel": self = .panel(session: try string(.session), id: try string(.id))
+        case "panel":
+            self = .panel(
+                session: try optional(.session), id: try string(.id),
+                workspace: try optional(.workspace), page: try optional(.page)
+            )
         case "read": self = .read(session: try string(.session), url: try string(.url))
         case "browser":
             guard let url = URL(string: try string(.url)) else {
@@ -87,10 +91,12 @@ extension PaneRoute: Codable {
             try c.encode("commit", forKey: .kind)
             try c.encode(workspace, forKey: .workspace)
             try c.encode(sha, forKey: .sha)
-        case .panel(let session, let id):
+        case .panel(let session, let id, let workspace, let page):
             try c.encode("panel", forKey: .kind)
-            try c.encode(session, forKey: .session)
+            try nullable(session, .session)
+            try nullable(workspace, .workspace)
             try c.encode(id, forKey: .id)
+            try nullable(page, .page)
         case .read(let session, let url):
             try c.encode("read", forKey: .kind)
             try c.encode(session, forKey: .session)

@@ -135,7 +135,7 @@ final class PaneLeafStateViewController: UIViewController {
         }
         let sessionId: String
         switch entry.route {
-        case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _): sessionId = id
+        case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _): sessionId = id
         default: return
         }
         let serverId = entry.serverId

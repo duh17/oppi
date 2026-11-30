@@ -101,7 +101,9 @@
         "target": {
           "kind": "panel",
           "session": "2f6c1a9e-session",
-          "id": "subagents"
+          "workspace": null,
+          "id": "subagents",
+          "page": null
         },
         "createdAt": 1794384780000,
         "status": "ok"
@@ -290,7 +292,9 @@
         "target": {
           "kind": "panel",
           "session": "2f6c1a9e-session",
-          "id": "subagents"
+          "workspace": null,
+          "id": "subagents",
+          "page": null
         },
         "createdAt": 1794384780000,
         "status": "ok"
@@ -460,7 +464,9 @@
           "target": {
             "kind": "panel",
             "session": "2f6c1a9e-session",
-            "id": "subagents"
+            "workspace": null,
+            "id": "subagents",
+            "page": null
           },
           "createdAt": 1794384780000,
           "status": "ok"

@@ -170,9 +170,9 @@ extension ChatViewController {
             case .linkedFile(let target)?:
                 model.panel = nil
                 openLinkedFileOverChat(target)
-            case .panel(let surfaceId)?:
+            case .panel(let id, let page)?:
                 model.panel = nil
-                Router.push(makeExtensionPanel(surfaceId, closes: false), from: self)
+                Router.push(makePanelScreen(id, page: page, closes: false), from: self)
             case .read(let url)?:
                 model.panel = nil
                 Router.push(makeInternalURLViewer(url, closes: false), from: self)
@@ -199,8 +199,8 @@ extension ChatViewController {
     /// surface; Outline, Context, Share and readers have none.
     private func paneEntry(for panel: ChatPanel) -> PaneStackEntry? {
         guard let serverId = connection.currentServerId ?? serverIdHint else { return nil }
-        if case .panel(let surfaceId) = panel {
-            return PaneStackEntry(serverId: serverId, route: .panel(session: sessionId, id: surfaceId))
+        if case .panel(let id, let page) = panel {
+            return PaneStackEntry(serverId: serverId, route: .panel(session: sessionId, id: id, page: page))
         }
         if case .read(let url) = panel {
             return PaneStackEntry(serverId: serverId, route: .read(session: sessionId, url: url))
@@ -241,7 +241,7 @@ extension ChatViewController {
             switch route {
             case .files where opensPanelsBeside: showPanel(.files)
             case .git where opensPanelsBeside: showPanel(.git)
-            case .panel(_, let surfaceId): openExtensionPanel(surfaceId)
+            case .panel(_, let id, _, let page): openExtensionPanel(id, page: page)
             case .read(_, let url): openInternalURL(url)
             default: break
             }
@@ -255,14 +255,21 @@ extension ChatViewController {
         return layout.composableSurfaces[surfaceId]?.surface.panel
     }
 
-    /// Opens a surface's panel pane beside this chat, or full screen where
-    /// panels do not open beside.
-    func openExtensionPanel(_ surfaceId: String) {
+    /// Opens a surface's panel pane, or a chat view at `page`, beside this
+    /// chat, or full screen where panels do not open beside.
+    func openExtensionPanel(_ id: String, page: String? = nil) {
         if opensPanelsBeside {
-            showPanel(.panel(surfaceId))
+            showPanel(.panel(id, page: page))
         } else {
-            Router.push(makeExtensionPanel(surfaceId, closes: false), from: self)
+            Router.push(makePanelScreen(id, page: page, closes: false), from: self)
         }
+    }
+
+    /// A panel's screen: a chat view's page when `id` is one of this chat's
+    /// views (`isChatView`), else the extension surface's panel pane.
+    func makePanelScreen(_ id: String, page: String?, closes: Bool) -> UIViewController {
+        if isChatView(id), let screen = makeChatViewScreen(id, page: page, closes: closes) { return screen }
+        return makeExtensionPanel(id, closes: closes)
     }
 
     /// The panel pane for a surface of this chat's session. `closes`: it is
@@ -341,7 +348,7 @@ extension ChatViewController {
 
     /// The surface this chat's panel pane shows beside it, for its pill.
     var shownPanelSurfaceId: String? {
-        if case .panel(let surfaceId)? = panelBeside { return surfaceId }
+        if case .panel(let surfaceId, _)? = panelBeside { return surfaceId }
         return nil
     }
 
@@ -363,9 +370,9 @@ extension ChatViewController {
         case .reader(let target): readerPanelController(target)
         case .timeline(let target): timelinePanelController(target)
         case .linkedFile(let target): linkedFilePanelController(target)
-        case .panel(let surfaceId):
+        case .panel(let id, let page):
             panelController("The extension panel presents only while its chat is alive") {
-                $0.makeExtensionPanel(surfaceId, closes: true)
+                $0.makePanelScreen(id, page: page, closes: true)
             }
         case .read(let url):
             panelController("The internal URL viewer presents only while its chat is alive") {
@@ -380,7 +387,10 @@ extension ChatViewController {
         switch panel {
         case .files, .outline, .git, .context: .list
         case .reader, .share, .timeline, .linkedFile, .read: .reader
-        case .panel(let surfaceId): .custom(ExtensionPanelSnapshot.widths(for: panelHints(surfaceId)))
+        case .panel(let id, _):
+            .custom(isChatView(id)
+                ? ExtensionPanelSnapshot.widths(size: chatViewListing(id)?.size)
+                : ExtensionPanelSnapshot.widths(for: panelHints(id)))
         }
     }
 

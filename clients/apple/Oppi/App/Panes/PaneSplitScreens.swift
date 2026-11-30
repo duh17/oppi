@@ -93,6 +93,7 @@ enum PaneSplitScreens {
             return git
         }
         if let stream = LiveStreamScreens.screen(for: entry, root: root) { return stream }
+        if let view = PluginViewScreens.screen(for: entry, root: root, close: { actions.close(entry) }) { return view }
         if case .sessions(nil) = entry.route {
             return SessionInboxViewController(root: root)
         }

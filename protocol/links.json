@@ -303,8 +303,39 @@
       "name": "panel",
       "input": "oppi://panel?session=2f6c1a9e-session&id=subagents&server=sha256:9f86d081884c7d65",
       "server": "sha256:9f86d081884c7d65",
-      "route": { "kind": "panel", "session": "2f6c1a9e-session", "id": "subagents" },
+      "route": { "kind": "panel", "session": "2f6c1a9e-session", "workspace": null, "id": "subagents", "page": null },
       "canonical": "oppi://panel?session=2f6c1a9e-session&id=subagents&server=sha256:9f86d081884c7d65"
+    },
+    {
+      "name": "a chat view, as a chat's index links it",
+      "input": "oppi://panel?session=2f6c1a9e-session&id=example-board",
+      "server": null,
+      "route": { "kind": "panel", "session": "2f6c1a9e-session", "workspace": null, "id": "example-board", "page": null },
+      "canonical": "oppi://panel?session=2f6c1a9e-session&id=example-board"
+    },
+    {
+      "name": "a workspace's view at a page",
+      "input": "oppi://panel?page=servers/github&id=oppi.mcp&workspace=ws-1",
+      "server": null,
+      "route": { "kind": "panel", "session": null, "workspace": "ws-1", "id": "oppi.mcp", "page": "servers/github" },
+      "canonical": "oppi://panel?workspace=ws-1&id=oppi.mcp&page=servers/github"
+    },
+    {
+      "name": "a server's view: no session, no workspace",
+      "input": "oppi://panel?id=oppi.skills",
+      "server": null,
+      "route": { "kind": "panel", "session": null, "workspace": null, "id": "oppi.skills", "page": null },
+      "canonical": "oppi://panel?id=oppi.skills"
+    },
+    {
+      "name": "panel naming a session and a workspace",
+      "input": "oppi://panel?session=2f6c1a9e-session&workspace=ws-1&id=example-board",
+      "error": { "code": "conflictingOrigin" }
+    },
+    {
+      "name": "panel with page twice",
+      "input": "oppi://panel?id=oppi.mcp&page=list&page=servers",
+      "error": { "code": "duplicateParameter", "detail": "page" }
     },
     {
       "name": "panel without an id",

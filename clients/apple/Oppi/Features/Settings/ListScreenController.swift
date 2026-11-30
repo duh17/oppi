@@ -374,6 +374,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     private let listEndsAtKeyboard: Bool
     private let dismissesKeyboardOnDrag: Bool
     private var appliedThemeID: ThemeID?
+    /// Whether the page paints the theme's background behind its cards. A page another surface
+    /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
+    var paintsBackground = true
     private var changedRows = ChangedRows<ListSlot<Section, Item>>()
     private var models: [Section: ListSection<Section, Item>] = [:]
     /// Counts `updateProperties()` passes: the default `inputs(of:)` key differs
@@ -830,7 +833,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// clear so the theme's `bg` shows behind the cards.
     private func applyTheme(_ themeID: ThemeID) {
         view.overrideUserInterfaceStyle = themeID.preferredColorScheme == .light ? .light : .dark
-        let bg = themeID.palette.ui.bg
+        let bg = paintsBackground ? themeID.palette.ui.bg : .clear
         view.backgroundColor = bg
         collectionView.backgroundColor = bg
     }
@@ -945,7 +948,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             return
         }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(
-            state, palette: themeID.palette, background: themeID.palette.ui.bg
+            state, palette: themeID.palette, background: paintsBackground ? themeID.palette.ui.bg : .clear
         )
     }
 
@@ -953,6 +956,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
 
     private func applySnapshot(_ sections: [ListSection<Section, Item>], themeID: ThemeID) {
         guard let dataSource else { return }
+        let previous = models
         models = Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Section, ListSlot<Section, Item>>()
         for section in sections {
@@ -968,6 +972,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             AnyHashable([AnyHashable(themeID), inputs(of: slot)])
         }
         snapshot.reconfigureItems(changed.filter(shown.contains))
+        // A header's class is picked when it is dequeued (`installDataSource`): a shown section
+        // whose fold comes or goes is reloaded, so its header is dequeued again as the other one.
+        let shownSections = Set(dataSource.snapshot().sectionIdentifiers)
+        let flipped = sections.filter { section in
+            shownSections.contains(section.id)
+                && previous[section.id].map { ($0.fold == nil) != (section.fold == nil) } == true
+        }
+        if !flipped.isEmpty { snapshot.reloadSections(flipped.map(\.id)) }
         dataSource.apply(snapshot, animatingDifferences: animatesUpdates)
         // Headings are not rows, so a reconfigure does not reach them. They are
         // redrawn in place: reloading the section would rebuild its rows and
@@ -1040,8 +1052,8 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             self?.configureSupplementary(view, kind: kind, at: indexPath)
         }
         // A folding section's header is its own class, so every other header stays the plain
-        // heading it was. A section keeps the header it was dequeued with until it scrolls away:
-        // a page decides a section's fold once (a plugin page by the server's `collapsed`).
+        // heading it was. A section whose fold comes or goes is reloaded (`applySnapshot`), so
+        // its header is dequeued again as the other class.
         let foldHeader = UICollectionView.SupplementaryRegistration<ListHeaderCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, kind, indexPath in
             self?.configureSupplementary(view, kind: kind, at: indexPath)
         }

@@ -352,276 +352,6 @@ extension Optional where Wrapped == String {
     var trimmedNonEmpty: String? { self?.trimmedNonEmpty }
 }
 
-private struct ExtensionSurfaceHeaderText {
-    let title: String
-    let subtitle: String?
-
-    init(title rawTitle: String, statusText rawStatusText: String?) {
-        let title = rawTitle.trimmedNonEmpty ?? "Extension"
-        guard let statusText = rawStatusText.trimmedNonEmpty else {
-            self.title = title
-            self.subtitle = nil
-            return
-        }
-        if statusText.hasExtensionSurfaceWordPrefix(title) {
-            self.title = statusText
-            self.subtitle = nil
-        } else {
-            self.title = title
-            self.subtitle = statusText
-        }
-    }
-}
-
-private enum ExtensionSurfaceStripEntry: Equatable {
-    case title(String)
-    case status(id: String, key: String, text: String)
-    case native(ExtensionNativeSurfaceState, statusText: String?)
-    case widget(ExtensionWidgetState, statusText: String?, titleOverride: String?)
-    case messageQueue(steeringCount: Int, followUpCount: Int, photoCount: Int, fileCount: Int)
-    /// A composable (v2) surface: the pill is its header, the drawer its cards.
-    case composable(ExtensionComposableSurfaceState)
-
-    var id: String {
-        switch self {
-        case .title: "title"
-        case .status(let id, _, _): "status:\(id)"
-        case .native(let nativeSurface, _): "native:\(nativeSurface.key)"
-        case .widget(let widget, _, _): "widget:\(widget.key)"
-        case .messageQueue: "message-queue"
-        case .composable(let entry): "composable:\(entry.surface.id)"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .title(let title):
-            return title
-        case .status(_, let key, _):
-            return key
-        case .native(let nativeSurface, _):
-            let title = nativeSurface.surface.presentation.title?.trimmedNonEmpty
-            return title ?? nativeSurface.key.trimmedNonEmpty ?? "Extension"
-        case .widget(let widget, let statusText, let titleOverride):
-            let rawTitle = titleOverride?.trimmedNonEmpty ?? widget.key.trimmedNonEmpty ?? "Extension widget"
-            return ExtensionSurfaceHeaderText(title: rawTitle, statusText: statusText).title
-        case .composable(let entry):
-            let header = entry.surface.header.title.trimmedNonEmpty
-            return header ?? entry.surface.title.trimmedNonEmpty ?? "Extension"
-        case .messageQueue:
-            return "Message Queue"
-        }
-    }
-
-    var subtitle: String? {
-        switch self {
-        case .title:
-            return nil
-        case .status(_, _, let text):
-            return text.trimmedNonEmpty
-        case .native(let nativeSurface, let statusText):
-            return statusText?.trimmedNonEmpty
-                ?? nativeSurface.surface.presentation.subtitle?.trimmedNonEmpty
-                ?? Self.nativePreviewText(nativeSurface.surface)
-        case .widget(let widget, let statusText, let titleOverride):
-            let rawTitle = titleOverride?.trimmedNonEmpty ?? widget.key.trimmedNonEmpty ?? "Extension widget"
-            let header = ExtensionSurfaceHeaderText(title: rawTitle, statusText: statusText)
-            if let subtitle = header.subtitle {
-                return subtitle
-            }
-            return widget.lines
-                .map { ANSIParser.strip($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first { !$0.isEmpty && $0 != header.title }
-        case .composable(let entry):
-            // A failure speaks in the pill: the card that failed supplies the words, so the strip
-            // carries the reason without promoting extension output into the timeline.
-            if let failure = Self.composableFailureText(entry.surface) { return failure }
-            return entry.surface.header.subtitle.trimmedNonEmpty
-        case .messageQueue(let steeringCount, let followUpCount, _, _):
-            return MessageQueueAttachmentPresentation.countSubtitle(
-                steeringCount: steeringCount,
-                followUpCount: followUpCount
-            )
-        }
-    }
-
-    static func composableFailureText(_ surface: ExtensionUISurface) -> String? {
-        for section in surface.sections {
-            guard let base = section.base, base.state.kind == "failure" else { continue }
-            return base.state.message.trimmedNonEmpty
-                ?? base.state.title.trimmedNonEmpty
-                ?? base.header.title.trimmedNonEmpty
-        }
-        return nil
-    }
-
-    var mediaSubtitle: String? {
-        guard case .messageQueue(_, _, let photoCount, let fileCount) = self else { return nil }
-        return MessageQueueAttachmentPresentation.mediaHint(photoCount: photoCount, fileCount: fileCount)
-    }
-
-    var kindLabel: String {
-        switch self {
-        case .title: "title"
-        case .status: "status"
-        case .native: "surface"
-        case .widget: "widget"
-        case .messageQueue: "queue"
-        case .composable: "surface"
-        }
-    }
-
-    /// The strip draws the surface's own pill line instead of the title and subtitle.
-    var hasComposedPill: Bool {
-        guard case .composable(let composable) = self else { return false }
-        return composable.surface.pill != nil && Self.composableFailureText(composable.surface) == nil
-    }
-
-    var identifierSuffix: String {
-        switch self {
-        case .title(let title): "title-\(title.extensionAccessibilityIdentifierComponent)"
-        case .status(_, let key, _): "status-\(key.extensionAccessibilityIdentifierComponent)"
-        case .native(let nativeSurface, _): nativeSurface.surface.id.extensionAccessibilityIdentifierComponent
-        case .widget(let widget, _, _): widget.key.extensionAccessibilityIdentifierComponent
-        case .messageQueue: "message-queue"
-        case .composable(let entry):
-            "surface-\(ExtensionSurfaceIdentity.key(entry.surface.id))"
-        }
-    }
-
-    var stateTone: ExtensionSurfaceStripTone {
-        switch self {
-        case .native(let nativeSurface, _): Self.nativeTone(nativeSurface.surface)
-        case .composable(let entry): Self.composableTone(entry.surface)
-        case .widget, .status: .accent
-        case .messageQueue(let steeringCount, let followUpCount, _, _):
-            steeringCount + followUpCount > 0 ? .success : .neutral
-        case .title: .neutral
-        }
-    }
-
-    var leadingSystemImage: String? {
-        if case .messageQueue = self { return "text.append" }
-        return nil
-    }
-
-    /// The surface id a panel pane shows this entry by (`PaneRoute.panel`): a native or
-    /// composable surface; nil for an entry that is not a surface.
-    var panelSurfaceId: String? {
-        switch self {
-        case .native(let nativeSurface, _): nativeSurface.surface.id
-        case .composable(let entry): entry.surface.id
-        case .title, .status, .widget, .messageQueue: nil
-        }
-    }
-
-    /// The surface's pill opens its pane, with no drawer (`placement.kind: "panel"`).
-    var opensPanel: Bool {
-        guard case .composable(let entry) = self else { return false }
-        return entry.surface.placement.opensPanel
-    }
-
-    /// Native surfaces and terminal widgets open full screen on a double tap. A composable
-    /// drawer holds controls, so it offers a button once its body outgrows the cap instead.
-    var supportsFullScreen: Bool {
-        switch self {
-        case .native, .widget: true
-        case .title, .status, .messageQueue, .composable: false
-        }
-    }
-
-    private static func nativePreviewText(_ surface: ExtensionUINativeSurface) -> String? {
-        for block in surface.nativeDisplayBlocks {
-            switch block {
-            case .activityList(_, let rows):
-                if let row = rows.first {
-                    return row.subtitle?.trimmedNonEmpty ?? row.detail?.trimmedNonEmpty ?? row.title.trimmedNonEmpty
-                }
-            case .text(_, let spans):
-                let text = spans.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { return text }
-            case .markdown(_, let markdown):
-                if let text = markdown.trimmedNonEmpty { return text }
-            case .progress(_, let label, let value, let indeterminate):
-                if let label = label?.trimmedNonEmpty { return label }
-                if indeterminate == true { return "In progress" }
-                if let fraction = ExtensionNativeBlockPresentation.normalizedProgress(value) {
-                    return "\(Int((fraction * 100).rounded()))%"
-                }
-            case .section(_, let title, let subtitle, _):
-                if let subtitle = subtitle?.trimmedNonEmpty { return subtitle }
-                if let title = title?.trimmedNonEmpty { return title }
-            case .terminal(_, let lines, _):
-                let text = lines.first?.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                if let text, !text.isEmpty { return text }
-            case .code(_, let language, _):
-                return language?.trimmedNonEmpty ?? "Code"
-            case .table(_, let columns, let rows, _):
-                if let first = columns.first?.trimmedNonEmpty { return first }
-                return rows.isEmpty ? "Table" : "\(rows.count) rows"
-            case .chart(_, let kind, let title, let labels, _, _):
-                return title?.trimmedNonEmpty ?? "\(kind) · \(labels.count)"
-            case .divider, .spacer, .unsupported:
-                continue
-            }
-        }
-        return surface.fallbackDisplayLines.first?.trimmedNonEmpty
-    }
-
-    /// A failure is the danger tone whatever the cards declared; otherwise the first card's tone
-    /// carries the surface's urgency.
-    private static func composableTone(_ surface: ExtensionUISurface) -> ExtensionSurfaceStripTone {
-        if composableFailureText(surface) != nil { return .danger }
-        for section in surface.sections {
-            guard let base = section.base else { continue }
-            switch ExtensionSurfaceTone(raw: base.tone) {
-            case .danger: return .danger
-            case .warning: return .warning
-            case .success: return .success
-            case .accent: return .accent
-            case .neutral: continue
-            }
-        }
-        return .accent
-    }
-
-    private static func nativeTone(_ surface: ExtensionUINativeSurface) -> ExtensionSurfaceStripTone {
-        // Rows of lists at the top level and inside sections.
-        func rows(_ blocks: [ExtensionUINativeBlock]) -> [ExtensionUIActivityRow] {
-            blocks.flatMap { block -> [ExtensionUIActivityRow] in
-                switch block {
-                case .activityList(_, let rows): rows
-                case .section(_, _, _, let children): rows(children.compactMap(\.nativeDisplayBlock))
-                default: []
-                }
-            }
-        }
-        let rows = rows(surface.nativeDisplayBlocks)
-        let tones = Set(rows.map { ExtensionNativeBlockPresentation.activityTone($0.state) })
-        // The strip shows the most urgent row state; inactive and unknown rows leave it accent.
-        let priority: [(ExtensionNativeBlockPresentation.ActivityTone, ExtensionSurfaceStripTone)] = [
-            (.error, .danger), (.warning, .warning), (.running, .running), (.queued, .queued), (.success, .success),
-        ]
-        return priority.first { tones.contains($0.0) }?.1 ?? .accent
-    }
-}
-
-private enum ExtensionSurfaceStripTone {
-    case neutral, accent, running, queued, success, warning, danger
-
-    func color(_ palette: ThemePalette) -> UIColor {
-        switch self {
-        case .neutral: palette.comment
-        case .accent: palette.cyan
-        case .running: palette.blue
-        case .queued: palette.purple
-        case .success: palette.green
-        case .warning: palette.orange
-        case .danger: palette.red
-        }
-    }
-}
-
 private extension ExtensionSurfacePlacementGroup {
     var accessibilityIdentifierComponent: String {
         switch self {
@@ -885,6 +615,11 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
     private var bodyLabel: UILabel?
     private var statusKeyLabel: UILabel?
     private var messageQueue: MessageQueueView?
+    /// A chat view's page.
+    private var chatViewBody: ChatViewDrawerBody?
+    /// A chat view's menu: Open in Side Pane, and Pin.
+    private let menuButton = MinimumHitTargetButton(type: .custom)
+    private var shownChatView: ChatViewPill?
     private var adoptedWidth: CGFloat = 0
     var onCollapse: (() -> Void)?
 
@@ -913,7 +648,12 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         fullScreenButton.isHidden = !entry.supportsFullScreen
         fullScreenButton.accessibilityIdentifier = "extension.strip.fullScreen.\(placementID)"
         fullScreenButton.addAction(UIAction { [weak self] _ in self?.openFullScreen() }, for: .touchUpInside)
-        let header = UIStackView(arrangedSubviews: [titles, fullScreenButton, collapseButton])
+        menuButton.layer.cornerRadius = 16
+        menuButton.showsMenuAsPrimaryAction = true
+        menuButton.accessibilityIdentifier = "chatView.drawer.menu"
+        menuButton.accessibilityLabel = String(localized: "More")
+        if case .chatView = entry {} else { menuButton.isHidden = true }
+        let header = UIStackView(arrangedSubviews: [titles, menuButton, fullScreenButton, collapseButton])
         header.axis = .horizontal
         header.alignment = .top
         header.spacing = 10
@@ -923,8 +663,10 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             collapseButton.widthAnchor.constraint(equalToConstant: 32),
             collapseButton.heightAnchor.constraint(equalToConstant: 32),
             fullScreenButton.heightAnchor.constraint(equalToConstant: 32),
+            menuButton.widthAnchor.constraint(equalToConstant: 32),
+            menuButton.heightAnchor.constraint(equalToConstant: 32),
         ])
-        for button in [fullScreenButton, collapseButton] {
+        for button in [menuButton, fullScreenButton, collapseButton] {
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -982,7 +724,17 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             queue.onOpenContextItem = { [weak self] item, sourceView in self?.openQueuedPlace(item, from: sourceView) }
             messageQueue = queue
             stack.addArrangedSubview(queue)
+        case .chatView:
+            let body = ChatViewDrawerBody()
+            chatViewBody = body
+            stack.addArrangedSubview(body)
         }
+    }
+
+    /// Leaving the strip: a chat view's page leaves the chat with it.
+    override func willMove(toSuperview newSuperview: UIView?) {
+        super.willMove(toSuperview: newSuperview)
+        if newSuperview == nil { chatViewBody?.unmount() }
     }
 
     private static func subtleInset(_ content: UIView, padding: CGFloat) -> UIView {
@@ -1031,6 +783,9 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         buttonConfiguration.background.cornerRadius = 16
         buttonConfiguration.contentInsets = .zero
         collapseButton.configuration = buttonConfiguration
+        var menuConfiguration = buttonConfiguration
+        menuConfiguration.image = UIImage.scaledSymbol("ellipsis", style: .caption1, weight: .bold, color: palette.ui.comment)
+        menuButton.configuration = menuConfiguration
         let opensBeside = actions.readerOpensBeside
         let iconOnly = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fullScreenSymbol = opensBeside ? "sidebar.trailing" : "arrow.up.left.and.arrow.down.right"
@@ -1103,6 +858,13 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
                 themeID: themeID,
                 onAction: { [weak self] intent in self?.actions.sendAction?(intent) }
             )
+        case .chatView(let pill, _):
+            let host = actions.chatViews
+            // Its items read the pins when it opens; built again only for a new pill, so a tick of
+            // the strip's clock never replaces an open menu.
+            if menuButton.menu == nil || shownChatView != pill { menuButton.menu = host?.menu(pill) }
+            shownChatView = pill
+            chatViewBody?.apply(pill, host: host) { [weak self] in self?.onCollapse?() }
         case .title(let title):
             bodyLabel?.text = title
         case .status(_, let key, let text):
@@ -1179,7 +941,7 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
                 sendAction: actions.sendAction, server: actions.server, openURL: actions.onOpenURL,
                 sessionMenu: actions.sessionMenu
             )))
-        case .title, .status, .messageQueue:
+        case .title, .status, .messageQueue, .chatView:
             break
         }
     }
@@ -1227,6 +989,10 @@ final class ExtensionSurfacePanelView: UIView {
         /// The surface the chat's panel pane shows: its pill draws selected, and a tap on it
         /// focuses the pane instead of opening the drawer.
         var paneSurfaceId: String?
+        /// The chat's views (`ChatViewIndex`), after its surfaces, in the index's order.
+        var chatViews: [ChatViewPill] = []
+        /// The chat views whose pill opens the pane beside the chat rather than the drawer.
+        var chatViewsOpeningPane: Set<String> = []
     }
 
     let placement: ExtensionSurfacePlacementGroup
@@ -1247,6 +1013,8 @@ final class ExtensionSurfacePanelView: UIView {
     var openDrawerHeight: CGFloat { drawerSlot.isHidden ? 0 : drawerSlot.frame.height + stack.spacing }
     private var lastCollapseRequestID: Int?
     private var lastContent: Content?
+    /// The strip's one clock: it runs once a second while a chat view's pill counts, in the window.
+    private var clock: Timer?
 
     init(placement: ExtensionSurfacePlacementGroup, actions: ExtensionSurfaceDrawerActions) {
         self.placement = placement
@@ -1357,6 +1125,7 @@ final class ExtensionSurfacePanelView: UIView {
         }
         arranged.append(contentsOf: trailingViews)
         pills = keptPills
+        updateClock()
         if !stripRow.arrangedSubviews.elementsEqual(arranged, by: ===) {
             for view in stripRow.arrangedSubviews where !arranged.contains(where: { $0 === view }) {
                 view.removeFromSuperview()
@@ -1394,6 +1163,29 @@ final class ExtensionSurfacePanelView: UIView {
 
     private func toggle(_ id: String) {
         setExpanded(expandedEntryID == id ? nil : id)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateClock()
+    }
+
+    /// A chat view's count is text: the strip draws its pills again once a second while one
+    /// counts and the strip is in the window, and never otherwise.
+    private func updateClock() {
+        let counts = window != nil && lastContent?.chatViews.contains { $0.since != nil } == true
+        guard counts != (clock != nil) else { return }
+        clock?.invalidate()
+        clock = nil
+        guard counts else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let lastContent = self.lastContent else { return }
+                self.apply(lastContent)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
     }
 
     /// A surface's composed pill, unless a card failed: a failure's own words are what the strip
@@ -1467,6 +1259,11 @@ final class ExtensionSurfacePanelView: UIView {
         result.append(contentsOf: surface.composableSurfaceEntries(in: placement).map {
             .composable($0)
         })
+        if placement == .aboveEditor {
+            result.append(contentsOf: content.chatViews.map {
+                .chatView($0, opensInPane: content.chatViewsOpeningPane.contains($0.id))
+            })
+        }
         if let messageQueue = content.messageQueue, messageQueue.hasVisibleEntry {
             let media = MessageQueueAttachmentPresentation.mediaCounts(in: messageQueue.queue)
             result.append(.messageQueue(

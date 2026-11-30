@@ -28,7 +28,17 @@ export type PinRoute =
   | { kind: "file"; origin: "session"; session: string; path: string; line: number | null }
   | { kind: "files"; workspace: string; path: string | null }
   | { kind: "files"; origin: "host"; path: string | null }
-  | { kind: "panel"; session: string; id: string }
+  /**
+   * A chat's panel or a plugin view: a session's, a workspace's, or with neither the server's.
+   * `page` is the view's page, `null` its first. A pin names a session's (`validatePinRoute`).
+   */
+  | {
+      kind: "panel";
+      session: string | null;
+      workspace: string | null;
+      id: string;
+      page: string | null;
+    }
   /** A session's internal URL in the app's viewer (`proc://bash-3`). */
   | { kind: "read"; session: string; url: string }
   | { kind: "browser"; url: string }

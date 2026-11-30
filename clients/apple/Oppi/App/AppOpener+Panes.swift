@@ -11,7 +11,8 @@ import Foundation
 // session it must look up, content behind a scoped lock) opens as the entry's
 // leaf state (`PaneLeafStateViewController`), which turns into the content
 // when it can. A panel opens beside its session's chat
-// (`ScenePanes.openPanel`). A browser link needs no server, so it never
+// (`ScenePanes.openPanel`); a view beside no chat is side content
+// (`PluginViewScreens`). A browser link needs no server, so it never
 // switches one; with no server at all it opens as a tapped web link does.
 extension AppOpener {
     func performPane(_ link: PaneLink, sourceServerID: String?, generation: UInt64) async -> AppOpenOutcome {
@@ -78,6 +79,7 @@ extension AppOpener {
         let kind: PaneContentKind? = switch link.route {
         case .git, .commit: .git
         case .stream: .stream
+        case .panel(nil, _, _, _): .view
         default:
             switch PaneEntries.element(for: entry, coordinator: coordinator) {
             case .workspace?: .sessions

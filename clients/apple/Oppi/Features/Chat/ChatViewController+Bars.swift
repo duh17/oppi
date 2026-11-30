@@ -925,8 +925,9 @@ enum ChatPanel: Hashable {
     case timeline(ChatTimelinePanelTarget)
     /// A file this chat's text links to.
     case linkedFile(WorkspaceLinkedFileNavTarget)
-    /// An extension surface's panel pane, by surface id (`PaneRoute.panel`).
-    case panel(String)
+    /// An extension surface's panel pane, by surface id, or a chat view at a page (nil: its
+    /// first), by view id (`PaneRoute.panel`).
+    case panel(String, page: String? = nil)
     /// One of the session's internal URLs in the viewer (`PaneRoute.read`).
     case read(String)
 }

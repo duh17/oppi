@@ -18,7 +18,8 @@ enum PaneLinkError: Error, Hashable, Sendable {
     /// A fragment where none is allowed, user-info, or a port.
     case unexpectedComponent(String)
     /// A file link naming more than one of `workspace`, `host` and `session`,
-    /// or a files link naming both `workspace` and `host`.
+    /// a files link naming both `workspace` and `host`, or a panel link
+    /// naming both `session` and `workspace`.
     case conflictingOrigin
 }
 
@@ -108,10 +109,12 @@ enum PaneLinkCodec {
         case .commit(let workspace, let sha):
             path = "git/commit/" + escape(sha, allowingSlash: false)
             query.append(("workspace", workspace))
-        case .panel(let session, let id):
+        case .panel(let session, let id, let workspace, let page):
             path = "panel"
-            query.append(("session", session))
+            if let session { query.append(("session", session)) }
+            if let workspace { query.append(("workspace", workspace)) }
             query.append(("id", id))
+            if let page { query.append(("page", page)) }
         case .read(let session, let url):
             path = "read"
             query.append(("session", session))
@@ -161,7 +164,7 @@ enum PaneLinkCodec {
         case "browser": ["url"]
         case "read": ["session", "url"]
         case "stream": []
-        default: ["session", "id"]
+        default: ["session", "workspace", "id", "page"]
         }
         var values: [String: String] = [:]
         var seen: Set<String> = []
@@ -224,8 +227,10 @@ enum PaneLinkCodec {
             }
         default:
             guard path.isEmpty else { return .failure(.unexpectedPath) }
-            route = required("session").flatMap { session in
-                required("id").map { .panel(session: session, id: $0) }
+            // One scope: a session's, a workspace's, or with neither the server's.
+            guard values["session"] == nil || values["workspace"] == nil else { return .failure(.conflictingOrigin) }
+            route = required("id").map {
+                .panel(session: values["session"], id: $0, workspace: values["workspace"], page: values["page"])
             }
         }
         return route.map { PaneLink(server: values["server"], route: $0) }

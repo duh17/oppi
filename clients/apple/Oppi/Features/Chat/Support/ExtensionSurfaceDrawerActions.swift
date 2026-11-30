@@ -28,6 +28,8 @@ struct ExtensionSurfaceDrawerActions {
     var focusPanel: (() -> Void)?
     /// The chat's server, where a surface's tiles read and open their places.
     var server: ExtensionSurfaceServer?
+    /// The chat's views: the page a chat view's drawer hosts, and its menu.
+    var chatViews: ChatViewDrawerHost?
 }
 
 /// A menu's items as accessibility actions: the same items run the same owner actions, so assistive

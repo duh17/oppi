@@ -72,7 +72,13 @@ export function buildPinsList(): PinsResponse {
       { id: "pin_WebDocs00013", target: docs, createdAt: 1794384720000, status: "ok" },
       {
         id: "pin_Subagents014",
-        target: { kind: "panel", session: "2f6c1a9e-session", id: "subagents" },
+        target: {
+          kind: "panel",
+          session: "2f6c1a9e-session",
+          workspace: null,
+          id: "subagents",
+          page: null,
+        },
         createdAt: 1794384780000,
         status: "ok",
       },

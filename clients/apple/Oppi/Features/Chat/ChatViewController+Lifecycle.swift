@@ -337,6 +337,7 @@ extension ChatViewController {
         updateTopBarTip()
         updateAttachedLeaf()
         openPendingPanel()
+        followChatViews()
         updateModals()
         canvasAnchor.destination = canvasDestination
         canvasAnchor.reviewCommentSelectionRouter = reviewCommentSelectionRouter
@@ -629,6 +630,7 @@ extension ChatViewController {
 
     private func handleDisappear() {
         hasAppeared = false
+        chatViews.stop()
         // Off screen, the hint gives its claim back; the next appearance
         // decides again (`updateTopBarTip`).
         topBarTip.stop()

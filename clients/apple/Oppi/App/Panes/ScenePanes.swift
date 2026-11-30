@@ -565,7 +565,7 @@ final class ScenePanes {
 
     private func workspaceId(of entry: PaneStackEntry) -> String? {
         switch entry.route {
-        case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _):
+        case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _):
             sessionWorkspaceId(id, serverId: entry.serverId)
         case .local(let token): PaneLocalScreen(token)?.workspaceId
         default: entry.route.workspaceId
@@ -1083,7 +1083,7 @@ final class ScenePanes {
             var leaf = leaf
             leaf.stack = leaf.stack.map { entry in
                 let sessionId: String? = switch entry.route {
-                case .session(let id), .file(.session(let id), _, _), .panel(let id, _), .read(let id, _): id
+                case .session(let id), .file(.session(let id), _, _), .panel(let id?, _, _, _), .read(let id, _): id
                 default: nil
                 }
                 guard let sessionId,

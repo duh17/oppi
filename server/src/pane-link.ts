@@ -202,7 +202,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   file: ["workspace", "worktree", "host", "session", "path"],
   files: ["workspace", "host", "path"],
   browser: ["url"],
-  panel: ["session", "id"],
+  panel: ["session", "workspace", "id", "page"],
   read: ["session", "url"],
 };
 
@@ -278,10 +278,13 @@ function decodeStrict(
         : fail("invalidValue", "url");
     }
     default: {
-      const session = required("session");
-      if (!session) return fail("missing", "session");
+      // One scope: a session's, a workspace's, or with neither the server's.
+      const session = values.get("session") ?? null;
+      const workspace = values.get("workspace") ?? null;
+      if (session !== null && workspace !== null) return fail("conflictingOrigin");
       const id = required("id");
-      return id ? ok({ kind: "panel", session, id }) : fail("missing", "id");
+      if (!id) return fail("missing", "id");
+      return ok({ kind: "panel", session, workspace, id, page: values.get("page") ?? null });
     }
   }
 }

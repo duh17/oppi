@@ -1,0 +1,75 @@
+import Foundation
+
+// Chat views: plugin views about one chat, each listed by its composer as a pill. A durable chat's
+// index is one plugin page (`oppi.chat` in `session:<id>`, `protocol/screens.json` `chatIndex`): an
+// `item` per view live in that chat, made from the view's `summary`, whose `link` opens the view.
+// The app reads only that page and the link, never a view's id, so every chat view takes one path.
+
+enum ChatViews {
+    /// The index's entry and page, watched on `WS /screens/stream` in the chat's scope.
+    static let indexEntry = "oppi.chat"
+    static let indexPage = "list"
+
+    /// The screens scope of one chat: its index and each of its views are watched in it.
+    static func scope(sessionId: String) -> String { "session:\(sessionId)" }
+
+    /// One pill per item of `page` that draws as itself and links a view of chat `sessionId`
+    /// (`oppi://panel?session=<id>&id=<view>`), in the index's order. Any other row is not a view
+    /// this chat can open, so it has no pill.
+    static func pills(in page: PluginScreenPage, sessionId: String) -> [ChatViewPill] {
+        page.sections.flatMap(\.rows).compactMap { row in
+            guard row.kind == "item", row.drawsAsItself, let title = row.title,
+                  let text = row.link, let url = URL(string: text),
+                  case .success(let link)? = PaneLinkCodec.decode(url), link.server == nil,
+                  case .panel(let session?, let id, .none, let page) = link.route, session == sessionId else { return nil }
+            return ChatViewPill(
+                id: id, page: page, title: title, symbol: row.symbol, status: row.status,
+                since: row.since, progress: row.progress
+            )
+        }
+    }
+}
+
+/// One chat view's pill, from its index item: the view's summary.
+struct ChatViewPill: Equatable, Hashable, Sendable {
+    /// The view's id, as its link names it.
+    let id: String
+    /// The page the link opens; nil is the view's first.
+    var page: String?
+    let title: String
+    /// An SF Symbol from the server's allow-list.
+    var symbol: String?
+    /// The status word and its tone (`secondary`, `accent`, `success`, `warning`, `danger`).
+    var status: PluginScreenRow.Status?
+    /// Running work's start, epoch milliseconds: the pill counts up from it while it shows.
+    var since: Double?
+    /// Running work's progress, 0 to 1, shown as a percentage.
+    var progress: Double?
+
+    /// The view's route beside chat `sessionId` (`oppi://panel`): its pane, its pin.
+    func route(sessionId: String) -> PaneRoute {
+        .panel(session: sessionId, id: id, page: page)
+    }
+
+    /// The pill's words after its title, at `now`: the status word, the running count, and the
+    /// progress, as text. Nothing on a pill moves but this count.
+    func detail(at now: Date) -> String? {
+        var parts: [String] = []
+        if let text = status?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { parts.append(text) }
+        if let since { parts.append(ElapsedCount.text(since: ElapsedCount.start(epochMilliseconds: since), at: now)) }
+        if let progress, progress.isFinite {
+            parts.append("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
+}
+
+/// The size a chat view opens at (`/server/info` `chat` `size`): the drawer's height and the pane's
+/// first width. A size this app does not know is `regular`.
+enum ChatViewSize: String, Sendable {
+    case narrow, regular, wide
+
+    init(_ raw: String?) {
+        self = raw.flatMap(Self.init(rawValue:)) ?? .regular
+    }
+}

@@ -124,6 +124,9 @@ export function createPinRoutes(
       case "thread":
         return sessionStatus(route.id);
       case "panel":
+        return route.session === null
+          ? workspaceStatus(route.workspace)
+          : sessionStatus(route.session);
       case "read":
         return sessionStatus(route.session);
       case "file":

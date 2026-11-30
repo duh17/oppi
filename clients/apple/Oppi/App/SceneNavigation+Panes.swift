@@ -65,7 +65,7 @@ extension SceneNavigation {
                 return target
             case .entry(let entry):
                 switch entry.route {
-                case .session(let id), .panel(let id, _), .read(let id, _):
+                case .session(let id), .panel(let id?, _, _, _), .read(let id, _):
                     return WorkspaceSessionNavTarget(serverId: entry.serverId, sessionId: id)
                 default:
                     return nil

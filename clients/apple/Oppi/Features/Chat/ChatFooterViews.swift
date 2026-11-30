@@ -45,7 +45,8 @@ extension ChatViewController {
             readerOpensBeside: opensPanelsBeside,
             openPanel: { [weak self] in self?.openExtensionPanel($0) },
             focusPanel: { [weak self] in self?.focusExtensionPanel() },
-            server: resolvedServerId.map { ExtensionSurfaceServer(id: $0, connection: connection) }
+            server: resolvedServerId.map { ExtensionSurfaceServer(id: $0, connection: connection) },
+            chatViews: chatViewDrawerHost()
         )
     }
 
@@ -241,10 +242,11 @@ final class ChatFooterAboveView: UIView {
         let showsNowPlayingPill = chat.showsNowPlayingPill
         let showsMessageQueue = chat.showsMessageQueue
         let notifyState = chat.notifyChipState
+        let chatViews = chat.chatViews.pills
         let showsStrip = !chat.hasBlockingExtensionInput && ReviewCommentStripChrome.shouldShowAboveEditorStrip(
             showsReviewCommentPill: showsReviewPill,
             showsNowPlayingPill: showsNowPlayingPill,
-            hasAboveEditorSurface: surface.hasVisibleContent(in: .aboveEditor),
+            hasAboveEditorSurface: surface.hasVisibleContent(in: .aboveEditor) || !chatViews.isEmpty,
             showsMessageQueue: showsMessageQueue,
             showsNotifyChip: notifyState != nil
         )
@@ -284,7 +286,9 @@ final class ChatFooterAboveView: UIView {
                 collapseRequestID: chat.model.extensionDrawerCollapseRequestID,
                 sessionLiveTails: chat.drawerSessionLiveTails,
                 pendingAction: chat.extensionSurface.pendingAction,
-                paneSurfaceId: chat.shownPanelSurfaceId
+                paneSurfaceId: chat.shownPanelSurfaceId,
+                chatViews: chatViews,
+                chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews)
             ))
         }
 

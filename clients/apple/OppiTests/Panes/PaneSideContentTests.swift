@@ -45,6 +45,7 @@ struct PaneSideContentTests: PaneFixtureBuilding {
         case .rex: rex
         case .git: .git(workspace: "w", worktree: nil)
         case .stream: .stream("sim")
+        case .view: .panel(session: nil, id: "oppi.skills")
         }
     }
 
@@ -108,7 +109,7 @@ struct PaneSideContentTests: PaneFixtureBuilding {
     }
 
     @Test func theSettingsKindsGroupTheContentKinds() {
-        #expect(PaneContentKind.allCases.map(\.setting) == [.files, .files, .web, .sessions, .terminal, .terminal, .files, .web])
+        #expect(PaneContentKind.allCases.map(\.setting) == [.files, .files, .web, .sessions, .terminal, .terminal, .files, .web, .web])
         #expect(AppPreferenceStore.NewPanes.Kind.allCases.map(AppPreferenceStore.NewPanes.sideDefault)
             == [.below, .automatic, .automatic, .automatic])
     }

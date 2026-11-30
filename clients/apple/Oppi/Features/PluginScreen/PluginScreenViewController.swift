@@ -38,7 +38,7 @@ import UIKit
 @MainActor
 final class PluginScreenViewController: ListScreenController<String, String> {
     let entry: String
-    /// `server`, or `workspace:<id>`.
+    /// `server`, `workspace:<id>`, or `session:<id>` for a chat view.
     let scope: String
     let page: String
     /// The sidebar's root page of the entry: the host row, and the window's server.
@@ -50,6 +50,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// The server the page watches when it is not the window's: a page opened from that
     /// server's Server Settings, or embedded in a route pinned to it. Nil follows the window's.
     private let pinned: ServerConnection?
+    /// Closes the page where its host, not a stack or a presentation, holds it: a chat view in its
+    /// chat's drawer or its pane. Its view going (`gone`) and an action's `pop` close it this way.
+    private let onClose: (() -> Void)?
+    /// The page is the root of a pane beside its chat, which its own Close shuts.
+    private let showsClose: Bool
 
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
@@ -102,7 +107,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
-        showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil
+        showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
+        onClose: (() -> Void)? = nil, showsClose: Bool = false
     ) {
         self.entry = entry
         self.scope = scope
@@ -110,6 +116,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self.showsHost = showsHost
         self.serverMenu = serverMenu
         self.pinned = connection
+        self.onClose = onClose
+        self.showsClose = showsClose && onClose != nil
         self.root = root
         self.fallbackTitle = title
         super.init(
@@ -249,7 +257,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             // is under it (the sheet, the pane, the stack's root).
             guard !closedByAction else { return }
             if reason == "gone", !showsHost, !isPinnedPage {
-                Router.finish(self)
+                close()
             } else {
                 // The host page stays: another server may have it. A route's pinned page stays
                 // too: the route, not the page, decides what its server gets.
@@ -292,11 +300,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         switch nav.kind {
         case "pop":
             closedByAction = true
-            Router.finish(self)
+            close()
         case "push": nav.page.map(open(page:))
         case "present": nav.page.map(present(page:))
         default: break
         }
+    }
+
+    /// Leaves the page: its host closes it, else its stack or presentation does.
+    private func close() {
+        if let onClose { onClose() } else { Router.finish(self) }
     }
 
     /// A page pushed from one of the server menu's destinations is still that
@@ -401,7 +414,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return
         }
         let items = (content?.bar ?? []).reversed().map(barButton)
-        let leading = presentingViewController != nil && navigationController?.viewControllers.first === self
+        let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
             ? [closeButton()] : []
         ListScreen.setBarItems(trailing: serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
     }
@@ -445,12 +458,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     private func closeButton() -> UIBarButtonItem {
-        let close = barButtons["\u{1}close"] ?? UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            guard let self else { return }
-            Router.finish(self)
+        let button = barButtons["\u{1}close"] ?? UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+            self?.close()
         })
-        barButtons["\u{1}close"] = close
-        return close
+        button.accessibilityIdentifier = "screen.\(entry).\(page).close"
+        barButtons["\u{1}close"] = button
+        return button
     }
 
     /// Whether every field the submit requires, among the shown sections, holds text.

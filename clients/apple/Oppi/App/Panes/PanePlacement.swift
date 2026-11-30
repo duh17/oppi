@@ -24,14 +24,16 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     case git
     /// A live stream's viewer.
     case stream
+    /// A plugin view's page beside no chat (`oppi://panel` without `session`).
+    case view
 
     /// The New Panes setting that picks this kind's side.
     var setting: AppPreferenceStore.NewPanes.Kind {
         switch self {
         // Git and commits are files' kin: they open where files do.
         case .file, .folder, .git: .files
-        // A stream is a page to watch: it opens where web pages do.
-        case .webPage, .stream: .web
+        // A stream is a page to watch, a view a page to read: they open where web pages do.
+        case .webPage, .stream, .view: .web
         case .sessions: .sessions
         case .terminal, .rex: .terminal
         }
@@ -42,7 +44,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
     /// replaced, so another always gets an empty launcher or a new pane.
     var replacesItsKind: Bool {
         switch self {
-        case .file, .folder, .webPage, .sessions, .git, .stream: true
+        case .file, .folder, .webPage, .sessions, .git, .stream, .view: true
         case .terminal, .rex: false
         }
     }
@@ -57,6 +59,7 @@ enum PaneContentKind: Equatable, Sendable, CaseIterable {
         case .sessions: self = .sessions
         case .git, .commit: self = .git
         case .stream: self = .stream
+        case .panel(nil, _, _, _): self = .view
         case .local(let token):
             switch PaneLocalScreen(token) {
             case .browser?: self = .webPage

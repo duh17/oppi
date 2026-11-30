@@ -47,7 +47,10 @@ describe("plugin screens protocol fixture", () => {
     expect(routes).toEqual(
       serverInfo.chat.map(({ id }) => ({
         ok: true,
-        link: { server: null, route: { kind: "panel", session, id } },
+        link: {
+          server: null,
+          route: { kind: "panel", session, workspace: null, id, page: null },
+        },
       })),
     );
     // Each listed chat view says what it opens in.

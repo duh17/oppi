@@ -31,6 +31,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
     /// Nil from such a server, and while a newer one's plugins load: the menu keeps the app's own
     /// Usage meanwhile.
     var serverMenu: [PluginScreenSidebarEntry]? = nil
+    /// Chat views: what each opens in (`opens`, `size`). Which ones a chat shows is its index's
+    /// (`ChatViewIndex`). Nil from a server before chat views, and while a newer one's plugins load.
+    var chat: [PluginScreenSidebarEntry]? = nil
     /// The server's feature switches by `ServerFeature` raw value. Nil from a server older than
     /// the switches, and a name missing from it, mean on.
     var features: [String: Bool]? = nil
@@ -43,6 +46,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         guard capabilities.screens?.v == PluginScreens.version else { return capabilities }
         capabilities.pluginSidebar = sidebar ?? []
         capabilities.pluginServerMenu = serverMenu
+        capabilities.pluginChat = chat
         return capabilities
     }
 
@@ -176,6 +180,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// The server's `serverMenu` views this app draws, set as `pluginSidebar` is: nil from a
         /// server before placements (`HostSwitcherDestination.menuItems`).
         var pluginServerMenu: [PluginScreenSidebarEntry]? = nil
+        /// The server's `chat` views this app draws, set as `pluginSidebar` is: how each chat view
+        /// opens. Nil from a server before chat views.
+        var pluginChat: [PluginScreenSidebarEntry]? = nil
         /// The info's `features`, set by `appCapabilities`; never on the wire. Read through
         /// `offers(_:)`.
         var features: [String: Bool]? = nil

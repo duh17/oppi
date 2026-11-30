@@ -123,6 +123,14 @@ describe("E2E faux provider", () => {
       { name: "codemode", arguments: { code: "const a = 1;\nreturn a;" } },
     ]);
 
+    // A plugin's own tool, with JSON arguments; anything but a JSON object makes no call.
+    expect(
+      e2eFauxToolCalls(prompt('faux:tool example_board_add {"title":"Ship it"}').messages),
+    ).toEqual([{ name: "example_board_add", arguments: { title: "Ship it" } }]);
+    expect(e2eFauxToolCalls(prompt("faux:tool example_board_add {not json}").messages)).toEqual(
+      [],
+    );
+
     // The tool's result is answered with text, and an echoed directive is not a call.
     expect(
       e2eFauxToolCalls([

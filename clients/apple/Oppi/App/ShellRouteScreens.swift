@@ -60,6 +60,7 @@ enum ShellRouteScreens {
             return git
         }
         if let stream = LiveStreamScreens.screen(for: entry, root: root) { return stream }
+        if let view = PluginViewScreens.screen(for: entry, root: root, close: nil) { return view }
         return PaneLeafStateViewController(entry: entry, root: root)
     }
 

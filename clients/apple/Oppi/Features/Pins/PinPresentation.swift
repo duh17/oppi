@@ -92,7 +92,7 @@ extension PaneRoute {
     /// The session the route belongs to, if it names one.
     var sessionId: String? {
         switch self {
-        case .session(let id), .thread(let id), .panel(let id, _), .read(let id, _), .file(.session(let id), _, _): id
+        case .session(let id), .thread(let id), .panel(let id?, _, _, _), .read(let id, _), .file(.session(let id), _, _): id
         default: nil
         }
     }
@@ -113,7 +113,8 @@ extension PaneRoute {
         case .sessions(let id): "sessions:\(id ?? "all")"
         case .git(let id, let worktree): "git:\(id)" + (worktree.map { "@\($0)" } ?? "")
         case .commit(let id, let sha): "commit:\(id):\(sha)"
-        case .panel(let session, let id): "panel:\(session):\(id)"
+        case .panel(let session, let id, let workspace, let page):
+            "panel:\(session ?? workspace.map { "workspace:\($0)" } ?? "server"):\(id)" + (page.map { ":\($0)" } ?? "")
         case .read(let session, let url): "read:\(session):\(url)"
         case .browser(let url): "browser:\(url.absoluteString)"
         case .stream(let name): "stream:\(name)"
@@ -237,7 +238,7 @@ extension PaneRoute {
         case .thread: return names.session ?? String(localized: "Thread")
         case .sessions(nil): return String(localized: "All Sessions")
         case .sessions: return names.workspace ?? String(localized: "Sessions")
-        case .panel(_, let id): return id
+        case .panel(_, let id, _, _): return id
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
         case .stream(let name): return name

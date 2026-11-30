@@ -10,6 +10,8 @@ On iPad, and in any window wide enough, Oppi shows several things side by side: 
 - Double-tap the divider for the default width.
 - Drag the divider to the window's leading edge to fill the window, or to the trailing edge to close the column.
 
+A chat's views open there too. A plugin can add a view to a chat ([chat views](extensions/plugins.md#chat-views)): a pill by the composer, beside the other pills. Tap the pill to open the view in a drawer above the composer. In the drawer's **…** menu, **Open in Side Pane** moves it to the column (**Open Full Screen** on iPhone), and **Pin** adds it to **Pinned**. A view made to open in a pane opens in the column when you tap its pill.
+
 A workspace's **Files** screen works the same way: the folder list and the open file are two panes.
 
 ## Split panes

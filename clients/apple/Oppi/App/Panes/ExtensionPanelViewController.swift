@@ -39,10 +39,15 @@ enum ExtensionPanelSnapshot: Equatable {
     /// The pane's widths from the surface's declared size: the size sets only the width the pane
     /// opens at; the person's resize wins after that.
     static func widths(for hints: ExtensionUISurfacePanelHints?) -> PaneCompanionWidths {
+        widths(size: hints?.size)
+    }
+
+    /// The pane's widths from a declared size, a surface's or a chat view's (`ChatViewSize`).
+    static func widths(size: String?) -> PaneCompanionWidths {
         // Beside a chat, a panel is never narrower than an iPhone; "narrow"
         // opens at that width.
         let minimum = PaneMinimumSize.attached.width
-        let ideal: CGFloat = switch hints?.size {
+        let ideal: CGFloat = switch size {
         case "narrow": minimum
         case "wide": 560
         default: 400

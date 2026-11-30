@@ -33,7 +33,8 @@ enum PluginScreens {
     static var rowKinds: Set<String> { Set(rowFields.keys) }
 }
 
-/// A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings) or `serverMenu`.
+/// A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), `serverMenu`, or
+/// `chat`.
 struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     let id: String
     let title: String
@@ -51,6 +52,11 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     var settings: Settings?
     /// The placement that lists it (`placement`); nil from a server before placements.
     var at: String?
+    /// A chat view's: what its pill opens it in, `drawer` (above the composer) or `pane` (beside
+    /// the chat), and the size it opens at, `narrow`, `regular` or `wide`. A value this app does
+    /// not know reads as the default (`opensInPane`, `ChatViewSize`).
+    var opens: String?
+    var size: String?
 
     struct Settings: Codable, Sendable, Equatable, Hashable {
         var topic: String?

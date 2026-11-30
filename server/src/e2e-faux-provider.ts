@@ -60,6 +60,8 @@ export function e2eFauxReplyText(prompt: string): string {
  * - `faux:ask <question>` asks the user the question, with two options, and waits for the answer.
  * - `faux:codemode <code>` calls `codemode` with the code; a literal `\n` in it is a line break,
  *   so a one-line prompt can carry a multi-line script.
+ * - `faux:tool <name> <JSON object>` calls the named tool with those arguments: a plugin's own
+ *   tool, as a model calls it. Arguments that are not a JSON object make no call.
  *
  * Only the last line counts, so a reply that echoes a directive (every reply ends with
  * `End of faux reply.`) never triggers another call. No directive: no calls.
@@ -80,6 +82,18 @@ function directiveCall(line: string): FauxCall[] {
   if (command) return [{ name: "bash", arguments: { command } }];
   const [, code] = /^faux:codemode\s+(.+)$/.exec(line) ?? [];
   if (code) return [{ name: "codemode", arguments: { code: code.replaceAll("\\n", "\n") } }];
+  const [, tool, json] = /^faux:tool\s+(\S+)\s+(\{.*\})$/.exec(line) ?? [];
+  if (tool && json) {
+    try {
+      const args: unknown = JSON.parse(json);
+      if (args && typeof args === "object" && !Array.isArray(args)) {
+        return [{ name: tool, arguments: args as Record<string, unknown> }];
+      }
+    } catch {
+      // Not JSON: no call, as for any line that is not a directive.
+    }
+    return [];
+  }
   const [, question] = /^faux:ask\s+(.+)$/.exec(line) ?? [];
   if (question) {
     const options = [
