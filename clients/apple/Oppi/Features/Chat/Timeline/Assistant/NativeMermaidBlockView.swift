@@ -16,7 +16,7 @@ import UIKit
 /// height, with its text at reading size: `MermaidInlinePresentation`
 /// shrinks it only a little to fit, and one still wider than the bubble
 /// scrolls sideways (vertical drags stay with the timeline). Full screen
-/// lays out for its own width. No height is reserved until the view knows a
+/// lays out for its own width and opens at the same reading size. No height is reserved until the view knows a
 /// real width, so a row never changes height when it first settles. When the
 /// width changes after a raster is shown, that raster stays up until the
 /// width settles; then the diagram is laid out once at the final width.
@@ -825,12 +825,18 @@ final class MermaidWidthSettle {
 /// A diagram is read in place, so its text stays at reading size: it shows
 /// at its natural size, shrinking to fit the bubble's width only down to
 /// `minimumScale`, and at its full height, never cropped. One still wider
-/// than the bubble scrolls sideways from its leading edge; full screen, a
-/// tap away, shows the whole of it.
+/// than the bubble scrolls sideways from its leading edge. Full screen opens
+/// at the same `readingScale` and scrolls both ways; a pinch shows the whole.
 struct MermaidInlinePresentation: Equatable {
     /// Diagram labels are drawn at 12 pt (0.85 of the 14 pt names), so this
     /// keeps them at about HIG's 11 pt minimum for iOS text.
     static let minimumScale: CGFloat = 0.9
+
+    /// Natural size when the diagram fits, else shrunk to fit only down to
+    /// `minimumScale`.
+    static func readingScale(availableWidth: CGFloat, naturalWidth: CGFloat) -> CGFloat {
+        max(minimumScale, min(1, max(availableWidth, 1) / max(naturalWidth, 1)))
+    }
 
     let height: CGFloat
     /// The diagram in the card's content: centred when it fits, else at the
@@ -842,7 +848,7 @@ struct MermaidInlinePresentation: Equatable {
     init(naturalSize: CGSize, availableWidth: CGFloat) {
         let width = max(availableWidth, 1)
         let natural = CGSize(width: max(naturalSize.width, 1), height: max(naturalSize.height, 1))
-        let scale = max(Self.minimumScale, min(1, width / natural.width))
+        let scale = Self.readingScale(availableWidth: width, naturalWidth: natural.width)
         let size = CGSize(width: natural.width * scale, height: natural.height * scale)
         height = max(1, size.height)
         contentWidth = max(width, size.width)

@@ -101,8 +101,14 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
                 zoomable.topAnchor.constraint(equalTo: topAnchor),
                 zoomable.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
-            if case .vegaLite(let document) = content {
+            switch content {
+            case .mermaid:
+                // Opens at the size inline shows it; a pinch shows the whole.
+                zoomable.restingScale = MermaidInlinePresentation.readingScale(availableWidth:naturalWidth:)
+            case .vegaLite(let document):
                 installChartInteraction(document, in: zoomable)
+            case .latex:
+                break
             }
 
         case .latex(let text):
@@ -185,8 +191,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         layoutMermaidForCurrentWidth()
     }
 
-    /// Full screen fits the diagram to this body's own width (a full window,
-    /// a reader column, or a split-view pane) and lays it out again when that
+    /// Full screen lays the diagram out for this body's own width (a full
+    /// window, a reader column, or a split-view pane) and again when that
     /// width changes. No height cap: full screen scrolls and zooms instead.
     ///
     /// Until a layout has been on screen, every width lays out at once. After

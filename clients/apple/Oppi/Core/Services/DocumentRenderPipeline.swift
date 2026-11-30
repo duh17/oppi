@@ -114,8 +114,9 @@ enum DocumentRenderPipeline {
     /// wrapping, a turned direction, an outline or top-down arrangement)
     /// try them only when that does not fit `maxWidth`, and keep whichever
     /// shows largest on screen. What still overflows is the surface's to
-    /// show: inline it scrolls sideways (`MermaidInlinePresentation`), full
-    /// screen zooms. Text stays at `fontSize` either way.
+    /// show at reading size (`MermaidInlinePresentation.readingScale`): inline
+    /// it scrolls sideways, full screen scrolls both ways and zooms. Text
+    /// stays at `fontSize` either way.
     ///
     /// `availableWidth` is the surface's content width (bubble, reader column,
     /// full-screen container). It is clamped to `mermaidLayoutWidthRange` so a
