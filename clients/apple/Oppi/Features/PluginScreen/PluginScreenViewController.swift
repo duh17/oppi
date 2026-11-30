@@ -928,31 +928,43 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return cell
     }
 
-    private func dequeueRow(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
-        if item == Self.hostRow {
-            return collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
-        }
-        guard let (row, section) = locate(item) else { return cardCell(for: item, at: indexPath) }
+    /// The registrations a row can be drawn by.
+    enum RowCell: Hashable {
+        case host, tiles, editor, field, segmented, menu, markdown, card, plain
+    }
+
+    /// Which registration draws `item` now, from its kind and fields and its section: a text row
+    /// is a card as a note and a plain row otherwise, so the same row can change between them.
+    func rowCell(_ item: String) -> RowCell {
+        if item == Self.hostRow { return .host }
+        guard let (row, section) = locate(item) else { return .card }
         switch drawnKind(row) {
-        case "tiles":
-            return collectionView.dequeueConfiguredReusableCell(using: tilesCell, for: indexPath, item: item)
-        case "field" where row.input == "multiline":
-            return collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
-        case "field":
-            return collectionView.dequeueConfiguredReusableCell(using: fieldCell, for: indexPath, item: item)
+        case "tiles": return .tiles
+        case "field" where row.input == "multiline": return .editor
+        case "field": return .field
         // Up to three options fit a segmented control; more open a menu.
-        case "choice" where (row.options?.count ?? 0) <= 3:
-            return collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
-        case "choice":
-            return collectionView.dequeueConfiguredReusableCell(using: menuCell, for: indexPath, item: item)
-        case "markdown":
-            return collectionView.dequeueConfiguredReusableCell(using: markdownCell, for: indexPath, item: item)
-        case "item", "button":
-            return cardCell(for: item, at: indexPath)
-        case "text" where isNote(row, in: section):
-            return cardCell(for: item, at: indexPath)
-        default:
-            return super.dequeue(item, at: indexPath)
+        case "choice" where (row.options?.count ?? 0) <= 3: return .segmented
+        case "choice": return .menu
+        case "markdown": return .markdown
+        case "item", "button": return .card
+        case "text" where isNote(row, in: section): return .card
+        default: return .plain
+        }
+    }
+
+    override func cellKind(of item: String) -> AnyHashable { AnyHashable(rowCell(item)) }
+
+    private func dequeueRow(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
+        switch rowCell(item) {
+        case .host: collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
+        case .tiles: collectionView.dequeueConfiguredReusableCell(using: tilesCell, for: indexPath, item: item)
+        case .editor: collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
+        case .field: collectionView.dequeueConfiguredReusableCell(using: fieldCell, for: indexPath, item: item)
+        case .segmented: collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
+        case .menu: collectionView.dequeueConfiguredReusableCell(using: menuCell, for: indexPath, item: item)
+        case .markdown: collectionView.dequeueConfiguredReusableCell(using: markdownCell, for: indexPath, item: item)
+        case .card: cardCell(for: item, at: indexPath)
+        case .plain: super.dequeue(item, at: indexPath)
         }
     }
 
@@ -1098,58 +1110,42 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 self?.toggleDetail(row.id)
             }
         }
-        // Two trailing columns every row lines up on (`PluginScreenStyle.actionWidth`,
-        // `chevronWidth`): the action's button, and the chevron's slot. In a section where any
-        // item has an action, every item keeps both, empty where it has neither.
+        // The trailing columns every row lines up on (`PluginScreenStyle.actionWidth`,
+        // `chevronWidth`): the action's button and the detail's chevron, on the title's line in the
+        // row's content. In a section where any item has an action, every item keeps both, empty
+        // where it has neither.
         var accessories: [UICellAccessory] = []
         var controls: [UIControl] = []
         let reservesAction = reservesAction(in: section)
-        let actionSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.actionWidth)
         let chevronSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.chevronWidth)
-        if let action = row.itemAction {
-            let button = actionButton(action, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
-            accessories.append(.customView(configuration: .init(
-                customView: button, placement: .trailing(), reservedLayoutWidth: actionSlot, maintainsFixedSize: true
-            )))
-            controls.append(button)
-        } else if reservesAction {
-            accessories.append(Self.emptySlot(PluginScreenStyle.actionWidth))
+        let button = row.itemAction.map { action in
+            actionButton(action, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
         }
-        if hasDetail {
-            let chevron = detailButton(row, identifier: id, palette: palette)
-            accessories.append(.customView(configuration: .init(
-                customView: chevron, placement: .trailing(), reservedLayoutWidth: chevronSlot, maintainsFixedSize: true
-            )))
+        if let button { controls.append(button) }
+        let chevron = hasDetail ? detailButton(row, identifier: id, palette: palette) : nil
+        if let chevron {
             controls.append(chevron)
         } else if row.push != nil {
             accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: palette.ui.comment)))
-        } else if reservesAction {
-            accessories.append(Self.emptySlot(PluginScreenStyle.chevronWidth))
         }
         cell.accessories = accessories
         cell.trailingControls = controls
         cell.accessibilityElements = [cell.element] + controls
         // Its lines start at its title, which its open detail lines up under (`titleInset`).
         cell.contentConfiguration = ControlViewContent(
-            insets: PluginScreenStyle.itemInsets(hasAction: reservesAction), separatorLeading: titleInset(of: row)
+            insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
         ) { [self] in
             let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: palette.ui.syntaxNumber) }
-            return Self.atLeastRowHeight(PluginScreenStyle.item(row, palette: palette, tone: tone(row.status?.tone, palette: palette), count: count))
+            return Self.atLeastRowHeight(PluginScreenStyle.item(
+                row, palette: palette, tone: tone(row.status?.tone, palette: palette), count: count,
+                action: button, reservesAction: reservesAction, chevron: chevron
+            ))
         }
     }
 
     /// Whether `section`'s items keep the action's column: some item in it has an action.
     private func reservesAction(in section: String) -> Bool {
         content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.itemAction != nil } == true
-    }
-
-    /// A trailing column kept empty, `width` wide, so the row's other columns line up.
-    private static func emptySlot(_ width: CGFloat) -> UICellAccessory {
-        let slot = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 1))
-        slot.isAccessibilityElement = false
-        return .customView(configuration: .init(
-            customView: slot, placement: .trailing(), reservedLayoutWidth: .custom(width), maintainsFixedSize: true
-        ))
     }
 
     /// What an item's element says after its title: its subtitle, status, count and progress.
@@ -1196,9 +1192,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // The list cell does not pass its tint down to an accessory: the colours are the button's.
         let button = UIButton(configuration: PluginScreenStyle.actionConfiguration(title: action.title, tint: tint))
         button.tintColor = tint
-        // The column's width, or the title's when it needs more: a title never wraps.
-        let fits = button.intrinsicContentSize
-        button.frame.size = CGSize(width: max(PluginScreenStyle.actionWidth, fits.width), height: fits.height)
         button.isEnabled = enabled && action.disabled != true
         button.accessibilityIdentifier = "\(id).action"
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -1219,9 +1212,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
             .applying(UIImage.SymbolConfiguration(weight: .semibold))
         configuration.baseForegroundColor = palette.ui.comment
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 0)
+        // No vertical insets: on the title's line it sits on the text's baseline, as a glyph would;
+        // the cell widens its tap target (`SidebarListCell.hitTest`).
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)
         let button = UIButton(configuration: configuration)
-        button.frame.size = CGSize(width: PluginScreenStyle.chevronWidth, height: button.intrinsicContentSize.height)
         button.contentHorizontalAlignment = .trailing
         button.accessibilityIdentifier = "\(id).detail"
         button.accessibilityLabel = String(localized: "Details")

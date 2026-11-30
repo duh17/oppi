@@ -91,7 +91,8 @@ export const shelf = defineView<Shelf>({
   id: "example-shelf",
   title: "Shelf",
   icon: "tray",
-  // A pill by the composer that opens a pane: beside the chat on an iPad, full screen on an iPhone.
+  // A pill by the composer that opens a pane beside the chat on an iPad. Where the chat has no
+  // pane (an iPhone) it opens the drawer, whose "…" menu has Open Full Screen.
   placement: chat({ opens: "pane", size: "regular" }),
   load: ({ target }, _previous, context) =>
     target.scope === "session" ? read(target.conversation, context) : undefined,

@@ -10,6 +10,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   bindOppiHost,
   type OppiDurableHost,
@@ -18,6 +19,7 @@ import {
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
+import { deviceHostForPlugins } from "./invite.js";
 import type { DurableHarness, DurableLiveStreams, SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { mcpForPlugins } from "./mcp-service.js";
@@ -70,6 +72,20 @@ function conversationOfEnv(
   env: ExecutionEnv | undefined,
 ): { host: SessionHost; conversationId: ConversationId } | undefined {
   return env ? conversationsByEnv.get(env) : undefined;
+}
+
+/**
+ * The pids of the commands a host env runs now. pi-durable's `NodeExecutionEnv` spawns each `exec`
+ * detached and keeps the running children's pids in a set it does not export (`activeChildPids`,
+ * what its `cleanup` kills); this is the one place Oppi reads it. A pi-durable bump that renames or
+ * reshapes it reads as no processes here, and `durable-background-jobs-view.test.ts` fails.
+ */
+function runningChildren(env: ExecutionEnv | undefined): readonly number[] {
+  if (!(env instanceof NodeExecutionEnv) || !conversationOfEnv(env)) return [];
+  const pids = (env as unknown as { activeChildPids?: unknown }).activeChildPids;
+  return pids instanceof Set
+    ? [...pids].filter((pid): pid is number => Number.isInteger(pid) && pid > 0)
+    : [];
 }
 
 /** The one naming port of the process, like the host that exposes it. */
@@ -215,6 +231,8 @@ const durableHost: OppiDurableHost = {
   },
   storeClosedCleanly: async (api, context) =>
     (await sessionHostOf(api, context))?.closedCleanly ?? false,
+  execPids: runningChildren,
+  deviceHost: deviceHostForPlugins,
   files: fileToolsHost,
 };
 

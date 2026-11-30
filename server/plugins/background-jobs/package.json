@@ -14,7 +14,8 @@
     "server.ts",
     "contract.ts",
     "jobs.ts",
-    "panel.ts",
+    "view.ts",
+    "processes.ts",
     "delivery.ts",
     "README.md",
     "package.json"

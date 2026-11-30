@@ -77,7 +77,8 @@ struct PinnedScreenTests {
         pins: String = Self.pins,
         requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: []),
         streams: OSAllocatedUnfairLock<String>? = nil,
-        sockets: ScriptedStreamSockets? = nil
+        sockets: ScriptedStreamSockets? = nil,
+        chatViews: [PluginScreenSidebarEntry]? = nil
     ) async throws -> ShellWindow {
         let scope = TestURLProtocol.routeScope { request in
             try Self.answer(request, pins: pins, requests: requests, streams: streams)
@@ -88,7 +89,8 @@ struct PinnedScreenTests {
         let connection = try #require(root.coordinator.connection(for: serverId))
         connection.setSplitStreamCapabilitiesForTesting(
             pins: pinsAvailable,
-            features: streams == nil ? nil : [ServerFeature.liveStreams.rawValue: true]
+            features: streams == nil ? nil : [ServerFeature.liveStreams.rawValue: true],
+            pluginChat: chatViews
         )
         if let sockets { connection._liveStreamWebSocketFactoryForTesting = sockets.makeTransport }
         connection.sessionStore.upsert(makeTestSession(id: "sess-release", name: "Write the release notes", status: .busy))
@@ -505,6 +507,25 @@ struct PinnedScreenTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(3)) { requests.withLock { $0.contains { $0.hasPrefix("PUT ") } } })
         let put = try #require(requests.withLock { $0.first { $0.hasPrefix("PUT ") } })
         #expect(!put.contains("pin_SimStream013") && put.contains("pin_Notebook0001"), "only the stream's pin goes: \(put)")
+        _ = await shell.scope.settle()
+    }
+
+    /// A pinned chat view is named by its title as its server lists it (`/server/info` `chat`),
+    /// never by its id, under its chat's name; a view the server no longer lists keeps its id.
+    @Test func aPinnedChatViewIsNamedByItsTitle() async throws {
+        func view(_ pin: String, _ id: String) -> String {
+            Self.route(pin, #"{"kind":"panel","session":"sess-release","workspace":null,"id":"\#(id)","page":null}"#, "ok")
+        }
+        let pins = #"{"revision":3,"pins":[\#(view("pin_JobsView0014", "background-jobs")),\#(view("pin_OldView00015", "retired-view"))]}"#
+        var jobs = PluginScreenSidebarEntry(id: "background-jobs", title: "Jobs", icon: "terminal", order: 0, scopes: ["session"])
+        jobs.at = "chat"
+        let shell = try await Self.makeShell(
+            size: CGSize(width: 1133, height: 744), regular: true, pins: pins, chatViews: [jobs]
+        )
+        defer { shell.end() }
+        shell.root.navigation.open(.place(.utility(.pinned)))
+        #expect(await shell.settles { shell.cell("pin_JobsView0014")?.accessibilityLabel == "Jobs, Write the release notes" })
+        #expect(shell.cell("pin_OldView00015")?.accessibilityLabel == "retired-view, Write the release notes")
         _ = await shell.scope.settle()
     }
 

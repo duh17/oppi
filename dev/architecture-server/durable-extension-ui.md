@@ -45,7 +45,7 @@ An entry with no `model` and a `data.card` (`TranscriptCard`, `sanitizeTranscrip
 - Reporting persists the result, then submits a follow-up under the stable `background-job:<id>` request id and finishes once admitted (pattern cited in `server.ts`). It is `onAbort: "keep"` input, which `hasPendingWork` ignores; `oppiHost().wakeSession` starts a stopped Session first. Clients cannot use the reporter namespace for `clientTurnId`.
 - A card in `oppi.input-cards` (keyed by request id) marks the report as generated input: outside the editable queue and `get_messages`, drawn as a card in history.
 - Output (the last 64,000 characters) goes into the task-scoped `oppi.background-job-output` document, retired with the runner, so it stays only in the transcript; the live tail is memory. Ordinary Stop preserves background jobs.
-- `background-jobs/panel.ts` owns the job panel: `load` reads `DurableJobs`; Stop commits `cancelRequested`. `server.ts` syncs it; its redraw pace and dismissal are commented at the owner. The classic `index.ts` keeps its v1 widget.
+- `background-jobs/view.ts` owns the jobs chat view; `processes.ts` the process tree, rooted at `oppiHost().execPids` (the one reader of pi-durable's private `activeChildPids`). The classic `index.ts` keeps its v1 widget.
 
 ## Input-card output
 

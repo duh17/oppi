@@ -377,8 +377,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Whether the page paints the theme's background behind its cards. A page another surface
     /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
     var paintsBackground = true
+    /// Room the first section's header leaves at its trailing edge for controls the holding
+    /// surface floats over the page's top corner (a chat view's drawer), so its fold's chevron
+    /// stays clear of them. Set before it loads.
+    var topTrailingReserve: CGFloat = 0
     private var changedRows = ChangedRows<ListSlot<Section, Item>>()
     private var models: [Section: ListSection<Section, Item>] = [:]
+    /// Which registration drew each shown row, by `cellKind(of:)`, as of the last snapshot.
+    private var drawnKinds: [Item: AnyHashable] = [:]
     /// Counts `updateProperties()` passes: the default `inputs(of:)` key differs
     /// on every one, so a row a page does not key is drawn again each pass.
     private var pass = 0
@@ -683,6 +689,11 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// keeps `.plain` and overrides `dequeue(_:at:)`.
     var rowStyle: ListRowStyle { .plain }
 
+    /// Which cell registration draws `item` now: a page that dequeues more than one answers with
+    /// the one `dequeue(_:at:)` will take. A row whose kind changes under the same item is
+    /// reloaded, not reconfigured: UIKit refuses to reconfigure a cell into another registration.
+    func cellKind(of item: Item) -> AnyHashable { AnyHashable(0) }
+
     /// The cell for `item`. Override to dequeue a page's own cell classes;
     /// the default is the cell `rowStyle` names.
     func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -971,7 +982,16 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let changed = changedRows.changed(in: snapshot.itemIdentifiers) { slot in
             AnyHashable([AnyHashable(themeID), inputs(of: slot)])
         }
-        snapshot.reconfigureItems(changed.filter(shown.contains))
+        // A shown row that another registration draws now is reloaded; the rest that changed are
+        // reconfigured in place.
+        let kinds = Dictionary(uniqueKeysWithValues: snapshot.itemIdentifiers.compactMap(\.pageItem).map { ($0, cellKind(of: $0)) })
+        let swapped = Set(shown.filter { slot in
+            guard let item = slot.pageItem, let before = drawnKinds[item], let now = kinds[item] else { return false }
+            return now != before
+        })
+        drawnKinds = kinds
+        snapshot.reloadItems(Array(swapped))
+        snapshot.reconfigureItems(changed.filter { shown.contains($0) && !swapped.contains($0) })
         // A header's class is picked when it is dequeued (`installDataSource`): a shown section
         // whose fold comes or goes is reloaded, so its header is dequeued again as the other one.
         let shownSections = Set(dataSource.snapshot().sectionIdentifiers)
@@ -1107,10 +1127,11 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             content.text = model.header
             decorate(header: &content, section: section)
             view.contentConfiguration = content
+            var accessories: [UICellAccessory] = []
             if let foldHeader = view as? ListHeaderCell {
                 foldHeader.fold = model.fold
                 foldHeader.accessibilityLabel = model.fold == nil ? nil : model.header
-                foldHeader.accessories = model.fold.map { fold in
+                accessories = model.fold.map { fold in
                     let chevron = UIImageView(image: UIImage(systemName: fold.isFolded ? "chevron.right" : "chevron.down"))
                     chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
                         .applying(UIImage.SymbolConfiguration(weight: .semibold))
@@ -1118,6 +1139,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
                     return [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
                 } ?? []
             }
+            if indexPath.section == 0, topTrailingReserve > 0 {
+                let room = UIView()
+                room.isAccessibilityElement = false
+                accessories.append(.customView(configuration: .init(
+                    customView: room, placement: .trailing(), reservedLayoutWidth: .custom(topTrailingReserve)
+                )))
+            }
+            view.accessories = accessories
         } else {
             var content = UIListContentConfiguration.footer()
             content.text = SettingsScope.footer(model.footer, scope: model.scope, pageScope: pageScope)

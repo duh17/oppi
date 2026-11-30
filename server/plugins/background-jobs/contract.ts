@@ -40,6 +40,19 @@ export type Job = {
    * without closing cleanly, or for a job this process watched.
    */
   resumed?: "stopped";
+  /**
+   * The signal the person sent the job's processes from the jobs view (Stop, or Kill on its own
+   * process). A job that then ends reports itself cancelled, as `background_job cancel` does.
+   */
+  signal?: "SIGTERM" | "SIGKILL";
+  /**
+   * A backgrounded job's last lines of output, recorded when it ends, for the jobs view's
+   * Finished section: at most 8 lines and 480 characters. Absent for a job that ended before the
+   * view kept them, which the section leaves out, and once the person clears it.
+   */
+  tail?: string;
+  /** The person cleared it from the jobs view's Finished section. */
+  cleared?: boolean;
 };
 /**
  * Whether running `job` ends on its own: it has a timeout, or it was started to be awaited (a
@@ -52,7 +65,15 @@ export function endsOnItsOwn(job: Job): boolean {
   return job.timeout !== undefined || job.deadline > job.startedAt;
 }
 
-export const DurableJobs = defineDoc<{ seq: number; jobs: Job[] }>({
+export const DurableJobs = defineDoc<{
+  seq: number;
+  jobs: Job[];
+  /**
+   * When the person last had the jobs view open (epoch ms): a job that failed after it is one
+   * the pill still counts as failed.
+   */
+  seenAt?: number;
+}>({
   kind: "oppi.background-jobs",
   version: 1,
   scope: "conversation",

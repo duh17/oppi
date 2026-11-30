@@ -79,6 +79,45 @@ struct ExtensionSurfaceDrawerLongContentTests {
         #expect(expand.isHidden, "no reader to open: the header shows wrap and copy only")
     }
 
+    // MARK: - Chat view
+
+    /// A chat view's drawer is its page: the page spans the drawer's width, so only its own sheets
+    /// inset it, and the menu and collapse float on the page's top trailing corner, inside its
+    /// sheet, instead of a row of their own above it.
+    @Test func aChatViewsDrawerIsItsPageWithItsControlsFloatingOnIt() throws {
+        var actions = ExtensionSurfaceDrawerActions(openReader: { _ in })
+        actions.chatViews = ChatViewDrawerHost(
+            parent: nil, makePage: { _, _ in nil }, maxHeight: { _ in 320 }, menu: { _ in UIMenu(children: []) }
+        )
+        let panel = ExtensionSurfacePanelView(placement: .aboveEditor, actions: actions)
+        panel.apply(ExtensionSurfacePanelView.Content(
+            surface: ExtensionSurfaceState(),
+            messageQueue: nil,
+            themeID: themeID,
+            collapseRequestID: 0,
+            chatViews: [ChatViewPill(id: "jobs", title: "Jobs", status: .init(text: "2 running", tone: "accent"))]
+        ))
+        show(panel, inset: 0)
+        panel.layoutIfNeeded()
+        let pill = try #require(control("extension-strip-aboveEditor-pill-view-jobs", in: panel) as? UIControl)
+        pill.sendActions(for: .touchUpInside)
+        panel.layoutIfNeeded()
+        panel.layoutIfNeeded()
+
+        let drawer = try #require(control("extension-strip-aboveEditor-drawer-view-jobs", in: panel))
+        let body = try #require(subviews(of: ChatViewDrawerBody.self, in: drawer).first)
+        let page = body.convert(body.bounds, to: drawer)
+        #expect(abs(page.minX) < 0.5 && abs(page.maxX - drawer.bounds.width) < 0.5, "the page spans the drawer: \(page)")
+        #expect(page.minY <= 12.5, "no row above the page: \(page)")
+        let sheetEdge = drawer.bounds.width - PluginScreenStyle.sheetInset(containerWidth: drawer.bounds.width)
+        for id in ["chatView.drawer.menu", "extension-strip-aboveEditor-drawer-collapse"] {
+            let button = try #require(control(id, in: drawer))
+            let frame = button.convert(button.bounds, to: drawer)
+            #expect(frame.minY >= page.minY && frame.maxY <= page.minY + 44, "\(id) floats on the page's top: \(frame)")
+            #expect(frame.maxX <= sheetEdge, "\(id) sits inside the page's sheet: \(frame)")
+        }
+    }
+
     // MARK: - Helpers
 
     /// A surface with one `blocks` card holding a code node named `log`.

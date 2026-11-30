@@ -46,6 +46,7 @@ import {
 } from "./plugin-views.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { serveUsageToPlugins } from "./server-stats.js";
+import { serveDeviceHostToPlugins } from "./invite.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
 import { SearchIndex } from "./search-index.js";
 import { TelemetryEventWriter } from "./telemetry/event-writer.js";
@@ -1091,6 +1092,8 @@ export class Server {
     serveServerMetricsToPlugins(serverMetrics, serverStartedAt);
     // The Usage screen's sources (`plugins/usage-screen`) read what `GET /server/stats` reads.
     serveUsageToPlugins(this.storage);
+    // The jobs view links a device to a port on this machine at the host its invite names.
+    serveDeviceHostToPlugins(() => this.storage.getConfig());
     // A view's `listedWhen` may read any setting: each save re-checks the listings, and apps hear
     // when the listed set changed, as for a feature switch.
     onSettingApplied(viewListingsMayHaveChanged);

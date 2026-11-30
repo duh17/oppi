@@ -29,12 +29,20 @@ enum PluginScreenStyle {
     /// The space between an item's lines.
     static let lineSpacing: CGFloat = 5
 
-    /// The trailing columns every item lines up on: its action's button, one width whatever its
-    /// title, then one slot for its chevron or disclosure. In a section where any item has an
-    /// action, every item keeps both, empty where it has no button or chevron, so the numbers, the
-    /// buttons and the chevrons each stand in one column down the sheet.
+    /// The trailing columns every item lines up on: its count, one width whatever the time it
+    /// says; its action's button, one width whatever its title, on its title's line; then one slot
+    /// for its chevron or disclosure. In a section where any item has an action, every item keeps
+    /// the button's and the chevron's, empty where it has no button or chevron, so the numbers,
+    /// the buttons and the chevrons each stand in one column down the sheet, a detail row's too.
     static let actionWidth: CGFloat = 64
     static let chevronWidth: CGFloat = 22
+
+    /// The count's column: as wide as the widest time it says under 100 hours (`10:03:22`) in its
+    /// monospaced face, so a tick from `0:59` to `1:00`, `59:59` to `1:00:00` or `9:59:59` to
+    /// `10:00:00` moves nothing on the row. A count past that widens its own column rather than cut.
+    static func countWidth(_ font: UIFont) -> CGFloat {
+        ceil(("00:00:00" as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     /// The status's column on an item's metadata line when a bar follows it, so the bars of
     /// consecutive items start at one edge: at least this wide at the default text size, scaled
@@ -44,13 +52,6 @@ enum PluginScreenStyle {
     /// The gutter between an item's numbers (its count and percentage, right-aligned) and its own
     /// action's button, so the button reads as a control, not as another column of the figures.
     static let actionGutter: CGFloat = 12
-
-    /// An item's content insets: `itemInsets`, and the gutter before its action's button.
-    static func itemInsets(hasAction: Bool) -> NSDirectionalEdgeInsets {
-        var insets = itemInsets
-        if hasAction { insets.trailing = actionGutter }
-        return insets
-    }
 
     /// How far a sheet stands in from the list's edges, by the width the list has: a narrow
     /// container (a phone, a drawer, a side pane) gets the phone's inset whatever the device.
@@ -115,23 +116,54 @@ enum PluginScreenStyle {
 
     // MARK: - Item
 
-    /// An item: its symbol, title and count; its subtitle; its status, bar and percentage. `count`
-    /// is the page clock's label for `since`, which the caller makes.
-    static func item(_ row: PluginScreenRow, palette: ThemePalette, tone: UIColor?, count: PluginScreenElapsedLabel?) -> UIView {
+    /// An item: its symbol, title, count and action's button on one line; its subtitle; its status,
+    /// bar and percentage. `count` is the page clock's label for `since`, which the caller makes;
+    /// `action` the row's own button, and `reservesAction` keeps its column where the row has none.
+    static func item(
+        _ row: PluginScreenRow, palette: ThemePalette, tone: UIColor?, count: PluginScreenElapsedLabel?,
+        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil
+    ) -> UIView {
         let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: palette.ui.fg, lines: 2)
         var first: [UIView] = [title, ControlRowViews.spacer()]
         if let count {
-            count.font = mono(.subheadline)
+            let font = mono(.subheadline)
+            count.font = font
             count.textColor = palette.ui.syntaxNumber
             count.textAlignment = .right
+            count.widthAnchor.constraint(greaterThanOrEqualToConstant: countWidth(font)).isActive = true
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
             first.append(count)
         }
-        var lines: [UIView] = [ControlRowViews.stack(first, axis: .horizontal, spacing: 8, alignment: .firstBaseline)]
+        // The button on the title's line, at its baseline: Stop and a detail row's Kill stand at
+        // one height on their rows, whatever the lines under them.
+        let actionSlotWidth = max(actionWidth, action?.intrinsicContentSize.width ?? 0)
+        let column = slot(action, width: actionSlotWidth, reserves: reservesAction)
+        // The detail's chevron beside it, in its own column; kept empty where the section keeps the
+        // button's and this row has no detail.
+        let chevronColumn = slot(chevron, width: chevronWidth, reserves: reservesAction)
+        let columns = [column, chevronColumn].compactMap { $0 }
+        first += columns
+        let spacing: CGFloat = 8
+        let firstLine = ControlRowViews.stack(first, axis: .horizontal, spacing: spacing, alignment: .firstBaseline)
+        // The gutter between the figures and the control, so the button reads as a control.
+        let gutter = column == nil ? spacing : actionGutter
+        if let count { firstLine.setCustomSpacing(gutter, after: count) }
+        // What the columns after the count take of the line: the percentage stands clear of them.
+        let columnsWidth = (column == nil ? 0 : actionSlotWidth) + (chevronColumn == nil ? 0 : chevronWidth)
+            + spacing * CGFloat(max(columns.count - 1, 0)) + (columns.isEmpty ? 0 : gutter)
+        var lines: [UIView] = [firstLine]
         if let subtitle = row.subtitle {
             lines.append(ControlRowViews.label(subtitle, style: .footnote, color: palette.ui.comment))
         }
         if let facts = facts(row, palette: palette, tone: tone) {
-            lines.append(facts)
+            // The percentage stands under the count, clear of the button's and chevron's columns.
+            if columnsWidth > 0, row.progress != nil {
+                let room = UIView()
+                room.widthAnchor.constraint(equalToConstant: columnsWidth).isActive = true
+                lines.append(ControlRowViews.stack([facts, room], axis: .horizontal, spacing: 0, alignment: .center))
+            } else {
+                lines.append(facts)
+            }
         }
         let text = ControlRowViews.stack(lines, spacing: lineSpacing)
         guard let symbol = row.symbol else { return text }
@@ -144,6 +176,24 @@ enum PluginScreenStyle {
         // On the title's line, not centred on the whole row.
         image.heightAnchor.constraint(equalToConstant: UIFont.scaled(.subheadline).lineHeight + 2).isActive = true
         return ControlRowViews.stack([image, text], axis: .horizontal, spacing: symbolGap, alignment: .top)
+    }
+
+    /// A trailing column on an item's first line, `width` wide: its control, or the column kept
+    /// empty; nil where the section keeps none. An action's column is the button's own width when
+    /// its title needs more: a title never wraps.
+    private static func slot(_ control: UIButton?, width: CGFloat, reserves: Bool) -> UIView? {
+        guard let control else {
+            guard reserves else { return nil }
+            let empty = UIView()
+            empty.isAccessibilityElement = false
+            empty.widthAnchor.constraint(equalToConstant: width).isActive = true
+            empty.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            return empty
+        }
+        control.widthAnchor.constraint(equalToConstant: width).isActive = true
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
     }
 
     /// The item's metadata line: its status as a dot of its tone and its words, then its bar and

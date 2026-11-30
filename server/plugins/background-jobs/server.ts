@@ -28,7 +28,7 @@ import {
   type SchemeViewer,
   type Submission,
   type SurfaceConversation,
-  type SurfacePublisher,
+  Views,
 } from "oppi/v1";
 import {
   BACKGROUND_POLICY,
@@ -42,13 +42,14 @@ import {
 import { RESULT_GUIDANCE } from "./delivery.js";
 import { DurableJobs, type Job, type Status } from "./contract.js";
 import {
+  chatKey,
   commandTitle,
-  jobsPanel,
+  jobsView,
   outputTail,
   requestJobStop,
-  type PanelJob,
-  type PanelState,
-} from "./panel.js";
+  runnerKey,
+  runningJobs,
+} from "./view.js";
 
 type Output = { output: string; truncated: boolean };
 /**
@@ -82,15 +83,12 @@ function jobById(jobs: readonly Job[], jobId: string): Job {
   return job;
 }
 
-// --- the panel --------------------------------------------------------------------------------
-//
-// The jobs panel is a v2 surface (`panel.ts`) in the live Session's own loop, so it has no saved
-// record of its own: it is drawn from the job list in `DurableJobs`, which is. Every change to that
-// list publishes it again, and so does a runner that resumes after a restart; the host draws it
-// when the Session attaches (`surfaces` below). A conversation with no live Session has no panel.
+// The jobs view (`view.ts`) is drawn from the job list in `DurableJobs` whenever someone looks.
+// Each change to the list a person would see (a job backgrounded, a job ended) calls
+// `jobsView.changed`, which draws the chat's pill and any open page again.
 
 /**
- * Before the panel, the pill was two notification slots in the conversation's `DurableUI`
+ * Before the panel and the view, the pill was two notification slots in the conversation's `DurableUI`
  * document, and a client replays what that document holds when it attaches. A conversation saved
  * with a pill (a session from before the panel) would keep drawing it, so the first commit this
  * plugin makes for a conversation writes the cleared form of both slots, as the pill did when no
@@ -120,109 +118,12 @@ async function retireLegacyPill(tx: Tx, id: ConversationId): Promise<void> {
     };
 }
 
-/**
- * How often a running job's runner looks for new output to redraw (and, with a timeout, for a
- * minute of the countdown the panel lacks).
- */
-const PANEL_LOOP_CHECK_MS = 1_000;
-/**
- * The least time between a panel's last publish and a redraw for new output. It is the panel's
- * pace, not each job's: several jobs printing at once still redraw it at most this often.
- */
-const LIVE_REDRAW_MS = 2_000;
-/**
- * How much of the end of a running job's output the panel reads. A row shows at most 12 lines and
- * 480 characters, and a carriage-return progress line is redrawn in place, so this holds what is
- * drawn unless one line is longer.
- */
-const LIVE_TAIL_CHARS = 16_384;
-
-/** A running job's output as its runner holds it: the last 64,000 characters, and how many came before. */
-type LiveOutput = { output: string; truncated: boolean; dropped: number };
-
-/**
- * Running jobs' output, by runner task: a read of the string the runner already holds, so a live
- * read costs no copy and no write. Memory only: the terminal commit in `JobOutput` stays the only
- * write of a job's output, and nothing here reaches the transcript or the model.
- */
-const liveOutputs = new Map<TaskId, () => LiveOutput>();
-
-/** The Session loop of the conversation that runs `env`; none for a bare Harness or a stopped Session. */
-function surfacesOf(env: ExecutionEnv | undefined): SurfacePublisher | undefined {
+/** The processes `env` runs now (`oppiHost().execPids`); none outside an Oppi server. */
+function execPids(env: ExecutionEnv | undefined): readonly number[] {
   try {
-    return oppiHost().surfaces(env);
+    return oppiHost().execPids(env);
   } catch {
-    return undefined;
-  }
-}
-
-/** The execution env of a task, or none when its sandbox is not attached. */
-async function envOf(
-  runtime: { env(context: Context): Promise<ExecutionEnv | undefined> },
-  context: Context,
-): Promise<ExecutionEnv | undefined> {
-  try {
-    return await runtime.env(context);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * A conversation's panel state from its saved job list: the backgrounded jobs whose results are
- * not delivered yet, or nothing when none is left, which ends the panel. Ending is unconditional:
- * after `/reload` the Session may still show a panel this code never drew, and a dismissal of
- * nothing live is a no-op.
- */
-async function loadPanel(
-  conversation: SurfaceConversation,
-  context: Context,
-): Promise<PanelState | undefined> {
-  const saved =
-    (await conversation.snapshot(DurableJobs, conversation.conversationId, context))?.jobs ?? [];
-  const shown: PanelJob[] = [];
-  for (const job of saved) {
-    if (job.decision !== "background" || job.delivered) continue;
-    // A finished job's output waits in its runner's document until delivery.
-    const output =
-      job.status === "running"
-        ? undefined
-        : (await conversation.snapshot(JobOutput, job.taskId, context))?.output;
-    const live = job.status === "running" ? liveOutputs.get(job.taskId)?.() : undefined;
-    shown.push({
-      id: job.id,
-      command: job.command,
-      cwd: job.cwd,
-      ...(job.status === "running" && job.timeout !== undefined
-        ? { timeoutAt: job.startedAt + job.timeout * 1000 }
-        : {}),
-      ...(live ? { output: live.output.slice(-LIVE_TAIL_CHARS), truncated: live.truncated } : {}),
-      // The classic pill treats every non-success terminal outcome as an error.
-      status: job.status === "interrupted" ? "failed" : job.status,
-      startedAt: job.startedAt,
-      ...(job.endedAt === undefined ? {} : { endedAt: job.endedAt }),
-      ...(job.status === "running" ? {} : { exitCode: job.exitCode }),
-      ...(output === undefined ? {} : { output }),
-    });
-  }
-  return shown.length > 0 ? { jobs: shown, at: Date.now() } : undefined;
-}
-
-/** One panel for every conversation: `surface()` keeps each Session loop's own state. */
-const panel = jobsPanel(loadPanel);
-
-/**
- * Publish the panel of the conversation running `env` from its saved job list. A panel that
- * cannot be drawn must not fail the job it shows, so a failure here ends the publish and nothing
- * else.
- */
-async function syncPanel(env: ExecutionEnv | undefined, context: Context): Promise<void> {
-  const surfaces = surfacesOf(env);
-  if (!surfaces) return;
-  try {
-    await panel.sync({ surfaces }, context);
-  } catch {
-    // The panel is display only; the next change publishes it again.
+    return [];
   }
 }
 
@@ -359,23 +260,29 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
           truncated = true;
         }
       };
-      // The panel and the app's viewer read this run's output while it runs. The entry stays until
-      // the terminal commit, so neither draws this job as running without its output.
-      const liveOutput = (): string => output.slice(-LIVE_TAIL_CHARS);
-      liveOutputs.set(runtime.taskId, () => ({ output, truncated, dropped }));
+      // The jobs view and the app's viewer read this run's output and processes while it runs: a
+      // read of what the runner holds, never a copy or a write. The entry stays until the terminal
+      // commit, so neither shows this job as running without its output.
+      let env: ExecutionEnv | undefined;
+      // Keyed by this chat and task: another chat's store numbers its tasks the same way.
+      const chat = await chatKey(runtime, context);
+      const key = runnerKey(chat, runtime.taskId);
+      runningJobs.set(key, {
+        chat,
+        jobId: job.id,
+        output: () => ({ output, truncated, dropped }),
+        pids: () => execPids(env),
+      });
       try {
         if (winner === claim) {
           try {
-            const env = await runtime.env(context);
+            env = await runtime.env(context);
             if (!env) throw new Error("No execution environment for background job");
             const cancel = new AbortController();
             const watch = await runtime.watchDoc(DurableJobs, runtime.conversationId, context);
             const live = await runtime.watchDoc(LiveDoc, runtime.conversationId, context);
-            // Only a backgrounded job is a row in the panel; a foreground one's output never redraws it.
-            let shown = job.decision === "background";
             const changed = (value: { jobs: readonly Job[] } | null): void => {
               const current = value?.jobs.find((item) => item.id === job.id);
-              shown = current?.decision === "background";
               if (current?.cancelRequested) cancel.abort();
             };
             const checkStop = async (): Promise<void> => {
@@ -394,35 +301,6 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
             });
             changed(watch?.value ?? null);
             if (live?.value?.run === undefined) await checkStop();
-            // The job's age is a client-ticked node and needs no redraw. Only the static "times out
-            // in Nm" caption does, so a job with a timeout is drawn again each minute.
-            const minutesLeft = (): number =>
-              job.timeout === undefined
-                ? 0
-                : Math.floor((job.startedAt + job.timeout * 1000 - Date.now()) / 60_000);
-            let drawnMinutes = minutesLeft();
-            // New output redraws the panel once it has gone LIVE_REDRAW_MS unpublished, and only
-            // when this job's row would change. The same tick paces it: a job adds no timer.
-            // What the Session's loop shows now is the panel's last state there: its read time and
-            // this job's row.
-            const outputChanged = (drawn: PanelState | undefined): boolean =>
-              shown &&
-              drawn !== undefined &&
-              Date.now() - drawn.at >= LIVE_REDRAW_MS &&
-              (outputTail(liveOutput()) ?? "") !==
-                (outputTail(drawn.jobs.find((item) => item.id === job.id)?.output) ?? "");
-            // A Session that stops and starts again while this job runs has a new loop, which the
-            // host draws when it attaches; this tick redraws whichever loop is current.
-            const watchLoop = setInterval(() => {
-              const surfaces = surfacesOf(env);
-              if (!surfaces) return;
-              const minutes = minutesLeft();
-              if (minutes !== drawnMinutes || outputChanged(panel.current({ surfaces }))) {
-                drawnMinutes = minutes;
-                void syncPanel(env, context);
-              }
-            }, PANEL_LOOP_CHECK_MS);
-            watchLoop.unref?.();
             try {
               const result = await env.exec(
                 job.command,
@@ -446,7 +324,6 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
                 status = exitCode === 0 ? "completed" : "failed";
               }
             } finally {
-              clearInterval(watchLoop);
               await watch?.stop();
               await live?.stop();
             }
@@ -466,11 +343,14 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
           if (current.decision === "waiting")
             await tx.signal(current.starter, JobSettled, current.id, true);
           Object.assign(current, {
-            status,
+            // A job the person stopped or killed from the jobs view ended because they asked.
+            status: current.signal && status !== "interrupted" ? "cancelled" : status,
             exitCode,
             endedAt: runtime.now(),
             ...(dropped > 0 ? { dropped } : {}),
             ...(resumed === undefined ? {} : { resumed }),
+            // The jobs view's Finished section shows how a backgrounded job ended.
+            ...(current.decision === "background" ? { tail: outputTail(output) ?? "" } : {}),
           });
           Object.assign(await tx.doc(JobOutput, runtime.taskId), {
             output,
@@ -480,8 +360,9 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
           return { status: "running", checkpoint: { phase: "report" } };
         }, context);
       } finally {
-        liveOutputs.delete(runtime.taskId);
+        runningJobs.delete(key);
       }
+      jobsView.changed(runtime);
     },
     async report(task, runtime, context) {
       const settle = async (
@@ -526,9 +407,6 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
       }, context);
       if (!job) return;
       const background = job;
-      // The result waits for delivery, so the panel shows it: after a restart this is where the
-      // panel comes back for a job that finished or was interrupted while the server was down.
-      await syncPanel(await envOf(runtime, context), context);
       const conversation = await runtime.conversation(runtime.conversationId, context);
       if (!conversation) throw new Error("Background job conversation disappeared");
       // Follow pi-durable/test/examples/23-subagent-background.ts: one stable submission
@@ -593,7 +471,6 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
       }
       if (woken === undefined || "failed" in woken) await submit();
       await runtime.commit(settle, context);
-      await syncPanel(await envOf(runtime, context), context);
     },
   },
   async abort(task, runtime, context) {
@@ -605,10 +482,11 @@ const JobRunner = defineTask<{ jobId: string }, { phase: "run" } | { phase: "rep
       job.status = "cancelled";
       job.endedAt ??= runtime.now();
       job.delivered = true;
+      if (job.decision === "background") job.tail ??= "";
       await retireLegacyPill(tx, runtime.conversationId);
       return { status: "terminal", outcome: { status: "aborted" } };
     }, context);
-    await syncPanel(await envOf(runtime, context), context);
+    jobsView.changed(runtime);
   },
 });
 
@@ -675,7 +553,7 @@ async function start(
     await retireLegacyPill(tx, api.conversationId);
     return job;
   }, context);
-  if (started.decision === "background") await syncPanel(env, context);
+  if (started.decision === "background") jobsView.changed(api);
   return started;
 }
 function notice(job: Job): ToolExecutionResult {
@@ -811,7 +689,7 @@ const bash = defineTool({
       return { ...current };
     }, context);
     if (selected.decision === "background") {
-      await syncPanel(api.env, context);
+      jobsView.changed(api);
       return backgrounded(selected);
     }
     // The runner's report phase waits for this tool task to end before it settles, so its
@@ -893,7 +771,7 @@ const readProc: SchemeReader = async (target, api, context) => {
     job.status === "running" ? "running" : `${job.status} (exit ${job.exitCode ?? "none"})`;
   const head = `${job.id}  ${state}\ncommand: ${job.command}\ncwd: ${job.cwd}\nstarted: ${new Date(job.startedAt).toISOString()}`;
   if (job.status === "running") {
-    const live = liveOutputs.get(job.taskId)?.();
+    const live = runningJobs.get(runnerKey(await chatKey(api, context), job.taskId))?.output();
     return `${head}\n\n${live ? `Output${live.truncated ? " (latest part)" : ""}:\n${live.output}` : "No output yet."}`;
   }
   const saved = job.delivered
@@ -949,7 +827,9 @@ const viewProc: SchemeViewer = {
   async view(target, conversation, context) {
     const job = await procJob(target, conversation, context);
     const running = job.status === "running";
-    const live = running ? liveOutputs.get(job.taskId)?.() : undefined;
+    const live = running
+      ? runningJobs.get(runnerKey(await chatKey(conversation, context), job.taskId))?.output()
+      : undefined;
     const saved =
       running || job.delivered
         ? undefined
@@ -996,8 +876,6 @@ export const DurableBackgroundJobs = defineExtension({
   runtimes: ["host", "sandbox"],
   tools: [backgroundJob, bash],
   tasks: [JobRunner],
-  // Drawn again from the job list when a Session attaches, after a server restart too.
-  surfaces: [panel],
   sections: [
     // Rendered for the tools this request offers: a read-only Agent can keep `bash` without
     // `background_job`, and neither needs guidance for a tool it lacks. When to background, and
@@ -1018,9 +896,11 @@ export const DurableBackgroundJobs = defineExtension({
  * The plugin facet. A built-in: the plugin host skips the owner's copy of this package (a link
  * in `~/.pi/agent/extensions`) and lets its classic ID stand for this one.
  *
- * A facet, not `definePlugin`: it also registers the `proc` URL scheme as it loads.
+ * A facet, not `definePlugin`: it also registers the `proc` URL scheme as it loads. It offers the
+ * jobs view (`view.ts`) as `definePlugin({ views })` would, under the extension's switch.
  */
 export default defineFacet((_host, self) => {
   oppiHost().files.internalUrls.register("proc", readProc, viewProc);
-  return self.contribute(Extensions, DurableBackgroundJobs);
+  self.contribute(Extensions, DurableBackgroundJobs);
+  self.contribute(Views, [jobsView]);
 });

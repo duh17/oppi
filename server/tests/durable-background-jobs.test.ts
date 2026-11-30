@@ -19,7 +19,6 @@ import {
   InboxDoc,
   type SubmissionId,
   type Conversation,
-  type ConversationId,
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -31,8 +30,6 @@ import { POLL_RULE } from "../plugins/background-jobs/jobs.js";
 import { DurableBackend } from "../src/durable-backend.js";
 import { DurableSessionDoc } from "../src/durable-session-doc.js";
 import { DurableUI } from "../src/durable-ui.js";
-import type { OppiDurableHost, SurfaceDispatch, SurfacePublisher } from "../src/oppi-v1.js";
-import type { ExtensionUISurface } from "../src/types.js";
 import { Storage } from "../src/storage.js";
 import type { SessionBackendEvent } from "../src/pi-events.js";
 import { DurableHarness, type SessionHost } from "../src/durable-harness.js";
@@ -45,100 +42,11 @@ import { featuresOn } from "./harness/durable-features.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { toolArguments, toolNamed } from "./helpers/tool-arguments.js";
 
-/**
- * A Session's surface loop, as the panel sees it: what it published and dismissed, and the
- * dispatch it handed back for a tap. Off by default: `oppiHost()` answers as it really does in a
- * bare Harness, which has no Session, and the panel then publishes nothing.
- */
-const loop = vi.hoisted(() => {
-  const state = {
-    on: false,
-    /**
-     * Bumped to stand for a plugin reload: the reloaded module's panel has drawn nothing into the
-     * Session's loop, which still shows what the old one drew.
-     */
-    generation: 0,
-    /** The Harness and conversation the loop's Session runs, for a tap's commits and `load`. */
-    harness: undefined as Harness | undefined,
-    conversationId: undefined as ConversationId | undefined,
-    /** Runs after each publish, while the panel's own sync is still on the stack. */
-    afterPublish: undefined as ((surface: ExtensionUISurface) => void) | undefined,
-    published: [] as Array<{
-      surface: ExtensionUISurface;
-      dispatch?: SurfaceDispatch;
-      /** When it was published, for the redraw pacing. */
-      at: number;
-    }>,
-    dismissed: [] as string[],
-  };
-  return state;
-});
-
-vi.mock("oppi/v1", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/oppi-v1.js")>();
-  const publishers = new Map<number, SurfacePublisher>();
-  const publisher = (): SurfacePublisher => {
-    let found = publishers.get(loop.generation);
-    if (!found) {
-      found = {
-        publish: (surface, dispatch) => {
-          loop.published.push({ surface, ...(dispatch ? { dispatch } : {}), at: Date.now() });
-          loop.afterPublish?.(surface);
-        },
-        dismiss: (surfaceId) => {
-          loop.dismissed.push(surfaceId);
-        },
-        conversation: {
-          get conversationId() {
-            return loop.conversationId!;
-          },
-          snapshot: ((...args: unknown[]) =>
-            (loop.harness!.snapshot as (...read: unknown[]) => unknown)(
-              ...args,
-            )) as Harness["snapshot"],
-          snapshotAsOf: ((...args: unknown[]) =>
-            (loop.harness!.snapshotAsOf as (...read: unknown[]) => unknown)(
-              ...args,
-            )) as Harness["snapshotAsOf"],
-          commit: async (change, commitContext, options) =>
-            (await loop.harness!.conversation(loop.conversationId!, commitContext))!.commit(
-              change,
-              commitContext,
-              options,
-            ),
-        },
-      };
-      publishers.set(loop.generation, found);
-    }
-    return found;
-  };
-  const mocked = {
-    ...actual,
-    oppiHost: () =>
-      loop.on
-        ? ({
-            surfaces: publisher,
-            storeClosedCleanly: async () => false,
-            wakeSession: async () => undefined,
-          } as unknown as OppiDurableHost)
-        : actual.oppiHost(),
-  };
-  // The plugin host loads the built-ins through this module and reads its `default` too.
-  return { ...mocked, default: mocked };
-});
-
 const harnesses = new Set<Harness>();
 afterEach(async () => {
   await Promise.all([...harnesses].map((h) => h.close(context)));
   harnesses.clear();
   vi.restoreAllMocks();
-  loop.on = false;
-  loop.generation = 0;
-  loop.harness = undefined;
-  loop.conversationId = undefined;
-  loop.afterPublish = undefined;
-  loop.published.length = 0;
-  loop.dismissed.length = 0;
 });
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -146,39 +54,6 @@ function deferred<T>() {
     resolve = r;
   });
   return { promise, resolve };
-}
-/** A node of the published panel by id, wherever it sits in the tree. */
-function panelNode(
-  surface: ExtensionUISurface,
-  id: string,
-): { id?: string; text?: string; type?: string } | undefined {
-  type Node = { id?: string; children?: Node[] };
-  const section = surface.sections[0] as unknown as { body: Node };
-  const visit = (node: Node): Node | undefined => {
-    if (node.id === id) return node;
-    for (const child of node.children ?? []) {
-      const found = visit(child);
-      if (found) return found;
-    }
-    return undefined;
-  };
-  return visit(section.body);
-}
-/** Publishes that only new output caused: each at least the panel's 2 s redraw pace after the last. */
-function expectPaced(published: ReadonlyArray<{ at: number }>) {
-  for (let index = 1; index < published.length; index++)
-    expect(published[index]!.at - published[index - 1]!.at).toBeGreaterThanOrEqual(2_000);
-}
-/** A tap on a job's Stop, as the loop hands it to the panel that was published. */
-async function tapStop(shown: { dispatch?: SurfaceDispatch }, job: string) {
-  return shown.dispatch!({
-    compositeId: "jobs",
-    actionId: "stop",
-    nodeId: `stop:${job}`,
-    values: { job },
-    revision: 1,
-    signal: new AbortController().signal,
-  });
 }
 function tool(name: string, args: Record<string, unknown>): FauxResponseStep {
   return fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
@@ -286,7 +161,6 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
       context,
     );
     harnesses.add(harness);
-    loop.harness = harness;
     return harness;
   };
   const harness = serverOwner
@@ -306,8 +180,6 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
       (await tx.doc(DurableSessionDoc, root.id)).sessionId = "jobs-session";
     }, context);
   }
-  loop.harness = harness;
-  loop.conversationId = root.id;
   return {
     dir,
     harness,
@@ -323,15 +195,15 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
     counts: () => ({ executions, cancellations }),
   };
 }
-/** Stored document revisions of any kind, history included, that hold `text`. */
-function documentRevisionsContaining(dir: string, text: string): number {
+/** Stored document revisions of any kind, history included, that hold `text`: their contents. */
+function documentRevisionsHolding(dir: string, text: string): string[] {
   const db = new DatabaseSync(join(dir, "jobs.sqlite"), { readOnly: true });
   try {
     return (
       db
-        .prepare("SELECT count(*) AS n FROM document_revisions WHERE instr(content, ?) > 0")
-        .get(text) as { n: number }
-    ).n;
+        .prepare("SELECT content FROM document_revisions WHERE instr(content, ?) > 0")
+        .all(text) as { content: string }[]
+    ).map((row) => String(row.content));
   } finally {
     db.close();
   }
@@ -436,8 +308,17 @@ describe("native Durable background jobs", () => {
     expect((await f.harness.snapshot(DurableJobs, f.root.id, context))!.jobs[0]).toMatchObject({
       delivered: true,
     });
-    // Delivered output lives in the transcript only, not in any document's history.
-    expect(documentRevisionsContaining(f.dir, "FINAL-OUTPUT")).toBe(0);
+    // Delivered output lives in the transcript only. The job list keeps a finished job's last
+    // lines (`tail`, at most 480 characters) for the jobs view until the person clears them; no
+    // other document, and no other field, holds the output.
+    const holders = documentRevisionsHolding(f.dir, "FINAL-OUTPUT").flatMap(
+      (content) => JSON.parse(content) as [string, (string | number)[], unknown][],
+    );
+    expect(
+      holders
+        .filter((op) => JSON.stringify(op[2] ?? null).includes("FINAL-OUTPUT"))
+        .map(([, path, value]) => [path.at(-1), value]),
+    ).toEqual([["tail", "FINAL-OUTPUT"]]);
   });
 
   it("emits a compact live notice and keeps internal reports out of get_messages after reattach", async () => {
@@ -600,255 +481,6 @@ describe("native Durable background jobs", () => {
       }
     },
   );
-
-  it("stops a running job from its panel: the process is killed and the row follows", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
-      answer(),
-      answer(),
-    ]);
-    await prompt(f.root);
-    await f.entered.promise;
-    const shown = loop.published.at(-1)!;
-    expect(shown.surface.header.subtitle).toBe("1 running");
-    expect(panelNode(shown.surface, "stop:bash-1")).toMatchObject({
-      action: { id: "stop", values: { job: "bash-1" } },
-    });
-    // A tap that names a job this conversation is not running stops nothing.
-    expect(await tapStop(shown, "bash-9")).toMatchObject({
-      error: { compositeId: "jobs", message: "bash-9 is not running." },
-    });
-    expect(f.counts().cancellations).toBe(0);
-
-    expect(await tapStop(shown, "bash-1")).toEqual({ patch: {} });
-    const reports = await delivery(f.harness, f.root);
-    expect(JSON.stringify(reports)).toContain("was cancelled");
-    expect(f.counts()).toEqual({ executions: 1, cancellations: 1 });
-
-    // The stopped job is published as stopped, with no Stop to tap again, and the panel is
-    // dismissed once its result is delivered.
-    const stopped = loop.published.find(
-      (entry) => panelNode(entry.surface, "meta:bash-1")?.text === "bash-1 · Stopped",
-    )!;
-    expect(stopped.surface.header.subtitle).toBe("1 finished");
-    expect(panelNode(stopped.surface, "stop:bash-1")).toBeUndefined();
-    expect(loop.dismissed).toEqual(["background-jobs"]);
-    // A tap that arrives after that finds nothing to stop.
-    expect(await tapStop(shown, "bash-1")).toMatchObject({ error: { compositeId: "jobs" } });
-    expect(f.counts().cancellations).toBe(1);
-  });
-
-  it("draws a running job's output into the panel at a paced rate, and stops once it settles", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
-      answer(),
-      answer(),
-    ]);
-    const finish = deferred<void>();
-    const entered = deferred<(text: string) => void>();
-    vi.spyOn(f.env, "exec").mockImplementation(async (_command, options) => {
-      entered.resolve((text) => options?.onOutput?.(text));
-      await finish.promise;
-      options?.onOutput?.("last line\n");
-      return { ok: true, value: { exitCode: 0, stdout: "", stderr: "" } };
-    });
-    const tails = () =>
-      loop.published.map(
-        (entry) => (panelNode(entry.surface, "tail:bash-1") as { text?: string })?.text,
-      );
-    await prompt(f.root);
-    const emit = await entered.promise;
-    expect(tails().at(-1)).toBe("No output yet");
-
-    // Ten lines a second, each a change the row would show: far more changes than redraws.
-    const before = loop.published.length;
-    for (let line = 1; line <= 20; line++) {
-      emit(`line ${line}\n`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    // A progress bar redraws its line in place, and a CRLF ends a line: the row shows what a
-    // terminal would.
-    emit("fetch 10%\rfetch 50%\rfetch 100%\r\n");
-    await vi.waitFor(() => expect(tails().at(-1)).toMatch(/line 20\nfetch 100%$/), {
-      timeout: 4_000,
-    });
-    expectPaced(loop.published.slice(before - 1));
-    const live = loop.published.at(-1)!;
-    expect(panelNode(live.surface, "tail:bash-1")).toMatchObject({ type: "code" });
-    expect(JSON.stringify(live.surface.pill)).not.toContain("progress");
-    expect(JSON.stringify(live.surface.pill)).toContain('"fetch 100%"');
-
-    // The tail is shown while the job runs and nothing reaches the document store for it.
-    expect(documentRevisionsContaining(f.dir, "line 20")).toBe(0);
-
-    finish.resolve();
-    await delivery(f.harness, f.root);
-    const settled = loop.published.length;
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    expect(loop.published.length).toBe(settled);
-    const final = loop.published.findLast(
-      (entry) => panelNode(entry.surface, "meta:bash-1")?.text === "bash-1 · Exit 0",
-    )!;
-    expect(panelNode(final.surface, "tail:bash-1")).toMatchObject({
-      text: expect.stringContaining("last line"),
-    });
-  }, 20_000);
-
-  it("carries a running job's age as an elapsed node and does not redraw when a minute passes", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "silent command" }),
-      answer(),
-      answer(),
-    ]);
-    const finish = deferred<void>();
-    const entered = deferred<void>();
-    vi.spyOn(f.env, "exec").mockImplementation(async () => {
-      entered.resolve();
-      await finish.promise;
-      return { ok: true, value: { exitCode: 0, stdout: "", stderr: "" } };
-    });
-    await prompt(f.root);
-    await entered.promise;
-    const shown = loop.published.at(-1)!;
-    const since = (panelNode(shown.surface, "elapsed:bash-1") as { since?: number }).since;
-    expect(since).toEqual(expect.any(Number));
-    expect(JSON.stringify(shown.surface.pill)).toContain(`"since":${since}`);
-
-    // Two minutes go by on the clock while the job prints nothing.
-    const settled = loop.published.length;
-    const realNow = Date.now.bind(Date);
-    vi.spyOn(Date, "now").mockImplementation(() => realNow() + 120_000);
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    expect(loop.published.length).toBe(settled);
-    finish.resolve();
-    await delivery(f.harness, f.root);
-  }, 20_000);
-
-  it("redraws for several printing jobs at the panel's one pace, each row with its own tail", async () => {
-    loop.on = true;
-    const f = await fixture([
-      fauxAssistantMessage(
-        [
-          fauxToolCall("background_job", { action: "start", command: "job one" }),
-          fauxToolCall("background_job", { action: "start", command: "job two" }),
-        ],
-        { stopReason: "toolUse" },
-      ),
-      answer(),
-      answer(),
-      answer(),
-    ]);
-    const finish = deferred<void>();
-    const running = deferred<void>();
-    const emitters = new Map<string, (text: string) => void>();
-    vi.spyOn(f.env, "exec").mockImplementation(async (command, options) => {
-      emitters.set(command, (text) => options?.onOutput?.(text));
-      if (emitters.size === 2) running.resolve();
-      await finish.promise;
-      return { ok: true, value: { exitCode: 0, stdout: "", stderr: "" } };
-    });
-    await prompt(f.root);
-    await running.promise;
-
-    const before = loop.published.length;
-    for (let tick = 1; tick <= 30; tick++) {
-      emitters.get("job one")!(`one ${tick}\n`);
-      emitters.get("job two")!(`two ${tick}\n`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    const rows = () =>
-      ["bash-1", "bash-2"].map(
-        (id) => panelNode(loop.published.at(-1)!.surface, `tail:${id}`)?.text ?? "",
-      );
-    await vi.waitFor(
-      () =>
-        expect(rows().sort()).toEqual([
-          expect.stringMatching(/one 30$/),
-          expect.stringMatching(/two 30$/),
-        ]),
-      { timeout: 4_000 },
-    );
-    // Two jobs printing ten lines a second each still redraw the one panel at its own pace.
-    expectPaced(loop.published.slice(before - 1));
-    expect(rows().every((tail) => !(tail.includes("one") && tail.includes("two")))).toBe(true);
-
-    finish.resolve();
-    await vi.waitFor(() => expect(loop.dismissed).toEqual(["background-jobs"]), {
-      timeout: 10_000,
-    });
-  }, 20_000);
-
-  it("clears the panel once a finished job's result is delivered", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
-      answer(),
-      answer(),
-    ]);
-    await prompt(f.root);
-    await f.entered.promise;
-    expect(loop.dismissed).toEqual([]);
-    f.finish.resolve();
-    await delivery(f.harness, f.root);
-    expect(loop.dismissed).toEqual(["background-jobs"]);
-    // Its output waited behind the row until delivery.
-    const finished = loop.published.find(
-      (entry) => panelNode(entry.surface, "meta:bash-1")?.text === "bash-1 · Exit 0",
-    )!;
-    expect(panelNode(finished.surface, "tail:bash-1")).toMatchObject({
-      type: "code",
-      text: "FINAL-OUTPUT",
-    });
-    expect(panelNode(finished.surface, "stop:bash-1")).toBeUndefined();
-  });
-
-  it("clears the panel once no job is left, even when the panel that drew it was reloaded", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
-      answer(),
-      answer(),
-    ]);
-    await prompt(f.root);
-    await f.entered.promise;
-    // `/reload` once the finished job is drawn: the code that delivers its result has never drawn
-    // this panel, yet the Session still shows it to every client until something takes it away.
-    loop.afterPublish = (surface) => {
-      if (panelNode(surface, "meta:bash-1")?.text === "bash-1 · Exit 0") loop.generation += 1;
-    };
-    f.finish.resolve();
-    await delivery(f.harness, f.root);
-    expect(loop.dismissed).toContain("background-jobs");
-  });
-
-  it("draws the panel again from the saved job list when a runner resumes after a restart", async () => {
-    loop.on = true;
-    const f = await fixture([
-      tool("background_job", { action: "start", command: "controlled command" }),
-      answer(),
-      answer(),
-    ]);
-    await prompt(f.root);
-    await f.entered.promise;
-    await f.harness.close(context);
-    harnesses.delete(f.harness);
-    // The server went away: what the old Session's loop held went with it.
-    loop.published.length = 0;
-    loop.dismissed.length = 0;
-    const harness = await f.open();
-    const root = (await harness.conversation(f.root.id, context))!;
-    harness.resume();
-    await delivery(harness, root);
-    // The interrupted job is a result waiting for delivery: shown, and with nothing left to stop.
-    const redrawn = loop.published.find((entry) => panelNode(entry.surface, "meta:bash-1"))!;
-    expect(redrawn.surface.header.subtitle).toBe("1 finished");
-    expect(panelNode(redrawn.surface, "meta:bash-1")).toMatchObject({ text: "bash-1 · Failed" });
-    expect(panelNode(redrawn.surface, "stop:bash-1")).toBeUndefined();
-    expect(loop.dismissed).toEqual(["background-jobs"]);
-  });
 
   it("clears a pill saved before the panel when a runner resumes after a restart", async () => {
     const f = await fixture([

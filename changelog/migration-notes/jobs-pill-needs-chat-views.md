@@ -1,0 +1,1 @@
+- **Compatibility:** With this server, an app from before chat views (build 59 and earlier) shows no background jobs pill on a durable session: the jobs panel is gone, and the jobs are a chat view only newer apps draw. The agent's jobs, their results and `proc://` links work as before.

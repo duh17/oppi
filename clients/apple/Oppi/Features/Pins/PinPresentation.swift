@@ -181,6 +181,8 @@ struct PinNames {
     var session: String?
     /// "Live", "Not live", "Stopped", or why there is none; nil before the server's list is read.
     var streamState: String?
+    /// A view's title as its server lists it (`/server/info` `chat`, `sidebar`, `serverMenu`).
+    var view: String?
 
     static let none = Self()
 }
@@ -238,7 +240,7 @@ extension PaneRoute {
         case .thread: return names.session ?? String(localized: "Thread")
         case .sessions(nil): return String(localized: "All Sessions")
         case .sessions: return names.workspace ?? String(localized: "Sessions")
-        case .panel(_, let id, _, _): return id
+        case .panel(_, let id, _, _): return names.view ?? id
         case .read(_, let url): return url
         case .browser(let url): return url.host() ?? url.absoluteString
         case .stream(let name): return name

@@ -468,6 +468,8 @@ export {
   type ViewTarget,
   type ViewWhere,
   type ViewWhereTarget,
+  /** The registry `definePlugin({ views })` contributes to, for a plugin that writes its own facet. */
+  Views,
 } from "./plugin-views.js";
 export type {
   ScreenBarItem,

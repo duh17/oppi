@@ -425,6 +425,7 @@ const EXPORTS: Record<string, readonly string[]> = {
     "type ViewTarget",
     "type ViewWhere",
     "type ViewWhereTarget",
+    "Views",
     "actionBar",
     "answerUI",
     "badge",

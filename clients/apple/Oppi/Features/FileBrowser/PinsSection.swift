@@ -201,7 +201,18 @@ class PinsSection {
             return name
         }
         let session = route.sessionId.flatMap { connection.sessionStore.session(id: $0)?.displayTitle }
-        return PinNames(workspace: workspace, session: session, streamState: streamState(route, connection: connection))
+        return PinNames(
+            workspace: workspace, session: session, streamState: streamState(route, connection: connection),
+            view: viewTitle(route, connection: connection)
+        )
+    }
+
+    /// A view's title as its server lists it: a chat's view in `chat`, a server's or a
+    /// workspace's in `sidebar` or `serverMenu`. A panel the server does not list keeps its id.
+    private static func viewTitle(_ route: PaneRoute, connection: ServerConnection) -> String? {
+        guard case .panel(_, let id, _, _) = route, let capabilities = connection.serverCapabilities else { return nil }
+        let listed = (capabilities.pluginChat ?? []) + (capabilities.pluginSidebar ?? []) + (capabilities.pluginServerMenu ?? [])
+        return listed.first { $0.id == id }?.title.trimmedNonEmpty
     }
 
     /// A stream's state in words, as its server lists it now; the first ask reads the list, and

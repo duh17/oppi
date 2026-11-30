@@ -11,7 +11,11 @@ const {
   mockReadValidTailnetDnsName,
   mockResolveTlsConfig,
   mockValidateTailscaleMaterial,
+  mockLookUpHostNames,
+  mockGetLocalIp,
 } = vi.hoisted(() => ({
+  mockLookUpHostNames: vi.fn(),
+  mockGetLocalIp: vi.fn(),
   mockEnsureIdentityMaterial: vi.fn(),
   mockIdentityConfigForDataDir: vi.fn(),
   mockIsTailscaleHostname: vi.fn(),
@@ -36,7 +40,15 @@ vi.mock("../src/tls.js", () => ({
   validateTailscaleMaterial: (...args: unknown[]) => mockValidateTailscaleMaterial(...args),
 }));
 
-import { generateInvite } from "../src/invite.js";
+vi.mock("../src/cli/status.js", () => ({
+  getLocalHostname: () => null,
+  getLocalIp: () => mockGetLocalIp(),
+  getTailscaleHostname: () => null,
+  getTailscaleIp: () => null,
+  lookUpHostNames: () => mockLookUpHostNames(),
+}));
+
+import { deviceHostForPlugins, generateInvite, serveDeviceHostToPlugins } from "../src/invite.js";
 import type { Storage } from "../src/storage.js";
 
 function fingerprintForPublicKeyRaw(publicKeyRaw: string): string {
@@ -379,39 +391,37 @@ describe("generateInvite", () => {
     expect(mockPrepareTlsForServer).not.toHaveBeenCalled();
   });
 
-  it("can ignore publicUrl so same-user Tailscale invites advertise the MagicDNS host",
-    () => {
-      const storage = makeStorage({
-        port: 7749,
-        host: "127.0.0.1",
-        tls: { mode: "tailscale" },
-        publicUrl: "https://oppi.example.com",
-      });
-      mockPrepareTlsForServer.mockReturnValue({
-        enabled: true,
-        mode: "tailscale",
-        certPath: "/tmp/tailscale.crt",
-      });
-      mockIsTailscaleHostname.mockReturnValue(true);
+  it("can ignore publicUrl so same-user Tailscale invites advertise the MagicDNS host", () => {
+    const storage = makeStorage({
+      port: 7749,
+      host: "127.0.0.1",
+      tls: { mode: "tailscale" },
+      publicUrl: "https://oppi.example.com",
+    });
+    mockPrepareTlsForServer.mockReturnValue({
+      enabled: true,
+      mode: "tailscale",
+      certPath: "/tmp/tailscale.crt",
+    });
+    mockIsTailscaleHostname.mockReturnValue(true);
 
-      const invite = generateInvite(
-        storage as Storage,
-        (override) => override ?? null,
-        (host) => host,
-        {
-          hostOverride: "mac-studio.tail1234.ts.net",
-          ignorePublicUrl: true,
-          pairingTokenTtlMs: 90_000,
-        },
-      );
+    const invite = generateInvite(
+      storage as Storage,
+      (override) => override ?? null,
+      (host) => host,
+      {
+        hostOverride: "mac-studio.tail1234.ts.net",
+        ignorePublicUrl: true,
+        pairingTokenTtlMs: 90_000,
+      },
+    );
 
-      expect(invite.host).toBe("mac-studio.tail1234.ts.net");
-      expect(invite.port).toBe(7749);
-      expect(invite.scheme).toBe("https");
-      expect(invite.tlsCertFingerprint).toBeUndefined();
-      expect((storage as Storage).issuePairingToken).toHaveBeenCalledWith(90_000, undefined);
-    },
-  );
+    expect(invite.host).toBe("mac-studio.tail1234.ts.net");
+    expect(invite.port).toBe(7749);
+    expect(invite.scheme).toBe("https");
+    expect(invite.tlsCertFingerprint).toBeUndefined();
+    expect((storage as Storage).issuePairingToken).toHaveBeenCalledWith(90_000, undefined);
+  });
 
   it("skipRenewal validates existing tailscale material without prepareTlsForServer", () => {
     const storage = makeStorage({
@@ -470,5 +480,61 @@ describe("generateInvite", () => {
     ).toThrow(/certificate not found/);
     expect(mockPrepareTlsForServer).not.toHaveBeenCalled();
     expect((storage as Storage).issuePairingToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("the host a device reaches this server at, for plugins", () => {
+  type Config = Parameters<typeof serveDeviceHostToPlugins>[0] extends (() => infer C) | undefined
+    ? C
+    : never;
+  const names = {
+    tailscaleHostname: "mac.tail0.ts.net",
+    tailscaleIp: "100.64.0.7",
+    localHostname: "Mac-Studio.local",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockLookUpHostNames.mockResolvedValue(names);
+    mockGetLocalIp.mockReturnValue("192.168.1.20");
+  });
+
+  it("is the invite's host: publicUrl first, without looking anything up", async () => {
+    serveDeviceHostToPlugins(() => ({ publicUrl: "https://oppi.example.com" }) as Config);
+    expect(await deviceHostForPlugins()).toBe("oppi.example.com");
+    expect(mockLookUpHostNames).not.toHaveBeenCalled();
+  });
+
+  it("follows the TLS mode and the bind, as the invite does", async () => {
+    serveDeviceHostToPlugins(() => ({ tls: { mode: "tailscale" } }) as Config);
+    expect(await deviceHostForPlugins()).toBe("mac.tail0.ts.net");
+    // Default listeners serve Tailscale, not the local network.
+    serveDeviceHostToPlugins(() => ({}) as Config);
+    expect(await deviceHostForPlugins()).toBe("100.64.0.7");
+    // An explicit bind serves the local network: its name first.
+    serveDeviceHostToPlugins(() => ({ host: "0.0.0.0" }) as Config);
+    expect(await deviceHostForPlugins()).toBe("Mac-Studio.local");
+  });
+
+  it("draws without a host while a slow lookup runs, and names it once the lookup answers", async () => {
+    let answer!: (found: typeof names) => void;
+    mockLookUpHostNames.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    serveDeviceHostToPlugins(() => ({}) as Config);
+    expect(await deviceHostForPlugins()).toBeUndefined();
+    answer(names);
+    expect(await deviceHostForPlugins()).toBe("100.64.0.7");
+    expect(mockLookUpHostNames).toHaveBeenCalledTimes(1);
+  });
+
+  it("names nothing when the server cannot, or outside a server", async () => {
+    mockLookUpHostNames.mockResolvedValue({
+      tailscaleHostname: null,
+      tailscaleIp: null,
+      localHostname: null,
+    });
+    serveDeviceHostToPlugins(() => ({}) as Config);
+    expect(await deviceHostForPlugins()).toBeUndefined();
+    serveDeviceHostToPlugins(undefined);
+    expect(await deviceHostForPlugins()).toBeUndefined();
   });
 });

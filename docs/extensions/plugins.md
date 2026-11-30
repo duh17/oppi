@@ -149,6 +149,8 @@ const deploy = defineTool({
 | `oppiHost().sessionActivity(api, context)` | Read only: `{ sessionId, changedFiles, children }`, the files its `edit` and `write` calls named and its subagent sessions |
 | `oppiHost().liveStreams(api.env)` | The server's [live streams](../live-streams.md): `publish(name)` and `viewers(name)` ([below](#stream-a-tools-work-live)) |
 | `oppiHost().sessionLiveStreams(api, context)` | The same from a hook or task, plus `showOnRunningCall(stream)` for the Session's running call ([below](#show-work-you-watch)) |
+| `oppiHost().execPids(api.env)` | The pids of the commands that env runs now, one per `exec` in flight; none in a sandbox. What they started is under them in the host's process table |
+| `oppiHost().deviceHost()` | The host paired devices reach this server at, as its pairing invite names it (`publicUrl`, Tailscale, or the local name), or `undefined`: where a device opens another port on this machine |
 
 `requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
 
@@ -270,9 +272,9 @@ actions: {
 | Field | Where | What the app does |
 |---|---|---|
 | `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }`. A [chat view](#chat-views)'s pill is made from it; `oppi view show` prints it under the title. |
-| `since` | item | Counts up from it (epoch milliseconds) while the page is on screen. |
+| `since` | item | Counts up from it (epoch milliseconds) while the page is on screen, in a fixed column as wide as `10:03:22`, so a tick moves nothing on the row. |
 | `progress` | item | A bar with its percentage, 0 to 1. Nothing spins or animates. |
-| `action` | item | A small button at the row's end, red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app. Once an item on a page has named an action, that action runs only for an item on the page that names it, with that row's values, until the page closes, even after no item shows it. `pending` shows on the tapped row alone. |
+| `action` | item | A small button on the row's title line, in one fixed column down the section (a detail row's too), red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app. Once an item on a page has named an action, that action runs only for an item on the page that names it, with that row's values, until the page closes, even after no item shows it. `pending` shows on the tapped row alone. |
 | `detail` | item | Rows behind a chevron, opened in place. Detail rows count toward their section's 200 and carry no `detail` of their own. |
 | `link` | item | An `oppi://` link, opened as a link in a chat opens. An item opens one of `push`, `url`, `file` or `link`. |
 | `collapsed` | section | The section opens folded; its header folds and unfolds it, and the app keeps the person's choice while the page is open. |
@@ -370,7 +372,8 @@ export default definePlugin({
 - **Drawn from saved state.** The host loads and draws the page whenever someone looks, after each of its actions, and when the view's `watch` or `view.changed()` says so; the chat's pill follows. A tool, hook or task passes its `api` (`board.changed(api)`) to draw that chat's. Nothing is published or restored, so a chat view comes back after a server restart as it was.
 - **Its switch.** A chat view shows while its plugin's extension is on and lists the chat's runtime in `runtimes`: a chat in a sandbox workspace runs `sandbox`. It does not wait for a session to select the extension.
 - `oppi view show oppi.chat --scope session:<id>` prints a chat's pills, and `oppi view show <view id> --scope session:<id>` one view. A unique prefix of the session id works too.
-- The chat draws its pills from its index, a page the server serves per chat; an app from before chat views shows none.
+- The chat draws its pills from its index, a page the server serves per chat; an app from before chat views shows none. The index calls the view's `load` and `watch` with `at.summary` set: it reads only the summary, so skip what only the rows show, such as sampling a process.
+- A plugin that writes its own facet with `defineFacet` offers views with `self.contribute(Views, [view])`, as `definePlugin({ views })` does.
 - **In the app.** The pill sits in the strip above the composer with the chat's other pills and shows the summary's title, symbol, status word and tone, a count from `since`, and `progress` as a percentage. Only the count moves. The drawer holds the view's page as any page draws, sized by `size`. Its **…** menu has **Open in Side Pane** and **Pin**, both of which use the view's link.
 - **Links.** `oppi://panel?session=<id>&id=<view>` opens a chat's view beside that chat. Without `session`, `oppi://panel?id=<view>` opens a server view in a pane, and `&workspace=<id>` opens one workspace's view. `&page=<path>` opens a page other than the first. A pin names a chat's view.
 

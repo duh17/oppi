@@ -1,6 +1,7 @@
 /** Invite generation — reusable by CLI (QR rendering, --json) and future Mac app. */
 
 import { sign } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   InviteData,
   InvitePayloadV3,
@@ -13,6 +14,7 @@ import {
   getLocalIp,
   getTailscaleHostname,
   getTailscaleIp,
+  lookUpHostNames,
 } from "./cli/status.js";
 import { parsePublicUrl } from "./proxy-config.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
@@ -25,24 +27,89 @@ import {
   validateTailscaleMaterial,
 } from "./tls.js";
 
-/** The host phones reach this server at: an override, `publicUrl`, else by TLS mode and bind. */
-export function resolveInviteHost(config: ServerConfig, hostOverride?: string): string | null {
-  if (hostOverride?.trim()) return hostOverride.trim();
+/** This machine's names, each looked up only when the rules below need it. */
+interface HostNames {
+  tailscaleHostname(): string | null;
+  tailscaleIp(): string | null;
+  localHostname(): string | null;
+  localIp(): string | null;
+}
 
-  if (config.publicUrl) {
-    const parsed = parsePublicUrl(config.publicUrl);
-    if (parsed.ok) return parsed.value.host;
-  }
+/** The host phones reach this server at, by `publicUrl`, TLS mode and bind, from `names`. */
+function deviceHostFrom(config: ServerConfig, names: HostNames): string | null {
+  const publicHost = publicUrlHost(config);
+  if (publicHost) return publicHost;
 
   if (config.tls?.mode === "tailscale") {
-    return getTailscaleHostname();
+    return names.tailscaleHostname();
   }
 
   // Outside tailscale TLS mode a *.ts.net name cannot carry the leaf pin (see
   // generateInvite), so phones get the Tailscale IP. The default listeners never
   // serve the local network; only an explicit host does, and then it comes first.
-  if (config.host === undefined) return getTailscaleIp();
-  return getLocalHostname() || getLocalIp() || getTailscaleIp();
+  if (config.host === undefined) return names.tailscaleIp();
+  return names.localHostname() || names.localIp() || names.tailscaleIp();
+}
+
+/** `publicUrl`'s host, when one is set and valid: what devices reach first. */
+function publicUrlHost(config: ServerConfig): string | undefined {
+  if (!config.publicUrl) return undefined;
+  const parsed = parsePublicUrl(config.publicUrl);
+  return parsed.ok ? parsed.value.host : undefined;
+}
+
+/** The host phones reach this server at: an override, `publicUrl`, else by TLS mode and bind. */
+export function resolveInviteHost(config: ServerConfig, hostOverride?: string): string | null {
+  if (hostOverride?.trim()) return hostOverride.trim();
+  return deviceHostFrom(config, {
+    tailscaleHostname: getTailscaleHostname,
+    tailscaleIp: getTailscaleIp,
+    localHostname: getLocalHostname,
+    localIp: getLocalIp,
+  });
+}
+
+/** How long a lookup of this machine's names serves `deviceHostForPlugins`. */
+const HOST_NAMES_TTL_MS = 60_000;
+/** How long a draw waits for that lookup. */
+const HOST_NAMES_WAIT_MS = 2_000;
+let servedConfig: (() => ServerConfig) | undefined;
+let cachedNames: { at: number; names: Promise<HostNames> } | undefined;
+
+/** Serves the running server's config to `deviceHostForPlugins`. */
+export function serveDeviceHostToPlugins(config: (() => ServerConfig) | undefined): void {
+  servedConfig = config;
+  cachedNames = undefined;
+}
+
+/**
+ * The host paired devices reach this server at, as an invite names it (`resolveInviteHost`), for
+ * a plugin that links a device to another port on this machine. The `tailscale` and `scutil`
+ * lookups run without blocking and are kept a minute; the config is read each time. Undefined
+ * outside a server, or when no such host can be named.
+ */
+export async function deviceHostForPlugins(): Promise<string | undefined> {
+  const config = servedConfig?.();
+  if (!config) return undefined;
+  const publicHost = publicUrlHost(config);
+  if (publicHost) return publicHost;
+  if (!cachedNames || Date.now() - cachedNames.at > HOST_NAMES_TTL_MS)
+    cachedNames = {
+      at: Date.now(),
+      names: lookUpHostNames().then((found) => ({
+        tailscaleHostname: () => found.tailscaleHostname,
+        tailscaleIp: () => found.tailscaleIp,
+        localHostname: () => found.localHostname,
+        localIp: getLocalIp,
+      })),
+    };
+  // A slow `tailscale` must not hold a page: past the wait it draws without a host, and the
+  // lookup, still running, serves the next draw.
+  const names = await Promise.race([
+    cachedNames.names,
+    delay(HOST_NAMES_WAIT_MS, undefined, { ref: false }),
+  ]);
+  return names ? (deviceHostFrom(config, names) ?? undefined) : undefined;
 }
 
 export interface GeneratedInvite {

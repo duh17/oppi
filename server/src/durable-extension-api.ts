@@ -238,6 +238,19 @@ export interface OppiDurableHost {
     api: DocumentReader & { readonly conversationId: ConversationId },
     context: Context,
   ): Promise<boolean>;
+  /**
+   * The processes `env` started that still run, by pid: one per `exec` in flight, the shell (or
+   * program) it spawned, which leads its own process group. What those started is theirs to find
+   * in the host's process table. Empty for an env the server did not make, and for a sandbox
+   * env, whose processes run in its VM.
+   */
+  execPids(env: ExecutionEnv | undefined): readonly number[];
+  /**
+   * The host paired devices reach this server at, as its pairing invite names it (its
+   * `publicUrl` host, its Tailscale name or address, or its local name): where a device finds
+   * another port on this machine. Undefined when the server cannot name one.
+   */
+  deviceHost(): Promise<string | undefined>;
   /** Pi's file tools over the host or a sandbox session's Gondolin VM. */
   readonly files: OppiFileToolsHost;
   /**

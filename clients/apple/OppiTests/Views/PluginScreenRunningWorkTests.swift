@@ -203,6 +203,37 @@ struct PluginScreenRunningWorkTests {
         await settle(screen) { self.items(in: "finished", of: screen).isEmpty }
     }
 
+    @Test("a page held under floating controls keeps its first header's chevron clear of them, as sections come and go")
+    func firstHeaderLeavesTheHostsCorner() async throws {
+        let screen = screen()
+        screen.topTrailingReserve = 84
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        let full = try Self.runningWork(since: Date())
+        screen.receive(.value(watch: "w", value: full))
+        await settle(screen)
+        /// The fold chevron's trailing edge, from the header's own trailing edge.
+        func chevronGap(_ section: String) throws -> CGFloat {
+            let header = try #require(header(section, of: screen))
+            let chevron = try #require(Self.descendants(of: header).compactMap { $0 as? UIImageView }.first { $0.image != nil })
+            return header.bounds.maxX - chevron.convert(chevron.bounds, to: header).maxX
+        }
+        // Finished is not the first section: its chevron keeps the sheet's edge.
+        #expect(try chevronGap("finished") < 40)
+
+        // The jobs ended: Finished is the page's first section now, under the host's controls.
+        guard case .object(var fields) = full, case .array(let sections)? = fields["sections"] else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        fields["sections"] = .array(sections.filter { section in
+            if case .object(let s) = section, s["id"] == .string("finished") { return true }
+            return false
+        })
+        screen.receive(.value(watch: "w", value: .object(fields)))
+        await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "finished" }
+        #expect(try chevronGap("finished") >= 84)
+    }
+
     @Test("a section whose fold comes or goes gets the other header in place")
     func foldFlipReloadsTheHeader() async throws {
         let screen = screen()
@@ -388,6 +419,125 @@ struct PluginScreenRunningWorkTests {
             #expect(abs(edge.1 - edges[0].1) < 1, "percent \(edge.1) vs \(edges[0].1)")
         }
         #expect(abs(edges[0].0 - edges[0].1) < 1, "count \(edges[0].0) vs percent \(edges[0].1)")
+    }
+
+    @Test("running rows keep their count and their buttons in fixed columns, a detail row's Kill too, and a tick moves none")
+    func runningColumnsHold() async throws {
+        let now = Self.wholeSecond(ago: 0)
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        func job(_ id: String, ago: TimeInterval, detail: [JSONValue] = []) -> JSONValue {
+            var fields: [String: JSONValue] = [
+                "kind": .string("item"), "id": .string(id), "title": .string(id), "symbol": .string("terminal"),
+                "since": .number(now.addingTimeInterval(-ago).timeIntervalSince1970 * 1000),
+                "status": .object(["text": .string("Running \u{00B7} app \u{00B7} 0.4% \u{00B7} 12 MB \u{00B7} :5173")]),
+                "action": .object(["id": .string("stop"), "title": .string("Stop")]),
+            ]
+            if !detail.isEmpty { fields["detail"] = .array(detail) }
+            return .object(fields)
+        }
+        let kill = JSONValue.object([
+            "kind": .string("item"), "id": .string("fresh.pid42"), "title": .string("42 node vite --port 5173"),
+            "status": .object(["text": .string("0.4% \u{00B7} 12 MB")]),
+            "action": .object(["id": .string("kill"), "title": .string("Kill")]),
+        ])
+        screen.receive(.value(watch: "w", value: .object([
+            "title": .string("Jobs"),
+            "sections": .array([.object([
+                "id": .string("running"), "header": .string("Running"),
+                "rows": .array([
+                    job("fresh", ago: 7, detail: [kill]), job("build", ago: 252), job("hour", ago: 3592), job("server", ago: 3802),
+                    job("night", ago: 36202),
+                ]),
+            ])]),
+        ])))
+        await settle(screen) { self.items(in: "running", of: screen).count == 4 }
+        try #require(views(UIButton.self, id("running", "fresh.detail"), in: screen).first).sendActions(for: .primaryActionTriggered)
+        await settle(screen) { !self.views(UIButton.self, self.id("running", "fresh.pid42.action"), in: screen).isEmpty }
+        screen.tickElapsed(at: now)
+        screen.collectionView.layoutIfNeeded()
+
+        /// Each row's count and button frames, and its button's top from its title's, in the list.
+        func columns() throws -> [(count: CGRect?, button: CGRect, buttonFromTitle: CGFloat)] {
+            try [("fresh", "fresh"), ("build", "build"), ("hour", "hour"), ("server", "server"), ("night", "night"), ("fresh.pid42", "42 node vite --port 5173")]
+                .map { id, title in
+                    let button = try #require(views(UIButton.self, self.id("running", "\(id).action"), in: screen).first)
+                    let cell = try #require(cell(holding: button, in: screen))
+                    let label = try #require(Self.descendants(of: cell).compactMap { $0 as? UILabel }.first { $0.text == title })
+                    let count = Self.descendants(of: cell).compactMap { $0 as? PluginScreenElapsedLabel }.first
+                    let list = screen.collectionView
+                    let frame = button.convert(button.bounds, to: list)
+                    return (count.map { $0.convert($0.bounds, to: list) }, frame, frame.minY - label.convert(label.bounds, to: list).minY)
+                }
+        }
+        let before = try columns()
+        let counts = before.compactMap(\.count)
+        #expect(counts.count == 5)
+        for row in before.dropFirst() {
+            #expect(abs(row.button.minX - before[0].button.minX) < 0.5, "button \(row.button) vs \(before[0].button)")
+            #expect(abs(row.button.width - before[0].button.width) < 0.5, "button \(row.button) vs \(before[0].button)")
+            #expect(abs(row.buttonFromTitle - before[0].buttonFromTitle) < 0.5, "\(row.buttonFromTitle) vs \(before[0].buttonFromTitle)")
+        }
+        for count in counts.dropFirst() {
+            #expect(abs(count.maxX - counts[0].maxX) < 0.5 && abs(count.width - counts[0].width) < 0.5, "count \(count) vs \(counts[0])")
+        }
+        // The detail's chevron stands on the title's line too, beside the button.
+        let chevron = try #require(views(UIButton.self, id("running", "fresh.detail"), in: screen).first)
+        let chevronFrame = chevron.convert(chevron.bounds, to: screen.collectionView)
+        #expect(chevronFrame.minX >= before[0].button.maxX, "chevron \(chevronFrame) vs button \(before[0].button)")
+        #expect(chevronFrame.midY > before[0].button.minY && chevronFrame.midY < before[0].button.maxY, "chevron \(chevronFrame)")
+        // A glyph high, it still takes a 44 pt tall tap.
+        let chevronCell = try #require(cell(holding: chevron, in: screen))
+        for offset: CGFloat in [-20, 20] {
+            let point = chevron.convert(CGPoint(x: chevron.bounds.midX, y: chevron.bounds.midY + offset), to: chevronCell)
+            #expect(chevronCell.hitTest(point, with: nil) === chevron, "\(offset) pt from the chevron's middle")
+        }
+        let texts = { screen.collectionView.visibleCells.flatMap { Self.descendants(of: $0) }.compactMap { $0 as? PluginScreenElapsedLabel }.map(\.text) }
+        #expect(Set(texts()) == ["0:07", "4:12", "59:52", "1:03:22", "10:03:22"])
+
+        // 0:07 → 1:00 and 59:52 → 1:00:45: the widest times there are, and nothing moves.
+        screen.tickElapsed(at: now.addingTimeInterval(53))
+        screen.collectionView.layoutIfNeeded()
+        #expect(Set(texts()) == ["1:00", "5:05", "1:00:45", "1:04:15", "10:04:15"])
+        // Ten hours fits the column whole: nothing cut.
+        let long = try #require(
+            screen.collectionView.visibleCells.flatMap { Self.descendants(of: $0) }.compactMap { $0 as? PluginScreenElapsedLabel }
+                .first { $0.text == "10:04:15" }
+        )
+        #expect(long.intrinsicContentSize.width <= long.bounds.width + 0.5, "\(long.intrinsicContentSize) in \(long.bounds)")
+        let after = try columns()
+        for (old, new) in zip(before, after) {
+            #expect(old.count == new.count, "count \(String(describing: old.count)) \u{2192} \(String(describing: new.count))")
+            #expect(old.button == new.button, "button \(old.button) \u{2192} \(new.button)")
+        }
+    }
+
+    @Test("a row that another cell draws under the same id is reloaded, not reconfigured")
+    func rowChangesItsCell() async throws {
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        func page(_ rows: [JSONValue]) -> JSONValue {
+            .object(["title": .string("Jobs"), "sections": .array([.object(["id": .string("main"), "rows": .array(rows)])])])
+        }
+        let text = { (style: String) in
+            JSONValue.object(["kind": .string("text"), "id": .string("x"), "text": .string("out"), "style": .string(style)])
+        }
+        let item = JSONValue.object(["kind": .string("item"), "id": .string("x"), "title": .string("job")])
+        let other = JSONValue.object(["kind": .string("item"), "id": .string("y"), "title": .string("other")])
+        func drawn() -> UICollectionViewCell? {
+            screen.collectionView.layoutIfNeeded()
+            return screen.dataSource?.indexPath(for: .item("x")).flatMap(screen.collectionView.cellForItem(at:))
+        }
+        // An item (a card), then a text row (a plain row), then a footnote alone in its section (a
+        // note, a card again), then a footnote beside another row (a plain row), each in place.
+        for (rows, card) in [([item], true), ([text("body")], false), ([text("footnote")], true), ([text("footnote"), other], false)] {
+            screen.receive(.value(watch: "w", value: page(rows)))
+            await settle(screen) { screen.dataSource?.snapshot().itemIdentifiers.count == rows.count }
+            let cell = try #require(drawn())
+            #expect((cell is SidebarListCell) == card, "\(type(of: cell)) for \(rows)")
+        }
     }
 
     @Test("a known row with a field it cannot read draws its text, with no control to act through")

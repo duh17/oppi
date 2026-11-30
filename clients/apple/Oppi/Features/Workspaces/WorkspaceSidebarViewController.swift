@@ -764,8 +764,8 @@ final class SidebarRowElement: UIButton {
 
 final class SidebarListCell: UICollectionViewListCell {
     let element = SidebarRowElement()
-    /// Buttons in the row's accessories that take their own taps ahead of the row's element (a
-    /// plugin page item's trailing Stop). The row builders clear them on reuse.
+    /// Buttons in the row that take their own taps ahead of the row's element (an accessory, or a
+    /// plugin page item's Stop on its title line). The row builders clear them on reuse.
     var trailingControls: [UIControl] = []
 
     override init(frame: CGRect) {
@@ -791,10 +791,12 @@ final class SidebarListCell: UICollectionViewListCell {
     }
 
     /// The content never takes the tap; a trailing control takes its own, a few points around it
-    /// included, so a small button is not a near miss that acts on the row.
+    /// included and at least 44 pt tall, so a small button is not a near miss that acts on the row.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         for control in trailingControls where control.window != nil && !control.isHidden {
-            if control.bounds.insetBy(dx: -6, dy: -8).contains(convert(point, to: control)) { return control }
+            // At least a 44 pt target tall: a title-line chevron is a glyph high.
+            let slop = max(8, (44 - control.bounds.height) / 2)
+            if control.bounds.insetBy(dx: -6, dy: -slop).contains(convert(point, to: control)) { return control }
         }
         let hit = super.hitTest(point, with: event)
         return hit != nil && !element.isHidden ? element : hit

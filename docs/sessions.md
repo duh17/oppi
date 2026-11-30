@@ -124,6 +124,15 @@ A child can work in a Git worktree of its own, so it never edits its parent's ch
 
 A message another session sends a durable session (a child's report, `subagent` `send`, or `oppi session send` and `oppi session create --prompt` run by an agent) shows as a card that names that session, not as a message of yours. The agent still reads which session sent it.
 
+### Background jobs
+
+With the `background-jobs` plugin on ([Extensions](settings.md#extensions)), a long `bash` command moves to the background and its result reaches the agent when it ends. In a durable session the **Jobs** pill above the composer says how many jobs run (**2 running**), and adds **· 1 failed**, with its icon in red, while a job has failed since you last opened it. Open it for a list of everything the chat started:
+
+- **Running**: each job and each `bash` call still in the foreground, with its folder, CPU, memory and listening ports, how long it has run, and when its timeout kills it. **Stop** sends it SIGTERM, after you confirm. Expand a row for its last output, each of its processes with **Kill** (SIGKILL, also confirmed), its listening ports, and **Full output**. A port bound to all interfaces shows **Open host:PORT**, which opens the page on the server's Mac at the address your device pairs with, as a web link does. A port bound only to `127.0.0.1` or `::1` says **localhost only**: no other device can reach it.
+- **Finished**: folded. Each job's exit code and how long it ran (`exit 1 · 2m 14s`) and its last output. **Clear Finished** removes them, and with nothing left the pill goes.
+
+It shows only processes the chat's own commands started, and reads their CPU, memory and ports only while the list is on screen. A job you stop, or whose own process you kill, reports itself cancelled to the agent. A Classic session keeps the terminal-style widget; a sandbox session's jobs run in its VM, so they show no CPU, memory or ports. An app from before chat views (build 59 and earlier) shows no jobs pill on a durable session.
+
 ### What the agent can read
 
 A durable session's `read` tool also reads these URLs, read only: `agent://<id>` (the latest answer of a session it started), `history://<id>` (the transcript of a session in the same workspace), `proc://<id>` (one of its background jobs), `mcp://<resource-uri>` (a resource of one of its MCP servers), and `ssh://[user@]host/<path>` (a file or folder, read with the server account's own `ssh`; never in a sandbox). Sessions in other workspaces are never readable.

@@ -95,6 +95,10 @@ final class ChatViewDrawerBody: UIView {
 
 /// How tall a chat view's drawer may grow, by its `size`.
 enum ChatViewDrawerMetrics {
+    /// What the drawer's floating menu and collapse take of the page's first header line: their
+    /// two 32 pt buttons, the gap between them, and room on either side.
+    static let controlsReserve: CGFloat = 84
+
     static func maxHeight(_ size: ChatViewSize) -> CGFloat {
         switch size {
         case .narrow: 220

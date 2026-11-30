@@ -102,6 +102,11 @@ export type ViewTarget =
 export interface ViewAt {
   readonly page: string;
   readonly target: ViewTarget;
+  /**
+   * Set when only the page's `summary` is read: a chat's index drawing the view's pill. A `load`
+   * may skip what only the rows show, and a `watch` what only the rows follow; nobody sees them.
+   */
+  readonly summary?: true;
 }
 
 /** The page the app opens first, and the one a chat's index reads each chat view's summary from. */
@@ -270,7 +275,8 @@ export interface ViewDefinition<State> {
   /**
    * While someone looks at `at`, from its first drawing: follow what `load` reads (a store, a
    * timer) and call `changed` when it moves. Returns its stop. A chat's index watches each of its
-   * chat views' first page this way, so a pill follows what its view follows.
+   * chat views' first page this way, with `at.summary` set, so a pill follows what its view
+   * follows.
    */
   watch?(at: ViewAt, changed: () => void, context: Context): () => void;
 }
@@ -696,7 +702,7 @@ const chatIndex: View<ChatIndex> = defineView<ChatIndex>({
   load: async (at, previous, context) => {
     if (at.target.scope !== "session") return undefined;
     const { sessionId } = at.target;
-    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target };
+    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target, summary: true };
     const states: Record<string, unknown> = {};
     const items = await Promise.all(
       chatViews(sessionId).map(async ({ view, plugin }): Promise<ScreenItemRow | undefined> => {
@@ -727,7 +733,7 @@ const chatIndex: View<ChatIndex> = defineView<ChatIndex>({
   page: ({ items }) => chatIndexPage(items),
   watch: (at, changed, context) => {
     if (at.target.scope !== "session") return () => undefined;
-    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target };
+    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target, summary: true };
     const stops = chatViews(at.target.sessionId).flatMap(({ view, plugin }) => {
       try {
         const stop = view.watch?.call(view, first, changed, context);

@@ -38,52 +38,51 @@ The model receives the complete bounded result, while Oppi displays a compact
 result card instead of a synthetic user bubble containing raw output. This uses
 generic input presentation metadata shared by live and history projections.
 
-The job pill in a durable session is a surface (`panel.ts`), not the classic
-widget. It shows while a backgrounded job runs or its result waits for delivery,
-and clears once every result is delivered. The pill's title counts the jobs
-("1 job running", "2 jobs · 1 running"); it never repeats a command. While a job
-runs, the pill also shows, in secondary text, how long the oldest running job
-has run and the last line the newest running job printed, cut to 40 characters.
-When a listed job failed or was interrupted, a red badge counts it ("2 failed").
+The job pill in a durable session is a chat view (`view.ts`), drawn from the saved job list
+whenever someone looks, so it is back after a restart with nothing to restore. It shows while a
+backgrounded job runs or a finished one is not cleared. Its words count the running jobs
+("2 running", or "3 finished" once none runs), and add "· 1 failed" while a job failed or was
+interrupted after the person last opened the view; the summary's danger tone then turns the pill's
+icon red. The pill counts how long the oldest running
+job has run.
 
-In the drawer, each job is a card. Its first line holds a status glyph and a
-short title (the program and its first plain arguments, without a leading
-`cd … &&`, options, pipes, or redirects). A running job's first line also holds
-a live age counter, which the client ticks itself, and a **Stop** button, which
-kills the job as `background_job cancel` does. The next line, at the card's full
-width, holds the job id and its state: `Running`, or how the job ended and how
-long it ran (`Exit 65 after 1:48`, `Stopped`, `Timed out`), in red or orange when
-it failed. A running job then shows its folder and the time left before its
-timeout if it has one. Under that come the whole command, wrapped, in a code
-block that copies it, and the end of the output: the last 8 lines, at most 480
-characters. Escape codes are removed, and a progress line that redraws itself
-with a carriage return is shown at its latest state. When the output passes the
-64,000 characters the runner keeps, the card says "Output truncated".
+The view is a process manager for what the chat started. **Running** lists each background job,
+and each `bash` call still in the foreground, by a short title (the program and its first plain
+arguments, without a leading `cd … &&`, options, pipes, or redirects). Its status line says
+`Running`, the folder, and, while the page is on screen, the CPU, memory and listening ports of
+the job's processes; a timeout reads "kills in 4m". **Stop** asks first, then sends SIGTERM to
+every process of the job. The detail holds the last 8 lines of output (480 characters at most,
+escape codes removed, a carriage-return progress line at its latest state), each process with its
+usage and **Kill** (SIGKILL, with its own confirmation), a row for each listening port, and **Full
+output**, which opens the job's `proc://` view beside the chat. A port bound beyond loopback
+opens as **Open host:PORT** at the host paired devices reach this server at
+(`oppiHost().deviceHost()`, the host its pairing invite names), never the device's own localhost;
+one bound only to `127.0.0.1` or `::1` reads "localhost only", and one with no such host to name
+shows without Open. **Finished**,
+folded, lists how each job ended and ran (`exit 1 · 2m 14s`) and its last lines, which the
+runner records with the job when it ends, and **Clear Finished**.
 
-The title opens the job's own view (`proc://<id>`): beside the chat on an iPad,
-full screen on an iPhone. It shows the status with the time and Stop, the
-folder, start and end times, the command, and all the output the runner keeps,
-following new lines while the job runs. The app reads it through the server's
-internal-URL routes only while the view is on screen, so live output costs
-nothing while nobody watches. After delivery the view reads the result card's
-output. Each job records when it ended (`endedAt`) and how many characters of
-output it dropped (`dropped`), so a long job's output keeps its place after it
-ends. After a server restart, a job still listed as running shows blank output
-until it is marked interrupted: its live output lived only in the old process.
+The processes are the ones the job's command runs as (`oppiHost().execPids`) and every process
+under them in the host's process table (`processes.ts`): `ps` for the tree, `lsof` (or Linux's
+`ss`) for its ports, and no ports when neither answers. They are sampled every 2 seconds while
+the page is on screen, never for the pill and never for any other process. Stop and Kill read the
+tree again as they act: a process no longer under the job, or a pid that now names a process
+started at another time, is refused and nothing is signalled. A job ended by Stop or Kill reports
+itself cancelled to the agent, as `background_job cancel` does. A sandbox job's processes run in
+its VM: it shows no usage or ports, and its Stop cancels it as `background_job cancel` does.
 
-New output redraws the panel at most once every 2 seconds, and only when a
-running card's lines would change. Several jobs printing at once share that
-pace, and a command still in the foreground does not redraw the panel. The
-live output is read from the output the job's runner already holds in memory.
-It is never saved, and it does not reach the transcript or the model. A job's
-output is still saved once, when the job ends, and the model reads it once, in
-the result.
+The live output is read from what the job's runner already holds in memory. It is never saved,
+and it does not reach the transcript or the model. A job's output is still saved once, when the
+job ends, and the model reads it once, in the result.
 
-The panel is drawn from the saved job list, so it returns after a server
-restart once a job's runner resumes, and within a second when a Session stops
-and starts again while a job runs. The runner outlives the Session, so the live
-output continues in the new panel. A client that cannot draw surfaces sees the
-same jobs without buttons.
+`proc://<id>` opens the job's own page: beside the chat on an iPad, full screen on an iPhone. It
+shows the status with the time and Stop, the folder, start and end times,
+the command, and all the output the runner keeps, following new lines while the job runs. The app
+reads it through the server's internal-URL routes only while the view is on screen. After
+delivery the view reads the result card's output. Each job records when it ended (`endedAt`) and
+how many characters of output it dropped (`dropped`), so a long job's output keeps its place
+after it ends. After a server restart, a job still listed as running shows blank output until it
+is marked interrupted: its live output lived only in the old process.
 
 The classic extension above is unchanged. It can publish only Pi's widget, which
 has no buttons, so it offers no Stop. See

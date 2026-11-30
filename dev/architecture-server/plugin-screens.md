@@ -25,7 +25,7 @@ A plugin, built-in or the owner's, adds views: pages of rows the app draws gener
 - A `fallback` travels when authored, or computed for a kind newer than the floor (`tiles`). An app draws it for an unknown kind, or a known one with an unreadable field.
 - An action an item has named on a page runs only for an item, with values from the sent page (`LivePage.shown`, `itemActions`), never the app's, until the page closes.
 - Detail rows: one level, page-unique ids, counted in their section.
-- A chat view and the index serve only `session:<id>`. The index lists each offered chat view whose `load` answers, by `order` then id, each item an `oppi://panel` link; it watches their `watch`es. A Classic chat's index is empty and its chat views end `gone`.
+- A chat view and the index serve only `session:<id>`. The index lists each offered chat view whose `load` answers, by `order` then id, each item an `oppi://panel` link; it calls their `load` and `watch` with `ViewAt.summary` set. A Classic chat's index is empty and its chat views end `gone`.
 - Pages are projections: nothing is persisted, a watch has no cursor, and an `act` is never resent; one running when its page is unwatched still finishes.
 - A dropped socket never fails its read: both ends ping it, and a page still loading after `loadingDeadline` offers Retry.
 
