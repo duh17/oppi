@@ -25,8 +25,6 @@ import {
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import { createDurableSessions } from "../plugins/subagents/server.js";
-import { oppiHost } from "../src/durable-extension-api.js";
-import type { SurfacePublisher } from "../src/durable-surface.js";
 import {
   SUBAGENT_WIDGET_TASK,
   SubagentDismissals,
@@ -34,13 +32,15 @@ import {
   Subagents,
   ensureSubagentWidget,
 } from "../plugins/subagents/contract.js";
-import { DISMISS, loadPanel, panel, panelState, subagentView } from "../plugins/subagents/panel.js";
 import {
-  rowDetail,
-  subagentGroups,
-  widgetChrome,
-  type Subagent,
-} from "../plugins/subagents/subagents.js";
+  DISMISS,
+  loadSubagents,
+  subagentsPage,
+  subagentsView,
+  type SubagentsState,
+} from "../plugins/subagents/view.js";
+import { isLive, rowDetail, widgetChrome, type Subagent } from "../plugins/subagents/subagents.js";
+import type { ViewSessionTarget } from "../src/plugin-views.js";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
 import { ACTIVITY_INTERVAL_MS, WATCH_INVOCATION_MS } from "../plugins/subagents/widget.js";
 import { collected } from "./helpers/collected.js";
@@ -611,7 +611,6 @@ describe("durable-native threads", () => {
       }),
     );
     await f.manager.startSession(f.parent.id, f.workspace);
-    const parentEvents = observe(f.manager, f.parent.id);
     await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
     const harness = await f.harness();
     const parentConversation = conversationOf(f.storage, f.parent);
@@ -624,11 +623,7 @@ describe("durable-native threads", () => {
     // field the assertions read, not on a state that landed first.
     await until(async () => {
       const drawn = (await rows())[0];
-      return (
-        drawn?.state === "running" &&
-        rowDetail(drawn) === "faux-1" &&
-        panelState(await rows(), undefined, {}) !== undefined
-      );
+      return drawn?.state === "running" && rowDetail(drawn) === "faux-1" && pillShown(await rows());
     }, "a working row with the child's model");
     expect(await row()).toMatchObject({
       id: child.id,
@@ -637,24 +632,21 @@ describe("durable-native threads", () => {
     });
     expect(rowDetail((await row())!)).toBe("faux-1");
     expect((await row())?.since).toEqual(expect.any(Number));
-    // The client receives the surface itself, drawn from those rows.
-    await until(
-      () =>
-        parentEvents.messages.some(
-          (message) =>
-            message.type === "extension_ui_surface" &&
-            message.surface?.id === "subagents" &&
-            message.surface?.pill?.content.children.some((node) => node.text === "1 working"),
-        ),
-      "the published surface",
+    // The chat's subagents view reads those rows: its pill counts the working child.
+    const target = chatTarget(f);
+    const drawn = await subagentsView.load(
+      { page: "list", target, summary: true },
+      undefined,
+      context,
     );
+    expect(drawn && subagentsView.page(drawn, { page: "list", target })?.summary?.status).toEqual({
+      text: "1 working",
+      tone: "accent",
+    });
 
     // Done, and nothing else is live: the pill goes away.
     childGate.open();
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "the pill gone once nothing is live",
-    );
+    await until(async () => !pillShown(await rows()), "the pill gone once nothing is live");
     await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
 
     // An idle store retires the watcher as a ticker (here: aborted directly); attaching the
@@ -682,7 +674,7 @@ describe("durable-native threads", () => {
       "the new watcher follows the child",
     );
     againGate.open();
-    await until(async () => panelState(await rows(), undefined, {}) === undefined, "done again");
+    await until(async () => !pillShown(await rows()), "done again");
   });
 
   it("counts every child in the pill, keeps an old working child in its rows, lists the finished ones under Recent and Earlier, and moves one that starts again to Working", async () => {
@@ -714,38 +706,41 @@ describe("durable-native threads", () => {
       f.storage.listSessions().find((session) => session.name === name)!;
     const finished = async () => (await rows()).filter((row) => row.state === "success").length;
 
-    // The oldest child is still working; nine others finished, the three newest under Recent and
-    // the rest under Earlier. Every child has a row, so none links the thread.
+    // The oldest child is still working; nine others finished, newest first under Recent. Every
+    // child has a row, so none links the thread.
     await until(
       async () => widgetChrome(await rows()).subtitle === "1 working" && (await finished()) === 9,
       "nine children done",
     );
-    expect(drawnHeadings(await rows())).toEqual(["Working", "Recent", "Earlier"]);
+    expect(drawnHeadings(await rows())).toEqual(["Working", "Recent"]);
     let shown = drawnRows(await rows());
     expect(shown).toHaveLength(10);
-    expect(shown[0]).toMatchObject({ title: "C0", state: "running" });
-    expect(shown.slice(1).every((row) => row.state === "success")).toBe(true);
-    expect(JSON.stringify(drawnPill(await rows()))).not.toContain("oppi://thread");
+    expect(shown[0]).toBe(byName("C0").id);
+    expect(JSON.stringify(drawnPage(await rows()))).not.toContain("oppi://thread");
     // A finished row discloses its answer.
-    expect(JSON.stringify(drawnPill(await rows()))).toContain("CHILD_OK");
+    expect(JSON.stringify(drawnPage(await rows()))).toContain("CHILD_OK");
 
-    // A child under Earlier starts again: it moves to Working, and the count stays whole.
-    const recent = shown.slice(1, 4).map((row) => row.id);
+    // An older finished child starts again: it moves to Working, and the count stays whole.
+    const recent = shown.slice(1, 4);
     const hidden = names.slice(1).find((name) => !recent.includes(byName(name).id))!;
     const again = byName(hidden);
     await f.manager.startSession(again.id, f.workspace);
     await f.manager.sendPrompt(again.id, "AGAIN please");
-    await until(async () => widgetChrome(await rows()).subtitle === "2 working", "two working");
+    // Two working, that one among them: a child that ends late can count as working a moment.
+    await until(async () => {
+      const now = await rows();
+      return (
+        widgetChrome(now).subtitle === "2 working" &&
+        now.find((row) => row.id === again.id)?.state === "running"
+      );
+    }, "two working");
     shown = drawnRows(await rows());
     // The oldest run first: C0, then the one that started again.
-    expect(shown.slice(0, 2).map((row) => row.id)).toEqual([byName("C0").id, again.id]);
+    expect(shown.slice(0, 2)).toEqual([byName("C0").id, again.id]);
 
     slowGate.open();
     againGate.open();
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "all done: the pill goes away",
-    );
+    await until(async () => !pillShown(await rows()), "all done: the pill goes away");
   });
 
   it("restarts its watch invocation without scanning the children's answers again", async () => {
@@ -789,10 +784,7 @@ describe("durable-native threads", () => {
       async () => (await carried()).filter((child) => !child.busy).length === 6,
       "six children done",
     );
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "all done: the pill goes away",
-    );
+    await until(async () => !pillShown(await rows()), "all done: the pill goes away");
     await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
     const first = (await watcher())?.id;
 
@@ -807,10 +799,7 @@ describe("durable-native threads", () => {
     const row = async () => (await rows()).find((r) => r.id === again.id);
     await until(async () => (await row())?.state === "running", "the child working");
     againGate.open();
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "the child done again",
-    );
+    await until(async () => !pillShown(await rows()), "the child done again");
     await until(async () => (await watcher())?.id === first, "the same watcher");
 
     // The new invocation read none of the other children's answers.
@@ -986,10 +975,7 @@ describe("durable-native threads", () => {
     childGate.open();
 
     // Done, and nothing else is live: the pill goes away.
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "the answer's end",
-    );
+    await until(async () => !pillShown(await rows()), "the answer's end");
     await until(
       async () =>
         (await userTexts(harness, parentConversation)).some((t) => t.includes("[session")),
@@ -1009,13 +995,13 @@ describe("durable-native threads", () => {
     await f.manager.sendPrompt(child.id, "Once more");
     await until(async () => (await row())?.state === "running", "the next run's row");
     againGate.open();
-    await until(async () => panelState(await rows(), undefined, {}) === undefined, "done again");
+    await until(async () => !pillShown(await rows()), "done again");
   });
 
-  it("shows what a working child does in its pill row, writing a new activity at most every two seconds", async () => {
+  it("writes what a working child does only while its page is on screen, at most every two seconds", async () => {
     let gatePath = "";
-    // About six seconds at 40 tokens a second: several activity intervals.
-    const answer = Array.from({ length: 60 }, (_, index) => `progress line ${index + 1}`).join(
+    // About ten seconds at 40 tokens a second: several activity intervals.
+    const answer = Array.from({ length: 100 }, (_, index) => `progress line ${index + 1}`).join(
       "\n",
     );
     const f = await fixture(
@@ -1042,13 +1028,31 @@ describe("durable-native threads", () => {
     const childConversation = conversationOf(f.storage, child);
     const rows = async () => pillRowsOf(harness, parentConversation);
     const row = async () => (await rows())[0];
+    await until(async () => (await row())?.state === "running", "a working row");
+    // The page on screen, as the app's watch opens it: the view the plugin host serves, which
+    // shares its module with the watcher (the test's own import is another copy).
+    const target = chatTarget(f);
+    const served = (await f.manager.pluginViews())!
+      .views()
+      .find(({ view }) => view.id === subagentsView.id)!.view;
+    const open = () => served.watch!({ page: "list", target }, () => undefined, context);
+    let close = open();
 
     // A running tool: its name, the row's second line. Its output streams without a write, as
     // the activity holds.
     const activity = async () => (await row())?.activity;
     await until(async () => (await activity()) === "Running bash", "the running tool");
 
-    // Streamed text: its last line, in writes at least the interval apart.
+    // Off screen, with only the pill watching, the answer streams and the row keeps what it said:
+    // nothing reads the line.
+    close();
+    const pill = served.watch!({ page: "list", target, summary: true }, () => undefined, context);
+    writeFileSync(gatePath, "");
+    await new Promise((resolve) => setTimeout(resolve, ACTIVITY_INTERVAL_MS + 1_500));
+    expect((await row())?.state).toBe("running");
+    expect(await activity()).toBe("Running bash");
+
+    // On screen again: the current line at once, then in writes at least the interval apart.
     const widgetWrites: number[] = [];
     let liveChanges = 0;
     let lastWidget: string | undefined;
@@ -1082,7 +1086,7 @@ describe("durable-native threads", () => {
       live?.detach();
       commits.detach();
     };
-    writeFileSync(gatePath, "");
+    close = open();
     // A write takes the partial as it is, so the line can be cut mid-word ("progress li").
     const lines = answer.split("\n");
     await until(async () => {
@@ -1090,7 +1094,9 @@ describe("durable-native threads", () => {
       return !!shown && shown !== "Running bash" && lines.some((line) => line.startsWith(shown));
     }, "a line of the streaming answer");
     // Done, and nothing else is live: the pill goes away.
-    await until(async () => panelState(await rows(), undefined, {}) === undefined, "the run's end");
+    await until(async () => !pillShown(await rows()), "the run's end");
+    close();
+    pill();
     unsubscribe();
     // The answer streamed through many `pi.live` commits; the row followed in a few writes.
     expect(liveChanges).toBeGreaterThan(10);
@@ -1125,10 +1131,10 @@ describe("durable-native threads", () => {
 
     // Stopped: finished, not working and not failed, so nothing is live and the pill goes away.
     await f.manager.sendAbort(child.id);
-    await until(async () => panelState(await rows(), undefined, {}) === undefined, "the pill gone");
+    await until(async () => !pillShown(await rows()), "the pill gone");
   });
 
-  it("dismisses a failed child through the panel's own action, keeps it dismissed as the child runs, and needs you again when it fails again", async () => {
+  it("dismisses a failed child through the view's own action, keeps it dismissed as the child runs, and needs you again when it fails again", async () => {
     const busyGate = gate();
     const f = await fixture(
       model(async ({ last, text, signal }) => {
@@ -1171,31 +1177,24 @@ describe("durable-native threads", () => {
     const child = byName("Failing");
     await until(() => f.storage.getSession(child.id)?.status === "stopped", "the child to stop");
 
-    // The owner taps Dismiss: the panel's own handler, on the state it published, with the chat's
-    // real surface loop — the path a tap takes.
-    const state = (await panelState(await rows(), undefined, {}))!;
+    // The owner taps Dismiss: the view's own action, on the state the page was drawn from, with
+    // the chat's real target — the path a tap takes.
+    const target = chatTarget(f);
+    const state: SubagentsState = (await loadSubagents(target.conversation, context))!;
     const ended = (await failing())?.finishedAt;
     expect(ended).toEqual(expect.any(Number));
-    const surfaces = await pillSurfaceLoop(harness, parentConversation);
-    const dismiss = panel.handlers().get(DISMISS);
-    if (!dismiss) throw new Error("the panel has no dismiss handler");
-    await dismiss(state, {
-      state,
-      compositeId: "subagents",
-      actionId: DISMISS,
-      values: { child: child.id, ended: ended! },
-      signal: new AbortController().signal,
+    await subagentsView.actions![DISMISS]!.run(
+      { row: child.id, values: { child: child.id, ended: String(ended) } },
+      { at: { page: "list", target }, state },
       context,
-      ctx: { surfaces },
-      conversation: surfaces.conversation,
-    });
+    );
 
     // Saved at the failure's own end, not at the tap's clock, and the row keeps its error.
     const stored = (await harness.snapshot(SubagentDismissals, parentConversation, context))
       ?.dismissed;
     expect(stored?.[child.id]).toBe(ended);
-    // The panel's own read of both documents: the dismissal applied to the watcher's rows.
-    const shown = async () => loadPanel(surfaces.conversation, context);
+    // The view's own read of both documents: the dismissal applied to the watcher's rows.
+    const shown = async () => loadSubagents(target.conversation, context);
     const shownRow = async () => (await shown())?.rows.find((row) => row.id === child.id);
     expect(await shownRow()).toMatchObject({
       state: "success",
@@ -1220,7 +1219,10 @@ describe("durable-native threads", () => {
     await until(async () => (await shownRow())?.state === "error", "the failure again");
     const again = (await shown())?.rows ?? [];
     expect(drawnHeadings(again)).toContain("Needs You");
-    expect(drawnPill(again)).toBeDefined();
+    expect(drawnPage(again).sections[0]?.rows[0]).toMatchObject({
+      id: child.id,
+      action: { id: DISMISS },
+    });
     busyGate.open();
   }, 30_000);
 
@@ -1256,10 +1258,7 @@ describe("durable-native threads", () => {
 
     // The owner's Stop does: nothing is live, so the pill goes away.
     await f.manager.recordOwnerStop(child.id);
-    await until(
-      async () => panelState(await rows(), undefined, {}) === undefined,
-      "the failure dismissed",
-    );
+    await until(async () => !pillShown(await rows()), "the failure dismissed");
   });
 
   it("keeps a child whose Session was deleted in a reattached pill, in list, and in wait", async () => {
@@ -3274,10 +3273,7 @@ describe("durable-native threads", () => {
       await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
 
       open();
-      await until(
-        async () => panelState(await rows(), undefined, {}) === undefined,
-        "done: the pill goes away",
-      );
+      await until(async () => !pillShown(await rows()), "done: the pill goes away");
       await expectTwoReports(f, child, parentConversation);
     });
 
@@ -3315,10 +3311,7 @@ describe("durable-native threads", () => {
       // The parent's follower needs its env again after the job.
       await setRuntime("host");
       open();
-      await until(
-        async () => panelState(await rows(), undefined, {}) === undefined,
-        "done: the pill goes away",
-      );
+      await until(async () => !pillShown(await rows()), "done: the pill goes away");
       await expectTwoReports(f, child, parentConversation);
     });
 
@@ -4892,51 +4885,29 @@ describe("subagent arguments", () => {
   });
 });
 
-/** The chat's own surface loop, as `oppiHost().sessionSurfaces` hands one to a hook or task. */
-async function pillSurfaceLoop(
-  harness: Harness,
-  conversation: ConversationId,
-): Promise<SurfacePublisher> {
-  const loop = await oppiHost().sessionSurfaces(
-    { conversationId: conversation, snapshot: harness.snapshot.bind(harness) } as never,
-    context,
-  );
-  if (!loop) throw new Error("the chat has no live surface loop");
-  return loop;
+/** The parent chat as its subagents view's target: what the app's watch and taps reach. */
+function chatTarget(f: Fixture): ViewSessionTarget {
+  const found = f.manager.viewSessions().find(f.parent.id);
+  if (!found || !("target" in found) || !found.target) throw new Error("the chat is no target");
+  return found.target;
 }
 
-/** The rows in the order the panel draws them: Needs You, Working, Recent, then Earlier. */
-function drawnRows(rows: Subagent[]): Subagent[] {
-  const groups = subagentGroups(rows);
-  return [...groups["needs-you"], ...groups.working, ...groups.recent, ...groups.earlier];
+/** Whether the chat shows the subagents pill: some child needs you or works. */
+const pillShown = (rows: readonly Subagent[]): boolean => rows.some(isLive);
+
+/** The page the view draws for `rows`. */
+function drawnPage(rows: Subagent[], threadSessionId?: string) {
+  return subagentsPage({ rows, ...(threadSessionId ? { threadSessionId } : {}) });
 }
 
-/** What the panel draws for `rows`: the surface a client is sent. */
-function drawnPill(
-  rows: Subagent[],
-  threadSessionId?: string,
-): ReturnType<typeof subagentView>["view"] {
-  return subagentView({ rows, ...(threadSessionId ? { threadSessionId } : {}) }).view;
+/** The page's child rows in order, section by section. */
+function drawnRows(rows: Subagent[]): string[] {
+  return drawnPage(rows).sections.flatMap((section) => section.rows.map((row) => row.id));
 }
 
-/** The section headings a drawn panel shows, in order. */
+/** The section headers a drawn page shows, in order. */
 function drawnHeadings(rows: Subagent[], threadSessionId?: string): string[] {
-  const found: string[] = [];
-  const walk = (node: unknown): void => {
-    if (!node || typeof node !== "object") return;
-    const record = node as { id?: string; text?: string; children?: unknown[] };
-    if (
-      typeof record.id === "string" &&
-      record.id.startsWith("section:") &&
-      record.id.endsWith(":title")
-    )
-      found.push(record.text ?? "");
-    for (const child of record.children ?? []) walk(child);
-  };
-  for (const section of drawnPill(rows, threadSessionId).sections) {
-    if ("body" in section) walk(section.body);
-  }
-  return found;
+  return drawnPage(rows, threadSessionId).sections.map((section) => section.header ?? "");
 }
 
 /** The pill's rows as its watcher wrote them: what the version 2 surface draws from. */

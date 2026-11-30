@@ -41,6 +41,8 @@ export type Subagent = {
    * spawn named after the child: the title already says that one.
    */
   worktree?: { branch?: string; ahead?: number; dirty?: boolean };
+  /** The branch its worktree is on, whatever it is called: what the durable page lets you copy. */
+  branch?: string;
   /**
    * Its newest answer as Markdown (or the error that ended its run), already cut to at most
    * `ANSWER_EXCERPT_MAX` characters: what its row's disclosure shows.

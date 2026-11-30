@@ -634,7 +634,7 @@ describe("architecture layer rule helpers", () => {
           'import type { ScreenPage } from "../../src/types/screens.js";',
           'import { Harness } from "@earendil-works/pi-durable";',
           'import WebSocket from "ws";',
-          'import { panel } from "../subagents/panel.js";',
+          'import { subagentsView } from "../subagents/view.js";',
           'import { escape } from "./../demo/../../src/escape.js";',
           'export { helper } from "../../src/helper.js";',
         ].join("\n"),
@@ -658,7 +658,7 @@ describe("architecture layer rule helpers", () => {
         [facet, 7, "../../src/types/screens.js", "plugin-facet-imports"],
         [facet, 8, "@earendil-works/pi-durable", "plugin-facet-imports"],
         [facet, 9, "ws", "plugin-facet-imports"],
-        [facet, 10, "../subagents/panel.js", "plugin-facet-imports"],
+        [facet, 10, "../subagents/view.js", "plugin-facet-imports"],
         [facet, 11, "./../demo/../../src/escape.js", "plugin-facet-imports"],
         [facet, 12, "../../src/helper.js", "plugin-facet-imports"],
       ]);

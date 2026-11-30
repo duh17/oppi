@@ -118,7 +118,13 @@ In a durable session, **Outline → Tree** shows the branches: pick an earlier m
 
 ### Subagents
 
-With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agent's **Subagents** switch on, a durable session can start child sessions with its `subagent` tool. Each child is a session in the parent's [thread](#threads). The **Subagents** pill above the composer shows while a child works or needs you; open it for **Needs You**, **Working**, and **Recent**. Touch and hold a row for **Open**, **Copy Branch**, **Copy Session ID**, and **Stop**.
+With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agent's **Subagents** switch on, a durable session can start child sessions with its `subagent` tool. Each child is a session in the parent's [thread](#threads). The **Subagents** pill above the composer shows while a child works or needs you. It says the most urgent count: how many failed (**1 failed**, in red), else how many need you (**1 needs you**), else how many work (**2 working**, with how long the oldest has worked). Open it for a list of the children:
+
+- **Needs You**: a child that asks a question, or whose run failed. A failure shows its error and **Dismiss**, which hides it without touching the child until a later run fails again; with two or more failures, **Clear Failed** dismisses them all. Dismissals last across server restarts.
+- **Working**: what each child is doing now (the tool it runs, or the latest line it writes, such as **Waiting on background work**), its model, how long it has worked, and **Stop**, which stops the child's session after you confirm.
+- **Recent**: folded. The finished children, newest first.
+
+Tap a row to open the child. Expand it for the child's newest answer, its session ID and its worktree branch, which you can select and copy. The newest twelve children of each section are listed; a last row opens the thread for the rest. What a child is doing updates only while the list is on screen. An app from before chat views (build 59 and earlier) shows no subagents pill on a durable session.
 
 A child can work in a Git worktree of its own, so it never edits its parent's checkout.
 

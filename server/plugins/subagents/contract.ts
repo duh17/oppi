@@ -79,9 +79,8 @@ export const Subagents = defineDoc<{
 });
 
 /**
- * The pill's rows as the watcher last derived them, and where its overflow opens. A Session's
- * surfaces live in memory, so these are what the panel's `load` reads to draw it again: when the
- * chat attaches, and after a server restart.
+ * The pill's rows as the watcher last derived them, and where its overflow opens: what the chat
+ * view's `load` (`view.ts`) reads whenever someone looks, after a server restart too.
  */
 export const SubagentPill = defineDoc<{ rows: Subagent[]; threadSessionId?: string }>({
   kind: "oppi.subagents.pill",

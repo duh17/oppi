@@ -31,6 +31,8 @@ export interface DurableHarnessOwner {
   /** A running Session's record, newer than the stored one until it is saved. */
   activeSession: (sessionId: string) => Session | undefined;
   sessionNaming: () => DurableSessionNaming | null;
+  /** The owner's Stop of a Session, as the app's Stop runs it; null until the server injects it. */
+  ownerStop: () => ((sessionId: string) => Promise<void>) | null;
   notifyPort: () => SessionNotifyPort | null;
   liveVoiceSpeech: () => LiveVoiceSpeech | null;
   /** The server's live streams, what `oppiHost().liveStreams(env)` publishes into. */
@@ -119,6 +121,15 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
             .sort((a, b) => a.createdAt - b.createdAt)
             .map((child) => (child.name ? { id: child.id, name: child.name } : { id: child.id })),
         };
+      },
+      // Only a Session the parent launched: a chat's subagents view never stops another chat's
+      // child, however its row was made.
+      stopChild: async (parentSessionId, childSessionId) => {
+        if (sessionOf(childSessionId)?.launch?.parentSessionId !== parentSessionId) return false;
+        const stop = owner.ownerStop();
+        if (!stop) throw new Error("The server cannot stop sessions yet");
+        await stop(childSessionId);
+        return true;
       },
     },
     notify: {

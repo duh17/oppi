@@ -17,7 +17,7 @@ Part of [Oppi server architecture](../architecture-server.md). The convention fo
 `notifications` in the same document is a map of replacement slots (`setStatus`, `setWidget`, `setWorkingMessage`, `setWorkingIndicator`, `setWorkingVisible`), one per key. Clear a slot by replacing it with an empty notification of the same method and key, never by removing it, so reconnect also clears stale client state. A plugin that drops a slot still clears it when it next writes (`background-jobs` pill, `sql-explorer` `widget:data`). Storage follows pi-durable's `pi.live` rule (a complete base whenever no working message shows).
 
 - **Working words:** a background task watches `pi.live` and publishes only a working message, cleared while idle; the host ensures one task per attachment.
-- **Subagent pill:** `oppi.sessions`' conversation-scoped task (`oppi.subagent-widget`, `widget.ts`) owns the children's activity-list widget. It follows documents (`oppi.subagents`, each child's `pi.live` and `oppi.extension-ui`), never a polling timer, and writes only when derived state changes; attach calls `ensureSubagentWidget` (`sessions/contract.ts`). Write cadence and invocation lifetime are explained in `widget.ts`.
+- **Subagent pill:** `oppi.sessions`' conversation-scoped task (`oppi.subagent-widget`, `widget.ts`) owns the children's rows, which the chat view `subagents/view.ts` draws. It follows documents (`oppi.subagents`, each child's `pi.live` and `oppi.extension-ui`), never a timer, and writes only when derived state changes; attach calls `ensureSubagentWidget` (`sessions/contract.ts`). Stop uses `oppiHost().stopSubagent`, refused for another chat's child. Cadence and invocation lifetime: `widget.ts`.
 
 ## Panels
 

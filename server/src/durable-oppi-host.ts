@@ -44,6 +44,11 @@ export interface DurableSessionBinding {
 export interface DurableSessionRecords {
   activity(sessionId: string): Promise<OppiSessionActivity | undefined>;
   storeIdOf(sessionId: string): string | undefined;
+  /**
+   * The owner's Stop of `childSessionId`, only when `parentSessionId` launched it: what
+   * `oppiHost().stopSubagent` runs. False, stopping nothing, for any other Session.
+   */
+  stopChild(parentSessionId: string, childSessionId: string): Promise<boolean>;
 }
 
 /** What `oppiHost().sessionName` reads and writes: the name of an Oppi Session. */
@@ -228,6 +233,13 @@ const durableHost: OppiDurableHost = {
     const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
       ?.sessionId;
     return sessionId ? threads.activate(sessionId, submit) : undefined;
+  },
+  stopSubagent: async (api, childSessionId, context) => {
+    const bound = boundSessionActivity;
+    if (!bound) throw new Error("Stopping a subagent needs an Oppi server");
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    return sessionId ? bound.records.stopChild(sessionId, childSessionId) : false;
   },
   storeClosedCleanly: async (api, context) =>
     (await sessionHostOf(api, context))?.closedCleanly ?? false,

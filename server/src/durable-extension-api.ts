@@ -230,6 +230,18 @@ export interface OppiDurableHost {
     context: Context,
   ): Promise<Activated<T> | undefined>;
   /**
+   * Stops a subagent Session of the Session the conversation `api` is for, read like
+   * `sessionName`, as the owner's Stop in the app does: the child's Session stops, and a failure
+   * its parent's pill keeps under Needs You is dismissed with it. False, stopping nothing, when
+   * `childSessionId` is not a child of that Session (another chat's child, say), or the
+   * conversation has no Session; rejects until the server binds the owner's Stop.
+   */
+  stopSubagent(
+    api: DocumentReader & { readonly conversationId: ConversationId },
+    childSessionId: string,
+    context: Context,
+  ): Promise<boolean>;
+  /**
    * Whether the store of the Session the conversation `api` is for finished its previous close
    * cleanly (every running process was killed before it closed), rather than crashing or failing a
    * guest kill. False outside an Oppi server, or when the previous close did not finish cleanly.

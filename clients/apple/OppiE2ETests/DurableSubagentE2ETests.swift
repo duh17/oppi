@@ -9,7 +9,8 @@ import XCTest
 final class DurableSubagentE2ETests: E2ETestCase {
     private static let liveAssistantPrefix = "chat.timeline.assistant.pi.live-"
     private static let replyStart = "Durable faux reply to"
-    private static let activityRowPrefix = "extension.native.activity.row."
+    /// A child's row on the subagents chat view's page, under Working.
+    private static let workingRowPrefix = "screen.subagents.list.working."
     private static let childTailPrefix = "chat.timeline.childTail."
     /// Ticks once a second for fourteen seconds, inside bash's fifteen-second foreground window.
     private static let childTask = "faux:bash for i in $(seq 1 14); do echo tick $i; sleep 1; done"
@@ -27,16 +28,14 @@ final class DurableSubagentE2ETests: E2ETestCase {
         waitForAckedSubscription(sessionId: parentId, level: "full")
         sendMessage("faux:subagent kid \(Self.childTask)")
 
-        // The pill lists the child once its Session is bound.
-        expandNativeSurface(title: "Subagents", timeout: 30)
-        let childRow = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", Self.activityRowPrefix)
-        ).firstMatch
-        XCTAssertTrue(childRow.waitForExistence(timeout: 15), "The pill did not list the child")
-        let childId = String(childRow.identifier.dropFirst(Self.activityRowPrefix.count))
+        // The page lists the child once its Session is bound.
+        openSubagentsPage(timeout: 30)
+        let childRow = workingRow()
+        XCTAssertTrue(childRow.waitForExistence(timeout: 15), "The page did not list the child")
+        let childId = String(childRow.identifier.dropFirst(Self.workingRowPrefix.count))
         try saveLabScreenshot(name: "durable-subagent-pill")
 
-        tap(childRow, named: "child row in the subagent pill")
+        tap(childRow, named: "child row on the subagents page")
         XCTAssertEqual(waitForFocusedSessionId(childId, timeout: 20), childId, "The child did not open")
         waitForAckedSubscription(sessionId: childId, level: "full")
 
@@ -58,9 +57,9 @@ final class DurableSubagentE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "durable-subagent-child-streaming")
     }
 
-    /// A background child's live tail shows in the expanded pill, not under the spawn row, and
-    /// the pill picks it up again after a reconnect while the child still works.
-    func testBackgroundChildLiveTailShowsInThePillAcrossAReconnect() throws {
+    /// What a background child is doing shows on its row of the open subagents page, not under
+    /// the spawn row, and the page follows it again after a reconnect while the child still works.
+    func testBackgroundChildActivityShowsOnItsRowAcrossAReconnect() throws {
         guard E2ELabServerContext.durableSessions else {
             throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
         }
@@ -71,15 +70,13 @@ final class DurableSubagentE2ETests: E2ETestCase {
         waitForAckedSubscription(sessionId: parentId, level: "full")
         sendMessage("faux:subagent kid \(Self.childTask)")
 
-        expandNativeSurface(title: "Subagents", timeout: 30)
-        let childRow = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", Self.activityRowPrefix)
-        ).firstMatch
-        XCTAssertTrue(childRow.waitForExistence(timeout: 15), "The pill did not list the child")
-        // The row's second line is the child's newest live line: its running bash call.
+        openSubagentsPage(timeout: 30)
+        let childRow = workingRow()
+        XCTAssertTrue(childRow.waitForExistence(timeout: 15), "The page did not list the child")
+        // The row's subtitle is what the child is doing: its running bash call.
         XCTAssertTrue(
-            waitForLabel(of: childRow, containing: "$ for i in", timeout: 20),
-            "The pill row did not show the child's running bash call: \(elementLabel(childRow))"
+            waitForValue(of: childRow, containing: "Running bash", timeout: 20),
+            "The row did not show the child's running bash call: \(elementValue(childRow))"
         )
         // The spawn call returned, so nothing hangs under its row.
         let timeline = app.collectionViews["chat.timeline"]
@@ -97,11 +94,14 @@ final class DurableSubagentE2ETests: E2ETestCase {
         XCTAssertEqual(waitForFocusedSessionId(parentId), parentId)
         waitForAckedSubscription(sessionId: parentId, level: "full")
 
-        // The child's answer streams after its bash call: the pill follows it on the new socket.
-        expandNativeSurface(title: "Subagents", timeout: 15)
+        // The child's answer streams after its bash call: its latest line, on the new socket.
+        openSubagentsPage(timeout: 15)
         XCTAssertTrue(
-            waitForLabel(of: childRow, containing: Self.replyStart, timeout: 40),
-            "The pill row did not show the child's streaming answer after the reconnect: \(elementLabel(childRow))"
+            waitForCondition(timeout: 40) {
+                let value = self.elementValue(childRow)
+                return value.contains(Self.replyStart) || value.contains("This answer comes from")
+            },
+            "The row did not show the child's streaming answer after the reconnect: \(elementValue(childRow))"
         )
         try saveLabScreenshot(name: "durable-subagent-tail-pill-after-reconnect")
     }
@@ -141,84 +141,6 @@ final class DurableSubagentE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "durable-subagent-foreground-child-opened")
     }
 
-    /// Lab: the subagent pill over real durable children on the faux model, two working (each
-    /// waiting on a background job of its own), one asking, one failed, and three finished; the
-    /// screenshots go to `/tmp/oppi-screenshots/subagent-panel-<device>-*.png`
-    /// (`OPPI_LAB_DEVICE` names the device, default `iphone`). It asserts the pill's live counts and
-    /// that each group lists its children, then captures the drawer, a row's menu, and the whole
-    /// list (full screen, or the trailing column on a wide screen).
-    func testSubagentPanelLab() throws {
-        guard E2ELabServerContext.durableSessions else {
-            throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
-        }
-        let device = ProcessInfo.processInfo.environment["OPPI_LAB_DEVICE"] ?? "iphone"
-        let shot = { (name: String) throws in _ = try self.saveLabScreenshot(name: "subagent-panel-\(device)-\(name)") }
-        // A feature tip over the composer is not part of the panel.
-        let dismissTip = {
-            let tip = self.app.buttons["feature-tip.dismiss"]
-            if tip.waitForExistence(timeout: 2), tip.isHittable { tip.tap() }
-        }
-
-        createSession()
-        waitForWebSocketConnected()
-        let parentId = waitForFocusedSessionId(timeout: 20)
-        waitForAckedSubscription(sessionId: parentId, level: "full")
-        let children: [(name: String, task: String)] = [
-            ("fable-catalyst-plan", "Write the native Catalyst plan."),
-            ("server-drain-scout", "Find the callers of the drain timer."),
-            ("tts-voice-picker-review", "Review the voice picker's empty state."),
-            ("ipad-mini-sidebar-width-audit", "faux:fail Bad request: the provider refused the tool schema"),
-            (
-                "catalyst-ghostty-spike-arm64-slice-retag-and-link-check",
-                "faux:ask Retag the vendored slice with vtool, or build a Zig macabi target?"
-            ),
-            ("delete-oppimac", "faux:bash sleep 1800"),
-            ("subagent-panel-review", "faux:bash for i in $(seq 1 1800); do echo tick $i; sleep 1; done"),
-        ]
-        // One answer spawns them all, as a model delegating in parallel does. The parent's turns
-        // go on while the children report, so nothing here waits for them to end.
-        sendMessage("faux:subagents " + children.map { "\($0.name) \($0.task)" }.joined(separator: " || "))
-
-        // The working children move their bash calls to the background after its foreground window.
-        // The pill's counts are its spoken value.
-        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-widget-subagents"]
-        XCTAssertTrue(
-            waitForValue(of: pill, containing: "1 failed · 1 needs you · 2 working", timeout: 90),
-            "The pill did not count one failed, one asking and two working children: \(elementValue(pill))"
-        )
-        dismissTip()
-        expandNativeSurface(title: "Subagents", timeout: 15)
-        let row = { (name: String) in
-            self.app.descendants(matching: .any).matching(
-                NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", Self.activityRowPrefix, name)
-            ).firstMatch
-        }
-        let asking = row("catalyst-ghostty-spike")
-        XCTAssertTrue(asking.waitForExistence(timeout: 15), "The asking child has no row")
-        XCTAssertTrue(asking.label.contains("Retag the vendored slice"), "The asking row does not show the question: \(asking.label)")
-        let failed = row("ipad-mini-sidebar-width-audit")
-        XCTAssertTrue(failed.label.contains("refused the tool schema"), "The failed row does not show the error: \(failed.label)")
-        XCTAssertTrue(
-            waitForLabel(of: row("delete-oppimac"), containing: "Waiting on a background job: sleep 1800", timeout: 60),
-            "The working child does not say what it waits on: \(elementLabel(row("delete-oppimac")))"
-        )
-        try shot("dark-drawer")
-
-        // A row's menu: Open first, Stop last.
-        asking.press(forDuration: 1.2)
-        let stop = app.buttons["Stop"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 5), "The row's menu has no Stop")
-        try shot("dark-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-
-        // The whole list: the trailing column beside the chat on a wide screen, else full screen.
-        let whole = app.buttons["extension.strip.fullScreen.aboveEditor"]
-        XCTAssertTrue(whole.waitForExistence(timeout: 5), "The drawer has no button to the whole list")
-        tap(whole, named: "drawer's whole-list button")
-        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-        try shot("dark-whole")
-    }
-
     /// A long task brief opened on a working child's tail is read from its top: the card stays where
     /// the reader opened it while the child's bash output and reply arrive below.
     func testOpenedTaskCardHoldsWhileTheChildWorks() throws {
@@ -238,13 +160,11 @@ final class DurableSubagentE2ETests: E2ETestCase {
         sendMessage("faux:subagent brief-reader You are working in your own git worktree.\\n\\n\(brief)\\n\(ticks)")
 
         // The faux model streams the spawn call's long task at its token rate before the child exists.
-        expandNativeSurface(title: "Subagents", timeout: 120)
-        let openChild = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", Self.activityRowPrefix, ".link")
-        ).firstMatch
-        XCTAssertTrue(openChild.waitForExistence(timeout: 15), "The pill did not list the child")
-        let childId = String(openChild.identifier.dropFirst(Self.activityRowPrefix.count).dropLast(".link".count))
-        tap(openChild, named: "open button of the child row in the subagent pill")
+        openSubagentsPage(timeout: 120)
+        let openChild = workingRow()
+        XCTAssertTrue(openChild.waitForExistence(timeout: 15), "The page did not list the child")
+        let childId = String(openChild.identifier.dropFirst(Self.workingRowPrefix.count))
+        tap(openChild, named: "child row on the subagents page")
         XCTAssertEqual(waitForFocusedSessionId(childId, timeout: 20), childId, "The child did not open")
         waitForAckedSubscription(sessionId: childId, level: "full")
 
@@ -288,16 +208,8 @@ final class DurableSubagentE2ETests: E2ETestCase {
         element.exists ? (element.value as? String) ?? "" : ""
     }
 
-    private func elementLabel(_ element: XCUIElement) -> String {
-        element.exists ? element.label : ""
-    }
-
     private func waitForValue(of element: XCUIElement, containing text: String, timeout: TimeInterval) -> Bool {
         waitForCondition(timeout: timeout) { self.elementValue(element).contains(text) }
-    }
-
-    private func waitForLabel(of element: XCUIElement, containing text: String, timeout: TimeInterval) -> Bool {
-        waitForCondition(timeout: timeout) { self.elementLabel(element).contains(text) }
     }
 
     private func waitForCondition(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
@@ -324,16 +236,21 @@ final class DurableSubagentE2ETests: E2ETestCase {
         return waitForElementToExist(match, timeout: timeout)
     }
 
-    private func expandNativeSurface(title: String, timeout: TimeInterval) {
-        let collapse = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "Collapse \(title) surface")
-        ).firstMatch
-        if collapse.waitForExistence(timeout: 0.5) { return }
-        let expand = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "Expand \(title) surface")
-        ).firstMatch
-        XCTAssertTrue(expand.waitForExistence(timeout: timeout), "The \(title) surface did not appear")
-        tap(expand, named: "\(title) surface expand toggle", timeout: timeout)
-        XCTAssertTrue(collapse.waitForExistence(timeout: timeout), "The \(title) surface did not expand")
+    /// Opens the subagents chat view's drawer from its pill, unless it is open.
+    private func openSubagentsPage(timeout: TimeInterval) {
+        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-view-subagents"]
+        if drawer.waitForExistence(timeout: 0.5) { return }
+        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-view-subagents"]
+        XCTAssertTrue(pill.waitForExistence(timeout: timeout), "The Subagents pill did not appear")
+        tap(pill, named: "Subagents pill", timeout: timeout)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 10), "The Subagents drawer did not open")
+    }
+
+    /// The first child row under Working on the subagents page.
+    private func workingRow() -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND NOT (identifier ENDSWITH '.action' OR identifier ENDSWITH '.detail')",
+            Self.workingRowPrefix
+        )).firstMatch
     }
 }

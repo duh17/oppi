@@ -6,7 +6,6 @@ import {
   SESSION_REPORTER_TASK,
   UsageDoc,
   defineTask,
-  oppiHost,
   wakingTasks,
   withCancel,
   type AssistantMessage,
@@ -23,7 +22,7 @@ import {
 } from "oppi/v1";
 import { SUBAGENT_WIDGET_TASK, SubagentPill, Subagents, type Child } from "./contract.js";
 import { DurableJobs } from "../background-jobs/contract.js";
-import { panel, subagentView } from "./panel.js";
+import { followPage, pageChildren, pageOnScreen, sessionChat, subagentsView } from "./view.js";
 import {
   ChildChanged,
   childState,
@@ -36,32 +35,35 @@ import {
   EARLIER_EXCERPT_MAX,
   cutMarkdown,
   sessionLink,
+  subagentGroups,
   titledWithAgent,
   type Subagent,
 } from "./subagents.js";
 
 // The durable form of the reference `subagents` extension's pill: the same rows, built by the same
-// helpers, drawn by the composable surface in `panel.ts`. This task follows the children and writes
-// what it read to `oppi.subagents.pill`, then publishes the panel from that document; the owner's
-// dismissals are the panel's own document, so a tap and this watch never write the same one. Rows
-// link to `oppi://session/<id>`, which the app already opens; when the surface limits leave children
-// without a row, a last row links to `oppi://thread/<this session>`, the whole thread.
+// helpers, drawn by the chat view in `view.ts`. This task follows the children and writes what it
+// read to `oppi.subagents.pill`, then has the view draw that document again; the owner's
+// dismissals are the view's own document, so a tap and this watch never write the same one. Rows
+// link to `oppi://session/<id>`, which the app already opens; when the page's sections leave
+// children without a row, a last row links to `oppi://thread/<this session>`, the whole thread.
 //
-// The pill shows while a child needs you or works; its subtitle counts those, and the rows are
-// every child: those that need you (a dialog, or a failure not stopped since), the working ones, the
-// newest finished ones under Recent, and the rest under Earlier. A row discloses the child's answer,
-// kept from the same read as its first line.
+// The pill shows while a child needs you or works, and counts those; the rows are every child:
+// those that need you (a dialog, or a failure not stopped since), the working ones, and the
+// finished ones, newest first. A row discloses the child's answer, kept from the same read as its
+// first line.
 // So every child's state is followed, not only the shown ones: a child that was done and starts
 // again, or opens a dialog, takes a row at once. Each child's `pi.live` (busy, its current
 // activity, and why its newest run failed) and `oppi.extension-ui` (an open dialog, and when the
-// owner last stopped it) are watched in process; a write happens only when the pill changes. The
+// owner last stopped it) are watched in process; a write happens only when the rows change. The
 // model and the answer's first line (or its error) come from the child's newest assistant entry,
 // read when the child is first seen and when a run ends; its spend comes from `pi.usage` at the
 // same times, and a run's start and end from the busy edges this watch sees (or, for a run it did
 // not see, the newest user message and the answer). A failed child stays under Needs You until it
 // runs again (it was messaged) or the owner stops it after the failure (`stoppedAt`). A change of
-// activity alone is written at most every `ACTIVITY_INTERVAL_MS`, and only while the child has a
-// row: streamed text changes it with every partial.
+// activity alone is written at most every `ACTIVITY_INTERVAL_MS`, only while the child has a row
+// and only while the chat's subagents page is on screen (`pageOnScreen`): streamed text changes
+// it with every partial, and nothing else reads it. A page that opens has the next pass write
+// every child's activity as it is now. A state change writes the activity of that moment too.
 //
 // An idle child is not done while background work of its own (its pending wakers: undelivered
 // jobs, its own reporters) will wake it to answer again: its row stays Working. The wakers are
@@ -90,9 +92,9 @@ import {
 // child ran and ended in between): it only watches the child's two documents. A child that moved
 // on since, or that had not run yet, is read as at first sight. The
 // checkpoint is written when what it carries changes (a run ended and its answer was read), and
-// at every invocation end. It holds about 400 bytes per child: an Earlier child's answer is
-// carried cut to what its row shows (`EARLIER_EXCERPT_MAX`), and only the dozen or so live and
-// Recent children carry up to `ANSWER_EXCERPT_MAX`. A pill of 500 children writes some 200 kB
+// at every invocation end. It holds about 400 bytes per child: an older finished child's answer is
+// carried cut to a glance (`EARLIER_EXCERPT_MAX`), and only the dozen or so live and newest
+// finished children carry up to `ANSWER_EXCERPT_MAX`. A pill of 500 children writes some 200 kB
 // when a run ends.
 //
 // A child without `pi.live` or `oppi.extension-ui` (not started yet, or never asked anything) is
@@ -128,7 +130,7 @@ type Answer = {
   line?: string;
   /**
    * Its text, or its error, cut to `ANSWER_EXCERPT_MAX` characters: the row's disclosure. The
-   * checkpoint carries an Earlier child's cut to `EARLIER_EXCERPT_MAX`, all its row shows.
+   * checkpoint carries an older finished child's cut to `EARLIER_EXCERPT_MAX`, all its row shows.
    */
   text?: string;
   /** When it was written, epoch ms. */
@@ -453,6 +455,8 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
       // Where the pill's last row opens the whole thread; none for a conversation without a Session.
       const threadSessionId = (await runtime.snapshot(DurableSessionDoc, parent, context))
         ?.sessionId;
+      /** The chat whose page this watch writes activity for; none without a Session. */
+      const chat = threadSessionId === undefined ? undefined : sessionChat(threadSessionId);
       const carriedAtStart = task.state.checkpoint.children ?? {};
       // What the checkpoint holds now, to write another only when it changes.
       let writtenKey = carryKey(carriedAtStart);
@@ -471,7 +475,7 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
       let lastWrite = 0;
       let activityTimer: ReturnType<typeof setTimeout> | undefined;
       const markActivity = (): void => {
-        if (dirty || activityTimer) return;
+        if (dirty || activityTimer || chat === undefined || !pageOnScreen(chat)) return;
         activityTimer = setTimeout(
           () => {
             activityTimer = undefined;
@@ -481,6 +485,8 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
         );
       };
       list.start(async () => mark());
+      // A page that opens shows what each child does now: one pass writes it.
+      const unfollow = chat === undefined ? () => undefined : followPage(chat, mark);
 
       /** Watch what is missing of a child. `pi.live` exists only once its first run starts. */
       const acquire = async (id: ConversationId, entry: Watched): Promise<void> => {
@@ -706,7 +712,7 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
 
           let shownIds = new Set<string>();
           let carry: Record<string, Carried> = {};
-          /** The commit changed the rows the panel draws: publish it now. */
+          /** The commit changed the rows the view draws: draw it again now. */
           let publish = false;
           let rereadWakers = false;
           await runtime.commit(async (tx) => {
@@ -757,6 +763,7 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
               const worktree = child.worktree
                 ? worktreeOf(name, child.worktree.branch, child.progress)
                 : undefined;
+              const branch = child.worktree?.branch ?? undefined;
               rows.push({
                 id: child.sessionId,
                 title: titledWithAgent(
@@ -779,14 +786,22 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
                   : {}),
                 ...(entry.cost !== undefined ? { cost: entry.cost } : {}),
                 ...(worktree ? { worktree } : {}),
+                ...(branch ? { branch } : {}),
                 ...(answer?.text ? { answer: answer.text } : {}),
               });
             }
-            const view = subagentView({ rows, ...(threadSessionId ? { threadSessionId } : {}) });
-            shownIds = view.shown;
-            // Needs You, Working, and Recent rows keep a long answer; the rest, Earlier, a glance:
-            // the document saves what the drawer can show, not the whole answer of every century.
-            const fullAnswers = view.full;
+            // The children the page lists: only theirs show what they are doing.
+            const listed = pageChildren(rows);
+            shownIds = new Set(
+              [...listed.needsYou, ...listed.working, ...listed.recent].map((row) => row.id),
+            );
+            // Needs You, Working, and the newest finished rows keep a long answer; the rest a
+            // glance: the document saves what the page can show, not the whole answer of every
+            // century.
+            const groups = subagentGroups(rows);
+            const fullAnswers = new Set(
+              [...groups["needs-you"], ...groups.working, ...groups.recent].map((row) => row.id),
+            );
             for (const row of rows)
               if (row.answer && !fullAnswers.has(row.id))
                 row.answer = cutMarkdown(row.answer, EARLIER_EXCERPT_MAX);
@@ -814,13 +829,13 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
                   ...(entry.ended !== undefined ? { ended: entry.ended } : {}),
                   ...(entry.cost !== undefined ? { cost: entry.cost } : {}),
                 };
-            // The pill is this Session's own surface now. A Session that ran the version 1 widget
+            // The pill is this Session's own chat view now. A Session that ran the version 1 widget
             // keeps its strip entry until it is cleared here: absent slots are not written again.
             const ui = await tx.doc(DurableUI, parent);
             for (const slot of [`status:${WIDGET_KEY}`, `widget:${WIDGET_KEY}`])
               if (slot in ui.notifications) delete ui.notifications[slot];
-            // What `load` draws when the chat attaches, after a restart too. Only a change is
-            // written, and only a change republishes the surface.
+            // What the view's `load` reads whenever someone looks, after a restart too. Only a
+            // change is written, and only a change draws the view again.
             const saved = await tx.doc(SubagentPill, parent);
             const key = (value: { rows: Subagent[]; threadSessionId?: string }): string =>
               JSON.stringify([value.rows, value.threadSessionId ?? null]);
@@ -869,12 +884,9 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
           writtenKey = carryKey(carry);
           if (rereadWakers) mark();
           for (const { child, entry } of rowsOf) entry.visible = shownIds.has(child.sessionId);
-          // What the panel draws from the documents just committed, now. Undefined where the chat
-          // has no live Session: its attach draws the panel instead.
-          if (publish) {
-            const surfaces = await oppiHost().sessionSurfaces(runtime, context);
-            if (surfaces) await panel.sync({ surfaces }, context);
-          }
+          // The chat's pill and any open page draw the documents just committed.
+          if (publish && threadSessionId !== undefined)
+            subagentsView.changed({ target: { scope: "session", sessionId: threadSessionId } });
           if (ending) return;
           // After the commit that read them live: one that ended since resolves at once.
           for (const { entry } of rowsOf) for (const id of entry.wakers) watchWaker(entry, id);
@@ -918,6 +930,7 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
           });
         }
       } finally {
+        unfollow();
         clearTimeout(activityTimer);
         await list.stop();
         await Promise.all([...watched.values()].map(release));

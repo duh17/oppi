@@ -37,7 +37,7 @@ import { DurableJobs, endsOnItsOwn } from "../background-jobs/contract.js";
 import { agentMessageEntry, type MessageOrigin } from "./agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
 import { ChildChanged, childState, isLive, liveTasks, type ChildOutside } from "./wakers.js";
-import { panel } from "./panel.js";
+import { subagentsView } from "./view.js";
 import { SubagentWidget } from "./widget.js";
 
 type Sender = SessionSender;
@@ -1329,8 +1329,6 @@ export function createDurableSessions(
     runtimes: ["host", "sandbox"],
     tools: [subagent],
     tasks: [Anchor, Reporter, SubagentWidget],
-    // Drawn again when a chat with rows attaches, a server restart included.
-    surfaces: [panel],
     sections: [section("sessions", () => GUIDANCE)],
   });
 }
@@ -1435,6 +1433,7 @@ const DurableSessions = createDurableSessions((env) => oppiHost().sessions(env))
 /**
  * The plugin: `subagent` over the server's threads in durable sessions. `index.ts` is the
  * classic Pi extension of the same feature. A built-in: the plugin host skips the owner's copy of
- * this package and lets its classic ID stand for this one.
+ * this package and lets its classic ID stand for this one. Its chat view (`view.ts`) is the
+ * subagents pill and page, under the extension's switch.
  */
-export default definePlugin({ extension: DurableSessions });
+export default definePlugin({ extension: DurableSessions, views: [subagentsView] });

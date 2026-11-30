@@ -148,6 +148,12 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   /** Injected by the server: names a Session for durable extensions (the auto-name extension). */
   sessionNaming: DurableSessionNaming | null = null;
 
+  /**
+   * Injected by the server: the owner's Stop of a Session, as the app's Stop runs it
+   * (`SessionLifecycleService.stopSession`), for `oppiHost().stopSubagent`.
+   */
+  ownerStop: ((sessionId: string) => Promise<void>) | null = null;
+
   /** Injected by the server for per-turn operational metrics. */
   opsMetrics: ServerTelemetry | null = null;
 
@@ -219,6 +225,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         surfacesFor: (sessionId) => this.surfacesFor(sessionId),
         activeSession: (sessionId) => this.getActiveSession(sessionId),
         sessionNaming: () => this.sessionNaming,
+        ownerStop: () => this.ownerStop,
         notifyPort: () => this.notifyPort,
         liveVoiceSpeech: () => this.liveVoiceSpeech,
         liveStreams: () => this.liveStreams,

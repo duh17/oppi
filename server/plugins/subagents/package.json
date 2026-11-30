@@ -18,6 +18,7 @@
     "agent-message.ts",
     "wakers.ts",
     "widget.ts",
+    "view.ts",
     "README.md",
     "package.json"
   ],

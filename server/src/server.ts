@@ -551,7 +551,7 @@ export class Server {
       heldInputCount: () => this.storage.listHeldInputs().length,
       announce: (text) => this.sessions.restartHold.announce(text),
       restart: options?.onDrainedRestart,
-      onCancelled: () => this.heldDelivery.start(this.restartLifecycle()),
+      onCancelled: () => this.heldDelivery.start(this.sessionLifecycle()),
     });
     this.sessions.restartHold.drain = this.drain;
     this.heldDelivery = new HeldInputDelivery({
@@ -1067,6 +1067,15 @@ export class Server {
         this.appEventStreamMux.emitSessionSummaryById(sessionId);
       },
     };
+    // A subagents view's Stop (`oppiHost().stopSubagent`): the same stop the app's Stop asks for
+    // over `POST /sessions/{id}/stop`.
+    this.sessions.ownerStop = async (sessionId) => {
+      const session = this.storage.getSession(sessionId);
+      if (!session) return;
+      const result = await this.sessionLifecycle().stopSession(session);
+      if (result.storedStopOnly && result.session)
+        this.appEventStreamMux.emitStopConfirmed(result.session, "user");
+    };
 
     const serverStartedAt = Date.now();
     const serverMetrics: ServerMetricsControl = {
@@ -1558,7 +1567,7 @@ export class Server {
     return sessions;
   }
 
-  private restartLifecycle(): SessionLifecycleService {
+  private sessionLifecycle(): SessionLifecycleService {
     return new SessionLifecycleService({
       storage: this.storage,
       sessions: this.sessions,
@@ -1569,7 +1578,7 @@ export class Server {
   }
 
   private resumeSessionsAfterRestartInBackground(): void {
-    const lifecycle = this.restartLifecycle();
+    const lifecycle = this.sessionLifecycle();
     const state = { cancelled: false, done: Promise.resolve() };
     state.done = resumeSessionsAfterRestart({
       storage: this.storage,

@@ -112,6 +112,7 @@ async function fixture(responses: FauxResponseStep[], realExec = false, serverOw
       sessionRecords: {
         activity: async () => undefined,
         storeIdOf: (id) => (id === "jobs-session" ? "jobs-host" : undefined),
+        stopChild: async () => false,
       },
     });
   };

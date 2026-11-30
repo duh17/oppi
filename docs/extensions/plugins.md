@@ -151,6 +151,7 @@ const deploy = defineTool({
 | `oppiHost().sessionLiveStreams(api, context)` | The same from a hook or task, plus `showOnRunningCall(stream)` for the Session's running call ([below](#show-work-you-watch)) |
 | `oppiHost().execPids(api.env)` | The pids of the commands that env runs now, one per `exec` in flight; none in a sandbox. What they started is under them in the host's process table |
 | `oppiHost().deviceHost()` | The host paired devices reach this server at, as its pairing invite names it (`publicUrl`, Tailscale, or the local name), or `undefined`: where a device opens another port on this machine |
+| `oppiHost().stopSubagent(api, sessionId, context)` | Stops a subagent session of the session `api` is for, as the app's **Stop** does. `false`, stopping nothing, for a session that session did not start |
 
 `requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
 

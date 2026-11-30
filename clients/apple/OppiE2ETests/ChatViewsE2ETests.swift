@@ -48,10 +48,10 @@ final class ChatViewsE2ETests: E2ETestCase {
         openSessionDeepLink(id: sessionId)
         waitForAckedSubscription(sessionId: sessionId, level: "full")
 
-        // A working subagent's panel pill, so the board's pill shares the strip with a panel's.
+        // A working subagent's pill, so the board's pill shares the strip with another view's.
         sendMessageAndWaitForResponse("faux:subagent scout faux:bash sleep 900")
-        let subagents = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-surface-subagents"]
-        XCTAssertTrue(subagents.waitForExistence(timeout: 90), "The subagent's panel pill did not appear")
+        let subagents = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-view-subagents"]
+        XCTAssertTrue(subagents.waitForExistence(timeout: 90), "The subagents pill did not appear")
 
         // The board's own tool adds two items: the pill shows them open.
         sendMessageAndWaitForResponse(#"faux:tool example_board_add {"title":"Write the release notes"}"#)
