@@ -92,6 +92,13 @@ function isAllowedPluginFacetImport(importer, specifier) {
   return /^server\/plugins\/[^/]+\/contract\.(?:js|ts)$/.test(target);
 }
 
+/** A relative import from plugin code into the server's own source, types included. */
+function reachesServerSource(importer, specifier) {
+  if (!specifier.startsWith(".")) return false;
+  const target = path.posix.normalize(path.posix.join(path.posix.dirname(importer), specifier));
+  return target.startsWith("server/src/");
+}
+
 // `session-lifecycle-state.ts` is the only writer of `Session.status`. The match is textual: any
 // `.status`/`["status"]` assignment, comments ignored, so files that own a different `status`
 // field are listed by name. New rows set their status in an object literal, which this allows.
@@ -767,6 +774,22 @@ export function findServerPluginImportViolations(repoRoot, files = undefined) {
             column: entry.column,
             reason:
               "A plugin's server.ts imports only oppi/v1, oppi/v1/schema, node:*, its own files, and other plugins' contract.ts.",
+            remediation:
+              "Import it from oppi/v1; export what is missing from server/src/oppi-v1.ts by name.",
+          }),
+        );
+        continue;
+      }
+      // A plugin's tests may read the server's internals; its code reaches them through oppi/v1.
+      if (!importer.endsWith(".test.ts") && reachesServerSource(importer, entry.specifier)) {
+        violations.push(
+          makeServerViolation({
+            rule: "plugin-server-imports",
+            importer,
+            target: entry.specifier,
+            line: entry.line,
+            column: entry.column,
+            reason: "Plugin code reaches the server only through oppi/v1, types included.",
             remediation:
               "Import it from oppi/v1; export what is missing from server/src/oppi-v1.ts by name.",
           }),

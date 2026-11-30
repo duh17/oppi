@@ -147,8 +147,8 @@ enum WorkspaceSidebarPlaces {
             return utility.serverFeature.map(offers) ?? true
         }
         let native = builtIn.filter { isOffered($0.place) }.map { (rank: 0, item: $0) }
-        // An entry listed in Settings has no sidebar place.
-        let added = plugins.filter { $0.scopes.contains("server") && $0.settings == nil }.map { entry in
+        // Only a sidebar entry has a sidebar place: not one listed in Settings or elsewhere.
+        let added = plugins.filter { $0.scopes.contains("server") && $0.placement == "sidebar" }.map { entry in
             (rank: 1, item: WorkspaceSidebarPlace(
                 place: .utility(.pluginScreen(entry.id)),
                 title: entry.title,
@@ -232,7 +232,7 @@ enum WorkspaceSidebarPlaceID: BarLayoutAction {
         case .sshTerminal: self = .terminal
         case .rex: self = .rex
         case .pluginScreen(let id): self = .plugin(id)
-        case .manageServers, .serverMetrics, .appSettings: return nil
+        case .manageServers, .serverMenuView, .appSettings: return nil
         }
     }
 

@@ -1,7 +1,8 @@
 import Foundation
 
-// Plugin screens: sidebar entries a server's built-in plugins add, each drawn by the app's one
-// generic list screen from a page the server watches for it (`WS /screens/stream`).
+// Plugin screens: the views a server's built-in plugins add, listed at their placement (the
+// sidebar, Settings, the server menu) and each drawn by the app's one generic list screen from a
+// page the server watches for it (`WS /screens/stream`).
 // Mirrors `server/src/types/screens.ts`; contract `protocol/screens.json`
 // (`PluginScreenProtocolTests`). The vocabulary is open and additive: the eight row kinds this
 // app draws and a page around them, versioned as one integer.
@@ -15,7 +16,7 @@ enum PluginScreens {
     static let rowKinds: Set<String> = ["item", "value", "text", "toggle", "choice", "button", "field", "markdown"]
 }
 
-/// A sidebar entry as `/server/info` lists it.
+/// A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings) or `serverMenu`.
 struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     let id: String
     let title: String
@@ -31,10 +32,16 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     /// `server`) and Workspace Settings (scope `workspace`), and the App Settings page `topic`
     /// names (`voice`) for the window's server.
     var settings: Settings?
+    /// The placement that lists it (`placement`); nil from a server before placements.
+    var at: String?
 
     struct Settings: Codable, Sendable, Equatable, Hashable {
         var topic: String?
     }
+
+    /// `sidebar`, `settings`, `serverMenu`, or a newer server's placement this app lists nowhere.
+    /// A server before placements sends no `at`: `settings` when the entry has `settings`.
+    var placement: String { at ?? (settings == nil ? "sidebar" : "settings") }
 }
 
 /// One page of a plugin screen.

@@ -2,7 +2,7 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// A server page (Server Metrics, Usage, Server Settings) picked from the
+/// A server page (a server-menu view, Usage, Server Settings) picked from the
 /// server switcher in the landscape split shell. Beside another pane it is
 /// that pane's content: switching pages swaps it in place and the window's
 /// sidebar stays hidden. With no other pane the page keeps its sidebar.
@@ -13,6 +13,11 @@ import UIKit
 @MainActor
 @Suite("Server pages in a pane", .serialized)
 struct ServerPagePaneSidebarTests {
+    /// A view a server lists in its menu.
+    private static let view = HostSwitcherDestination.view(PluginScreenSidebarEntry(
+        id: "acme.gauges", title: "Gauges", icon: "chart.bar", order: 90, scopes: ["server"], at: "serverMenu"
+    ))
+
     @Test func switchingServerPagesBesideAnotherPaneKeepsTheSidebarHidden() async throws {
         let shell = try ShellWindow()
         defer { shell.hide() }
@@ -23,9 +28,9 @@ struct ServerPagePaneSidebarTests {
         #expect(await shell.settles { shell.split.displayMode == .secondaryOnly })
 
         for (destination, page) in [
-            (HostSwitcherDestination.serverMetrics, PluginScreenViewController.self as UIViewController.Type),
+            (Self.view, PluginScreenViewController.self as UIViewController.Type),
             (.usage, UsageRouteViewController.self),
-            (.serverMetrics, PluginScreenViewController.self),
+            (Self.view, PluginScreenViewController.self),
         ] {
             navigation.open(.serverJob(destination, serverId: "server-a"))
             #expect(await shell.settles {
@@ -44,11 +49,11 @@ struct ServerPagePaneSidebarTests {
         navigation.splitColumnVisibility = .detailOnly
         #expect(await shell.settles { shell.split.displayMode == .secondaryOnly })
 
-        navigation.open(.serverJob(.serverMetrics, serverId: "server-a"))
+        navigation.open(.serverJob(Self.view, serverId: "server-a"))
         #expect(await shell.settles {
             shell.stack.topViewController is PluginScreenViewController
                 && shell.split.displayMode == .oneBesideSecondary
-        }, "the sidebar shows beside Server Metrics")
+        }, "the sidebar shows beside a server-menu view")
         #expect(navigation.splitColumnVisibility == .all)
         #expect(shell.sidebarToggle != nil)
     }

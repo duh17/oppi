@@ -1,43 +1,12 @@
-import { defineRegistry, defineState, local, method, str as param } from "@earendil-works/chord";
-import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
-import type { Watchable } from "@earendil-works/chord/watch";
-import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-schema";
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
-import { isServerFeature, type ServerFeatureSwitches } from "./server-features.js";
-import type {
-  ScreenNav,
-  ScreenPage,
-  ScreenRow,
-  ScreenRowKind,
-  ScreenSidebarEntry,
-  ScreenValue,
-} from "./types/screens.js";
+import type { ScreenPage, ScreenRow, ScreenRowKind } from "./types/screens.js";
 
 /**
- * Plugin screens, the author's side (`oppi/v1`): a built-in plugin contributes a sidebar entry to
- * `Sidebar` and serves its screen, a `local` Chord object per `{ scope, page }` whose `page`
- * member is an in-memory document holding one `ScreenPage`, and whose `act` runs the person's
- * taps. The document is a projection of the plugin's real source, never persisted.
- *
- * ```ts
- * const Screen = defineScreen("acme.things");
- * export default defineFacet((host, self) => {
- *   self.contribute(Extensions, defineExtension({ name: "acme.things" }));
- *   self.contribute(Sidebar, { id: "acme.things", title: "Things", icon: "list.bullet",
- *     order: 50, scopes: ["server"], screen: Screen });
- *   host.serve(Screen.contract, ({ page }, self) => {
- *     const doc = self.state(Screen.document);
- *     self.onLive((ctx) => self.tx(async (tx) => Object.assign(await tx.draft(doc), render(page)), ctx));
- *     return { page: doc, act: async (args, ctx) => ({ ok: true }) };
- *   });
- * });
- * ```
- *
- * The server (`screens-stream.ts`) validates every value the document takes, adds the text floors
- * newer kinds send and budgets the page as sent (`screenPageToSend`) before an app sees it, and
- * sends what changed as Chord delta ops.
- * @public
+ * The page vocabulary views draw to (`types/screens.ts`), and its checks: `ROW_KINDS`, each kind's
+ * check beside its text floor, and `screenPageToSend`, which the stream (`screens-stream.ts`) runs
+ * on every value before an app sees it: it checks the page, adds the text floors newer kinds send
+ * and budgets the page as sent. `screenPageText` is the page as text, for `oppi view show`. Views
+ * themselves, and the object that serves them, are `plugin-views.ts`.
  */
 
 /**
@@ -53,177 +22,6 @@ export const SCREEN_SECTION_MAX_ROWS = 200;
 /** Page ids are paths of at most this many `/` segments: `list`, `server/<name>`. */
 export const SCREEN_PAGE_MAX_DEPTH = 3;
 const BAR_MAX_ITEMS = 2;
-
-/** What `act` takes: the action, the row that asked, and the draft or the new value. */
-export interface ScreenActArgs {
-  action: string;
-  row?: string;
-  values?: ScreenValue[];
-}
-
-/** What `act` answers; a failure's `message` shows in the tapped row's section. */
-export interface ScreenActResult {
-  ok: boolean;
-  message?: string;
-  nav?: ScreenNav;
-}
-
-/** The action Retry sends on a failed page; every screen answers it by reading its source again. */
-export const SCREEN_REFRESH_ACTION = "refresh";
-
-const actArgs = obj({
-  action: str(),
-  row: opt(str()),
-  values: opt(arr(obj({ field: str(), value: union([str(), bool()]) }))),
-});
-
-/** A page while its source has not answered yet: every screen document starts as this. */
-export const LOADING_PAGE: ScreenPage = { title: "", state: { kind: "loading" }, sections: [] };
-
-/**
- * A screen's members. Chord exports `method()` but not the class it returns, so `act`'s type is
- * named through the function: `oppi/v1`'s published declarations can then spell the contract.
- */
-const screenMembers: {
-  readonly page: ReturnType<typeof unknown>;
-  readonly act: ReturnType<typeof method<typeof actArgs, ReturnType<typeof unknown>>>;
-} = { page: unknown(), act: method(actArgs, unknown()) };
-
-/** One screen type: its Chord contract (one object per `{ scope, page }`) and its page document. */
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- Chord infers the contract's type from its declaration.
-export function defineScreen(id: string) {
-  const contract = local(`oppi.screen/${id}`, {
-    version: 1,
-    params: { scope: param(), page: param() },
-    members: screenMembers,
-  });
-  const document = defineState(`oppi.screen/${id}.page`, {
-    schema: obj({}, { open: true }),
-    version: 1,
-    initial: () => ({ ...LOADING_PAGE }) as unknown as Record<string, never>,
-  });
-  return { id, contract, document };
-}
-
-export type ScreenDefinition = ReturnType<typeof defineScreen>;
-
-/**
- * A sidebar entry as a plugin contributes it: what `/server/info` lists, with the feature switch
- * that hides it while off (`server-features.ts`), and its screen.
- */
-export interface SidebarContribution extends ScreenSidebarEntry {
-  readonly screen: ScreenDefinition;
-  /**
-   * `false`: the stream serves the screen, but `/server/info` does not list it, so no sidebar
-   * shows it. The one such entry is Server Metrics, which the app opens from the server menu by
-   * its id (`SERVER_METRICS_SCREEN_ID`).
-   */
-  readonly listed?: false;
-}
-
-/** Oppi's registry of sidebar entries; only built-in plugins' contributions are listed. */
-export const Sidebar = defineRegistry<SidebarContribution, readonly SidebarContribution[]>(
-  "oppi.sidebar",
-  { version: 1 },
-);
-
-/** A screen object the server holds for one watch. */
-export interface ScreenReference {
-  readonly page: Watchable<JsonValue>;
-  act(args: ScreenActArgs, context: Context): Promise<unknown>;
-  release(): void;
-}
-
-/** The plugin host's side the stream reads: the composed entries, and a screen object by params. */
-export interface ScreenHost {
-  entries(): readonly SidebarContribution[];
-  open(
-    entry: SidebarContribution,
-    params: { scope: string; page: string },
-    context: Context,
-  ): Promise<ScreenReference>;
-}
-
-/**
- * The loaded plugins' screens: the plugin host sets it after each first load. One process-wide
- * slot like the MCP one, outside `oppi/v1`.
- */
-let loaded: ScreenHost | undefined;
-
-export function serveScreens(screens: ScreenHost | undefined): void {
-  loaded = screens;
-}
-
-export function loadedScreens(): ScreenHost | undefined {
-  return loaded;
-}
-
-/** The entry as `/server/info` lists it. */
-export function sidebarEntryInfo(entry: SidebarContribution): ScreenSidebarEntry {
-  return {
-    id: entry.id,
-    title: entry.title,
-    icon: entry.icon,
-    order: entry.order,
-    scopes: [...entry.scopes],
-    ...(entry.feature ? { feature: entry.feature } : {}),
-    ...(entry.settings ? { settings: { ...entry.settings } } : {}),
-  };
-}
-
-/** The scope a watch names, when `entry` serves it: `server`, or `workspace:<id>`. */
-export function screenScopeServed(
-  entry: Pick<ScreenSidebarEntry, "scopes">,
-  scope: string,
-): boolean {
-  if (scope === "server") return entry.scopes.includes("server");
-  return (
-    scope.startsWith("workspace:") &&
-    scope.length > "workspace:".length &&
-    entry.scopes.includes("workspace")
-  );
-}
-
-/** Whether `/server/info` lists `entry` in the sidebar. */
-export function sidebarEntryListed(entry: Pick<SidebarContribution, "listed">): boolean {
-  return entry.listed !== false;
-}
-
-/** Whether `entry` is offered: its feature, when it names one, is on. */
-export function sidebarEntryOn(
-  entry: Pick<SidebarContribution, "feature">,
-  features: Readonly<ServerFeatureSwitches>,
-): boolean {
-  return entry.feature === undefined || features[entry.feature];
-}
-
-/** Why a sidebar contribution cannot be listed, or undefined. Checked when the host composes. */
-export function sidebarProblem(value: unknown): string | undefined {
-  if (!isObject(value)) return "not an object";
-  if (!isId(value.id)) return "its id must be a lowercase dotted name";
-  if (!isText(value.title)) return "it has no title";
-  if (!isIcon(value.icon)) return `icon ${JSON.stringify(value.icon)} is not an allowed symbol`;
-  if (typeof value.order !== "number") return "its order is not a number";
-  if (value.feature !== undefined && !isServerFeature(value.feature))
-    return `its feature ${JSON.stringify(value.feature)} is not a feature switch`;
-  if (value.listed !== undefined && value.listed !== false)
-    return "its listed must be false or absent";
-  if (
-    !Array.isArray(value.scopes) ||
-    value.scopes.length === 0 ||
-    value.scopes.some((scope) => scope !== "server" && scope !== "workspace")
-  )
-    return "its scopes must be server and/or workspace";
-  if (
-    value.settings !== undefined &&
-    (!isObject(value.settings) ||
-      (value.settings.topic !== undefined && value.settings.topic !== "voice"))
-  )
-    return "its settings must be an object whose topic, if any, is voice";
-  const screen = value.screen as Partial<ScreenDefinition> | undefined;
-  if (!screen?.contract || !screen.document) return "its screen is not a defineScreen() value";
-  return undefined;
-}
 
 /** A page id the stream accepts: a path of at most `SCREEN_PAGE_MAX_DEPTH` non-empty segments. */
 export function screenPageIdProblem(page: string): string | undefined {
@@ -562,8 +360,6 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isBool = (value: unknown): value is boolean => typeof value === "boolean";
 const isTone = (value: unknown): boolean => TONES.has(value as string);
 const isIcon = (value: unknown): boolean => ICONS.has(value as string);
-const isId = (value: unknown): boolean =>
-  typeof value === "string" && /^[a-z][a-z0-9._-]*$/.test(value);
 const isHostPath = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith("/") && !value.includes("\0");
 const isUrl = (value: unknown): boolean => {

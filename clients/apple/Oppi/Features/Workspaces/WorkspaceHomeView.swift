@@ -231,8 +231,9 @@ enum WorkspaceUtilityNavTarget: Hashable {
     /// Every Rex this device reaches (`RexListViewController`).
     case rex
     case manageServers
-    /// The active host's CPU, memory, disk, and Oppi process over time.
-    case serverMetrics
+    /// A view the server lists in its server menu (`HostSwitcherDestination.view`), with the menu's
+    /// pill in its bar.
+    case serverMenuView(PluginScreenSidebarEntry)
     case appSettings
 
     /// The server switch that hides this page in that server's windows, or nil for a page
@@ -244,7 +245,7 @@ enum WorkspaceUtilityNavTarget: Hashable {
         case .extensions: .extensions
         case .sshTerminal: .terminal
         case .rex: .rex
-        case .pinned, .pluginScreen, .manageServers, .serverMetrics, .appSettings: nil
+        case .pinned, .pluginScreen, .manageServers, .serverMenuView, .appSettings: nil
         }
     }
 }

@@ -281,6 +281,33 @@ struct PluginScreenViewControllerTests {
         #expect(items() == 3)
     }
 
+    @Test("a page its own action closed stays closed once: a later `ended` leaves its sheet and the page under it")
+    func aPopThenGoneClosesThePageOnce() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        let root = makeTestAppRoot()
+        let below = PluginScreenViewController(entry: Self.entry, page: "list", title: "", root: root)
+        let sheet = UINavigationController(rootViewController: below)
+        presenter.present(sheet, animated: false)
+        let page = PluginScreenViewController(entry: Self.entry, page: "server/echo", title: "", root: root)
+        sheet.pushViewController(page, animated: false)
+        #expect(sheet.viewControllers == [below, page])
+
+        // Its save answers `pop`, and an older server then ends its watch `gone` too.
+        page.apply(.init(ok: true, nav: PluginScreenNav(kind: "pop")), section: nil)
+        page.receive(.ended(watch: "w", reason: "gone"))
+
+        #expect(await waitForMainActorCondition { sheet.viewControllers == [below] })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            presenter.presentedViewController === sheet && sheet.viewControllers == [below]
+        }, "the second close took the sheet or the page under it")
+    }
+
     @Test("a page opened for another server watches that server and names it, not the window's")
     func pinnedPageFollowsItsServer() async throws {
         let root = try await makeTestTwoServerRoot(firstId: "sha256:window-screens", otherId: "sha256:pinned-screens")

@@ -1,16 +1,16 @@
 /**
- * `WS /screens/stream`: plugin screens for the app (`types/screens.ts`). One socket per app while
- * a plugin screen is visible, multiplexed by watch id. A `watch` holds the entry's screen object
- * for `{ scope, page }` and follows its page document: the first value whole, then each change as
+ * `WS /screens/stream`: plugin views for the app (`types/screens.ts`). One socket per app while
+ * a plugin page is visible, multiplexed by watch id. A `watch` holds the view's object for
+ * `{ scope, page }` (`plugin-views.ts`) and follows its page document: the first value whole, then each change as
  * Chord delta ops against the last value sent (`diffRevisions`, as the conversation stream does).
  * Every value is checked, given the text floors newer row kinds send, and budgeted as sent first
  * (`screenPageToSend`); a value that fails is reported
  * (`failed`) and the app keeps the last one. No sequence numbers and no replay: a reconnecting
  * app watches again and gets the current value.
  *
- * A watch ends `gone` when its entry, its workspace or its page goes (a plugin unloaded, a page
- * that says `gone`), `off` when the entry's feature switch is off (at `watch`, or when
- * `featuresChanged` turns it off), and `unsupported` for a vocabulary version or scope the entry
+ * A watch ends `gone` when its view, its workspace or its page goes (a plugin unloaded, a page
+ * that says `gone`), `off` when the view's feature switch is off (at `watch`, or when
+ * `featuresChanged` turns it off), and `unsupported` for a vocabulary version or scope the view
  * does not serve. `act` runs on the watched object and answers its own `result`; it is never
  * retried. An `act` sent right after its `watch` waits for the page to open, and one already
  * running finishes even if the page is unwatched meanwhile: it is the person's own change.
@@ -27,16 +27,14 @@ import type { WebSocket } from "ws";
 import { isRecord } from "./json-shape.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
+import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./plugin-screens.js";
 import {
-  screenPageIdProblem,
-  screenPageToSend,
-  screenScopeServed,
-  sidebarEntryOn,
-  SCREENS_VERSION,
-  type ScreenHost,
-  type ScreenReference,
-  type SidebarContribution,
-} from "./plugin-screens.js";
+  viewOn,
+  viewTarget,
+  type HostedView,
+  type ViewHost,
+  type ViewReference,
+} from "./plugin-views.js";
 import type { ServerFeatureSwitches } from "./server-features.js";
 import { startServerPing } from "./stream.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -62,8 +60,8 @@ const MAX_CLIENT_FRAME_BYTES = 128 * 1024;
 const MAX_WATCHES_PER_SOCKET = 16;
 
 interface ScreensStreamOptions {
-  /** The plugins' entries and screens; loads the plugins on first use. */
-  readonly screens: () => Promise<ScreenHost | undefined>;
+  /** The plugins' views and their objects; loads the plugins on first use. */
+  readonly views: () => Promise<ViewHost | undefined>;
   /** The server's feature switches now. */
   readonly features: () => Readonly<ServerFeatureSwitches>;
   /** Whether a workspace scope's workspace exists. */
@@ -80,16 +78,16 @@ const PING_INTERVAL_MS = 30_000;
 /** One watch, counted from its `watch` message on, before anything it waits for. */
 interface Watching {
   readonly entry: string;
-  /** The entry, once the plugins have loaded and it was found. */
-  contribution?: SidebarContribution;
+  /** The view, once the plugins have loaded and it was found. */
+  view?: HostedView;
   readonly abort: AbortController;
-  ref?: ScreenReference;
+  ref?: ViewReference;
   handle?: WatchHandle<JsonValue>;
   /** The last value sent, as sent; ops are computed against it. */
   last?: JsonValue;
   /** The screen object once open, or undefined once it never will be. */
-  readonly ready: Promise<ScreenReference | undefined>;
-  readonly settle: (ref: ScreenReference | undefined) => void;
+  readonly ready: Promise<ViewReference | undefined>;
+  readonly settle: (ref: ViewReference | undefined) => void;
   /** Acts still running: the screen object is released after the last one. */
   acts: number;
   ended: boolean;
@@ -177,7 +175,7 @@ class ScreensSocket {
 
   endOff(features: Readonly<ServerFeatureSwitches>): void {
     for (const [id, watching] of [...this.watches]) {
-      if (!watching.contribution || sidebarEntryOn(watching.contribution, features)) continue;
+      if (!watching.view || viewOn(watching.view.view, features)) continue;
       this.end(id);
       this.send({ type: "ended", watch: id, reason: "off" });
     }
@@ -193,8 +191,8 @@ class ScreensSocket {
     if (this.watches.size >= MAX_WATCHES_PER_SOCKET)
       return this.send({ type: "failed", watch: id, message: "Too many open screens" });
     // Counted now, so the limit holds while the plugins load; an unwatch meanwhile replaces it.
-    let settle: (ref: ScreenReference | undefined) => void = () => undefined;
-    const ready = new Promise<ScreenReference | undefined>((resolve) => (settle = resolve));
+    let settle: (ref: ViewReference | undefined) => void = () => undefined;
+    const ready = new Promise<ViewReference | undefined>((resolve) => (settle = resolve));
     const watching: Watching = {
       entry: entryId,
       abort: new AbortController(),
@@ -205,34 +203,35 @@ class ScreensSocket {
     };
     this.watches.set(id, watching);
     const current = (): boolean => this.watches.get(id) === watching;
-    let host: ScreenHost | undefined;
+    let host: ViewHost | undefined;
     try {
-      host = await this.options.screens();
+      host = await this.options.views();
     } catch (error) {
       log.warn("screens.unavailable", { error: safeErrorMessage(error) });
     }
     if (!current()) return;
-    const entry = host?.entries().find((candidate) => candidate.id === entryId);
-    if (!host || !entry) {
+    const view = host?.views().find((candidate) => candidate.view.id === entryId);
+    if (!host || !view) {
       this.end(id);
       return ended("gone");
     }
-    if (!screenScopeServed(entry, scope)) {
+    const target = viewTarget(view.view, scope);
+    if (!target) {
       this.end(id);
       return ended("unsupported");
     }
-    if (scope !== "server" && !this.options.workspaceExists(scope.slice("workspace:".length))) {
+    if (target.scope === "workspace" && !this.options.workspaceExists(target.workspaceId)) {
       this.end(id);
       return ended("gone");
     }
-    if (!sidebarEntryOn(entry, this.options.features())) {
+    if (!viewOn(view.view, this.options.features())) {
       this.end(id);
       return ended("off");
     }
-    watching.contribution = entry;
+    watching.view = view;
     const context = withAbortSignal(watching.abort.signal, BACKGROUND_CONTEXT);
     try {
-      const ref = await host.open(entry, { scope, page }, context);
+      const ref = await host.open(view, { scope, page }, context);
       if (!current()) return ref.release();
       watching.ref = ref;
       watching.settle(ref);
@@ -304,7 +303,11 @@ class ScreensSocket {
         },
         BACKGROUND_CONTEXT,
       );
-      this.send({ type: "result", call, ...actResult(answer) });
+      const result = actResult(answer);
+      this.send({ type: "result", call, ...result });
+      // The app closes the page itself on `pop`: its watch ends here without a frame, so the page
+      // drawn again (perhaps gone) reaches only other devices, and no `ended` closes it twice.
+      if (result.nav?.kind === "pop" && this.watches.get(id) === watching) this.end(id);
     } catch (error) {
       this.send({ type: "result", call, ok: false, message: safeErrorMessage(error) });
     } finally {

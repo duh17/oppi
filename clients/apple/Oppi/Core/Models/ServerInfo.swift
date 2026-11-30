@@ -24,9 +24,13 @@ struct ServerInfo: Codable, Sendable, Equatable {
     /// Each voice feature's backend state, for About This Server → Voice. Nil from a
     /// server that does not report it; the section is then hidden.
     var voiceBackends: [VoiceBackend]? = nil
-    /// Sidebar entries the server's built-in plugins add (`protocol/screens.json`); the server
-    /// lists only those whose feature is on.
+    /// Sidebar and Settings views the server's built-in plugins add (`protocol/screens.json`); the
+    /// server lists only those whose feature is on.
     var sidebar: [PluginScreenSidebarEntry]? = nil
+    /// Server-menu views, apart from `sidebar` so an app from before placements never lists them.
+    /// Nil from such a server, and while a newer one's plugins load: the menu keeps the app's own
+    /// Usage meanwhile.
+    var serverMenu: [PluginScreenSidebarEntry]? = nil
     /// The server's feature switches by `ServerFeature` raw value. Nil from a server older than
     /// the switches, and a name missing from it, mean on.
     var features: [String: Bool]? = nil
@@ -38,6 +42,7 @@ struct ServerInfo: Codable, Sendable, Equatable {
         capabilities.features = features
         guard capabilities.screens?.v == PluginScreens.version else { return capabilities }
         capabilities.pluginSidebar = sidebar ?? []
+        capabilities.pluginServerMenu = serverMenu
         return capabilities
     }
 
@@ -168,6 +173,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// capabilities (`appCapabilities`); never on the wire. The sidebar lists those with the
         /// `server` scope.
         var pluginSidebar: [PluginScreenSidebarEntry]? = nil
+        /// The server's `serverMenu` views this app draws, set as `pluginSidebar` is: nil from a
+        /// server before placements (`HostSwitcherDestination.menuItems`).
+        var pluginServerMenu: [PluginScreenSidebarEntry]? = nil
         /// The info's `features`, set by `appCapabilities`; never on the wire. Read through
         /// `offers(_:)`.
         var features: [String: Bool]? = nil
@@ -254,9 +262,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
     struct ScreensCapability: Codable, Sendable, Equatable {
         let v: Int
-        /// Every entry `WS /screens/stream` serves now, the server menu's unlisted pages too.
-        /// Nil from a server before 0.57, which does not say.
-        var entries: [String]? = nil
     }
 
     struct ExtensionNativeUICapability: Codable, Sendable, Equatable {

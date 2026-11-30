@@ -1,28 +1,18 @@
-// The Skills screen's pages, drawn from the server's Skills catalog: the list by what needs
+// The Skills view's pages, drawn from the server's Skills catalog: the list by what needs
 // attention, one Skill's page with its server default, and its files as folder pages whose file
-// rows open in the app's own viewer. Pure: the facet (`server.ts`) reads the catalog and writes
-// these into each page's document; tests read them directly.
+// rows open in the app's own viewer. Pure: the view (`server.ts`) reads the catalog and draws
+// these; tests read them directly.
 import { basename, dirname, join } from "node:path";
-import type { ServerSkillDetail, ServerSkillSummary } from "../../src/server-resource-service.js";
 import type {
   ScreenPage,
   ScreenRow,
   ScreenSection,
-  ScreenSidebarEntry,
   ScreenStatus,
-} from "../../src/types/screens.js";
+  ServerSkillDetail,
+  ServerSkillSummary,
+} from "oppi/v1";
 
 export const SKILLS_SCREEN_ID = "oppi.skills";
-
-/** The sidebar entry: the server's Skills, server-wide. */
-export const SKILLS_SIDEBAR_ENTRY: ScreenSidebarEntry = {
-  id: SKILLS_SCREEN_ID,
-  title: "Skills",
-  icon: "sparkles.rectangle.stack",
-  order: 30,
-  scopes: ["server"],
-  feature: "skills",
-};
 
 const SKILL_SYMBOL = "sparkles.rectangle.stack";
 

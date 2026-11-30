@@ -1,19 +1,15 @@
 import {
-  defineFacet,
-  defineScreen,
+  definePlugin,
+  defineView,
   oppiHost,
-  Sidebar,
-  SCREEN_REFRESH_ACTION,
-  sleep,
-  type Context,
+  settings,
+  ViewError,
   type OppiDictionaryHost,
-  type ScreenActArgs,
-  type ScreenActResult,
-  type ScreenPage,
+  type ViewAt,
+  type ViewTarget,
 } from "oppi/v1";
 import {
   addPage,
-  DICTIONARY_ENTRY,
   DICTIONARY_SCREEN_ID,
   LIST_TITLES,
   listPage,
@@ -25,13 +21,12 @@ import {
 } from "./pages.js";
 
 /**
- * The Dictation Dictionary as a plugin screen in Settings: All Workspaces from Server Settings,
- * and a workspace's own list beside it from Workspace Settings, drawn by the app's generic list
- * screen. Each page is a projection of the server's dictionary store, the one `oppi dictionary`
- * and the HTTP routes edit: read when the page opens and again whenever a list's revision
- * changes, wherever the change came from. Each tap saves at once; there is no draft.
+ * The Dictation Dictionary as a view in Settings: All Workspaces from Server Settings, and a
+ * workspace's own list beside it from Workspace Settings, drawn by the app's generic list screen.
+ * Each page is a projection of the server's dictionary store, the one `oppi dictionary` and the
+ * HTTP routes edit: read when the page opens and again whenever a list's revision changes,
+ * wherever the change came from. Each tap saves at once; there is no draft.
  */
-const Screen = defineScreen(DICTIONARY_SCREEN_ID);
 
 /** How often a page checks the store for a change made elsewhere (another page, the CLI). */
 const POLL_MS = 1000;
@@ -45,152 +40,143 @@ function dictionary(): OppiDictionaryHost {
   return host;
 }
 
-/** `list`, `add`, or a phrase's page (`phrasePath`). */
-function parse(page: string): { kind: "list" | "add" | "phrase" | "gone"; list: ListId } {
+/** `list`, `add`, or a phrase's page (`phrasePath`); undefined for any other. */
+function parse(page: string): { kind: "list" | "add" | "phrase"; list: ListId } | undefined {
   if (page === "list" || page === "add") return { kind: page, list: "global" };
   const list = phraseList(page);
-  return list ? { kind: "phrase", list } : { kind: "gone", list: "global" };
+  return list ? { kind: "phrase", list } : undefined;
 }
 
-export default defineFacet((host, self) => {
-  self.contribute(Sidebar, { ...DICTIONARY_ENTRY, screen: Screen });
+const workspaceOf = (target: ViewTarget): string | null =>
+  target.scope === "workspace" ? target.workspaceId : null;
 
-  host.serve(Screen.contract, ({ scope, page }, self) => {
-    const doc = self.state(Screen.document);
+/** The lists `target` shows, or why they could not be read. */
+function readLists(target: ViewTarget): DictionaryRead {
+  const workspaceId = workspaceOf(target);
+  try {
+    // The stream ends a watch for a workspace the server does not have.
+    const lists = dictionary();
+    return {
+      global: lists.get(null),
+      ...(workspaceId !== null ? { workspace: lists.get(workspaceId) } : {}),
+      provider: lists.provider(),
+    };
+  } catch (error) {
+    return { error: message(error) };
+  }
+}
+
+/** The list id `list` has in `at`'s scope: `null` for All Workspaces. */
+const idOf = (at: ViewAt, list: ListId): string | null =>
+  list === "workspace" ? workspaceOf(at.target) : null;
+
+/** Saves `list` changed by `update`, against the revision just read. */
+function change(at: ViewAt, list: ListId, update: (phrases: string[]) => string[]): void {
+  const current = dictionary().get(idOf(at, list));
+  dictionary().replace(idOf(at, list), current.revision, update([...current.phrases]));
+}
+
+/** Refuses `phrase` for `list` when it is there already. */
+function refuseDuplicate(at: ViewAt, list: ListId, phrase: string): void {
+  if (dictionary().get(idOf(at, list)).phrases.includes(phrase))
+    throw new ViewError(`\u201c${phrase}\u201d is already in ${LIST_TITLES[list]}.`);
+}
+
+/** What the person typed and picked on a form: the phrase, and the list it goes to. */
+function draft(
+  at: ViewAt,
+  values: Readonly<Record<string, string | boolean>>,
+): { text: string; destination: ListId } {
+  return {
+    text: String(values.phrase ?? "").trim(),
+    destination:
+      workspaceOf(at.target) === null || values.list === "global" ? "global" : "workspace",
+  };
+}
+
+export const dictionaryView = defineView<DictionaryRead>({
+  id: DICTIONARY_SCREEN_ID,
+  title: "Dictation Dictionary",
+  icon: "text.book.closed",
+  // Server Settings has the All Workspaces list, Workspace Settings adds that workspace's own, and
+  // App Settings › Voice & Dictation opens the window's server's.
+  placement: settings({ order: 90, workspace: true, topic: "voice" }),
+  load: ({ page, target }) => (parse(page) ? readLists(target) : undefined),
+  page: (lists, { page }) => {
     const target = parse(page);
-    const workspaceId = scope.startsWith("workspace:") ? scope.slice("workspace:".length) : null;
-    const idOf = (list: ListId): string | null => (list === "workspace" ? workspaceId : null);
-    /** Set once this page's own save or delete asks the app to close it: it renders no more. */
-    let closing = false;
-
-    const put = (value: ScreenPage | { gone: true }, context: Context): Promise<void> =>
-      doc.change((draft) => {
-        for (const key of Object.keys(draft)) delete (draft as Record<string, unknown>)[key];
-        Object.assign(draft, value);
-      }, context);
-
-    const load = (): DictionaryRead => {
-      try {
-        // The stream ends a watch for a workspace the server does not have.
-        const lists = dictionary();
-        return {
-          global: lists.get(null),
-          ...(workspaceId !== null ? { workspace: lists.get(workspaceId) } : {}),
-          provider: lists.provider(),
-        };
-      } catch (error) {
-        return { error: message(error) };
-      }
-    };
-
-    let shown = "";
-    /** Renders the page when what it is drawn from changed since it last did (or `always`). */
-    const read = async (context: Context, always = false): Promise<void> => {
-      if (closing) return;
-      const lists = load();
-      const signature = JSON.stringify(lists);
-      if (!always && signature === shown) return;
-      shown = signature;
-      if (target.kind === "gone") return put({ gone: true }, context);
-      return put(
-        target.kind === "list"
-          ? listPage(lists)
-          : target.kind === "add"
-            ? addPage(lists)
-            : phrasePage(lists, page),
-        context,
-      );
-    };
-
-    self.onLive(async (context) => {
-      await read(context, true);
-      while (!context.abortSignal?.aborted) {
-        await sleep(POLL_MS, context);
-        await read(context);
-      }
-    });
-
-    /** Saves `list` changed by `update`, against the revision just read. */
-    const change = (list: ListId, update: (phrases: string[]) => string[]): void => {
-      const current = dictionary().get(idOf(list));
-      dictionary().replace(idOf(list), current.revision, update([...current.phrases]));
-    };
-
-    /** Why `phrase` cannot go into `list`, when it is there already. */
-    const duplicate = (list: ListId, phrase: string): ScreenActResult | undefined =>
-      dictionary().get(idOf(list)).phrases.includes(phrase)
-        ? { ok: false, message: `\u201c${phrase}\u201d is already in ${LIST_TITLES[list]}.` }
-        : undefined;
-
-    const act = async (args: ScreenActArgs, context: Context): Promise<ScreenActResult> => {
-      const value = (field: string): string | boolean | undefined =>
-        args.values?.find((item) => item.field === field)?.value;
-      const text = String(value("phrase") ?? "").trim();
-      const chosen = value("list");
-      const destination: ListId =
-        workspaceId === null ? "global" : chosen === "global" ? "global" : "workspace";
-      try {
-        switch (args.action) {
-          case SCREEN_REFRESH_ACTION:
-            await read(context, true);
-            return { ok: true };
-          case "add": {
-            if (!text) return { ok: false, message: "Type a phrase to add." };
-            const refused = duplicate(destination, text);
-            if (refused) return refused;
-            change(destination, (phrases) => [...phrases, text]);
-            return { ok: true, nav: { kind: "pop" } };
+    if (target?.kind === "list") return listPage(lists);
+    if (target?.kind === "add") return addPage(lists);
+    const phrase = phrasePage(lists, page);
+    return "gone" in phrase ? undefined : phrase;
+  },
+  watch: ({ target }, changed) => {
+    let shown = JSON.stringify(readLists(target));
+    const timer = setInterval(() => {
+      const now = JSON.stringify(readLists(target));
+      if (now === shown) return;
+      shown = now;
+      changed();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  },
+  actions: {
+    add: {
+      title: "Add",
+      run: ({ values }, { at }) => {
+        const { text, destination } = draft(at, values);
+        if (!text) throw new ViewError("Type a phrase to add.");
+        refuseDuplicate(at, destination, text);
+        change(at, destination, (phrases) => [...phrases, text]);
+        return { nav: { kind: "pop" } };
+      },
+    },
+    save: {
+      title: "Save",
+      run: ({ values }, { at }) => {
+        const list = phraseList(at.page);
+        if (!list) throw new ViewError("This page has no phrase.");
+        const original = phraseFor(dictionary().get(idOf(at, list)), list, at.page);
+        if (original === undefined)
+          throw new ViewError("This phrase changed on the server. Go back and look again.");
+        const { text, destination } = draft(at, values);
+        if (!text) throw new ViewError("Type the phrase, or delete it.");
+        if (destination === list) {
+          if (text !== original) {
+            refuseDuplicate(at, destination, text);
+            // Renamed in place: the list keeps its order.
+            change(at, list, (phrases) => phrases.map((p) => (p === original ? text : p)));
           }
-          case "save": {
-            if (target.kind !== "phrase") return { ok: false, message: "This page has no phrase." };
-            const original = phraseFor(dictionary().get(idOf(target.list)), target.list, page);
-            if (original === undefined)
-              return {
-                ok: false,
-                message: "This phrase changed on the server. Go back and look again.",
-              };
-            if (!text) return { ok: false, message: "Type the phrase, or delete it." };
-            if (destination === target.list) {
-              if (text !== original) {
-                const refused = duplicate(destination, text);
-                if (refused) return refused;
-                // Renamed in place: the list keeps its order.
-                change(target.list, (phrases) => phrases.map((p) => (p === original ? text : p)));
-              }
-            } else {
-              // Moved: added to the other list first, so a refused add leaves it where it was.
-              // The two lists save separately: when the removal fails after the add saved (the
-              // source changed meanwhile, or its store write failed), the phrase stays in both,
-              // and the failure shows on this page. Deleting either copy repairs it.
-              const refused = duplicate(destination, text);
-              if (refused) return refused;
-              change(destination, (phrases) => [...phrases, text]);
-              change(target.list, (phrases) => phrases.filter((p) => p !== original));
-            }
-            closing = true;
-            return { ok: true, nav: { kind: "pop" } };
-          }
-          case "delete": {
-            if (target.kind !== "phrase") return { ok: false, message: "This page has no phrase." };
-            const original = phraseFor(dictionary().get(idOf(target.list)), target.list, page);
-            if (original !== undefined)
-              change(target.list, (phrases) => phrases.filter((p) => p !== original));
-            closing = true;
-            return { ok: true, nav: { kind: "pop" } };
-          }
-          case "forget":
-            if (workspaceId === null) return { ok: false, message: "This page has no workspace." };
-            change("workspace", () => []);
-            await read(context);
-            return { ok: true };
-          default:
-            return { ok: false, message: `Unknown action ${args.action}` };
+        } else {
+          // Moved: added to the other list first, so a refused add leaves it where it was. The
+          // two lists save separately: when the removal fails after the add saved (the source
+          // changed meanwhile, or its store write failed), the phrase stays in both, and the
+          // failure shows on this page. Deleting either copy repairs it.
+          refuseDuplicate(at, destination, text);
+          change(at, destination, (phrases) => [...phrases, text]);
+          change(at, list, (phrases) => phrases.filter((p) => p !== original));
         }
-      } catch (error) {
-        return { ok: false, message: message(error) };
-      }
-    };
-
-    return { page: doc, act };
-  });
+        return { nav: { kind: "pop" } };
+      },
+    },
+    delete: {
+      title: "Delete Phrase",
+      run: (_input, { at }) => {
+        const list = phraseList(at.page);
+        if (!list) throw new ViewError("This page has no phrase.");
+        const original = phraseFor(dictionary().get(idOf(at, list)), list, at.page);
+        if (original !== undefined)
+          change(at, list, (phrases) => phrases.filter((p) => p !== original));
+        return { nav: { kind: "pop" } };
+      },
+    },
+    forget: {
+      title: "Delete Workspace Phrases",
+      run: (_input, { at }) => {
+        if (workspaceOf(at.target) === null) throw new ViewError("This page has no workspace.");
+        change(at, "workspace", () => []);
+      },
+    },
+  },
 });
+
+export default definePlugin({ views: [dictionaryView] });

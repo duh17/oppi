@@ -143,7 +143,7 @@ class FakeSocket extends EventEmitter {
 
 function connect() {
   const mux = new ScreensStreamMux({
-    screens: async () => host.screens(),
+    views: async () => host.views(),
     features: () => SERVER_FEATURE_PRESETS.all,
     workspaceExists: () => true,
   });
@@ -195,7 +195,7 @@ describe("MCP Servers plugin screen", () => {
     expect(calls.at(-1)).toEqual(["patch", "global", "echo", { enabled: false }]);
     const toggle = () => c.page("detail")?.sections.find((s) => s.id === "config")?.rows[0];
     await vi.waitFor(() => expect(toggle()).toMatchObject({ kind: "toggle", value: false }));
-    // The list under it probes again on its own.
+    // The list under it probes again too: an action draws every open page of its view.
     await vi.waitFor(
       () =>
         expect(c.page("list")?.sections.find((s) => s.id === "servers")?.rows[0]).toMatchObject({
@@ -285,6 +285,10 @@ describe("MCP Servers plugin screen", () => {
       { timeout: 3000 },
     );
 
+    // Another device has the same server's page open.
+    const other = connect();
+    other.watch("detail", "server/echo");
+    await vi.waitFor(() => expect(other.page("detail")?.title).toBe("echo"));
     c.send({ type: "act", watch: "detail", call: "c4", action: "remove" });
     expect(await c.result("c4")).toEqual({
       type: "result",
@@ -292,14 +296,18 @@ describe("MCP Servers plugin screen", () => {
       ok: true,
       nav: { kind: "pop" },
     });
-    // The removed server's page ends; the list drops its row.
+    // The removed server's page ends on the other device; the list drops its row. The device
+    // that removed it closes the page itself on `pop`: no `ended` closes it a second time.
     await vi.waitFor(
-      () => expect(c.ws.sent).toContainEqual({ type: "ended", watch: "detail", reason: "gone" }),
+      () =>
+        expect(other.ws.sent).toContainEqual({ type: "ended", watch: "detail", reason: "gone" }),
       { timeout: 3000 },
     );
     await vi.waitFor(() => expect(rowIds(c.page("list"), "servers")).toEqual(["server.docs"]), {
       timeout: 3000,
     });
+    expect(c.ws.sent.filter((m) => m.type === "ended" && m.watch === "detail")).toEqual([]);
+    other.ws.emit("close");
     c.ws.emit("close");
   });
 

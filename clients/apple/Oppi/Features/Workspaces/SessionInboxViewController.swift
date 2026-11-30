@@ -96,7 +96,6 @@ final class SessionInboxViewController: UIViewController {
         onNowPlaying: { [weak self] in self?.openNowPlaying() }
     )
     private var switcher: SessionListServerSwitcher?
-    private var switcherServerId: String?
 
     private lazy var rowActions = SessionListRowActions(
         open: { [weak self] session in
@@ -1100,11 +1099,6 @@ final class SessionInboxViewController: UIViewController {
                 switcher.update(model)
             } else {
                 switcher = SessionListServerSwitcher(model: model, joinsRail: joinsRail)
-            }
-            if switcherServerId != server.id {
-                switcherServerId = server.id
-                // Once per connection: a known value is never refetched.
-                Task { await model.loadServerMetricsEnabled() }
             }
         }
 

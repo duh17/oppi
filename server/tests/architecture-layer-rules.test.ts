@@ -618,7 +618,7 @@ describe("architecture layer rule helpers", () => {
     }
   });
 
-  it("holds a plugin's server.ts to oppi/v1, Node, its own files, and other plugins' contracts", () => {
+  it("holds a plugin's server.ts to oppi/v1, Node, its own files, and other plugins' contracts, and its other code off the server's source", () => {
     const repoRoot = mkdtempSync(join(tmpdir(), "oppi-arch-plugin-facet-"));
     const facet = "server/plugins/demo/server.ts";
     try {
@@ -639,8 +639,22 @@ describe("architecture layer rule helpers", () => {
           'export { helper } from "../../src/helper.js";',
         ].join("\n"),
       );
+      // The plugin's other files reach the server through oppi/v1 too; its tests may not.
+      write(
+        join(repoRoot, "server/plugins/demo/pages.ts"),
+        [
+          'import type { ScreenPage } from "oppi/v1";',
+          'import type { McpExposure } from "../../src/types/mcp.js";',
+          'import { row } from "./ui/row.js";',
+        ].join("\n"),
+      );
+      write(
+        join(repoRoot, "server/plugins/demo/demo.test.ts"),
+        'import { normalize } from "../../src/extension-ui-contract.ts";\n',
+      );
       const violations = findServerPluginImportViolations(repoRoot);
       expect(violations.map((v) => [v.file, v.line, v.target, v.rule])).toEqual([
+        ["server/plugins/demo/pages.ts", 2, "../../src/types/mcp.js", "plugin-server-imports"],
         [facet, 7, "../../src/types/screens.js", "plugin-facet-imports"],
         [facet, 8, "@earendil-works/pi-durable", "plugin-facet-imports"],
         [facet, 9, "ws", "plugin-facet-imports"],

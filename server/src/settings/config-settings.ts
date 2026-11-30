@@ -105,6 +105,16 @@ export function revisionConflictBody(
   return { error: `${CONFLICT_LABELS[key]} setting changed`, code: "revision_conflict", current };
 }
 
+/**
+ * Hears every saved setting, for what may depend on one: the server re-checks which views it lists
+ * (`plugin-views.ts`), after the save's own effects ran.
+ */
+let settingApplied: (() => void) | undefined;
+
+export function onSettingApplied(listener: (() => void) | undefined): void {
+  settingApplied = listener;
+}
+
 /** Saves a patch that its registry definition already validated. */
 export function applySetting(
   writer: ConfigSettingsWriter,
@@ -124,5 +134,6 @@ export function applySetting(
   if (outcome.conflict) {
     return { ok: false, reason: "revision_conflict", current: outcome.conflict };
   }
+  settingApplied?.();
   return { ok: true, current: readConfigSetting(config, key) };
 }

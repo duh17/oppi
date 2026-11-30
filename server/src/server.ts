@@ -39,6 +39,7 @@ import { FileLiveActivityStateStore, liveActivityStatePath } from "./live-activi
 import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-marker.js";
 import { AgentScheduleRunner } from "./agent-schedule-runner.js";
 import { intervalFromEnv, ServerResourceSampler } from "./server-resource-sampler.js";
+import { announceViewListings, viewListingsMayHaveChanged } from "./plugin-views.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { serveUsageToPlugins } from "./server-stats.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
@@ -90,7 +91,7 @@ import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { registerE2EFauxProvider } from "./e2e-faux-provider.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
-import { applySetting, readConfigSetting } from "./settings/config-settings.js";
+import { applySetting, onSettingApplied, readConfigSetting } from "./settings/config-settings.js";
 import {
   BonjourAdvertiser,
   buildBonjourServiceName,
@@ -713,7 +714,7 @@ export class Server {
     });
     this.sessions.layoutFiles = new LayoutFiles(this.storage, this.appEventStreamMux);
     this.screensStreamMux = new ScreensStreamMux({
-      screens: () => this.sessions.pluginScreens(),
+      views: () => this.sessions.pluginViews(),
       features: () => serverFeatures(this.storage.getConfig()),
       workspaceExists: (id) => this.storage.getWorkspace(id) !== undefined,
       renew: renewAccess,
@@ -1062,6 +1063,10 @@ export class Server {
     serveServerMetricsToPlugins(serverMetrics, serverStartedAt);
     // The Usage screen's sources (`plugins/usage-screen`) read what `GET /server/stats` reads.
     serveUsageToPlugins(this.storage);
+    // A view's `listedWhen` may read any setting: each save re-checks the listings, and apps hear
+    // when the listed set changed, as for a feature switch.
+    onSettingApplied(viewListingsMayHaveChanged);
+    announceViewListings(() => this.appEventStreamMux.emitFeaturesChanged());
 
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({

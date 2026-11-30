@@ -71,7 +71,7 @@ class FakeSocket extends EventEmitter {
 
 function connect(scope: string) {
   const mux = new ScreensStreamMux({
-    screens: async () => host.screens(),
+    views: async () => host.views(),
     features: () => SERVER_FEATURE_PRESETS.all,
     workspaceExists: (id) => id === "w1",
   });
@@ -170,6 +170,8 @@ describe("Dictation Dictionary plugin screen", () => {
       nav: { kind: "pop" },
     });
     expect(listFor(null)).toEqual(["Oppi", "kypu", "Herdr"]);
+    // The sheet closed on its `pop`, and its watch with it: the next Add opens it again.
+    c.watch("add", "add");
     expect(await c.act("add", "add", { phrase: "kypu", list: "global" })).toMatchObject({
       ok: false,
       message: "\u201ckypu\u201d is already in All Workspaces.",

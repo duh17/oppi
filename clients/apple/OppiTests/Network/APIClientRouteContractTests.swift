@@ -725,7 +725,6 @@ extension APIClientEndpoint {
 
     private static let serverMetricRoutes: [APIClientEndpoint] = [
         APIClientEndpoint("serverMetricsSettings") { _ = try? await $0.serverMetricsSettings() },
-        APIClientEndpoint("serverMetricsEnabled") { _ = try? await $0.serverMetricsEnabled() },
         APIClientEndpoint("saveServerMetricsSettings") {
             _ = try? await $0.saveServerMetricsSettings(enabled: true)
         },

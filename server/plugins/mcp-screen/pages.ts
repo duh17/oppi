@@ -1,7 +1,6 @@
-// The MCP Servers screen's pages, drawn from the server's MCP management: one scope's
-// `mcp.json` (the global one, or a host workspace's own) with Pi's live probe, and the host's one
-// OAuth sign-in. Pure: the facet (`server.ts`) probes and writes these into each page's document;
-// tests read them directly.
+// The MCP Servers view's pages, drawn from the server's MCP management: one scope's `mcp.json`
+// (the global one, or a host workspace's own) with Pi's live probe, and the host's one OAuth
+// sign-in. Pure: the view (`server.ts`) probes and draws these; tests read them directly.
 import type {
   McpAddServerRequest,
   McpAuthFlowSnapshot,
@@ -10,38 +9,23 @@ import type {
   McpScopeSnapshot,
   McpServerSummary,
   McpServersResponse,
-} from "../../src/types/mcp.js";
-import type { ProjectTrustState } from "../../src/types/workspace.js";
-import type {
+  ProjectTrustState,
   ScreenPage,
   ScreenRow,
   ScreenSection,
-  ScreenSidebarEntry,
   ScreenStatus,
   ScreenTone,
-  ScreenValue,
-} from "../../src/types/screens.js";
+  ViewTarget,
+} from "oppi/v1";
 
 export const MCP_SCREEN_ID = "oppi.mcp";
 
-/**
- * The sidebar entry: the global servers in the sidebar, and a host workspace's own servers from
- * its Workspace Settings.
- */
-export const MCP_SIDEBAR_ENTRY: ScreenSidebarEntry = {
-  id: MCP_SCREEN_ID,
-  title: "MCP Servers",
-  icon: "network",
-  order: 50,
-  scopes: ["server", "workspace"],
-  feature: "mcp",
-};
 /** The server-wide scope's `mcp.json`: `~/.pi/agent/mcp.json`. */
 export const GLOBAL_SCOPE = "global";
 
-/** The MCP scope a screen scope names: `server` is the global file, `workspace:<id>` its own. */
-export function mcpScopeOf(scope: string): string {
-  return scope.startsWith("workspace:") ? scope.slice("workspace:".length) : GLOBAL_SCOPE;
+/** The MCP scope a page is for: the server's is the global file, a workspace's its own. */
+export function mcpScopeOf(target: ViewTarget): string {
+  return target.scope === "workspace" ? target.workspaceId : GLOBAL_SCOPE;
 }
 
 /** What a page is drawn from: the last probe, or why there is none yet. */
@@ -560,8 +544,10 @@ export function addPage(probe: McpProbe): ScreenPage {
 }
 
 /** The Add form's draft as the request `McpService.add` takes; throws the words to show. */
-export function addRequest(values: readonly ScreenValue[] | undefined): McpAddServerRequest {
-  const draft = new Map((values ?? []).map(({ field, value }) => [field, String(value)]));
+export function addRequest(
+  values: Readonly<Record<string, string | boolean>>,
+): McpAddServerRequest {
+  const draft = new Map(Object.entries(values).map(([field, value]) => [field, String(value)]));
   const text = (field: string): string | undefined => {
     const value = draft.get(field)?.trim();
     return value ? value : undefined;

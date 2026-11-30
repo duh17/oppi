@@ -7,8 +7,8 @@
           "oppi.skills",
           "oppi.mcp",
           "oppi.dictionary",
-          "oppi.server-metrics",
-          "oppi.usage"
+          "oppi.usage",
+          "oppi.server-metrics"
         ]
       }
     },
@@ -33,6 +33,7 @@
         "scopes": [
           "server"
         ],
+        "at": "sidebar",
         "feature": "skills"
       },
       {
@@ -44,6 +45,7 @@
           "server",
           "workspace"
         ],
+        "at": "sidebar",
         "feature": "mcp"
       },
       {
@@ -55,9 +57,32 @@
           "server",
           "workspace"
         ],
+        "at": "settings",
         "settings": {
           "topic": "voice"
         }
+      }
+    ],
+    "serverMenu": [
+      {
+        "id": "oppi.usage",
+        "title": "Usage",
+        "icon": "chart.bar",
+        "order": 80,
+        "scopes": [
+          "server"
+        ],
+        "at": "serverMenu"
+      },
+      {
+        "id": "oppi.server-metrics",
+        "title": "Server Metrics",
+        "icon": "gauge.with.dots.needle.50percent",
+        "order": 90,
+        "scopes": [
+          "server"
+        ],
+        "at": "serverMenu"
       }
     ]
   },

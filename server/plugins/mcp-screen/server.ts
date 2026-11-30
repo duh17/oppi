@@ -1,24 +1,21 @@
 import {
-  defineFacet,
-  defineScreen,
+  definePlugin,
+  defineView,
   oppiHost,
-  Sidebar,
-  SCREEN_REFRESH_ACTION,
-  sleep,
-  type Context,
+  sidebar,
+  ViewError,
   type McpAuthFlowSnapshot,
   type McpElicitation,
   type McpExposure,
   type OppiMcpHost,
-  type ScreenActArgs,
-  type ScreenActResult,
+  type ViewAction,
+  type ViewAt,
 } from "oppi/v1";
 import {
   addPage,
   addRequest,
   listPage,
   MCP_SCREEN_ID,
-  MCP_SIDEBAR_ENTRY,
   mcpScopeOf,
   serverPage,
   signInPage,
@@ -26,28 +23,19 @@ import {
 } from "./pages.js";
 
 /**
- * MCP Servers as a plugin sidebar entry: a scope's list (the global servers in the sidebar, a
- * host workspace's own from its Workspace Settings), each server's detail, the Add form, and the
- * host's OAuth sign-in, drawn by the app's generic list screen. Each page is a Chord object whose
- * document is a projection of `oppiHost().mcp()`: probed when the page is opened and after each
+ * MCP Servers as a sidebar view: a scope's list (the global servers in the sidebar, a host
+ * workspace's own from its Workspace Settings), each server's detail, the Add form, and the host's
+ * OAuth sign-in, drawn by the app's generic list screen. Each page is a projection of
+ * `oppiHost().mcp()`: the last known status as it opens, Pi's live probe after that and after each
  * change, and followed once a second while a sign-in is live. It contributes no extension:
  * sessions get their MCP tools from the server's MCP management, not from this plugin.
  */
-const Screen = defineScreen(MCP_SCREEN_ID);
 
-/** How often a page checks for a change made elsewhere and re-reads a live sign-in. */
+/** How often a page re-reads a live sign-in. */
 const POLL_MS = 1000;
 
-/**
- * Counts the changes made through any page of this screen, so the other open pages (the list
- * under a server's detail) probe again. Module state: a reload starts it over, which only probes.
- */
-let changes = 0;
-
-const failure = (error: unknown): ScreenActResult => ({
-  ok: false,
-  message: error instanceof Error ? error.message : String(error),
-});
+const message = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 function mcp(): OppiMcpHost {
   const host = oppiHost().mcp();
@@ -55,139 +43,150 @@ function mcp(): OppiMcpHost {
   return host;
 }
 
-export default defineFacet((host, self) => {
-  self.contribute(Sidebar, { ...MCP_SIDEBAR_ENTRY, screen: Screen });
+const readFlow = (id: string): McpAuthFlowSnapshot | undefined => {
+  try {
+    return mcp().auth.get(id);
+  } catch {
+    return undefined;
+  }
+};
 
-  host.serve(Screen.contract, ({ scope: screenScope, page }, self) => {
-    const doc = self.state(Screen.document);
-    const scope = mcpScopeOf(screenScope);
-    let probe: McpProbe = {};
-    let flowId: string | undefined;
+/** A probe for the list, a server and the Add form; the sign-in it shows for the sign-in page. */
+type McpState =
+  | { readonly kind: "probe"; readonly probe: McpProbe }
+  | { readonly kind: "signin"; readonly flowId?: string; readonly flow?: McpAuthFlowSnapshot };
 
-    const render = (context: Context): Promise<void> => {
-      const value =
-        page === "list"
-          ? listPage(probe)
-          : page === "add"
-            ? addPage(probe)
-            : page === "signin"
-              ? signInPage(flowId ? readFlow(flowId) : mcp().auth.active())
-              : page.startsWith("server/")
-                ? serverPage(probe, page.slice("server/".length))
-                : ({ gone: true } as const);
-      return doc.change((draft) => {
-        for (const key of Object.keys(draft)) delete (draft as Record<string, unknown>)[key];
-        Object.assign(draft, value);
-      }, context);
-    };
+/** The server a detail page is for; the list and the forms act on none. */
+const serverOf = (at: ViewAt): string =>
+  at.page.startsWith("server/") ? at.page.slice("server/".length) : "";
 
-    const readFlow = (id: string): McpAuthFlowSnapshot | undefined => {
-      try {
-        return mcp().auth.get(id);
-      } catch {
-        return undefined;
-      }
-    };
+/** An action that changes `at`'s server, with what the tapped row sent. */
+function change(
+  title: string,
+  apply: (scope: string, server: string, value: string | boolean | undefined) => Promise<unknown>,
+): ViewAction<McpState> {
+  return {
+    title,
+    run: async ({ row, values }, { at }) => {
+      await apply(mcpScopeOf(at.target), serverOf(at), row === undefined ? undefined : values[row]);
+    },
+  };
+}
 
-    let seenChanges = changes;
-    /** `cached`: the last known status at once (a page opening), not Pi's live probe. */
-    const reprobe = async (context: Context, cached = false): Promise<void> => {
-      seenChanges = changes;
-      if (page === "signin") {
-        flowId ??= mcp().auth.active()?.flowId;
-        return render(context);
-      }
-      try {
-        probe = { response: await mcp().list(scope, { cached }), checking: cached };
-      } catch (error) {
-        probe = { ...probe, error: failure(error).message, checking: false };
-      }
-      await render(context);
-    };
+function login(title: string, again: boolean): ViewAction<McpState> {
+  return {
+    title,
+    run: async (_input, { at }) => {
+      await mcp().login(mcpScopeOf(at.target), serverOf(at), "phone_browser", { again });
+      return { nav: { kind: "present", page: "signin" } };
+    },
+  };
+}
 
-    self.onLive(async (context) => {
-      // The rows show at once; the live probe the cached read started fills in their status.
-      // The Add form needs only the scope's name and trust, which the cached read has.
-      await reprobe(context, true);
-      if (page === "add") return;
-      await reprobe(context);
-      // A sign-in changes on the host without a tap here: follow it while it is live, and probe
-      // again once it ends, since it changed the server's state. A change another page made
-      // probes again too.
-      let flowSeen = false;
-      while (!context.abortSignal?.aborted) {
-        await sleep(POLL_MS, context);
-        const active = oppiHost().mcp()?.auth.active();
-        if (active || flowSeen || seenChanges !== changes) {
-          flowSeen = active !== undefined;
-          await reprobe(context);
+export const mcpView = defineView<McpState>({
+  id: MCP_SCREEN_ID,
+  title: "MCP Servers",
+  icon: "network",
+  placement: sidebar({ order: 50, workspace: true, feature: "mcp" }),
+  load: async ({ page, target }, previous) => {
+    if (page === "signin") {
+      // The sign-in this page opened on, kept while it lasts.
+      const flowId =
+        (previous?.kind === "signin" ? previous.flowId : undefined) ?? mcp().auth.active()?.flowId;
+      return { kind: "signin", ...(flowId ? { flowId, flow: readFlow(flowId) } : {}) };
+    }
+    if (page !== "list" && page !== "add" && !page.startsWith("server/")) return undefined;
+    // As a page opens, the last known status at once (`checking`), not Pi's live probe, which the
+    // cached read starts and the page's watch then waits for. A failed probe keeps the rows.
+    const cached = previous === undefined;
+    try {
+      const response = await mcp().list(mcpScopeOf(target), { cached });
+      return { kind: "probe", probe: { response, checking: cached } };
+    } catch (error) {
+      const last = previous?.kind === "probe" ? previous.probe : {};
+      return { kind: "probe", probe: { ...last, error: message(error), checking: false } };
+    }
+  },
+  page: (state, { page }) => {
+    if (state.kind === "signin") return signInPage(state.flow);
+    if (page === "list") return listPage(state.probe);
+    if (page === "add") return addPage(state.probe);
+    const server = serverPage(state.probe, page.slice("server/".length));
+    return "gone" in server ? undefined : server;
+  },
+  watch: ({ page }, changed) => {
+    // The Add form needs only the scope's name and trust, which the first read has.
+    if (page === "add") return () => undefined;
+    // The live probe, joined where the first read started it.
+    changed();
+    // A sign-in changes on the host without a tap here: follow it while it is live, and probe again
+    // once it ends, since it changed the server's state.
+    let flowSeen = false;
+    const timer = setInterval(() => {
+      const active = oppiHost().mcp()?.auth.active();
+      if (!active && !flowSeen) return;
+      flowSeen = active !== undefined;
+      changed();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  },
+  actions: {
+    enabled: change("Enabled", (scope, server, value) =>
+      mcp().patch(scope, server, { enabled: value === true }),
+    ),
+    exposure: change("Exposure", (scope, server, value) =>
+      mcp().patch(scope, server, { exposure: value as McpExposure }),
+    ),
+    // Off, form, or form-and-links; the host's patch refuses anything else.
+    elicitation: change("Ask Questions", (scope, server, value) =>
+      mcp().patch(scope, server, { elicitation: value as McpElicitation }),
+    ),
+    logout: change("Sign Out", (scope, server) => mcp().logout(scope, server)),
+    remove: {
+      title: "Remove Server",
+      run: async (_input, { at }) => {
+        await mcp().remove(mcpScopeOf(at.target), serverOf(at));
+        return { nav: { kind: "pop" } };
+      },
+    },
+    login: login("Sign In", false),
+    "login.again": login("Sign In Again", true),
+    "signin.continue": {
+      title: "Continue Sign-In",
+      run: () => ({ nav: { kind: "present", page: "signin" } }),
+    },
+    "signin.cancel": {
+      title: "Cancel Sign-In",
+      run: () => {
+        const active = mcp().auth.active();
+        if (active) mcp().auth.cancel(active.flowId);
+      },
+    },
+    callback: {
+      title: "Submit",
+      run: async ({ values }, { state }) => {
+        const flow =
+          (state.kind === "signin" ? state.flowId : undefined) ?? mcp().auth.active()?.flowId;
+        const input = values.callback;
+        if (!flow || typeof input !== "string" || !input.trim())
+          throw new ViewError("Paste the full callback URL.");
+        await mcp().auth.submit(flow, input);
+      },
+    },
+    add: {
+      title: "Add",
+      run: async ({ values }, { at }) => {
+        let request: ReturnType<typeof addRequest>;
+        try {
+          request = addRequest(values);
+        } catch (error) {
+          throw new ViewError(message(error));
         }
-      }
-    });
-
-    const act = async (args: ScreenActArgs, context: Context): Promise<ScreenActResult> => {
-      // The server a detail page is for; the list and the forms act on none.
-      const server = page.startsWith("server/") ? page.slice("server/".length) : "";
-      const value = args.values?.find((item) => item.field === args.row)?.value;
-      try {
-        switch (args.action) {
-          case SCREEN_REFRESH_ACTION:
-            await reprobe(context);
-            return { ok: true };
-          case "enabled":
-            await mcp().patch(scope, server, { enabled: value === true });
-            break;
-          case "exposure":
-            await mcp().patch(scope, server, { exposure: value as McpExposure });
-            break;
-          case "elicitation":
-            // Off, form, or form-and-links; the host's patch refuses anything else.
-            await mcp().patch(scope, server, { elicitation: value as McpElicitation });
-            break;
-          case "remove":
-            await mcp().remove(scope, server);
-            return { ok: true, nav: { kind: "pop" } };
-          case "logout":
-            await mcp().logout(scope, server);
-            break;
-          case "login":
-          case "login.again":
-            await mcp().login(scope, server, "phone_browser", {
-              again: args.action === "login.again",
-            });
-            await reprobe(context);
-            return { ok: true, nav: { kind: "present", page: "signin" } };
-          case "signin.continue":
-            return { ok: true, nav: { kind: "present", page: "signin" } };
-          case "signin.cancel": {
-            const active = mcp().auth.active();
-            if (active) mcp().auth.cancel(active.flowId);
-            break;
-          }
-          case "callback": {
-            const flow = flowId ?? mcp().auth.active()?.flowId;
-            const input = args.values?.find((item) => item.field === "callback")?.value;
-            if (!flow || typeof input !== "string" || !input.trim())
-              return { ok: false, message: "Paste the full callback URL." };
-            await mcp().auth.submit(flow, input);
-            break;
-          }
-          case "add":
-            await mcp().add(scope, addRequest(args.values));
-            return { ok: true, nav: { kind: "pop" } };
-          default:
-            return { ok: false, message: `Unknown action ${args.action}` };
-        }
-      } catch (error) {
-        return failure(error);
-      } finally {
-        if (args.action !== SCREEN_REFRESH_ACTION && args.action !== "signin.continue")
-          changes += 1;
-      }
-      await reprobe(context);
-      return { ok: true };
-    };
-
-    return { page: doc, act };
-  });
+        await mcp().add(mcpScopeOf(at.target), request);
+        return { nav: { kind: "pop" } };
+      },
+    },
+  },
 });
+
+export default definePlugin({ views: [mcpView] });

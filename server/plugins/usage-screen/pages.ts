@@ -1,23 +1,11 @@
-// The Usage screen's one page: the live document over this plugin's `usage/*` sources
+// The Usage view's one page: the live document over this plugin's `usage/*` sources
 // (`document.ts`). Pure: tests read it directly.
-import type { ScreenPage, ScreenSidebarEntry } from "oppi/v1";
+import type { ScreenPage } from "oppi/v1";
 import { USAGE_DOCUMENT } from "./document.js";
 
 export const USAGE_SCREEN_ID = "oppi.usage";
 
-/**
- * The entry the server serves but does not list: the app opens Usage from its server menu, never
- * from the sidebar (`SidebarContribution.listed`).
- */
-export const USAGE_ENTRY: ScreenSidebarEntry = {
-  id: USAGE_SCREEN_ID,
-  title: "Usage",
-  icon: "chart.bar",
-  order: 80,
-  scopes: ["server"],
-};
-
-/** The page the app opens: every entry's root page is `list`. */
+/** The page the app opens: every view's first page is `list`. */
 export const USAGE_PAGE = "list";
 
 /**

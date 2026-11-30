@@ -43,12 +43,15 @@ struct PluginScreenProtocolTests {
     @Test func serverInfoListsTheEntriesThisAppDraws() throws {
         let info = try Self.info(try Self.fixture().serverInfo)
         #expect(info.capabilities?.screens?.v == PluginScreens.version)
-        // The stream serves the server menu's pages too, which the sidebar leaves out: Usage's
-        // route opens its document only where the server names it here.
-        #expect(info.capabilities?.screens?.entries?.isEmpty == false)
-        #expect(HostSwitcherDestination.usageOpensDocument(info.appCapabilities))
         let entries = try #require(info.appCapabilities?.pluginSidebar)
         #expect(entries.map(\.id) == info.sidebar?.map(\.id))
+        // Each says where it is listed; none of them in the server menu, which an older app
+        // would show in its sidebar.
+        #expect(Set(entries.map(\.placement)) == ["sidebar", "settings"])
+        // The server menu's views come apart, and sit between the native items.
+        let menu = try #require(info.appCapabilities?.pluginServerMenu)
+        #expect(!menu.isEmpty && menu.allSatisfy { $0.placement == "serverMenu" })
+        #expect(HostSwitcherDestination.menuItems(serverMenu: menu) == [.modelProviders] + menu.map(HostSwitcherDestination.view) + [.serverSettings])
         // An entry with a workspace scope names its switch, which Workspace Settings finds it by.
         let workspace = try #require(entries.first { $0.scopes.contains("workspace") })
         #expect(workspace.feature.flatMap(ServerFeature.init(rawValue:)) != nil)
@@ -65,6 +68,32 @@ struct PluginScreenProtocolTests {
         let newer = try Self.info(.object(fields))
         #expect(newer.sidebar?.isEmpty == false)
         #expect(newer.appCapabilities?.pluginSidebar == nil)
+        // ...and the server menu's, whose menu falls back to the app's own items.
+        #expect(newer.appCapabilities?.pluginServerMenu == nil)
+        #expect(HostSwitcherDestination.menuItems(serverMenu: newer.appCapabilities?.pluginServerMenu) == [
+            .modelProviders, .usage, .serverSettings,
+        ])
+    }
+
+    @Test func aServerFromBeforePlacementsReadsAsToday() throws {
+        // A released server: no `at` on its entries and no `serverMenu`.
+        guard case .object(var fields) = try Self.fixture().serverInfo,
+              case .array(let sidebar) = fields["sidebar"] else { throw CocoaError(.coderReadCorrupt) }
+        fields["serverMenu"] = nil
+        fields["sidebar"] = .array(sidebar.map { entry in
+            guard case .object(var entry) = entry else { return entry }
+            entry["at"] = nil
+            return .object(entry)
+        })
+        let older = try Self.info(.object(fields))
+        let entries = try #require(older.appCapabilities?.pluginSidebar)
+        #expect(entries.allSatisfy { $0.at == nil })
+        // An entry with `settings` is a Settings entry, any other a sidebar one, as before `at`.
+        #expect(entries.map(\.placement) == entries.map { $0.settings == nil ? "sidebar" : "settings" })
+        #expect(older.appCapabilities?.pluginServerMenu == nil)
+        #expect(HostSwitcherDestination.menuItems(serverMenu: older.appCapabilities?.pluginServerMenu) == [
+            .modelProviders, .usage, .serverSettings,
+        ])
     }
 
     @Test func everyPageDecodesWithEveryRowKind() throws {

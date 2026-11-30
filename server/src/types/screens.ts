@@ -1,5 +1,5 @@
-// Plugin screens: sidebar entries a built-in plugin contributes (`oppi.sidebar`) and the list
-// pages it draws them with, one Chord document per `{ scope, page }`, watched over
+// Plugin screens: the views a built-in plugin contributes (`defineView`, `plugin-views.ts`), listed
+// at a placement, and the list pages they draw, one per `{ scope, page }`, watched over
 // `WS /screens/stream`. The vocabulary is open and additive, with its envelope versioned as one
 // integer (`capabilities.screens.v`); the app draws it with its own list kit, so a page is data,
 // never code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
@@ -222,7 +222,10 @@ export interface ScreenValue {
   value: string | boolean;
 }
 
-/** A sidebar entry as `/server/info` lists it. */
+/**
+ * A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), or in `serverMenu`,
+ * which an app from before placements does not read.
+ */
 export interface ScreenSidebarEntry {
   id: string;
   title: string;
@@ -242,6 +245,11 @@ export interface ScreenSidebarEntry {
    * on that App Settings page (`voice`: Voice & Dictation).
    */
   settings?: { topic?: "voice" };
+  /**
+   * The placement that lists it. Absent (a server from before placements) reads as `settings` when
+   * `settings` is set, else `sidebar`.
+   */
+  at?: "sidebar" | "settings" | "serverMenu";
 }
 
 // ---------------------------------------------------------------------------------------------

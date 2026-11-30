@@ -15,13 +15,8 @@ import { EXTENSION_NATIVE_UI_SERVER_CAPABILITIES } from "../extension-ui-contrac
 import { internalUrlViewSchemes } from "../internal-urls.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
-import {
-  loadedScreens,
-  SCREENS_VERSION,
-  sidebarEntryInfo,
-  sidebarEntryListed,
-  sidebarEntryOn,
-} from "../plugin-screens.js";
+import { SCREENS_VERSION } from "../plugin-screens.js";
+import { loadedViews, viewListings } from "../plugin-views.js";
 import { serverFeatures } from "../server-features.js";
 import { MAX_WORKSPACE_FILE_EDIT_BYTES } from "../file-serving-policy.js";
 import { isDeviceAccessPrincipal, type RequestPrincipal } from "../request-principal.js";
@@ -448,18 +443,16 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const voiceBackends = await ctx.voiceBackendHealth.entries();
     const voiceReady = readyVoiceFeatures(voiceBackends);
     const features = serverFeatures(config);
-    // Plugin sidebar entries whose feature is on: what is loaded now. The first request starts the
-    // plugins' load and never waits for it; until it ends the list is empty and the app keeps its
-    // own entries.
+    // Plugin views whose feature is on: what is loaded now. The first request starts the plugins'
+    // load and never waits for it; until it ends the lists are empty and the app keeps its own
+    // entries.
     void Promise.resolve()
-      .then(() => ctx.sessions.pluginScreens())
+      .then(() => ctx.sessions.pluginViews())
       .catch((error: unknown) => {
         log.warn("server_info.sidebar_unavailable", { error: String(error) });
       });
-    const screens = (loadedScreens()?.entries() ?? []).filter((entry) =>
-      sidebarEntryOn(entry, features),
-    );
-    const sidebar = screens.filter(sidebarEntryListed).map(sidebarEntryInfo);
+    const loaded = loadedViews();
+    const views = viewListings(loaded?.views() ?? [], features);
     helpers.json(res, {
       name: hostname(),
       version: ctx.serverVersion,
@@ -570,11 +563,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // `GET|POST …/sessions/{id}/internal-url[/stop]`: the app shows these schemes' URLs in
         // its viewer (a status, facts, a command, live output) and opens them from links.
         internalUrlViews: { version: 1, schemes: internalUrlViewSchemes() },
-        // Plugin screens (`types/screens.ts`): the `sidebar` entries below and `WS /screens/stream`,
-        // one integer for the whole vocabulary. `entries` names every entry the stream serves now,
-        // the server menu's too, which `sidebar` leaves out (an older app would list them): the
-        // app opens Usage's page only on a server that serves it.
-        screens: { v: SCREENS_VERSION, entries: screens.map((entry) => entry.id) },
+        // Plugin views (`types/screens.ts`): the `sidebar` and `serverMenu` entries below and
+        // `WS /screens/stream`, one integer for the whole vocabulary. `entries` names every view
+        // the stream serves now, listed or not.
+        screens: { v: SCREENS_VERSION, entries: views.entries },
         extensionNativeUI: {
           version: 1,
           capabilities: [...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES],
@@ -587,7 +579,13 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       voiceBackends,
       // Every feature switch (`server-features.ts`); an app hides a feature that is off.
       features,
-      sidebar,
+      // Sidebar and Settings views. Every app since plugin screens lists each entry here, so the
+      // server menu's are apart in `serverMenu`, which an app from before placements ignores; an
+      // app that reads it shows them in place of its own Usage. Absent until the plugins have
+      // loaded, so the app keeps its own Usage meanwhile; the end of that load sends
+      // `features_changed`.
+      sidebar: views.sidebar,
+      ...(loaded ? { serverMenu: views.serverMenu } : {}),
       stats: {
         workspaceCount: workspaces.length,
         activeSessionCount: activeSessions.length,

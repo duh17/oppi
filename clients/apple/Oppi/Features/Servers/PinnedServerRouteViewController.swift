@@ -179,7 +179,6 @@ extension UIViewController {
 @MainActor
 final class PinnedServerSwitcher {
     private var switcher: SessionListServerSwitcher?
-    private var loadedMetrics = false
 
     func update(
         server: PairedServer,
@@ -206,11 +205,6 @@ final class PinnedServerSwitcher {
         let trailing = [joinsRail ? SessionListBarItems.railItem(switcher.item, priority: .keep) : switcher.item]
         if !(item.rightBarButtonItems ?? []).elementsEqual(trailing, by: ===) {
             item.rightBarButtonItems = trailing
-        }
-        if !loadedMetrics {
-            loadedMetrics = true
-            // Once per connection: a known value is never refetched.
-            Task { await model.loadServerMetricsEnabled() }
         }
     }
 }

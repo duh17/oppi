@@ -169,7 +169,7 @@ final class ServerMetricsDocumentE2ETests: E2ETestCase, LiveDocumentJourney {
 
     func testServerMetricsOpensAsALiveDocument() throws {
         tap(app.buttons["server.switcher"], named: "server switcher", timeout: 20)
-        tap(app.buttons["hostSwitcher.serverMetrics"], named: "server metrics", timeout: 10)
+        tap(app.buttons["hostSwitcher.view.oppi.server-metrics"], named: "server metrics", timeout: 10)
         XCTAssertTrue(app.navigationBars["Server Metrics"].waitForExistence(timeout: 15), "Server Metrics did not open")
 
         // The page is the document: nothing in its bar opens another page.

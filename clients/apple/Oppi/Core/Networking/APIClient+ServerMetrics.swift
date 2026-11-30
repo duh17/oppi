@@ -12,10 +12,6 @@ extension APIClient {
         try await get("/server/metrics/settings", as: ServerMetricsSettings.self)
     }
 
-    func serverMetricsEnabled() async throws -> Bool {
-        try await serverMetricsSettings().enabled
-    }
-
     /// Persists `serverMetrics.enabled`; the server starts or stops sampling now. With
     /// `baseRevision`, the server refuses the save (409 `revision_conflict`) when the setting
     /// changed since that revision.

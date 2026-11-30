@@ -370,7 +370,7 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
         let hostPill = app.buttons["server.switcher"]
         XCTAssertTrue(hostPill.waitUntilExists(timeout: 5), "All Sessions has no host pill")
         hostPill.tap()
-        let metricsItem = app.buttons["hostSwitcher.serverMetrics"]
+        let metricsItem = app.buttons["hostSwitcher.view.oppi.server-metrics"]
         XCTAssertTrue(metricsItem.waitUntilExists(timeout: 5), "The host pill has no Server Metrics item")
         metricsItem.tap()
         XCTAssertTrue(app.navigationBars["Server Metrics"].waitUntilExists(timeout: 5), "Server Metrics did not open")

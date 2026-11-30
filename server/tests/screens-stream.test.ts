@@ -17,7 +17,8 @@ afterAll(() => {
 });
 
 import { PluginHost } from "../src/plugin-host.js";
-import { SCREEN_PAGE_MAX_BYTES, serveScreens } from "../src/plugin-screens.js";
+import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
+import { announceViewListings, serveViews } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type { ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
@@ -41,43 +42,108 @@ function write(path: string, text: string): void {
 }
 
 /**
- * A plugin whose screen lists the words `add` gave it, and can break its own page on purpose.
- * Without `feature` it is a sidebar entry only: no extension, and a workspace scope too.
- * `unlisted` serves it without a sidebar row, as the server menu's pages are.
+ * A plugin whose view lists the words `add` gave each page, and can break its own page on purpose.
+ * Without `feature` it offers only its view: no extension, and a workspace scope too. `menu` lists
+ * it in the server menu, while `globalThis.menuListed` says so.
  */
-function screenPlugin(id: string, order: number, feature?: string, unlisted = false): string {
+function viewPlugin(id: string, order: number, feature?: string, menu = false): string {
+  const placement = menu
+    ? `serverMenu({ order: ${order}, listedWhen: () => globalThis.menuListed === true })`
+    : `sidebar({ order: ${order}${feature ? `, feature: ${JSON.stringify(feature)}` : ", workspace: true"} })`;
   return `
-import { defineExtension, defineFacet, defineScreen, Extensions, Sidebar } from "oppi/v1";
-const Screen = defineScreen(${JSON.stringify(id)});
-export default defineFacet((host, self) => {
-  ${feature ? `self.contribute(Extensions, defineExtension({ name: ${JSON.stringify(id)} }));` : ""}
-  self.contribute(Sidebar, { id: ${JSON.stringify(id)}, title: "Things", icon: "list.bullet",
-    order: ${order}, scopes: ${feature ? '["server"]' : '["server", "workspace"]'}, screen: Screen${feature ? `, feature: ${JSON.stringify(feature)}` : ""}${unlisted ? ", listed: false" : ""} });
-  host.serve(Screen.contract, ({ scope, page }, self) => {
-    const doc = self.state(Screen.document);
-    const words = [];
-    const page_ = (extra) => ({ title: page + " in " + scope, sections: [{ id: "main",
-      rows: words.map((word, i) => ({ kind: "text", id: "w" + i, text: word })) }], ...extra });
-    const put = (value, ctx) => doc.change((d) => {
-      for (const key of Object.keys(d)) delete d[key];
-      Object.assign(d, value);
-    }, ctx);
-    self.onLive((ctx) => put(page_({}), ctx));
-    return { page: doc, act: async (args, ctx) => {
-      if (args.action === "add") { words.push(String(args.values?.[0]?.value)); await put(page_({}), ctx); return { ok: true }; }
-      if (args.action === "slow") { await new Promise((resolve) => setTimeout(resolve, 100)); words.push("slow"); await put(page_({}), ctx); return { ok: true }; }
-      if (args.action === "huge") { await put(page_({ sections: [{ id: "main", rows: [{ kind: "text", id: "x", text: "x".repeat(${SCREEN_PAGE_MAX_BYTES}) }] }] }), ctx); return { ok: true }; }
-      if (args.action === "unknown-kind") { await put(page_({ sections: [{ id: "main", rows: [{ kind: "chart", id: "c" }] }] }), ctx); return { ok: true }; }
-      if (args.action === "gone") { await put({ gone: true }, ctx); return { ok: true }; }
-      if (args.action === "leave") return { ok: true, nav: { kind: "pop" } };
-      return { ok: false, message: "No such action" };
-    } };
-  });
+import { defineExtension, definePlugin, defineView, serverMenu, sidebar } from "oppi/v1";
+/** Each page's words and what its next draw does, by scope and page. */
+const pages = new Map();
+const scopeOf = ({ target }) => target.scope === "server" ? "server" : "workspace:" + target.workspaceId;
+const of = (at) => {
+  const key = scopeOf(at) + "|" + at.page;
+  if (!pages.has(key)) pages.set(key, { words: [], mode: "ok" });
+  return pages.get(key);
+};
+const set = (mode) => ({ title: mode, run: (_input, { at }) => { of(at).mode = mode; } });
+const view = defineView({
+  id: ${JSON.stringify(id)}, title: "Things", icon: "list.bullet", placement: ${placement},
+  load: (at) => (of(at).mode === "gone" ? undefined : { ...of(at), words: [...of(at).words] }),
+  page: ({ words, mode }, at) => ({ title: at.page + " in " + scopeOf(at), sections: [{ id: "main",
+    rows: mode === "huge" ? [{ kind: "text", id: "x", text: "x".repeat(${SCREEN_PAGE_MAX_BYTES}) }]
+      : mode === "unknown-kind" ? [{ kind: "chart", id: "c" }]
+      : words.map((word, i) => ({ kind: "text", id: "w" + i, text: word })) }] }),
+  actions: {
+    add: { title: "Add", run: ({ values }, { at }) => { of(at).mode = "ok"; of(at).words.push(String(Object.values(values)[0])); } },
+    slow: { title: "Slow", run: async (_input, { at }) => { await new Promise((resolve) => setTimeout(resolve, 100)); of(at).words.push("slow"); } },
+    huge: set("huge"),
+    "unknown-kind": set("unknown-kind"),
+    gone: set("gone"),
+    leave: { title: "Leave", run: () => ({ nav: { kind: "pop" } }) },
+  },
+});
+export default definePlugin({
+  ${feature ? `extension: defineExtension({ name: ${JSON.stringify(id)} }),` : ""}
+  views: [view],
 });
 `;
 }
 
+/**
+ * The view host's own test bed: a count the test holds (`globalThis.counter`), whose load can
+ * break and wait, and whose `bump` button takes its title, role, confirmation and `pending` from
+ * its action. `version` stands for a plugin's code: a reload changes the page's title. Without
+ * `watches` the view has no `watch`.
+ */
+function counterPlugin(version = 1, watches = true): string {
+  const watch = `
+  watch: (at, changed) => {
+    counter.watching.push(at.page);
+    counter.changed = changed;
+    return () => { counter.watching.splice(counter.watching.indexOf(at.page), 1); };
+  },`;
+  return `
+import { definePlugin, defineView, sidebar, ViewError } from "oppi/v1";
+const counter = globalThis.counter;
+export const view = defineView({
+  id: "test.counter", title: "Counter", icon: "list.bullet",
+  placement: sidebar({ order: 40, workspace: true }),
+  load: async (at) => {
+    counter.loads.push(at.page);
+    await counter.loadGate;
+    if (counter.broken) throw new Error("the store is down");
+    return counter.value;
+  },
+  page: (n) => ({ title: "Count v${version}", sections: [{ id: "main", rows: [
+    { kind: "value", id: "n", label: "Count", value: String(n) },
+    { kind: "button", id: "bump", action: "bump" },
+  ] }] }),
+  actions: {
+    bump: { title: "Bump", pending: "Bumping\u2026", role: "destructive",
+      confirm: { title: "Bump the count?", button: "Bump" },
+      run: async () => { await counter.runGate; counter.value += 1; } },
+    refuse: { title: "Refuse", run: () => { throw new ViewError("Not now."); } },
+    crash: { title: "Crash", run: () => { throw new Error("the action broke"); } },
+  },${watches ? watch : ""}
+});
+export default definePlugin({ views: [view] });
+`;
+}
+
+/** What the counter plugin reads and the test steers. */
+interface Counter {
+  value: number;
+  broken: boolean;
+  loads: string[];
+  watching: string[];
+  loadGate?: Promise<void>;
+  runGate?: Promise<void>;
+  changed?: () => void;
+}
+
+function resetCounter(): Counter {
+  const counter: Counter = { value: 0, broken: false, loads: [], watching: [] };
+  (globalThis as { counter?: Counter }).counter = counter;
+  return counter;
+}
+
 async function loadedHost() {
+  const counter = resetCounter();
   const base = makeTempDir("oppi-screens-");
   const builtInDir = join(base, "built-in");
   const agentDir = join(base, "agent");
@@ -86,20 +152,21 @@ async function loadedHost() {
     JSON.stringify({
       name: "test-built-ins",
       private: true,
-      chord: { plugins: ["./things", "./first", "./menu"] },
+      chord: { plugins: ["./things", "./first", "./menu", "./counter"] },
     }),
   );
   for (const [dir, source] of [
-    ["things", screenPlugin("test.things", 20, "mcp")],
-    ["first", screenPlugin("test.first", 10)],
-    ["menu", screenPlugin("test.menu", 30, undefined, true)],
+    ["things", viewPlugin("test.things", 20, "mcp")],
+    ["first", viewPlugin("test.first", 10)],
+    ["menu", viewPlugin("test.menu", 30, undefined, true)],
+    ["counter", counterPlugin()],
   ] as const) {
     write(join(builtInDir, dir, "package.json"), JSON.stringify({ name: dir }));
     write(join(builtInDir, dir, "server.ts"), source);
   }
-  // An owner plugin may not add a sidebar entry.
+  // An owner plugin may not add a view.
   write(join(agentDir, "plugins/owned/package.json"), JSON.stringify({ name: "owned" }));
-  write(join(agentDir, "plugins/owned/server.ts"), screenPlugin("test.owned", 0));
+  write(join(agentDir, "plugins/owned/server.ts"), viewPlugin("test.owned", 0));
   const host = new PluginHost({
     builtInDir,
     agentDir,
@@ -109,7 +176,12 @@ async function loadedHost() {
   hosts.push(host);
   const report = await host.load();
   expect(report.errors).toEqual([]);
-  return host;
+  /** Gives the counter plugin new code and reloads every plugin. */
+  const reloadCounter = async (version: number, watches = true): Promise<void> => {
+    write(join(builtInDir, "counter", "server.ts"), counterPlugin(version, watches));
+    expect((await host.reload()).errors).toEqual([]);
+  };
+  return Object.assign(host, { reloadCounter, counter });
 }
 
 class FakeSocket extends EventEmitter {
@@ -138,7 +210,7 @@ async function connect(options: { pingIntervalMs?: number } = {}) {
   /** The server's switches the stream reads; a test turns one off and calls `featuresChanged`. */
   const features = { ...SERVER_FEATURE_PRESETS.all };
   const mux = new ScreensStreamMux({
-    screens: async () => host.screens(),
+    views: async () => host.views(),
     features: () => features,
     workspaceExists: (id) => id === "ws1",
     ...options,
@@ -186,9 +258,9 @@ const watch = (overrides: Partial<Extract<ScreensClientMessage, { type: "watch" 
   }) as const;
 
 describe("plugin screens", () => {
-  it("answers /server/info while the plugins load, then lists only built-in entries in order", async () => {
+  it("answers /server/info while the plugins load, then lists built-in views by placement and order", async () => {
     let loads = 0;
-    const info = async (pluginScreens: () => Promise<unknown>, config: object = {}) => {
+    const info = async (pluginViews: () => Promise<unknown>, config: object = {}) => {
       const ctx = {
         storage: {
           getConfig: () => config,
@@ -196,7 +268,7 @@ describe("plugin screens", () => {
           listSessions: () => [],
           getDataDir: () => makeTempDir("oppi-screens-info-"),
         },
-        sessions: { durableSessionsAvailable: () => false, pluginScreens },
+        sessions: { durableSessionsAvailable: () => false, pluginViews },
         sessionRuntimes: { getActiveSessionIds: () => new Set() },
         skillRegistry: { list: () => [] },
         getModelCatalog: () => [],
@@ -220,50 +292,75 @@ describe("plugin screens", () => {
     };
 
     // Nothing loaded yet, and a load that never ends: the answer comes anyway, with no entries,
-    // and it started the load.
-    serveScreens(undefined);
+    // and it started the load. No `serverMenu` yet, so an app keeps its own Usage page meanwhile.
+    serveViews(undefined);
     const loading = await info(() => {
       loads += 1;
       return new Promise(() => undefined);
     });
     expect(loading.capabilities.screens).toEqual({ v: 1, entries: [] });
     expect(loading.sidebar).toEqual([]);
+    expect(loading).not.toHaveProperty("serverMenu");
     await vi.waitFor(() => expect(loads).toBe(1));
 
-    // Loaded: the built-ins' entries, the owner plugin's left out.
-    const host = await loadedHost();
-    const loaded = await info(async () => host.screens());
+    // Loaded: the built-ins' views, the owner plugin's left out. The sidebar's carry `at`. The
+    // load's end tells apps to read `/server/info` again.
+    let told = 0;
+    announceViewListings(() => (told += 1));
+    const host = await loadedHost().finally(() => announceViewListings(undefined));
+    expect(told).toBe(1);
+    const menu = globalThis as { menuListed?: boolean };
+    menu.menuListed = false;
+    const loaded = await info(async () => host.views());
+    const things = { title: "Things", icon: "list.bullet" };
     expect(loaded.sidebar).toEqual([
-      {
-        id: "test.first",
-        title: "Things",
-        icon: "list.bullet",
-        order: 10,
-        scopes: ["server", "workspace"],
-      },
+      { id: "test.first", ...things, order: 10, scopes: ["server", "workspace"], at: "sidebar" },
       {
         id: "test.things",
-        title: "Things",
-        icon: "list.bullet",
+        ...things,
         order: 20,
         scopes: ["server"],
+        at: "sidebar",
         feature: "mcp",
       },
+      {
+        id: "test.counter",
+        title: "Counter",
+        icon: "list.bullet",
+        order: 40,
+        scopes: ["server", "workspace"],
+        at: "sidebar",
+      },
     ]);
-    // The stream serves the unlisted one too, and says so, where no sidebar row shows it.
+    // The server menu's view is never in `sidebar`, which an older app lists whole; while its
+    // `listedWhen` says no it is in no list, but the stream still serves it.
+    expect(loaded.serverMenu).toEqual([]);
     expect(loaded.capabilities.screens).toEqual({
       v: 1,
-      entries: ["test.first", "test.things", "test.menu"],
+      entries: ["test.things", "test.first", "test.menu", "test.counter"],
     });
-    // A plugin that adds only a sidebar entry is no extension: sessions and the lists skip it.
+    menu.menuListed = true;
+    const listed = await info(async () => host.views());
+    expect(listed.serverMenu).toEqual([
+      { id: "test.menu", ...things, order: 30, scopes: ["server"], at: "serverMenu" },
+    ]);
+    expect(listed.sidebar).toEqual(loaded.sidebar);
+    // A plugin that offers only views is no extension: sessions and the lists skip it.
     expect(host.plugins.map((plugin) => plugin.name)).toEqual(["things"]);
     expect(loaded.features).toEqual(SERVER_FEATURE_DEFAULTS);
 
-    // An entry whose feature is off is not listed, nor served; the switches say which are off.
-    const mcpOff = await info(async () => host.screens(), { features: { mcp: false } });
-    expect((mcpOff.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual(["test.first"]);
-    expect(mcpOff.capabilities.screens).toEqual({ v: 1, entries: ["test.first", "test.menu"] });
+    // A view whose feature is off is not listed, nor served; the switches say which are off.
+    const mcpOff = await info(async () => host.views(), { features: { mcp: false } });
+    expect((mcpOff.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual([
+      "test.first",
+      "test.counter",
+    ]);
+    expect(mcpOff.capabilities.screens).toEqual({
+      v: 1,
+      entries: ["test.first", "test.menu", "test.counter"],
+    });
     expect(mcpOff.features).toEqual({ ...SERVER_FEATURE_DEFAULTS, mcp: false });
+    delete menu.menuListed;
   });
 
   it("ends the watches of an entry whose feature turns off, and refuses new ones while it is off", async () => {
@@ -295,7 +392,7 @@ describe("plugin screens", () => {
 
   it("counts a watch from its message, so the limit holds while the plugins load", async () => {
     const mux = new ScreensStreamMux({
-      screens: () => new Promise(() => undefined),
+      views: () => new Promise(() => undefined),
       features: () => SERVER_FEATURE_PRESETS.all,
       workspaceExists: () => true,
     });
@@ -312,7 +409,7 @@ describe("plugin screens", () => {
   it("sends a watched page whole, then each change as ops on it", async () => {
     const c = await connect();
     c.send(watch());
-    // Every screen document starts as a loading page until its source answers.
+    // Every page shows loading until its view's first load answers.
     expect((await c.frame("value")).value).toEqual({
       title: "",
       state: { kind: "loading" },
@@ -353,7 +450,7 @@ describe("plugin screens", () => {
       type: "result",
       call: "c1",
       ok: false,
-      message: "No such action",
+      message: "Unknown action nope",
     });
     expect(results.c2).toEqual({ type: "result", call: "c2", ok: true, nav: { kind: "pop" } });
     expect(results.c3).toMatchObject({ ok: false, message: "This page is not open." });
@@ -539,5 +636,236 @@ describe("plugin screens", () => {
     } finally {
       stderr.mockRestore();
     }
+  });
+});
+
+/** The log's JSON lines while `run` runs. */
+async function logged(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
+  const lines: Record<string, unknown>[] = [];
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    for (const line of String(chunk).split("\n"))
+      if (line.startsWith("{")) lines.push(JSON.parse(line) as Record<string, unknown>);
+    return true;
+  });
+  try {
+    await run();
+  } finally {
+    stderr.mockRestore();
+  }
+  return lines;
+}
+
+/** A held promise the test lets go of. */
+function gate(): { promise: Promise<void>; open: () => void } {
+  let open: () => void = () => undefined;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+describe("the view host", () => {
+  /** The counter's page at `n`, its button as its action completes it, and `button`'s changes. */
+  const counterPage = (n: number, button: object = {}, title = "Count v1") => ({
+    title,
+    sections: [
+      {
+        id: "main",
+        rows: [
+          { kind: "value", id: "n", label: "Count", value: String(n) },
+          {
+            kind: "button",
+            id: "bump",
+            action: "bump",
+            title: "Bump",
+            role: "destructive",
+            confirm: { title: "Bump the count?", button: "Bump" },
+            ...button,
+          },
+        ],
+      },
+    ],
+  });
+  const loadingPage = { title: "", state: { kind: "loading" }, sections: [] };
+  const counter = watch({ entry: "test.counter" });
+
+  it("shows loading while the first load runs, then draws the page from load and page", async () => {
+    const c = await connect();
+    const loading = gate();
+    c.host.counter.loadGate = loading.promise;
+    c.send(counter);
+    await vi.waitFor(() => expect(c.host.counter.loads).toEqual(["list"]));
+    expect(c.replica("w1")).toEqual(loadingPage);
+    loading.open();
+    await c.settled("w1", counterPage(0));
+  });
+
+  it("runs an action, shows its pending title meanwhile, then loads and draws again", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const running = gate();
+    c.host.counter.runGate = running.promise;
+    const seen = c.ws.sent.length;
+    c.send({ type: "act", watch: "w1", call: "c1", action: "bump", row: "bump" });
+    await c.settled("w1", counterPage(0, { title: "Bumping\u2026", disabled: true }));
+    running.open();
+    expect(await c.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
+    await c.settled("w1", counterPage(1));
+  });
+
+  it("answers a refusal in its words, and a crash with its message and the plugin in the log", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const lines = await logged(async () => {
+      c.send({ type: "act", watch: "w1", call: "c1", action: "refuse" });
+      c.send({ type: "act", watch: "w1", call: "c2", action: "crash" });
+      await vi.waitFor(() => expect(c.ws.sent.filter((m) => m.type === "result")).toHaveLength(2));
+    });
+    const results = c.ws.sent.filter((m) => m.type === "result");
+    expect(results).toContainEqual({ type: "result", call: "c1", ok: false, message: "Not now." });
+    expect(results).toContainEqual({
+      type: "result",
+      call: "c2",
+      ok: false,
+      message: "the action broke",
+    });
+    // A refusal is the person's answer, not a fault: only the crash is logged.
+    expect(lines.filter((line) => line.component === "views")).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        event: "views.action_failed",
+        plugin: "counter",
+        view: "test.counter",
+        page: "list",
+        action: "crash",
+        error: "the action broke",
+      }),
+    ]);
+  });
+
+  it("shows a throw from load as failed, naming the plugin in the log; Retry loads again", async () => {
+    const c = await connect();
+    c.host.counter.broken = true;
+    const lines = await logged(async () => {
+      c.send(counter);
+      await c.settled("w1", {
+        title: "",
+        state: { kind: "failed", title: "Couldn't Load Counter", message: "the store is down" },
+        sections: [],
+      });
+    });
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        event: "views.load_failed",
+        plugin: "counter",
+        view: "test.counter",
+        error: "the store is down",
+      }),
+    );
+
+    // Retry (the app's `refresh`) shows loading while it loads again.
+    c.host.counter.broken = false;
+    const loading = gate();
+    c.host.counter.loadGate = loading.promise;
+    c.send({ type: "act", watch: "w1", call: "c1", action: "refresh" });
+    await c.settled("w1", loadingPage);
+    loading.open();
+    expect(await c.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
+    await c.settled("w1", counterPage(0));
+  });
+
+  it("draws again on a pull to refresh, when its watch says so, and for whoever `changed` names", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    // A pull reads the view's source again.
+    c.host.counter.value = 1;
+    c.send({ type: "act", watch: "w1", call: "c1", action: "refresh" });
+    await c.settled("w1", counterPage(1));
+    // The page's watch runs from its first drawing and draws it again when it says so.
+    await vi.waitFor(() => expect(c.host.counter.watching).toEqual(["list"]));
+    c.host.counter.value = 2;
+    c.host.counter.changed?.();
+    await c.settled("w1", counterPage(2));
+
+    // `view.changed(where)` draws only the pages it names; with nothing, every one.
+    c.send({ ...counter, watch: "w2", scope: "workspace:ws1" });
+    await c.settled("w2", counterPage(2));
+    const { view } = c.host
+      .views()
+      .views()
+      .find((hosted) => hosted.view.id === "test.counter")!;
+    c.host.counter.value = 3;
+    const loads = c.host.counter.loads.length;
+    view.changed({ target: { scope: "workspace", workspaceId: "ws1" } });
+    await c.settled("w2", counterPage(3));
+    expect(c.host.counter.loads.length).toBe(loads + 1);
+    expect(c.replica("w1")).toEqual(counterPage(2));
+    view.changed();
+    await c.settled("w1", counterPage(3));
+
+    // Leaving every page stops their watches.
+    c.send({ type: "unwatch", watch: "w1" });
+    c.send({ type: "unwatch", watch: "w2" });
+    await vi.waitFor(() => expect(c.host.counter.watching).toEqual([]));
+  });
+
+  it("tells apps when a view's changed() moves what the server menu lists, and only then", async () => {
+    const menu = globalThis as { menuListed?: boolean };
+    menu.menuListed = false;
+    const host = await loadedHost();
+    let told = 0;
+    announceViewListings(() => (told += 1));
+    try {
+      const { view } = host
+        .views()
+        .views()
+        .find((hosted) => hosted.view.id === "test.menu")!;
+      // Nothing it lists moved: nobody hears.
+      view.changed();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(told).toBe(0);
+      // Its `listedWhen` now says yes: apps read `/server/info` again, once for a burst.
+      menu.menuListed = true;
+      view.changed();
+      view.changed();
+      await vi.waitFor(() => expect(told).toBe(1));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(told).toBe(1);
+      menu.menuListed = false;
+      view.changed();
+      await vi.waitFor(() => expect(told).toBe(2));
+    } finally {
+      announceViewListings(undefined);
+      delete menu.menuListed;
+    }
+  });
+
+  it("keeps a watched page across a reload of its plugin, drawn and watched by the new code", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    await vi.waitFor(() => expect(c.host.counter.watching).toEqual(["list"]));
+
+    await c.host.reloadCounter(2);
+    await c.settled("w1", counterPage(0, {}, "Count v2"));
+    // One watch, the new code's, which draws the page again.
+    expect(c.host.counter.watching).toEqual(["list"]);
+    c.host.counter.value = 4;
+    c.host.counter.changed?.();
+    await c.settled("w1", counterPage(4, {}, "Count v2"));
+
+    // Code without a watch stops it; code that has one again starts it on the open page.
+    await c.host.reloadCounter(3, false);
+    await c.settled("w1", counterPage(4, {}, "Count v3"));
+    expect(c.host.counter.watching).toEqual([]);
+    await c.host.reloadCounter(4);
+    await c.settled("w1", counterPage(4, {}, "Count v4"));
+    expect(c.host.counter.watching).toEqual(["list"]);
+    c.host.counter.value = 5;
+    c.host.counter.changed?.();
+    await c.settled("w1", counterPage(5, {}, "Count v4"));
+    expect(c.ws.sent.filter((m) => m.type === "ended" || m.type === "failed")).toEqual([]);
   });
 });

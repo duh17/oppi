@@ -11,7 +11,8 @@ import {
   type OppiServerMetricsHost,
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
-import { screenPageToSend, SCREENS_VERSION, sidebarEntryListed } from "../src/plugin-screens.js";
+import { screenPageToSend, SCREENS_VERSION } from "../src/plugin-screens.js";
+import { viewListings } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -92,7 +93,7 @@ class FakeSocket extends EventEmitter {
 
 function connect(watched = "list") {
   const mux = new ScreensStreamMux({
-    screens: async () => host.screens(),
+    views: async () => host.views(),
     features: () => SERVER_FEATURE_PRESETS.all,
     workspaceExists: () => true,
   });
@@ -138,13 +139,25 @@ const markdownRow = (page: ScreenPage | undefined): ScreenMarkdownRow | undefine
     .find((row): row is ScreenMarkdownRow => row.kind === "markdown");
 
 describe("Server Metrics plugin screen", () => {
-  it("is served but not listed: the app opens it from the server menu, not the sidebar", () => {
-    const entry = host
-      .screens()
-      .entries()
-      .find((e) => e.id === SERVER_METRICS_SCREEN_ID);
-    expect(entry).toBeDefined();
-    expect(sidebarEntryListed(entry!)).toBe(false);
+  it("is listed in the server menu only while sampling is on, and never in the sidebar", () => {
+    const listings = () => viewListings(host.views().views(), SERVER_FEATURE_PRESETS.all);
+    const off = listings();
+    expect(off.serverMenu).toEqual([]);
+    expect(off.sidebar).toEqual([]);
+    // The stream serves it all the same: its switch is how sampling starts.
+    expect(off.entries).toEqual([SERVER_METRICS_SCREEN_ID]);
+    sampler.enabled = true;
+    expect(listings().serverMenu).toEqual([
+      {
+        id: SERVER_METRICS_SCREEN_ID,
+        title: "Server Metrics",
+        icon: "gauge.with.dots.needle.50percent",
+        order: 90,
+        scopes: ["server"],
+        at: "serverMenu",
+      },
+    ]);
+    expect(listings().sidebar).toEqual([]);
   });
 
   it("opens to the live document while sampling is on, and to its switch while off", async () => {

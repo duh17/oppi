@@ -47,10 +47,17 @@ final class WorkspaceShellPreviewController: PreviewRootController {
     private static func makeCoordinator() -> ConnectionCoordinator {
         let coordinator = ConnectionCoordinator(serverStore: ServerStore())
         coordinator.serverStore.replaceServersForPreview([server, otherServer])
-        let connection = coordinator.activatePreviewServer(server)
+        // Sampling on, so the host pill offers Server Metrics beside Usage (its route smoke).
+        let connection = coordinator.activatePreviewServer(server, serverMenu: [
+            PluginScreenSidebarEntry(
+                id: "oppi.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
+            ),
+            PluginScreenSidebarEntry(
+                id: "oppi.server-metrics", title: "Server Metrics", icon: "gauge.with.dots.needle.50percent",
+                order: 90, scopes: ["server"], at: "serverMenu"
+            ),
+        ])
         connection.workspaceStore.upsert(workspace, serverId: server.id)
-        // Sampling on, so the host pill offers Server Metrics (its route smoke).
-        connection.serverMetricsEnabled = true
         connection.sessionStore.switchServer(to: server.id)
         connection.sessionStore.sessions = [
             session(id: "rail-1", name: "Fill the Duo side rail", status: .busy, minutesAgo: 2),

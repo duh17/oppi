@@ -4,25 +4,27 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import {
   addPage,
   listPage,
-  MCP_SIDEBAR_ENTRY,
+  MCP_SCREEN_ID,
   serverPage,
   signInPage,
 } from "../plugins/mcp-screen/pages.js";
+import { mcpView } from "../plugins/mcp-screen/server.js";
 import {
-  DICTIONARY_ENTRY,
   listPage as dictionaryListPage,
   phrasePath,
   phrasePage,
 } from "../plugins/dictionary-screen/pages.js";
+import { dictionaryView } from "../plugins/dictionary-screen/server.js";
+import { serverMetrics } from "../plugins/metrics-screen/server.js";
 import {
   filesPage,
   listPage as skillsListPage,
   skillPage,
-  SKILLS_SIDEBAR_ENTRY,
 } from "../plugins/skills-screen/pages.js";
-import { SERVER_METRICS_ENTRY } from "../plugins/metrics-screen/pages.js";
-import { USAGE_ENTRY } from "../plugins/usage-screen/pages.js";
+import { skillsView } from "../plugins/skills-screen/server.js";
+import { usage } from "../plugins/usage-screen/server.js";
 import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
+import { viewEntryInfo, type View } from "../src/plugin-views.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -92,7 +94,7 @@ export function buildScreensFixture() {
     {
       type: "watch",
       watch: "w1",
-      entry: MCP_SIDEBAR_ENTRY.id,
+      entry: MCP_SCREEN_ID,
       scope: "server",
       page: "list",
       v: SCREENS_VERSION,
@@ -136,23 +138,22 @@ export function buildScreensFixture() {
     { type: "ended", watch: "w3", reason: "off" },
     { type: "ended", watch: "w4", reason: "unsupported" },
   ];
+  // The built-in views as `/server/info` lists them, Server Metrics while sampling is on.
+  const listed = (view: View) => viewEntryInfo(view, view.placement!);
+  const sidebar = [skillsView, mcpView, dictionaryView];
+  const serverMenu = [usage, serverMetrics];
   return {
     serverInfo: {
-      // Every entry the stream serves, the server menu's unlisted pages too.
+      // Every view the stream serves.
       capabilities: {
         screens: {
           v: SCREENS_VERSION,
-          entries: [
-            SKILLS_SIDEBAR_ENTRY.id,
-            MCP_SIDEBAR_ENTRY.id,
-            DICTIONARY_ENTRY.id,
-            SERVER_METRICS_ENTRY.id,
-            USAGE_ENTRY.id,
-          ],
+          entries: [...sidebar, ...serverMenu].map((view) => view.id),
         },
       },
       features: SERVER_FEATURE_PRESETS.all,
-      sidebar: [SKILLS_SIDEBAR_ENTRY, MCP_SIDEBAR_ENTRY, DICTIONARY_ENTRY],
+      sidebar: sidebar.map(listed),
+      serverMenu: serverMenu.map(listed),
     },
     pages,
     newer: newerPage(),

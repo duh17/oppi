@@ -73,14 +73,25 @@ describe("oppi/v1 published types", () => {
         join(serverRoot, "plugins", example, "server.ts"),
         "utf8",
       );
+    // The view the plugin guide prints (docs/extensions/plugins.md, Views).
+    const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "plugins.md"), "utf8");
+    files["guide-view.ts"] = /## Views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
-      'import { surface } from "oppi/v1";',
+      'import { defineView, definePlugin, serverMenu, surface } from "oppi/v1";',
       'import { str } from "oppi/v1/schema";',
       "// @ts-expect-error a surface needs a view",
       'surface<{ n: number }>({ id: "x", title: "X" });',
       "// @ts-expect-error a string schema takes options, not a number",
       "str(1);",
+      "// @ts-expect-error a page reads what load answers",
+      'defineView({ id: "x", title: "X", icon: "list.bullet", load: () => 1, page: (n: string) => ({ title: n, sections: [] }) });',
+      'const view = defineView({ id: "x", title: "X", icon: "list.bullet", load: () => 1, page: (n) => ({ title: String(n), sections: [] }) });',
+      "// @ts-expect-error a server-menu view has no workspace page",
+      "serverMenu({ order: 1, workspace: true });",
+      "// @ts-expect-error a plugin without views needs its extension",
+      "definePlugin({ views: undefined });",
+      "definePlugin({ views: [view] });",
       "",
     ].join("\n");
     expect(typecheck(root, files)).toBe("");

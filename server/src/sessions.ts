@@ -91,7 +91,7 @@ import type { DurableHarness, SessionHost } from "./durable-harness.js";
 import type { DurableExtensionReport } from "./durable-plugin-catalog.js";
 import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
-import { loadedScreens, type ScreenHost } from "./plugin-screens.js";
+import { loadedViews, type ViewHost } from "./plugin-views.js";
 import { enabledSources, type HostedSource } from "./sources.js";
 import { loadDurableHarness } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
@@ -660,10 +660,10 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return (await this.durableHarness).reloadExtensions();
   }
 
-  /** The plugins' sidebar entries and screens, loading the plugins first. */
-  async pluginScreens(): Promise<ScreenHost | undefined> {
+  /** The plugins' views and their objects, loading the plugins first. */
+  async pluginViews(): Promise<ViewHost | undefined> {
     await (await this.durableHarness).ensureShared();
-    return loadedScreens();
+    return loadedViews();
   }
 
   /** The sources of enabled extensions, loading the plugins first (`routes/sources.ts`). */

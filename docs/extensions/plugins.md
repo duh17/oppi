@@ -22,8 +22,9 @@ my-feature/
 
 - `extension`: what sessions get, from `defineExtension`: tools, prompt sections, hooks, tasks, and panels. Its name is the plugin's switch (`oppi extensions disable <name>`).
 - `dataSources` (optional): the [data sources](data-sources.md) documents read, from `defineDataSource`. They follow the extension's switch.
+- `views` (optional): pages the app lists, from `defineView` ([below](#views)). A plugin that offers only views may leave out `extension`; it then has no switch and no row in the extension lists.
 
-Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) by name and adds `definePlugin`, data sources, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders. `definePlugin` returns a Chord facet; a plugin that must also run code as it loads writes its facet with `defineFacet` instead.
+Tools, tasks, hooks, and documents are pi-durable's; its [README](https://github.com/earendil-works/pi/tree/main/packages/durable#readme) is their reference. `oppi/v1` re-exports that authoring API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) by name and adds `definePlugin`, data sources, views, and Oppi's host API. `oppi/v1/schema` holds pi-schema's builders. `definePlugin` returns a Chord facet; a plugin that must also run code as it loads writes its facet with `defineFacet` instead.
 
 ## Examples
 
@@ -150,6 +151,51 @@ const deploy = defineTool({
 | `oppiHost().sessionLiveStreams(api, context)` | The same from a hook or task, plus `showOnRunningCall(stream)` for the Session's running call ([below](#show-work-you-watch)) |
 
 `requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
+
+## Views
+
+A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. For now only Oppi's built-in plugins may add views: an owner plugin's are refused with a load warning.
+
+```ts
+import { definePlugin, defineView, sidebar, ViewError } from "oppi/v1";
+
+const notes = new Map<string, string>(); // the plugin's own store
+
+const board = defineView({
+  id: "acme.board", // lowercase and dotted: the app's entry id
+  title: "Board",
+  icon: "list.bullet",
+  placement: sidebar({ order: 70 }),
+  load: ({ page }) => (page === "list" ? [...notes] : undefined), // undefined: no such page
+  page: (entries) => ({
+    title: "Board",
+    sections: [
+      { id: "notes", rows: entries.map(([id, text]) => ({ kind: "text" as const, id, text })) },
+      { id: "actions", rows: [{ kind: "button", id: "clear", action: "clear" }] },
+    ],
+  }),
+  actions: {
+    clear: {
+      title: "Clear Board",
+      role: "destructive",
+      confirm: { title: "Clear the board?", button: "Clear" },
+      pending: "Clearing…",
+      run: () => {
+        if (notes.size === 0) throw new ViewError("The board is empty.");
+        notes.clear();
+      },
+    },
+  },
+});
+
+export default definePlugin({ views: [board] });
+```
+
+- `placement` lists the view: `sidebar({ order })`, `settings({ order, topic })` (Server Settings, and with `workspace: true` Workspace Settings too), or `serverMenu({ order, listedWhen })`, the host pill's menu, beside Model Providers and Server Settings. `feature` hides a sidebar or Settings view while that switch in **Server Settings → Features** is off; `listedWhen` lists a server-menu view only while it answers true: the server checks it again after every saved server setting, and when it reads any other state, call `view.changed()` as that state moves. Without a placement, only a link opens the view.
+- The app opens the page `list` first. `load(at, previous)` reads what a page shows; `at.page` is the path a row opened and `at.target` the server or one workspace. `page(state, at)` turns it into the page, and must not read anything else.
+- The host shows the page loading while its first `load` runs, and draws it again after each action, on a pull to refresh, and when `watch(at, changed)` calls `changed` or plugin code calls `view.changed()`. A throw from `load` or `page` shows the page as failed with Retry, and the server log names the plugin.
+- An action's `run` gets the tapped row's values and the page's last state. Throw `ViewError` to refuse in words; return `{ nav: { kind: "pop" } }` to close the page. A button that names an action takes its title, `role` and `confirm` where it sets none, and shows `pending` while it runs.
+- `oppi view show <id>` prints a view's page as text.
 
 ## Stream a tool's work live
 

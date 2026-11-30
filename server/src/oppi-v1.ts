@@ -2,11 +2,13 @@ import { defineFacet, defineRegistry, type Facet, type Principal } from "@earend
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
 import type { RestorableSurface } from "./durable-surface.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
+import { Views, type View } from "./plugin-views.js";
 import { DataSources, type DataSourceDefinition } from "./sources.js";
 
 /**
  * `oppi/v1`: Oppi's plugin API, version 1. A plugin's `server.ts` default-exports a plugin: the
- * durable extension it gives sessions, and any sources it gives documents.
+ * durable extension it gives sessions, any sources it gives documents, and any views it gives
+ * people.
  *
  * ```ts
  * import { defineExtension, definePlugin, defineTool } from "oppi/v1";
@@ -422,21 +424,44 @@ export type {
   UIState,
 } from "./durable-extension-api.js";
 
-/** A sign-in as `oppiHost().mcp().auth` reports it, and an MCP server's settings `patch` takes. */
-export type { McpAuthFlowSnapshot, McpElicitation, McpExposure } from "./types/mcp.js";
+/**
+ * What `oppiHost().mcp()` lists and takes, `oppiHost().skills()` reads, and the workspace trust a
+ * project's MCP servers wait for.
+ */
+export type {
+  McpAddServerRequest,
+  McpAuthFlowSnapshot,
+  McpElicitation,
+  McpExposure,
+  McpScopeSnapshot,
+  McpServerSummary,
+  McpServersResponse,
+} from "./types/mcp.js";
+export type { ServerSkillDetail, ServerSkillSummary } from "./server-resource-service.js";
+export type { ProjectTrustState } from "./types/workspace.js";
 
 export type { PluginRuntime } from "./plugin-runtimes.js";
-/** Sidebar entries and their list screens (built-in plugins only). */
+/** Views: pages of rows a plugin computes, listed at a placement (built-in plugins only). */
 export {
-  defineScreen,
-  LOADING_PAGE,
-  SCREEN_REFRESH_ACTION,
-  Sidebar,
-  type ScreenActArgs,
-  type ScreenActResult,
-  type ScreenDefinition,
-  type SidebarContribution,
-} from "./plugin-screens.js";
+  defineView,
+  serverMenu,
+  settings,
+  sidebar,
+  ViewError,
+  type View,
+  type ViewAction,
+  type ViewActionInput,
+  type ViewActionResult,
+  type ViewAt,
+  type ViewButtonRow,
+  type ViewDefinition,
+  type ViewPage,
+  type ViewPlacement,
+  type ViewRow,
+  type ViewSection,
+  type ViewTarget,
+  type ViewWhere,
+} from "./plugin-views.js";
 export type {
   ScreenBarItem,
   ScreenButtonRow,
@@ -516,26 +541,39 @@ export const Extensions = defineRegistry<Extension, RegistrySnapshot>("oppi.exte
   version: 1,
 });
 
-/** What a plugin offers: one extension for sessions, and sources for documents. */
-export interface PluginDefinition {
-  /**
-   * The tools, prompt sections, hooks, tasks and panels sessions get (`defineExtension`). Its name
-   * is the plugin's switch: `oppi extensions disable <name>` turns off its sources with it.
-   */
-  readonly extension: Extension;
-  /** Data sources a document reads by a `datasource:` path (`defineDataSource`). */
-  readonly dataSources?: readonly DataSourceDefinition[];
-}
+/**
+ * What a plugin offers: one extension for sessions, sources for documents, and views for people.
+ * A plugin that offers only views may leave its extension out: it then has no switch, and the
+ * extension lists do not show it.
+ */
+export type PluginDefinition =
+  | {
+      /**
+       * The tools, prompt sections, hooks, tasks and panels sessions get (`defineExtension`). Its
+       * name is the plugin's switch: `oppi extensions disable <name>` turns off its sources with it.
+       */
+      readonly extension: Extension;
+      /** Data sources a document reads by a `datasource:` path (`defineDataSource`). */
+      readonly dataSources?: readonly DataSourceDefinition[];
+      /** Pages the app lists at their placement (`defineView`); built-in plugins only. */
+      readonly views?: readonly View[];
+    }
+  | {
+      readonly extension?: undefined;
+      readonly dataSources?: undefined;
+      readonly views: readonly View[];
+    };
 
 /**
  * A plugin that only contributes. It returns the Chord facet the host loads, so plugin code names
- * no Chord concept. A plugin that must also run code as it loads (register a URL scheme, serve a
- * screen's object) writes that facet itself with `defineFacet`.
+ * no Chord concept. A plugin that must also run code as it loads (register a URL scheme) writes
+ * that facet itself with `defineFacet`.
  * @public
  */
 export function definePlugin(plugin: PluginDefinition): Facet<Principal> {
   return defineFacet((_host, self) => {
-    self.contribute(Extensions, plugin.extension);
+    if (plugin.extension) self.contribute(Extensions, plugin.extension);
     if (plugin.dataSources) self.contribute(DataSources, plugin.dataSources);
+    if (plugin.views) self.contribute(Views, plugin.views);
   });
 }

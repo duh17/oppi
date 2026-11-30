@@ -35,6 +35,7 @@ export const EXTENSION_UI_SURFACE_ICON_NAMES = [
   "eye",
   "eye.slash",
   "folder",
+  "gauge.with.dots.needle.50percent",
   "gearshape",
   "globe",
   "hammer",

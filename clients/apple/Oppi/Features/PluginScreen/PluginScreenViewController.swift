@@ -33,12 +33,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let page: String
     /// The sidebar's root page of the entry: the host row, and the window's server.
     let showsHost: Bool
-    /// The server-menu destination this page is (Server Metrics): its server shows as the
-    /// menu's pill in the bar, in place of the host row.
+    /// The server-menu destination this page is (a view the server lists there): its server
+    /// shows as the menu's pill in the bar, in place of the host row.
     let serverMenu: HostSwitcherDestination?
     private var switcher: SessionListServerSwitcher?
-    /// The server the pill last asked `loadServerMetricsEnabled` for, once per server.
-    private var switcherServerId: String?
     /// The server the page watches when it is not the window's: a page opened from that
     /// server's Server Settings, or embedded in a route pinned to it. Nil follows the window's.
     private let pinned: ServerConnection?
@@ -64,6 +62,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var draft: [String: JSONValue] = [:]
     /// Rows (or the bar or the submit) whose action is in flight.
     private var pending: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
+    /// An action's answer closed the page (`pop`); a later `ended` from an older server must not
+    /// close it again.
+    private var closedByAction = false
     /// The last failed action's words, by the section of the row that asked.
     private var failures: [String: String] = [:] { didSet { setNeedsUpdateProperties() } }
     private var barButtons: [String: UIBarButtonItem] = [:]
@@ -223,6 +224,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case .ended(_, let reason):
             stopStallTimer()
             watchId = nil
+            // A page its own action closed is on its way out: finishing it again would close what
+            // is under it (the sheet, the pane, the stack's root).
+            guard !closedByAction else { return }
             if reason == "gone", !showsHost, !isPinnedPage {
                 Router.finish(self)
             } else {
@@ -252,6 +256,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let section { failures[section] = nil }
         let result = await stream.act(watch: watchId, action: action, row: row, values: values)
         pending.remove(key)
+        apply(result, section: section)
+    }
+
+    /// An action's answer: its failure under `section`, or the navigation it asks for.
+    func apply(_ result: PluginScreenStream.Result, section: String?) {
         if !result.ok {
             failures[section ?? Self.failureSection] = result.message ?? String(localized: "That didn't work.")
         }
@@ -260,7 +269,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     private func navigate(_ nav: PluginScreenNav) {
         switch nav.kind {
-        case "pop": Router.finish(self)
+        case "pop":
+            closedByAction = true
+            Router.finish(self)
         case "push": nav.page.map(open(page:))
         case "present": nav.page.map(present(page:))
         default: break
@@ -364,7 +375,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private func serverPill() -> [UIBarButtonItem] {
         guard let serverMenu, let server = hostServer else {
             switcher = nil
-            switcherServerId = nil
             return []
         }
         let joinsRail = SessionListBarItems.joinsRail(traitCollection)
@@ -376,11 +386,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             switcher.update(model)
         } else {
             switcher = SessionListServerSwitcher(model: model, joinsRail: joinsRail)
-        }
-        if switcherServerId != server.id {
-            switcherServerId = server.id
-            // Once per connection: which destinations the menu lists.
-            Task { await model.loadServerMetricsEnabled() }
         }
         guard let item = switcher?.item else { return [] }
         return [joinsRail ? SessionListBarItems.railItem(item, priority: .keep) : item]

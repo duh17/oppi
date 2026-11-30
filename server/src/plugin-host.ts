@@ -44,13 +44,16 @@ import { safeErrorMessage } from "./log-utils.js";
 import * as oppiV1 from "./oppi-v1.js";
 import { Extensions } from "./oppi-v1.js";
 import {
-  serveScreens,
-  Sidebar,
-  sidebarProblem,
-  type ScreenHost,
-  type ScreenReference,
-  type SidebarContribution,
-} from "./plugin-screens.js";
+  openViewObject,
+  serveViewObjects,
+  serveViews,
+  viewProblem,
+  Views,
+  viewsReloaded,
+  type HostedView,
+  type View,
+  type ViewHost,
+} from "./plugin-views.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import {
   serveSources,
@@ -76,7 +79,7 @@ const log = createLogger({ base: { component: "plugins" } });
 /**
  * Oppi's plugin host: durable extensions as plugins in upstream Chord's layout
  * (`plugin-discovery.ts`), each `server.ts` a facet that contributes one extension to `Extensions`
- * (`oppi/v1`), or only to Oppi's other registries (a built-in's sidebar entry, `Sidebar`): such a
+ * (`oppi/v1`), or only to Oppi's other registries (a built-in's views, `Views`): such a
  * plugin gives sessions nothing and is not an extension the lists show. A store-less Chord host (`createHost`) loads them; its core facet composes the
  * contributions with the server's own extensions into the registry snapshot the Harness reads
  * through pi-durable's `registryReader`. Per-session extensions (MCP) live in an overlay the host
@@ -309,8 +312,8 @@ export class PluginHost {
   };
   private sync: Promise<unknown> = Promise.resolve();
   private reader?: RegistryReader;
-  /** The composed sidebar entries: built-in plugins' only, by `order`. */
-  private sidebar?: { readonly value: readonly SidebarContribution[] };
+  /** The composed views: built-in plugins' only, in install order. */
+  private composedViews?: { readonly value: readonly HostedView[] };
   /** The composed sources, each with its plugin's extension name. */
   private composedSources?: { readonly value: readonly HostedSource[] };
   /** The host's own extensions outside plugins: per-session MCP. */
@@ -429,17 +432,13 @@ export class PluginHost {
     this.overlay.uninstall(extension);
   }
 
-  /** The plugins' sidebar entries and their screen objects (`screens-stream.ts`). */
-  screens(): ScreenHost {
+  /** The plugins' views and the object that serves each watched page (`screens-stream.ts`). */
+  views(): ViewHost {
     return {
-      entries: () => this.sidebar?.value ?? [],
-      open: async (entry, params, context) => {
+      views: () => this.composedViews?.value ?? [],
+      open: (view, params, context) => {
         if (!this.host) throw new Error("Plugins are not loaded");
-        return (await this.host.get(
-          entry.screen.contract,
-          params,
-          context,
-        )) as unknown as ScreenReference;
+        return openViewObject(this.host, view, params, context);
       },
     };
   }
@@ -464,25 +463,44 @@ export class PluginHost {
     host.serve(Extensions, {
       compose: (table, { report }) => this.compose(table, report),
     });
-    // Only built-ins may add a sidebar entry (an owner plugin's is a reported conflict), and an
-    // entry lives exactly while its plugin does.
-    host.serve(Sidebar, {
+    // Only built-ins may add a view (an owner plugin's is a reported conflict), and a view lives
+    // exactly while its plugin does; an id an earlier plugin in install order holds is a conflict.
+    host.serve(Views, {
       compose: (table, { report }) => {
-        const entries: SidebarContribution[] = [];
-        for (const { plugin, value } of table) {
-          const problem = this.composition.builtIns.has(plugin)
-            ? sidebarProblem(value)
-            : "only Oppi's built-in plugins add sidebar entries";
-          if (problem || entries.some((entry) => entry.id === value.id))
+        const { order, builtIns } = this.composition;
+        const views: HostedView[] = [];
+        const sorted = [...table].sort(
+          (a, b) => (order.get(a.plugin) ?? Infinity) - (order.get(b.plugin) ?? Infinity),
+        );
+        for (const { plugin, value } of sorted) {
+          if (!Array.isArray(value)) {
             report({
-              message: `Sidebar entry ${JSON.stringify(value?.id)}: ${problem ?? "its id is taken"}`,
+              message: "Views: a plugin contributes its views as one list",
               plugins: [plugin],
             });
-          else entries.push(value);
+            continue;
+          }
+          for (const view of value as readonly View[]) {
+            const problem =
+              (builtIns.has(plugin) ? undefined : "only Oppi's built-in plugins add views") ??
+              viewProblem(view) ??
+              (views.some((hosted) => hosted.view.id === view.id) ? "its id is taken" : undefined);
+            if (problem)
+              report({
+                message: `View ${JSON.stringify((view as Partial<View> | undefined)?.id)}: ${problem}`,
+                plugins: [plugin],
+              });
+            else views.push({ view, plugin });
+          }
         }
-        return entries.sort((a, b) => a.order - b.order);
+        return views;
       },
     });
+    // One object type serves every view's watched pages; it reads the views composed now, so a
+    // page outlives a reload of its plugin.
+    serveViewObjects(host, (id) =>
+      this.composedViews?.value.find((hosted) => hosted.view.id === id),
+    );
     // Any plugin may add a data source; it follows its plugin's extension switch, and a name another
     // plugin earlier in install order holds is a reported conflict.
     host.serve(DataSources, {
@@ -803,10 +821,10 @@ export class PluginHost {
         }
         const value = await host.registry(Extensions, BACKGROUND_CONTEXT);
         this.reader = withOverlay(registryReader(value, BACKGROUND_CONTEXT), this.overlay);
-        this.sidebar = await host.registry(Sidebar, BACKGROUND_CONTEXT);
+        this.composedViews = await host.registry(Views, BACKGROUND_CONTEXT);
         this.composedSources = await host.registry(DataSources, BACKGROUND_CONTEXT);
         serveSources(() => this.sources());
-        serveScreens(this.screens());
+        serveViews(this.views());
       } else {
         const failed = accepted
           .filter((entry) => !entry.fresh)
@@ -841,6 +859,8 @@ export class PluginHost {
     this.composition = compositionOf(this.entries);
     this.failed = this.failuresOf(errors, [...(builtIns ?? []), ...(owners ?? [])], previous);
     this.unloaded = unloaded;
+    // Watched pages run their view's new code, or end when it is gone.
+    if (!first) viewsReloaded();
 
     const extensionName = (entry: Entry): string[] =>
       entry.loaded.extension ? [entry.loaded.extension.name] : [];
@@ -1115,7 +1135,7 @@ async function evaluateFacet(file: string): Promise<Facet<chord.Principal>> {
 /**
  * The extension a facet contributes to `Extensions`, from running its setup against a recorder
  * (Chord runs it again when it loads the plugin; a setup only declares). A facet may contribute
- * to other registries only (a sidebar entry); it then has no extension. Throws when the setup
+ * to other registries only (its views); it then has no extension. Throws when the setup
  * throws, contributes nothing, or contributes an invalid extension.
  */
 function contributionOf(facet: Facet<chord.Principal>): {

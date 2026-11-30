@@ -3,73 +3,63 @@ import UIKit
 
 // The server switcher's model and its destinations. `HostSwitcherModel` owns the
 // rows and actions; the UIKit menu (`SessionListServerSwitcher`) renders it for the
-// session lists, Model Providers, Server Metrics, Usage, and Server Settings.
+// session lists, Model Providers, the server's server-menu views, and Server Settings.
 
 enum HostSwitcherDestination: Hashable {
     case inbox
+    /// The app's own Usage page: the menu of a server from before placements (`menuItems`).
     case usage
-    case serverMetrics
     case modelProviders
     case serverSettings
+    /// A view the server lists in its server menu, drawn by the generic plugin page. The entry
+    /// carries all the menu shows; the app never names a view.
+    case view(PluginScreenSidebarEntry)
 
-    static let allMenuItems: [Self] = [
-        .modelProviders,
-        .usage,
-        .serverMetrics,
-        .serverSettings,
-    ]
-
-    /// The server's Server Metrics screen: a plugin screen (`server/plugins/metrics-screen`) that
-    /// the server serves without a sidebar entry, so this menu opens it by its id and the generic
-    /// plugin page draws it. A server from before it says the page is not there.
-    static let serverMetricsScreen = "oppi.server-metrics"
-
-    /// The server's Usage screen: a plugin screen (`server/plugins/usage-screen`) served and opened
-    /// as Server Metrics is, a live document over the server's `usage/*` sources.
-    static let usageScreen = "oppi.usage"
-
-    /// Whether a server's Usage is its live document (`usageScreen`): only where its screens
-    /// stream, in this app's vocabulary, says it serves that page. Anywhere else (a server before
-    /// 0.57, or one whose plugins have not loaded yet) it is the app's own Usage page.
-    /// `UsageRouteViewController` asks for each server it shows.
-    static func usageOpensDocument(_ capabilities: ServerInfo.Capabilities?) -> Bool {
-        guard let screens = capabilities?.screens, screens.v == PluginScreens.version else { return false }
-        return screens.entries?.contains(usageScreen) == true
+    /// Where an item sorts: the native ones among a server's views by their own `order`, and before
+    /// a view of the same order, as the sidebar sorts its places.
+    private var menuRank: (order: Double, view: Int) {
+        switch self {
+        case .modelProviders: (10, 0)
+        case .view(let entry): (entry.order, 1)
+        default: (100, 0)
+        }
     }
 
-    /// Server Metrics is opt-in: its row shows only once the server is known to
-    /// sample. Server Settings is the on-ramp, so unknown hides it like off.
-    static func menuItems(serverMetricsEnabled: Bool?) -> [Self] {
-        serverMetricsEnabled == true ? allMenuItems : allMenuItems.filter { $0 != .serverMetrics }
+    /// The server menu: Model Providers, the views the server lists there (`serverMenu`) by their
+    /// `order`, then Server Settings; a view the server unlists (Server Metrics while sampling is
+    /// off) is not in the list. `serverMenu` is nil for a server from before placements, one whose
+    /// plugins have not loaded yet (it says so with `features_changed` once they have), or before
+    /// its `/server/info` arrives: the app's own Usage then sits between the two.
+    static func menuItems(serverMenu: [PluginScreenSidebarEntry]?) -> [Self] {
+        guard let serverMenu else { return [.modelProviders, .usage, .serverSettings] }
+        let items: [Self] = [.modelProviders] + serverMenu.map(Self.view) + [.serverSettings]
+        return items.enumerated()
+            .sorted {
+                ($0.element.menuRank.order, $0.element.menuRank.view, $0.offset)
+                    < ($1.element.menuRank.order, $1.element.menuRank.view, $1.offset)
+            }
+            .map(\.element)
     }
 
     var title: String {
         switch self {
         case .inbox: "All Sessions"
         case .usage: "Usage"
-        case .serverMetrics: "Server Metrics"
         case .modelProviders: "Model Providers"
         case .serverSettings: "Server Settings"
+        case .view(let entry): entry.title
         }
     }
 
-    var menuTitle: String {
-        switch self {
-        case .inbox: title
-        case .usage: "Usage"
-        case .serverMetrics: "Server Metrics"
-        case .modelProviders: "Model Providers"
-        case .serverSettings: "Server Settings"
-        }
-    }
+    var menuTitle: String { title }
 
     var systemImage: String {
         switch self {
         case .inbox: "tray.full"
         case .usage: "chart.bar"
-        case .serverMetrics: "gauge.with.dots.needle.50percent"
         case .modelProviders: "cpu"
         case .serverSettings: "gearshape"
+        case .view(let entry): entry.icon
         }
     }
 
@@ -77,14 +67,16 @@ enum HostSwitcherDestination: Hashable {
         switch self {
         case .inbox: "hostSwitcher.inbox"
         case .usage: "hostSwitcher.usage"
-        case .serverMetrics: "hostSwitcher.serverMetrics"
         case .modelProviders: "workspace.modelProviders.open"
         case .serverSettings: "hostSwitcher.serverSettings"
+        case .view(let entry): "hostSwitcher.view.\(entry.id)"
         }
     }
 
+    /// A view is the same destination by its id, however the server words it now.
     func shouldNavigate(from current: Self) -> Bool {
-        self != current
+        if case .view(let entry) = self, case .view(let shown) = current { return entry.id != shown.id }
+        return self != current
     }
 }
 
@@ -135,7 +127,7 @@ struct HostSwitcherModel {
 
     var destinations: [HostSwitcherDestination] {
         HostSwitcherDestination.menuItems(
-            serverMetricsEnabled: coordinator.connection(for: current.id)?.serverMetricsEnabled
+            serverMenu: coordinator.connection(for: current.id)?.serverCapabilities?.pluginServerMenu
         )
     }
 
@@ -166,11 +158,6 @@ struct HostSwitcherModel {
         if locks.gate(.server(server.id), onUnlock: perform) {
             perform()
         }
-    }
-
-    /// Once per connection: a known value is never refetched.
-    func loadServerMetricsEnabled() async {
-        await coordinator.loadServerMetricsEnabledIfNeeded(for: current.id)
     }
 }
 

@@ -82,11 +82,10 @@ enum ShellRouteScreens {
             return PluginScreenViewController(entry: entry, page: "list", title: title ?? "", root: root, showsHost: true)
         case .appSettings:
             return SettingsRootViewController(root: root)
-        case .serverMetrics:
+        case .serverMenuView(let view):
             return PluginScreenViewController(
-                entry: HostSwitcherDestination.serverMetricsScreen, page: "list",
-                title: HostSwitcherDestination.serverMetrics.title, root: root, showsHost: true,
-                serverMenu: .serverMetrics
+                entry: view.id, page: "list", title: view.title, root: root, showsHost: true,
+                serverMenu: .view(view)
             )
         case .extensions:
             return ServerExtensionsViewController(root: root)

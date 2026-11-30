@@ -93,7 +93,7 @@ struct ServerResourceAPIClientTests {
             return mockResponse(json: #"{"enabled":false}"#)
         }
 
-        #expect(try await client.serverMetricsEnabled() == false)
+        #expect(try await client.serverMetricsSettings().enabled == false)
         #expect(try await client.saveServerMetricsSettings(enabled: true).enabled == true)
         #expect(try await client.saveServerMetricsSettings(enabled: true, baseRevision: 1).revision == 2)
         #expect(bodies.count == 2)

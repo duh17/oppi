@@ -37,11 +37,6 @@ final class ServerConnection {
     /// This server's live streams and their states (`GET /media/v1/streams` +
     /// `live_streams_changed`), read once something asks (a pinned stream's row).
     let liveStreams = LiveStreamDirectory()
-    /// `serverMetrics.enabled` from `GET /server/metrics/settings`, read once per
-    /// connection and updated by the toggle. Nil until known: the host pill hides
-    /// Server Metrics for nil and false alike. Filled by `ConnectionCoordinator`.
-    var serverMetricsEnabled: Bool?
-    @ObservationIgnored var isLoadingServerMetricsEnabled = false
 
     // Networking
     private(set) var apiClient: APIClient?
@@ -235,11 +230,13 @@ final class ServerConnection {
     /// The plugin entries Settings lists in `scope` (`server`: Server Settings; `workspace`:
     /// Workspace Settings), in the server's order.
     func settingsEntries(scope: String) -> [PluginScreenSidebarEntry] {
-        serverCapabilities?.pluginSidebar?.filter { $0.settings != nil && $0.scopes.contains(scope) } ?? []
+        serverCapabilities?.pluginSidebar?.filter { $0.placement == "settings" && $0.scopes.contains(scope) } ?? []
     }
     /// The plugin entries App Settings lists on its `topic` page (`voice`) for this server.
     func settingsEntries(topic: String) -> [PluginScreenSidebarEntry] {
-        serverCapabilities?.pluginSidebar?.filter { $0.settings?.topic == topic && $0.scopes.contains("server") } ?? []
+        serverCapabilities?.pluginSidebar?.filter {
+            $0.placement == "settings" && $0.settings?.topic == topic && $0.scopes.contains("server")
+        } ?? []
     }
     /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
     var pushRelay: URL? { serverCapabilities?.pushRelay }
@@ -2235,7 +2232,7 @@ final class ServerConnection {
         promptContext: Bool = false,
         features: [String: Bool]? = nil,
         pluginSidebar: [PluginScreenSidebarEntry]? = nil,
-        screens: ServerInfo.ScreensCapability? = nil
+        pluginServerMenu: [PluginScreenSidebarEntry]? = nil
     ) {
         func version(_ enabled: Bool) -> ServerInfo.CapabilityVersion? {
             enabled ? ServerInfo.CapabilityVersion(version: 1) : nil
@@ -2261,7 +2258,7 @@ final class ServerConnection {
         serverCapabilities?.pins = pins ? ServerInfo.CapabilityVersion(version: 3) : nil
         serverCapabilities?.features = features
         serverCapabilities?.pluginSidebar = pluginSidebar
-        serverCapabilities?.screens = screens
+        serverCapabilities?.pluginServerMenu = pluginServerMenu
         serverCapabilities?.promptContext = version(promptContext)
         dictationStreamUnsupportedByEndpoint = false
         missingRequiredSplitStreamCapabilities = capabilities.missingRequiredSplitStreamCapabilities

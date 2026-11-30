@@ -1,8 +1,8 @@
 import XCTest
 
-/// Sampling is opt-in, and Server Settings is the on-ramp: the host pill hides
-/// Server Metrics while sampling is off. Turning it on there starts the server's
-/// sampler and adds the pill item; the page, the server's plugin screen, is a
+/// Sampling is opt-in, and Server Settings is the on-ramp: the server lists its
+/// Server Metrics view in the host pill's menu only while sampling is on. Turning it
+/// on there starts the server's sampler and lists the item; the page, the server's view, is a
 /// live document over the server's samples: the Oppi server's charts at once,
 /// each led by the latest sample once one exists. The GPU chart's value follows
 /// the server's own reading: a number on a macOS host, a dash where there is none.
@@ -10,7 +10,7 @@ import XCTest
 final class ServerMetricsE2ETests: E2ETestCase {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
-    /// The pill reads the switch once per connection: a launch after the seed reads it off.
+    /// A launch after the seed reads the server's menu with sampling off.
     override var e2eRequiresFreshLaunch: Bool { true }
 
     override func seedE2EFixtures() throws {
@@ -26,7 +26,7 @@ final class ServerMetricsE2ETests: E2ETestCase {
             "Host pill menu did not open"
         )
         XCTAssertFalse(
-            app.buttons["hostSwitcher.serverMetrics"].exists,
+            app.buttons["hostSwitcher.view.oppi.server-metrics"].exists,
             "Server Metrics must stay out of the pill while sampling is off"
         )
         tap(app.buttons["hostSwitcher.serverSettings"], named: "server settings", timeout: 5)
@@ -39,7 +39,7 @@ final class ServerMetricsE2ETests: E2ETestCase {
         tap(toggle, named: "server metrics toggle", timeout: 10)
 
         tap(switcher, named: "server switcher", timeout: 10)
-        tap(app.buttons["hostSwitcher.serverMetrics"], named: "server metrics", timeout: 5)
+        tap(app.buttons["hostSwitcher.view.oppi.server-metrics"], named: "server metrics", timeout: 5)
 
         XCTAssertTrue(
             app.navigationBars["Server Metrics"].waitForExistence(timeout: 10),

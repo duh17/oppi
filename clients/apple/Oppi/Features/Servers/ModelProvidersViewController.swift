@@ -31,7 +31,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
 
     private let root: AppRootEnvironment
     private var switcher: SessionListServerSwitcher?
-    private var switcherServerId: String?
     private var foregroundObserver: NSObjectProtocol?
 
     // Host-local state, reset when the visible server changes.
@@ -187,11 +186,6 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             switcher = made
             let item = joinsRail ? SessionListBarItems.railItem(made.item, priority: .keep) : made.item
             ListScreen.setBarItems(trailing: [item], leading: [], on: navigationItem)
-        }
-        if switcherServerId != server.id {
-            switcherServerId = server.id
-            // Once per connection: a known value is never refetched.
-            Task { await model.loadServerMetricsEnabled() }
         }
     }
 

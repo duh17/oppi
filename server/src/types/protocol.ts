@@ -1034,7 +1034,7 @@ export type AppEventMessage =
     })
   | (AppEventBase & { type: "workspaces_changed" }) // a workspace was created, changed or deleted: re-read `GET /workspaces`
   | (AppEventBase & { type: "pins_changed"; revision: number }) // re-read `GET /pins`
-  | (AppEventBase & { type: "features_changed" }) // re-read `/server/info` (its `features`)
+  | (AppEventBase & { type: "features_changed" }) // re-read `/server/info`: its `features`, or which views its `serverMenu` lists
   | (AppEventBase & { type: "live_streams_changed" }) // re-read `GET /media/v1/streams`
   | (AppEventBase & { type: "pairing_approval_requested"; approval: PendingPairingApproval })
   | (AppEventBase & {

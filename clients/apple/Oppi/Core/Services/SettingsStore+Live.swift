@@ -24,8 +24,6 @@ extension SettingsStore {
     }
 
     /// What a stored write to a server's setting triggers, whichever screen saved it:
-    /// - Server Metrics: the connection's cached flag (the host pill shows or hides Server
-    ///   Metrics by it, and the Metrics page opens off it) follows what the server stored.
     /// - Durable Sessions: the connection's `durableSessions` capability follows it, so
     ///   Quick Session's engine switch appears or goes without waiting for `/server/info`.
     /// - A feature switch: the connection's `offers(_:)` follows it at once; the server's
@@ -38,9 +36,6 @@ extension SettingsStore {
             guard let coordinator, coordinator.serverStore.server(for: serverId) != nil else { return }
             let settings = coordinator.settings(for: serverId)
             switch id {
-            case SettingsCatalog.serverMetricsEnabled.id:
-                guard let stored = settings.read(SettingsCatalog.serverMetricsEnabled).current else { return }
-                coordinator.setServerMetricsEnabledCache(stored, for: serverId)
             case SettingsCatalog.durableSessionsEnabled.id:
                 guard let stored = settings.read(SettingsCatalog.durableSessionsEnabled).current else { return }
                 coordinator.connection(for: serverId)?.noteDurableSessionsAvailable(stored)

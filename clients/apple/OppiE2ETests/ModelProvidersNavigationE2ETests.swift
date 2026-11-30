@@ -12,7 +12,8 @@ final class ModelProvidersNavigationE2ETests: E2ETestCase {
 
         navigateBack()
         openServerSwitcher()
-        tap(app.buttons["hostSwitcher.usage"], named: "usage", timeout: 5)
+        // The E2E server lists its Usage view in the menu.
+        tap(app.buttons["hostSwitcher.view.oppi.usage"], named: "usage", timeout: 5)
         XCTAssertTrue(
             app.navigationBars["Usage"].waitForExistence(timeout: 10),
             "Usage navigation title did not appear"

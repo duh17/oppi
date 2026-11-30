@@ -169,7 +169,7 @@ struct PaneStack: Equatable {
     var showsServerPage: Bool {
         switch top {
         case .serverDetails?, .modelProviders?, .serverResourceDetail?,
-             .utility(.manageServers)?, .utility(.serverMetrics)?: true
+             .utility(.manageServers)?, .utility(.serverMenuView)?: true
         default: false
         }
     }
@@ -919,7 +919,7 @@ final class SceneNavigation {
     ) -> HostSwitcherDestination? {
         switch element {
         case .utility(.manageServers): .usage
-        case .utility(.serverMetrics): .serverMetrics
+        case .utility(.serverMenuView(let entry)): .view(entry)
         case .serverDetails: .serverSettings
         case .modelProviders: .modelProviders
         default: nil
@@ -1100,7 +1100,7 @@ final class SceneNavigation {
         case .sshTerminal: "ssh_terminal"
         case .rex: "rex"
         case .manageServers: "manage_servers"
-        case .serverMetrics: "server_metrics"
+        case .serverMenuView: "server_menu_view"
         case .appSettings: "app_settings"
         }
         return WorkspaceStackDiagnosticContext(

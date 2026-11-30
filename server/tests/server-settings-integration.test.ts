@@ -74,6 +74,43 @@ describe("settings through a running server", () => {
     });
   }, 30_000);
 
+  it("lists Server Metrics in the server menu only while sampling is on, and tells apps when that flips", async () => {
+    const listed = async () => {
+      const info = (await (await request("GET", "/server/info")).json()) as Record<
+        "sidebar" | "serverMenu",
+        { id: string }[]
+      >;
+      return {
+        sidebar: info.sidebar.map((e) => e.id),
+        serverMenu: info.serverMenu.map((e) => e.id),
+      };
+    };
+    // The first read starts the plugins' load: Usage is listed once they have loaded.
+    await vi.waitFor(async () => expect((await listed()).serverMenu).toEqual(["oppi.usage"]), {
+      timeout: 20_000,
+      interval: 100,
+    });
+
+    const events = await openAppEvents();
+    try {
+      await request("PUT", "/server/metrics/settings", { enabled: true });
+      await events.next("features_changed");
+      expect((await listed()).serverMenu).toEqual(["oppi.usage", "oppi.server-metrics"]);
+      // A save that changes nothing tells nobody.
+      await request("PUT", "/server/metrics/settings", { enabled: true });
+      await request("PUT", "/server/metrics/settings", { enabled: false });
+      await events.next("features_changed");
+      expect(events.count("features_changed")).toBe(2);
+      const off = await listed();
+      expect(off.serverMenu).toEqual(["oppi.usage"]);
+      // Never in `sidebar`, which an app from before placements lists whole.
+      expect(off.sidebar).not.toContain("oppi.usage");
+      expect(off.sidebar).not.toContain("oppi.server-metrics");
+    } finally {
+      events.close();
+    }
+  }, 40_000);
+
   it("turns durable sessions off and on for the running server with one save each", async () => {
     const defaultEngine = async () =>
       (
@@ -103,6 +140,12 @@ describe("settings through a running server", () => {
     const info = async () =>
       ((await (await request("GET", "/server/info")).json()) as { features: unknown }).features;
     expect(await info()).toEqual(SERVER_FEATURE_DEFAULTS);
+    // The first read starts the plugins' load, whose end apps hear too: let it end first.
+    await vi.waitFor(
+      async () =>
+        expect(await (await request("GET", "/server/info")).json()).toHaveProperty("serverMenu"),
+      { timeout: 20_000, interval: 100 },
+    );
 
     const events = await openAppEvents();
     try {

@@ -102,7 +102,7 @@ class FakeSocket extends EventEmitter {
 
 function connect() {
   const mux = new ScreensStreamMux({
-    screens: async () => host.screens(),
+    views: async () => host.views(),
     features: () => SERVER_FEATURE_PRESETS.all,
     workspaceExists: () => true,
   });

@@ -108,7 +108,9 @@ final class ServerCatalogServerRowCell: UICollectionViewListCell {
 /// The menu a catalog list's server row opens (`ServerCatalogServerRowCell`):
 /// every paired server, the shown one checked, each titled with its name and,
 /// unless connected, its connection state ("Name — state", the state also the
-/// action's accessibility value); then Usage for the shown server. Choosing a
+/// action's accessibility value); then the shown server's own pages from its server
+/// menu: every view it lists there (Usage, Server Metrics while sampling is on), or
+/// the app's own Usage for a server that lists none. Choosing a
 /// server asks for its lock, then makes it the window's once its connection
 /// is ready. `ServerSwitchMenu` owns the rows; the menu is rebuilt each time it
 /// opens, so it lists current states.
@@ -131,12 +133,19 @@ enum ServerCatalogServerMenu {
                 currentServerId: shown,
                 extras: {
                     guard let shown else { return [] }
-                    let usage = HostSwitcherDestination.usage
-                    let action = UIAction(title: usage.menuTitle, image: UIImage(systemName: usage.systemImage)) { _ in
-                        navigation.open(.serverJob(usage, serverId: shown))
+                    // The server's own pages from its menu (Usage, and what else it lists there),
+                    // without Model Providers and Server Settings.
+                    let pages = HostSwitcherDestination.menuItems(
+                        serverMenu: coordinator.connectionOrStandIn(for: shown).serverCapabilities?.pluginServerMenu
+                    ).filter { $0 != .modelProviders && $0 != .serverSettings }
+                    let actions = pages.map { page in
+                        let action = UIAction(title: page.menuTitle, image: UIImage(systemName: page.systemImage)) { _ in
+                            navigation.open(.serverJob(page, serverId: shown))
+                        }
+                        action.accessibilityIdentifier = page.accessibilityIdentifier
+                        return action
                     }
-                    action.accessibilityIdentifier = usage.accessibilityIdentifier
-                    return [UIMenu(options: .displayInline, children: [action])]
+                    return [UIMenu(options: .displayInline, children: actions)]
                 },
                 activate: { server in
                     Task { @MainActor in

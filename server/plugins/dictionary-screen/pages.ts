@@ -1,29 +1,10 @@
-// The Dictation Dictionary screen's pages, drawn from the server's two kinds of list: All
-// Workspaces, and one host workspace's own. Pure: the facet (`server.ts`) reads the lists and
-// writes these into each page's document; tests read them directly.
+// The Dictation Dictionary view's pages, drawn from the server's two kinds of list: All
+// Workspaces, and one host workspace's own. Pure: the view (`server.ts`) reads the lists and
+// draws these; tests read them directly.
 import { createHash } from "node:crypto";
-import type {
-  ScreenPage,
-  ScreenRow,
-  ScreenSection,
-  ScreenSidebarEntry,
-} from "../../src/types/screens.js";
+import type { ScreenPage, ScreenRow, ScreenSection } from "oppi/v1";
 
 export const DICTIONARY_SCREEN_ID = "oppi.dictionary";
-
-/**
- * Listed in Settings, not the sidebar: Server Settings has the All Workspaces list, Workspace
- * Settings adds that workspace's own, and App Settings › Voice & Dictation opens the window's
- * server's.
- */
-export const DICTIONARY_ENTRY: ScreenSidebarEntry = {
-  id: DICTIONARY_SCREEN_ID,
-  title: "Dictation Dictionary",
-  icon: "text.book.closed",
-  order: 90,
-  scopes: ["server", "workspace"],
-  settings: { topic: "voice" },
-};
 
 /** The limits a take's selection keeps (`dictation-types.ts`); the store enforces the first two. */
 const MAX_PHRASES = 100;
