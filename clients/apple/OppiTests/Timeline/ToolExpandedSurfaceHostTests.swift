@@ -1591,6 +1591,42 @@ struct ToolExpandedSurfaceHostTests {
         #expect(FileManager.default.fileExists(atPath: outputURL.path))
     }
 
+    /// A WKWebView costs milliseconds of main-thread time per row (far more on
+    /// WebKit's first start), so raster previews must not build one.
+    @Test func rasterReadMediaPreviewNeverBuildsAWebRenderer() async throws {
+        let preview = NativeExpandedInlineImageView(maxPixelSize: 1_600)
+        #expect(firstToolSubview(ofType: AnimatedImageWebContainerView.self, in: preview) == nil)
+
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 900))
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(preview)
+        NSLayoutConstraint.activate([
+            preview.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            preview.topAnchor.constraint(equalTo: container.topAnchor),
+        ])
+        let imageData = try #require(makeTallReadToolTestImage().pngData())
+        preview.apply(
+            attachment: ToolPresentationBuilder.ToolMediaAttachment(
+                kind: "image",
+                id: "att-raster-no-web",
+                mimeType: "image/png",
+                fileName: "raster.png",
+                sizeBytes: imageData.count,
+                width: 80,
+                height: 220
+            ),
+            fetcher: { _ in imageData }
+        )
+
+        let decoded = await waitForTimelineCondition(timeoutMs: 1_000) { @MainActor in
+            container.layoutIfNeeded()
+            return readMediaContentImageView(in: preview) != nil
+        }
+        #expect(decoded)
+        #expect(firstToolSubview(ofType: AnimatedImageWebContainerView.self, in: preview) == nil)
+    }
+
     @Test func svgReadMediaPreviewUsesSingleTapFullscreenActivation() async throws {
         let preview = NativeExpandedInlineImageView(maxPixelSize: 1_600)
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 260))

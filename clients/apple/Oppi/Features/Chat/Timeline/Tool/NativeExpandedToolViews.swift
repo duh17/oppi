@@ -991,7 +991,10 @@ final class NativeExpandedInlineImageView: UIView {
         )
     }
 
-    private let animatedImageView = AnimatedImageWebContainerView()
+    /// The web renderer for SVG and other web-rendered images, built on first
+    /// use: a WKWebView with its own data store costs milliseconds of main-thread
+    /// time (far more on WebKit's first start), and raster rows never show it.
+    private var animatedImageView: AnimatedImageWebContainerView?
     private let animatedRasterPlayback = InlineAnimatedRasterPlayback()
 
     private static func validateAttachmentData(
@@ -1170,7 +1173,7 @@ final class NativeExpandedInlineImageView: UIView {
             animatedRasterPlayback.stop()
             return
         }
-        if animatedImageView.isHidden, let data = previewData {
+        if animatedImageView?.isHidden ?? true, let data = previewData {
             animatedRasterPlayback.start(data: data, imageView: imageView, maxPixelSize: maxPixelSize)
         }
     }
@@ -1180,7 +1183,7 @@ final class NativeExpandedInlineImageView: UIView {
         animatedRasterPlayback.stop()
         imageView.image = nil
         imageView.isHidden = false
-        animatedImageView.isHidden = true
+        animatedImageView?.isHidden = true
         placeholder.isHidden = false
         placeholder.startAnimating()
         failureLabel.isHidden = true
@@ -1257,10 +1260,6 @@ final class NativeExpandedInlineImageView: UIView {
         imageView.isUserInteractionEnabled = true
         addSubview(imageView)
 
-        animatedImageView.translatesAutoresizingMaskIntoConstraints = false
-        animatedImageView.isHidden = true
-        addSubview(animatedImageView)
-
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholder)
 
@@ -1288,10 +1287,6 @@ final class NativeExpandedInlineImageView: UIView {
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
             imageView.topAnchor.constraint(equalTo: topAnchor),
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            animatedImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            animatedImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            animatedImageView.topAnchor.constraint(equalTo: topAnchor),
-            animatedImageView.bottomAnchor.constraint(equalTo: bottomAnchor),
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
             failureLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -1308,11 +1303,26 @@ final class NativeExpandedInlineImageView: UIView {
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         imageView.addGestureRecognizer(tap)
+    }
 
+    private func makeAnimatedImageViewIfNeeded() -> AnimatedImageWebContainerView {
+        if let animatedImageView { return animatedImageView }
+        let view = AnimatedImageWebContainerView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        // Directly above the raster image view, below the spinner and labels.
+        insertSubview(view, aboveSubview: imageView)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
         let animatedTap = UITapGestureRecognizer(target: self, action: #selector(handleAnimatedImageTap))
         animatedTap.numberOfTapsRequired = 1
-        animatedImageView.addGestureRecognizer(animatedTap)
-        animatedImageView.isUserInteractionEnabled = true
+        view.addGestureRecognizer(animatedTap)
+        view.isUserInteractionEnabled = true
+        animatedImageView = view
+        return view
     }
 
     private func updatePreviewHeightIfNeeded() {
@@ -1383,7 +1393,7 @@ final class NativeExpandedInlineImageView: UIView {
         aspectRatio: CGFloat?
     ) {
         imageView.isHidden = false
-        animatedImageView.isHidden = true
+        animatedImageView?.isHidden = true
         placeholder.stopAnimating()
         placeholder.isHidden = true
         failureLabel.isHidden = true
@@ -1405,7 +1415,7 @@ final class NativeExpandedInlineImageView: UIView {
         animatedRasterPlayback.stop()
         imageView.image = image
         imageView.isHidden = false
-        animatedImageView.isHidden = true
+        animatedImageView?.isHidden = true
         placeholder.stopAnimating()
         placeholder.isHidden = true
         failureLabel.isHidden = image != nil
@@ -1438,6 +1448,7 @@ final class NativeExpandedInlineImageView: UIView {
     ) {
         imageView.image = nil
         imageView.isHidden = true
+        let animatedImageView = makeAnimatedImageViewIfNeeded()
         animatedImageView.isHidden = false
         animatedImageView.apply(dataURLString: dataURLString)
         placeholder.stopAnimating()
@@ -1459,7 +1470,7 @@ final class NativeExpandedInlineImageView: UIView {
     }
 
     @objc private func handleTap() {
-        if let data = previewData, let mimeType = previewMimeType, animatedImageView.isHidden {
+        if let data = previewData, let mimeType = previewMimeType, animatedImageView?.isHidden ?? true {
             if ChatReaderOpenLookup.open(.imageData(data, mimeType: mimeType), from: self) {
                 return
             }
