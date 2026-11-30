@@ -21,7 +21,7 @@ This package implements relay API v1.
 | --- | --- | --- |
 | Device registration | APNs token, sandbox or production, App Attest attestation, your device's IP address | Token, environment, App Attest public key and counter, `SHA-256` of the registration secret |
 | Send permissions | — | Permission ID and `SHA-256` of its secret, up to 16 per registration |
-| Each push | Server IP address, time, a 641-byte envelope it cannot open, an optional collapse ID | Daily and per-minute alert counts |
+| Each push | Server IP address, time, an envelope it cannot open (641 bytes, or 1,729 for the post-quantum suite), an optional collapse ID | Daily and per-minute alert counts |
 | Live Activity state | Your device's IP address, push-to-start token; per server with a card on, the permission ID allowed to drive it, a random slot, the card's update token, and whether you dismissed it | These tokens, slots, and permission IDs, when each update token arrived, and which dismissed cards a server has ended since |
 | Each Live Activity push | Server IP address, time, `start`/`update`/`end`, the running and needs-you counts | Daily and per-minute Live Activity counts |
 

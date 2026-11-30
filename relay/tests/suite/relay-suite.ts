@@ -334,22 +334,52 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
       expect(Number(sent?.headers["apns-expiration"])).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) + 3590);
     });
 
-    it("relays an envelope sealed with either suite byte", async () => {
-      // A push sealed before the server moved to AES-256-GCM must still reach the phone.
+    it("relays each suite's envelope at that suite's length", async () => {
+      // 0x01 was sealed before the server moved to AES-256-GCM and must still reach the phone;
+      // 0x03 is the X-Wing suite, whose push body (collapse ID and TTL included) is the largest.
       const sendToken = await mintSendToken(harness, await registerUnattested(harness));
-      for (const suite of [0x01, 0x02]) {
-        const res = await call(harness, "POST", "/v1/push", { bearer: sendToken, body: { envelope: fakeEnvelope(suite) } });
-        expect(res.status).toBe(200);
+      for (const [suite, length] of [[0x01, 641], [0x02, 641], [0x03, 1729]] as const) {
+        const envelope = fakeEnvelope(suite, length);
+        const response = await call(harness, "POST", "/v1/push", {
+          bearer: sendToken,
+          body: { envelope, collapseId: "c".repeat(22), ttl: 3600 },
+        });
+        expect(response, `suite ${suite}`).toMatchObject({ status: 200, json: { ok: true } });
+        expect(JSON.parse(harness.apnsRequests.at(-1)?.payload ?? "{}").e).toBe(envelope);
       }
+      expect(harness.apnsRequests).toHaveLength(3);
     });
 
-    it("accepts only exact v1 envelopes and known fields", async () => {
+    it("refuses an envelope at another suite's length, of an unknown suite, or not base64url", async () => {
+      const sendToken = await mintSendToken(harness, await registerUnattested(harness));
+      const push = (envelope: string) => call(harness, "POST", "/v1/push", { bearer: sendToken, body: { envelope } });
+      const size = { status: 413, json: { error: "envelope_size" } };
+      const bad = { status: 400, json: { error: "bad_envelope" } };
+      // A known suite byte at the other suite's length.
+      for (const [suite, length] of [[0x01, 1729], [0x02, 1729], [0x03, 641]] as const) {
+        expect(await push(fakeEnvelope(suite, length)), `suite ${suite}, ${length} bytes`).toMatchObject(size);
+      }
+      // A string no suite has the length of: one byte either side of each, empty, and an unknown
+      // suite byte too (length is checked first).
+      for (const [suite, length] of [[0x02, 640], [0x02, 642], [0x03, 1728], [0x03, 1730], [0x04, 700]] as const) {
+        expect(await push(fakeEnvelope(suite, length)), `suite ${suite}, ${length} bytes`).toMatchObject(size);
+      }
+      expect(await push("")).toMatchObject(size);
+      // A suite byte the relay does not know, at either length.
+      for (const suite of [0x00, 0x04, 0xff]) {
+        for (const length of [641, 1729]) {
+          expect(await push(fakeEnvelope(suite, length)), `suite ${suite}, ${length} bytes`).toMatchObject(bad);
+        }
+      }
+      // The right number of characters, but not all base64url.
+      expect(await push(`+${fakeEnvelope(0x02, 641).slice(1)}`)).toMatchObject(bad);
+      expect(await push(`${fakeEnvelope(0x03, 1729).slice(0, -1)}=`)).toMatchObject(bad);
+      expect(harness.apnsRequests).toHaveLength(0);
+    });
+
+    it("accepts only known fields", async () => {
       const sendToken = await mintSendToken(harness, await registerUnattested(harness));
       const push = (body: unknown) => call(harness, "POST", "/v1/push", { bearer: sendToken, body });
-      expect((await push({ envelope: fakeEnvelope(0x02, 642) })).json.error).toBe("envelope_size");
-      expect((await push({ envelope: fakeEnvelope(0x02, 640) })).json.error).toBe("envelope_size");
-      expect((await push({ envelope: fakeEnvelope(0x03) })).json.error).toBe("bad_envelope");
-      expect((await push({ envelope: `+${fakeEnvelope().slice(1)}` })).json.error).toBe("bad_envelope");
       expect((await push({ envelope: fakeEnvelope(), title: "plaintext" })).json.error).toBe("unknown_field");
       expect((await push({ envelope: fakeEnvelope(), ttl: 3601 })).status).toBe(400);
       expect((await push({ envelope: fakeEnvelope(), collapseId: "session-1" })).status).toBe(400);

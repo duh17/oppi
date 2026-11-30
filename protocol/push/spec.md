@@ -53,45 +53,72 @@ device.
 
 All lengths are bytes. Base64url is RFC 4648 §5 without padding.
 
+Byte 0, `version`, names the HPKE suite (2.1). The suite fixes the length of `enc`, and with
+it the envelope's layout and length:
+
+| `version` | KEM, AEAD | `enc` | Envelope | Base64url |
+| --- | --- | --- | --- | --- |
+| `0x01` | X25519, ChaCha20-Poly1305 | 32 | **641** | **855** |
+| `0x02` | X25519, AES-256-GCM | 32 | **641** | **855** |
+| `0x03` | X-Wing, AES-256-GCM | 1,120 | **1,729** | **2,306** |
+
 | Offset | Length | Field |
 | --- | --- | --- |
-| 0 | 1 | `version`, which names the AEAD suite: `0x01` ChaCha20-Poly1305, `0x02` AES-256-GCM |
+| 0 | 1 | `version` |
 | 1 | 16 | `kid` |
-| 17 | 32 | `enc`: HPKE encapsulated key (the sender's ephemeral X25519 public key) |
-| 49 | 528 | `ct`: HPKE ciphertext of the 512-byte padded plaintext plus a 16-byte tag |
-| 577 | 64 | `sig`: Ed25519 signature |
+| 17 | 32, or 1,120 for `0x03` | `enc`: HPKE encapsulated key (2.1) |
+| 49, or 1,137 for `0x03` | 528 | `ct`: HPKE ciphertext of the 512-byte padded plaintext plus a 16-byte tag |
+| 577, or 1,665 for `0x03` | 64 | `sig`: Ed25519 signature |
 
-Total: **641 bytes**, **855** base64url characters. Every v1 envelope has exactly this
-length, so size reveals nothing about content. Both suites append a 16-byte tag, so the
-layout and the length are the same whichever one sealed the envelope; the signature covers
-`version`, so nothing on the way can swap the suite.
+Every envelope of a suite has exactly that suite's length, so size reveals nothing about
+content; it tells only the suite, which byte 0 already shows. Both AEADs append a 16-byte
+tag, so `0x01` and `0x02` share one layout; the signature covers `version`, so nothing on the
+way can swap the suite.
+
+`0x03` is defined so that relays carry it (3.2) before anything uses it: no server seals it
+and no app opens it yet.
 
 ### 2.1 Encryption
 
 HPKE (RFC 9180) base mode, single shot, with the ciphersuite `version` names:
 
-- KEM: DHKEM(X25519, HKDF-SHA256), `0x0020`.
+- KEM: DHKEM(X25519, HKDF-SHA256) `0x0020` for `version` `0x01` and `0x02`; X-Wing
+  (ML-KEM-768 with X25519) `0x647a` for `0x03`.
 - KDF: HKDF-SHA256, `0x0001`.
-- AEAD: ChaCha20-Poly1305 `0x0003` for `version` `0x01`, AES-256-GCM `0x0002` for `version`
-  `0x02`.
+- AEAD: ChaCha20-Poly1305 `0x0003` for `version` `0x01`, AES-256-GCM `0x0002` for `0x02`
+  and `0x03`.
 
 The server seals AES-256-GCM only: Bun's `node:crypto` has `aes-256-gcm` and no
-ChaCha20-Poly1305, so the server's suite cannot be the other one. The app opens both, so an
-app and a server that drifted apart still read each other's pushes: envelopes sealed before
-the switch are `0x01`. CryptoKit spells `0x01`
+ChaCha20-Poly1305, so the server's suite cannot be the other one. The app opens `0x01` and
+`0x02`, so an app and a server that drifted apart still read each other's pushes: envelopes
+sealed before the switch are `0x01`. CryptoKit spells `0x01`
 `HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`, and `0x02` has no named constant there:
-`HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)`. The
-push public key is the raw 32-byte X25519 key
+`HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)`. For
+both, the push public key is the raw 32-byte X25519 key
 (`Curve25519.KeyAgreement.PublicKey.rawRepresentation`). Both ends reject an all-zero X25519
 shared secret (RFC 9180 §7.1.4).
+
+X-Wing (`0x03`) is `draft-connolly-cfrg-xwing-kem-11`, which `draft-ietf-hpke-pq-05` names
+`MLKEM768-X25519` under the same KEM id. The recipient key is the raw 1,216-byte X-Wing
+public key: the ML-KEM-768 encapsulation key (1,184 bytes), then the X25519 key (32).
+CryptoKit spells the suite `HPKE.Ciphersuite.XWingMLKEM768X25519_SHA256_AES_GCM_256` and the
+key `XWingMLKEM768X25519.PublicKey.rawRepresentation`. `enc` is the X-Wing ciphertext: the
+ML-KEM-768 ciphertext (1,088 bytes), then the sender's ephemeral X25519 public key (32).
+X-Wing is not a DHKEM: its shared secret is the HPKE shared secret, with no
+`ExtractAndExpand` step. `kid` is the first 16 bytes of `SHA-256` of the 1,216-byte key.
+`0x03` pins the bytes of those drafts; a final RFC with other bytes would get a new
+`version`.
+
+Every suite uses the same `info` and `aad`:
 
 - `info` = UTF-8 `oppi-push-envelope-v1`
 - `aad` = envelope bytes `[0, 17)` (`version || kid`)
 
 ### 2.2 Signature
 
-`sig` = Ed25519 over UTF-8 `oppi-push-envelope-v1-sig`, one `0x00` byte, then envelope
-bytes `[0, 577)`. The signature covers the version, `kid`, `enc`, and `ct`.
+`sig` = Ed25519 over UTF-8 `oppi-push-envelope-v1-sig`, one `0x00` byte, then every envelope
+byte before `sig`: `[0, 577)`, or `[0, 1665)` for `0x03`. The signature covers the version,
+`kid`, `enc`, and `ct`.
 
 ### 2.3 Padded plaintext
 
@@ -331,12 +358,15 @@ was revoked, or its registration was deleted.
 **`POST /v1/push`**
 
 ```json
-{ "envelope": "<855 base64url chars>", "collapseId": "<22 base64url chars>", "ttl": 3600 }
+{ "envelope": "<855 or 2,306 base64url chars>", "collapseId": "<22 base64url chars>", "ttl": 3600 }
 ```
 
-- `envelope`: required; must decode to exactly 641 bytes starting with `0x01` or `0x02`
-  (`413 envelope_size` otherwise, `400 bad_envelope` for another byte or the wrong
-  alphabet). The relay does not and cannot open it.
+- `envelope`: required; a whole envelope (§2), at the length its `version` byte names: 641
+  bytes (855 characters) for `0x01` and `0x02`, 1,729 (2,306) for `0x03`. The relay checks,
+  in order, that the string is 855 or 2,306 characters (`413 envelope_size`), that it is
+  base64url (`400 bad_envelope`), that `version` is one of those three (`400
+  bad_envelope`), and that the envelope has that suite's length (`413 envelope_size`). The
+  relay does not and cannot open it.
 - `collapseId`: optional; keyed hash chosen by the server (§5).
 - `ttl`: optional seconds, 0-3600, default 3600.
 

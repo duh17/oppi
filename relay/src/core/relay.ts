@@ -37,14 +37,22 @@ import {
 } from "./store.js";
 import { parseCertificate, pemToDer, type Certificate } from "./x509.js";
 
-export const ENVELOPE_BYTES = 641;
-export const ENVELOPE_BASE64URL_LENGTH = 855;
 /**
- * Byte 0 names the envelope's HPKE AEAD suite (protocol/push/spec.md §2.1): 0x01
- * ChaCha20-Poly1305, 0x02 AES-256-GCM. Both tags are 16 bytes, so the size never varies. The
- * relay knows the bytes and not their meaning, and cannot open either.
+ * Byte 0 names the envelope's HPKE suite (protocol/push/spec.md §2), and each suite has one
+ * exact length: 0x01 (X25519, ChaCha20-Poly1305) and 0x02 (X25519, AES-256-GCM) 641 bytes,
+ * 0x03 (X-Wing, AES-256-GCM) 1,729, its 1,120-byte `enc` in place of 32. The relay knows the
+ * bytes and lengths, not their meaning, and cannot open any of them.
  */
-const ENVELOPE_SUITE_BYTES: ReadonlySet<number> = new Set([0x01, 0x02]);
+const ENVELOPE_BYTES_BY_SUITE: ReadonlyMap<number, number> = new Map([
+  [0x01, 641],
+  [0x02, 641],
+  [0x03, 1729],
+]);
+/** Unpadded base64url: 855 and 2,306 characters. */
+const ENVELOPE_BASE64URL_LENGTHS: ReadonlySet<number> = new Set(
+  [...ENVELOPE_BYTES_BY_SUITE.values()].map((bytes) => Math.ceil((bytes * 4) / 3)),
+);
+/** Holds the largest envelope's push body (about 2,370 bytes) with room to spare. */
 const MAX_BODY_BYTES = 8 * 1024;
 const MAX_TTL_SECONDS = 3600;
 /** Pushes one client address may send a minute, before any send token is looked up. */
@@ -519,15 +527,15 @@ export function createRelayHandler(deps: RelayDeps): (
     ) {
       throw new HttpError(400, "bad_request");
     }
-    // Shape only: exact length and a known suite byte. The relay cannot open the envelope.
-    if (envelope.length !== ENVELOPE_BASE64URL_LENGTH) throw new HttpError(413, "envelope_size");
+    // Shape only, in the spec's order (§3.2): a suite's length, base64url, a known suite byte,
+    // and that suite's own length. The relay cannot open the envelope.
+    if (!ENVELOPE_BASE64URL_LENGTHS.has(envelope.length)) throw new HttpError(413, "envelope_size");
     const envelopeBytes = base64urlDecode(envelope);
     if (!envelopeBytes) throw new HttpError(400, "bad_envelope");
-    if (envelopeBytes.length !== ENVELOPE_BYTES) throw new HttpError(413, "envelope_size");
     const suite = envelopeBytes[0];
-    if (suite === undefined || !ENVELOPE_SUITE_BYTES.has(suite)) {
-      throw new HttpError(400, "bad_envelope");
-    }
+    const suiteLength = suite === undefined ? undefined : ENVELOPE_BYTES_BY_SUITE.get(suite);
+    if (suiteLength === undefined) throw new HttpError(400, "bad_envelope");
+    if (envelopeBytes.length !== suiteLength) throw new HttpError(413, "envelope_size");
 
     const authorization = await store.authorizePush(
       token.registrationId,
