@@ -664,7 +664,7 @@ struct MermaidSemanticSelectionTests {
         #expect(view.debugChooserTitlesForTesting == ["Cats · slice 1", "Cats · slice 2"] || view.debugChooserTitlesForTesting == ["Cats · slice 2", "Cats · slice 1"])
     }
 
-    @Test func curvedDiamondEdgeUsesTheDrawnQuadraticForHits() throws {
+    @Test func curvedDiamondEdgeUsesTheDrawnCubicForHits() throws {
         let source = """
         flowchart TD
         A{Decision} --> B[Left]
@@ -674,45 +674,59 @@ struct MermaidSemanticSelectionTests {
         let curved = try #require(map.regions.first { region in
             guard case .strokedPath(let path, _) = region.geometry else { return false }
             return path.elements.contains { element in
-                if case .quad = element { return true }
+                if case .curve = element { return true }
                 return false
             }
         })
         guard case .strokedPath(let path, _) = curved.geometry,
               path.elements.count >= 2,
               case .move(let start) = path.elements[0],
-              case .quad(let end, let control) = path.elements[1] else {
-            Issue.record("Expected one quadratic semantic edge path")
+              case .curve(let end, let control1, let control2) = path.elements[1] else {
+            Issue.record("Expected one cubic semantic edge path")
             return
+        }
+        func cubic(_ t: CGFloat) -> CGPoint {
+            let u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            return CGPoint(
+                x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                y: a * start.y + b * control1.y + c * control2.y + d * end.y
+            )
+        }
+        let samples = (0...200).map { cubic(CGFloat($0) / 200) }
+        func distanceToCurve(_ point: CGPoint) -> CGFloat {
+            samples.map { hypot($0.x - point.x, $0.y - point.y) }.min() ?? .infinity
+        }
+        func hits(_ point: CGPoint, tolerance: CGFloat) -> Bool {
+            map.hitTest(point: point, tolerance: tolerance).targets.map(\.id).contains(curved.targetID)
         }
         let highZoomTolerance = SemanticCoordinateTransform.layoutTolerance(screenTolerance: 8, zoomScale: 4)
         for t in [CGFloat(0.2), 0.5, 0.8] {
-            let oneMinusT = 1 - t
-            let point = CGPoint(
-                x: oneMinusT * oneMinusT * start.x + 2 * oneMinusT * t * control.x + t * t * end.x,
-                y: oneMinusT * oneMinusT * start.y + 2 * oneMinusT * t * control.y + t * t * end.y
-            )
-            #expect(map.hitTest(point: point, tolerance: highZoomTolerance).targets.map(\.id).contains(curved.targetID))
+            #expect(hits(cubic(t), tolerance: highZoomTolerance), "t=\(t) on the drawn cubic is a hit")
         }
-        #expect(
-            map.hitTest(point: control, tolerance: highZoomTolerance).targets.map(\.id).contains(curved.targetID) == false,
-            "The control-polygon corner is not painted by the quadratic"
-        )
-        let curveMid = CGPoint(
-            x: start.x * 0.25 + control.x * 0.5 + end.x * 0.25,
-            y: start.y * 0.25 + control.y * 0.5 + end.y * 0.25
-        )
-        let chordMid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        let interior = CGPoint(
-            x: (curveMid.x + chordMid.x) / 2,
-            y: (curveMid.y + chordMid.y) / 2
-        )
-        let distanceToCurve = hypot(interior.x - curveMid.x, interior.y - curveMid.y)
-        #expect(distanceToCurve > 4, "Quadratic is too flat to prove a chord-interior miss")
-        #expect(
-            map.hitTest(point: interior, tolerance: 0).targets.map(\.id).contains(curved.targetID) == false,
-            "The unpainted region between the quadratic and its chord is not a hit"
-        )
+        for control in [control1, control2] {
+            #expect(distanceToCurve(control) > highZoomTolerance + 4, "Cubic is too flat to prove a control-point miss")
+            #expect(
+                hits(control, tolerance: highZoomTolerance) == false,
+                "A control-polygon corner is not painted by the cubic"
+            )
+        }
+        // The chord point opposite the S's widest bulge: a straight-chord
+        // approximation would paint it, the drawn cubic does not.
+        let chord = CGPoint(x: end.x - start.x, y: end.y - start.y)
+        let chordLength = hypot(chord.x, chord.y)
+        func chordFoot(_ point: CGPoint) -> CGPoint {
+            let along = ((point.x - start.x) * chord.x + (point.y - start.y) * chord.y) / (chordLength * chordLength)
+            return CGPoint(x: start.x + along * chord.x, y: start.y + along * chord.y)
+        }
+        let bulge = try #require(samples.max { a, b in
+            let footA = chordFoot(a), footB = chordFoot(b)
+            return hypot(a.x - footA.x, a.y - footA.y) < hypot(b.x - footB.x, b.y - footB.y)
+        })
+        let foot = chordFoot(bulge)
+        #expect(distanceToCurve(foot) > 3, "Cubic is too flat to prove a chord miss: \(distanceToCurve(foot))")
+        #expect(hits(bulge, tolerance: 0), "The cubic's widest bulge is painted")
+        #expect(hits(foot, tolerance: 0) == false, "The undrawn chord is not a hit")
     }
 
     @Test func sequenceMessageLabelUsesActivationAdjustedMidpoint() throws {

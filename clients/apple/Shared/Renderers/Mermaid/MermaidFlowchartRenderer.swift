@@ -322,7 +322,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
     /// than `maxWidth`, tries variants ranked least change first:
     ///
     /// 1. Tighter node, rank, and subgraph spacing.
-    /// 2. Tighter spacing plus narrower label wrapping.
+    /// 2. Tighter spacing plus narrower edge labels, and node text wrapped
+    ///    down to its phone floor (`wrapFlowNodeLabel`).
     /// 3. Below `directionBreakpoint`, turn a left-to-right root to run top to
     ///    bottom, along with any left-to-right subgraph that is too wide alone
     ///    (other subgraph directions stay as written), then the turned
@@ -891,10 +892,14 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             let points = path.points.map { CGPoint(x: $0.x + offset.x, y: $0.y + offset.y) }
             let width = edgeStrokeWidth(style: style, styleProperties: styleProperties)
             let geometry: SemanticGeometry
-            if points.count == 3,
-               !isAxisAligned(points[0], points[1]) || !isAxisAligned(points[1], points[2]) {
+            if path.isCubic {
                 geometry = .strokedPath(
-                    SemanticPath(cgPath: edgeDrawingPath(points)),
+                    SemanticPath(cgPath: edgeDrawingPath(GraphLayoutEdgePath(
+                        from: path.from,
+                        to: path.to,
+                        points: points,
+                        isCubic: true
+                    ))),
                     strokeWidth: width
                 )
             } else {
@@ -994,18 +999,18 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         fontSize * (fit.narrowLabels ? 7 : 12)
     }
 
-    /// Phone-first node text: wrap near 160pt (140pt in diamonds) at 14pt,
-    /// or near 100pt when fitting a narrow width. A longer single identifier
-    /// widens the box up to twice that before it is broken mid-word.
+    /// Phone-first node text: wrap near 160pt (140pt in diamonds) at 14pt.
+    /// Fitting a narrow width wraps it no tighter than 140pt: a chart that
+    /// still overflows turns or shows smaller instead of stacking a few words
+    /// per line in a tall, narrow box. A longer single identifier widens the
+    /// box up to twice that before it is broken mid-word.
     private func wrapFlowNodeLabel(
         _ label: String,
         shape: FlowNodeShape,
         font: CTFont,
         fontSize: CGFloat
     ) -> String {
-        let budget = fit.narrowLabels
-            ? (shape == .diamond ? fontSize * 6 : fontSize * 7)
-            : (shape == .diamond ? fontSize * 10 : fontSize * 11.5)
+        let budget = shape == .diamond || fit.narrowLabels ? fontSize * 10 : fontSize * 11.5
         let widestWord = label.split(whereSeparator: \.isWhitespace)
             .map { MermaidTextUtils.measureText(String($0), font: font, fontSize: fontSize).width }
             .max() ?? 0
@@ -1507,7 +1512,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                 label,
                 path: path,
                 fontSize: fontSize,
-                among: labelPeers()
+                among: labelPeers(),
+                clearOf: Array(positions.values)
             ) {
                 acceptedLabelRects.append(labelLayout.rect)
             }
@@ -1555,6 +1561,7 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                 label: label,
                 fontSize: fontSize,
                 nodeObstacles: nodeObstacles(for: edge),
+                nodeRects: Array(positions.values),
                 acceptedLabelRects: acceptedLabelRects,
                 acceptedArrowRects: acceptedArrowRects,
                 among: labelPeers()
@@ -1623,16 +1630,44 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                     continue
                 }
             }
-            let usesOccupied = pathUsesOccupiedSegment(fallback.points, usage: occupiedSegments)
+            // An end on a diamond's slanted side lies inside the diamond's
+            // box, which is then no obstacle to its own edge. A reroute runs
+            // between the points where the flow crosses those boxes, and the
+            // edge keeps its straight stretch along the flow inside them.
+            let start = fallback.points[0]
+            let end = fallback.points[fallback.points.count - 1]
+            let fromBox = positions[edge.from].flatMap { obstacleContainsInteriorPoint($0, point: start) ? $0 : nil }
+            let toBox = positions[edge.to].flatMap { obstacleContainsInteriorPoint($0, point: end) ? $0 : nil }
+            let fallbackInk = inkPolyline(fallback)
+            let fallbackObstacles = obstacles.filter { $0 != fromBox && $0 != toBox }
+            let usesOccupied = pathUsesOccupiedSegment(fallbackInk, usage: occupiedSegments)
             let needsParallelLane = (parallelOrdinal > 0 && usesOccupied) || usesOccupied
-            let needsReroute = pathIntersectsObstacles(fallback.points, obstacles: obstacles)
+            let needsReroute = pathIntersectsObstacles(fallbackInk, obstacles: fallbackObstacles)
                 || needsParallelLane
             let sharedPenaltyMultiplier: CGFloat = needsParallelLane ? 6 : 0.5
-            let points: [CGPoint]
+            var routeStart = start
+            if let fromBox {
+                switch edgeDirection {
+                case .topToBottom: routeStart.y = fromBox.maxY
+                case .bottomToTop: routeStart.y = fromBox.minY
+                case .leftToRight: routeStart.x = fromBox.maxX
+                case .rightToLeft: routeStart.x = fromBox.minX
+                }
+            }
+            var routeEnd = end
+            if let toBox {
+                switch edgeDirection {
+                case .topToBottom: routeEnd.y = toBox.minY
+                case .bottomToTop: routeEnd.y = toBox.maxY
+                case .leftToRight: routeEnd.x = toBox.minX
+                case .rightToLeft: routeEnd.x = toBox.maxX
+                }
+            }
+            var points: [CGPoint]
             if needsReroute {
                 var routedPoints = obstacleAwareRoute(
-                    from: fallback.points[0],
-                    to: fallback.points[fallback.points.count - 1],
+                    from: routeStart,
+                    to: routeEnd,
                     direction: edgeDirection,
                     obstacles: obstacles,
                     occupiedSegments: occupiedSegments,
@@ -1644,8 +1679,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                 if let candidate = routedPoints,
                    pathIntersectsObstacles(candidate, obstacles: obstacles) {
                     routedPoints = obstacleAwareRoute(
-                        from: fallback.points[0],
-                        to: fallback.points[fallback.points.count - 1],
+                        from: routeStart,
+                        to: routeEnd,
                         direction: edgeDirection,
                         obstacles: obstacles,
                         occupiedSegments: occupiedSegments,
@@ -1660,8 +1695,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                    !pathIntersectsObstacles(routedPoints, obstacles: obstacles) {
                     points = routedPoints
                 } else if let perimeter = safePerimeterRoute(
-                    from: fallback.points[0],
-                    to: fallback.points[fallback.points.count - 1],
+                    from: routeStart,
+                    to: routeEnd,
                     direction: edgeDirection,
                     obstacles: obstacles,
                     clearance: clearance,
@@ -1673,18 +1708,24 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                     // unrelated content when both bounded routing lanes fail.
                     points = []
                 }
+                if !points.isEmpty, routeStart != start || routeEnd != end {
+                    points = simplifiedOrthogonalPath([start] + points + [end])
+                }
             } else {
                 points = fallback.points
             }
 
+            let path = GraphLayoutEdgePath(
+                from: edge.from,
+                to: edge.to,
+                points: points,
+                isCubic: !needsReroute && fallback.isCubic
+            )
             if !points.isEmpty {
-                rememberDecorations(
-                    path: GraphLayoutEdgePath(from: edge.from, to: edge.to, points: points),
-                    label: label
-                )
-                occupiedSegments.register(points)
+                rememberDecorations(path: path, label: label)
+                occupiedSegments.register(inkPolyline(path))
             }
-            routed[index] = GraphLayoutEdgePath(from: edge.from, to: edge.to, points: points)
+            routed[index] = path
         }
 
         return routed.enumerated().map { index, path in
@@ -1894,7 +1935,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         }
 
         func assignFanOut(from id: String, indexes: [Int]) {
-            guard let fromRect = positions[id] else { return }
+            // A diamond's branches each leave on their own (`diamondFlowExit`).
+            guard nodeShapes[id] != .diamond, let fromRect = positions[id] else { return }
             var buckets: [String: [Int]] = [:]
             for index in indexes {
                 guard index < edgeDirections.count, let toRect = positions[edges[index].to] else { continue }
@@ -1992,6 +2034,7 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         label: String?,
         fontSize: CGFloat,
         nodeObstacles: [CGRect],
+        nodeRects: [CGRect],
         acceptedLabelRects: [CGRect],
         acceptedArrowRects: [CGRect],
         among others: [GraphLayoutEdgePath]
@@ -2012,7 +2055,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             label,
             path: path,
             fontSize: fontSize,
-            among: others
+            among: others,
+            clearOf: nodeRects
         ) else {
             return false
         }
@@ -2440,10 +2484,6 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         }
     }
 
-    private func isAxisAligned(_ first: CGPoint, _ second: CGPoint) -> Bool {
-        abs(first.x - second.x) < 0.1 || abs(first.y - second.y) < 0.1
-    }
-
     private func pathUsesOccupiedSegment(
         _ points: [CGPoint],
         usage: RouteSegmentUsage
@@ -2667,6 +2707,102 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             case .left: return CGPoint(x: rect.minX, y: rect.midY)
             }
         }
+
+        /// Unit vector pointing out of the shape at this vertex.
+        var outward: CGVector {
+            switch self {
+            case .top: return CGVector(dx: 0, dy: -1)
+            case .right: return CGVector(dx: 1, dy: 0)
+            case .bottom: return CGVector(dx: 0, dy: 1)
+            case .left: return CGVector(dx: -1, dy: 0)
+            }
+        }
+    }
+
+    /// Unit vector of the flow: the way ranks advance.
+    private func flowVector(_ direction: GraphLayoutDirection) -> CGVector {
+        switch direction {
+        case .topToBottom: return CGVector(dx: 0, dy: 1)
+        case .bottomToTop: return CGVector(dx: 0, dy: -1)
+        case .leftToRight: return CGVector(dx: 1, dy: 0)
+        case .rightToLeft: return CGVector(dx: -1, dy: 0)
+        }
+    }
+
+    /// Whether `target` lies wholly past `rect`'s flow-facing side.
+    private func isDownstream(_ target: CGRect, of rect: CGRect, direction: GraphLayoutDirection) -> Bool {
+        switch direction {
+        case .topToBottom: return target.minY >= rect.maxY - 1
+        case .bottomToTop: return target.maxY <= rect.minY + 1
+        case .leftToRight: return target.minX >= rect.maxX - 1
+        case .rightToLeft: return target.maxX <= rect.minX + 1
+        }
+    }
+
+    /// Room between neighboring branch ends on a diamond's flow-facing side.
+    private var diamondPortPitch: CGFloat { 16 }
+
+    /// Where branch `slot` of `count` leaves a diamond: every branch to a
+    /// downstream node leaves the side facing the flow, spaced
+    /// `diamondPortPitch` apart around the vertex in the order of their
+    /// targets, within the middle 60% of that side, and set onto the
+    /// slanted outline so it starts on the drawn shape.
+    private func diamondFlowExit(
+        _ rect: CGRect,
+        slot: Int,
+        count: Int,
+        direction: GraphLayoutDirection
+    ) -> CGPoint {
+        let across = direction == .leftToRight || direction == .rightToLeft
+        let side = across ? rect.height : rect.width
+        let pitch = count > 1 ? min(diamondPortPitch, side * 0.6 / CGFloat(count - 1)) : 0
+        let offset = (CGFloat(slot) - CGFloat(count - 1) / 2) * pitch
+        switch direction {
+        case .topToBottom:
+            return CGPoint(x: rect.midX + offset, y: rect.maxY - abs(offset) * rect.height / rect.width)
+        case .bottomToTop:
+            return CGPoint(x: rect.midX + offset, y: rect.minY + abs(offset) * rect.height / rect.width)
+        case .leftToRight:
+            return CGPoint(x: rect.maxX - abs(offset) * rect.width / rect.height, y: rect.midY + offset)
+        case .rightToLeft:
+            return CGPoint(x: rect.minX + abs(offset) * rect.width / rect.height, y: rect.midY + offset)
+        }
+    }
+
+    /// Where an edge from `exit` enters a downstream `target`: its upstream
+    /// side, in line with `exit` when the middle 60% of that side reaches
+    /// it (so the edge runs straight), else the side's middle. On a diamond
+    /// the point is set onto the slanted outline.
+    private func flowEntry(
+        on target: CGRect,
+        from exit: CGPoint,
+        isDiamond: Bool,
+        direction: GraphLayoutDirection
+    ) -> CGPoint {
+        let across = direction == .leftToRight || direction == .rightToLeft
+        let middle = across ? target.midY : target.midX
+        let reach = (across ? target.height : target.width) * 0.3
+        let exitCross = across ? exit.y : exit.x
+        let offset = abs(exitCross - middle) <= reach ? exitCross - middle : 0
+        let inset = isDiamond
+            ? abs(offset) * (across ? target.width / target.height : target.height / target.width)
+            : 0
+        switch direction {
+        case .topToBottom: return CGPoint(x: middle + offset, y: target.minY + inset)
+        case .bottomToTop: return CGPoint(x: middle + offset, y: target.maxY - inset)
+        case .leftToRight: return CGPoint(x: target.minX + inset, y: middle + offset)
+        case .rightToLeft: return CGPoint(x: target.maxX - inset, y: middle + offset)
+        }
+    }
+
+    /// The middle of `rect`'s side facing the flow.
+    private func flowSideMiddle(of rect: CGRect, direction: GraphLayoutDirection) -> CGPoint {
+        switch direction {
+        case .topToBottom: return CGPoint(x: rect.midX, y: rect.maxY)
+        case .bottomToTop: return CGPoint(x: rect.midX, y: rect.minY)
+        case .leftToRight: return CGPoint(x: rect.maxX, y: rect.midY)
+        case .rightToLeft: return CGPoint(x: rect.minX, y: rect.midY)
+        }
     }
 
     private func routeEdges(
@@ -2691,18 +2827,52 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             let fromIsDiamond = nodeShapes[edge.from] == .diamond
             let toIsDiamond = nodeShapes[edge.to] == .diamond
 
+            // A diamond's branches to downstream nodes all leave the side
+            // facing the flow and curve into the target's upstream side.
+            if fromIsDiamond, isDownstream(toRect, of: fromRect, direction: direction) {
+                let flow = flowVector(direction)
+                let across = isHorizontal
+                var branches: [String] = []
+                for target in outgoingTargets[edge.from] ?? [] where !branches.contains(target) {
+                    if let rect = positions[target], isDownstream(rect, of: fromRect, direction: direction) {
+                        branches.append(target)
+                    }
+                }
+                branches.sort { first, second in
+                    let firstCross = across ? positions[first]?.midY ?? 0 : positions[first]?.midX ?? 0
+                    let secondCross = across ? positions[second]?.midY ?? 0 : positions[second]?.midX ?? 0
+                    return abs(firstCross - secondCross) > 1 ? firstCross < secondCross : first < second
+                }
+                let exit = diamondFlowExit(
+                    fromRect,
+                    slot: branches.firstIndex(of: edge.to) ?? 0,
+                    count: max(branches.count, 1),
+                    direction: direction
+                )
+                let entry = flowEntry(on: toRect, from: exit, isDiamond: toIsDiamond, direction: direction)
+                let points = abs(exit.x - entry.x) <= 1 || abs(exit.y - entry.y) <= 1
+                    ? [exit, entry]
+                    : cubicConnector(from: exit, leaving: flow, to: entry, entering: flow)
+                return GraphLayoutEdgePath(from: edge.from, to: edge.to, points: points, isCubic: points.count == 4)
+            }
+            // An edge into a downstream diamond meets its upstream side the
+            // same way: straight where the slanted outline reaches across.
+            if toIsDiamond, isDownstream(toRect, of: fromRect, direction: direction) {
+                let flow = flowVector(direction)
+                let exit = flowSideMiddle(of: fromRect, direction: direction)
+                let entry = flowEntry(on: toRect, from: exit, isDiamond: true, direction: direction)
+                let points = abs(exit.x - entry.x) <= 1 || abs(exit.y - entry.y) <= 1
+                    ? [exit, entry]
+                    : cubicConnector(from: exit, leaving: flow, to: entry, entering: flow)
+                return GraphLayoutEdgePath(from: edge.from, to: edge.to, points: points, isCubic: points.count == 4)
+            }
+
             let fromPoint: CGPoint
             let toPoint: CGPoint
             var fromVertex: DiamondVertex?
+            var toVertex: DiamondVertex?
             if fromIsDiamond {
-                let vertex = diamondVertex(
-                    from: fromRect,
-                    to: toRect,
-                    toward: edge.to,
-                    siblingIds: outgoingTargets[edge.from] ?? [],
-                    positions: positions,
-                    direction: direction
-                )
+                let vertex = diamondVertex(from: fromRect, to: toRect)
                 fromVertex = vertex
                 fromPoint = vertex.point(in: fromRect)
             } else if isHorizontal {
@@ -2716,14 +2886,9 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             }
 
             if toIsDiamond {
-                toPoint = diamondVertex(
-                    from: toRect,
-                    to: fromRect,
-                    toward: edge.from,
-                    siblingIds: [],
-                    positions: positions,
-                    direction: direction
-                ).point(in: toRect)
+                let vertex = diamondVertex(from: toRect, to: fromRect)
+                toVertex = vertex
+                toPoint = vertex.point(in: toRect)
             } else if fromIsDiamond {
                 toPoint = facingPort(on: toRect, from: fromPoint)
             } else if isHorizontal {
@@ -2741,18 +2906,17 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             }
 
             if fromIsDiamond || toIsDiamond {
-                let vertex = fromVertex ?? diamondVertex(
-                    from: toRect,
-                    to: fromRect,
-                    toward: edge.from,
-                    siblingIds: [],
-                    positions: positions,
-                    direction: direction
-                )
+                let leaving = fromVertex?.outward ?? sideNormal(at: fromPoint, of: fromRect)
+                let entering = toVertex.map { CGVector(dx: -$0.outward.dx, dy: -$0.outward.dy) }
+                    ?? CGVector(
+                        dx: -sideNormal(at: toPoint, of: toRect).dx,
+                        dy: -sideNormal(at: toPoint, of: toRect).dy
+                    )
                 return GraphLayoutEdgePath(
                     from: edge.from,
                     to: edge.to,
-                    points: curvedConnector(from: fromPoint, to: toPoint, leaving: vertex)
+                    points: cubicConnector(from: fromPoint, leaving: leaving, to: toPoint, entering: entering),
+                    isCubic: true
                 )
             }
 
@@ -2778,34 +2942,9 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         }
     }
 
-    private func diamondVertex(
-        from rect: CGRect,
-        to other: CGRect,
-        toward targetId: String,
-        siblingIds: [String],
-        positions: [String: CGRect],
-        direction: GraphLayoutDirection
-    ) -> DiamondVertex {
-        // Fan branches across the axis perpendicular to the declared flow:
-        // TB/BT use left/right, while LR/RL use top/bottom. Inferring the axis
-        // from downstream spread fails when siblings occupy different ranks.
-        if siblingIds.count >= 2 {
-            let horizontalFlow = direction == .leftToRight || direction == .rightToLeft
-            let ranked = siblingIds.sorted { first, second in
-                let firstCoordinate = horizontalFlow
-                    ? positions[first]?.midY ?? 0
-                    : positions[first]?.midX ?? 0
-                let secondCoordinate = horizontalFlow
-                    ? positions[second]?.midY ?? 0
-                    : positions[second]?.midX ?? 0
-                if abs(firstCoordinate - secondCoordinate) > 1 {
-                    return firstCoordinate < secondCoordinate
-                }
-                return first < second
-            }
-            if targetId == ranked.first { return horizontalFlow ? .top : .left }
-            if targetId == ranked.last { return horizontalFlow ? .bottom : .right }
-        }
+    /// The vertex facing `other`, for an end that is not a branch to a
+    /// downstream node (those use `diamondFlowExit`).
+    private func diamondVertex(from rect: CGRect, to other: CGRect) -> DiamondVertex {
         let dx = other.midX - rect.midX
         let dy = other.midY - rect.midY
         let heightAlign = max(8, min(rect.height, other.height) * 0.35)
@@ -2831,20 +2970,65 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         return CGPoint(x: rect.midX, y: point.y < rect.midY ? rect.minY : rect.maxY)
     }
 
-    private func curvedConnector(from: CGPoint, to: CGPoint, leaving vertex: DiamondVertex) -> [CGPoint] {
-        let stub = max(16, hypot(to.x - from.x, to.y - from.y) * 0.25)
-        let control: CGPoint
-        switch vertex {
-        case .left:
-            control = CGPoint(x: from.x - stub, y: (from.y + to.y) / 2)
-        case .right:
-            control = CGPoint(x: from.x + stub, y: (from.y + to.y) / 2)
-        case .top:
-            control = CGPoint(x: (from.x + to.x) / 2, y: from.y - stub)
-        case .bottom:
-            control = CGPoint(x: (from.x + to.x) / 2, y: from.y + stub)
+    /// Outward unit normal of the rect side that `point` lies on.
+    private func sideNormal(at point: CGPoint, of rect: CGRect) -> CGVector {
+        let distances: [(CGFloat, CGVector)] = [
+            (abs(point.y - rect.minY), CGVector(dx: 0, dy: -1)),
+            (abs(point.x - rect.maxX), CGVector(dx: 1, dy: 0)),
+            (abs(point.y - rect.maxY), CGVector(dx: 0, dy: 1)),
+            (abs(point.x - rect.minX), CGVector(dx: -1, dy: 0)),
+        ]
+        return distances.min { $0.0 < $1.0 }?.1 ?? CGVector(dx: 0, dy: 1)
+    }
+
+    /// Control points of one cubic curve that leaves `from` heading
+    /// `leaving` and arrives at `to` heading `entering` (both unit vectors),
+    /// so it meets both ends square to their sides. Each handle reaches
+    /// half the way the curve travels along its own end's heading, an even
+    /// S; a curve that runs far across for its length turns sooner (down
+    /// to a quarter at sixteen times as far across), so it crosses in a
+    /// straighter line instead of bulging. Pele draws its S-curves the same
+    /// way.
+    private func cubicConnector(
+        from: CGPoint,
+        leaving: CGVector,
+        to: CGPoint,
+        entering: CGVector
+    ) -> [CGPoint] {
+        let dx = to.x - from.x
+        let dy = to.y - from.y
+        func handle(_ heading: CGVector) -> CGFloat {
+            let along = abs(dx * heading.dx + dy * heading.dy)
+            let across = abs(dx * heading.dy - dy * heading.dx)
+            let ease = max(0.25, min(0.5, 4 * along / max(across, 1)))
+            return max(along * ease, 8)
         }
-        return [from, control, to]
+        let start = handle(leaving)
+        let end = handle(entering)
+        return [
+            from,
+            CGPoint(x: from.x + leaving.dx * start, y: from.y + leaving.dy * start),
+            CGPoint(x: to.x - entering.dx * end, y: to.y - entering.dy * end),
+            to,
+        ]
+    }
+
+    /// Cubic Bézier point at `t`.
+    private func cubicPoint(_ points: [CGPoint], at t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+        return CGPoint(
+            x: a * points[0].x + b * points[1].x + c * points[2].x + d * points[3].x,
+            y: a * points[0].y + b * points[1].y + c * points[2].y + d * points[3].y
+        )
+    }
+
+    /// The edge as drawn, as a polyline: a cubic is flattened, a polyline
+    /// is returned as is. Obstacle checks and label sliding follow this.
+    private func inkPolyline(_ path: GraphLayoutEdgePath) -> [CGPoint] {
+        guard path.isCubic, path.points.count == 4 else { return path.points }
+        let steps = 24
+        return (0 ... steps).map { cubicPoint(path.points, at: CGFloat($0) / CGFloat(steps)) }
     }
 
     private func totalSize(for positions: [String: CGRect]) -> CGSize {
@@ -3063,7 +3247,7 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             let color = parseStyleColor(styleProperties["stroke"], theme: theme) ?? theme.foreground
             let parsedDash = parseDashArray(styleProperties["stroke-dasharray"])
             edges.append(FlowDrawPlan.Edge(
-                path: edgeDrawingPath(points),
+                path: edgeDrawingPath(edgePath),
                 color: color,
                 lineWidth: edgeStrokeWidth(style: style, styleProperties: styleProperties),
                 dash: style == .dotted ? (parsedDash ?? [4, 4]) : parsedDash,
@@ -3277,7 +3461,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                       fontSize: layout.fontSize,
                       isMarkdown: index < layout.flowchart.edges.count
                           && layout.flowchart.edges[index].isMarkdown,
-                      among: layout.graphResult.edgePaths
+                      among: layout.graphResult.edgePaths,
+                      clearOf: Array(layout.graphResult.nodePositions.values)
                   ) else { continue }
             result[index] = labelLayout
         }
@@ -3365,6 +3550,16 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         if let toSubgraph = spec.toSubgraph,
            let frame = subgraphFrames[toSubgraph] {
             points = Array(pathClippedLeavingFrame(Array(points.reversed()), frame: frame).reversed())
+        }
+        if edgePath.isCubic {
+            // A curve keeps its four control points: clipping may only move
+            // an end along its straight first or last handle.
+            return GraphLayoutEdgePath(
+                from: edgePath.from,
+                to: edgePath.to,
+                points: points.count == 4 ? points : edgePath.points,
+                isCubic: true
+            )
         }
         return GraphLayoutEdgePath(
             from: edgePath.from,
@@ -3812,13 +4007,13 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
     // MARK: - Edges
 
     /// Single edge-ink path shared by drawing, hit testing, and highlighting.
-    private func edgeDrawingPath(_ points: [CGPoint]) -> CGPath {
+    private func edgeDrawingPath(_ edge: GraphLayoutEdgePath) -> CGPath {
         let path = CGMutablePath()
+        let points = edge.points
         guard let first = points.first else { return path }
         path.move(to: first)
-        if points.count == 3,
-           !isAxisAligned(points[0], points[1]) || !isAxisAligned(points[1], points[2]) {
-            path.addQuadCurve(to: points[2], control: points[1])
+        if edge.isCubic, points.count == 4 {
+            path.addCurve(to: points[3], control1: points[1], control2: points[2])
         } else {
             for point in points.dropFirst() {
                 path.addLine(to: point)
@@ -3857,7 +4052,8 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         path: GraphLayoutEdgePath,
         fontSize: CGFloat,
         isMarkdown: Bool = false,
-        among others: [GraphLayoutEdgePath]
+        among others: [GraphLayoutEdgePath],
+        clearOf nodes: [CGRect]
     ) -> EdgeLabelLayout? {
         guard path.points.count >= 2 else { return nil }
         let labelFontSize = fontSize * 0.85
@@ -3868,6 +4064,14 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             fontSize: labelFontSize,
             isMarkdown: isMarkdown
         )
+        func rect(at anchor: CGPoint) -> CGRect {
+            CGRect(
+                x: anchor.x - textSize.width / 2 - 3,
+                y: anchor.y - textSize.height / 2 - 2,
+                width: textSize.width + 6,
+                height: textSize.height + 4
+            )
+        }
         let anchor = edgeLabelAnchor(
             on: path,
             fontSize: fontSize,
@@ -3875,33 +4079,93 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             among: others
         )
         return EdgeLabelLayout(
-            rect: CGRect(
-                x: anchor.x - textSize.width / 2 - 3,
-                y: anchor.y - textSize.height / 2 - 2,
-                width: textSize.width + 6,
-                height: textSize.height + 4
-            ),
+            rect: rect(at: slidClear(of: nodes, from: anchor, along: inkPolyline(path), rect: rect(at:))),
             textSize: textSize,
             font: font,
             fontSize: labelFontSize
         )
     }
 
-    /// Prefer the unique first or last stub so shared trunks do not run through
-    /// sibling labels. Fan-out uses the destination stub; fan-in uses the source stub.
+    /// `anchor` (a point on the drawn edge `ink`), or the nearest point along
+    /// the edge, either way, where the label rect clears every node box with
+    /// a little room. Stays at `anchor` when no point along the edge does.
+    private func slidClear(
+        of nodes: [CGRect],
+        from anchor: CGPoint,
+        along ink: [CGPoint],
+        rect: (CGPoint) -> CGRect
+    ) -> CGPoint {
+        func isClear(_ point: CGPoint) -> Bool {
+            let padded = rect(point).insetBy(dx: -2, dy: -2)
+            return !nodes.contains { $0.intersects(padded) }
+        }
+        guard ink.count >= 2, !isClear(anchor) else { return anchor }
+        var lengths: [CGFloat] = [0]
+        for (first, second) in zip(ink, ink.dropFirst()) {
+            lengths.append(lengths[lengths.count - 1] + hypot(second.x - first.x, second.y - first.y))
+        }
+        let total = lengths[lengths.count - 1]
+        func point(at distance: CGFloat) -> CGPoint {
+            let segment = min(
+                max((lengths.firstIndex { $0 >= distance } ?? 1) - 1, 0),
+                ink.count - 2
+            )
+            let span = lengths[segment + 1] - lengths[segment]
+            let t = span > 0 ? (distance - lengths[segment]) / span : 0
+            let first = ink[segment], second = ink[segment + 1]
+            return CGPoint(x: first.x + (second.x - first.x) * t, y: first.y + (second.y - first.y) * t)
+        }
+        // Where along the edge the anchor lies: the nearest ink point.
+        var start: CGFloat = 0
+        var nearest = CGFloat.infinity
+        for (first, second) in zip(ink.indices, ink.indices.dropFirst()) {
+            let a = ink[first], b = ink[second]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let squared = dx * dx + dy * dy
+            let t = squared > 0
+                ? max(0, min(1, ((anchor.x - a.x) * dx + (anchor.y - a.y) * dy) / squared))
+                : 0
+            let distance = hypot(a.x + dx * t - anchor.x, a.y + dy * t - anchor.y)
+            if distance < nearest {
+                nearest = distance
+                start = lengths[first] + (lengths[second] - lengths[first]) * t
+            }
+        }
+        let step: CGFloat = 2
+        var offset = step
+        while offset <= total {
+            for distance in [start + offset, start - offset] where distance >= 0 && distance <= total {
+                let candidate = point(at: distance)
+                if isClear(candidate) { return candidate }
+            }
+            offset += step
+        }
+        return anchor
+    }
+
+    /// A curve's label sits halfway along the drawn curve. On a polyline,
+    /// prefer the unique first or last stub so shared trunks do not run
+    /// through sibling labels. Fan-out uses the destination stub; fan-in
+    /// uses the source stub.
     private func edgeLabelAnchor(
         on path: GraphLayoutEdgePath,
         fontSize: CGFloat,
         textSize: CGSize,
         among others: [GraphLayoutEdgePath]
     ) -> CGPoint {
+        if path.isCubic, path.points.count == 4 {
+            return cubicPoint(path.points, at: 0.5)
+        }
         let points = path.points
         let tip = points[points.count - 1]
         let prev = points[points.count - 2]
         let lastDX = tip.x - prev.x
         let lastDY = tip.y - prev.y
         let lastLen = hypot(lastDX, lastDY)
-        let inset = max(fontSize * 1.7, 22, textSize.height / 2 + fontSize * 0.6 + 4)
+        // Far enough from the tip that the label, measured along the last
+        // segment, clears the arrowhead and the target.
+        let alongExtent = abs(lastDX) > abs(lastDY) ? textSize.width : textSize.height
+        let inset = max(fontSize * 1.7, 22, alongExtent / 2 + fontSize * 0.6 + 4)
         let peers = others.filter {
             $0.from != path.from || $0.to != path.to || $0.points != path.points
         }

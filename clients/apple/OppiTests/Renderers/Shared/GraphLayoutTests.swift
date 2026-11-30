@@ -154,6 +154,33 @@ struct GraphLayoutTests {
         #expect(leftNode.maxX <= rightNode.minX)
     }
 
+    /// Two chains of different widths meet at one node. The median sweeps
+    /// leave each chain link a few points bent; it draws straight.
+    @Test func nearlyStraightChainsDrawStraight() throws {
+        let widths: [(String, CGFloat)] = [("A", 90), ("B", 60), ("C", 100), ("D", 110), ("E", 80)]
+        let result = SugiyamaLayout.layout(GraphLayoutInput(
+            nodes: widths.map { GraphLayoutNode(id: $0.0, size: CGSize(width: $0.1, height: 30)) },
+            edges: [
+                GraphLayoutEdge(from: "A", to: "B"),
+                GraphLayoutEdge(from: "C", to: "D"),
+                GraphLayoutEdge(from: "B", to: "E"),
+                GraphLayoutEdge(from: "D", to: "E"),
+            ],
+            direction: .topToBottom,
+            nodeSpacing: 20,
+            rankSpacing: 40
+        ))
+        let positions = result.nodePositions
+        for (upper, lower) in [("A", "B"), ("C", "D")] {
+            let top = try #require(positions[upper])
+            let bottom = try #require(positions[lower])
+            #expect(top.midX == bottom.midX, "\(upper)->\(lower): \(top) over \(bottom)")
+        }
+        let b = try #require(positions["B"])
+        let d = try #require(positions["D"])
+        #expect(b.maxX + 20 <= d.minX + 0.01, "rank neighbors keep their gap: \(b) \(d)")
+    }
+
     // MARK: - Direction
 
     @Test func leftToRightDirection() throws {

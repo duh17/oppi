@@ -929,7 +929,7 @@ struct MermaidFlowchartConformanceTests {
         #expect(review.contains(CGPoint(x: fix.midX, y: fix.midY)))
     }
 
-    @Test func diamondSideBranchesLeaveLeftAndRightVertices() {
+    @Test func diamondBranchesLeaveTheSideFacingTheFlow() {
         let result = parser.parse("""
             flowchart TD
                 D{History fetch vs WS events}
@@ -946,17 +946,23 @@ struct MermaidFlowchartConformanceTests {
         #expect(outgoing.count == 2)
         #expect(outgoing.allSatisfy { $0.points.count >= 2 })
 
-        func isVertex(_ point: CGPoint, x: CGFloat, y: CGFloat) -> Bool {
-            abs(point.x - x) < 0.6 && abs(point.y - y) < 0.6
+        // Top-down: both branches leave the lower half of the outline, the
+        // left target's branch left of the right one's, and each ends on
+        // its target's top side.
+        for path in outgoing {
+            let start = path.points[0]
+            let onOutline = abs(start.x - diamond.midX) / (diamond.width / 2)
+                + abs(start.y - diamond.midY) / (diamond.height / 2)
+            #expect(start.y > diamond.midY + 1, "\(path.to) should leave the bottom side: \(start)")
+            #expect(abs(start.x - diamond.midX) <= diamond.width * 0.3 + 0.5, "\(start)")
+            #expect(abs(onOutline - 1) < 0.01, "\(path.to) should start on the outline: \(start)")
+            let target = layout.graphResult.nodePositions[path.to] ?? .zero
+            #expect(abs((path.points.last?.y ?? 0) - target.minY) < 0.6, "\(path.to) should end on its top side")
         }
-        let startsLeft = outgoing.contains { isVertex($0.points[0], x: diamond.minX, y: diamond.midY) }
-        let startsRight = outgoing.contains { isVertex($0.points[0], x: diamond.maxX, y: diamond.midY) }
-        #expect(startsLeft, "left branch should leave the left vertex: \(outgoing.map(\.points))")
-        #expect(startsRight, "right branch should leave the right vertex: \(outgoing.map(\.points))")
-        #expect(
-            outgoing.allSatisfy { !isVertex($0.points[0], x: diamond.midX, y: diamond.maxY) },
-            "side branches must not leave the bottom tip"
-        )
+        let byTarget = outgoing.sorted {
+            (layout.graphResult.nodePositions[$0.to]?.midX ?? 0) < (layout.graphResult.nodePositions[$1.to]?.midX ?? 0)
+        }
+        #expect(byTarget[0].points[0].x < byTarget[1].points[0].x, "branches cross: \(outgoing.map(\.points))")
     }
 
     @Test func alignedDiamondBranchUsesStraightConnector() {
@@ -1093,7 +1099,8 @@ struct MermaidFlowchartConformanceTests {
     }
 
     private func isOrthogonalStairFromBottomTip(_ path: GraphLayoutEdgePath, diamond: CGRect) -> Bool {
-        guard path.points.count >= 3 else { return false }
+        // A curve's points are control points, not a stair.
+        guard path.points.count >= 3, !path.isCubic else { return false }
         let first = path.points[0]
         let second = path.points[1]
         let third = path.points[2]

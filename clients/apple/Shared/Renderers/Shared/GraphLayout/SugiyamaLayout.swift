@@ -47,11 +47,14 @@ struct GraphLayoutResult: Sendable {
     let totalSize: CGSize
 }
 
-/// A routed edge as a polyline through waypoints.
+/// A routed edge: a polyline through waypoints, or one cubic Bézier curve.
 struct GraphLayoutEdgePath: Sendable {
     let from: String
     let to: String
     let points: [CGPoint]
+    /// When true, `points` are exactly start, two control points, and end
+    /// of one cubic Bézier curve rather than polyline waypoints.
+    var isCubic = false
 }
 
 // MARK: - Layout engine
@@ -409,6 +412,14 @@ enum SugiyamaLayout {
                 }
             }
         }
+        snapNearlyStraightChains(
+            layers: layers,
+            center: &center,
+            adjacency: adjacency,
+            reverseAdj: reverseAdj,
+            crossSize: crossSize,
+            nodeSpacing: nodeSpacing
+        )
 
         let minCross = layers.flatMap { $0 }
             .map { (center[$0] ?? 0) - crossSize($0) / 2 }
@@ -437,6 +448,107 @@ enum SugiyamaLayout {
         }
 
         return positions
+    }
+
+    /// How far apart, across the flow, the two ends of a one-to-one link may
+    /// sit and still be snapped onto one line. The weighted sweeps leave
+    /// such links a few points off when a node also feels a far neighbor,
+    /// which draws as a small zig-zag instead of a straight line.
+    private static let chainSnapDistance: CGFloat = 6
+
+    /// Brings nearly straight one-to-one links (a node with one successor in
+    /// the next rank that has it as its only predecessor in this rank) onto
+    /// one center, nearest first. A node moves together with everything
+    /// already in line with it, so each snap leaves one more link straight
+    /// and none bent; the smaller group moves, and a move that would crowd
+    /// a rank neighbor is skipped.
+    private static func snapNearlyStraightChains(
+        layers: [[String]],
+        center: inout [String: CGFloat],
+        adjacency: [String: [String]],
+        reverseAdj: [String: [String]],
+        crossSize: (String) -> CGFloat,
+        nodeSpacing: CGFloat
+    ) {
+        var layerOf: [String: Int] = [:]
+        var slotOf: [String: Int] = [:]
+        for (layerIndex, layer) in layers.enumerated() {
+            for (slot, id) in layer.enumerated() {
+                layerOf[id] = layerIndex
+                slotOf[id] = slot
+            }
+        }
+        func offset(_ link: (from: String, to: String)) -> CGFloat {
+            (center[link.to] ?? 0) - (center[link.from] ?? 0)
+        }
+
+        // Groups of nodes already in line, moved as one.
+        var group: [String: Int] = [:]
+        var members: [[String]] = []
+        for id in layers.joined() {
+            group[id] = members.count
+            members.append([id])
+        }
+        func join(_ first: String, _ second: String) {
+            guard var keep = group[first], var drop = group[second], keep != drop else { return }
+            if members[keep].count < members[drop].count { swap(&keep, &drop) }
+            for id in members[drop] { group[id] = keep }
+            members[keep] += members[drop]
+            members[drop] = []
+        }
+
+        var near: [(from: String, to: String)] = []
+        for (from, targets) in adjacency {
+            guard let layer = layerOf[from] else { continue }
+            for to in targets {
+                let link = (from: from, to: to)
+                let distance = abs(offset(link))
+                if distance < 0.01 {
+                    join(from, to)
+                    continue
+                }
+                guard distance <= chainSnapDistance, layerOf[to] == layer + 1,
+                      targets.filter({ layerOf[$0] == layer + 1 }).count == 1,
+                      (reverseAdj[to] ?? []).filter({ layerOf[$0] == layer }).count == 1
+                else { continue }
+                near.append(link)
+            }
+        }
+        near.sort {
+            let lhs = abs(offset($0)), rhs = abs(offset($1))
+            return lhs != rhs ? lhs < rhs : ($0.from, $0.to) < ($1.from, $1.to)
+        }
+
+        /// Whether every member of `id`'s group can move by `shift` and keep
+        /// its gap to the rank neighbors outside the group.
+        func canMove(_ id: Int, by shift: CGFloat) -> Bool {
+            members[id].allSatisfy { node in
+                guard let layerIndex = layerOf[node], let slot = slotOf[node] else { return false }
+                let layer = layers[layerIndex]
+                let moved = (center[node] ?? 0) + shift
+                for neighborSlot in [slot - 1, slot + 1] where layer.indices.contains(neighborSlot) {
+                    let neighbor = layer[neighborSlot]
+                    guard group[neighbor] != id else { continue }
+                    let need = (crossSize(node) + crossSize(neighbor)) / 2 + nodeSpacing - 0.01
+                    if abs((center[neighbor] ?? 0) - moved) < need { return false }
+                }
+                return true
+            }
+        }
+
+        for link in near {
+            guard let upper = group[link.from], let lower = group[link.to], upper != lower else { continue }
+            let distance = offset(link)
+            guard abs(distance) <= chainSnapDistance else { continue }
+            let first = members[upper].count <= members[lower].count ? upper : lower
+            for id in [first, first == upper ? lower : upper] {
+                let shift = id == upper ? distance : -distance
+                guard canMove(id, by: shift) else { continue }
+                for node in members[id] { center[node, default: 0] += shift }
+                join(link.from, link.to)
+                break
+            }
+        }
     }
 
     /// Weighted least-squares placement of one rank: centers as close as

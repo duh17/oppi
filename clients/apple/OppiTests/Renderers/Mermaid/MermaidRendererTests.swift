@@ -585,27 +585,28 @@ struct MermaidRendererTests {
             Deny --> Done
         """
 
-    @Test func denseFanOutSharesTrunkNearEndpoints() {
+    /// Eight branches off one diamond each leave its bottom side at a point
+    /// of their own, in the order of their targets, within the middle 60%
+    /// of that side.
+    @Test func denseDiamondFanOutSpreadsAcrossItsFlowSide() throws {
         let layout = renderer.layout(parser.parse(Self.denseFanOutFanIn), configuration: config)
         let fanIds = ["Message", "Tool", "Ask", "Goal", "Metrics", "Files", "Status", "Error"]
         let paths = layout.graphResult.edgePaths.filter { $0.from == "Type" && fanIds.contains($0.to) }
         #expect(paths.count == 8)
         #expect(paths.allSatisfy { $0.points.count >= 2 })
 
-        guard let source = layout.graphResult.nodePositions["Type"],
-              let trunk = sharedOverlappingTrunk(of: paths, horizontal: true)
-        else {
-            Issue.record("Expected a shared overlapping horizontal trunk from Event type")
-            return
+        let diamond = try #require(layout.graphResult.nodePositions["Type"])
+        let byTarget = paths.sorted {
+            (layout.graphResult.nodePositions[$0.to]?.midX ?? 0) < (layout.graphResult.nodePositions[$1.to]?.midX ?? 0)
         }
-        let busY = trunk.coord
-        let targetTop = fanIds.compactMap { layout.graphResult.nodePositions[$0]?.minY }.min() ?? source.maxY
-        #expect(busY > source.maxY + 2, "Trunk must leave the source before splitting, busY=\(busY) source=\(source)")
-        #expect(busY < targetTop - 2, "Trunk must split near the targets, busY=\(busY) targetTop=\(targetTop)")
-        #expect(
-            trunk.overlap.upperBound - trunk.overlap.lowerBound >= 0,
-            "Fan-out trunk segments must share an overlapping interval, overlap=\(trunk.overlap)"
-        )
+        let starts = byTarget.map(\.points[0])
+        for start in starts {
+            #expect(start.y > diamond.midY + 1, "branch should leave the bottom side: \(start)")
+            #expect(abs(start.x - diamond.midX) <= diamond.width * 0.3 + 0.5, "\(start) diamond=\(diamond)")
+        }
+        for (left, right) in zip(starts, starts.dropFirst()) {
+            #expect(left.x < right.x - 1, "branch starts must be distinct and ordered: \(starts)")
+        }
 
         for path in paths {
             guard let target = layout.graphResult.nodePositions[path.to] else { continue }
@@ -843,17 +844,56 @@ struct MermaidRendererTests {
             branches.allSatisfy { $0.points.count >= 2 },
             "Both reducer branches must render connected; paths=\(branches.map(\.points))"
         )
-        let startsTop = branches.contains {
-            guard let start = $0.points.first else { return false }
-            return abs(start.x - reducer.midX) < 0.6 && abs(start.y - reducer.minY) < 0.6
+        // Both branches leave the side facing the flow (right), on the
+        // outline, at different points, in the order of their targets.
+        let starts = branches.compactMap(\.points.first)
+        for start in starts {
+            let onOutline = abs(start.x - reducer.midX) / (reducer.width / 2)
+                + abs(start.y - reducer.midY) / (reducer.height / 2)
+            #expect(start.x > reducer.midX + 1, "branch should leave the right side: \(start)")
+            #expect(abs(start.y - reducer.midY) <= reducer.height * 0.3 + 0.5, "\(start)")
+            #expect(abs(onOutline - 1) < 0.01, "branch should start on the diamond outline: \(start)")
         }
-        let startsBottom = branches.contains {
-            guard let start = $0.points.first else { return false }
-            return abs(start.x - reducer.midX) < 0.6 && abs(start.y - reducer.maxY) < 0.6
-        }
-        #expect(startsTop, "LR fan-out should leave the diamond's top vertex: \(branches.map(\.points))")
-        #expect(startsBottom, "LR fan-out should leave the diamond's bottom vertex: \(branches.map(\.points))")
+        #expect(Set(starts.map { Int($0.y.rounded()) }).count == 2, "branches share one point: \(starts)")
         assertEveryPathClearsOtherLabelsAndArrowheads(layout, expectedLabelCount: 2)
+    }
+
+    /// A decision with three labelled branches to long-text boxes (the
+    /// label once sat on the diamond's tip), and a labelled edge that skips
+    /// a rank past a box (the label once sat under that box).
+    static let labelsNearBoxes = [
+        """
+        flowchart LR
+            A[Lattice result published] --> B{Your key exchange}
+            B -->|ML-KEM only| C[Weaker long-term protection, once large quantum computers exist]
+            B -->|X25519 + ML-KEM hybrid| D[Classical half still holds]
+            B -->|Classical only| E[Same as before: open to future quantum attack]
+        """,
+        """
+        flowchart TD
+            Start[Agent turn starts] --> Plan[Plan the change]
+            Plan -->|needs context| Read[Read files]
+            Plan -->|ready| Edit[Edit code]
+            Read --> Edit
+            Edit -->|tests fail| Fix[Fix failures]
+            Fix --> Edit
+            Edit -->|tests pass| Commit[Commit]
+        """,
+    ]
+
+    @Test(arguments: Self.labelsNearBoxes, [360, 1_200] as [CGFloat])
+    func edgeLabelsNeverCoverANodeBox(source: String, maxWidth: CGFloat) {
+        let layout = renderer.layout(parser.parse(source), configuration: .default(maxWidth: maxWidth))
+        let labels = drawnLabelRects(layout)
+        #expect(labels.count == layout.flowchart.edges.count(where: { $0.label != nil }))
+        for (index, rect) in labels {
+            for (id, box) in layout.graphResult.nodePositions {
+                #expect(
+                    !rect.intersects(box),
+                    "label of edge \(index) at \(rect) covers node \(id) at \(box)"
+                )
+            }
+        }
     }
 
     @Test func laterUnlabeledSharedRoutesClearEarlierLabelsAndArrowheads() {
@@ -1270,6 +1310,22 @@ struct MermaidRendererTests {
         #expect(b.minY >= a.maxY, "A=\(a) B=\(b) should stack top to bottom")
     }
 
+    /// Fitting a chart to a phone may wrap node text a little tighter, but
+    /// not into a tall box of a few words per line: each label gains at most
+    /// one line over its natural wrap.
+    @Test func phoneFitKeepsNodeTextFromNarrowingIntoTallBoxes() throws {
+        let source = Self.labelsNearBoxes[0]
+        let phone = fitLayout(source, maxWidth: 360)
+        let natural = fitLayout(source, maxWidth: 2_000)
+        func lines(_ label: String?) -> Int { (label ?? "").split(separator: "\n").count }
+        for (id, label) in phone.nodeLabels {
+            #expect(
+                lines(label) <= lines(natural.nodeLabels[id]) + 1,
+                "\(id) wraps to \(lines(label)) lines at 360pt: \(label)"
+            )
+        }
+    }
+
     @Test func wideLeftToRightFlowchartKeepsDirectionOnWideSurface() throws {
         let layout = fitLayout(Self.wideLeftToRight, maxWidth: 900)
         let positions = layout.graphResult.nodePositions
@@ -1532,6 +1588,7 @@ struct MermaidRendererTests {
         among paths: [GraphLayoutEdgePath]? = nil,
         expectedLabelCount: Int? = nil
     ) {
+        let labelRects = drawnLabelRects(layout)
         let decorations = layout.graphResult.edgePaths.enumerated().compactMap { index, path -> EdgeDecoration? in
             guard path.points.count >= 2 else { return nil }
             if let paths, !paths.contains(where: {
@@ -1544,14 +1601,7 @@ struct MermaidRendererTests {
             return EdgeDecoration(
                 path: path,
                 label: label,
-                labelRect: label.map {
-                    edgeLabelRect(
-                        $0,
-                        path: path,
-                        fontSize: layout.fontSize,
-                        among: layout.graphResult.edgePaths
-                    )
-                },
+                labelRect: label == nil ? nil : labelRects[index],
                 arrowRect: arrowheadRect(path, fontSize: layout.fontSize)
             )
         }
@@ -1599,9 +1649,57 @@ struct MermaidRendererTests {
     }
 
     private func pathCrossesInterior(_ path: GraphLayoutEdgePath, rect: CGRect) -> Bool {
-        zip(path.points, path.points.dropFirst()).contains {
+        let ink = inkPoints(path)
+        return zip(ink, ink.dropFirst()).contains {
             segmentCrossesInterior($0.0, $0.1, rect: rect)
         }
+    }
+
+    /// The edge as drawn: a cubic curve sampled densely, else its points.
+    private func inkPoints(_ path: GraphLayoutEdgePath) -> [CGPoint] {
+        guard path.isCubic, path.points.count == 4 else { return path.points }
+        let p = path.points
+        return (0 ... 48).map { step in
+            let t = CGFloat(step) / 48, u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            return CGPoint(
+                x: a * p[0].x + b * p[1].x + c * p[2].x + d * p[3].x,
+                y: a * p[0].y + b * p[1].y + c * p[2].y + d * p[3].y
+            )
+        }
+    }
+
+    /// Each labelled edge's drawn label rect by edge index, in layout
+    /// coordinates: the label's tap region, which is the rect the label is
+    /// painted in, shifted back by the drawing's offset.
+    private func drawnLabelRects(_ layout: MermaidFlowchartRenderer.FlowchartLayout) -> [Int: CGRect] {
+        let regions = layout.semanticRegions
+        // The drawing offset, from a node whose hit shape fills its box.
+        var offset: CGPoint?
+        for (id, rect) in layout.graphResult.nodePositions {
+            guard let region = regions.first(where: { $0.targetID == MermaidSemanticID.node(id) }) else { continue }
+            let bounds: CGRect
+            switch region.geometry {
+            case .rectangle(let box): bounds = box
+            case .path(let path): bounds = path.bounds
+            default: continue
+            }
+            if abs(bounds.width - rect.width) < 0.5, abs(bounds.height - rect.height) < 0.5 {
+                offset = CGPoint(x: bounds.minX - rect.minX, y: bounds.minY - rect.minY)
+                break
+            }
+        }
+        guard let offset else { return [:] }
+        let edgeIDs = MermaidSemanticID.edgeIDs(for: layout.flowchart.edges)
+        var result: [Int: CGRect] = [:]
+        for (index, id) in edgeIDs.enumerated() {
+            for region in regions where region.targetID == id {
+                if case .rectangle(let rect) = region.geometry {
+                    result[index] = rect.offsetBy(dx: -offset.x, dy: -offset.y)
+                }
+            }
+        }
+        return result
     }
 
     private func segmentCrossesInterior(_ first: CGPoint, _ second: CGPoint, rect: CGRect) -> Bool {
@@ -1617,102 +1715,6 @@ struct MermaidRendererTests {
                 && min(first.y, second.y) < rect.maxY - epsilon
         }
         return segmentCrossesBand(first, second, rect: rect)
-    }
-
-    private func edgeLabelRect(
-        _ text: String,
-        path: GraphLayoutEdgePath,
-        fontSize: CGFloat,
-        among others: [GraphLayoutEdgePath]
-    ) -> CGRect {
-        let labelFontSize = fontSize * 0.85
-        let font = CTFontCreateWithName("Helvetica" as CFString, labelFontSize, nil)
-        let textSize = MermaidTextUtils.measureText(text, font: font, fontSize: labelFontSize)
-        let anchor = labelAnchor(on: path, fontSize: fontSize, textSize: textSize, among: others)
-        return CGRect(
-            x: anchor.x - textSize.width / 2 - 3,
-            y: anchor.y - textSize.height / 2 - 2,
-            width: textSize.width + 6,
-            height: textSize.height + 4
-        )
-    }
-
-    private func labelAnchor(
-        on path: GraphLayoutEdgePath,
-        fontSize: CGFloat,
-        textSize: CGSize,
-        among others: [GraphLayoutEdgePath]
-    ) -> CGPoint {
-        let points = path.points
-        guard points.count >= 2 else { return .zero }
-        let tip = points[points.count - 1]
-        let prev = points[points.count - 2]
-        let lastDX = tip.x - prev.x
-        let lastDY = tip.y - prev.y
-        let lastLen = hypot(lastDX, lastDY)
-        let inset = max(fontSize * 1.7, 22, textSize.height / 2 + fontSize * 0.6 + 4)
-        let peers = others.filter {
-            $0.from != path.from || $0.to != path.to || $0.points != path.points
-        }
-        if points.count >= 3 {
-            let firstLen = hypot(points[1].x - points[0].x, points[1].y - points[0].y)
-            let firstShared = peers.filter {
-                pathSharesSegment($0, from: points[0], to: points[1])
-            }.count
-            let lastShared = peers.filter {
-                pathSharesSegment($0, from: prev, to: tip)
-            }.count
-            if lastLen > 8, firstShared > lastShared {
-                if lastLen > inset + 4 {
-                    let t = 1 - inset / lastLen
-                    return CGPoint(x: prev.x + lastDX * t, y: prev.y + lastDY * t)
-                }
-                return CGPoint(x: (prev.x + tip.x) / 2, y: (prev.y + tip.y) / 2)
-            }
-            if firstLen > 8, lastShared > firstShared {
-                return CGPoint(
-                    x: (points[0].x + points[1].x) / 2,
-                    y: (points[0].y + points[1].y) / 2
-                )
-            }
-            let candidates = zip(points, points.dropFirst()).dropLast()
-            if let best = candidates.max(by: {
-                hypot($0.1.x - $0.0.x, $0.1.y - $0.0.y) < hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)
-            }) {
-                let length = hypot(best.1.x - best.0.x, best.1.y - best.0.y)
-                if length > 8 {
-                    return CGPoint(x: (best.0.x + best.1.x) / 2, y: (best.0.y + best.1.y) / 2)
-                }
-            }
-        }
-        if lastLen > inset + 4 {
-            let t = 1 - inset / lastLen
-            return CGPoint(x: prev.x + lastDX * t, y: prev.y + lastDY * t)
-        }
-        return CGPoint(x: (prev.x + tip.x) / 2, y: (prev.y + tip.y) / 2)
-    }
-
-    private func pathSharesSegment(
-        _ path: GraphLayoutEdgePath,
-        from first: CGPoint,
-        to second: CGPoint
-    ) -> Bool {
-        let epsilon: CGFloat = 0.6
-        return zip(path.points, path.points.dropFirst()).contains { start, end in
-            if abs(first.y - second.y) < epsilon,
-               abs(start.y - end.y) < epsilon,
-               abs(first.y - start.y) < epsilon {
-                return max(first.x, second.x) > min(start.x, end.x) + 1
-                    && min(first.x, second.x) < max(start.x, end.x) - 1
-            }
-            if abs(first.x - second.x) < epsilon,
-               abs(start.x - end.x) < epsilon,
-               abs(first.x - start.x) < epsilon {
-                return max(first.y, second.y) > min(start.y, end.y) + 1
-                    && min(first.y, second.y) < max(start.y, end.y) - 1
-            }
-            return false
-        }
     }
 
     private func arrowheadRect(_ path: GraphLayoutEdgePath, fontSize: CGFloat) -> CGRect {
