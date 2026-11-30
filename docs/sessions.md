@@ -124,7 +124,7 @@ With the `subagents` plugin on ([Extensions](settings.md#extensions)) or an Agen
 - **Working**: what each child is doing now (the tool it runs, or the latest line it writes, such as **Waiting on background work**), its model, how long it has worked, and **Stop**, which stops the child's session after you confirm.
 - **Recent**: folded. The finished children, newest first.
 
-Tap a row to open the child. Expand it for the child's newest answer, its session ID and its worktree branch, which you can select and copy. The newest twelve children of each section are listed; a last row opens the thread for the rest. What a child is doing updates only while the list is on screen. An app from before chat views (build 59 and earlier) shows no subagents pill on a durable session.
+A child started as a saved Agent leads its row with that Agent's icon. Tap a row to open the child. Expand it for the child's newest answer, its session ID and its worktree branch, which you can select and copy. The newest twelve children of each section are listed; a last row opens the thread for the rest. What a child is doing updates only while the list is on screen. An app from before chat views (build 59 and earlier) shows no subagents pill on a durable session.
 
 A child can work in a Git worktree of its own, so it never edits its parent's checkout.
 

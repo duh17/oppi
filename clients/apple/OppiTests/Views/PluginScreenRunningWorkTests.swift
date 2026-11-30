@@ -105,6 +105,33 @@ struct PluginScreenRunningWorkTests {
         Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - ago).rounded(.down))
     }
 
+    @Test("an item with a chosen icon leads with it, in the symbol's column, and one without keeps its symbol")
+    func itemLeadsWithItsIcon() async throws {
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        screen.receive(.value(watch: "w", value: try Self.runningWork(since: Date())))
+        await settle(screen) { !self.views(UIButton.self, self.id("running", "job.dev"), in: screen).isEmpty }
+        func lead(_ row: String, title text: String) throws -> (icons: [IconChoiceUIView], symbols: [UIImageView], titleX: CGFloat) {
+            let button = try #require(views(UIButton.self, id("running", row), in: screen).first)
+            let cell = try #require(cell(holding: button, in: screen))
+            let all = Self.descendants(of: cell)
+            let title = try #require(all.compactMap { $0 as? UILabel }.first { $0.text == text })
+            return (
+                all.compactMap { $0 as? IconChoiceUIView },
+                all.compactMap { $0 as? UIImageView }.filter { $0.image?.isSymbolImage == true && !($0.superview is IconChoiceUIView) && $0.bounds.width == PluginScreenStyle.symbolWidth },
+                title.convert(title.bounds, to: cell).minX
+            )
+        }
+        let dev = try lead("job.dev", title: "bun run dev")
+        let test = try lead("job.test", title: "npm test")
+        #expect(dev.icons.count == 1, "the row with an icon draws it")
+        #expect(dev.symbols.isEmpty, "and not its symbol")
+        #expect(test.icons.isEmpty && test.symbols.count == 1, "a row without one keeps its symbol")
+        // The icon stands in the symbol's column: both titles start at one edge.
+        #expect(abs(dev.titleX - test.titleX) < 0.5)
+    }
+
     @Test("a running item shows its count, its bar and its Stop; the tiles show their places")
     func runningItemDraws() async throws {
         let start = Self.wholeSecond(ago: 83)
@@ -203,23 +230,44 @@ struct PluginScreenRunningWorkTests {
         await settle(screen) { self.items(in: "finished", of: screen).isEmpty }
     }
 
-    @Test("a page held under floating controls keeps its first header's chevron clear of them, as sections come and go")
-    func firstHeaderLeavesTheHostsCorner() async throws {
+    @Test("a holding surface's controls sit at the end of the first header line, beside its chevron, as sections come and go")
+    func firstHeaderHoldsTheHostsControls() async throws {
         let screen = screen()
-        screen.topTrailingReserve = 84
+        // Two 32 pt buttons 8 pt apart, as a chat view's drawer gives its page.
+        let buttons = (0..<2).map { _ in
+            let button = UIButton()
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 32), button.heightAnchor.constraint(equalToConstant: 32),
+            ])
+            return button
+        }
+        let controls = UIStackView(arrangedSubviews: buttons)
+        controls.spacing = 8
+        screen.topTrailingControls = controls
         let window = try show(screen)
         defer { hideTestWindow(window) }
         let full = try Self.runningWork(since: Date())
-        screen.receive(.value(watch: "w", value: full))
+        // Shown first, so the page's own "connect to a server" row, which appearing without a
+        // server adds, is gone with the value.
         await settle(screen)
+        screen.receive(.value(watch: "w", value: full))
+        await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "running" }
         /// The fold chevron's trailing edge, from the header's own trailing edge.
         func chevronGap(_ section: String) throws -> CGFloat {
-            let header = try #require(header(section, of: screen))
-            let chevron = try #require(Self.descendants(of: header).compactMap { $0 as? UIImageView }.first { $0.image != nil })
+            let header = try #require(
+                header(section, of: screen),
+                "no \(section) header in \(screen.dataSource?.snapshot().sectionIdentifiers ?? [])"
+            )
+            let chevron = try #require(
+                Self.descendants(of: header).compactMap { $0 as? UIImageView }.first { $0.image != nil },
+                "no chevron in \(Self.descendants(of: header).map { "\(type(of: $0))" })"
+            )
             return header.bounds.maxX - chevron.convert(chevron.bounds, to: header).maxX
         }
-        // Finished is not the first section: its chevron keeps the sheet's edge.
+        // Finished is not the first section: its chevron keeps the sheet's edge, and the
+        // controls are on the first header's line.
         #expect(try chevronGap("finished") < 40)
+        #expect(try controls.isDescendant(of: #require(headerView("running", of: screen))))
 
         // The jobs ended: Finished is the page's first section now, under the host's controls.
         guard case .object(var fields) = full, case .array(let sections)? = fields["sections"] else {
@@ -231,7 +279,52 @@ struct PluginScreenRunningWorkTests {
         })
         screen.receive(.value(watch: "w", value: .object(fields)))
         await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "finished" }
-        #expect(try chevronGap("finished") >= 84)
+        let first = try #require(header("finished", of: screen))
+        let chevron = try #require(Self.descendants(of: first).compactMap { $0 as? UIImageView }.first { $0.image != nil })
+        let chevronFrame = chevron.convert(chevron.bounds, to: first)
+        let controlsFrame = controls.convert(controls.bounds, to: first)
+        #expect(
+            controlsFrame.minX >= chevronFrame.maxX && controlsFrame.width >= 72,
+            "the controls end the line, after the chevron: chevron \(chevronFrame), controls \(controlsFrame), header \(first.bounds)"
+        )
+        #expect(controls.isDescendant(of: first), "the controls moved to the new first header")
+        // The fold stays one element beside them, still a button that folds.
+        let elements = try #require(first.accessibilityElements)
+        #expect(elements.count == 2 && (elements.last as? UIView) === controls)
+        let fold = try #require(elements.first as? UIAccessibilityElement)
+        #expect(fold.accessibilityIdentifier == "screen.\(Self.entry).list.finished")
+        #expect(fold.accessibilityTraits.contains(.button))
+    }
+
+    @Test("a first section without a header still gets a header line for the holding surface's controls")
+    func headerlessFirstSectionHoldsTheHostsControls() async throws {
+        let screen = screen()
+        let buttons = (0..<2).map { _ in
+            let button = UIButton()
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 32), button.heightAnchor.constraint(equalToConstant: 32),
+            ])
+            return button
+        }
+        let controls = UIStackView(arrangedSubviews: buttons)
+        controls.spacing = 8
+        screen.topTrailingControls = controls
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        await settle(screen)
+        let page: JSONValue = .object([
+            "title": .string("Board"),
+            "sections": .array([.object([
+                "id": .string("items"),
+                "rows": .array([.object(["kind": .string("item"), "id": .string("a"), "title": .string("Ship it")])]),
+            ])]),
+        ])
+        screen.receive(.value(watch: "w", value: page))
+        await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "items" }
+        let header = try #require(headerView("items", of: screen), "the headerless section has no header line")
+        #expect(controls.isDescendant(of: header))
+        let frame = controls.convert(controls.bounds, to: header)
+        #expect(frame.width >= 72 && header.bounds.contains(frame), "the controls lie inside the header: \(frame)")
     }
 
     @Test("a section whose fold comes or goes gets the other header in place")

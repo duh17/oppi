@@ -224,6 +224,10 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var subtitle: String?
     /// An item's leading SF Symbol.
     var symbol: String?
+    /// An icon the person chose (a saved Agent's), which leads an item instead of its `symbol`.
+    /// Decoration: one this app cannot read, or `default`, leaves the symbol, and never stands the
+    /// row in as its fallback.
+    var icon: IconChoice?
     var status: Status?
     var push: String?
     var url: String?
@@ -269,7 +273,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, subtitle, symbol, status, push, url, file, link, since, progress, detail, items
+        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, detail, items
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
@@ -291,6 +295,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         title = read(.title)
         subtitle = read(.subtitle)
         symbol = read(.symbol)
+        if kind == "item", let choice = try? container.decodeIfPresent(IconChoice.self, forKey: .icon), choice != .defaultValue {
+            icon = choice
+        }
         status = read(.status)
         push = read(.push)
         url = read(.url)

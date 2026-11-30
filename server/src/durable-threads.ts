@@ -397,7 +397,7 @@ export class DurableThreads {
     const icon = saved?.definition.icon;
     return {
       ...(saved ? { agent: saved.definition.name } : {}),
-      ...(icon?.kind === "emoji" ? { icon: icon.value } : {}),
+      ...(icon && icon.kind !== "default" ? { icon } : {}),
       apply: async (tx, child, worktree) => {
         await configure(tx, child, change);
         // The child runs where its parent runs, unless its spawn gave it a worktree of its own.

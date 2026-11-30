@@ -6,10 +6,23 @@
  * the model. There is no children list API.
  */
 
+/**
+ * A saved Agent's icon, in the shape of Oppi's `IconChoice` (`server/src/types/icon.ts`) without
+ * `default`: an emoji, an SF Symbol, a Genmoji or an imported image. Declared here because this
+ * file is also the classic Pi extension's and imports nothing of Oppi's.
+ */
+export type AgentIcon =
+  | { kind: "emoji"; value: string }
+  | { kind: "symbol"; name: string; effect?: "bounce" | "pulse" | "breathe" | "wiggle" | "rotate" }
+  | { kind: "genmoji"; assetId: string; contentDescription: string }
+  | { kind: "image"; assetId: string };
+
 export type Subagent = {
   id: string;
   parentId?: string;
   title: string;
+  /** The saved Agent's icon it was spawned as, which leads its durable row. */
+  icon?: AgentIcon;
   subtitle: string;
   link: string;
   /**
@@ -590,7 +603,7 @@ export function rowMetaLine(item: Subagent): string | undefined {
     tree?.branch ? `branch \`${tree.branch}\`` : undefined,
     tree?.ahead !== undefined && tree.ahead > 0 ? `${tree.ahead} ahead` : undefined,
     tree?.dirty ? "dirty" : undefined,
-    !isLive(item) && item.took !== undefined ? `took ${durationLabel(item.took)}` : undefined,
+    tookLabel(item),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" \u00b7 ") : undefined;
 }
@@ -668,11 +681,17 @@ export function rowDetail(item: Subagent): string | undefined {
       .join(" "),
     item.cost !== undefined && item.cost > 0 ? `$${item.cost.toFixed(2)}` : undefined,
     worktreeLabel(item),
-    !isLive(item) && item.took !== undefined ? `took ${durationLabel(item.took)}` : undefined,
+    tookLabel(item),
   ]
     .filter(Boolean)
     .join(" \u00b7 ");
   return detail.length > 0 ? detail : undefined;
+}
+
+/** How long a run that ended took (`took 3m`): a finished or failed child's; a live one counts. */
+function tookLabel(item: Subagent): string | undefined {
+  const ended = item.state === "success" || item.state === "error";
+  return ended && item.took !== undefined ? `took ${durationLabel(item.took)}` : undefined;
 }
 
 /**

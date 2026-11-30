@@ -21,6 +21,7 @@ import type { OppiServerMetricsHost } from "./server-metrics-history.js";
 import type { OppiUsageHost } from "./server-stats.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
+import type { IconChoice } from "./types/icon.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
@@ -514,8 +515,8 @@ export type SubagentWorktreePlan =
 export interface ResolvedSubagent {
   /** The saved Agent's name, for `list`. */
   agent?: string;
-  /** The saved Agent's emoji icon, for the subagent pill's row title. */
-  icon?: string;
+  /** The saved Agent's icon, which leads the child's row on its parent's subagents page. */
+  icon?: Exclude<IconChoice, { kind: "default" }>;
   /**
    * Configure the new child inside its creating commit: its agent (`configure`), runtime, and
    * `oppi.agent` documents, so it never exists unconfigured; plus, for a worktree spawn, where

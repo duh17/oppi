@@ -573,7 +573,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let page, isDocument(page) else { return tableSection(section, page: page, environment: environment) }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
-        config.headerMode = .none
+        // A document has no header, unless its line holds the holding surface's controls.
+        config.headerMode = holdsTopTrailingControls(section) ? .supplementary : .none
         config.footerMode = footer(of: page) == nil ? .none : .supplementary
         let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
         layout.contentInsets.top = 4
@@ -606,8 +607,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let rulesHeader = headed && sheet
         var config = UICollectionLayoutListConfiguration(appearance: .grouped)
         config.backgroundColor = .clear
-        // Only a header with words: the host row's empty one would be a gap on the sheet.
-        config.headerMode = headed ? .supplementary : .none
+        // Only a header with words: the host row's empty one would be a gap on the sheet. The
+        // section whose line holds the holding surface's controls has one either way.
+        config.headerMode = headed || holdsTopTrailingControls(id) ? .supplementary : .none
         config.footerMode = page.flatMap(footer(of:)) == nil ? .none : .supplementary
         config.headerTopPadding = 0
         var separators = UIListSeparatorConfiguration(listAppearance: .grouped)
@@ -1136,9 +1138,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
         ) { [self] in
             let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: palette.ui.syntaxNumber) }
+            // A chosen icon, drawn as the session list draws an Agent's: its Genmoji and images
+            // load from this server.
+            let icon = row.icon.map { choice -> UIView in
+                let view = IconChoiceUIView(frameSize: PluginScreenStyle.symbolWidth, shape: .circle)
+                view.apply(.choice(choice, purpose: .agent, sandbox: false), assetCache: connection?.iconAssetCache)
+                return view
+            }
             return Self.atLeastRowHeight(PluginScreenStyle.item(
                 row, palette: palette, tone: tone(row.status?.tone, palette: palette), count: count,
-                action: button, reservesAction: reservesAction, chevron: chevron
+                action: button, reservesAction: reservesAction, chevron: chevron, icon: icon
             ))
         }
     }
@@ -1179,7 +1188,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// How far an item sets its title in from the row's content margin: the symbol's column and
     /// the space after it.
     private func titleInset(of row: PluginScreenRow) -> CGFloat {
-        row.symbol == nil ? 0 : PluginScreenStyle.symbolWidth + PluginScreenStyle.symbolGap
+        row.symbol == nil && row.icon == nil ? 0 : PluginScreenStyle.symbolWidth + PluginScreenStyle.symbolGap
     }
 
     /// An item's action: a small squared outlined button, red for a destructive one, off while it

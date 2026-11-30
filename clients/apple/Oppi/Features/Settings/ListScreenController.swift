@@ -110,11 +110,42 @@ final class ListHeaderCell: UICollectionViewListCell {
     var fold: ListFold? {
         didSet {
             tap.isEnabled = fold != nil
-            isAccessibilityElement = fold != nil
+            isAccessibilityElement = fold != nil && hostControls.isEmpty
             accessibilityIdentifier = fold?.identifier
             accessibilityTraits = fold == nil ? [] : [.header, .button]
             accessibilityValue = fold.map { $0.isFolded ? String(localized: "Collapsed") : String(localized: "Expanded") }
         }
+    }
+
+    /// The holding surface's controls on this header line (`ListScreenController.topTrailingControls`).
+    /// A folding header with them is no longer one element: its fold and each control are their own.
+    var hostControls: [UIView] = [] {
+        didSet { isAccessibilityElement = fold != nil && hostControls.isEmpty }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard fold != nil, !hostControls.isEmpty else { return super.accessibilityElements }
+            return [FoldElement(header: self)] + hostControls
+        }
+        set { super.accessibilityElements = newValue }
+    }
+
+    /// The fold as its own element beside the host's controls: activating it folds.
+    private final class FoldElement: UIAccessibilityElement {
+        private weak var header: ListHeaderCell?
+
+        init(header: ListHeaderCell) {
+            self.header = header
+            super.init(accessibilityContainer: header)
+            accessibilityFrameInContainerSpace = header.bounds
+            accessibilityIdentifier = header.accessibilityIdentifier
+            accessibilityLabel = header.accessibilityLabel
+            accessibilityValue = header.accessibilityValue
+            accessibilityTraits = header.accessibilityTraits
+        }
+
+        override func accessibilityActivate() -> Bool { header?.accessibilityActivate() ?? false }
     }
 
     override init(frame: CGRect) {
@@ -314,7 +345,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
             config.backgroundColor = .clear
             let section = self?.dataSource?.sectionIdentifier(for: index)
-            let headers = section.map { self?.showsHeader(for: $0) ?? false } ?? self?.showsHeaders ?? false
+            // The first section with rows always has a header line while a holding surface puts
+            // its controls there (`topTrailingControls`).
+            let headers = (index == self?.controlsSection())
+                || (section.map { self?.showsHeader(for: $0) ?? false } ?? self?.showsHeaders ?? false)
             config.headerMode = headers ? .supplementary : .none
             config.footerMode = self?.showsFooters == true ? .supplementary : .none
             config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
@@ -377,10 +411,12 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Whether the page paints the theme's background behind its cards. A page another surface
     /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
     var paintsBackground = true
-    /// Room the first section's header leaves at its trailing edge for controls the holding
-    /// surface floats over the page's top corner (a chat view's drawer), so its fold's chevron
-    /// stays clear of them. Set before it loads.
-    var topTrailingReserve: CGFloat = 0
+    /// Controls of the surface that holds the page (a chat view's drawer: its menu and collapse),
+    /// drawn at the trailing end of the first section's header line, beside its fold's chevron.
+    /// They are part of the page, so they scroll away with its rows and never cover one. A cell
+    /// accessory sizes the view by its fitting size, so it keeps its autoresizing mask (a stack of
+    /// fixed-size buttons). Set before it loads.
+    var topTrailingControls: UIView?
     private var changedRows = ChangedRows<ListSlot<Section, Item>>()
     private var models: [Section: ListSection<Section, Item>] = [:]
     /// Which registration drew each shown row, by `cellKind(of:)`, as of the last snapshot.
@@ -1117,9 +1153,40 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         return cell
     }
 
+    /// The section whose header line holds `topTrailingControls`: the first the page shows, with
+    /// rows or a header (a folded one has only its header; a page's own state section stays empty
+    /// and headerless while its content shows). Nil without controls.
+    private func controlsSection() -> Int? {
+        guard topTrailingControls != nil, let snapshot = dataSource?.snapshot() else { return nil }
+        return snapshot.sectionIdentifiers.firstIndex { section in
+            snapshot.numberOfItems(inSection: section) > 0 || showsHeader(for: section)
+        }
+    }
+
+    /// Whether `section`'s header line holds `topTrailingControls`: a page that lays a section
+    /// out itself (`layoutSection`) gives that section a header, words or not.
+    func holdsTopTrailingControls(_ section: Section) -> Bool {
+        guard let index = controlsSection(), let sections = dataSource?.snapshot().sectionIdentifiers,
+              sections.indices.contains(index) else { return false }
+        return sections[index] == section
+    }
+
     private func configureSupplementary(_ view: UICollectionViewListCell, kind: String, at indexPath: IndexPath) {
+        // The holding surface's controls, on the first header line only; a header dequeued again
+        // for another section lets them go.
+        let controls = kind == UICollectionView.elementKindSectionHeader && indexPath.section == controlsSection()
+            ? topTrailingControls : nil
+        // At the trailing edge itself, after every other trailing accessory: outside a fold's
+        // chevron, which keeps the place a header without controls gives it.
+        let hostControls: [UICellAccessory] = controls.map {
+            [.customView(configuration: .init(
+                customView: $0, placement: .trailing(at: { $0.count }), reservedLayoutWidth: .actual
+            ))]
+        } ?? []
+        (view as? ListHeaderCell)?.hostControls = controls.map { [$0] } ?? []
         guard let section = dataSource?.sectionIdentifier(for: indexPath.section), let model = models[section] else {
             view.contentConfiguration = nil
+            view.accessories = hostControls
             return
         }
         if kind == UICollectionView.elementKindSectionHeader {
@@ -1139,14 +1206,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
                     return [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
                 } ?? []
             }
-            if indexPath.section == 0, topTrailingReserve > 0 {
-                let room = UIView()
-                room.isAccessibilityElement = false
-                accessories.append(.customView(configuration: .init(
-                    customView: room, placement: .trailing(), reservedLayoutWidth: .custom(topTrailingReserve)
-                )))
-            }
-            view.accessories = accessories
+            view.accessories = accessories + hostControls
         } else {
             var content = UIListContentConfiguration.footer()
             content.text = SettingsScope.footer(model.footer, scope: model.scope, pageScope: pageScope)

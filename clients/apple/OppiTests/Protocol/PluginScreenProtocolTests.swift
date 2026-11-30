@@ -143,6 +143,10 @@ struct PluginScreenProtocolTests {
         #expect(stop.id == "stop" && stop.title == "Stop" && stop.role == "destructive")
         #expect(stop.confirm?.title == "Stop npm test?" && stop.confirm?.button == "Stop")
         #expect(test.action == nil)
+        // A chosen icon leads a row beside its symbol, which an app without icons draws.
+        let dev = try #require(page.sections.first?.rows.first { $0.id == "job.dev" })
+        #expect(dev.icon == .emoji("🦊") && dev.symbol == "globe" && dev.drawsAsItself)
+        #expect(test.icon == nil)
         // The output tail, behind the disclosure.
         let tail = try #require(test.detailRows.first)
         #expect(tail.kind == "text" && tail.mono == true && tail.drawsAsItself)
@@ -174,6 +178,25 @@ struct PluginScreenProtocolTests {
         // The author's own fallback on a row this app draws.
         #expect(rows.first { $0.id == "started" }?.fallback == "Started at 09:41")
         #expect(page.fallback == nil)
+    }
+
+    @Test func anItemsIconThisAppCannotReadLeavesItsSymbol() throws {
+        let item = { (icon: JSONValue) in
+            try Self.decode(PluginScreenRow.self, .object([
+                "kind": .string("item"), "id": .string("a"), "title": .string("Scout"),
+                "symbol": .string("person"), "icon": icon,
+            ]))
+        }
+        // A newer kind of icon, a malformed one, and `default`: the row draws its symbol, as itself.
+        for icon: JSONValue in [
+            .object(["kind": .string("hologram"), "id": .string("x")]),
+            .string("🦊"),
+            .object(["kind": .string("default")]),
+        ] {
+            let row = try item(icon)
+            #expect(row.icon == nil && row.symbol == "person" && row.drawsAsItself && row.unreadable.isEmpty)
+        }
+        #expect(try item(.object(["kind": .string("symbol"), "name": .string("hammer")])).icon == .symbol("hammer"))
     }
 
     @Test func aKnownKindMissingAFieldItNeedsStandsInAsItsFallback() throws {

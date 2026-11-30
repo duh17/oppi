@@ -82,12 +82,32 @@ struct ExtensionSurfaceDrawerLongContentTests {
     // MARK: - Chat view
 
     /// A chat view's drawer is its page: the page spans the drawer's width, so only its own sheets
-    /// inset it, and the menu and collapse float on the page's top trailing corner, inside its
-    /// sheet, instead of a row of their own above it.
-    @Test func aChatViewsDrawerIsItsPageWithItsControlsFloatingOnIt() throws {
+    /// inset it, and the menu and collapse sit at the end of the page's first header line. They
+    /// are part of the page: scrolled, they go with the header, and a tap on the top row's Stop
+    /// or chevron reaches that row, never the drawer's controls.
+    @Test func aChatViewsControlsSitOnItsFirstHeaderAndNeverCoverARow() async throws {
+        for window in Self.windows { window.isHidden = true }
+        Self.windows.removeAll()
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 1200))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        Self.windows.append(window)
+        let root = makeTestAppRoot()
+        var shown: PluginScreenViewController?
         var actions = ExtensionSurfaceDrawerActions(openReader: { _ in })
         actions.chatViews = ChatViewDrawerHost(
-            parent: nil, makePage: { _, _ in nil }, maxHeight: { _ in 320 }, menu: { _ in UIMenu(children: []) }
+            parent: host,
+            makePage: { pill, collapse in
+                let page = PluginScreenViewController(
+                    entry: pill.id, scope: "session:s1", page: "list", title: pill.title, root: root, onClose: collapse
+                )
+                page.paintsBackground = false
+                shown = page
+                return page
+            },
+            maxHeight: { _ in 320 },
+            menu: { _ in UIMenu(children: []) }
         )
         let panel = ExtensionSurfacePanelView(placement: .aboveEditor, actions: actions)
         panel.apply(ExtensionSurfacePanelView.Content(
@@ -95,30 +115,93 @@ struct ExtensionSurfaceDrawerLongContentTests {
             messageQueue: nil,
             themeID: themeID,
             collapseRequestID: 0,
-            chatViews: [ChatViewPill(id: "jobs", title: "Jobs", status: .init(text: "2 running", tone: "accent"))]
+            chatViews: [ChatViewPill(id: "work", title: "Work", status: .init(text: "12 working", tone: "accent"))]
         ))
-        show(panel, inset: 0)
-        panel.layoutIfNeeded()
-        let pill = try #require(control("extension-strip-aboveEditor-pill-view-jobs", in: panel) as? UIControl)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: host.view.topAnchor),
+            panel.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+        ])
+        host.view.layoutIfNeeded()
+        let pill = try #require(control("extension-strip-aboveEditor-pill-view-work", in: panel) as? UIControl)
         pill.sendActions(for: .touchUpInside)
         panel.layoutIfNeeded()
-        panel.layoutIfNeeded()
+        let page = try #require(shown, "the drawer did not mount the view's page")
+        page.receive(.value(watch: "w", value: Self.workingPage(rows: 12)))
+        let list = page.collectionView
+        let settled = await waitForMainActorCondition(timeout: .seconds(3)) {
+            page.setNeedsUpdateProperties()
+            page.updatePropertiesIfNeeded()
+            window.layoutIfNeeded()
+            return list.visibleCells.count > 1 && list.contentSize.height > list.bounds.height
+        }
+        #expect(settled, "the page's rows did not outgrow the drawer")
 
-        let drawer = try #require(control("extension-strip-aboveEditor-drawer-view-jobs", in: panel))
+        let drawer = try #require(control("extension-strip-aboveEditor-drawer-view-work", in: panel))
         let body = try #require(subviews(of: ChatViewDrawerBody.self, in: drawer).first)
-        let page = body.convert(body.bounds, to: drawer)
-        #expect(abs(page.minX) < 0.5 && abs(page.maxX - drawer.bounds.width) < 0.5, "the page spans the drawer: \(page)")
-        #expect(page.minY <= 12.5, "no row above the page: \(page)")
-        let sheetEdge = drawer.bounds.width - PluginScreenStyle.sheetInset(containerWidth: drawer.bounds.width)
-        for id in ["chatView.drawer.menu", "extension-strip-aboveEditor-drawer-collapse"] {
-            let button = try #require(control(id, in: drawer))
-            let frame = button.convert(button.bounds, to: drawer)
-            #expect(frame.minY >= page.minY && frame.maxY <= page.minY + 44, "\(id) floats on the page's top: \(frame)")
-            #expect(frame.maxX <= sheetEdge, "\(id) sits inside the page's sheet: \(frame)")
+        let frame = body.convert(body.bounds, to: drawer)
+        #expect(abs(frame.minX) < 0.5 && abs(frame.maxX - drawer.bounds.width) < 0.5, "the page spans the drawer: \(frame)")
+        // At rest the controls are on the first header line, at its end, and answer their taps.
+        let working = try #require(page.dataSource?.snapshot().sectionIdentifiers.firstIndex(of: "working"))
+        let header = try #require(list.supplementaryView(
+            forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: working)
+        ))
+        let buttons = try ["chatView.drawer.menu", "extension-strip-aboveEditor-drawer-collapse"].map { id in
+            try #require(control(id, in: drawer), "\(id) is not in the drawer")
+        }
+        for button in buttons {
+            #expect(button.isDescendant(of: header), "\(button.accessibilityIdentifier ?? "") is on the first header line")
+            let frame = button.convert(button.bounds, to: header)
+            #expect(frame.width >= 32 && header.bounds.contains(frame), "\(button.accessibilityIdentifier ?? "") lies inside the header: \(frame)")
+            #expect(hit(button, in: window), "\(button.accessibilityIdentifier ?? "") takes its own tap")
+        }
+
+        // Scrolled so a row's top meets the drawer's top: its Stop and chevron take their own taps.
+        let rows = list.visibleCells.sorted { $0.frame.minY < $1.frame.minY }
+        let target = try #require(rows.dropFirst(3).first)
+        list.setContentOffset(CGPoint(x: 0, y: target.frame.minY - list.adjustedContentInset.top), animated: false)
+        window.layoutIfNeeded()
+        let top = try #require(
+            list.visibleCells.filter { $0.frame.minY >= list.contentOffset.y + list.adjustedContentInset.top - 0.5 }
+                .min { $0.frame.minY < $1.frame.minY }
+        )
+        for suffix in [".action", ".detail"] {
+            let view = try #require(
+                subviews(of: UIButton.self, in: top).first { $0.accessibilityIdentifier?.hasSuffix(suffix) == true },
+                "the top row has no \(suffix) button"
+            )
+            #expect(hit(view, in: window), "a tap on \(view.accessibilityIdentifier ?? suffix) reaches it, not the drawer's controls")
         }
     }
 
     // MARK: - Helpers
+
+    /// Whether a tap at `view`'s centre lands on `view` (or inside it).
+    private func hit(_ view: UIView, in window: UIWindow) -> Bool {
+        let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+        guard let found = window.hitTest(center, with: nil) else { return false }
+        return found === view || found.isDescendant(of: view)
+    }
+
+    /// A chat view's page of `rows` working children, each with Stop and a detail row.
+    private static func workingPage(rows: Int) -> JSONValue {
+        let now = Date().timeIntervalSince1970 * 1000
+        let items: [JSONValue] = (0..<rows).map { index in
+            .object([
+                "kind": .string("item"), "id": .string("c\(index)"), "title": .string("child \(index)"),
+                "subtitle": .string("Running bash"), "status": .object(["text": .string("Working")]),
+                "since": .number(now - Double(index) * 60_000),
+                "action": .object(["id": .string("stop"), "title": .string("Stop")]),
+                "detail": .array([.object(["kind": .string("text"), "id": .string("c\(index).session"), "text": .string("s\(index)")])]),
+            ])
+        }
+        return .object([
+            "title": .string("Work"),
+            "sections": .array([.object(["id": .string("working"), "header": .string("Working"), "rows": .array(items)])]),
+        ])
+    }
 
     /// A surface with one `blocks` card holding a code node named `log`.
     private func surface(log: String) throws -> ExtensionUISurface {

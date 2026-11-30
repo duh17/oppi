@@ -246,10 +246,17 @@ function childRow(item: Subagent, answers: Answers): ViewItemRow {
     kind: "item",
     id: item.id,
     title: item.title,
+    // The Agent's own icon where the app draws icons; "person" otherwise, and for a child
+    // spawned without a saved Agent.
     symbol: "person",
+    ...(item.icon ? { icon: item.icon } : {}),
     ...(note ? { subtitle: note } : {}),
     status: { text: detail ? `${word.text} \u00b7 ${detail}` : word.text, tone: word.tone },
-    ...(isLive(item) && item.since !== undefined ? { since: item.since } : {}),
+    // Only work that goes on counts up: a working child's run, an open question. A failed run
+    // ended: its status says how long it took, as a finished one's does.
+    ...((item.state === "running" || item.state === "warning") && item.since !== undefined
+      ? { since: item.since }
+      : {}),
     link: item.link,
     ...(action ? { action } : {}),
     detail: detailRows(item, answers),

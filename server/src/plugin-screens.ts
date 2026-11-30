@@ -1,4 +1,5 @@
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
+import { validateIconChoice } from "./icon-choice.js";
 import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
 import type { ScreenPage, ScreenRow, ScreenRowKind, ScreenSummary } from "./types/screens.js";
 
@@ -199,6 +200,7 @@ const ROW_KINDS: RowKinds = {
       need("title", isText) ??
       optional("subtitle", isString) ??
       optional("symbol", isIcon) ??
+      optional("icon", isIconChoice) ??
       optional("push", isText) ??
       optional("url", isUrl) ??
       optional("file", isHostPath) ??
@@ -451,6 +453,15 @@ const isText = (value: unknown): value is string => typeof value === "string" &&
 const isBool = (value: unknown): value is boolean => typeof value === "boolean";
 const isTone = (value: unknown): boolean => TONES.has(value as string);
 const isIcon = (value: unknown): boolean => ICONS.has(value as string);
+/** An icon the person chose, as a saved Agent's is stored: `validateIconChoice` accepts it. */
+const isIconChoice = (value: unknown): boolean => {
+  try {
+    validateIconChoice(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const isHostPath = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith("/") && !value.includes("\0");
 const isStatus = (status: unknown): boolean =>

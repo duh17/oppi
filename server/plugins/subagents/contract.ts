@@ -7,7 +7,7 @@ import {
   type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { Subagent } from "./subagents.js";
+import type { AgentIcon, Subagent } from "./subagents.js";
 
 // What the Oppi server needs of `oppi.sessions`: the children list, to restart the subagent
 // pill's watcher when a conversation with children attaches. Shared by the server and the
@@ -18,8 +18,11 @@ export type Child = {
   sessionId?: string;
   /** The saved Agent it was spawned as. */
   agent?: string;
-  /** The saved Agent's emoji, for the pill row's title. */
-  icon?: string;
+  /**
+   * The saved Agent's icon, which leads the child's row. A string is an emoji, as spawns saved it
+   * before they kept the whole icon.
+   */
+  icon?: AgentIcon | string;
   /** Owned by an anchor: its answer comes back as a follow-up. Else owned by the spawning call. */
   background: boolean;
   /** Hands a background child its task and reports the answer: the task of its first input. */

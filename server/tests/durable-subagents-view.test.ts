@@ -121,9 +121,10 @@ describe("the subagents page", () => {
         model: "faux/faux-1",
         answer: "The previous answer.",
         branch: "subagent/work",
+        icon: { kind: "emoji", value: "\u{1F98A}" },
       }),
       child("ask", "warning", { activity: "Which file?" }),
-      child("fail", "error", { activity: "Quota exceeded", finishedAt: 4_000 }),
+      child("fail", "error", { activity: "Quota exceeded", finishedAt: 4_000, took: 3_000 }),
       child("done", "success", { answer: "All done." }),
       child("halted", "success", { stopped: true }),
     ];
@@ -141,9 +142,12 @@ describe("the subagents page", () => {
     ]);
     expect(needsYou!.rows[1]).toMatchObject({
       subtitle: "Quota exceeded",
-      status: { text: "Failed", tone: "danger" },
+      status: { text: "Failed \u00b7 took 3s", tone: "danger" },
       action: { values: { child: "fail", ended: "4000" } },
     });
+    // A failed run ended: it says how long it took, and nothing counts up. A question waits on.
+    expect(needsYou!.rows[1]!.since).toBeUndefined();
+    expect(needsYou!.rows[0]!.since).toBe(1_000);
     // One failure: no Clear Failed.
     expect(needsYou!.rows.some((r) => r.kind === "button")).toBe(false);
     // What the child is doing, how long, its state and model, Stop, and its link.
@@ -155,7 +159,13 @@ describe("the subagents page", () => {
       since: 1_000,
       link: "oppi://session/work",
       action: { id: STOP, values: { child: "work" } },
+      // Its Agent's icon leads it; an app without icons draws the symbol.
+      symbol: "person",
+      icon: { kind: "emoji", value: "\u{1F98A}" },
     });
+    // A child spawned without a saved Agent's icon keeps the person.
+    expect(needsYou!.rows[0]).toMatchObject({ symbol: "person" });
+    expect(needsYou!.rows[0]!.icon).toBeUndefined();
     // Its detail: the answer, then the session id and branch, selectable to copy.
     expect(working!.rows[0]!.detail).toEqual([
       {

@@ -23,6 +23,8 @@ final class ChatViewDrawerBody: UIView {
     private var host: ChatViewDrawerHost?
     private var pill: ChatViewPill?
     private var collapse: (() -> Void)?
+    /// The drawer's menu and collapse, which the page draws on its first header line.
+    private var controls: UIView?
     private lazy var height = heightAnchor.constraint(equalToConstant: 120)
     private var contentObservation: NSKeyValueObservation?
     private var maxHeight: CGFloat = 320
@@ -38,11 +40,14 @@ final class ChatViewDrawerBody: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// The pill the drawer shows, and the chat it opens through; the page mounts once the drawer
-    /// is in the window.
-    func apply(_ pill: ChatViewPill, host: ChatViewDrawerHost?, collapse: @escaping () -> Void) {
+    /// The pill the drawer shows, the chat it opens through, and the drawer's controls for the
+    /// page's first header line; the page mounts once the drawer is in the window.
+    func apply(
+        _ pill: ChatViewPill, host: ChatViewDrawerHost?, controls: UIView?, collapse: @escaping () -> Void
+    ) {
         self.pill = pill
         self.host = host
+        self.controls = controls
         self.collapse = collapse
         if let host { maxHeight = host.maxHeight(pill) }
         mountIfNeeded()
@@ -57,6 +62,7 @@ final class ChatViewDrawerBody: UIView {
     private func mountIfNeeded() {
         guard page == nil, window != nil, let pill, let host, let parent = host.parent, let collapse,
               let page = host.makePage(pill, collapse) else { return }
+        page.topTrailingControls = controls
         parent.addChild(page)
         page.view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(page.view)
@@ -95,10 +101,6 @@ final class ChatViewDrawerBody: UIView {
 
 /// How tall a chat view's drawer may grow, by its `size`.
 enum ChatViewDrawerMetrics {
-    /// What the drawer's floating menu and collapse take of the page's first header line: their
-    /// two 32 pt buttons, the gap between them, and room on either side.
-    static let controlsReserve: CGFloat = 84
-
     static func maxHeight(_ size: ChatViewSize) -> CGFloat {
         switch size {
         case .narrow: 220

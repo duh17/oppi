@@ -55,10 +55,9 @@ extension ChatViewController {
                     entry: pill.id, scope: ChatViews.scope(sessionId: sessionId), page: pill.page ?? ChatViews.indexPage,
                     title: pill.title, root: root, connection: connection, onClose: collapse
                 )
-                // The drawer's glass shows behind the page's cards, and its menu and collapse float
-                // over the page's top trailing corner, clear of the first header's chevron.
+                // The drawer's glass shows behind the page's cards; the drawer puts its menu and
+                // collapse on the page's first header line (`ChatViewDrawerBody`).
                 page.paintsBackground = false
-                page.topTrailingReserve = ChatViewDrawerMetrics.controlsReserve
                 return page
             },
             maxHeight: { [weak self] pill in

@@ -1427,6 +1427,10 @@
               "title": "bun run dev",
               "subtitle": "web · localhost:5173",
               "symbol": "globe",
+              "icon": {
+                "kind": "emoji",
+                "value": "🦊"
+              },
               "status": {
                 "text": "Running",
                 "symbol": "play",

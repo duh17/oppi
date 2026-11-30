@@ -16,6 +16,7 @@
 // server from before chat views ends that watch `gone`, so the chat has none either way.
 
 import type { ServerFeature } from "./config.js";
+import type { IconChoice } from "./icon.js";
 import type { ConversationDocOp } from "./protocol.js";
 
 /** A word's colour, the only styling a page has. Status is always a word, never tone alone. */
@@ -60,6 +61,8 @@ export interface ScreenItemAction {
  * the server's host (`file`, an absolute path), which the app opens in its own file viewer with
  * whatever editing the server allows for that file, or an `oppi://` link the app's link router
  * opens (`link`). At most one of the four. `symbol` leads the row; `subtitle` may run several lines.
+ * `icon`, an icon the person chose (a saved Agent's: emoji, SF Symbol, Genmoji or image), leads it
+ * instead where the app draws icons; an app that does not know `icon` draws `symbol`.
  *
  * Running work: `since` (epoch ms) is a start the app counts up from as elapsed text, `progress`
  * (0 to 1) a static bar, `action` a button on the row, and `detail` rows behind a disclosure the
@@ -70,6 +73,7 @@ export interface ScreenItemRow extends ScreenRowBase {
   title: string;
   subtitle?: string;
   symbol?: string;
+  icon?: IconChoice;
   status?: ScreenStatus;
   push?: string;
   url?: string;

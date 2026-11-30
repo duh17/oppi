@@ -817,6 +817,62 @@ describe("durable-native threads", () => {
     ).toEqual(Array(6).fill("faux"));
   });
 
+  it("keeps a busy child's start time when its watch invocation restarts mid-run", async () => {
+    const childGate = gate();
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (text.includes("Delegate")) return spawnCall({ task: "CHILD_TASK busy", name: "Busy" });
+        if (last.role === "toolResult" && last.toolName === "subagent")
+          return fauxAssistantMessage("STARTED");
+        // The child: one tool call, so its transcript grows past what the watcher read, then a
+        // long answer.
+        if (last.role === "toolResult") {
+          await childGate.wait(signal);
+          return fauxAssistantMessage("BUSY_DONE");
+        }
+        return toolCall("bash", { command: "echo working" });
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const row = async () => (await pillRowsOf(harness, parentConversation))[0];
+    await until(async () => (await row())?.state === "running", "a working row");
+    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    const childConversation = conversationOf(f.storage, child);
+    // The child's bash call and its result are in its transcript: newer than the watcher's read.
+    await until(
+      async () =>
+        (
+          await harness.commit(
+            (tx) => tx.scanEntries({ conversationId: childConversation }, 20),
+            context,
+          )
+        ).items.some((entry) => entry.model?.[0]?.role === "toolResult"),
+      "the child's tool result",
+    );
+    const since = (await row())?.since;
+    expect(since).toEqual(expect.any(Number));
+
+    // The invocation has run its length: the next pass ends it, and the next invocation starts
+    // from the checkpoint while the child still works.
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + WATCH_INVOCATION_MS);
+    const nudge = (key: string) =>
+      harness.commit(async (tx) => {
+        (await tx.doc(Subagents, parentConversation)).calls[key] = "Busy";
+      }, context);
+    await nudge("noise-end");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await nudge("noise-next");
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await row()).toMatchObject({ state: "running", since });
+    childGate.open();
+    await until(async () => !pillShown(await pillRowsOf(harness, parentConversation)), "done");
+  });
+
   it("reads a carried child's answer again when it ran and ended between two invocations", async () => {
     const names = ["F0", "F1", "F2"];
     const f = await fixture(
@@ -3587,6 +3643,54 @@ describe("durable-native threads", () => {
     await restarted.resumeDurableSessions();
     return follower;
   }
+
+  it("leads a child's row with the icon of the saved Agent it was spawned as", async () => {
+    const gateOpen = gate();
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
+        if (text.includes("Delegate"))
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("subagent", {
+                action: "spawn",
+                name: "Fox",
+                task: "CHILD_TASK fox",
+                agent: "Fox",
+              }),
+              fauxToolCall("subagent", {
+                action: "spawn",
+                name: "Plain",
+                task: "CHILD_TASK plain",
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        await gateOpen.wait(signal);
+        return fauxAssistantMessage("CHILD_OK");
+      }),
+    );
+    f.storage
+      .getAgentDefinitionStore()
+      .createAgent({ name: "Fox", icon: { kind: "emoji", value: "\u{1F98A}" } });
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate both");
+    const harness = await f.harness();
+    const rows = async () => pillRowsOf(harness, conversationOf(f.storage, f.parent));
+    await until(async () => (await rows()).length === 2, "both children");
+    const byTitle = async (title: string) => (await rows()).find((row) => row.title === title);
+    // The name alone is the title; the Agent's icon is its own field, which the page leads with.
+    expect((await byTitle("Fox"))?.icon).toEqual({ kind: "emoji", value: "\u{1F98A}" });
+    expect((await byTitle("Plain"))?.icon).toBeUndefined();
+    const page = drawnPage(await rows());
+    const items = page.sections.flatMap((section) => section.rows);
+    expect(items.find((row) => row.kind === "item" && row.title === "Fox")).toMatchObject({
+      symbol: "person",
+      icon: { kind: "emoji", value: "\u{1F98A}" },
+    });
+    gateOpen.open();
+  });
 
   it("spawns a saved Agent as its AgentChange: model, tools, replaced instructions without project context", async () => {
     const f = await fixture(

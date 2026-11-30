@@ -36,7 +36,7 @@ import {
   cutMarkdown,
   sessionLink,
   subagentGroups,
-  titledWithAgent,
+  type AgentIcon,
   type Subagent,
 } from "./subagents.js";
 
@@ -737,14 +737,20 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
                   // Its jobs and spend are read outside the commit: the next pass.
                   entry.wakersStale = true;
                   entry.costStale = true;
-                  entry.since = undefined;
-                  entry.ended = undefined;
+                  // Busy then and now (`acquire` drops the carried state otherwise): the run it
+                  // carried goes on, and its start does not move. An idle child's times are read
+                  // again with its answer.
+                  if (!entry.busy) {
+                    entry.since = undefined;
+                    entry.ended = undefined;
+                  }
                   rereadWakers = true;
                 }
                 entry.headCheck = undefined;
               }
-              // First sight reads the previous answer even while busy; then each run's end.
-              if (entry.stale && (!entry.busy || !entry.read)) {
+              // First sight reads the previous answer even while busy; then each run's end, and a
+              // run whose start this watch did not see (it began between two invocations).
+              if (entry.stale && (!entry.busy || !entry.read || entry.since === undefined)) {
                 const read = await newestAnswer(tx, child.conversationId);
                 entry.answer = read.answer;
                 entry.head = read.head;
@@ -764,12 +770,13 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
                 ? worktreeOf(name, child.worktree.branch, child.progress)
                 : undefined;
               const branch = child.worktree?.branch ?? undefined;
+              // The row leads with the Agent's icon; its title is the child's name alone.
+              const icon: AgentIcon | undefined =
+                typeof child.icon === "string" ? { kind: "emoji", value: child.icon } : child.icon;
               rows.push({
                 id: child.sessionId,
-                title: titledWithAgent(
-                  name,
-                  child.icon ? { kind: "emoji", value: child.icon } : undefined,
-                ),
+                title: name,
+                ...(icon ? { icon } : {}),
                 subtitle: shortId(child.sessionId),
                 link: sessionLink(child.sessionId),
                 state,

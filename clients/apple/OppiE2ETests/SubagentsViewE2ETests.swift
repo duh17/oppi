@@ -45,9 +45,21 @@ final class SubagentsViewE2ETests: E2ETestCase {
         XCTAssertTrue(pill.waitForExistence(timeout: 90), "The Subagents pill did not appear")
         XCTAssertTrue(waitFor(pill, valueContains: "1 failed", timeout: 90), "Pill reads \(String(describing: pill.value))")
 
-        // A second working child, spawned once the parent's turns end, so it has worked less long.
+        // A second working child, spawned once the parent's turns end, so it has worked less long,
+        // as a saved Agent with an emoji icon: its row leads with the icon.
+        let agentName = "Fox \(UUID().uuidString.prefix(6))"
+        _ = try e2eLabAPIJSON(
+            method: "POST", path: "/agents",
+            body: [
+                "name": agentName, "icon": ["kind": "emoji", "value": "\u{1F98A}"],
+                "capabilities": ["tools": ["read", "bash"], "ask": true, "plugins": [String](), "mcp": [String: Any]()],
+            ]
+        )
         waitForTurnToEnd(timeout: 180)
-        sendMessage("faux:subagent second-worker faux:bash sleep 300")
+        sendMessage(
+            #"faux:tool subagent {"action":"spawn","name":"second-worker","task":"faux:bash sleep 300","agent":""#
+                + agentName + #""}"#
+        )
         dismissTip()
         try shot("0-pill")
 
@@ -76,12 +88,29 @@ final class SubagentsViewE2ETests: E2ETestCase {
         try shot("2-page")
         try saveElementShot(app.descendants(matching: .any)[Self.drawer], name: "subagents-\(device)-3-working-closeup")
 
+        // Scrolled, the drawer's menu and collapse go with the page's first header: nothing
+        // covers a row, and the rows' own controls take their taps.
+        list.swipeUp(velocity: .slow)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        try saveElementShot(app.descendants(matching: .any)[Self.drawer], name: "subagents-\(device)-3b-scrolled")
+        let drawerControls = [app.buttons["chatView.drawer.menu"], app.buttons["extension-strip-aboveEditor-drawer-collapse"]]
+        let rowButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(Self.page).")).allElementsBoundByIndex
+        for control in drawerControls where control.exists && control.isHittable {
+            for button in rowButtons where button.exists && button.isHittable {
+                XCTAssertFalse(control.frame.intersects(button.frame), "\(control.identifier) covers \(button.identifier)")
+            }
+        }
+
         // Its detail: the session id, selectable to copy.
         tap(app.buttons["\(second.identifier).detail"], named: "second worker detail")
         // The session id, as selectable text: under the row, below the drawer's fold on a phone.
         let secondId = String(second.identifier.dropFirst("\(Self.page).working.".count))
         let sessionLine = app.textViews.matching(NSPredicate(format: "value == %@", secondId)).firstMatch
-        XCTAssertTrue(reveal(sessionLine, in: list), "The detail has no session id")
+        // Below the row: scroll down to it, as far as the page goes.
+        for _ in 0..<6 where !sessionLine.waitForExistence(timeout: 2) {
+            list.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(sessionLine.exists, "The detail has no session id")
         try shot("4-detail")
         XCTAssertTrue(reveal(app.buttons["\(second.identifier).detail"], in: list), "The detail's chevron scrolled away")
         tap(app.buttons["\(second.identifier).detail"], named: "second worker detail again")
@@ -90,12 +119,14 @@ final class SubagentsViewE2ETests: E2ETestCase {
         // Its `sleep 300` is a background job, which a session's Stop leaves running to wake it:
         // until that job ends, the child still waits on it under Working.
         XCTAssertTrue(reveal(worker, in: list), "The working child scrolled away")
-        tap(app.buttons["\(worker.identifier).action"], named: "Stop")
-        let confirm = app.buttons["\(worker.identifier).action.confirm"].firstMatch
+        // Read now: a child stopped before its bash call went to the background leaves Working.
+        let workerRow = worker.identifier
+        let workerId = String(workerRow.dropFirst("\(Self.page).working.".count))
+        tap(app.buttons["\(workerRow).action"], named: "Stop")
+        let confirm = app.buttons["\(workerRow).action.confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Stop did not ask first")
         try shot("5-stop-confirm")
         tap(confirm, named: "Stop confirm")
-        let workerId = String(worker.identifier.dropFirst("\(Self.page).working.".count))
         let deadline = Date().addingTimeInterval(30)
         var status = ""
         while Date() < deadline {
@@ -104,7 +135,7 @@ final class SubagentsViewE2ETests: E2ETestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         XCTAssertEqual(status, "stopped", "Stop did not stop the child's session")
-        let secondStatus = try e2eSession(sessionId: String(second.identifier.dropFirst("\(Self.page).working.".count)))["status"] as? String
+        let secondStatus = try e2eSession(sessionId: secondId)["status"] as? String
         XCTAssertNotEqual(secondStatus, "stopped", "Stop reached another child")
         try shot("5b-stopped")
 
@@ -119,7 +150,7 @@ final class SubagentsViewE2ETests: E2ETestCase {
         try shot("6-dismissed")
 
         // A row opens its child.
-        let childId = String(second.identifier.dropFirst("\(Self.page).working.".count))
+        let childId = secondId
         XCTAssertTrue(reveal(second, in: list), "The second working child scrolled away")
         tap(second, named: "second worker row")
         XCTAssertEqual(waitForFocusedSessionId(childId, timeout: 20), childId, "The child did not open")

@@ -629,8 +629,8 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
     /// A chat view's menu: Open in Side Pane, and Pin.
     private let menuButton = MinimumHitTargetButton(type: .custom)
     private var shownChatView: ChatViewPill?
-    /// A chat view's floating menu and collapse, held inside the page's first sheet.
-    private var controlsTrailing: NSLayoutConstraint?
+    /// A chat view's menu and collapse, which its page draws on its first header line.
+    private var chatViewControls: UIView?
     private var adoptedWidth: CGFloat = 0
     var onCollapse: (() -> Void)?
 
@@ -664,18 +664,14 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         menuButton.accessibilityIdentifier = "chatView.drawer.menu"
         menuButton.accessibilityLabel = String(localized: "More")
         if case .chatView = entry {
-            // A chat view's page is the whole drawer: its menu and collapse float over the page's
-            // top trailing corner, on its first sheet's header line, instead of a row of their own.
+            // A chat view's page is the whole drawer: its menu and collapse sit at the end of the
+            // page's first header line, part of the page, so they scroll away with its rows and
+            // never cover one. The pill still collapses the drawer.
             spansWidth()
             let controls = UIStackView(arrangedSubviews: [menuButton, collapseButton])
             controls.axis = .horizontal
             controls.spacing = 8
-            controls.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(controls)
-            NSLayoutConstraint.activate([
-                controls.topAnchor.constraint(equalTo: stack.topAnchor, constant: 2),
-                floatingTrailing(controls),
-            ])
+            chatViewControls = controls
         } else {
             menuButton.isHidden = true
             let header = UIStackView(arrangedSubviews: [titles, menuButton, fullScreenButton, collapseButton])
@@ -889,7 +885,7 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             // the strip's clock never replaces an open menu.
             if menuButton.menu == nil || shownChatView != pill { menuButton.menu = host?.menu(pill) }
             shownChatView = pill
-            chatViewBody?.apply(pill, host: host) { [weak self] in self?.onCollapse?() }
+            chatViewBody?.apply(pill, host: host, controls: chatViewControls) { [weak self] in self?.onCollapse?() }
         case .title(let title):
             bodyLabel?.text = title
         case .status(_, let key, let text):
@@ -899,19 +895,7 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         }
     }
 
-    /// The floating controls' trailing edge: inside the page's sheet, which stands in from the
-    /// drawer's edge by the page's own inset for this width.
-    private func floatingTrailing(_ controls: UIView) -> NSLayoutConstraint {
-        let trailing = controls.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20)
-        controlsTrailing = trailing
-        return trailing
-    }
-
     override func layoutSubviews() {
-        if let controlsTrailing {
-            let inset = PluginScreenStyle.sheetInset(containerWidth: bounds.width) + 4
-            if controlsTrailing.constant != -inset { controlsTrailing.constant = -inset }
-        }
         super.layoutSubviews()
         // Blocks whose height follows the width measure at the width they get.
         guard let nativeViewport, nativeViewport.bounds.width > 0,

@@ -119,9 +119,11 @@ enum PluginScreenStyle {
     /// An item: its symbol, title, count and action's button on one line; its subtitle; its status,
     /// bar and percentage. `count` is the page clock's label for `since`, which the caller makes;
     /// `action` the row's own button, and `reservesAction` keeps its column where the row has none.
+    /// `icon` is the row's chosen icon (`IconChoiceUIView`, `symbolWidth` square), which leads the
+    /// row in the symbol's column instead of its symbol.
     static func item(
         _ row: PluginScreenRow, palette: ThemePalette, tone: UIColor?, count: PluginScreenElapsedLabel?,
-        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil
+        action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil
     ) -> UIView {
         let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: palette.ui.fg, lines: 2)
         var first: [UIView] = [title, ControlRowViews.spacer()]
@@ -166,6 +168,19 @@ enum PluginScreenStyle {
             }
         }
         let text = ControlRowViews.stack(lines, spacing: lineSpacing)
+        if let icon {
+            // Centred on the title's line, in the symbol's column.
+            let lead = UIView()
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            lead.addSubview(icon)
+            NSLayoutConstraint.activate([
+                lead.widthAnchor.constraint(equalToConstant: symbolWidth),
+                lead.heightAnchor.constraint(equalToConstant: UIFont.scaled(.subheadline).lineHeight + 2),
+                icon.centerXAnchor.constraint(equalTo: lead.centerXAnchor),
+                icon.centerYAnchor.constraint(equalTo: lead.centerYAnchor),
+            ])
+            return ControlRowViews.stack([lead, text], axis: .horizontal, spacing: symbolGap, alignment: .top)
+        }
         guard let symbol = row.symbol else { return text }
         let image = UIImageView(image: UIImage(systemName: symbol))
         image.tintColor = palette.ui.comment

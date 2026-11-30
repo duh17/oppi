@@ -370,6 +370,8 @@ function runningWorkPage(): ScreenPage {
             title: "bun run dev",
             subtitle: "web · localhost:5173",
             symbol: "globe",
+            // An icon the person chose leads the row where the app draws icons; `symbol` elsewhere.
+            icon: { kind: "emoji", value: "🦊" },
             status: running,
             since: JOBS_SINCE - 1_800_000,
             action: stop("dev", "bun run dev"),
