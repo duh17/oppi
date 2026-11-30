@@ -30,8 +30,7 @@ import type {
   ExtensionUITextSpan,
 } from "./types.js";
 import { isRecord } from "./json-shape.js";
-import { decodePaneLink } from "./pane-link.js";
-import { validatePinRoute } from "./storage/pins-store.js";
+import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
 
 /**
  * Composable extension surfaces, version 2: validation, patch merge, and the v1 projection.
@@ -781,26 +780,12 @@ function tile(value: unknown, state: SurfaceLimitState): ExtensionUISurfaceTile 
   if (state.nodeIds.has(id)) throw new SurfaceShapeError(`duplicate node id "${id}"`);
   state.nodeIds.add(id);
   const link = text(value.link, EXTENSION_UI_SURFACE_MAX_TILE_LINK_CHARS, true);
-  const decoded = decodePaneLink(link);
-  if (decoded === undefined)
-    throw new SurfaceShapeError(`tile "${id}" link is not an oppi:// pane link`);
-  if (!decoded.ok)
-    throw new SurfaceShapeError(
-      `tile "${id}" link is invalid: ${decoded.error.code}${decoded.error.detail ? ` (${decoded.error.detail})` : ""}`,
-    );
-  if (decoded.link.server !== null)
-    throw new SurfaceShapeError(`tile "${id}" link names a server; a tile opens on its own`);
-  const route = decoded.link.route;
-  if (route.kind === "git" || route.kind === "commit")
-    throw new SurfaceShapeError(`tile "${id}" link names a route a pin cannot name`);
+  const problem = pinLinkProblem(link);
+  if (problem) throw new SurfaceShapeError(`tile "${id}" ${problem}`);
   // A pin may name a live stream, but a tile may not: the surface contract has no stream tile.
-  if (route.kind === "stream")
+  const decoded = decodePaneLink(link);
+  if (decoded?.ok && decoded.link.route.kind === "stream")
     throw new SurfaceShapeError(`tile "${id}" link names a live stream, which no tile shows`);
-  try {
-    validatePinRoute(route);
-  } catch (error) {
-    throw new SurfaceShapeError(`tile "${id}" link: ${(error as Error).message}`);
-  }
   return {
     id,
     link,

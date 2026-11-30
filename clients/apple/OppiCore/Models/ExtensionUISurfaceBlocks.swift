@@ -583,32 +583,17 @@ struct ExtensionUISurfaceElapsedNode: Sendable, Equatable, Codable {
     /// `clock` (0:42, 1:05:10, the default) or `short` (42s, 5m, 1h 5m).
     let format: String?
 
-    var date: Date { Date(timeIntervalSince1970: since / 1000) }
+    var date: Date { ElapsedCount.start(epochMilliseconds: since) }
     var isShort: Bool { format == "short" }
 
-    /// The count at `now`, whole seconds, never negative: `clock` reads 0:42 or 1:05:10, `short`
-    /// reads 42s, 5m, or 1h 5m. A `since` in the future reads as zero.
+    /// The count at `now` (`ElapsedCount`): `clock` reads 0:42 or 1:05:10, `short` 42s, 5m, 1h 5m.
     func text(at now: Date) -> String {
-        let total = max(0, Int(now.timeIntervalSince(date).rounded(.down)))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if isShort {
-            if hours > 0 { return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h" }
-            return minutes > 0 ? "\(minutes)m" : "\(seconds)s"
-        }
-        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, seconds) }
-        return String(format: "%d:%02d", minutes, seconds)
+        ElapsedCount.text(since: date, at: now, short: isShort)
     }
 
     /// The same count in words, for the value VoiceOver reads when the element is focused.
     func spokenText(at now: Date) -> String {
-        let total = max(0, Int(now.timeIntervalSince(date).rounded(.down)))
-        let formatter = DateComponentsFormatter()
-        formatter.unitsStyle = .full
-        formatter.allowedUnits = total >= 3600 ? [.hour, .minute] : (total >= 60 ? [.minute, .second] : [.second])
-        formatter.zeroFormattingBehavior = .dropAll
-        return formatter.string(from: TimeInterval(total)) ?? ""
+        ElapsedCount.spokenText(since: date, at: now)
     }
 }
 

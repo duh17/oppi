@@ -112,11 +112,18 @@ export const view = defineView({
   page: (n) => ({ title: "Count v${version}", sections: [{ id: "main", rows: [
     { kind: "value", id: "n", label: "Count", value: String(n) },
     { kind: "button", id: "bump", action: "bump" },
+    { kind: "item", id: "job", title: "Job", action: { id: "stop", values: { job: "j1" } } },
+    { kind: "item", id: "job2", title: "Job 2", action: { id: "stop", values: { job: "j2" } } },
+    { kind: "item", id: "log", title: "Log", action: { id: "inspect", values: { log: "l1" } } },
   ] }] }),
   actions: {
     bump: { title: "Bump", pending: "Bumping\u2026", role: "destructive",
       confirm: { title: "Bump the count?", button: "Bump" },
       run: async () => { await counter.runGate; counter.value += 1; } },
+    inspect: { title: "Inspect", run: () => undefined },
+    stop: { title: "Stop", pending: "Stopping\u2026", role: "destructive",
+      confirm: { title: "Stop the job?", button: "Stop" },
+      run: async (input) => { await counter.runGate; counter.stopped.push(input); } },
     refuse: { title: "Refuse", run: () => { throw new ViewError("Not now."); } },
     crash: { title: "Crash", run: () => { throw new Error("the action broke"); } },
   },${watches ? watch : ""}
@@ -131,13 +138,15 @@ interface Counter {
   broken: boolean;
   loads: string[];
   watching: string[];
+  /** What each `stop` ran with: the row and the values the host gave it. */
+  stopped: unknown[];
   loadGate?: Promise<void>;
   runGate?: Promise<void>;
   changed?: () => void;
 }
 
 function resetCounter(): Counter {
-  const counter: Counter = { value: 0, broken: false, loads: [], watching: [] };
+  const counter: Counter = { value: 0, broken: false, loads: [], watching: [], stopped: [] };
   (globalThis as { counter?: Counter }).counter = counter;
   return counter;
 }
@@ -466,7 +475,7 @@ describe("plugin screens", () => {
     seen = c.ws.sent.length;
     c.send({ type: "act", watch: "w1", call: "c2", action: "unknown-kind" });
     expect((await c.frame("failed", seen)).message).toMatch(
-      /row kind "chart" is not one of the eight/,
+      /row kind "chart" is not one this server knows/,
     );
 
     // The app still holds the last good page; the next good one is diffed against it.
@@ -663,8 +672,31 @@ function gate(): { promise: Promise<void>; open: () => void } {
 }
 
 describe("the view host", () => {
-  /** The counter's page at `n`, its button as its action completes it, and `button`'s changes. */
-  const counterPage = (n: number, button: object = {}, title = "Count v1") => ({
+  /** One of the counter's jobs, its Stop as the `stop` action completes it, with `changes`. */
+  const job = (id: string, title: string, value: string, changes: object = {}) => ({
+    kind: "item",
+    id,
+    title,
+    action: {
+      id: "stop",
+      values: { job: value },
+      title: "Stop",
+      role: "destructive",
+      confirm: { title: "Stop the job?", button: "Stop" },
+      ...changes,
+    },
+  });
+  /**
+   * The counter's page at `n`, its button and its items' buttons as their actions complete them,
+   * and `button`'s, the first job's (`stop`) and the second's (`stop2`) changes.
+   */
+  const counterPage = (
+    n: number,
+    button: object = {},
+    title = "Count v1",
+    stop: object = {},
+    stop2: object = {},
+  ) => ({
     title,
     sections: [
       {
@@ -679,6 +711,14 @@ describe("the view host", () => {
             role: "destructive",
             confirm: { title: "Bump the count?", button: "Bump" },
             ...button,
+          },
+          job("job", "Job", "j1", stop),
+          job("job2", "Job 2", "j2", stop2),
+          {
+            kind: "item",
+            id: "log",
+            title: "Log",
+            action: { id: "inspect", values: { log: "l1" }, title: "Inspect" },
           },
         ],
       },
@@ -710,6 +750,77 @@ describe("the view host", () => {
     running.open();
     expect(await c.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
     await c.settled("w1", counterPage(1));
+  });
+
+  it("runs an item's action with the values its row carries on the page, never the app's", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const running = gate();
+    c.host.counter.runGate = running.promise;
+    const seen = c.ws.sent.length;
+    // An app that sends values of its own for the row gets the row's.
+    c.send({
+      type: "act",
+      watch: "w1",
+      call: "c1",
+      action: "stop",
+      row: "job",
+      values: [{ field: "job", value: "someone-else" }],
+    });
+    await c.settled(
+      "w1",
+      counterPage(0, {}, "Count v1", { title: "Stopping\u2026", disabled: true }),
+    );
+    running.open();
+    expect(await c.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
+    expect(c.host.counter.stopped).toEqual([{ row: "job", values: { job: "j1" } }]);
+    await c.settled("w1", counterPage(0));
+  });
+
+  it("refuses an item's action for no row, a row of another action, or a row that is no item", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const values = [{ field: "job", value: "someone-else" }];
+    c.send({ type: "act", watch: "w1", call: "c1", action: "stop", values });
+    c.send({ type: "act", watch: "w1", call: "c2", action: "stop", row: "log", values });
+    c.send({ type: "act", watch: "w1", call: "c3", action: "stop", row: "bump", values });
+    await vi.waitFor(() => expect(c.ws.sent.filter((m) => m.type === "result")).toHaveLength(3));
+    for (const call of ["c1", "c2", "c3"])
+      expect(c.ws.sent).toContainEqual({
+        type: "result",
+        call,
+        ok: false,
+        message: "That row has no such action.",
+      });
+    expect(c.host.counter.stopped).toEqual([]);
+  });
+
+  it("shows one item's run as pending on that item alone, while others of its action stay", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const first = gate();
+    c.host.counter.runGate = first.promise;
+    const pending = { title: "Stopping\u2026", disabled: true };
+    c.send({ type: "act", watch: "w1", call: "c1", action: "stop", row: "job" });
+    await c.settled("w1", counterPage(0, {}, "Count v1", pending));
+    // A second job's Stop while the first runs: each shows its own, and the first ending leaves
+    // the second still pending.
+    const second = gate();
+    c.host.counter.runGate = second.promise;
+    c.send({ type: "act", watch: "w1", call: "c2", action: "stop", row: "job2" });
+    await c.settled("w1", counterPage(0, {}, "Count v1", pending, pending));
+    first.open();
+    await vi.waitFor(() => expect(c.host.counter.stopped).toHaveLength(1));
+    await c.settled("w1", counterPage(0, {}, "Count v1", {}, pending));
+    second.open();
+    await c.settled("w1", counterPage(0));
+    expect(c.host.counter.stopped).toEqual([
+      { row: "job", values: { job: "j1" } },
+      { row: "job2", values: { job: "j2" } },
+    ]);
   });
 
   it("answers a refusal in its words, and a crash with its message and the plugin in the log", async () => {

@@ -68,6 +68,10 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
     /// so a section whose only row is the state shows what the whole screen
     /// used to: the same words, and `identifier` on its text or its Retry.
     var state: ListStateRow?
+    /// A fold: the header is one button that shows or hides the rows, with a
+    /// chevron at its trailing edge, as a system sidebar's section has. The
+    /// page keeps the state and leaves the rows out while folded.
+    var fold: ListFold?
 
     init(
         _ id: Section,
@@ -75,7 +79,8 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
         footer: String? = nil,
         scope: SettingsScope? = nil,
         items: [Item],
-        state: ListStateRow? = nil
+        state: ListStateRow? = nil,
+        fold: ListFold? = nil
     ) {
         self.id = id
         self.header = header
@@ -83,6 +88,50 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
         self.scope = scope
         self.items = items
         self.state = state
+        self.fold = fold
+    }
+}
+
+/// A section header that folds its rows: whether it is folded now, the
+/// identifier the header button carries, and what a tap does.
+struct ListFold {
+    var isFolded: Bool
+    /// `app.buttons[identifier]`: the header.
+    var identifier: String
+    var toggle: @MainActor () -> Void
+}
+
+/// A section header, which a fold (`ListSection.fold`) makes one button: a
+/// tap anywhere on it, or VoiceOver's activation, runs the fold's toggle.
+final class ListHeaderCell: UICollectionViewListCell {
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
+
+    /// The header's fold; nil leaves it a plain heading.
+    var fold: ListFold? {
+        didSet {
+            tap.isEnabled = fold != nil
+            isAccessibilityElement = fold != nil
+            accessibilityIdentifier = fold?.identifier
+            accessibilityTraits = fold == nil ? [] : [.header, .button]
+            accessibilityValue = fold.map { $0.isFolded ? String(localized: "Collapsed") : String(localized: "Expanded") }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addGestureRecognizer(tap)
+        tap.isEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func toggle() { fold?.toggle() }
+
+    override func accessibilityActivate() -> Bool {
+        guard let fold else { return false }
+        fold.toggle()
+        return true
     }
 }
 
@@ -985,6 +1034,12 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, kind, indexPath in
             self?.configureSupplementary(view, kind: kind, at: indexPath)
         }
+        // A folding section's header is its own class, so every other header stays the plain
+        // heading it was. A section keeps the header it was dequeued with until it scrolls away:
+        // a page decides a section's fold once (a plugin page by the server's `collapsed`).
+        let foldHeader = UICollectionView.SupplementaryRegistration<ListHeaderCell>(elementKind: UICollectionView.elementKindSectionHeader) { [weak self] view, kind, indexPath in
+            self?.configureSupplementary(view, kind: kind, at: indexPath)
+        }
         let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionFooter) { [weak self] view, kind, indexPath in
             self?.configureSupplementary(view, kind: kind, at: indexPath)
         }
@@ -999,10 +1054,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             }
             return cell.map(card)
         })
-        dataSource?.supplementaryViewProvider = { collectionView, kind, indexPath in
-            kind == UICollectionView.elementKindSectionHeader
+        dataSource?.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
+            guard kind == UICollectionView.elementKindSectionHeader else {
+                return collectionView.dequeueConfiguredReusableSupplementary(using: footer, for: indexPath)
+            }
+            let section = self?.dataSource?.sectionIdentifier(for: indexPath.section)
+            return section.flatMap { self?.models[$0]?.fold } == nil
                 ? collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
-                : collectionView.dequeueConfiguredReusableSupplementary(using: footer, for: indexPath)
+                : collectionView.dequeueConfiguredReusableSupplementary(using: foldHeader, for: indexPath)
         }
     }
 
@@ -1031,6 +1090,17 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             content.text = model.header
             decorate(header: &content, section: section)
             view.contentConfiguration = content
+            if let foldHeader = view as? ListHeaderCell {
+                foldHeader.fold = model.fold
+                foldHeader.accessibilityLabel = model.fold == nil ? nil : model.header
+                foldHeader.accessories = model.fold.map { fold in
+                    let chevron = UIImageView(image: UIImage(systemName: fold.isFolded ? "chevron.right" : "chevron.down"))
+                    chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+                        .applying(UIImage.SymbolConfiguration(weight: .semibold))
+                    chevron.tintColor = ThemeRuntimeState.currentPalette().ui.comment
+                    return [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
+                } ?? []
+            }
         } else {
             var content = UIListContentConfiguration.footer()
             content.text = SettingsScope.footer(model.footer, scope: model.scope, pageScope: pageScope)

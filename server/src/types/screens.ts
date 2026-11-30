@@ -5,8 +5,9 @@
 // never code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
 // `PluginScreenProtocolTests`).
 //
-// A new row kind (say a later `tiles`) is additive and keeps the version: an app that predates it
+// A new row kind (`tiles`, the first) is additive and keeps the version: an app that predates it
 // draws the row's `fallback` text (its text floor), and once per page a footnote to update the app.
+// A new field on a kind it knows it draws without: a running item's `since` or `progress`, say.
 
 import type { ServerFeature } from "./config.js";
 import type { ConversationDocOp } from "./protocol.js";
@@ -34,10 +35,29 @@ export interface ScreenRowBase {
 }
 
 /**
- * A row that opens something: another page of this entry (`push`), a web page (`url`), or a
- * file on the server's host (`file`, an absolute path), which the app opens in its own file
- * viewer with whatever editing the server allows for that file. At most one of the three.
- * `symbol` leads the row; `subtitle` may run several lines.
+ * An item's own button, trailing the row: it sends `act { action: id, row }` for the row, and the
+ * server reads `values` from the page it sent, never from the app. A view's host fills `title`,
+ * `role`, `confirm` and, while the action runs, `disabled` and its `pending` title from the view
+ * action `id` names (`plugin-views.ts`), as it does for a button row.
+ */
+export interface ScreenItemAction {
+  id: string;
+  title: string;
+  values?: Record<string, string | boolean>;
+  role?: "destructive";
+  confirm?: ScreenConfirm;
+  disabled?: boolean;
+}
+
+/**
+ * A row that opens something: another page of this entry (`push`), a web page (`url`), a file on
+ * the server's host (`file`, an absolute path), which the app opens in its own file viewer with
+ * whatever editing the server allows for that file, or an `oppi://` link the app's link router
+ * opens (`link`). At most one of the four. `symbol` leads the row; `subtitle` may run several lines.
+ *
+ * Running work: `since` (epoch ms) is a start the app counts up from as elapsed text, `progress`
+ * (0 to 1) a static bar, `action` a button on the row, and `detail` rows behind a disclosure the
+ * person expands in place: an output tail, a value or two. Detail rows carry no `detail`.
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -48,6 +68,11 @@ export interface ScreenItemRow extends ScreenRowBase {
   push?: string;
   url?: string;
   file?: string;
+  link?: string;
+  since?: number;
+  progress?: number;
+  action?: ScreenItemAction;
+  detail?: ScreenRow[];
 }
 
 /** A label and its value. `mono` sets both in monospace, the label quieter: a key and its value. */
@@ -143,6 +168,23 @@ export interface ScreenMarkdownRow extends ScreenRowBase {
   loadsLiveData?: boolean;
 }
 
+/** A place a `tiles` row previews: a pane link a pin could name, and words over the place's own. */
+export interface ScreenTile {
+  id: string;
+  link: string;
+  title?: string;
+  subtitle?: string;
+}
+
+/**
+ * Places drawn as the Pinned screen draws pins: a file, a session, a folder, a stream, each
+ * opening its link. The first kind newer than the text floor, so the stream sends its `fallback`.
+ */
+export interface ScreenTilesRow extends ScreenRowBase {
+  kind: "tiles";
+  items: ScreenTile[];
+}
+
 export type ScreenRow =
   | ScreenItemRow
   | ScreenValueRow
@@ -151,7 +193,8 @@ export type ScreenRow =
   | ScreenChoiceRow
   | ScreenButtonRow
   | ScreenFieldRow
-  | ScreenMarkdownRow;
+  | ScreenMarkdownRow
+  | ScreenTilesRow;
 
 export type ScreenRowKind = ScreenRow["kind"];
 
@@ -167,6 +210,11 @@ export interface ScreenSection {
   footer?: string;
   rows: ScreenRow[];
   when?: { field: string; is: string };
+  /**
+   * A fold: the header toggles the rows. This is the state the section opens in; the app keeps the
+   * person's own while the page is open.
+   */
+  collapsed?: boolean;
 }
 
 /** A navigation bar button: an action, or another page pushed or presented as a sheet. */
@@ -188,12 +236,26 @@ export interface ScreenPageState {
 }
 
 /**
+ * The page in one line, for places that list it without opening it: the chat's pill, a tile's
+ * caption. `since` and `progress` read as an item's do.
+ */
+export interface ScreenSummary {
+  title: string;
+  subtitle?: string;
+  symbol?: string;
+  status?: ScreenStatus;
+  since?: number;
+  progress?: number;
+}
+
+/**
  * One page. A page with `submit` is a form: the app keeps a local draft of its toggles, choices
  * and fields, so typing never round-trips, and sends it with `submit.action`. Submit stays off
  * until every field `requires` names is filled, among the sections the draft shows.
  */
 export interface ScreenPage {
   title: string;
+  summary?: ScreenSummary;
   state?: ScreenPageState;
   /**
    * A search field in the bar. The app filters the page's item rows on the device by their

@@ -1,5 +1,6 @@
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
-import type { ScreenPage, ScreenRow, ScreenRowKind } from "./types/screens.js";
+import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
+import type { ScreenPage, ScreenRow, ScreenRowKind, ScreenSummary } from "./types/screens.js";
 
 /**
  * The page vocabulary views draw to (`types/screens.ts`), and its checks: `ROW_KINDS`, each kind's
@@ -33,10 +34,10 @@ export function screenPageIdProblem(page: string): string | undefined {
 }
 
 /**
- * The page as the stream sends it: checked against the vocabulary (eight row kinds, their fields,
- * ids unique in the page), each row of a kind that `sendsFloor` and has no `fallback` given its
- * text floor, then budgeted as sent, floors and the author's fallbacks included. A page that
- * fails is refused whole with the reason, never repaired.
+ * The page as the stream sends it: checked against the vocabulary (`ROW_KINDS`, their fields,
+ * ids unique in the page, an item's detail rows included), each row of a kind that `sendsFloor`
+ * and has no `fallback` given its text floor, then budgeted as sent, floors and the author's
+ * fallbacks included. A page that fails is refused whole with the reason, never repaired.
  */
 export function screenPageToSend(
   value: unknown,
@@ -46,17 +47,21 @@ export function screenPageToSend(
   const page = value as unknown as ScreenPage;
   const sent: ScreenPage = {
     ...page,
-    sections: page.sections.map((section) => ({
-      ...section,
-      rows: section.rows.map((row) =>
-        row.fallback === undefined && ROW_KINDS[row.kind].sendsFloor
-          ? { ...row, fallback: screenRowFloor(row) }
-          : row,
-      ),
-    })),
+    sections: page.sections.map((section) => ({ ...section, rows: section.rows.map(withFloor) })),
   };
   const budget = budgetProblem(sent);
   return budget ? { problem: budget } : { page: sent };
+}
+
+/** The row with the floor its kind sends, when it has no `fallback`; an item's detail rows too. */
+function withFloor(row: ScreenRow): ScreenRow {
+  const floored =
+    row.fallback === undefined && ROW_KINDS[row.kind].sendsFloor
+      ? { ...row, fallback: screenRowFloor(row) }
+      : row;
+  return floored.kind === "item" && floored.detail
+    ? { ...floored, detail: floored.detail.map(withFloor) }
+    : floored;
 }
 
 function budgetProblem(value: unknown): string | undefined {
@@ -71,6 +76,8 @@ function checkScreenVocabulary(value: unknown): string | undefined {
   if (typeof value.title !== "string") return "the page has no title";
   if (value.fallback !== undefined && !isString(value.fallback))
     return "the page's fallback is not text";
+  if (value.summary !== undefined && !isSummary(value.summary))
+    return "the page's summary needs a title, and its other fields as an item has them";
   if (value.state !== undefined) {
     const state = value.state as Record<string, unknown>;
     if (!isObject(state) || !["loading", "empty", "failed"].includes(state.kind as string))
@@ -121,17 +128,24 @@ function checkScreenVocabulary(value: unknown): string | undefined {
     const problem = unique(section.id, "section");
     if (problem) return problem;
     if (!Array.isArray(section.rows)) return `section ${section.id as string} has no rows`;
-    if (section.rows.length > SCREEN_SECTION_MAX_ROWS)
-      return `section ${section.id as string} has ${section.rows.length} rows; the budget is ${SCREEN_SECTION_MAX_ROWS}`;
+    // An item's detail rows count toward its section's budget: the app draws them in it.
+    const count = section.rows.reduce<number>(
+      (n, row) => n + 1 + (isObject(row) && Array.isArray(row.detail) ? row.detail.length : 0),
+      0,
+    );
+    if (count > SCREEN_SECTION_MAX_ROWS)
+      return `section ${section.id as string} has ${count} rows; the budget is ${SCREEN_SECTION_MAX_ROWS}`;
     if (section.namesHost !== undefined && !isBool(section.namesHost))
       return "a section's namesHost must be true or false";
+    if (section.collapsed !== undefined && !isBool(section.collapsed))
+      return "a section's collapsed must be true or false";
     if (section.when !== undefined) {
       const when = section.when as Record<string, unknown>;
       if (!isObject(when) || !isText(when.field) || typeof when.is !== "string")
         return "a section's when needs a field and a value";
     }
     for (const row of section.rows) {
-      const rowProblem = checkRow(row) ?? unique((row as { id?: unknown }).id, "row");
+      const rowProblem = checkRow(row, unique, false);
       if (rowProblem) return rowProblem;
     }
   }
@@ -142,8 +156,16 @@ function checkScreenVocabulary(value: unknown): string | undefined {
 interface RowFields {
   need(field: string, test: (value: unknown) => boolean): string | undefined;
   optional(field: string, test: (value: unknown) => boolean): string | undefined;
+  /**
+   * An optional list of rows inside this one, each checked as a row of the page (its id unique
+   * among the page's rows). One level only: a row inside another carries no rows of its own.
+   */
+  rows(field: string): string | undefined;
   readonly row: Record<string, unknown>;
 }
+
+/** Records a row id, or says why it cannot be one: missing, or already used in the page. */
+type UniqueId = (id: unknown, what: string) => string | undefined;
 
 /**
  * One row kind of the vocabulary: its check, and its text floor beside it. The floor is the row
@@ -168,31 +190,35 @@ type RowKinds = { readonly [K in ScreenRowKind]: RowKind<Extract<ScreenRow, { ki
  */
 export const SCREEN_ROW_FLOOR_MAX = 300;
 
-// No kind below sets `sendsFloor`: these eight predate the text floor, so every app that reads a
-// `fallback` already draws them, and their floors are computed only on demand (`screenPageText`).
+// The eight kinds before `tiles` predate the text floor, so every app that reads a `fallback`
+// already draws them, and their floors are computed only on demand (`screenPageText`). A new field
+// on one of them (an item's `since`) needs no floor of its own: an older app draws the row without it.
 const ROW_KINDS: RowKinds = {
   item: {
-    check: ({ need, optional, row }) =>
+    check: ({ need, optional, rows, row }) =>
       need("title", isText) ??
       optional("subtitle", isString) ??
       optional("symbol", isIcon) ??
       optional("push", isText) ??
       optional("url", isUrl) ??
       optional("file", isHostPath) ??
-      ([row.push, row.url, row.file].filter((target) => target !== undefined).length > 1
-        ? "an item opens one of push, url or file"
+      optional("link", isOppiLink) ??
+      ([row.push, row.url, row.file, row.link].filter((target) => target !== undefined).length > 1
+        ? "an item opens one of push, url, file or link"
         : undefined) ??
-      optional(
-        "status",
-        (status) =>
-          isObject(status) &&
-          isText(status.text) &&
-          (status.symbol === undefined || isIcon(status.symbol)) &&
-          (status.tone === undefined || isTone(status.tone)),
-      ),
-    // One line: the title, the subtitle's lines, the status's word.
+      optional("status", isStatus) ??
+      optional("since", isEpoch) ??
+      optional("progress", isFraction) ??
+      optional("action", isItemAction) ??
+      rows("detail"),
+    // One line: the title, the subtitle's lines, the status's word, how far it is.
     floor: (row) =>
-      [row.title, ...(row.subtitle?.split("\n") ?? []), row.status?.text]
+      [
+        row.title,
+        ...(row.subtitle?.split("\n") ?? []),
+        row.status?.text,
+        row.progress === undefined ? undefined : percent(row.progress),
+      ]
         .filter((part): part is string => Boolean(part?.trim()))
         .join(" · "),
   },
@@ -281,13 +307,38 @@ const ROW_KINDS: RowKinds = {
     // The document's own Markdown, already text, without a live document's front matter.
     floor: (row) => row.markdown.replace(FRONT_MATTER, "").trimStart(),
   },
+  tiles: {
+    check: ({ row }) => tilesProblem(row.items),
+    // Each place by its words, or its link without them.
+    floor: (row) => row.items.map((tile) => tile.title ?? tile.link).join(" · "),
+    sendsFloor: true,
+  },
 };
 
-function checkRow(row: unknown): string | undefined {
+/** Why a `tiles` row's places are not a list of pin links with unique ids, or undefined. */
+function tilesProblem(items: unknown): string | undefined {
+  if (!Array.isArray(items) || items.length === 0) return "a tiles row needs items";
+  const ids = new Set<string>();
+  for (const tile of items) {
+    if (!isObject(tile) || !isText(tile.id)) return "a tile has no id";
+    const id = JSON.stringify(tile.id);
+    if (ids.has(tile.id)) return `tile id ${id} is used twice`;
+    ids.add(tile.id);
+    if (!isText(tile.link)) return `tile ${id} has no link`;
+    const problem = pinLinkProblem(tile.link);
+    if (problem) return `tile ${id} ${problem}`;
+    if (tile.title !== undefined && !isText(tile.title)) return `tile ${id}'s title is empty`;
+    if (tile.subtitle !== undefined && !isString(tile.subtitle))
+      return `tile ${id}'s subtitle is not text`;
+  }
+  return undefined;
+}
+
+function checkRow(row: unknown, unique: UniqueId, nested: boolean): string | undefined {
   if (!isObject(row)) return "a row is not an object";
   const kind = row.kind;
   if (typeof kind !== "string" || !Object.hasOwn(ROW_KINDS, kind))
-    return `row kind ${JSON.stringify(kind)} is not one of the eight`;
+    return `row kind ${JSON.stringify(kind)} is not one this server knows`;
   const fields: RowFields = {
     row,
     need: (field, test) =>
@@ -296,8 +347,23 @@ function checkRow(row: unknown): string | undefined {
       row[field] === undefined || test(row[field])
         ? undefined
         : `a ${kind} row's ${field} is wrong`,
+    rows: (field) => {
+      const inner = row[field];
+      if (inner === undefined) return undefined;
+      if (nested) return `a ${field} row carries no ${field} of its own`;
+      if (!Array.isArray(inner)) return `a ${kind} row's ${field} is not a list of rows`;
+      for (const child of inner) {
+        const problem = checkRow(child, unique, true);
+        if (problem) return problem;
+      }
+      return undefined;
+    },
   };
-  return ROW_KINDS[kind as ScreenRowKind].check(fields) ?? fields.optional("fallback", isString);
+  return (
+    ROW_KINDS[kind as ScreenRowKind].check(fields) ??
+    fields.optional("fallback", isString) ??
+    unique(row.id, "row")
+  );
 }
 
 /** A leading YAML front-matter block: `---` lines around it, at the very start. */
@@ -329,7 +395,9 @@ function clip(text: string, max: number): string {
  */
 export function screenPageText(page: ScreenPage): string {
   if (page.fallback !== undefined) return page.fallback;
-  const blocks: string[] = [page.title];
+  const blocks: string[] = [
+    page.summary ? `${page.title}\n${summaryText(page.summary)}` : page.title,
+  ];
   if (page.state) blocks.push(lines([page.state.title, page.state.message]) || page.state.kind);
   const values = new Map<string, string>();
   for (const row of page.sections.flatMap((section) => section.rows))
@@ -340,13 +408,36 @@ export function screenPageText(page: ScreenPage): string {
     blocks.push(
       lines([
         section.header,
-        ...section.rows.map((row) => row.fallback ?? screenRowFloor(row)),
+        ...section.rows.flatMap((row) => [
+          rowText(row),
+          // An item's detail rows under it, indented: the text has no disclosure to fold them.
+          ...(row.kind === "item" && row.detail
+            ? row.detail.map((detail) => indent(rowText(detail)))
+            : []),
+        ]),
         section.footer,
       ]),
     );
   }
   return lines(blocks.filter(Boolean), "\n\n");
 }
+
+const rowText = (row: ScreenRow): string => row.fallback ?? screenRowFloor(row);
+const indent = (text: string): string => text.replace(/^(?=.)/gm, "  ");
+
+/** The summary as one line, as an item's floor reads. */
+function summaryText(summary: ScreenSummary): string {
+  return [
+    summary.title,
+    summary.subtitle,
+    summary.status?.text,
+    summary.progress === undefined ? undefined : percent(summary.progress),
+  ]
+    .filter((part): part is string => Boolean(part?.trim()))
+    .join(" · ");
+}
+
+const percent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
 
 const lines = (parts: readonly (string | undefined)[], separator = "\n"): string =>
   parts.filter((part): part is string => Boolean(part)).join(separator);
@@ -362,6 +453,45 @@ const isTone = (value: unknown): boolean => TONES.has(value as string);
 const isIcon = (value: unknown): boolean => ICONS.has(value as string);
 const isHostPath = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith("/") && !value.includes("\0");
+const isStatus = (status: unknown): boolean =>
+  isObject(status) &&
+  isText(status.text) &&
+  (status.symbol === undefined || isIcon(status.symbol)) &&
+  (status.tone === undefined || isTone(status.tone));
+const isEpoch = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isFraction = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+const isConfirm = (confirm: unknown): boolean =>
+  isObject(confirm) &&
+  isText(confirm.title) &&
+  isText(confirm.button) &&
+  (confirm.message === undefined || isString(confirm.message));
+/** An item's button: the action it runs, its title, and the values the server sends with it. */
+const isItemAction = (action: unknown): boolean =>
+  isObject(action) &&
+  isText(action.id) &&
+  isText(action.title) &&
+  (action.values === undefined ||
+    (isObject(action.values) &&
+      Object.values(action.values).every((value) => isString(value) || isBool(value)))) &&
+  (action.role === undefined || action.role === "destructive") &&
+  (action.confirm === undefined || isConfirm(action.confirm)) &&
+  (action.disabled === undefined || isBool(action.disabled));
+const isSummary = (summary: unknown): boolean =>
+  isObject(summary) &&
+  isText(summary.title) &&
+  (summary.subtitle === undefined || isString(summary.subtitle)) &&
+  (summary.symbol === undefined || isIcon(summary.symbol)) &&
+  (summary.status === undefined || isStatus(summary.status)) &&
+  (summary.since === undefined || isEpoch(summary.since)) &&
+  (summary.progress === undefined || isFraction(summary.progress));
+/**
+ * An `oppi:` link for the app's link router: a pane link must follow its rules; any other `oppi:`
+ * route (`oppi://pins`) is the router's to open or refuse.
+ */
+const isOppiLink = (value: unknown): boolean =>
+  typeof value === "string" && /^oppi:/i.test(value) && decodePaneLink(value)?.ok !== false;
 const isUrl = (value: unknown): boolean => {
   if (typeof value !== "string") return false;
   try {

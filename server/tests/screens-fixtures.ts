@@ -42,8 +42,10 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * `protocol/screens.json`: the plugin screen vocabulary and `WS /screens/stream`, drawn from the
  * MCP Servers plugin's real pages over the `mcp-http.json` catalogs and the Skills plugin's over
  * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
- * from its host folder). Every row kind appears. Pages are as the stream sends them, which for
- * today's kinds adds no `fallback`. `newer` is what a newer server sends this app: rows of kinds
+ * from its host folder), and `runningWork`, background jobs as a view would draw them (no plugin
+ * draws one yet): a summary, items with `since`, `progress`, a Stop button and an output tail
+ * behind a disclosure, a collapsed section, and a `tiles` row. Every row kind appears. Pages are as
+ * the stream sends them: only `tiles` carries a computed `fallback`. `newer` is what a newer server sends this app: rows of kinds
  * this vocabulary lacks, each with the floor that server sends, which this server's writer would
  * refuse, beside a row whose author wrote its own fallback.
  *
@@ -86,6 +88,7 @@ export function buildScreensFixture() {
     ...skillsPages(),
     markdown: markdownPage(),
     liveDocument: liveDocumentPage(),
+    runningWork: runningWorkPage(),
     ...dictionaryPages(),
   });
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
@@ -118,6 +121,8 @@ export function buildScreensFixture() {
         { field: "url", value: "https://example.test/mcp" },
       ],
     },
+    // An item's Stop: the row and its action, no values; the server reads them from its page.
+    { type: "act", watch: "w4", call: "c3", action: "stop", row: "job.test" },
     { type: "unwatch", watch: "w1" },
   ];
   // One watch's life: loading, the list, a sign-in starting, then the stream's other answers.
@@ -128,7 +133,7 @@ export function buildScreensFixture() {
     {
       type: "failed",
       watch: "w1",
-      message: 'The page was refused: row kind "chart" is not one of the eight',
+      message: 'The page was refused: row kind "chart" is not one this server knows',
     },
     { type: "result", call: "c1", ok: true },
     { type: "result", call: "c2", ok: false, message: "Enter the server's URL." },
@@ -176,8 +181,9 @@ function sent<T extends Record<string, ScreenPage>>(pages: T): T {
 /**
  * A page from a newer server: a `gauge` with an action and a `timeline` whose `status` is a
  * string, kinds this vocabulary lacks, each with the floor that server sends, in two sections; an
- * item whose `action` is an object; a text row whose author wrote
- * its fallback; and a button with none.
+ * item with a field this vocabulary lacks (drawn without it); an item whose `action` comes in a
+ * shape this vocabulary does not read, with its fallback (drawn as that, so its button is never
+ * lost silently); a text row whose author wrote its fallback; and a button with none.
  */
 function newerPage(): ScreenPage {
   const known = sent({
@@ -214,12 +220,20 @@ function newerPage(): ScreenPage {
         rows: [
           newer({ kind: "gauge", id: "cpu", value: 0.42, action: "pause", fallback: "CPU: 42%" }),
           ...progress.rows,
-          // A known kind with a field in a later shape (an item's action as an object).
+          // A known kind with a field this vocabulary lacks.
           newer({
             kind: "item",
             id: "nightly",
             title: "Nightly build",
-            action: { id: "stop", title: "Stop" },
+            headline: { url: "datasource:ci/nightly.csv", key: "Duration" },
+          }),
+          // A known kind with a field it uses in a later shape (an action as a list).
+          newer({
+            kind: "item",
+            id: "deploy",
+            title: "Deploy",
+            action: [{ id: "pause", title: "Pause" }],
+            fallback: "Deploy · Paused",
           }),
         ],
       },
@@ -235,6 +249,137 @@ function newerPage(): ScreenPage {
             fallback: "Build: done · Test: running · Deploy: waiting",
           }),
           ...steps.rows,
+        ],
+      },
+    ],
+  };
+}
+
+/** When the running jobs started, in epoch milliseconds: a fixed instant, so the bytes hold. */
+const JOBS_SINCE = 1_764_316_800_000;
+
+/**
+ * Background jobs as a view draws them: two running (one with progress), each with Stop and its
+ * output tail behind the disclosure; one finished, in a section that opens folded; and the places
+ * the jobs wrote, as tiles. Stop's title, role and confirmation are what the view's `stop` action
+ * lends them as the host draws the page.
+ */
+function runningWorkPage(): ScreenPage {
+  const stop = (job: string, title: string) => ({
+    id: "stop",
+    title: "Stop",
+    values: { job },
+    role: "destructive" as const,
+    confirm: { title: `Stop ${title}?`, message: "Its output so far is kept.", button: "Stop" },
+  });
+  const running = { text: "Running", symbol: "play", tone: "accent" as const };
+  return {
+    title: "Background Jobs",
+    summary: {
+      title: "2 jobs running",
+      subtitle: "npm test",
+      symbol: "terminal",
+      status: running,
+      since: JOBS_SINCE,
+      progress: 0.42,
+    },
+    sections: [
+      {
+        id: "running",
+        header: "Running",
+        rows: [
+          {
+            kind: "item",
+            id: "job.test",
+            title: "npm test",
+            subtitle: "server · 214 of 512 files",
+            symbol: "terminal",
+            status: running,
+            since: JOBS_SINCE,
+            progress: 0.42,
+            action: stop("test", "npm test"),
+            detail: [
+              {
+                kind: "text",
+                id: "job.test.output",
+                text: [
+                  " ✓ tests/pane-link.test.ts (41 tests) 38ms",
+                  " ✓ tests/screens-stream.test.ts (27 tests) 1.2s",
+                  " ❯ tests/plugin-host.test.ts 14/52",
+                ].join("\n"),
+                style: "footnote",
+                mono: true,
+                selectable: true,
+              },
+              {
+                kind: "value",
+                id: "job.test.command",
+                label: "Command",
+                value: "npm test",
+                mono: true,
+              },
+            ],
+          },
+          {
+            kind: "item",
+            id: "job.dev",
+            title: "bun run dev",
+            subtitle: "web · localhost:5173",
+            symbol: "globe",
+            status: running,
+            since: JOBS_SINCE - 1_800_000,
+            action: stop("dev", "bun run dev"),
+            detail: [
+              {
+                kind: "text",
+                id: "job.dev.output",
+                text: "  VITE v7.1.0  ready in 412 ms\n  ➜  Local:   http://localhost:5173/",
+                style: "footnote",
+                mono: true,
+                selectable: true,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "finished",
+        header: "Finished",
+        collapsed: true,
+        rows: [
+          {
+            kind: "item",
+            id: "job.lint",
+            title: "npm run lint",
+            subtitle: "Took 42 s",
+            symbol: "checkmark.circle",
+            status: { text: "Exit 0", symbol: "checkmark.circle.fill", tone: "success" },
+            link: "oppi://file?workspace=ws-1&path=.oppi/jobs/lint.log",
+          },
+        ],
+      },
+      {
+        id: "output",
+        header: "Output",
+        rows: [
+          {
+            kind: "tiles",
+            id: "places",
+            items: [
+              {
+                id: "coverage",
+                link: "oppi://file?workspace=ws-1&path=coverage/index.html",
+                title: "Coverage",
+              },
+              {
+                id: "log",
+                link: "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log",
+                title: "Test log",
+                subtitle: "npm test",
+              },
+              { id: "sim", link: "oppi://stream/sim" },
+            ],
+          },
         ],
       },
     ],

@@ -99,7 +99,8 @@ struct PluginScreenProtocolTests {
     @Test func everyPageDecodesWithEveryRowKind() throws {
         let pages = try Self.fixture().pages.mapValues { try Self.decode(PluginScreenPage.self, $0) }
         let kinds = Set(pages.values.flatMap { $0.sections.flatMap { $0.rows.map(\.kind) } })
-        #expect(kinds == ["item", "value", "text", "toggle", "choice", "button", "field", "markdown"])
+        #expect(kinds == PluginScreens.rowKinds)
+        #expect(pages.values.allSatisfy { $0.sections.allSatisfy { $0.rows.allSatisfy(\.drawsAsItself) } })
         // A document read from a host folder, which says when its files changed.
         let markdown = try #require(pages["markdown"]?.sections.flatMap(\.rows).first { $0.kind == "markdown" })
         #expect(markdown.markdown?.contains("```vega-lite") == true)
@@ -130,19 +131,46 @@ struct PluginScreenProtocolTests {
         #expect(items.contains { $0.file?.hasPrefix("/") == true })
     }
 
+    @Test func theRunningWorkPageDecodesEveryNewField() throws {
+        let page = try Self.decode(PluginScreenPage.self, try #require(try Self.fixture().pages["runningWork"]))
+        let summary = try #require(page.summary)
+        #expect(summary.title == "2 jobs running" && summary.status?.text == "Running")
+        #expect(summary.since == 1_764_316_800_000 && summary.progress == 0.42)
+        let test = try #require(page.sections.first?.rows.first)
+        #expect(test.since == 1_764_316_800_000 && test.progress == 0.42)
+        // Stop, as the view's action lends it: its values stay on the server.
+        let stop = try #require(test.itemAction)
+        #expect(stop.id == "stop" && stop.title == "Stop" && stop.role == "destructive")
+        #expect(stop.confirm?.title == "Stop npm test?" && stop.confirm?.button == "Stop")
+        #expect(test.action == nil)
+        // The output tail, behind the disclosure.
+        let tail = try #require(test.detailRows.first)
+        #expect(tail.kind == "text" && tail.mono == true && tail.drawsAsItself)
+        let finished = try #require(page.sections.first { $0.id == "finished" })
+        #expect(finished.collapsed == true)
+        #expect(finished.rows.first?.link?.hasPrefix("oppi://file?") == true)
+        let tiles = try #require(page.sections.flatMap(\.rows).first { $0.kind == "tiles" })
+        #expect(tiles.items?.map(\.id) == ["coverage", "log", "sim"])
+        #expect(tiles.fallback == "Coverage · Test log · oppi://stream/sim")
+    }
+
     @Test func aNewerServersKindsDecodeWithTheirFallback() throws {
         let page = try Self.decode(PluginScreenPage.self, try Self.fixture().newer)
         let rows = page.sections.flatMap(\.rows)
         let unknown = rows.filter { !$0.drawsAsItself }
-        #expect(unknown.map(\.kind) == ["gauge", "timeline"])
-        #expect(unknown.map(\.fallback) == ["CPU: 42%", "Build: done · Test: running · Deploy: waiting"])
+        #expect(unknown.map(\.kind) == ["gauge", "item", "timeline"])
+        #expect(unknown.map(\.fallback) == ["CPU: 42%", "Deploy · Paused", "Build: done · Test: running · Deploy: waiting"])
         // An unknown kind reads nothing past its fallback: neither its action nor its string
         // `status`, which would not decode as this app's status.
-        #expect(unknown.map(\.action) == [nil, nil])
-        #expect(unknown.map(\.status) == [nil, nil])
-        // A known kind with a field in a later shape reads it as absent and draws as itself.
+        #expect(unknown.map(\.action) == [nil, nil, nil])
+        #expect(unknown.map(\.status) == [nil, nil, nil])
+        // A known kind with a field this app does not know draws as itself, without it.
         let nightly = try #require(rows.first { $0.id == "nightly" })
-        #expect(nightly.drawsAsItself && nightly.title == "Nightly build" && nightly.action == nil)
+        #expect(nightly.drawsAsItself && nightly.title == "Nightly build")
+        // One whose button comes in a shape this app cannot read stands in as its text, so the
+        // button is never lost unseen.
+        let deploy = try #require(rows.first { $0.id == "deploy" })
+        #expect(deploy.unreadable == ["action"] && deploy.itemAction == nil)
         // The author's own fallback on a row this app draws.
         #expect(rows.first { $0.id == "started" }?.fallback == "Started at 09:41")
         #expect(page.fallback == nil)
@@ -157,6 +185,29 @@ struct PluginScreenProtocolTests {
         #expect(row.label == "Speed")
         #expect(!row.drawsAsItself)
         #expect(row.fallback == "Speed: a")
+    }
+
+    @Test(arguments: [
+        // A field the kind reads, in a shape this app cannot read: the row is its fallback.
+        ("button", "confirm", JSONValue.string("Sure?"), false),
+        ("button", "disabled", .string("yes"), false),
+        ("toggle", "action", .object(["id": .string("auto")]), false),
+        ("item", "since", .string("a minute ago"), false),
+        ("item", "detail", .object([:]), false),
+        // A field another kind reads, or a cleared one, changes nothing.
+        ("button", "options", .string("x"), true),
+        ("button", "confirm", .null, true),
+    ])
+    func aKnownKindFailsClosedOnAFieldItCannotRead(kind: String, field: String, value: JSONValue, draws: Bool) throws {
+        var fields: [String: JSONValue] = [
+            "kind": .string(kind), "id": .string("r"), "title": .string("Go"), "label": .string("Auto"),
+            "value": .bool(true), "action": .string("go"), "fallback": .string("Go (later)"),
+        ]
+        if kind == "item" { fields["action"] = nil }
+        fields[field] = value
+        let row = try Self.decode(PluginScreenRow.self, .object(fields))
+        #expect(row.drawsAsItself == draws)
+        #expect(row.fallback == "Go (later)")
     }
 
     @Test func oneWatchsFramesRebuildItsPages() throws {
@@ -200,6 +251,8 @@ struct PluginScreenProtocolTests {
                 PluginScreenValue(field: "transport", value: .string("http")),
                 PluginScreenValue(field: "url", value: .string("https://example.test/mcp")),
             ]),
+            // An item's Stop: its row and action, no values; the server reads them from its page.
+            .act(watch: "w4", call: "c3", action: "stop", row: "job.test", values: nil),
             .unwatch(watch: "w1"),
         ]
         let encoded = try sent.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }

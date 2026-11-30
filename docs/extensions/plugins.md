@@ -197,6 +197,53 @@ export default definePlugin({ views: [board] });
 - An action's `run` gets the tapped row's values and the page's last state. Throw `ViewError` to refuse in words; return `{ nav: { kind: "pop" } }` to close the page. A button that names an action takes its title, `role` and `confirm` where it sets none, and shows `pending` while it runs.
 - `oppi view show <id>` prints a view's page as text.
 
+### Rows for running work
+
+A page can show work that runs: jobs, builds, agents. These fields are additive: an older Oppi draws the row without them.
+
+```ts
+page: (jobs) => ({
+  title: "Jobs",
+  summary: { title: `${jobs.length} running`, symbol: "terminal" }, // one line, for places that list the page
+  sections: [
+    {
+      id: "running",
+      header: "Running",
+      rows: jobs.map((job) => ({
+        kind: "item" as const,
+        id: job.id,
+        title: job.command,
+        status: { text: "Running", tone: "accent" as const },
+        since: job.startedAt, // epoch ms: the app counts up
+        progress: job.done, // 0 to 1: a bar
+        action: { id: "stop", values: { job: job.id } }, // a Stop button on the row
+        detail: [{ kind: "text" as const, id: `${job.id}.tail`, text: job.tail, mono: true }],
+      })),
+    },
+    { id: "finished", header: "Finished", collapsed: true, rows: [] },
+    {
+      id: "output",
+      rows: [{ kind: "tiles", id: "places", items: [{ id: "log", link: "oppi://file?workspace=ws-1&path=out/test.log" }] }],
+    },
+  ],
+}),
+actions: {
+  stop: { title: "Stop", role: "destructive", pending: "Stopping…", confirm: { title: "Stop this job?", button: "Stop" },
+    run: ({ values }) => jobs.stop(String(values.job)) },
+},
+```
+
+| Field | Where | What the app does |
+|---|---|---|
+| `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }`. Not drawn yet; `oppi view show` prints it under the title. |
+| `since` | item | Counts up from it (epoch milliseconds) while the page is on screen. |
+| `progress` | item | A bar, 0 to 1. Nothing spins or animates. |
+| `action` | item | A small button at the row's end, red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app, and runs an action an item names only for such an item. `pending` shows on the tapped row alone. |
+| `detail` | item | Rows behind a chevron, opened in place. Detail rows count toward their section's 200 and carry no `detail` of their own. |
+| `link` | item | An `oppi://` link, opened as a link in a chat opens. An item opens one of `push`, `url`, `file` or `link`. |
+| `collapsed` | section | The section opens folded; its header folds and unfolds it, and the app keeps the person's choice while the page is open. |
+| `tiles` | row kind | Places drawn as the Pinned screen draws pins: `items: { id, link, title?, subtitle? }[]`, each link one a pin could name (a file, a folder, a session, a stream), without `server=`. An older Oppi shows the tiles' titles as text. |
+
 ## Stream a tool's work live
 
 A tool can show what it does as video: a simulator, a render, a browser. It publishes into a [live stream](../live-streams.md), and its row in the chat shows the stream live while the turn runs.

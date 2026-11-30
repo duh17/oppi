@@ -2,8 +2,8 @@ import UIKit
 
 /// One page of a server plugin's sidebar entry, drawn from the page the server watches for it
 /// (`PluginScreenStream`, `protocol/screens.json`). The page is data in a closed vocabulary:
-/// sections of eight row kinds, the page's own state, up to two bar buttons, and an optional
-/// submit that makes it a form. A `markdown` row is a document drawn bare on the page
+/// sections of rows (`PluginScreens.rowFields`), the page's own state, up to two bar buttons, and
+/// an optional submit that makes it a form. A `markdown` row is a document drawn bare on the page
 /// (`PluginScreenMarkdownCell`): charts and tables reading host files in its folder. Every row is the list kit's own (`ListScreenController`), so a
 /// plugin page looks and reads like a native one, and nothing here knows which plugin it draws.
 ///
@@ -20,6 +20,14 @@ import UIKit
 /// device; an item with `file` opens that host file in the app's own viewer (`HostFileScreen`).
 /// A page a pinned server route embeds (`PinnedServerRouting`) writes its bar into that route's
 /// item, and the route replaces it when its server changes.
+///
+/// Running work: an item with `since` counts up, every such count on the page advanced by the
+/// page's one clock, which runs once a second only while the page shows one; `progress` is a
+/// static bar. Nothing animates: only the chat timeline does. An item's `action` is a small
+/// bordered button at its trailing edge, asking first through the button rows' confirmation; its
+/// `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
+/// opens folded, and its header's chevron folds and unfolds it; the person's choice holds while
+/// the page is open. A `tiles` row draws its places as the Pinned screen does (`PlaceTilesView`).
 ///
 /// A row of a kind this app does not know, from a newer server, or of a known kind missing a field
 /// it needs (`PluginScreenRow.drawsAsItself`), draws its `fallback` as plain text that does nothing
@@ -72,6 +80,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var search: ScreenSearchController?
     private var query = "" { didSet { setNeedsUpdateProperties() } }
     private lazy var submitItem = UIBarButtonItem()
+    /// Items whose detail the person opened, by row id; kept while the page is open.
+    private var expanded: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
+    /// Sections the person folded or unfolded, by id; the server's `collapsed` until they do.
+    private var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
+    /// The page's one clock: it runs while the page is on screen and shows an item's count.
+    private var clock: Timer?
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
@@ -135,6 +149,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         stopStallTimer()
         draft = [:]
         failures = [:]
+        expanded = []
+        folds = [:]
         query = ""
         search?.setText("")
     }
@@ -158,6 +174,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let watchId { stream?.unwatch(watchId) }
         watchId = nil
         stopStallTimer()
+        updateClock()
     }
 
     private func startWatching() {
@@ -306,6 +323,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         root.opener.follow(.webLink(url))
     }
 
+    /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.
+    private func openLink(_ text: String) {
+        guard let url = URL(string: text), url.scheme?.lowercased() == "oppi" else { return }
+        root.opener.follow(AppOpenRequest(url: url, origin: .link, sourceServerID: connection?.currentServerId))
+    }
+
     // MARK: - Bars
 
     override func viewDidLoad() {
@@ -324,6 +347,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         search?.hostDidAppear(self)
+        updateClock()
     }
 
     /// The bar's search, installed the first time the page asks for one.
@@ -351,6 +375,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         super.updateProperties()
+        updateClock()
         if let submit = content?.submit {
             submitItem.title = submit.title
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
@@ -473,10 +498,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let rows = searching ? section.rows.filter(matches) : section.rows
             if searching, rows.isEmpty { continue }
             matched = true
-            if rows.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
-            var items = rows.map(\.id)
+            // A search shows what it found, folded or not.
+            let folded = !searching && isFolded(section)
+            let shown = folded ? [] : rows.flatMap { [$0] + openDetail(of: $0) }
+            if shown.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
+            var items = shown.map(\.id)
             if failures[section.id] != nil { items.append(Self.failureRow + section.id) }
-            sections.append(ListSection(section.id, header: header(of: section), footer: footer(of: section), items: items))
+            sections.append(ListSection(
+                section.id, header: header(of: section), footer: footer(of: section), items: items,
+                fold: fold(of: section, folded: folded)
+            ))
         }
         if searching, !matched {
             sections.append(ListSection(Self.noResultsSection, items: [], state: ListStateRow(
@@ -543,6 +574,30 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         return draft[when.field] == .string(when.is)
     }
 
+    /// Whether `section` is folded now: the person's choice, else the server's. A section with no
+    /// header has nothing to unfold it by, so it never folds.
+    private func isFolded(_ section: PluginScreenPage.Section) -> Bool {
+        section.header != nil && (folds[section.id] ?? section.collapsed ?? false)
+    }
+
+    /// The fold of a section the server sent `collapsed`, either way; nil for any other.
+    private func fold(of section: PluginScreenPage.Section, folded: Bool) -> ListFold? {
+        guard section.collapsed != nil, section.header != nil else { return nil }
+        let id = section.id
+        return ListFold(isFolded: folded, identifier: "screen.\(entry).\(page).\(id)") { [weak self] in
+            self?.folds[id] = !folded
+        }
+    }
+
+    /// The detail rows `row` shows under it: none until the person opens them.
+    private func openDetail(of row: PluginScreenRow) -> [PluginScreenRow] {
+        row.drawsAsItself && expanded.contains(row.id) ? row.detailRows : []
+    }
+
+    private func toggleDetail(_ id: String) {
+        if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+    }
+
     /// The section's header, with this app's name for the server when it asks for it.
     private func header(of section: PluginScreenPage.Section) -> String? {
         guard section.namesHost == true, let name = hostServer?.name else { return section.header }
@@ -594,10 +649,21 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// The row with `id` on the page now, and its section's id.
+    /// The row with `id` on the page now, an item's detail rows included, and its section's id.
     func locate(_ id: String) -> (row: PluginScreenRow, section: String)? {
         for section in content?.sections ?? [] {
-            if let row = section.rows.first(where: { $0.id == id }) { return (row, section.id) }
+            for row in section.rows {
+                if row.id == id { return (row, section.id) }
+                if let inner = row.detailRows.first(where: { $0.id == id }) { return (inner, section.id) }
+            }
+        }
+        return nil
+    }
+
+    /// The item whose detail holds the row `id`, if it is a detail row.
+    private func parent(of id: String) -> PluginScreenRow? {
+        for section in content?.sections ?? [] {
+            if let parent = section.rows.first(where: { $0.detailRows.contains { $0.id == id } }) { return parent }
         }
         return nil
     }
@@ -623,8 +689,59 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             // A document draws in the theme's own colours, and reads through the page's server.
             return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId)])
         }
+        if row.kind == "tiles" {
+            return AnyHashable([AnyHashable(row), AnyHashable(connection?.currentServerId)])
+        }
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
-        return AnyHashable([AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item))])
+        return AnyHashable([
+            AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
+        ])
+    }
+
+    // MARK: - Clock
+
+    /// Runs the page's one clock while the page is on screen and shows a running item's count, and
+    /// stops it otherwise. A count changes once a second, so a tolerant timer, not a display link.
+    private func updateClock() {
+        let counts = isShowing && view.window != nil && shownItems.contains { locate($0)?.row.since != nil }
+        guard counts != (clock != nil) else { return }
+        guard counts else {
+            clock?.invalidate()
+            clock = nil
+            return
+        }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickElapsed(at: Date()) }
+        }
+        timer.tolerance = 0.1
+        // `.common`, so the counts keep moving while the list scrolls.
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
+    }
+
+    /// Whether the page's clock runs now.
+    var isCounting: Bool { clock != nil }
+
+    /// Advances every count the list shows to `now`, and what their rows say to VoiceOver: text
+    /// only, no row is configured again.
+    func tickElapsed(at now: Date) {
+        for cell in collectionView.visibleCells {
+            let labels = Self.elapsedLabels(in: cell)
+            guard !labels.isEmpty else { continue }
+            for label in labels { label.refresh(at: now) }
+            if let cell = cell as? SidebarListCell,
+               let path = collectionView.indexPath(for: cell),
+               let id = dataSource?.itemIdentifier(for: path)?.pageItem,
+               let row = locate(id)?.row {
+                cell.element.accessibilityValue = itemValue(row, at: now)
+            }
+        }
+    }
+
+    private static func elapsedLabels(in view: UIView) -> [PluginScreenElapsedLabel] {
+        view.subviews.flatMap { subview in
+            (subview as? PluginScreenElapsedLabel).map { [$0] } ?? elapsedLabels(in: subview)
+        }
     }
 
     // MARK: - Rows
@@ -664,16 +781,45 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self?.configureMarkdown(cell, id: id)
     }
 
+    private lazy var tilesCell = UICollectionView.CellRegistration<PluginScreenTilesCell, String> { [weak self] cell, _, id in
+        guard let self, let (row, section) = locate(id) else { return }
+        cell.configure(row, identifier: identifier(row.id, in: section), connection: connection, palette: palette)
+    }
+
     override func prepareRegistrations() {
-        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell)
+        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tilesCell)
     }
 
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = dequeueRow(item, at: indexPath)
+        guard let cell = cell as? UICollectionViewListCell else { return cell }
+        cell.indentationLevel = 0
+        // An item's detail rows start where its title does, and so do the lines between them and
+        // under the last: they read as the item's, and the next item as its peer.
+        // A detail row drawn as a view moves itself in and leads its separator from there; one the
+        // list draws (a switch, a fallback) indents with the list, its separator following its text.
+        if let parent = parent(of: item) {
+            let inset = titleInset(of: parent)
+            if var content = cell.contentConfiguration as? ControlViewContent {
+                content.insets.leading += inset
+                content.separatorLeading = 0
+                cell.contentConfiguration = content
+            } else if inset > 0 {
+                cell.indentationWidth = inset
+                cell.indentationLevel = 1
+            }
+        }
+        return cell
+    }
+
+    private func dequeueRow(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         if item == Self.hostRow {
             return collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
         }
         guard let (row, section) = locate(item) else { return cardCell(for: item, at: indexPath) }
         switch drawnKind(row) {
+        case "tiles":
+            return collectionView.dequeueConfiguredReusableCell(using: tilesCell, for: indexPath, item: item)
         case "field" where row.input == "multiline":
             return collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
         case "field":
@@ -725,6 +871,22 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let (row, section) = locate(item) else { return }
         let id = identifier(row.id, in: section)
         switch drawnKind(row) {
+        case "value" where parent(of: row.id) != nil:
+            // In an item's detail: drawn as a view, so it starts where the item's title does.
+            cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
+                let mono = row.mono == true
+                let label = ControlRowViews.label(row.label, style: .body, color: mono ? palette.ui.comment : palette.ui.fg, lines: 1)
+                let value = ControlRowViews.label(row.stringValue, style: .body, color: mono ? palette.ui.fg : palette.ui.comment)
+                if mono { (label.font, value.font) = (.scaledMonospaced(.body), .scaledMonospaced(.body)) }
+                value.textAlignment = .right
+                label.setContentHuggingPriority(.required, for: .horizontal)
+                label.setContentCompressionResistancePriority(.required, for: .horizontal)
+                return ControlRowViews.stack([label, value], axis: .horizontal, spacing: 12, alignment: .firstBaseline)
+            }
+            cell.accessibilityIdentifier = id
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = row.label
+            cell.accessibilityValue = row.stringValue
         case "value":
             var content = UIListContentConfiguration.valueCell()
             content.text = row.label
@@ -785,8 +947,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// `item` and `button`: one button each, the row's one accessibility element. A note and a
-    /// failed action's words: one read-only element.
+    /// `item` and `button`: one button each, the row's first accessibility element (an item's own
+    /// action and chevron follow it). A note and a failed action's words: one read-only element.
     override func configureCard(_ cell: SidebarListCell, item: String) {
         let palette = palette
         guard let (row, section) = locate(item) else {
@@ -807,39 +969,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
         let enabled = row.disabled != true && !pending.contains(row.id)
         if row.kind == "item" {
-            let status = row.status
-            ListScreen.buttonRow(
-                cell, identifier: id, label: row.title,
-                value: [row.subtitle, status?.text].compactMap { $0 }.joined(separator: ", "),
-                enabled: enabled
-            ) { [weak self] in
-                if let page = row.push {
-                    self?.open(page: page)
-                } else if let url = row.url {
-                    self?.openURL(url)
-                } else if let file = row.file {
-                    self?.openFile(file)
-                }
-            }
-            cell.accessories = row.push != nil ? [.disclosureIndicator()] : []
-            if let symbol = row.symbol {
-                cell.contentConfiguration = symbolContent(row, symbol: symbol, palette: palette)
-                return
-            }
-            cell.contentConfiguration = ControlViewContent(insets: .init(top: 4, leading: 0, bottom: 4, trailing: 0)) {
-                var views: [UIView] = [ControlRowViews.label(row.title, style: .headline, color: palette.ui.fg)]
-                if let subtitle = row.subtitle {
-                    views.append(ControlRowViews.label(subtitle, style: .subheadline, color: palette.ui.comment))
-                }
-                if let status {
-                    views.append(ControlRowViews.symbolLabel(
-                        status.text, systemImage: status.symbol ?? "circle", style: .caption1,
-                        color: self.tone(status.tone, palette: palette) ?? palette.ui.comment
-                    ))
-                }
-                return ControlRowViews.stack(views, spacing: 4)
-            }
-            return
+            // Its action in flight turns off its button, never the row: it still opens.
+            return configureItem(cell, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
         }
         let title = row.title ?? ""
         ListScreen.buttonRow(cell, identifier: id, label: title, enabled: enabled) { [weak self] in
@@ -849,6 +980,202 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         content.text = title
         content.textProperties.color = !enabled ? palette.comment : row.role == "destructive" ? palette.red : palette.blue
         cell.contentConfiguration = content
+    }
+
+    /// An item: one button that opens what it names (or its detail, when it names nothing else),
+    /// and at its trailing edge its own action's button and its detail's chevron, each its own
+    /// control, which take their own taps and follow the row's element for VoiceOver.
+    private func configureItem(
+        _ cell: SidebarListCell, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
+        palette: ThemePalette
+    ) {
+        let hasDetail = !row.detailRows.isEmpty
+        ListScreen.buttonRow(cell, identifier: id, label: row.title, value: itemValue(row, at: Date())) { [weak self] in
+            if let page = row.push {
+                self?.open(page: page)
+            } else if let url = row.url {
+                self?.openURL(url)
+            } else if let file = row.file {
+                self?.openFile(file)
+            } else if let link = row.link {
+                self?.openLink(link)
+            } else if hasDetail {
+                self?.toggleDetail(row.id)
+            }
+        }
+        var accessories: [UICellAccessory] = []
+        var controls: [UIControl] = []
+        if let action = row.itemAction {
+            let button = actionButton(action, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
+            accessories.append(.customView(configuration: .init(customView: button, placement: .trailing())))
+            controls.append(button)
+        }
+        if hasDetail {
+            let chevron = detailButton(row, identifier: id, palette: palette)
+            accessories.append(.customView(configuration: .init(customView: chevron, placement: .trailing())))
+            controls.append(chevron)
+        } else if row.push != nil {
+            accessories.append(.disclosureIndicator())
+        }
+        cell.accessories = accessories
+        cell.trailingControls = controls
+        cell.accessibilityElements = [cell.element] + controls
+        if drawsOwnContent(row) {
+            cell.contentConfiguration = runningContent(row, palette: palette)
+        } else if let symbol = row.symbol {
+            cell.contentConfiguration = symbolContent(row, symbol: symbol, palette: palette)
+        } else {
+            cell.contentConfiguration = ControlViewContent(insets: Self.itemInsets) {
+                Self.atLeastRowHeight(ControlRowViews.stack(self.itemLines(row, palette: palette), spacing: 4))
+            }
+        }
+    }
+
+    /// What an item's element says after its title: its subtitle, status, count and progress.
+    private func itemValue(_ row: PluginScreenRow, at now: Date) -> String {
+        [
+            row.subtitle,
+            row.status?.text,
+            row.since.map { ElapsedCount.spokenText(since: ElapsedCount.start(epochMilliseconds: $0), at: now) },
+            row.progress.map { (min(max($0, 0), 1)).formatted(.percent.precision(.fractionLength(0))) },
+        ].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// An item row's content insets; with `atLeastRowHeight`, a title alone is a 44 pt row.
+    private static let itemInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+
+    /// `content` in a view at least as tall as a list row's minimum (44 pt with `itemInsets`),
+    /// centred in it: a one-line row is a full tap target, a taller one is as tall as its lines.
+    private static func atLeastRowHeight(_ content: UIView) -> UIView {
+        let container = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            content.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            content.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor),
+            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 44 - itemInsets.top - itemInsets.bottom),
+        ])
+        return container
+    }
+
+    /// An item's lines without a symbol: its title, subtitle and status.
+    private func itemLines(_ row: PluginScreenRow, palette: ThemePalette) -> [UIView] {
+        var views: [UIView] = [ControlRowViews.label(row.title, style: .headline, color: palette.ui.fg)]
+        if let subtitle = row.subtitle {
+            views.append(ControlRowViews.label(subtitle, style: .subheadline, color: palette.ui.comment))
+        }
+        if let status = row.status {
+            views.append(ControlRowViews.symbolLabel(
+                status.text, systemImage: status.symbol ?? "circle", style: .caption1,
+                color: tone(status.tone, palette: palette) ?? palette.ui.comment
+            ))
+        }
+        return views
+    }
+
+    /// A running item: its symbol, then its title, subtitle, a line of its status and its count
+    /// (which the page's clock advances), and its progress as a static bar.
+    /// An item drawn with `runningContent`: a running one, and one with detail, whose rows line up
+    /// under its title (`titleInset`).
+    private func drawsOwnContent(_ row: PluginScreenRow) -> Bool {
+        row.drawsAsItself && row.kind == "item" && (row.since != nil || row.progress != nil || !row.detailRows.isEmpty)
+    }
+
+    /// The symbol's column in `runningContent`: its width and the space after it.
+    private static let symbolColumn: CGFloat = 28 + 12
+
+    /// How far `runningContent` sets an item's title in from the row's content margin.
+    private func titleInset(of row: PluginScreenRow) -> CGFloat {
+        row.symbol == nil ? 0 : Self.symbolColumn
+    }
+
+    private func runningContent(_ row: PluginScreenRow, palette: ThemePalette) -> ControlViewContent {
+        ControlViewContent(insets: Self.itemInsets, separatorLeading: titleInset(of: row)) { [self] in
+            let toneColor = tone(row.status?.tone, palette: palette)
+            var lines: [UIView] = [ControlRowViews.label(row.title, style: row.symbol == nil ? .headline : .body, color: palette.ui.fg)]
+            if let subtitle = row.subtitle {
+                lines.append(ControlRowViews.label(subtitle, style: .subheadline, color: palette.ui.comment))
+            }
+            var facts: [UIView] = []
+            if let status = row.status {
+                facts.append(ControlRowViews.symbolLabel(
+                    status.text, systemImage: status.symbol ?? "circle", style: .footnote, color: toneColor ?? palette.ui.comment,
+                    lines: 1
+                ))
+            }
+            if let since = row.since {
+                facts.append(PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: since), color: palette.ui.comment))
+            }
+            if !facts.isEmpty {
+                facts.append(ControlRowViews.spacer())
+                lines.append(ControlRowViews.stack(facts, axis: .horizontal, spacing: 8, alignment: .firstBaseline))
+            }
+            if let progress = row.progress {
+                let bar = UIProgressView(progressViewStyle: .default)
+                bar.setProgress(Float(min(max(progress, 0), 1)), animated: false)
+                bar.progressTintColor = toneColor ?? palette.ui.blue
+                bar.trackTintColor = palette.ui.comment.withAlphaComponent(0.2)
+                bar.isAccessibilityElement = false
+                lines.append(bar)
+            }
+            let text = ControlRowViews.stack(lines, spacing: 3)
+            guard let symbol = row.symbol else { return Self.atLeastRowHeight(text) }
+            let image = UIImageView(image: UIImage(systemName: symbol))
+            image.tintColor = palette.ui.blue
+            image.contentMode = .center
+            image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+            image.setContentHuggingPriority(.required, for: .horizontal)
+            image.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            return Self.atLeastRowHeight(ControlRowViews.stack(
+                [image, text], axis: .horizontal, spacing: Self.symbolColumn - 28, alignment: .top
+            ))
+        }
+    }
+
+    /// An item's action: a small bordered button, red for a destructive one, retitled and off
+    /// while it runs. It asks first when its action has a confirmation.
+    private func actionButton(
+        _ action: PluginScreenRow.ItemAction, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
+        palette: ThemePalette
+    ) -> UIButton {
+        let tint = action.role == "destructive" ? palette.ui.red : palette.ui.blue
+        var configuration = UIButton.Configuration.bordered()
+        configuration.buttonSize = .small
+        configuration.title = action.title
+        // The list cell does not pass its tint down to an accessory: the colours are the button's.
+        configuration.baseForegroundColor = tint
+        configuration.baseBackgroundColor = tint.withAlphaComponent(0.16)
+        let button = UIButton(configuration: configuration)
+        button.tintColor = tint
+        button.isEnabled = enabled && action.disabled != true
+        button.accessibilityIdentifier = "\(id).action"
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.addAction(UIAction { [weak self, weak button] _ in
+            self?.ask(
+                action.confirm, destructive: action.role == "destructive", identifier: "\(id).action.confirm", anchor: button
+            ) { self?.act(action.id, row: row.id, section: section) }
+        }, for: .primaryActionTriggered)
+        return button
+    }
+
+    /// The chevron that opens an item's detail in place: right while closed, down while open.
+    private func detailButton(_ row: PluginScreenRow, identifier id: String, palette: ThemePalette) -> UIButton {
+        let open = expanded.contains(row.id)
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: open ? "chevron.down" : "chevron.right")
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        configuration.baseForegroundColor = palette.ui.comment
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0)
+        let button = UIButton(configuration: configuration)
+        button.accessibilityIdentifier = "\(id).detail"
+        button.accessibilityLabel = String(localized: "Details")
+        button.accessibilityValue = open ? String(localized: "Expanded") : String(localized: "Collapsed")
+        button.addAction(UIAction { [weak self] _ in self?.toggleDetail(row.id) }, for: .primaryActionTriggered)
+        return button
     }
 
     /// An item led by its symbol: the list kit's subtitle cell, the subtitle's lines and then the
@@ -882,15 +1209,23 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private func tapButton(_ row: PluginScreenRow, section: String) {
         if let url = row.url { return openURL(url) }
         guard let action = row.action else { return }
-        guard let confirm = row.confirm else { return act(action, row: row.id, section: section) }
-        let anchor = indexPath(for: row.id).flatMap(collectionView.cellForItem(at:))
+        ask(
+            row.confirm, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
+            anchor: indexPath(for: row.id).flatMap(collectionView.cellForItem(at:))
+        ) { [weak self] in self?.act(action, row: row.id, section: section) }
+    }
+
+    /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button
+    /// row's and an item's action ask the same way.
+    private func ask(
+        _ confirm: PluginScreenRow.Confirm?, destructive: Bool, identifier: String, anchor: UIView?,
+        perform: @escaping () -> Void
+    ) {
+        guard let confirm else { return perform() }
         Confirmation(
             title: confirm.title, message: confirm.message, actionTitle: confirm.button,
-            isDestructive: row.role == "destructive",
-            actionIdentifier: "\(identifier(row.id, in: section)).confirm"
-        ).present(from: self, anchor: anchor) { [weak self] in
-            self?.act(action, row: row.id, section: section)
-        }
+            isDestructive: destructive, actionIdentifier: identifier
+        ).present(from: self, anchor: anchor, onConfirm: perform)
     }
 
     private func configureField(_ cell: SSHTerminalTextFieldCell, id: String) {

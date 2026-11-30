@@ -1,5 +1,5 @@
 import { LIVE_STREAM_NAME_PATTERN } from "./live-streams/store.js";
-import { isPinnableURL } from "./storage/pins-store.js";
+import { isPinnableURL, validatePinRoute } from "./storage/pins-store.js";
 import type { PinRoute } from "./types.js";
 
 /**
@@ -131,6 +131,31 @@ function queryItems(query: string | undefined): { name: string; value: string }[
         }
       : { name: percentDecoded(item), value: "" };
   });
+}
+
+/**
+ * Why `link` is not a place a pin could name, worded after "link" (`link names a server; …`), or
+ * undefined. A pin's place is a pane link without `server=` (it opens on the server that sent it),
+ * of a route a pin stores, held to the pin rules: plain paths inside their root, an http page that
+ * is not loopback. A view's `tiles` row and a panel's tile hold their links to it.
+ */
+export function pinLinkProblem(link: string): string | undefined {
+  const decoded = decodePaneLink(link);
+  if (decoded === undefined) return "link is not an oppi:// pane link";
+  if (!decoded.ok) {
+    const { code, detail } = decoded.error;
+    return `link is invalid: ${code}${detail ? ` (${detail})` : ""}`;
+  }
+  if (decoded.link.server !== null) return "link names a server; a tile opens on its own";
+  const route = decoded.link.route;
+  if (route.kind === "git" || route.kind === "commit")
+    return "link names a route a pin cannot name";
+  try {
+    validatePinRoute(route);
+  } catch (error) {
+    return `link: ${(error as Error).message}`;
+  }
+  return undefined;
 }
 
 /**

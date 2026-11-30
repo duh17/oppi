@@ -108,6 +108,12 @@ final class PluginScreenStream {
         return stream
     }
 
+    /// Makes `stream` the one `connection`'s screens share, as `shared` would have made it: a
+    /// test's stream over scripted sockets.
+    static func _installForTesting(_ stream: PluginScreenStream, for connection: ServerConnection) {
+        streams[ObjectIdentifier(connection)] = WeakStream(stream: stream, connection: connection)
+    }
+
     /// The stream of `connection`'s server while a screen holds it.
     static func existing(for connection: ServerConnection) -> PluginScreenStream? {
         guard let held = streams[ObjectIdentifier(connection)], held.connection === connection else { return nil }

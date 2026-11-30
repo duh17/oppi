@@ -5,11 +5,27 @@ import UIKit
 /// `make` builds the row's view each time the row is configured; the view is
 /// pinned inside `insets`.
 struct ControlViewContent: UIContentConfiguration {
-    var insets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+    var insets: NSDirectionalEdgeInsets
     /// Insets relative to the cell's layout margins (the list's text inset),
     /// or to its edges.
     var followsLayoutMargins = true
+    /// Starts the list cell's separator this far past the built view's leading
+    /// edge, as a list row ties its separator to its text; nil leaves the
+    /// list's own.
+    var separatorLeading: CGFloat?
     let make: @MainActor () -> UIView
+
+    init(
+        insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0),
+        followsLayoutMargins: Bool = true,
+        separatorLeading: CGFloat? = nil,
+        make: @escaping @MainActor () -> UIView
+    ) {
+        self.insets = insets
+        self.followsLayoutMargins = followsLayoutMargins
+        self.separatorLeading = separatorLeading
+        self.make = make
+    }
 
     func makeContentView() -> UIView & UIContentView {
         ControlViewContentView(configuration: self)
@@ -20,6 +36,8 @@ struct ControlViewContent: UIContentConfiguration {
 
 private final class ControlViewContentView: UIView, UIContentView {
     private var content: UIView?
+    /// The list cell's separator tied to `content`, replaced with each rebuild.
+    private var separatorAlignment: NSLayoutConstraint?
     var configuration: UIContentConfiguration {
         didSet { rebuild() }
     }
@@ -60,6 +78,26 @@ private final class ControlViewContentView: UIView, UIContentView {
             view.leadingAnchor.constraint(equalTo: leading, constant: insets.leading),
             view.trailingAnchor.constraint(equalTo: trailing, constant: -insets.trailing),
         ])
+        alignSeparator()
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        alignSeparator()
+    }
+
+    /// Ties the enclosing list cell's separator to the built view, when the
+    /// configuration asks; a rebuilt view, or a cell this view left, drops it.
+    private func alignSeparator() {
+        separatorAlignment?.isActive = false
+        separatorAlignment = nil
+        guard let offset = (configuration as? ControlViewContent)?.separatorLeading, let content else { return }
+        var ancestor = superview
+        while let view = ancestor, !(view is UICollectionViewListCell) { ancestor = view.superview }
+        guard let cell = ancestor as? UICollectionViewListCell else { return }
+        let alignment = cell.separatorLayoutGuide.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: offset)
+        alignment.isActive = true
+        separatorAlignment = alignment
     }
 }
 

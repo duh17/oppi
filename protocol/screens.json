@@ -1309,6 +1309,157 @@
         }
       ]
     },
+    "runningWork": {
+      "title": "Background Jobs",
+      "summary": {
+        "title": "2 jobs running",
+        "subtitle": "npm test",
+        "symbol": "terminal",
+        "status": {
+          "text": "Running",
+          "symbol": "play",
+          "tone": "accent"
+        },
+        "since": 1764316800000,
+        "progress": 0.42
+      },
+      "sections": [
+        {
+          "id": "running",
+          "header": "Running",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "job.test",
+              "title": "npm test",
+              "subtitle": "server · 214 of 512 files",
+              "symbol": "terminal",
+              "status": {
+                "text": "Running",
+                "symbol": "play",
+                "tone": "accent"
+              },
+              "since": 1764316800000,
+              "progress": 0.42,
+              "action": {
+                "id": "stop",
+                "title": "Stop",
+                "values": {
+                  "job": "test"
+                },
+                "role": "destructive",
+                "confirm": {
+                  "title": "Stop npm test?",
+                  "message": "Its output so far is kept.",
+                  "button": "Stop"
+                }
+              },
+              "detail": [
+                {
+                  "kind": "text",
+                  "id": "job.test.output",
+                  "text": " ✓ tests/pane-link.test.ts (41 tests) 38ms\n ✓ tests/screens-stream.test.ts (27 tests) 1.2s\n ❯ tests/plugin-host.test.ts 14/52",
+                  "style": "footnote",
+                  "mono": true,
+                  "selectable": true
+                },
+                {
+                  "kind": "value",
+                  "id": "job.test.command",
+                  "label": "Command",
+                  "value": "npm test",
+                  "mono": true
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "job.dev",
+              "title": "bun run dev",
+              "subtitle": "web · localhost:5173",
+              "symbol": "globe",
+              "status": {
+                "text": "Running",
+                "symbol": "play",
+                "tone": "accent"
+              },
+              "since": 1764315000000,
+              "action": {
+                "id": "stop",
+                "title": "Stop",
+                "values": {
+                  "job": "dev"
+                },
+                "role": "destructive",
+                "confirm": {
+                  "title": "Stop bun run dev?",
+                  "message": "Its output so far is kept.",
+                  "button": "Stop"
+                }
+              },
+              "detail": [
+                {
+                  "kind": "text",
+                  "id": "job.dev.output",
+                  "text": "  VITE v7.1.0  ready in 412 ms\n  ➜  Local:   http://localhost:5173/",
+                  "style": "footnote",
+                  "mono": true,
+                  "selectable": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "finished",
+          "header": "Finished",
+          "collapsed": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "job.lint",
+              "title": "npm run lint",
+              "subtitle": "Took 42 s",
+              "symbol": "checkmark.circle",
+              "status": {
+                "text": "Exit 0",
+                "symbol": "checkmark.circle.fill",
+                "tone": "success"
+              },
+              "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/lint.log"
+            }
+          ]
+        },
+        {
+          "id": "output",
+          "header": "Output",
+          "rows": [
+            {
+              "kind": "tiles",
+              "id": "places",
+              "items": [
+                {
+                  "id": "coverage",
+                  "link": "oppi://file?workspace=ws-1&path=coverage/index.html",
+                  "title": "Coverage"
+                },
+                {
+                  "id": "log",
+                  "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log",
+                  "title": "Test log",
+                  "subtitle": "npm test"
+                },
+                {
+                  "id": "sim",
+                  "link": "oppi://stream/sim"
+                }
+              ],
+              "fallback": "Coverage · Test log · oppi://stream/sim"
+            }
+          ]
+        }
+      ]
+    },
     "dictionary": {
       "title": "Dictation Dictionary",
       "search": {
@@ -1482,10 +1633,22 @@
             "kind": "item",
             "id": "nightly",
             "title": "Nightly build",
-            "action": {
-              "id": "stop",
-              "title": "Stop"
+            "headline": {
+              "url": "datasource:ci/nightly.csv",
+              "key": "Duration"
             }
+          },
+          {
+            "kind": "item",
+            "id": "deploy",
+            "title": "Deploy",
+            "action": [
+              {
+                "id": "pause",
+                "title": "Pause"
+              }
+            ],
+            "fallback": "Deploy · Paused"
           }
         ]
       },
@@ -1555,6 +1718,13 @@
           "value": "https://example.test/mcp"
         }
       ]
+    },
+    {
+      "type": "act",
+      "watch": "w4",
+      "call": "c3",
+      "action": "stop",
+      "row": "job.test"
     },
     {
       "type": "unwatch",
@@ -1714,7 +1884,7 @@
     {
       "type": "failed",
       "watch": "w1",
-      "message": "The page was refused: row kind \"chart\" is not one of the eight"
+      "message": "The page was refused: row kind \"chart\" is not one this server knows"
     },
     {
       "type": "result",

@@ -4,16 +4,33 @@ import Foundation
 // sidebar, Settings, the server menu) and each drawn by the app's one generic list screen from a
 // page the server watches for it (`WS /screens/stream`).
 // Mirrors `server/src/types/screens.ts`; contract `protocol/screens.json`
-// (`PluginScreenProtocolTests`). The vocabulary is open and additive: the eight row kinds this
-// app draws and a page around them, versioned as one integer.
+// (`PluginScreenProtocolTests`). The vocabulary is open and additive: the row kinds this app
+// draws and a page around them, versioned as one integer.
 
 enum PluginScreens {
     /// The vocabulary this app draws (`capabilities.screens.v`). A new row kind is additive and
     /// keeps it: an app that predates the kind draws the row's `fallback` text in its place.
     static let version = 1
 
-    /// The row kinds this app draws; any other is a newer server's, drawn as its `fallback`.
-    static let rowKinds: Set<String> = ["item", "value", "text", "toggle", "choice", "button", "field", "markdown"]
+    /// The row kinds this app draws, each with the fields it reads; any other kind is a newer
+    /// server's, drawn as its `fallback`. A field a kind reads that comes in a shape this app
+    /// cannot read stands the row in as its `fallback` too (`PluginScreenRow.drawsAsItself`), so a
+    /// button or a confirmation is never dropped silently.
+    static let rowFields: [String: Set<String>] = [
+        "item": [
+            "title", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "detail",
+        ],
+        "value": ["label", "value", "mono"],
+        "text": ["text", "style", "mono", "tone", "selectable"],
+        "toggle": ["label", "value", "action", "disabled"],
+        "choice": ["label", "value", "options", "action", "disabled"],
+        "button": ["title", "role", "action", "url", "confirm", "disabled"],
+        "field": ["label", "placeholder", "value", "input"],
+        "markdown": ["markdown", "folder", "rev", "loadsLiveData"],
+        "tiles": ["items"],
+    ]
+
+    static var rowKinds: Set<String> { Set(rowFields.keys) }
 }
 
 /// A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings) or `serverMenu`.
@@ -76,6 +93,33 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         var footer: String?
         let rows: [PluginScreenRow]
         var when: When?
+        /// A fold the header toggles: the state the section opens in. The page keeps the
+        /// person's own while it is open. One this app cannot read is an open section.
+        var collapsed: Bool?
+
+        private enum Keys: String, CodingKey { case id, header, namesHost, footer, rows, when, collapsed }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            id = try container.decode(String.self, forKey: .id)
+            header = try container.decodeIfPresent(String.self, forKey: .header)
+            namesHost = try container.decodeIfPresent(Bool.self, forKey: .namesHost)
+            footer = try container.decodeIfPresent(String.self, forKey: .footer)
+            rows = try container.decode([PluginScreenRow].self, forKey: .rows)
+            when = try container.decodeIfPresent(When.self, forKey: .when)
+            collapsed = (try? container.decodeIfPresent(Bool.self, forKey: .collapsed)) ?? nil
+        }
+    }
+
+    /// The page in one line, for places that list it without opening it (the chat's pill, a
+    /// tile's caption): drawn nowhere yet. `since` and `progress` read as an item's.
+    struct Summary: Decodable, Sendable, Equatable {
+        let title: String
+        var subtitle: String?
+        var symbol: String?
+        var status: PluginScreenRow.Status?
+        var since: Double?
+        var progress: Double?
     }
 
     /// A search field in the bar, which filters the item rows on the device.
@@ -91,6 +135,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     }
 
     let title: String
+    /// One this app cannot read (a newer shape) reads as absent: it is drawn nowhere yet.
+    var summary: Summary?
     var state: State?
     var search: Search?
     var bar: [BarItem]?
@@ -98,16 +144,32 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     var submit: Submit?
     /// The page as plain text, when its author wrote one (`oppi view show` prints it).
     var fallback: String?
+
+    private enum Keys: String, CodingKey { case title, summary, state, search, bar, sections, submit, fallback }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        title = try container.decode(String.self, forKey: .title)
+        summary = (try? container.decodeIfPresent(Summary.self, forKey: .summary)) ?? nil
+        state = try container.decodeIfPresent(State.self, forKey: .state)
+        search = try container.decodeIfPresent(Search.self, forKey: .search)
+        bar = try container.decodeIfPresent([BarItem].self, forKey: .bar)
+        sections = try container.decode([Section].self, forKey: .sections)
+        submit = try container.decodeIfPresent(Submit.self, forKey: .submit)
+        fallback = try container.decodeIfPresent(String.self, forKey: .fallback)
+    }
 }
 
-/// One row. A flat shape for all eight kinds (`item`, `value`, `text`, `toggle`, `choice`,
-/// `button`, `field`, `markdown`); each kind reads its own fields. A kind this app does not know
-/// decodes and draws its `fallback` text, or a notice to update the app without one.
+/// One row. A flat shape for every kind (`PluginScreens.rowFields`); each kind reads its own
+/// fields. A kind this app does not know decodes and draws its `fallback` text, or a notice to
+/// update the app without one.
 ///
 /// The reader is lenient, so a newer server's rows never fail the page: an unknown kind reads
-/// only `kind`, `id` and `fallback`, and a known kind reads a field whose type it does not expect
-/// (a later shape of `action`, say) as absent. A known kind that then lacks a field it needs draws
-/// as an unknown one (`drawsAsItself`).
+/// only `kind`, `id` and `fallback`, and a known kind ignores a field it does not know. A field
+/// the kind reads that comes in a shape this app cannot read (a later shape of `confirm`, say) is
+/// kept in `unreadable`, and the row then draws as an unknown one (`drawsAsItself`): it fails
+/// closed, so a button never loses its confirmation and a row never loses its button unseen. So
+/// does a known kind that lacks a field it needs.
 struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     struct Status: Decodable, Sendable, Equatable, Hashable {
         let text: String
@@ -128,6 +190,25 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         let button: String
     }
 
+    /// An item's own trailing button: the action it sends for the row, its title, and what the
+    /// view's action lends it (`role`, `confirm`, `disabled` with its pending title while it runs).
+    /// The server reads its values from the page it sent, so the app never holds them.
+    struct ItemAction: Decodable, Sendable, Equatable, Hashable {
+        let id: String
+        let title: String
+        var role: String?
+        var confirm: Confirm?
+        var disabled: Bool?
+    }
+
+    /// A place a `tiles` row previews: a pane link, and the words over the place's own.
+    struct Tile: Decodable, Sendable, Equatable, Hashable {
+        let id: String
+        let link: String
+        var title: String?
+        var subtitle: String?
+    }
+
     let kind: String
     let id: String
     /// The row as plain text, its text floor: the author's, or the server's for a row kind newer
@@ -142,6 +223,18 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var url: String?
     /// An item that opens a file on the server's host, by absolute path.
     var file: String?
+    /// An item that opens an `oppi://` link through the app's link router.
+    var link: String?
+    /// An item's start, in epoch milliseconds: the page counts up from it while it shows.
+    var since: Double?
+    /// An item's progress, 0 to 1: a static bar.
+    var progress: Double?
+    /// An item's trailing button (`action` on the wire, which other kinds read as a name).
+    var itemAction: ItemAction?
+    /// An item's rows behind its disclosure. Rows inside it carry no detail of their own.
+    var detail: [PluginScreenRow]?
+    /// A `tiles` row's places.
+    var items: [Tile]?
     var label: String?
     /// A string for `value`, `choice` and `field`; a bool for `toggle`.
     var value: JSONValue?
@@ -166,9 +259,12 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     /// A `markdown` row that is the server's own live document: its `datasource:` blocks read
     /// as the page opens, without "Load live data" first (`LiveDocumentModel`).
     var loadsLiveData: Bool?
+    /// Fields present on the row in a shape this app cannot read, by wire name.
+    var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, subtitle, symbol, status, push, url, file, label, value, mono, text, style, tone
+        case kind, id, fallback, title, subtitle, symbol, status, push, url, file, link, since, progress, detail, items
+        case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
 
@@ -176,8 +272,14 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         let container = try decoder.container(keyedBy: Keys.self)
         kind = try container.decode(String.self, forKey: .kind)
         id = try container.decode(String.self, forKey: .id)
-        // A field of a type this app does not expect reads as absent.
-        func read<T: Decodable>(_ key: Keys) -> T? { (try? container.decodeIfPresent(T.self, forKey: key)) ?? nil }
+        // A field of a type this app does not expect reads as absent, and is noted as unreadable.
+        var unreadable: Set<String> = []
+        func read<T: Decodable>(_ key: Keys) -> T? {
+            guard container.contains(key) else { return nil }
+            if let value = try? container.decodeIfPresent(T.self, forKey: key) { return value }
+            if (try? container.decodeNil(forKey: key)) != true { unreadable.insert(key.stringValue) }
+            return nil
+        }
         fallback = read(.fallback)
         guard PluginScreens.rowKinds.contains(kind) else { return }
         title = read(.title)
@@ -187,6 +289,11 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         push = read(.push)
         url = read(.url)
         file = read(.file)
+        link = read(.link)
+        since = read(.since)
+        progress = read(.progress)
+        detail = read(.detail)
+        items = read(.items)
         label = read(.label)
         value = read(.value)
         mono = read(.mono)
@@ -194,7 +301,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         style = read(.style)
         tone = read(.tone)
         selectable = read(.selectable)
-        action = read(.action)
+        // An item's button is an object; every other kind names its action.
+        if kind == "item" { itemAction = read(.action) } else { action = read(.action) }
         disabled = read(.disabled)
         options = read(.options)
         role = read(.role)
@@ -205,12 +313,15 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         folder = read(.folder)
         rev = read(.rev)
         loadsLiveData = read(.loadsLiveData)
+        self.unreadable = unreadable
     }
 
-    /// A kind this app draws, with every field that kind needs readable (the server's own check
-    /// in `plugin-screens.ts`); any other row stands in as its `fallback`.
+    /// A kind this app draws, with every field that kind needs present and every field it reads
+    /// readable (the server's own check in `plugin-screens.ts`); any other row stands in as its
+    /// `fallback`.
     var drawsAsItself: Bool {
-        switch kind {
+        guard let fields = PluginScreens.rowFields[kind], unreadable.isDisjoint(with: fields) else { return false }
+        return switch kind {
         case "item", "button": title != nil
         case "value": label != nil && stringValue != nil
         case "text": text != nil
@@ -218,9 +329,13 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         case "choice": label != nil && stringValue != nil && options?.isEmpty == false
         case "field": true
         case "markdown": markdown != nil
+        case "tiles": items?.isEmpty == false
         default: false
         }
     }
+
+    /// The rows an item shows when its disclosure is open; none for any other row.
+    var detailRows: [PluginScreenRow] { kind == "item" ? detail ?? [] : [] }
 
     var stringValue: String? {
         if case .string(let text) = value { return text }

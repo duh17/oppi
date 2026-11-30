@@ -213,9 +213,13 @@ struct PluginScreenViewControllerTests {
         // A known row draws as itself, not as its fallback.
         let started = try #require(views(UICollectionViewListCell.self, id("list", "progress", "started"), in: screen).first)
         #expect(started.accessibilityLabel == "Started 2 minutes ago")
-        // So does an item whose action came in a later shape, without that action.
+        // So does an item with a field this app does not know, without it.
         let nightly = try #require(views(UIButton.self, id("list", "progress", "nightly"), in: screen).first)
         #expect(nightly.accessibilityLabel == "Nightly build")
+        // An item whose button came in a shape this app cannot read is its text, with no button.
+        let deploy = try #require(views(UICollectionViewListCell.self, id("list", "progress", "deploy"), in: screen).first)
+        #expect(deploy.isAccessibilityElement && deploy.accessibilityLabel == "Deploy · Paused")
+        #expect(Self.descendants(of: deploy).compactMap { $0 as? UIControl }.isEmpty)
 
         // Two unknown rows in two sections: one footnote, after the page's own sections.
         let notes = updateNotes(in: screen)

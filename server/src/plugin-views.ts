@@ -7,11 +7,14 @@ import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-sch
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
+import { screenPageToSend } from "./plugin-screens.js";
 import { isServerFeature, type ServerFeatureSwitches } from "./server-features.js";
 import type { ServerFeature } from "./types/config.js";
 import type {
   ScreenButtonRow,
   ScreenConfirm,
+  ScreenItemAction,
+  ScreenItemRow,
   ScreenNav,
   ScreenPage,
   ScreenRow,
@@ -126,8 +129,9 @@ export interface ViewActionInput {
 export type ViewActionResult = void | { readonly nav: ScreenNav };
 
 /**
- * A named write the person taps. A `button` row whose `action` names it takes its `title`, `role`
- * and `confirm` where the row sets none, and shows `pending` as its title while it runs.
+ * A named write the person taps. A `button` row whose `action` names it, and an item whose
+ * `action.id` does, take its `title`, `role` and `confirm` where the row sets none, and show
+ * `pending` as their title while it runs.
  */
 export interface ViewAction<State> {
   readonly title: string;
@@ -156,7 +160,18 @@ export class ViewError extends Error {
 
 /** A `button` row as `page` draws it: it may leave its title to the action it names. */
 export type ViewButtonRow = Omit<ScreenButtonRow, "title"> & { title?: string };
-export type ViewRow = Exclude<ScreenRow, ScreenButtonRow> | ViewButtonRow;
+/**
+ * An item's button as `page` draws it: the view action `id` names, which lends its title, and the
+ * values its `run` gets, which the host reads from this page, never from the app.
+ */
+export type ViewItemAction = Omit<ScreenItemAction, "title" | "disabled"> & { title?: string };
+/** An `item` row as `page` draws it: its button may leave its title to its action. */
+export type ViewItemRow = Omit<ScreenItemRow, "action" | "detail"> & {
+  action?: ViewItemAction;
+  detail?: ViewRow[];
+};
+export type ViewRow =
+  Exclude<ScreenRow, ScreenButtonRow | ScreenItemRow> | ViewButtonRow | ViewItemRow;
 export interface ViewSection extends Omit<ScreenSection, "rows"> {
   rows: ViewRow[];
 }
@@ -587,8 +602,13 @@ class LivePage {
   private failed = false;
   /** Open and drawn once, until it closes: what its view's `watch` follows, whatever code runs. */
   private isOpen = false;
-  /** Actions running on this page, whose buttons show their `pending`. */
-  private readonly running = new Set<string>();
+  /**
+   * Runs on this page, counted, whose buttons show their `pending`: a button's by its action, an
+   * item's by its action and row (`itemRun`).
+   */
+  private readonly running = new Map<string, number>();
+  /** The page as last drawn: an item's action reads its row's `values` from it. */
+  private shown?: ScreenPage;
   private stopWatch?: () => void;
   /** Bumped at each watch start and stop: a stopped watch's late `changed` does nothing. */
   private watchGeneration = 0;
@@ -721,30 +741,52 @@ class LivePage {
     }
   }
 
-  /** Each action button with what it leaves to its action, and `pending` while it runs. */
+  /**
+   * Each action button, and each item's button, with what it leaves to its action, and `pending`
+   * while it runs.
+   */
   private decorated(page: ViewPage, view: View): ScreenPage {
-    const button = (row: ViewButtonRow): ViewButtonRow => {
-      const action = row.action === undefined ? undefined : actionOf(view, row.action);
-      if (row.action === undefined || !action) return row;
-      const running = this.running.has(row.action) && action.pending !== undefined;
+    const lend = <B extends { title?: string; role?: "destructive"; confirm?: ScreenConfirm }>(
+      button: B,
+      name: string,
+      run: string,
+    ): B => {
+      const action = actionOf(view, name);
+      if (!action) return button;
+      const running = this.running.has(run) && action.pending !== undefined;
+      return {
+        ...button,
+        title: running ? action.pending : (button.title ?? action.title),
+        ...(button.role === undefined && action.role ? { role: action.role } : {}),
+        ...(button.confirm === undefined && action.confirm ? { confirm: action.confirm } : {}),
+        ...(running ? { disabled: true } : {}),
+      };
+    };
+    const decorate = (row: ViewRow): ViewRow => {
+      if (row.kind === "button")
+        return row.action === undefined ? row : lend(row, row.action, row.action);
+      if (row.kind !== "item") return row;
       return {
         ...row,
-        title: running ? action.pending : (row.title ?? action.title),
-        ...(row.role === undefined && action.role ? { role: action.role } : {}),
-        ...(row.confirm === undefined && action.confirm ? { confirm: action.confirm } : {}),
-        ...(running ? { disabled: true } : {}),
+        ...(row.action
+          ? { action: lend(row.action, row.action.id, itemRun(row.action.id, row.id)) }
+          : {}),
+        ...(row.detail ? { detail: row.detail.map(decorate) } : {}),
       };
     };
     return {
       ...page,
-      sections: page.sections.map((section) => ({
-        ...section,
-        rows: section.rows.map((row) => (row.kind === "button" ? button(row) : row)),
-      })),
+      sections: page.sections.map((section) => ({ ...section, rows: section.rows.map(decorate) })),
     } as ScreenPage;
   }
 
   private async show(value: ScreenPage | { gone: true }): Promise<void> {
+    // What the app holds: a page the stream refuses never reaches it, so the last good one stays.
+    if ("gone" in value) this.shown = undefined;
+    else {
+      const sent = screenPageToSend(value);
+      if (sent.problem === undefined) this.shown = sent.page;
+    }
     try {
       await this.put(value as unknown as JsonValue, this.context);
     } catch (error) {
@@ -763,9 +805,21 @@ class LivePage {
     const action = hosted && actionOf(hosted.view, args.action);
     if (!hosted || !action) return { ok: false, message: `Unknown action ${args.action}` };
     if (!this.state) return { ok: false, message: "This page has not loaded." };
+    // An action an item's button names on the page the app holds runs only for such an item, with
+    // the values written on that row, whatever the app sent: an app cannot make a row's action act
+    // on another row's job, or on one it names itself. Any other action takes the app's values: a
+    // switch's new value, a form's draft.
+    const items = itemsNaming(this.shown, args.action);
     const values: Record<string, string | boolean> = {};
-    for (const { field, value } of args.values ?? []) values[field] = value;
-    this.running.add(args.action);
+    let run = args.action;
+    if (items.length > 0) {
+      const item = items.find((row) => row.id === args.row);
+      if (!item?.action) return { ok: false, message: "That row has no such action." };
+      Object.assign(values, item.action.values);
+      // One row's run shows as its own: stopping one job leaves every other Stop as it was.
+      run = itemRun(args.action, item.id);
+    } else for (const { field, value } of args.values ?? []) values[field] = value;
+    this.running.set(run, (this.running.get(run) ?? 0) + 1);
     if (action.pending) await this.repaint();
     let answer: { ok: boolean; message?: string; nav?: ScreenNav };
     try {
@@ -779,7 +833,10 @@ class LivePage {
       if (!(error instanceof ViewError)) this.report(hosted, "views.action_failed", error, args);
       answer = { ok: false, message: safeErrorMessage(error) };
     } finally {
-      this.running.delete(args.action);
+      // Counted, so a run that ends first leaves another of the same still showing.
+      const left = (this.running.get(run) ?? 1) - 1;
+      if (left > 0) this.running.set(run, left);
+      else this.running.delete(run);
     }
     // The change may show on every page of the view. This one answers once it has drawn; one the
     // answer closes (`pop`) answers first, so the person's page closes before it can show gone.
@@ -800,6 +857,17 @@ class LivePage {
     });
   }
 }
+
+/** The item rows on `page` whose button runs `action`, their detail rows' included. */
+function itemsNaming(page: ScreenPage | undefined, action: string): ScreenItemRow[] {
+  return (page?.sections ?? [])
+    .flatMap((section) => section.rows)
+    .flatMap((row) => (row.kind === "item" ? [row, ...(row.detail ?? [])] : []))
+    .filter((row): row is ScreenItemRow => row.kind === "item" && row.action?.id === action);
+}
+
+/** An item's run of `action`: `running` keys it by the row, a button's by the action alone. */
+const itemRun = (action: string, row: string): string => `${action}\u0000${row}`;
 
 /** The view's own action `name`, never one its actions object inherits. */
 function actionOf(view: View, name: string): ViewAction<unknown> | undefined {

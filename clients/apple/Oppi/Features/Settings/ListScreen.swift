@@ -77,6 +77,7 @@ enum ListScreen {
     /// included, so a row never keeps what the last one set.
     private static func resetElement(_ cell: SidebarListCell) {
         cell.accessories = []
+        cell.trailingControls = []
         cell.accessibilityIdentifier = nil
         cell.isAccessibilityElement = false
         cell.accessibilityLabel = nil

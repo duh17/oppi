@@ -157,13 +157,14 @@ private final class Received {
     var messages: [PluginScreenServerMessage] = []
 }
 
-private enum ScriptedPing {
+enum ScriptedPing {
     case succeed
     case withhold
 }
 
 @MainActor
-private final class ScriptedScreenSocketFactory {
+/// The stream's sockets, scripted; `PluginScreenRunningWorkTests` drives a page over one too.
+final class ScriptedScreenSocketFactory {
     private(set) var sockets: [ScriptedScreenSocket] = []
     private var pings: [ScriptedPing]
 
@@ -187,7 +188,7 @@ private final class ScriptedScreenSocketFactory {
 
 /// A socket whose read never fails by itself, as one the network dropped: only `cancel` ends it.
 @MainActor
-private final class ScriptedScreenSocket {
+final class ScriptedScreenSocket {
     typealias Message = URLSessionWebSocketTask.Message
 
     var ping: ScriptedPing

@@ -30,6 +30,7 @@ describe("plugin screens protocol fixture", () => {
       "item",
       "markdown",
       "text",
+      "tiles",
       "toggle",
       "value",
     ]);
@@ -38,16 +39,18 @@ describe("plugin screens protocol fixture", () => {
   it("holds a newer server's page that this writer refuses, around rows it sends as they are", () => {
     const { newer } = buildScreensFixture();
     expect(screenPageToSend(newer)).toEqual({
-      problem: 'row kind "gauge" is not one of the eight',
+      problem: 'row kind "gauge" is not one this server knows',
     });
-    const known = new Set(["item", "value", "text", "toggle", "choice", "button", "field"]);
-    const withoutUnknown = {
+    // This writer also refuses the item whose action is in a later shape, and sends the rest as
+    // they are: a field it does not know on a known kind passes.
+    const without = (ids: Set<string>) => ({
       ...newer,
-      sections: newer.sections.map((s) => ({
-        ...s,
-        rows: s.rows.filter((r) => known.has(r.kind)),
-      })),
-    };
-    expect(screenPageToSend(withoutUnknown)).toEqual({ page: withoutUnknown });
+      sections: newer.sections.map((s) => ({ ...s, rows: s.rows.filter((r) => !ids.has(r.id)) })),
+    });
+    expect(screenPageToSend(without(new Set(["cpu", "steps"])))).toEqual({
+      problem: "a item row's action is wrong",
+    });
+    const known = without(new Set(["cpu", "steps", "deploy"]));
+    expect(screenPageToSend(known)).toEqual({ page: known });
   });
 });
