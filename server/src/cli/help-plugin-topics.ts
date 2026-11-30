@@ -32,8 +32,9 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     path: ["view"],
     title: "Views",
     summary:
-      "Print a page the app draws from this server's plugins (MCP Servers, Skills, Dictation Dictionary, Server Metrics, Usage) as plain text.",
-    usage: "oppi view show <id> [--scope server|workspace:<id>] [--page <path>] [--json]",
+      "Print a page the app draws from this server's plugins (MCP Servers, Skills, Dictation Dictionary, Server Metrics, Usage, a chat's views) as plain text.",
+    usage:
+      "oppi view show <id> [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]",
     subcommands: [{ name: "show", summary: "one page as text" }],
     examples: [{ command: "oppi view show oppi.mcp" }],
   },
@@ -42,11 +43,13 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     title: "Show a view",
     summary:
       "Print one page as text: its title, each section's header and footer, and each row's text, as an app that cannot draw a row shows it.",
-    usage: "oppi view show <id> [--scope server|workspace:<id>] [--page <path>] [--json]",
+    usage:
+      "oppi view show <id> [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]",
     flags: [
       {
         name: "--scope",
-        summary: "server (default), or workspace:<id> for a view with a workspace page",
+        summary:
+          "server (default), workspace:<id> for a view with a workspace page, or session:<id> (a unique prefix too) for a chat view and the chat's index, oppi.chat",
       },
       { name: "--page", summary: "the page's path, as a row opens it (default: list)" },
       { name: "--json", summary: "write the standard JSON envelope: id, scope, page, text" },
@@ -55,11 +58,13 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       "An unknown id names the ids this server serves; the server menu's pages (oppi.server-metrics, oppi.usage) are among them.",
       "--page takes the path a row opens in the app, such as server/<name> on oppi.mcp; an unknown path says the view has no such page.",
       "A document row prints its Markdown, clipped; a secret field prints its label only.",
+      "oppi.chat with --scope session:<id> lists the chat's views as the app's pills do: each enabled chat view whose page has something to show.",
     ],
     examples: [
       { command: "oppi view show oppi.mcp" },
       { command: "oppi view show oppi.mcp --page server/docs" },
       { command: "oppi view show oppi.dictionary --scope workspace:<id>" },
+      { command: "oppi view show oppi.chat --scope session:<id>" },
       { command: "oppi view show oppi.skills --json" },
     ],
   },

@@ -8,6 +8,12 @@
 // A new row kind (`tiles`, the first) is additive and keeps the version: an app that predates it
 // draws the row's `fallback` text (its text floor), and once per page a footnote to update the app.
 // A new field on a kind it knows it draws without: a running item's `since` or `progress`, say.
+//
+// Chat views: each chat watches one index page, `{ entry: "oppi.chat", scope: "session:<id>",
+// page: "list" }`, an `item` per chat view live in that chat, from the view's `summary`, whose
+// `link` (`oppi://panel?session=<id>&id=<view>`) opens it. `/server/info`'s `chat` list says what
+// each opens in. Chat views need a durable session: a Classic chat's index is empty, and a
+// server from before chat views ends that watch `gone`, so the chat has none either way.
 
 import type { ServerFeature } from "./config.js";
 import type { ConversationDocOp } from "./protocol.js";
@@ -285,8 +291,8 @@ export interface ScreenValue {
 }
 
 /**
- * A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), or in `serverMenu`,
- * which an app from before placements does not read.
+ * A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), or in `serverMenu`
+ * and `chat`, which an app from before placements does not read.
  */
 export interface ScreenSidebarEntry {
   id: string;
@@ -296,9 +302,10 @@ export interface ScreenSidebarEntry {
   order: number;
   /**
    * `server`: a sidebar entry. `workspace`: the same screen scoped to one host workspace, which
-   * the app opens from Workspace Settings by the entry's `feature`.
+   * the app opens from Workspace Settings by the entry's `feature`. `session`: a chat view, for
+   * one chat (`session:<id>`) only.
    */
-  scopes: ("server" | "workspace")[];
+  scopes: ("server" | "workspace" | "session")[];
   /** The server switch the entry belongs to; the app finds a workspace's page by it. */
   feature?: ServerFeature;
   /**
@@ -311,7 +318,13 @@ export interface ScreenSidebarEntry {
    * The placement that lists it. Absent (a server from before placements) reads as `settings` when
    * `settings` is set, else `sidebar`.
    */
-  at?: "sidebar" | "settings" | "serverMenu";
+  at?: "sidebar" | "settings" | "serverMenu" | "chat";
+  /**
+   * A chat view's: what its pill opens it in, a drawer above the composer or a pane beside the
+   * chat, and the pane's first width. The server writes both, defaults included.
+   */
+  opens?: "drawer" | "pane";
+  size?: "narrow" | "regular" | "wide";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -324,7 +337,10 @@ export type ScreensClientMessage =
       /** The app's id for this watch on this socket. */
       watch: string;
       entry: string;
-      /** `server`, or `workspace:<id>` for an entry whose scopes include `workspace`. */
+      /**
+       * `server`, `workspace:<id>` for an entry whose scopes include `workspace`, or `session:<id>`
+       * for a chat view and for the chat's index (`chatIndex` in `protocol/screens.json`).
+       */
       scope: string;
       page: string;
       /** The vocabulary version the app draws (`capabilities.screens.v`). */
@@ -349,5 +365,9 @@ export type ScreensServerMessage =
   | { type: "ops"; watch: string; ops: ConversationDocOp[] }
   /** The page's new value broke the vocabulary or its budget; the app keeps the last one. */
   | { type: "failed"; watch: string; message: string }
-  | { type: "ended"; watch: string; reason: ScreenEndReason }
+  /**
+   * `message`, when the server has more to say than `reason`: the session a scope names does not
+   * exist or is a Classic one, or the plugin's extension is off.
+   */
+  | { type: "ended"; watch: string; reason: ScreenEndReason; message?: string }
   | { type: "result"; call: string; ok: boolean; message?: string; nav?: ScreenNav };

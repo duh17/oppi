@@ -149,6 +149,8 @@ export class DurablePluginCatalog {
       agentDir,
       required: REQUIRED_PLUGINS,
       removed: () => new Set(this.switches().removed ?? []),
+      // A plugin's views follow its extension's switch, as its data sources do.
+      enabled: (name) => this.isExtensionEnabled(name),
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
       // `fit-images` goes first, so a later extension's `afterTool` hook would see fitted images.
       core: { first: [FitImages, CodingTools], afterBuiltIns: [this.codemode] },

@@ -1,0 +1,2 @@
+- **Server:** A plugin's views follow its extension switch, as its tools and data sources do: `oppi extensions disable server-telemetry` hides Server Metrics from the server menu. A plugin that offers only views stays on.
+- **Server:** The `example-board` and `example-shelf` plugins are chat views instead of panels. Until the app draws chat views, it shows neither; `oppi view show` prints them.

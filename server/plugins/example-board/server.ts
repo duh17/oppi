@@ -1,27 +1,27 @@
 /**
- * Example plugin: a panel with a pill, a drawer, and a button that saves state.
+ * Example plugin: a chat view with a pill, a drawer, and a button that saves state.
  *
- * `example_board_add` puts an item on the chat's board. The board shows as a pill above the
+ * `example_board_add` puts an item on the chat's board. The chat lists the board as a pill by the
  * composer ("Board · 2 open"); tapping it opens a drawer that lists the items, each open one with
- * a Done button. Done marks the item in the plugin's document, so the change survives a server
- * restart, and the panel comes back by itself when the chat opens again.
+ * a Done button. Done marks the item in the plugin's document. The page is drawn from that
+ * document whenever someone looks, so the board survives a server restart with nothing to
+ * restore.
+ *
+ * Like every chat view, it needs a durable session: the board is a document of its conversation.
  *
  * It ships off. Turn it on with `oppi extensions enable example-board`; see README.md.
  */
 import {
-  badge,
-  blocks,
-  button,
+  chat,
   defineDoc,
   defineExtension,
   definePlugin,
   defineTool,
-  oppiHost,
-  pill,
-  row,
-  stack,
-  surface,
-  text,
+  defineView,
+  ViewError,
+  type ViewConversation,
+  type ViewRow,
+  type ViewTarget,
 } from "oppi/v1";
 import { obj, str } from "oppi/v1/schema";
 
@@ -29,9 +29,9 @@ type Item = { id: string; title: string; done: boolean };
 type Board = { items: Item[] };
 
 /**
- * The board. `scope: "conversation"` keeps one board per conversation, the same unit a panel
- * belongs to: each chat, and each subagent it starts, has its own. A conversation document also
- * says what a rewind keeps (`history`) and what a fork starts with (`fork`).
+ * The board. `scope: "conversation"` keeps one board per conversation: each chat, and each
+ * subagent it starts, has its own. A conversation document also says what a rewind keeps
+ * (`history`) and what a fork starts with (`fork`).
  */
 const BoardDoc = defineDoc<Board>({
   kind: "oppi.example.board",
@@ -43,97 +43,92 @@ const BoardDoc = defineDoc<Board>({
   checkpointWhen: () => false,
 });
 
-/** A drawer's list holds at most 12 rows; the board shows the newest. */
-const SHOWN = 12;
+/** The page shows the newest items: a section holds at most 200 rows. */
+const SHOWN = 50;
 
-/**
- * One panel object for every chat: Oppi keeps what each chat's panel shows apart. `load` reads
- * the chat's board, and is how the panel is drawn after any change and when the chat attaches.
- */
-const panel = surface<Board>({
+/** The chat's conversation: a chat view's target is always its chat. */
+function conversationOf(target: ViewTarget): ViewConversation | undefined {
+  return target.scope === "session" ? target.conversation : undefined;
+}
+
+/** One item: Done when it is, else a Done button that sends the item's id from this page. */
+function itemRow(item: Item): ViewRow {
+  return {
+    kind: "item",
+    id: item.id,
+    title: item.title,
+    ...(item.done
+      ? { status: { text: "Done", tone: "success" } }
+      : { action: { id: "done", values: { item: item.id } } }),
+  };
+}
+
+export const board = defineView<Board>({
   id: "example-board",
   title: "Board",
-  actions: { done: { title: "Done", role: "primary", pending: { title: "Saving…" } } },
-  load: async (conversation, context) => {
-    const board = await conversation.snapshot(BoardDoc, conversation.conversationId, context);
-    // No items, no panel: `undefined` ends it.
-    return board && board.items.length > 0 ? { items: [...board.items] } : undefined;
+  icon: "list.bullet",
+  // A pill by the composer, opening a drawer.
+  placement: chat(),
+  // No items: no view, so the chat shows no pill.
+  load: async ({ target }, _previous, context) => {
+    const conversation = conversationOf(target);
+    if (!conversation) return undefined;
+    const saved = await conversation.snapshot(BoardDoc, conversation.conversationId, context);
+    return saved && saved.items.length > 0 ? saved : undefined;
   },
-  view: ({ items }) => {
+  actions: {
+    done: {
+      title: "Done",
+      pending: "Saving…",
+      // A tap runs outside any tool call: commit on the chat's conversation, as a tool commits
+      // through `api`. The host then draws the page, and the pill, again.
+      run: async ({ values }, { at }, context) => {
+        const conversation = conversationOf(at.target);
+        if (!conversation) throw new ViewError("This chat has no board.");
+        await conversation.commit(async (tx) => {
+          const saved = await tx.doc(BoardDoc, conversation.conversationId);
+          const item = saved.items.find((candidate) => candidate.id === values.item);
+          if (item) item.done = true;
+        }, context);
+      },
+    },
+  },
+  page: ({ items }) => {
     const open = items.filter((item) => !item.done).length;
     return {
-      header: { title: "Board", subtitle: `${open} open · ${items.length - open} done` },
-      pill: pill({
-        content: [
-          text({ text: "Board", style: "headline" }),
-          badge({ text: `${open} open`, tone: open > 0 ? "accent" : "success" }),
-        ],
-      }),
-      sections: [
-        blocks({
-          id: "items",
-          fallback: `Board: ${open} open`,
-          body: stack({
-            id: "list",
-            children: items.slice(-SHOWN).map((item) =>
-              row({
-                id: `row:${item.id}`,
-                align: "spread",
-                children: [
-                  text({ id: `title:${item.id}`, text: item.title }),
-                  item.done
-                    ? badge({ id: `done:${item.id}`, text: "Done", tone: "success" })
-                    : button({
-                        id: `mark:${item.id}`,
-                        title: "Done",
-                        action: { id: "done", values: { item: item.id } },
-                      }),
-                ],
-              }),
-            ),
-          }),
-        }),
-      ],
+      title: "Board",
+      summary: {
+        title: "Board",
+        status: { text: `${open} open`, tone: open > 0 ? "accent" : "success" },
+      },
+      sections: [{ id: "items", rows: items.slice(-SHOWN).map(itemRow) }],
     };
   },
 });
 
-// A tap runs outside any tool call. `conversation` is the tapped chat's: commit there, as a tool
-// commits through `api`, then draw the panel from the saved board.
-panel.action("done", async (_state, { values, conversation, context, ctx }) => {
-  await conversation.commit(async (tx) => {
-    const board = await tx.doc(BoardDoc, conversation.conversationId);
-    const item = board.items.find((candidate) => candidate.id === values?.item);
-    if (item) item.done = true;
-  }, context);
-  await panel.sync(ctx, context);
-});
-
 const add = defineTool({
   name: "example_board_add",
-  description: "Add an item to the board panel of this chat.",
+  description: "Add an item to the board of this chat.",
   parameters: obj({ title: str() }),
   async execute(args, api, context) {
     const count = await api.commit(async (tx) => {
-      const board = await tx.doc(BoardDoc, api.conversationId);
-      board.items.push({ id: `item-${board.items.length + 1}`, title: args.title, done: false });
-      return board.items.length;
+      const saved = await tx.doc(BoardDoc, api.conversationId);
+      saved.items.push({ id: `item-${saved.items.length + 1}`, title: args.title, done: false });
+      return saved.items.length;
     }, context);
-    // Undefined while the chat has no live Session to draw into (a bare Harness, a test).
-    const surfaces = oppiHost().surfaces(api.env);
-    if (surfaces) await panel.sync({ surfaces }, context);
+    // This chat's board changed: its pill and any open board draw again.
+    board.changed(api);
     return {
       output: [{ type: "text", text: `Added "${args.title}". ${count} item(s) on the board.` }],
     };
   },
 });
 
-const ExampleBoard = defineExtension({
-  name: "example-board",
-  runtimes: ["host", "sandbox"],
-  tools: [add],
-  // The panels Oppi draws again when a chat attaches, after a server restart too.
-  surfaces: [panel],
+export default definePlugin({
+  extension: defineExtension({
+    name: "example-board",
+    runtimes: ["host", "sandbox"],
+    tools: [add],
+  }),
+  views: [board],
 });
-
-export default definePlugin({ extension: ExampleBoard });

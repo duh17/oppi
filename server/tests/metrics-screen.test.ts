@@ -12,7 +12,7 @@ import {
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
 import { screenPageToSend, SCREENS_VERSION } from "../src/plugin-screens.js";
-import { viewListings } from "../src/plugin-views.js";
+import { CHAT_INDEX_ID, viewListings } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -140,12 +140,12 @@ const markdownRow = (page: ScreenPage | undefined): ScreenMarkdownRow | undefine
 
 describe("Server Metrics plugin screen", () => {
   it("is listed in the server menu only while sampling is on, and never in the sidebar", () => {
-    const listings = () => viewListings(host.views().views(), SERVER_FEATURE_PRESETS.all);
+    const listings = () => viewListings(host.views(), SERVER_FEATURE_PRESETS.all);
     const off = listings();
     expect(off.serverMenu).toEqual([]);
     expect(off.sidebar).toEqual([]);
     // The stream serves it all the same: its switch is how sampling starts.
-    expect(off.entries).toEqual([SERVER_METRICS_SCREEN_ID]);
+    expect(off.entries).toEqual([CHAT_INDEX_ID, SERVER_METRICS_SCREEN_ID]);
     sampler.enabled = true;
     expect(listings().serverMenu).toEqual([
       {

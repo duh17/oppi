@@ -149,9 +149,9 @@ A panel stays until the plugin ends it or the session ends. A server restart end
 
 ### A panel plugin
 
-The shipped [`example-board`](https://github.com/duh17/oppi/blob/main/server/plugins/example-board/server.ts) plugin is a complete panel in about 130 lines. Its tool puts an item on the chat's board, the board shows as a pill with a drawer, and each open item has a **Done** button that saves the change. Turn it on with `oppi extensions enable example-board`.
+For a new plugin, write a [chat view](plugins.md#chat-views) instead: a page of rows by the composer that the server draws from the plugin's saved state, with nothing to publish or restore. [`example-board`](https://github.com/duh17/oppi/blob/main/server/plugins/example-board/server.ts) and [`example-shelf`](https://github.com/duh17/oppi/blob/main/server/plugins/example-shelf/server.ts) are chat views. Panels remain for the built-ins that publish them.
 
-How the parts fit:
+How the parts of a panel fit:
 
 - **The plugin.** `server.ts` ends with `export default definePlugin({ extension })`, where the extension (`defineExtension`) holds the tool that publishes the panel and lists the panel in `surfaces`.
 - **One panel object for every chat.** Create it once, at module level. Oppi keeps what it shows, and the state a tap's handler receives, separately for each chat.

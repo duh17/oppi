@@ -1,12 +1,7 @@
 import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-works/chord/context";
-import type {
-  CommitOptions,
-  ConversationId,
-  DocumentReader,
-  Harness,
-  Tx,
-} from "@earendil-works/pi-durable";
+import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { readExtensionUISurface } from "./extension-surface.js";
+import type { ViewConversation } from "./plugin-views.js";
 import type {
   ExtensionUIBlocksComposite,
   ExtensionUIChecklistComposite,
@@ -662,17 +657,10 @@ export type SurfaceDispatch = (
 /**
  * The conversation a surface loop belongs to, as a tool's `api` offers it: its documents to read,
  * and commits on it. A tap's handler and a definition's `load` run outside any tool call, so this
- * is how they read and change the plugin's own durable state.
+ * is how they read and change the plugin's own durable state. A chat view's is the same
+ * (`ViewConversation`).
  */
-export interface SurfaceConversation extends DocumentReader {
-  readonly conversationId: ConversationId;
-  /** One atomic commit, as `api.commit` in a tool: stored before it resolves, or not at all. */
-  commit<T>(
-    change: (tx: Tx) => T | Promise<T>,
-    context: Context,
-    options?: CommitOptions,
-  ): Promise<T>;
-}
+export type SurfaceConversation = ViewConversation;
 
 /**
  * Conversation `id`'s reads and commits, outside any task. `harness` is read at each use: a store

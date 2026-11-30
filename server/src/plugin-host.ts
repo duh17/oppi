@@ -44,6 +44,7 @@ import { safeErrorMessage } from "./log-utils.js";
 import * as oppiV1 from "./oppi-v1.js";
 import { Extensions } from "./oppi-v1.js";
 import {
+  CHAT_INDEX,
   openViewObject,
   serveViewObjects,
   serveViews,
@@ -251,6 +252,11 @@ export interface PluginHostOptions {
    * loads anyway.
    */
   readonly removed?: () => ReadonlySet<string>;
+  /**
+   * Whether the extension `name` is on, read at each use: its plugin's views follow it. Every
+   * extension is on without it.
+   */
+  readonly enabled?: (name: string) => boolean;
   /** The server's own extensions: `first` before the built-ins, `afterBuiltIns` after them. */
   readonly core: {
     readonly first: readonly Extension[];
@@ -303,6 +309,7 @@ export class PluginHost {
   private composition: Composition = {
     order: new Map(),
     extensions: new Map(),
+    runtimes: new Map(),
     builtIns: new Set(),
   };
   private classicIndex: ClassicPluginIndex = {
@@ -312,7 +319,7 @@ export class PluginHost {
   };
   private sync: Promise<unknown> = Promise.resolve();
   private reader?: RegistryReader;
-  /** The composed views: built-in plugins' only, in install order. */
+  /** The composed views: the chat index, then built-in plugins' only, in install order. */
   private composedViews?: { readonly value: readonly HostedView[] };
   /** The composed sources, each with its plugin's extension name. */
   private composedSources?: { readonly value: readonly HostedSource[] };
@@ -436,6 +443,7 @@ export class PluginHost {
   views(): ViewHost {
     return {
       views: () => this.composedViews?.value ?? [],
+      extensionEnabled: (name) => this.options.enabled?.(name) ?? true,
       open: (view, params, context) => {
         if (!this.host) throw new Error("Plugins are not loaded");
         return openViewObject(this.host, view, params, context);
@@ -464,11 +472,12 @@ export class PluginHost {
       compose: (table, { report }) => this.compose(table, report),
     });
     // Only built-ins may add a view (an owner plugin's is a reported conflict), and a view lives
-    // exactly while its plugin does; an id an earlier plugin in install order holds is a conflict.
+    // exactly while its plugin does; an id an earlier plugin in install order holds is a conflict,
+    // and the core's chat index comes first. Each view follows its plugin's extension switch.
     host.serve(Views, {
       compose: (table, { report }) => {
-        const { order, builtIns } = this.composition;
-        const views: HostedView[] = [];
+        const { order, builtIns, extensions, runtimes } = this.composition;
+        const views: HostedView[] = [CHAT_INDEX];
         const sorted = [...table].sort(
           (a, b) => (order.get(a.plugin) ?? Infinity) - (order.get(b.plugin) ?? Infinity),
         );
@@ -490,7 +499,15 @@ export class PluginHost {
                 message: `View ${JSON.stringify((view as Partial<View> | undefined)?.id)}: ${problem}`,
                 plugins: [plugin],
               });
-            else views.push({ view, plugin });
+            else {
+              const extension = extensions.get(plugin);
+              views.push({
+                view,
+                plugin,
+                ...(extension !== undefined ? { extension } : {}),
+                runtimes: runtimes.get(plugin) ?? [],
+              });
+            }
           }
         }
         return views;
@@ -1013,6 +1030,7 @@ function compositionOf(entries: readonly Entry[]): Composition {
         entry.loaded.extension ? [[entry.loaded.name, entry.loaded.extension.name] as const] : [],
       ),
     ),
+    runtimes: new Map(entries.map((entry) => [entry.loaded.name, entry.loaded.runtimes])),
     builtIns: new Set(
       entries.filter((entry) => entry.loaded.source === "built-in").map((e) => e.loaded.name),
     ),
@@ -1021,8 +1039,10 @@ function compositionOf(entries: readonly Entry[]): Composition {
 
 type Composition = {
   readonly order: ReadonlyMap<string, number>;
-  /** Each plugin's extension name; a plugin without one adds no source. */
+  /** Each plugin's extension name; a plugin without one adds no source, and its views no switch. */
   readonly extensions: ReadonlyMap<string, string>;
+  /** The runtimes each plugin's extension allows: where its chat views are offered. */
+  readonly runtimes: ReadonlyMap<string, readonly PluginRuntime[]>;
   readonly builtIns: ReadonlySet<string>;
 };
 

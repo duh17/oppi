@@ -3,10 +3,12 @@ import type { FacetHost, Host } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Watchable } from "@earendil-works/chord/watch";
+import type { CommitOptions, ConversationId, DocumentReader, Tx } from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-schema";
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
+import type { PluginRuntime } from "./plugin-runtimes.js";
 import { screenPageToSend } from "./plugin-screens.js";
 import { isServerFeature, type ServerFeatureSwitches } from "./server-features.js";
 import type { ServerFeature } from "./types/config.js";
@@ -20,6 +22,7 @@ import type {
   ScreenRow,
   ScreenSection,
   ScreenSidebarEntry,
+  ScreenSummary,
   ScreenValue,
 } from "./types/screens.js";
 
@@ -46,14 +49,50 @@ import type {
  * what `load` reads changed. The stream (`screens-stream.ts`) checks each page and sends what
  * changed. A throw from `load` or `page` shows the page as failed with Retry, and the server log
  * names the plugin.
+ *
+ * A view is offered while its plugin's extension is on (a views-only plugin has no switch and is
+ * always on) and its placement's `feature`, if it names one, is on. A chat view (`chat()`) is
+ * about one chat, `session:<id>` on the wire, and is offered there while its plugin also allows
+ * the session's runtime. Each chat's index (`CHAT_INDEX_ID`) lists its chat views as items.
  * @public
  */
 
 const log = createLogger({ base: { component: "views" } });
 
-/** Who a page is about: the server, or one host workspace (`workspace:<id>` on the wire). */
+/**
+ * A durable session's conversation, as a tool's `api` offers it: its documents to read, and
+ * commits on it. A view's `load` and actions run outside any tool call, so this is how they read
+ * and change the plugin's own durable state.
+ */
+export interface ViewConversation extends DocumentReader {
+  readonly conversationId: ConversationId;
+  /** One atomic commit, as `api.commit` in a tool: stored before it resolves, or not at all. */
+  commit<T>(
+    change: (tx: Tx) => T | Promise<T>,
+    context: Context,
+    options?: CommitOptions,
+  ): Promise<T>;
+}
+
+/**
+ * One chat: a chat view's target (`session:<id>` on the wire). Chat views need a durable session:
+ * `conversation` reads and commits its conversation, where a view keeps its state. A Classic
+ * session has none, so it has no chat views and its index is empty.
+ */
+export interface ViewSessionTarget {
+  readonly scope: "session";
+  readonly sessionId: string;
+  readonly conversation: ViewConversation;
+}
+
+/**
+ * Who a page is about: the server, one host workspace (`workspace:<id>` on the wire), or one chat
+ * (`session:<id>`), which only a chat view serves.
+ */
 export type ViewTarget =
-  { readonly scope: "server" } | { readonly scope: "workspace"; readonly workspaceId: string };
+  | { readonly scope: "server" }
+  | { readonly scope: "workspace"; readonly workspaceId: string }
+  | ViewSessionTarget;
 
 /**
  * Which page, for whom. `page` is the path a row opened (`push`, `present`, an action's `nav`); the
@@ -63,6 +102,9 @@ export interface ViewAt {
   readonly page: string;
   readonly target: ViewTarget;
 }
+
+/** The page the app opens first, and the one a chat's index reads each chat view's summary from. */
+export const VIEW_FIRST_PAGE = "list";
 
 /**
  * Where the app lists a view. A closed list the app owns; it decides how a view looks there.
@@ -100,6 +142,20 @@ export type ViewPlacement =
        * answer moved; when it reads any other state, call the view's `changed()` as that moves.
        */
       readonly listedWhen?: () => boolean;
+    }
+  | {
+      /**
+       * By the composer of each durable chat: a pill while its `load` answers for that chat, from
+       * the page's `summary`, which opens the view. Its target is always the chat
+       * (`ViewSessionTarget`).
+       */
+      readonly at: "chat";
+      /** Sorts the chat's pills, then their ids. Default 0. */
+      readonly order?: number;
+      /** A drawer above the composer (the default), or a pane beside the chat. */
+      readonly opens?: "drawer" | "pane";
+      /** The pane's first width. Default `regular`. */
+      readonly size?: "narrow" | "regular" | "wide";
     };
 
 type Placed<At extends ViewPlacement["at"]> = Omit<Extract<ViewPlacement, { at: At }>, "at">;
@@ -117,6 +173,11 @@ export function settings(options: Placed<"settings">): ViewPlacement {
 /** A row in the server menu. */
 export function serverMenu(options: Placed<"serverMenu">): ViewPlacement {
   return { at: "serverMenu", ...options };
+}
+
+/** A pill by each chat's composer, opening the view in a drawer or a pane. */
+export function chat(options: Placed<"chat"> = {}): ViewPlacement {
+  return { at: "chat", ...options };
 }
 
 /** What an action gets: the row that asked, and its values by row id (a switch's, a form's draft). */
@@ -142,11 +203,13 @@ export interface ViewAction<State> {
   /**
    * Runs the change. `on.state` is what the page was last drawn from. Throw `ViewError` with words
    * to refuse; any other throw also shows its message, and is logged. Every open page of the view
-   * then draws again, except a page the result closes.
+   * then draws again, except a page the result closes. `context` is not the page's: leaving the
+   * page does not cancel the person's change.
    */
   run(
     input: ViewActionInput,
     on: { readonly at: ViewAt; readonly state: State },
+    context: Context,
   ): ViewActionResult | Promise<ViewActionResult>;
 }
 
@@ -189,43 +252,83 @@ export interface ViewDefinition<State> {
   readonly icon: string;
   readonly placement?: ViewPlacement;
   /**
-   * What the page is drawn from. `undefined`: there is no such page (the app closes it).
-   * `previous` is what this page was last drawn from, undefined as it opens: a load that fails
-   * may keep its last good answer, or the first may answer at once and the next in full.
+   * What the page is drawn from. `undefined`: there is no such page (the app closes it; a chat
+   * view shows no pill). `previous` is what this page was last drawn from, undefined as it opens:
+   * a load that fails may keep its last good answer, or the first may answer at once and the next
+   * in full. `context` ends when nobody watches the page any more.
    */
-  load(at: ViewAt, previous: State | undefined): State | undefined | Promise<State | undefined>;
+  load(
+    at: ViewAt,
+    previous: State | undefined,
+    context: Context,
+  ): State | undefined | Promise<State | undefined>;
   /** Pure. `undefined`: there is no such page. */
   page(state: State, at: ViewAt): ViewPage | undefined;
   /** By the name a row, bar item or submit sends; `refresh` is the host's. */
   readonly actions?: Readonly<Record<string, ViewAction<State>>>;
   /**
    * While someone looks at `at`, from its first drawing: follow what `load` reads (a store, a
-   * timer) and call `changed` when it moves. Returns its stop.
+   * timer) and call `changed` when it moves. Returns its stop. A chat's index watches each of its
+   * chat views' first page this way, so a pill follows what its view follows.
    */
-  watch?(at: ViewAt, changed: () => void): () => void;
+  watch?(at: ViewAt, changed: () => void, context: Context): () => void;
 }
+
+/** A target `View.changed` names: a chat by its id alone. */
+export type ViewWhereTarget =
+  | { readonly scope: "server" }
+  | { readonly scope: "workspace"; readonly workspaceId: string }
+  | { readonly scope: "session"; readonly sessionId: string };
 
 /** Narrows `View.changed` to some of the pages watched now. */
 export interface ViewWhere {
-  readonly target?: ViewTarget;
+  readonly target?: ViewWhereTarget;
   readonly page?: string;
 }
 
+/**
+ * A conversation's documents as pi-durable hands them to a tool (`api`), a hook or a task, or as a
+ * chat target's `conversation`: `View.changed` finds the chat they belong to.
+ */
+export type ViewConversationOf = DocumentReader & { readonly conversationId: ConversationId };
+
 export interface View<State = unknown> extends ViewDefinition<State> {
-  /** What `load` reads changed: every watched page of this view (or those `where` names) draws again. */
-  changed(where?: ViewWhere): void;
+  /**
+   * What `load` reads changed: every watched page of this view (or those `where` names) draws
+   * again, and so does a chat's index for a chat view. A tool, hook or task may pass its `api`
+   * (`board.changed(api)`): the pages of the chat that conversation belongs to.
+   */
+  changed(where?: ViewWhere | ViewConversationOf): void;
 }
 
 /** A view as plugins write it; `definePlugin({ views })` contributes it. */
 export function defineView<State>(definition: ViewDefinition<State>): View<State> {
+  const chatView = definition.placement?.at === "chat";
   return {
     ...definition,
     changed: (where) => {
-      redrawLive(definition.id, where);
+      if (where && "conversationId" in where) {
+        void chatOf(where).then((sessionId) => {
+          if (sessionId !== undefined)
+            redrawView(definition.id, chatView, { target: { scope: "session", sessionId } });
+        });
+        return;
+      }
+      redrawView(definition.id, chatView, where);
       // What `load` reads may be what `listedWhen` reads.
       viewListingsMayHaveChanged();
     },
   };
+}
+
+/** The chat `of` belongs to, read through the bound sessions; undefined when none is. */
+async function chatOf(of: ViewConversationOf): Promise<string | undefined> {
+  try {
+    return await sessions?.of(of, BACKGROUND_CONTEXT);
+  } catch (error) {
+    log.warn("views.changed_unresolved", { error: safeErrorMessage(error) });
+    return undefined;
+  }
 }
 
 /** Oppi's registry of views: each plugin contributes its list; only built-ins' are served. */
@@ -233,10 +336,14 @@ export const Views = defineRegistry<readonly View[], readonly HostedView[]>("opp
   version: 1,
 });
 
-/** A composed view and the plugin it came from, which the log names. */
+/** A composed view, the plugin it came from (which the log names), and that plugin's switch. */
 export interface HostedView {
   readonly view: View;
   readonly plugin: string;
+  /** Its plugin's extension, whose switch it follows; a views-only plugin has none: always on. */
+  readonly extension?: string;
+  /** The runtimes whose sessions that extension allows: where a chat view is offered. */
+  readonly runtimes: readonly PluginRuntime[];
 }
 
 /** The action the app sends to read a page again: a pull to refresh, and Retry on a failed page. */
@@ -275,11 +382,18 @@ export function viewProblem(value: unknown): string | undefined {
 
 function placementProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "is not an object";
-  if (typeof value.order !== "number" || !Number.isFinite(value.order))
-    return "has no order number";
   const { at } = value;
-  if (at !== "sidebar" && at !== "settings" && at !== "serverMenu")
-    return "must be sidebar(), settings() or serverMenu()";
+  if (at !== "sidebar" && at !== "settings" && at !== "serverMenu" && at !== "chat")
+    return "must be sidebar(), settings(), serverMenu() or chat()";
+  const ordered = typeof value.order === "number" && Number.isFinite(value.order);
+  if (!ordered && !(at === "chat" && value.order === undefined)) return "has no order number";
+  if (at === "chat") {
+    if (value.opens !== undefined && value.opens !== "drawer" && value.opens !== "pane")
+      return "opens neither a drawer nor a pane";
+    if (value.size !== undefined && !["narrow", "regular", "wide"].includes(value.size as string))
+      return "has a size other than narrow, regular or wide";
+    return undefined;
+  }
   if (at === "serverMenu") {
     if (value.listedWhen !== undefined && typeof value.listedWhen !== "function")
       return "has a listedWhen that is not a function";
@@ -311,33 +425,68 @@ function actionProblem(name: string, value: unknown): string | undefined {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Listing: what `/server/info` says, and what the stream serves
+// Scopes and offering: what a watch may name, and whether a view is offered there
 // ---------------------------------------------------------------------------------------------
 
-/** The scopes a view serves: the server, and one workspace when its placement says so. */
-export function viewScopes(view: Pick<View, "placement">): ("server" | "workspace")[] {
+/** A watch's `scope` as its parts: `server`, `workspace:<id>`, `session:<id>`. */
+export type ViewScope =
+  | { readonly scope: "server" }
+  | { readonly scope: "workspace"; readonly workspaceId: string }
+  | { readonly scope: "session"; readonly sessionId: string };
+
+/**
+ * The scopes a view serves: a chat view and the chat index one chat; any other the server, and one
+ * workspace when its placement says so.
+ */
+export function viewScopes(view: Pick<View, "id" | "placement">): ViewScope["scope"][] {
   const placement = view.placement;
+  if (view.id === CHAT_INDEX_ID || placement?.at === "chat") return ["session"];
   return placement && placement.at !== "serverMenu" && placement.workspace
     ? ["server", "workspace"]
     : ["server"];
 }
 
-/** The target a watch's scope names, when `view` serves it: `server`, or `workspace:<id>`. */
-export function viewTarget(view: Pick<View, "placement">, scope: string): ViewTarget | undefined {
-  if (scope === "server") return { scope: "server" };
-  if (!scope.startsWith("workspace:") || !viewScopes(view).includes("workspace")) return undefined;
-  const workspaceId = scope.slice("workspace:".length);
-  return workspaceId ? { scope: "workspace", workspaceId } : undefined;
+/** The scope a watch names, when `view` serves it. */
+export function viewScope(
+  view: Pick<View, "id" | "placement">,
+  scope: string,
+): ViewScope | undefined {
+  const scopes = viewScopes(view);
+  if (scope === "server") return scopes.includes("server") ? { scope: "server" } : undefined;
+  const [kind, ...rest] = scope.split(":");
+  const id = rest.join(":");
+  if (!id) return undefined;
+  if (kind === "workspace" && scopes.includes("workspace"))
+    return { scope: "workspace", workspaceId: id };
+  if (kind === "session" && scopes.includes("session")) return { scope: "session", sessionId: id };
+  return undefined;
 }
 
-/** Whether `view` is offered: its placement's feature, when it names one, is on. */
+/** Whether `view` is offered by its placement's feature switch: on, or it names none. */
 export function viewOn(
   view: Pick<View, "placement">,
   features: Readonly<ServerFeatureSwitches>,
 ): boolean {
   const placement = view.placement;
-  const feature = placement && placement.at !== "serverMenu" ? placement.feature : undefined;
+  const feature =
+    placement && (placement.at === "sidebar" || placement.at === "settings")
+      ? placement.feature
+      : undefined;
   return feature === undefined || features[feature];
+}
+
+/**
+ * Whether `hosted` is offered by its plugin's extension: on (`extensionEnabled`), and for a chat
+ * of `runtime` allowed there. A views-only plugin has no switch and is always on.
+ */
+export function viewEnabled(
+  hosted: HostedView,
+  extensionEnabled: (name: string) => boolean,
+  runtime?: PluginRuntime,
+): boolean {
+  if (hosted.extension === undefined) return true;
+  if (!extensionEnabled(hosted.extension)) return false;
+  return runtime === undefined || hosted.runtimes.includes(runtime);
 }
 
 /** The view as `/server/info` lists it: today's entry fields, and `at`. */
@@ -345,6 +494,18 @@ export function viewEntryInfo(
   view: View,
   placement: Exclude<ViewPlacement, undefined>,
 ): ScreenSidebarEntry {
+  if (placement.at === "chat")
+    return {
+      id: view.id,
+      title: view.title,
+      icon: view.icon,
+      order: placement.order ?? 0,
+      scopes: ["session"],
+      at: "chat",
+      // What the app opens it in, written out so the app keeps no defaults of its own.
+      opens: placement.opens ?? "drawer",
+      size: placement.size ?? "regular",
+    };
   return {
     id: view.id,
     title: view.title,
@@ -369,16 +530,25 @@ export interface ViewListings {
    * would land in its sidebar.
    */
   readonly serverMenu: ScreenSidebarEntry[];
-  /** Every view the stream serves now, listed or not. */
+  /**
+   * Chat views, apart for the same reason: how each opens. Which ones a chat shows is its index's
+   * (`CHAT_INDEX_ID`), which also asks the runtime of the chat's session.
+   */
+  readonly chat: ScreenSidebarEntry[];
+  /** Every view the stream serves now, listed or not, the chat index first. */
   readonly entries: string[];
 }
 
-/** The views whose feature is on, by placement, each list by `order`. */
+/** The views whose feature and extension are on, by placement, each list by `order` then id. */
 export function viewListings(
-  views: readonly HostedView[],
+  host: Pick<ViewHost, "views" | "extensionEnabled"> | undefined,
   features: Readonly<ServerFeatureSwitches>,
 ): ViewListings {
-  const offered = views.filter(({ view }) => viewOn(view, features));
+  const offered = (host?.views() ?? []).filter(
+    (hosted) =>
+      viewOn(hosted.view, features) &&
+      viewEnabled(hosted, (name) => host?.extensionEnabled(name) ?? false),
+  );
   const placed = (at: ViewPlacement["at"][]): ScreenSidebarEntry[] =>
     offered
       .flatMap(({ view, plugin }) =>
@@ -386,10 +556,11 @@ export function viewListings(
           ? [viewEntryInfo(view, view.placement)]
           : [],
       )
-      .sort((a, b) => a.order - b.order);
+      .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
     sidebar: placed(["sidebar", "settings"]),
     serverMenu: placed(["serverMenu"]),
+    chat: placed(["chat"]),
     entries: offered.map(({ view }) => view.id),
   };
 }
@@ -404,6 +575,179 @@ function listed(view: View, placement: ViewPlacement, plugin: string): boolean {
     return false;
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sessions: what a `session:<id>` scope reads, bound by the server
+// ---------------------------------------------------------------------------------------------
+
+/** A chat as a `session:<id>` scope finds it. */
+export interface ViewSession {
+  /** A durable chat's, bound to its conversation; a Classic chat has none, so no chat views. */
+  readonly target?: ViewSessionTarget;
+  /** Where its tools run, which a chat view's plugin must allow (`runtimes`). */
+  readonly runtime: PluginRuntime;
+}
+
+/** The server's sessions, as views reach them (`serveViewSessions`). */
+export interface ViewSessions {
+  /**
+   * The session `sessionId` names, when the caller may see it: as on the session routes, any
+   * session that exists. Read at each draw, so a durable session bound since the page opened
+   * brings its conversation.
+   */
+  find(sessionId: string): ViewSession | undefined;
+  /** The chat a conversation's documents belong to; undefined when none is. */
+  of(conversation: ViewConversationOf, context: Context): Promise<string | undefined>;
+}
+
+let sessions: ViewSessions | undefined;
+
+/** The server binds its sessions once they exist; tests bind their own. */
+export function serveViewSessions(port: ViewSessions | undefined): void {
+  sessions = port;
+}
+
+/** The chat `session:<id>` names, when it exists. */
+export function viewSession(sessionId: string): ViewSession | undefined {
+  return sessions?.find(sessionId);
+}
+
+/** The target a scope names now: a chat's only while it is a durable session's, bound. */
+function targetOf(scope: ViewScope): ViewTarget | undefined {
+  return scope.scope === "session" ? viewSession(scope.sessionId)?.target : scope;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The chat index: one page per chat that lists its chat views
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The entry id of each chat's index, watched as `{ entry: CHAT_INDEX_ID, scope: "session:<id>",
+ * page: "list" }`: an `item` per chat view offered in that chat whose `load` answers, made from
+ * its page's `summary` (else its title and icon), with an `oppi://panel` link that opens it. A
+ * view's id cannot be it. A Classic chat's index is empty, and a server from before chat views
+ * answers `ended: gone`: no chat views either way.
+ */
+export const CHAT_INDEX_ID = "oppi.chat";
+
+/** The core's own plugin name, which the index is listed under in the log. */
+const CORE_PLUGIN = "@oppi/core";
+
+/** The `oppi://panel` link that opens a chat view in its chat. */
+function chatViewLink(sessionId: string, view: string): string {
+  return `oppi://panel?session=${encodeURIComponent(sessionId)}&id=${encodeURIComponent(view)}`;
+}
+
+/** What the index is drawn from: its items, and each live chat view's last state, by id. */
+interface ChatIndex {
+  readonly items: ScreenItemRow[];
+  readonly states: Readonly<Record<string, unknown>>;
+}
+
+/** The chat views offered in the chat `sessionId` names, by `order` then id. */
+function chatViews(sessionId: string): HostedView[] {
+  const host = loaded;
+  const session = viewSession(sessionId);
+  if (!host || !session) return [];
+  return host
+    .views()
+    .filter(
+      (hosted) =>
+        hosted.view.placement?.at === "chat" &&
+        viewEnabled(hosted, (name) => host.extensionEnabled(name), session.runtime),
+    )
+    .sort((a, b) => {
+      const order = (hosted: HostedView): number =>
+        hosted.view.placement?.at === "chat" ? (hosted.view.placement.order ?? 0) : 0;
+      const [x, y] = [a.view.id, b.view.id];
+      return order(a) - order(b) || (x < y ? -1 : x > y ? 1 : 0);
+    });
+}
+
+/** A chat's index: one section of items, one per chat view live in that chat. */
+export function chatIndexPage(items: ScreenItemRow[]): ScreenPage {
+  return { title: "Chat", sections: [{ id: "views", rows: items }] };
+}
+
+/** A chat view as its index lists it: its summary, or its title and icon, opening it. */
+export function chatIndexItem(
+  view: Pick<View, "id" | "title" | "icon">,
+  sessionId: string,
+  summary: ScreenSummary | undefined,
+): ScreenItemRow {
+  return {
+    kind: "item",
+    id: view.id,
+    title: summary?.title ?? view.title,
+    ...(summary?.subtitle !== undefined ? { subtitle: summary.subtitle } : {}),
+    symbol: summary?.symbol ?? view.icon,
+    ...(summary?.status ? { status: summary.status } : {}),
+    ...(summary?.since !== undefined ? { since: summary.since } : {}),
+    ...(summary?.progress !== undefined ? { progress: summary.progress } : {}),
+    link: chatViewLink(sessionId, view.id),
+  };
+}
+
+const chatIndex: View<ChatIndex> = defineView<ChatIndex>({
+  id: CHAT_INDEX_ID,
+  title: "Chat",
+  icon: "list.bullet",
+  load: async (at, previous, context) => {
+    if (at.target.scope !== "session") return undefined;
+    const { sessionId } = at.target;
+    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target };
+    const states: Record<string, unknown> = {};
+    const items = await Promise.all(
+      chatViews(sessionId).map(async ({ view, plugin }): Promise<ScreenItemRow | undefined> => {
+        try {
+          const state = await view.load(first, previous?.states[view.id], context);
+          if (state === undefined) return undefined;
+          states[view.id] = state;
+          const page = view.page(state, first);
+          return page ? chatIndexItem(view, sessionId, page.summary) : undefined;
+        } catch (error) {
+          // A view that fails keeps its pill: it opens on the view's own failed page, with Retry.
+          log.warn("views.load_failed", {
+            plugin,
+            view: view.id,
+            page: VIEW_FIRST_PAGE,
+            index: CHAT_INDEX_ID,
+            error: safeErrorMessage(error),
+          });
+          return {
+            ...chatIndexItem(view, sessionId, undefined),
+            status: { text: "Couldn't load", symbol: "exclamationmark.triangle", tone: "danger" },
+          };
+        }
+      }),
+    );
+    return { items: items.filter((item) => item !== undefined), states };
+  },
+  page: ({ items }) => chatIndexPage(items),
+  watch: (at, changed, context) => {
+    if (at.target.scope !== "session") return () => undefined;
+    const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target };
+    const stops = chatViews(at.target.sessionId).flatMap(({ view, plugin }) => {
+      try {
+        const stop = view.watch?.call(view, first, changed, context);
+        return typeof stop === "function" ? [stop] : [];
+      } catch (error) {
+        log.warn("views.watch_failed", { plugin, view: view.id, error: safeErrorMessage(error) });
+        return [];
+      }
+    });
+    return () => {
+      for (const stop of stops) stop();
+    };
+  },
+});
+
+/** The chat index as the host composes it, ahead of every plugin's views. */
+export const CHAT_INDEX: HostedView = {
+  view: chatIndex as View,
+  plugin: CORE_PLUGIN,
+  runtimes: [],
+};
 
 // ---------------------------------------------------------------------------------------------
 // The view object: one Chord `local` type for every view, per `{ view, scope, page }`
@@ -454,9 +798,14 @@ export interface ViewReference {
   release(): void;
 }
 
-/** The plugin host's side the stream reads: the composed views, and a view's object by params. */
+/**
+ * The plugin host's side the stream reads: the composed views (the chat index first), the
+ * extension switches they follow, and a view's object by params.
+ */
 export interface ViewHost {
   views(): readonly HostedView[];
+  /** Whether the extension `name` is on (`oppi extensions enable|disable`), read at each use. */
+  extensionEnabled(name: string): boolean;
   open(
     view: HostedView,
     params: { scope: string; page: string },
@@ -469,7 +818,7 @@ let loaded: ViewHost | undefined;
 
 export function serveViews(views: ViewHost | undefined): void {
   loaded = views;
-  serverMenuListed = listedInServerMenu();
+  listedNow = listedViews();
   // The first load ends: apps read the views `/server/info` lists from now on.
   if (views) announce?.();
 }
@@ -478,41 +827,59 @@ export function loadedViews(): ViewHost | undefined {
   return loaded;
 }
 
-/** Tells apps to read `/server/info` again: the server sends `features_changed`. */
+/**
+ * Tells apps to read `/server/info` again (the server sends `features_changed`), and the stream to
+ * end watches of a view no longer offered.
+ */
 let announce: (() => void) | undefined;
 
 export function announceViewListings(listener: (() => void) | undefined): void {
   announce = listener;
 }
 
-/** The server menu's listed views at the last check, by id; undefined before the plugins load. */
-let serverMenuListed: string | undefined;
+/** The views offered and listed at the last check, by id; undefined before the plugins load. */
+let listedNow: string | undefined;
 let recheck: NodeJS.Immediate | undefined;
 
-function listedInServerMenu(): string | undefined {
-  return loaded
+function listedViews(): string | undefined {
+  const host = loaded;
+  return host
     ?.views()
     .filter(
-      ({ view, plugin }) =>
-        view.placement?.at === "serverMenu" && listed(view, view.placement, plugin),
+      (hosted) =>
+        viewEnabled(hosted, (name) => host.extensionEnabled(name)) &&
+        (!hosted.view.placement || listed(hosted.view, hosted.view.placement, hosted.plugin)),
     )
     .map(({ view }) => view.id)
     .join("\n");
 }
 
 /**
- * What a `listedWhen` reads may have changed: a view's `changed()`, a saved server setting, a
- * plugin reload. Checks again once the current turn's work is done (a setting's own effects
- * included), and tells apps only when the listed set changed.
+ * What a `listedWhen` or an extension switch reads may have changed: a view's `changed()`, a saved
+ * server setting, a switched extension, a plugin reload. Checks again once the current turn's work
+ * is done (a setting's own effects included), and tells apps only when the offered or listed set
+ * changed.
  */
 export function viewListingsMayHaveChanged(): void {
   recheck ??= setImmediate(() => {
     recheck = undefined;
-    const now = listedInServerMenu();
-    if (now === undefined || now === serverMenuListed) return;
-    serverMenuListed = now;
+    const now = listedViews();
+    if (now === undefined || now === listedNow) return;
+    listedNow = now;
     announce?.();
   });
+}
+
+/**
+ * An extension was switched on or off: each chat's index lists, and watches, what is offered now,
+ * and apps and the stream hear when the offered set moved.
+ */
+export function viewSwitchesChanged(): void {
+  for (const page of live.get(CHAT_INDEX_ID) ?? []) {
+    page.restartWatch();
+    void page.draw();
+  }
+  viewListingsMayHaveChanged();
 }
 
 /** Opens a view's object for one watch on the plugin host's Chord host: `ViewHost.open`. */
@@ -531,6 +898,15 @@ const live = new Map<string, Set<LivePage>>();
 
 function redrawLive(id: string, where: ViewWhere | undefined): void {
   for (const page of live.get(id) ?? []) if (page.matches(where)) void page.draw();
+}
+
+/** A view's pages `where` names, and for a chat view the index of each chat it names. */
+function redrawView(id: string, chatView: boolean, where: ViewWhere | undefined): void {
+  redrawLive(id, where);
+  if (!chatView) return;
+  const target = where?.target;
+  if (!target) redrawLive(CHAT_INDEX_ID, undefined);
+  else if (target.scope === "session") redrawLive(CHAT_INDEX_ID, { target });
 }
 
 /**
@@ -556,10 +932,7 @@ export function serveViewObjects(
 ): void {
   host.serve(ViewObject, ({ view, scope, page }, self) => {
     const doc = self.state(ViewDocument);
-    const target: ViewTarget = scope.startsWith("workspace:")
-      ? { scope: "workspace", workspaceId: scope.slice("workspace:".length) }
-      : { scope: "server" };
-    const shown = new LivePage(view, { page, target }, find, (value, context) =>
+    const shown = new LivePage(view, page, scope, find, (value, context) =>
       doc.change((draft) => {
         for (const key of Object.keys(draft)) delete (draft as Record<string, unknown>)[key];
         Object.assign(draft, value);
@@ -591,6 +964,10 @@ type Put = (value: JsonValue, context: Context) => Promise<void>;
 /** One watched page: its last state, its draws (never two at once), its watch and its actions. */
 class LivePage {
   private context: Context = BACKGROUND_CONTEXT;
+  /** The scope the watch named; a chat's target is read again at each draw. */
+  private readonly scope: ViewScope | undefined;
+  /** Where the page was last drawn for; undefined while its chat does not exist. */
+  private at: ViewAt | undefined;
   /** What the page was last drawn from, once a load answered. */
   private state?: { readonly value: unknown };
   private drawing?: Promise<void>;
@@ -609,28 +986,57 @@ class LivePage {
   private readonly running = new Map<string, number>();
   /** The page as last drawn: an item's action reads its row's `values` from it. */
   private shown?: ScreenPage;
+  /**
+   * Every action an item on this page has named since it opened. Such an action runs only for an
+   * item, with that row's values, even once no item on the page shows it: an app's old copy of
+   * the page cannot make it take values of its own.
+   */
+  private readonly itemActions = new Set<string>();
   private stopWatch?: () => void;
   /** Bumped at each watch start and stop: a stopped watch's late `changed` does nothing. */
   private watchGeneration = 0;
 
   constructor(
     private readonly id: string,
-    private readonly at: ViewAt,
+    private readonly page: string,
+    scope: string,
     private readonly find: (id: string) => HostedView | undefined,
     private readonly put: Put,
   ) {
+    const hosted = find(id);
+    this.scope = hosted ? viewScope(hosted.view, scope) : undefined;
+    this.at = this.resolve();
     this.opened = new Promise((resolve) => (this.markOpened = resolve));
   }
 
+  /** Where the page is for now: a chat's session read again, so its conversation is current. */
+  private resolve(): ViewAt | undefined {
+    const target = this.scope && targetOf(this.scope);
+    return target ? { page: this.page, target } : undefined;
+  }
+
+  /**
+   * Whether this is the index of a chat that exists but has no conversation (a Classic one): it
+   * has no chat views, so its index is empty, as a durable chat's with none is.
+   */
+  private classicIndex(): boolean {
+    const scope = this.scope;
+    return (
+      this.id === CHAT_INDEX_ID && scope?.scope === "session" && !!viewSession(scope.sessionId)
+    );
+  }
+
   matches(where: ViewWhere | undefined): boolean {
-    if (where?.page !== undefined && where.page !== this.at.page) return false;
+    if (where?.page !== undefined && where.page !== this.page) return false;
     const target = where?.target;
     if (!target) return true;
-    return (
-      target.scope === this.at.target.scope &&
-      (target.scope === "server" ||
-        (this.at.target.scope === "workspace" && target.workspaceId === this.at.target.workspaceId))
-    );
+    const scope = this.scope;
+    if (!scope || target.scope !== scope.scope) return false;
+    if (target.scope === "workspace")
+      return scope.scope === "workspace" && target.workspaceId === scope.workspaceId;
+    if (target.scope === "session")
+      return scope.scope === "session" && target.sessionId === scope.sessionId;
+    return true;
   }
 
   async open(context: Context): Promise<void> {
@@ -667,12 +1073,18 @@ class LivePage {
   private startWatch(): void {
     const hosted = this.find(this.id);
     const watch = hosted?.view.watch;
-    if (!hosted || !watch) return;
+    const at = this.at;
+    if (!hosted || !watch || !at) return;
     const generation = ++this.watchGeneration;
     try {
-      const stop = watch.call(hosted.view, this.at, () => {
-        if (generation === this.watchGeneration) void this.draw();
-      });
+      const stop = watch.call(
+        hosted.view,
+        at,
+        () => {
+          if (generation === this.watchGeneration) void this.draw();
+        },
+        this.context,
+      );
       this.stopWatch = typeof stop === "function" ? stop : () => undefined;
     } catch (error) {
       this.report(hosted, "views.watch_failed", error);
@@ -711,15 +1123,16 @@ class LivePage {
 
   private async drawOnce(): Promise<void> {
     const hosted = this.find(this.id);
-    if (!hosted) return this.show({ gone: true });
+    const at = (this.at = this.resolve());
+    if (!hosted || !at) return this.show(this.classicIndex() ? chatIndexPage([]) : { gone: true });
     const { view } = hosted;
     if (this.failed) await this.show(LOADING);
     let page: ViewPage | undefined;
     try {
-      const state = await view.load(this.at, this.state?.value);
+      const state = await view.load(at, this.state?.value, this.context);
       if (state === undefined) return this.show({ gone: true });
       this.state = { value: state };
-      page = view.page(state, this.at);
+      page = view.page(state, at);
     } catch (error) {
       this.report(hosted, "views.load_failed", error);
       this.failed = true;
@@ -732,7 +1145,7 @@ class LivePage {
   /** The page again from the last state, without loading: an action's `pending` came or went. */
   private async repaint(): Promise<void> {
     const hosted = this.find(this.id);
-    if (!hosted || !this.state || this.failed) return;
+    if (!hosted || !this.state || !this.at || this.failed) return;
     try {
       const page = hosted.view.page(this.state.value, this.at);
       if (page) await this.show(this.decorated(page, hosted.view));
@@ -741,43 +1154,8 @@ class LivePage {
     }
   }
 
-  /**
-   * Each action button, and each item's button, with what it leaves to its action, and `pending`
-   * while it runs.
-   */
   private decorated(page: ViewPage, view: View): ScreenPage {
-    const lend = <B extends { title?: string; role?: "destructive"; confirm?: ScreenConfirm }>(
-      button: B,
-      name: string,
-      run: string,
-    ): B => {
-      const action = actionOf(view, name);
-      if (!action) return button;
-      const running = this.running.has(run) && action.pending !== undefined;
-      return {
-        ...button,
-        title: running ? action.pending : (button.title ?? action.title),
-        ...(button.role === undefined && action.role ? { role: action.role } : {}),
-        ...(button.confirm === undefined && action.confirm ? { confirm: action.confirm } : {}),
-        ...(running ? { disabled: true } : {}),
-      };
-    };
-    const decorate = (row: ViewRow): ViewRow => {
-      if (row.kind === "button")
-        return row.action === undefined ? row : lend(row, row.action, row.action);
-      if (row.kind !== "item") return row;
-      return {
-        ...row,
-        ...(row.action
-          ? { action: lend(row.action, row.action.id, itemRun(row.action.id, row.id)) }
-          : {}),
-        ...(row.detail ? { detail: row.detail.map(decorate) } : {}),
-      };
-    };
-    return {
-      ...page,
-      sections: page.sections.map((section) => ({ ...section, rows: section.rows.map(decorate) })),
-    } as ScreenPage;
+    return viewPageLent(page, view, (run) => this.running.has(run));
   }
 
   private async show(value: ScreenPage | { gone: true }): Promise<void> {
@@ -785,7 +1163,11 @@ class LivePage {
     if ("gone" in value) this.shown = undefined;
     else {
       const sent = screenPageToSend(value);
-      if (sent.problem === undefined) this.shown = sent.page;
+      if (sent.problem === undefined) {
+        this.shown = sent.page;
+        for (const item of itemRows(sent.page))
+          if (item.action) this.itemActions.add(item.action.id);
+      }
     }
     try {
       await this.put(value as unknown as JsonValue, this.context);
@@ -795,7 +1177,7 @@ class LivePage {
     }
   }
 
-  async act(args: ViewActArgs, _context: Context): Promise<unknown> {
+  async act(args: ViewActArgs, context: Context): Promise<unknown> {
     if (args.action === VIEW_REFRESH_ACTION) {
       await this.draw();
       return { ok: true };
@@ -804,16 +1186,18 @@ class LivePage {
     const hosted = this.find(this.id);
     const action = hosted && actionOf(hosted.view, args.action);
     if (!hosted || !action) return { ok: false, message: `Unknown action ${args.action}` };
-    if (!this.state) return { ok: false, message: "This page has not loaded." };
-    // An action an item's button names on the page the app holds runs only for such an item, with
-    // the values written on that row, whatever the app sent: an app cannot make a row's action act
-    // on another row's job, or on one it names itself. Any other action takes the app's values: a
-    // switch's new value, a form's draft.
-    const items = itemsNaming(this.shown, args.action);
+    const at = this.at;
+    if (!this.state || !at) return { ok: false, message: "This page has not loaded." };
+    // An action an item's button has named on this page runs only for such an item on the page
+    // the app holds, with the values written on that row, whatever the app sent: an app cannot
+    // make a row's action act on another row's job, or on one it names itself. Any other action
+    // takes the app's values: a switch's new value, a form's draft.
     const values: Record<string, string | boolean> = {};
     let run = args.action;
-    if (items.length > 0) {
-      const item = items.find((row) => row.id === args.row);
+    if (this.itemActions.has(args.action)) {
+      const item = itemRows(this.shown).find(
+        (row) => row.id === args.row && row.action?.id === args.action,
+      );
       if (!item?.action) return { ok: false, message: "That row has no such action." };
       Object.assign(values, item.action.values);
       // One row's run shows as its own: stopping one job leaves every other Stop as it was.
@@ -825,7 +1209,8 @@ class LivePage {
     try {
       const result = await action.run(
         { ...(args.row !== undefined ? { row: args.row } : {}), values },
-        { at: this.at, state: this.state.value },
+        { at, state: this.state.value },
+        context,
       );
       const nav = result ? result.nav : undefined;
       answer = { ok: true, ...(nav ? { nav } : {}) };
@@ -838,10 +1223,12 @@ class LivePage {
       if (left > 0) this.running.set(run, left);
       else this.running.delete(run);
     }
-    // The change may show on every page of the view. This one answers once it has drawn; one the
-    // answer closes (`pop`) answers first, so the person's page closes before it can show gone.
-    // Another device on it still sees what changed.
+    // The change may show on every page of the view, and in its chat's pill. This one answers
+    // once it has drawn; one the answer closes (`pop`) answers first, so the person's page closes
+    // before it can show gone. Another device on it still sees what changed.
     for (const page of live.get(this.id) ?? []) if (page !== this) void page.draw();
+    if (at.target.scope === "session")
+      redrawLive(CHAT_INDEX_ID, { target: { scope: "session", sessionId: at.target.sessionId } });
     if (answer.nav?.kind === "pop") setImmediate(() => void this.draw());
     else await this.draw();
     return answer;
@@ -851,19 +1238,63 @@ class LivePage {
     log.warn(event, {
       plugin: hosted.plugin,
       view: this.id,
-      page: this.at.page,
+      page: this.page,
       ...(args ? { action: args.action } : {}),
       error: safeErrorMessage(error),
     });
   }
 }
 
-/** The item rows on `page` whose button runs `action`, their detail rows' included. */
-function itemsNaming(page: ScreenPage | undefined, action: string): ScreenItemRow[] {
+/**
+ * `page` as the host sends it: each action button, and each item's button, with what it leaves to
+ * its action, and `pending` while `running` says its run (a button's action, an item's
+ * `itemRun`) runs.
+ */
+export function viewPageLent(
+  page: ViewPage,
+  view: View,
+  running: (run: string) => boolean = () => false,
+): ScreenPage {
+  const lend = <B extends { title?: string; role?: "destructive"; confirm?: ScreenConfirm }>(
+    button: B,
+    name: string,
+    run: string,
+  ): B => {
+    const action = actionOf(view, name);
+    if (!action) return button;
+    const pending = running(run) && action.pending !== undefined;
+    return {
+      ...button,
+      title: pending ? action.pending : (button.title ?? action.title),
+      ...(button.role === undefined && action.role ? { role: action.role } : {}),
+      ...(button.confirm === undefined && action.confirm ? { confirm: action.confirm } : {}),
+      ...(pending ? { disabled: true } : {}),
+    };
+  };
+  const decorate = (row: ViewRow): ViewRow => {
+    if (row.kind === "button")
+      return row.action === undefined ? row : lend(row, row.action, row.action);
+    if (row.kind !== "item") return row;
+    return {
+      ...row,
+      ...(row.action
+        ? { action: lend(row.action, row.action.id, itemRun(row.action.id, row.id)) }
+        : {}),
+      ...(row.detail ? { detail: row.detail.map(decorate) } : {}),
+    };
+  };
+  return {
+    ...page,
+    sections: page.sections.map((section) => ({ ...section, rows: section.rows.map(decorate) })),
+  } as ScreenPage;
+}
+
+/** The item rows on `page`, their detail rows' included. */
+function itemRows(page: ScreenPage | undefined): ScreenItemRow[] {
   return (page?.sections ?? [])
     .flatMap((section) => section.rows)
     .flatMap((row) => (row.kind === "item" ? [row, ...(row.detail ?? [])] : []))
-    .filter((row): row is ScreenItemRow => row.kind === "item" && row.action?.id === action);
+    .filter((row): row is ScreenItemRow => row.kind === "item");
 }
 
 /** An item's run of `action`: `running` keys it by the row, a button's by the action alone. */

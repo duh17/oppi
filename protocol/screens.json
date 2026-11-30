@@ -4,11 +4,14 @@
       "screens": {
         "v": 1,
         "entries": [
+          "oppi.chat",
           "oppi.skills",
           "oppi.mcp",
           "oppi.dictionary",
           "oppi.usage",
-          "oppi.server-metrics"
+          "oppi.server-metrics",
+          "example-board",
+          "example-shelf"
         ]
       }
     },
@@ -84,7 +87,53 @@
         ],
         "at": "serverMenu"
       }
+    ],
+    "chat": [
+      {
+        "id": "example-board",
+        "title": "Board",
+        "icon": "list.bullet",
+        "order": 0,
+        "scopes": [
+          "session"
+        ],
+        "at": "chat",
+        "opens": "drawer",
+        "size": "regular"
+      },
+      {
+        "id": "example-shelf",
+        "title": "Shelf",
+        "icon": "tray",
+        "order": 0,
+        "scopes": [
+          "session"
+        ],
+        "at": "chat",
+        "opens": "pane",
+        "size": "regular"
+      }
     ]
+  },
+  "chatIndex": {
+    "entry": "oppi.chat",
+    "scope": "session:2f6c1a9e-session",
+    "page": "list",
+    "opens": "link",
+    "watch": {
+      "type": "watch",
+      "watch": "w5",
+      "entry": "oppi.chat",
+      "scope": "session:2f6c1a9e-session",
+      "page": "list",
+      "v": 1
+    },
+    "refused": {
+      "type": "ended",
+      "watch": "w5",
+      "reason": "gone",
+      "message": "No session 2f6c1a9e-session on this server."
+    }
   },
   "pages": {
     "loading": {
@@ -1607,6 +1656,122 @@
           "phrase"
         ]
       }
+    },
+    "chatIndex": {
+      "title": "Chat",
+      "sections": [
+        {
+          "id": "views",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "example-board",
+              "title": "Board",
+              "symbol": "list.bullet",
+              "status": {
+                "text": "1 open",
+                "tone": "accent"
+              },
+              "link": "oppi://panel?session=2f6c1a9e-session&id=example-board"
+            },
+            {
+              "kind": "item",
+              "id": "example-shelf",
+              "title": "Shelf",
+              "symbol": "tray",
+              "status": {
+                "text": "2 places"
+              },
+              "link": "oppi://panel?session=2f6c1a9e-session&id=example-shelf"
+            }
+          ]
+        }
+      ]
+    },
+    "board": {
+      "title": "Board",
+      "summary": {
+        "title": "Board",
+        "status": {
+          "text": "1 open",
+          "tone": "accent"
+        }
+      },
+      "sections": [
+        {
+          "id": "items",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "item-1",
+              "title": "Write the release notes",
+              "status": {
+                "text": "Done",
+                "tone": "success"
+              }
+            },
+            {
+              "kind": "item",
+              "id": "item-2",
+              "title": "Ship it",
+              "action": {
+                "id": "done",
+                "values": {
+                  "item": "item-2"
+                },
+                "title": "Done"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "shelf": {
+      "title": "Shelf",
+      "summary": {
+        "title": "Shelf",
+        "symbol": "tray",
+        "status": {
+          "text": "2 places"
+        }
+      },
+      "sections": [
+        {
+          "id": "files",
+          "header": "Files",
+          "rows": [
+            {
+              "kind": "tiles",
+              "id": "files.tiles",
+              "items": [
+                {
+                  "id": "file:3b1f0c2a9d8e7f60",
+                  "link": "oppi://file?session=2f6c1a9e-session&path=out/report.pdf"
+                }
+              ],
+              "fallback": "oppi://file?session=2f6c1a9e-session&path=out/report.pdf"
+            }
+          ]
+        },
+        {
+          "id": "subagents",
+          "header": "Subagents",
+          "rows": [
+            {
+              "kind": "tiles",
+              "id": "subagents.tiles",
+              "items": [
+                {
+                  "id": "session:9e2d4c1b0a7f6e53",
+                  "link": "oppi://session/7d1e-child",
+                  "title": "Reviewer"
+                }
+              ],
+              "fallback": "Reviewer"
+            }
+          ]
+        }
+      ]
     }
   },
   "newer": {

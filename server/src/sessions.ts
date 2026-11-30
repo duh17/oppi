@@ -90,7 +90,13 @@ import type { DurableHarness, SessionHost } from "./durable-harness.js";
 import type { DurableExtensionReport } from "./durable-plugin-catalog.js";
 import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
-import { loadedViews, type ViewHost } from "./plugin-views.js";
+import {
+  loadedViews,
+  viewSwitchesChanged,
+  type ViewHost,
+  type ViewSessions,
+} from "./plugin-views.js";
+import { createViewSessions } from "./view-sessions.js";
 import { enabledSources, type HostedSource } from "./sources.js";
 import { loadDurableHarness, type ServerLiveStreams } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
@@ -665,6 +671,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return loadedViews();
   }
 
+  /** The sessions chat views reach (`serveViewSessions`): durable ones with their conversation. */
+  viewSessions(): ViewSessions {
+    return createViewSessions(this.storage, () => this.durableHarness);
+  }
+
   /** The sources of enabled extensions, loading the plugins first (`routes/sources.ts`). */
   async pluginSources(): Promise<readonly HostedSource[]> {
     const harness = await this.durableHarness;
@@ -713,6 +724,8 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         },
       };
     });
+    // Its views follow the switch: chats' pills, `/server/info`, and pages watched now.
+    viewSwitchesChanged();
   }
 
   /**

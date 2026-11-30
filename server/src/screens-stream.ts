@@ -8,12 +8,18 @@
  * (`failed`) and the app keeps the last one. No sequence numbers and no replay: a reconnecting
  * app watches again and gets the current value.
  *
- * A watch ends `gone` when its view, its workspace or its page goes (a plugin unloaded, a page
- * that says `gone`), `off` when the view's feature switch is off (at `watch`, or when
- * `featuresChanged` turns it off), and `unsupported` for a vocabulary version or scope the view
- * does not serve. `act` runs on the watched object and answers its own `result`; it is never
- * retried. An `act` sent right after its `watch` waits for the page to open, and one already
- * running finishes even if the page is unwatched meanwhile: it is the person's own change.
+ * A watch ends `gone` when its view, its workspace, its session or its page goes (a plugin
+ * unloaded, a page that says `gone`), `off` when the view's feature switch or its plugin's
+ * extension is off, or the extension does not allow the session's runtime (at `watch`, or when
+ * `featuresChanged` finds it off), and `unsupported` for a vocabulary version or scope the view
+ * does not serve. An `ended` for a session that does not exist, a Classic one (chat views need a
+ * durable session; its index answers, empty), or an extension that is off, says so in its
+ * `message`. A `session:<id>` scope names a chat (`ViewSessions`): any session the session routes
+ * admit, which every caller who may open the stream may see.
+ *
+ * `act` runs on the watched object and answers its own `result`; it is never retried. An `act`
+ * sent right after its `watch` waits for the page to open, and one already running finishes even
+ * if the page is unwatched meanwhile: it is the person's own change.
  *
  * The server pings each socket (`startServerPing`), so one the network dropped without a close
  * ends here too. Connects, closes and watches are logged as metadata only: ids, entry, scope
@@ -29,12 +35,16 @@ import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./plugin-screens.js";
 import {
+  CHAT_INDEX_ID,
+  viewEnabled,
   viewOn,
-  viewTarget,
+  viewScope,
+  viewSession,
   type HostedView,
   type ViewHost,
   type ViewReference,
 } from "./plugin-views.js";
+import type { PluginRuntime } from "./plugin-runtimes.js";
 import type { ServerFeatureSwitches } from "./server-features.js";
 import { startServerPing } from "./stream.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -80,6 +90,8 @@ interface Watching {
   readonly entry: string;
   /** The view, once the plugins have loaded and it was found. */
   view?: HostedView;
+  /** Why the view is not offered now (`off`), or undefined while it is; set with `view`. */
+  off?: () => string | undefined;
   readonly abort: AbortController;
   ref?: ViewReference;
   handle?: WatchHandle<JsonValue>;
@@ -126,10 +138,11 @@ export class ScreensStreamMux {
     });
   }
 
-  /** A feature switch changed: every watch of an entry whose feature is now off ends `off`. */
+  /**
+   * A feature or extension switch changed: every watch of an entry no longer offered ends `off`.
+   */
   featuresChanged(): void {
-    const features = this.options.features();
-    for (const socket of this.sockets) socket.endOff(features);
+    for (const socket of this.sockets) socket.endOff();
   }
 }
 
@@ -173,20 +186,39 @@ class ScreensSocket {
     for (const id of [...this.watches.keys()]) this.end(id);
   }
 
-  endOff(features: Readonly<ServerFeatureSwitches>): void {
+  endOff(): void {
     for (const [id, watching] of [...this.watches]) {
-      if (!watching.view || viewOn(watching.view.view, features)) continue;
+      const off = watching.off?.();
+      if (off === undefined) continue;
       this.end(id);
-      this.send({ type: "ended", watch: id, reason: "off" });
+      this.send({ type: "ended", watch: id, reason: "off", ...(off ? { message: off } : {}) });
     }
+  }
+
+  /**
+   * Why `view` is not offered now: its feature switch is off (no words: the app names the
+   * switch), or its plugin's extension is off or does not allow the chat's `runtime`. Undefined
+   * while it is offered.
+   */
+  private offWords(
+    host: ViewHost,
+    view: HostedView,
+    runtime: PluginRuntime | undefined,
+  ): string | undefined {
+    if (!viewOn(view.view, this.options.features())) return "";
+    if (viewEnabled(view, (name) => host.extensionEnabled(name), runtime)) return undefined;
+    const extension = view.extension ?? view.plugin;
+    return viewEnabled(view, (name) => host.extensionEnabled(name))
+      ? `${extension} does not run in ${runtime} sessions.`
+      : `${extension} is turned off on this server: \`oppi extensions enable ${extension}\` turns it on.`;
   }
 
   private async watch(message: Extract<ScreensClientMessage, { type: "watch" }>): Promise<void> {
     const { watch: id, entry: entryId, scope, page } = message;
     log.info("screens.watch", { connId: this.connId, watch: id, entry: entryId, scope, page });
     this.end(id);
-    const ended = (reason: ScreenEndReason): void =>
-      this.send({ type: "ended", watch: id, reason });
+    const ended = (reason: ScreenEndReason, words?: string): void =>
+      this.send({ type: "ended", watch: id, reason, ...(words ? { message: words } : {}) });
     if (message.v !== SCREENS_VERSION || screenPageIdProblem(page)) return ended("unsupported");
     if (this.watches.size >= MAX_WATCHES_PER_SOCKET)
       return this.send({ type: "failed", watch: id, message: "Too many open screens" });
@@ -215,20 +247,38 @@ class ScreensSocket {
       this.end(id);
       return ended("gone");
     }
-    const target = viewTarget(view.view, scope);
-    if (!target) {
+    const scoped = viewScope(view.view, scope);
+    if (!scoped) {
       this.end(id);
       return ended("unsupported");
     }
-    if (target.scope === "workspace" && !this.options.workspaceExists(target.workspaceId)) {
+    if (scoped.scope === "workspace" && !this.options.workspaceExists(scoped.workspaceId)) {
       this.end(id);
       return ended("gone");
     }
-    if (!viewOn(view.view, this.options.features())) {
+    let runtime: PluginRuntime | undefined;
+    if (scoped.scope === "session") {
+      const session = viewSession(scoped.sessionId);
+      if (!session) {
+        this.end(id);
+        return ended("gone", `No session ${scoped.sessionId} on this server.`);
+      }
+      // A Classic chat has no chat views; its index answers, empty.
+      if (!session.target && entryId !== CHAT_INDEX_ID) {
+        this.end(id);
+        return ended("gone", "Chat views need a durable session.");
+      }
+      runtime = session.runtime;
+    }
+    const viewHost = host;
+    const off = (): string | undefined => this.offWords(viewHost, view, runtime);
+    const offNow = off();
+    if (offNow !== undefined) {
       this.end(id);
-      return ended("off");
+      return ended("off", offNow);
     }
     watching.view = view;
+    watching.off = off;
     const context = withAbortSignal(watching.abort.signal, BACKGROUND_CONTEXT);
     try {
       const ref = await host.open(view, { scope, page }, context);

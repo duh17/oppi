@@ -443,16 +443,16 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const voiceBackends = await ctx.voiceBackendHealth.entries();
     const voiceReady = readyVoiceFeatures(voiceBackends);
     const features = serverFeatures(config);
-    // Plugin views whose feature is on: what is loaded now. The first request starts the plugins'
-    // load and never waits for it; until it ends the lists are empty and the app keeps its own
-    // entries.
+    // Plugin views whose feature and extension are on: what is loaded now. The first request
+    // starts the plugins' load and never waits for it; until it ends the lists are empty and the
+    // app keeps its own entries.
     void Promise.resolve()
       .then(() => ctx.sessions.pluginViews())
       .catch((error: unknown) => {
         log.warn("server_info.sidebar_unavailable", { error: String(error) });
       });
     const loaded = loadedViews();
-    const views = viewListings(loaded?.views() ?? [], features);
+    const views = viewListings(loaded, features);
     helpers.json(res, {
       name: hostname(),
       version: ctx.serverVersion,
@@ -589,6 +589,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       // `features_changed`.
       sidebar: views.sidebar,
       ...(loaded ? { serverMenu: views.serverMenu } : {}),
+      // Chat views, apart too: how each opens (`opens`, `size`). Which ones a chat shows is its
+      // index's, watched on `WS /screens/stream` as `oppi.chat` in the chat's `session:<id>`.
+      ...(loaded ? { chat: views.chat } : {}),
       stats: {
         workspaceCount: workspaces.length,
         activeSessionCount: activeSessions.length,

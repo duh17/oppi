@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { decodePaneLink } from "../src/pane-link.js";
 import { screenPageToSend } from "../src/plugin-screens.js";
 import {
   buildScreensFixture,
@@ -33,6 +34,26 @@ describe("plugin screens protocol fixture", () => {
       "tiles",
       "toggle",
       "value",
+    ]);
+  });
+
+  it("names a chat's index, whose items open each chat view the server lists by its link", () => {
+    const { chatIndex, pages, serverInfo } = buildScreensFixture();
+    expect(serverInfo.capabilities.screens.entries).toContain(chatIndex.entry);
+    const session = chatIndex.scope.slice("session:".length);
+    const routes = pages.chatIndex.sections
+      .flatMap((section) => section.rows)
+      .map((row) => (row.kind === "item" && row.link ? decodePaneLink(row.link) : undefined));
+    expect(routes).toEqual(
+      serverInfo.chat.map(({ id }) => ({
+        ok: true,
+        link: { server: null, route: { kind: "panel", session, id } },
+      })),
+    );
+    // Each listed chat view says what it opens in.
+    expect(serverInfo.chat.map(({ at, opens, size }) => ({ at, opens, size }))).toEqual([
+      { at: "chat", opens: "drawer", size: "regular" },
+      { at: "chat", opens: "pane", size: "regular" },
     ]);
   });
 

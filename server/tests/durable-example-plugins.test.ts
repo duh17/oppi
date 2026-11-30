@@ -21,18 +21,14 @@ import { Storage } from "../src/storage.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createServerResourceRoutes } from "../src/routes/server-resources.js";
 import type { RouteContext } from "../src/routes/types.js";
-import {
-  EXTENSION_NATIVE_UI_BLOCKS_CAPABILITY,
-  EXTENSION_NATIVE_UI_COMPOSITES_CAPABILITY,
-  EXTENSION_NATIVE_UI_ELAPSED_CAPABILITY,
-  EXTENSION_NATIVE_UI_PANEL_CAPABILITY,
-  EXTENSION_NATIVE_UI_TILES_CAPABILITY,
-  EXTENSION_NATIVE_UI_WORKING_CAPABILITY,
-} from "../src/extension-ui-contract.js";
-import type { ExtensionUISurface, ServerMessage, Session, Workspace } from "../src/types.js";
+import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
+import { ScreensStreamMux } from "../src/screens-stream.js";
+import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import type { ServerMessage, Session, Workspace } from "../src/types.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
+import { screensClient, type FakeScreensSocket } from "./harness/screens-client.js";
 
 // The first durable runtime in a worker imports every built-in plugin; boot that once here, on
 // its own budget, instead of inside whichever test runs first.
@@ -49,45 +45,59 @@ const EXAMPLE_TOOLS = [
   "example_release_notes",
 ];
 
-/** What a current phone says it draws: every surface shape, so it is sent each panel whole. */
-const PHONE_CAPABILITIES = [
-  EXTENSION_NATIVE_UI_COMPOSITES_CAPABILITY,
-  EXTENSION_NATIVE_UI_BLOCKS_CAPABILITY,
-  EXTENSION_NATIVE_UI_ELAPSED_CAPABILITY,
-  EXTENSION_NATIVE_UI_PANEL_CAPABILITY,
-  EXTENSION_NATIVE_UI_WORKING_CAPABILITY,
-  EXTENSION_NATIVE_UI_TILES_CAPABILITY,
-];
+type Page = { title: string; sections: { id: string; rows: Record<string, unknown>[] }[] };
 
-/** The board panel's rows as `title: open|done`, read from the drawer's tree. */
-function boardRows(surface: ExtensionUISurface | undefined): string[] {
-  type Node = { id?: string; text?: string; type?: string; children?: Node[] };
-  const list = (surface?.sections[0] as unknown as { body: Node } | undefined)?.body;
-  return (list?.children ?? []).map((row) => {
-    const [title, mark] = row.children ?? [];
-    return `${title?.text}: ${mark?.type === "button" ? "open" : "done"}`;
+/** A chat's index as the app holds it: each item as `title · status`, opening its view. */
+function pills(page: unknown): string[] {
+  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map((row) => {
+    const status = (row.status as { text: string } | undefined)?.text;
+    return [row.title, status, row.link].filter(Boolean).join(" · ");
   });
 }
 
-/** The shelf's tiles as `group: link title?`, in the order the panel draws them. */
-function shelfTiles(surface: ExtensionUISurface | undefined): string[] {
-  type Node = { id?: string; type?: string; children?: Node[]; items?: Tile[] };
+/** The board's rows as `title: open|done`: an open one has a Done button. */
+function boardRows(page: unknown): string[] {
+  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map(
+    (row) => `${row.title as string}: ${row.action ? "open" : "done"}`,
+  );
+}
+
+/** The shelf's tiles as `group: link title?`, in the order the page draws them. */
+function shelfTiles(page: unknown): string[] {
   type Tile = { link: string; title?: string };
-  const groups = (surface?.sections[0] as unknown as { body: Node } | undefined)?.body.children;
-  return (groups ?? []).flatMap((group) =>
-    (group.children?.[0]?.items ?? []).map((tile) =>
-      [`${group.id}:`, tile.link, tile.title].filter(Boolean).join(" "),
+  return ((page as Page | undefined)?.sections ?? []).flatMap((section) =>
+    ((section.rows[0]?.items as Tile[] | undefined) ?? []).map((tile) =>
+      [`${section.id}:`, tile.link, tile.title].filter(Boolean).join(" "),
     ),
   );
 }
 
+/** `harness`, whose conversations take 20 ms to open, as on a slow disk. */
+function slowToOpenConversations(harness: Harness): Harness {
+  return new Proxy(harness, {
+    get(target, name) {
+      const value: unknown = Reflect.get(target, name, target);
+      if (name === "conversation")
+        return async (...args: Parameters<Harness["conversation"]>) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return target.conversation(...args);
+        };
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 const managers: SessionManager[] = [];
+const sockets: FakeScreensSocket[] = [];
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 beforeEach(() => {
   // No owner plugins: only Oppi's built-ins load.
   process.env.PI_CODING_AGENT_DIR = makeTempDir("oppi-example-plugins-agent-");
 });
 afterEach(async () => {
+  for (const ws of sockets.splice(0)) ws.terminate();
+  serveViewSessions(undefined);
+  announceViewListings(undefined);
   await Promise.all(managers.splice(0).map((manager) => manager.close()));
   vi.restoreAllMocks();
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -136,6 +146,7 @@ async function fixture() {
   const workspace = storage.createWorkspace({ name: "Examples", hostMount: dir });
 
   let manager!: SessionManager;
+  let screens!: ScreensStreamMux;
   let route!: (
     method: string,
     path: string,
@@ -146,6 +157,17 @@ async function fixture() {
     manager = new SessionManager(storage);
     managers.push(manager);
     await manager.resumeDurableSessions();
+    // `WS /screens/stream` as the server wires it: chats are this manager's sessions, and a
+    // switched extension ends the watches of views it no longer offers.
+    serveViewSessions(manager.viewSessions());
+    const views = manager;
+    screens = new ScreensStreamMux({
+      views: () => views.pluginViews(),
+      features: () => SERVER_FEATURE_PRESETS.all,
+      workspaceExists: () => true,
+    });
+    const mux = screens;
+    announceViewListings(() => mux.featuresChanged());
     const serverResources = new ServerResourceService({
       dataDir: dir,
       agentDir: process.env.PI_CODING_AGENT_DIR!,
@@ -185,6 +207,19 @@ async function fixture() {
       managers.splice(managers.indexOf(manager), 1);
       storage = new Storage(dir);
       await start();
+    },
+    /** An app connected to `WS /screens/stream` on the server running now. */
+    screens() {
+      const client = screensClient(screens);
+      sockets.push(client.ws);
+      return client;
+    },
+    /** A Classic session in the workspace, stored and never started. */
+    classic(name: string): Session {
+      const session = storage.createSession(name, "faux/faux-1");
+      session.workspaceId = workspace.id;
+      storage.saveSession(session);
+      return session;
     },
     /** A durable session in `ws`, started. */
     async session(name: string, ws: Workspace = workspace): Promise<Session> {
@@ -235,46 +270,6 @@ async function fixture() {
         .find((message) => message?.role === "toolResult");
       expect(result).toMatchObject({ toolName: tool });
       return { isError: result!.role === "toolResult" && result!.isError, text: textOf(result) };
-    },
-    /** The board panel `session`'s surface loop holds now, as a phone that draws it whole sees it. */
-    board(session: Session): ExtensionUISurface | undefined {
-      return f.surface(session, "example-board");
-    },
-    /** Surface `id` as `session`'s surface loop holds it now, for a phone that draws it whole. */
-    surface(session: Session, id: string): ExtensionUISurface | undefined {
-      manager.declareSurfaceCapabilities(session.id, "phone", PHONE_CAPABILITIES);
-      for (const message of manager.getSurfaceMessages(session.id, "phone"))
-        if (message.type === "extension_ui_surface" && message.surface.id === id)
-          return message.surface;
-      return undefined;
-    },
-    /** Tap Done on `item`'s row, as the phone sends it; resolves once the tap is answered. */
-    async tapDone(session: Session, item: string): Promise<void> {
-      const surface = f.board(session)!;
-      const requestId = `tap-${item}`;
-      const settled = new Promise<void>((resolve) => {
-        const unsubscribe = manager.subscribe(session.id, (message: ServerMessage) => {
-          if (message.type !== "extension_ui_settled" || message.id !== requestId) return;
-          unsubscribe();
-          resolve();
-        });
-      });
-      expect(
-        await manager.actOnSurface(
-          session.id,
-          {
-            surfaceId: "example-board",
-            compositeId: "items",
-            actionId: "done",
-            nodeId: `mark:${item}`,
-            revision: surface.revision,
-            values: { item },
-            requestId,
-          },
-          "phone",
-        ),
-      ).toBe(true);
-      await settled;
     },
     async rows(): Promise<ServerExtensionSummary[]> {
       const listed = await route("GET", "/server/resources/extensions?plugins=true");
@@ -381,72 +376,157 @@ describe("example plugins", () => {
     });
   });
 
-  it("board: each chat keeps its own panel, a tap's change is saved, and the panel returns after a restart", async () => {
+  it("board: a chat view per chat, a tool's change and a tap's commit draw its pill, and a restart draws it from the saved board", async () => {
     const f = await fixture();
     await f.manager.setPluginEnabled("example-board", true);
     const chat = await f.session("Board");
     const other = await f.session("Another board");
+    const app = f.screens();
+    const index = (id: string, session: Session) =>
+      app.send({
+        type: "watch",
+        watch: id,
+        entry: CHAT_INDEX_ID,
+        scope: `session:${session.id}`,
+        page: "list",
+        v: 1,
+      });
+    index("i1", chat);
+    index("i2", other);
+    // No items, no board: neither chat has a pill.
+    await vi.waitFor(() => expect(app.replica("i1")).toMatchObject({ title: "Chat" }));
+    await vi.waitFor(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
+    expect(pills(app.replica("i1"))).toEqual([]);
+
     expect(await f.call(chat, "example_board_add", { title: "Write the notes" })).toEqual({
       isError: false,
       text: 'Added "Write the notes". 1 item(s) on the board.',
     });
     await f.call(chat, "example_board_add", { title: "Ship it" });
-    // The other chat publishes the same panel after the first one did.
     await f.call(other, "example_board_add", { title: "Other chat item" });
-    expect(boardRows(f.board(chat))).toEqual(["Write the notes: open", "Ship it: open"]);
-    expect(f.board(chat)!.pill).toBeDefined();
-    expect(boardRows(f.board(other))).toEqual(["Other chat item: open"]);
+    // The tool's `board.changed(api)` draws its own chat's pill, opening the board there.
+    const pill = (session: Session, open: number) =>
+      `Board · ${open} open · oppi://panel?session=${session.id}&id=example-board`;
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 2)]));
+    await vi.waitFor(() => expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]));
 
-    // A tap in the first chat changes its board only, and its handler saves the change.
-    await f.tapDone(chat, "item-1");
-    expect(f.board(chat)!.header.subtitle).toBe("1 open · 1 done");
-    expect(boardRows(f.board(chat))).toEqual(["Write the notes: done", "Ship it: open"]);
-    expect(boardRows(f.board(other))).toEqual(["Other chat item: open"]);
+    app.send({
+      type: "watch",
+      watch: "w1",
+      entry: "example-board",
+      scope: `session:${chat.id}`,
+      page: "list",
+      v: 1,
+    });
+    await vi.waitFor(() =>
+      expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: open", "Ship it: open"]),
+    );
+    // Done on the first item: committed to the chat's conversation, then the board and its pill
+    // are drawn again. The other chat's board is its own.
+    app.send({ type: "act", watch: "w1", call: "c1", action: "done", row: "item-1" });
+    expect(await app.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
+    await vi.waitFor(() =>
+      expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
+    );
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 1)]));
+    expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]);
 
-    // After a restart the chat's panel is drawn again from its saved board, with no tool call.
+    // Chat views need a durable session: a Classic chat's index answers, with no pill.
+    const classic = f.classic("Classic");
+    index("i3", classic);
+    await vi.waitFor(() => expect(app.replica("i3")).toMatchObject({ title: "Chat" }));
+    expect(pills(app.replica("i3"))).toEqual([]);
+
+    // After a restart, with the chat stopped, both are drawn from the saved board.
+    await f.manager.stopSession(chat.id);
     await f.restart();
-    await f.manager.startSession(chat.id, f.workspace);
-    await expect
-      .poll(() => boardRows(f.board(chat)))
-      .toEqual(["Write the notes: done", "Ship it: open"]);
-    // A chat that is not open has no live panel; it is drawn when the chat attaches.
-    expect(f.board(other)).toBeUndefined();
-    await f.manager.startSession(other.id, f.workspace);
-    await expect.poll(() => boardRows(f.board(other))).toEqual(["Other chat item: open"]);
+    const after = f.screens();
+    after.send({
+      type: "watch",
+      watch: "w1",
+      entry: "example-board",
+      scope: `session:${chat.id}`,
+      page: "list",
+      v: 1,
+    });
+    after.send({
+      type: "watch",
+      watch: "i1",
+      entry: CHAT_INDEX_ID,
+      scope: `session:${chat.id}`,
+      page: "list",
+      v: 1,
+    });
+    await vi.waitFor(() =>
+      expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
+    );
+    await vi.waitFor(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 1)]));
+
+    // Done on the stopped chat's board. Nothing else holds its store, which closes once idle, so
+    // the commit must hold it throughout: a conversation that takes a moment to open (here 20 ms)
+    // would otherwise find the store closed under it.
+    const use = SessionHost.prototype.use;
+    vi.spyOn(SessionHost.prototype, "use").mockImplementation(function (this: SessionHost, fn) {
+      return use.call(this, (harness, host) => fn(slowToOpenConversations(harness), host));
+    });
+    const seen = after.ws.sent.length;
+    after.send({ type: "act", watch: "w1", call: "c2", action: "done", row: "item-2" });
+    expect(await after.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
+    await vi.waitFor(() =>
+      expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: done"]),
+    );
+    await vi.waitFor(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 0)]));
   });
 
-  it("shelf: tiles of the chat's files and subagents, redrawn after its tools and on attach", async () => {
+  it("shelf: a chat view of the chat's files and subagents, drawn again after its tools, following its switch", async () => {
     const f = await fixture();
+    await f.manager.setPluginEnabled("example-shelf", true);
     const chat = await f.session("Shelf");
     await f.call(chat, "write", { path: "notes/plan.md", content: "# Plan" });
-    // Off: the chat changed a file, and no shelf shows.
-    expect(f.surface(chat, "example-shelf")).toBeUndefined();
+    const app = f.screens();
+    const watch = (id: string, entry: string, session: Session) =>
+      app.send({
+        type: "watch",
+        watch: id,
+        entry,
+        scope: `session:${session.id}`,
+        page: "list",
+        v: 1,
+      });
+    watch("i1", CHAT_INDEX_ID, chat);
+    watch("w1", "example-shelf", chat);
+    const pill = (places: string) =>
+      `Shelf · ${places} · oppi://panel?session=${chat.id}&id=example-shelf`;
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 place")]));
+    await vi.waitFor(() =>
+      expect(shelfTiles(app.replica("w1"))).toEqual([
+        `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
+      ]),
+    );
 
-    await f.manager.setPluginEnabled("example-shelf", true);
-    await f.reattach(chat);
-    // On attach the shelf is drawn from what the chat already did.
-    await expect
-      .poll(() => shelfTiles(f.surface(chat, "example-shelf")))
-      .toEqual([`files: oppi://file?session=${chat.id}&path=notes/plan.md`]);
-
+    // A subagent, then a PDF: after that round of tools its hook says the shelf changed, and the
+    // open shelf and the pill follow, the PDF first, the subagent in its own group.
     const child = f.storage.createSession("Review the plan", "faux/faux-1");
     child.workspaceId = f.workspace.id;
     child.launch = { source: "agent", parentSessionId: chat.id };
     f.storage.saveSession(child);
     await f.call(chat, "write", { path: join(f.dir, "out", "report.pdf"), content: "%PDF-1.4" });
-    // After the round of tools: the PDF leads the files, the subagent has its own group.
-    await expect
-      .poll(() => shelfTiles(f.surface(chat, "example-shelf")))
-      .toEqual([
+    await vi.waitFor(() =>
+      expect(shelfTiles(app.replica("w1"))).toEqual([
         `files: oppi://file?session=${chat.id}&path=out/report.pdf`,
         `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
         `subagents: oppi://session/${child.id} Review the plan`,
-      ]);
-    const shelf = f.surface(chat, "example-shelf")!;
-    expect(shelf.placement.kind).toBe("panel");
-    expect(shelf.pill?.content.children).toEqual([
-      { type: "text", text: "Shelf · 3", style: "headline" },
-    ]);
+      ]),
+    );
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("3 places")]));
+
+    // Switched off: no pill, and the open shelf ends in words.
+    expect(await f.switchRow("oppi-example-shelf", false)).toMatchObject({ status: 200 });
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
+    expect(await app.ended("w1")).toMatchObject({
+      reason: "off",
+      message: expect.stringContaining("example-shelf"),
+    });
   });
 
   it("release-notes: returns the top of the workspace's CHANGELOG.md, and an error without one", async () => {

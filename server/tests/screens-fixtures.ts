@@ -23,8 +23,20 @@ import {
 } from "../plugins/skills-screen/pages.js";
 import { skillsView } from "../plugins/skills-screen/server.js";
 import { usage } from "../plugins/usage-screen/server.js";
+import { board } from "../plugins/example-board/server.js";
+import { shelf } from "../plugins/example-shelf/server.js";
 import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
-import { viewEntryInfo, type View } from "../src/plugin-views.js";
+import {
+  CHAT_INDEX_ID,
+  chatIndexItem,
+  chatIndexPage,
+  VIEW_FIRST_PAGE,
+  viewEntryInfo,
+  viewPageLent,
+  type View,
+  type ViewAt,
+  type ViewConversation,
+} from "../src/plugin-views.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import type {
@@ -44,7 +56,10 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
  * from its host folder), and `runningWork`, background jobs as a view would draw them (no plugin
  * draws one yet): a summary, items with `since`, `progress`, a Stop button and an output tail
- * behind a disclosure, a collapsed section, and a `tiles` row. Every row kind appears. Pages are as
+ * behind a disclosure, a collapsed section, and a `tiles` row. Every row kind appears. Chat views:
+ * `chatIndex` names the index a chat watches (`oppi.chat` in `session:<id>`), whose items open
+ * their view by `link`, with its watch and a worded refusal; `pages.chatIndex` is one chat's, over `pages.board` and `pages.shelf`, the
+ * example plugins' real pages; `serverInfo.chat` says what each opens in. Pages are as
  * the stream sends them: only `tiles` carries a computed `fallback`. `newer` is what a newer server sends this app: rows of kinds
  * this vocabulary lacks, each with the floor that server sends, which this server's writer would
  * refuse, beside a row whose author wrote its own fallback.
@@ -90,6 +105,7 @@ export function buildScreensFixture() {
     liveDocument: liveDocumentPage(),
     runningWork: runningWorkPage(),
     ...dictionaryPages(),
+    ...chatPages(),
   });
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
@@ -143,22 +159,50 @@ export function buildScreensFixture() {
     { type: "ended", watch: "w3", reason: "off" },
     { type: "ended", watch: "w4", reason: "unsupported" },
   ];
+  // A chat's index, as the app watches it, and how a server refuses a session it does not have:
+  // `gone`, in words. A server from before chat views ends it `gone` without them.
+  const chatIndexWatch: ScreensClientMessage = {
+    type: "watch",
+    watch: "w5",
+    entry: CHAT_INDEX_ID,
+    scope: `session:${CHAT_SESSION}`,
+    page: VIEW_FIRST_PAGE,
+    v: SCREENS_VERSION,
+  };
+  const chatIndexRefused: ScreensServerMessage = {
+    type: "ended",
+    watch: "w5",
+    reason: "gone",
+    message: `No session ${CHAT_SESSION} on this server.`,
+  };
   // The built-in views as `/server/info` lists them, Server Metrics while sampling is on.
   const listed = (view: View) => viewEntryInfo(view, view.placement!);
   const sidebar = [skillsView, mcpView, dictionaryView];
   const serverMenu = [usage, serverMetrics];
+  // The example chat views, as listed while their extensions are on.
+  const chat = [board, shelf] as View[];
   return {
     serverInfo: {
-      // Every view the stream serves.
+      // Every view the stream serves, the chat index first.
       capabilities: {
         screens: {
           v: SCREENS_VERSION,
-          entries: [...sidebar, ...serverMenu].map((view) => view.id),
+          entries: [CHAT_INDEX_ID, ...[...sidebar, ...serverMenu, ...chat].map((view) => view.id)],
         },
       },
       features: SERVER_FEATURE_PRESETS.all,
       sidebar: sidebar.map(listed),
       serverMenu: serverMenu.map(listed),
+      chat: chat.map(listed),
+    },
+    // The index each chat watches, and how its items open their view: by their `link`.
+    chatIndex: {
+      entry: CHAT_INDEX_ID,
+      scope: `session:${CHAT_SESSION}`,
+      page: VIEW_FIRST_PAGE,
+      opens: "link",
+      watch: chatIndexWatch,
+      refused: chatIndexRefused,
     },
     pages,
     newer: newerPage(),
@@ -477,6 +521,62 @@ function liveDocumentPage(): ScreenPage {
         ],
       },
     ],
+  };
+}
+
+/** The chat whose views the fixture draws. */
+const CHAT_SESSION = "2f6c1a9e-session";
+
+/**
+ * One durable chat's views: its board (one item done, one with Done) and its shelf (a file and a
+ * subagent), each as the host sends it, and the chat's index of both, made from their summaries.
+ */
+function chatPages() {
+  const at: ViewAt = {
+    page: VIEW_FIRST_PAGE,
+    // Pages read nothing: the conversation `load` reads stands unused.
+    target: {
+      scope: "session",
+      sessionId: CHAT_SESSION,
+      conversation: { conversationId: 1 } as unknown as ViewConversation,
+    },
+  };
+  const boardPage = viewPageLent(
+    board.page(
+      {
+        items: [
+          { id: "item-1", title: "Write the release notes", done: true },
+          { id: "item-2", title: "Ship it", done: false },
+        ],
+      },
+      at,
+    )!,
+    board as View,
+  );
+  const shelfPage = viewPageLent(
+    shelf.page(
+      {
+        files: [
+          {
+            id: "file:3b1f0c2a9d8e7f60",
+            link: `oppi://file?session=${CHAT_SESSION}&path=out/report.pdf`,
+          },
+        ],
+        subagents: [
+          { id: "session:9e2d4c1b0a7f6e53", link: "oppi://session/7d1e-child", title: "Reviewer" },
+        ],
+      },
+      at,
+    )!,
+    shelf as View,
+  );
+  return {
+    chatIndex: chatIndexPage([
+      chatIndexItem(board, CHAT_SESSION, boardPage.summary),
+      chatIndexItem(shelf, CHAT_SESSION, shelfPage.summary),
+    ]),
+    board: boardPage,
+    shelf: shelfPage,
   };
 }
 

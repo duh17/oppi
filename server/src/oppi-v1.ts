@@ -443,6 +443,7 @@ export type { ProjectTrustState } from "./types/workspace.js";
 export type { PluginRuntime } from "./plugin-runtimes.js";
 /** Views: pages of rows a plugin computes, listed at a placement (built-in plugins only). */
 export {
+  chat,
   defineView,
   serverMenu,
   settings,
@@ -454,6 +455,8 @@ export {
   type ViewActionResult,
   type ViewAt,
   type ViewButtonRow,
+  type ViewConversation,
+  type ViewConversationOf,
   type ViewDefinition,
   type ViewItemAction,
   type ViewItemRow,
@@ -461,8 +464,10 @@ export {
   type ViewPlacement,
   type ViewRow,
   type ViewSection,
+  type ViewSessionTarget,
   type ViewTarget,
   type ViewWhere,
+  type ViewWhereTarget,
 } from "./plugin-views.js";
 export type {
   ScreenBarItem,

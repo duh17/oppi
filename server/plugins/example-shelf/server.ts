@@ -1,40 +1,36 @@
 /**
- * Example plugin: a panel of tiles that opens what the chat has made.
+ * Example plugin: a chat view of tiles that opens what the chat has made.
  *
- * The shelf shows as a pill above the composer ("Shelf · 4"). Tapping it opens a panel pane of
- * tiles, drawn as the Pinned screen draws pins: the files the chat wrote or changed (pictures,
- * PDFs, and documents first) and the subagents it started. A tap on a tile opens the file or the
- * subagent's chat in the panel's pane, with Back to the tiles.
+ * The chat lists the shelf as a pill by the composer ("Shelf · 4 places"). Tapping it opens a
+ * pane of tiles, drawn as the Pinned screen draws pins: the files the chat wrote or changed
+ * (pictures, PDFs, and documents first) and the subagents it started. A tap on a tile opens the
+ * file or the subagent's chat in the pane, with Back to the tiles.
  *
- * It has no tool and no state of its own: everything comes from what the server already knows
- * about the chat. After each round of tool calls a hook draws the shelf again.
+ * It has no tool and no state of its own: everything comes from what the server already records
+ * of the chat. After each round of tool calls a hook says the shelf changed, and the chat's pill
+ * and any open shelf draw again.
  *
  * It ships off. Turn it on with `oppi extensions enable example-shelf`; see README.md.
  */
 import { createHash } from "node:crypto";
 
 import {
-  blocks,
+  chat,
   defineExtension,
   definePlugin,
+  defineView,
   GenerationTask,
-  group,
   hook,
   oppiHost,
-  pill,
-  stack,
-  surface,
-  text,
-  tiles,
   type Context,
-  type SurfaceConversation,
+  type ScreenSection,
+  type ScreenTile,
+  type ViewConversation,
 } from "oppi/v1";
 
-/** A place on the shelf: an `oppi://` link, and the name to show instead of the place's own. */
-type Tile = { id: string; link: string; title?: string };
-type Shelf = { files: Tile[]; subagents: Tile[] };
+type Shelf = { files: ScreenTile[]; subagents: ScreenTile[] };
 
-/** A tiles node holds at most 12 tiles. */
+/** Each group shows its first dozen places. */
 const SHOWN = 12;
 
 /** Pictures and PDFs first, then documents, then the rest. */
@@ -51,22 +47,15 @@ function query(value: string): string {
 }
 
 /**
- * A tile's id: stable while the place is on the shelf, and a plain identifier (letters, digits,
- * `.`, `_`, `:`, `-`, at most 128), which a path or an id may not be. A short hash of the place
- * keeps the id the same as the shelf grows and reorders.
+ * A tile's id: stable while the place is on the shelf, and a plain identifier, which a path or an
+ * id may not be. A short hash of the place keeps the id the same as the shelf grows and reorders.
  */
 function tileId(kind: string, key: string): string {
   return `${kind}:${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
 }
 
-/**
- * The chat's shelf, read fresh each time the panel is drawn. `undefined` while the chat has made
- * nothing, so there is no pill.
- */
-async function load(
-  conversation: SurfaceConversation,
-  context: Context,
-): Promise<Shelf | undefined> {
+/** The chat's shelf, read fresh each time. `undefined` while it has made nothing: no pill. */
+async function read(conversation: ViewConversation, context: Context): Promise<Shelf | undefined> {
   const activity = await oppiHost().sessionActivity(conversation, context);
   if (!activity) return undefined;
   const session = query(activity.sessionId);
@@ -90,65 +79,49 @@ async function load(
 }
 
 /** One group of tiles, or nothing when the group is empty. */
-function shelfGroup(id: string, title: string, items: Tile[]): ReturnType<typeof group>[] {
-  if (items.length === 0) return [];
-  const shown = items.length > SHOWN ? `${title} (${SHOWN} of ${items.length})` : title;
+function group(id: string, title: string, tiles: ScreenTile[]): ScreenSection[] {
+  if (tiles.length === 0) return [];
+  const header = tiles.length > SHOWN ? `${title} (${SHOWN} of ${tiles.length})` : title;
   return [
-    group({
-      id,
-      title: shown,
-      children: [tiles({ id: `${id}:tiles`, items: items.slice(0, SHOWN) })],
-    }),
+    { id, header, rows: [{ kind: "tiles", id: `${id}.tiles`, items: tiles.slice(0, SHOWN) }] },
   ];
 }
 
-/**
- * The panel: `placement: "panel"` makes the pill open the pane directly, beside the chat on an
- * iPad and full screen on an iPhone.
- */
-const shelf = surface<Shelf>({
+export const shelf = defineView<Shelf>({
   id: "example-shelf",
   title: "Shelf",
-  placement: { kind: "panel" },
-  panel: { icon: "tray", size: "regular" },
-  load,
-  view: ({ files, subagents }) => {
+  icon: "tray",
+  // A pill by the composer that opens a pane: beside the chat on an iPad, full screen on an iPhone.
+  placement: chat({ opens: "pane", size: "regular" }),
+  load: ({ target }, _previous, context) =>
+    target.scope === "session" ? read(target.conversation, context) : undefined,
+  page: ({ files, subagents }) => {
     const count = files.length + subagents.length;
     return {
-      header: { title: "Shelf", subtitle: `${count} ${count === 1 ? "place" : "places"}` },
-      pill: pill({ content: [text({ text: `Shelf · ${count}`, style: "headline" })] }),
-      sections: [
-        blocks({
-          id: "shelf",
-          fallback: `Shelf: ${count} places`,
-          body: stack({
-            id: "groups",
-            children: [
-              ...shelfGroup("files", "Files", files),
-              ...shelfGroup("subagents", "Subagents", subagents),
-            ],
-          }),
-        }),
-      ],
+      title: "Shelf",
+      summary: {
+        title: "Shelf",
+        symbol: "tray",
+        status: { text: count === 1 ? "1 place" : `${count} places` },
+      },
+      sections: [...group("files", "Files", files), ...group("subagents", "Subagents", subagents)],
     };
   },
 });
 
-const ExampleShelf = defineExtension({
-  name: "example-shelf",
-  runtimes: ["host", "sandbox"],
-  hooks: [
-    // After each round of tool calls (a file written, a subagent started), draw the shelf again.
-    hook(GenerationTask, {
-      afterTools: async (_assistant, _results, api, context) => {
-        // A hook has no `api.env` for `oppiHost().surfaces(env)`; this is the same loop.
-        const surfaces = await oppiHost().sessionSurfaces(api, context);
-        if (surfaces) await shelf.sync({ surfaces }, context);
-      },
-    }),
-  ],
-  // Drawn again when a chat attaches, after a server restart too.
-  surfaces: [shelf],
+export default definePlugin({
+  extension: defineExtension({
+    name: "example-shelf",
+    runtimes: ["host", "sandbox"],
+    hooks: [
+      // After each round of tool calls (a file written, a subagent started), this chat's shelf
+      // changed: its pill and any open shelf draw again.
+      hook(GenerationTask, {
+        afterTools: async (_assistant, _results, api) => {
+          shelf.changed(api);
+        },
+      }),
+    ],
+  }),
+  views: [shelf],
 });
-
-export default definePlugin({ extension: ExampleShelf });

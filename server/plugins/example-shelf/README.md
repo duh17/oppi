@@ -1,11 +1,11 @@
 # example-shelf
 
-An example Oppi plugin that ships with the server, turned off. It shows a panel of tiles:
+An example Oppi plugin that ships with the server, turned off. It shows a chat view of tiles:
 
-- a pill above the composer, **Shelf · N**, that opens a panel pane;
-- a `tiles` node per group: the files the chat wrote or changed (pictures, PDFs, and documents first) and the subagents it started;
-- tiles drawn as the Pinned screen draws pins, each opening its `oppi://` link in the panel's pane, with **Back** to the tiles;
-- no tool and no state of its own: `oppiHost().sessionActivity` reads what the server already knows, and a `GenerationTask` hook draws the shelf again after each round of tool calls, publishing through `oppiHost().sessionSurfaces`.
+- a pill by the composer, **Shelf · N places**, that opens a pane, a view placed with `chat({ opens: "pane" })`;
+- a `tiles` row per group: the files the chat wrote or changed (pictures, PDFs, and documents first) and the subagents it started;
+- tiles drawn as the Pinned screen draws pins, each opening its `oppi://` link in the pane, with **Back** to the tiles;
+- no tool and no state of its own: `oppiHost().sessionActivity` reads what the server already records of the chat, and a `GenerationTask` hook says the shelf changed after each round of tool calls.
 
 ## Turn it on
 
@@ -15,9 +15,9 @@ Plugins run only in durable sessions. New sessions are durable while **Server Se
 oppi extensions enable example-shelf
 ```
 
-Or turn it on from its page under **Extensions** in the sidebar. New sessions get the shelf at once; an open session gets it the next time it attaches. `oppi extensions disable example-shelf` turns it off again.
+Or turn it on from its page under **Extensions** in the sidebar. New sessions get the hook at once; an open session gets it the next time it attaches. `oppi extensions disable example-shelf` turns it off again.
 
-Start a durable session and ask it to write a file. After its tool call the pill appears; tap it, then tap a tile.
+Start a durable session and ask it to write a file. After its tool call the pill appears; tap it, then tap a tile. `oppi view show example-shelf --scope session:<id>` prints the shelf as text.
 
 ## What it does not show
 
@@ -25,4 +25,4 @@ The server records the files a session's `edit` and `write` calls name, and noth
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and the surface `id`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Tiles](../../../docs/extensions/native-ui.md#tiles) and [Plugins](../../../docs/extensions/plugins.md).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, and the view `id`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. For now only built-in plugins add views, so a copy's view is refused with a load warning. See [Chat views](../../../docs/extensions/plugins.md#chat-views).

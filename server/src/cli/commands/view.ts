@@ -15,8 +15,10 @@ import {
   writeStderrLine,
 } from "../output.js";
 import { apiStatus } from "../resources.js";
+import { resolveSessionIdTargets } from "../session-id-target.js";
 
-const USAGE = "Usage: oppi view show <id> [--scope server|workspace:<id>] [--page <path>] [--json]";
+const USAGE =
+  "Usage: oppi view show <id> [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]";
 
 /** How long a page may stay loading before the command gives up. */
 const PAGE_DEADLINE_MS = 15_000;
@@ -27,7 +29,9 @@ const PAGE_DEADLINE_MS = 15_000;
  * first value that is not loading, and prints the page's text floor (`screenPageText`): the
  * author's page `fallback`, or the title, headers, footers and each row's `fallback` or computed
  * floor. The ids are
- * `capabilities.screens.entries` from `/server/info`, the server menu's pages included.
+ * `capabilities.screens.entries` from `/server/info`, the server menu's pages included. A chat
+ * view and the chat's index (`oppi.chat`) take `--scope session:<id>`, a unique prefix of the
+ * session id too.
  */
 export async function cmdView(
   connection: LocalApiConnection,
@@ -41,7 +45,7 @@ export async function cmdView(
   try {
     const [id, ...rest] = args;
     if (action !== "show" || !id || rest.length > 0) throw new Error(USAGE);
-    const scope = flags.scope ?? "server";
+    const scope = await fullScope(flags.scope ?? "server", call);
     const page = flags.page ?? "list";
     const info = await call<{ capabilities?: { screens?: { entries?: unknown } } }>("/server/info");
     const entries = info.capabilities?.screens?.entries;
@@ -127,12 +131,22 @@ function firstPage(
         case "failed":
           return finish(new Error(message.message));
         case "ended":
-          return finish(new Error(endedWords(message.reason, target)));
+          return finish(new Error(message.message ?? endedWords(message.reason, target)));
       }
       if (isRecord(current) && !(isRecord(current.state) && current.state.kind === "loading"))
         finish(undefined, current as unknown as ScreenPage);
     });
   });
+}
+
+/** `session:<prefix>` with the full session id the stream needs; any other scope as given. */
+async function fullScope(
+  scope: string,
+  call: Parameters<typeof resolveSessionIdTargets>[1],
+): Promise<string> {
+  if (!scope.startsWith("session:")) return scope;
+  const [sessionId] = await resolveSessionIdTargets([scope.slice("session:".length)], call);
+  return `session:${sessionId}`;
 }
 
 function endedWords(

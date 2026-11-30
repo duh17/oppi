@@ -3,7 +3,7 @@
 // the page's own words, and lists it where its placement says. This guard fails when app code
 // names a view: its id (`oppi.mcp`) anywhere under the app's sources, comments included, and, in
 // a `PluginScreen*` file, also the id's last part as a word (`mcp`, in any case). The views are
-// those `protocol/screens.json` lists, the server's real sidebar and server menu.
+// those `protocol/screens.json` lists, the server's real sidebar, server menu and chat views.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,11 +21,13 @@ function swiftFiles(root: string): string[] {
 }
 
 const fixture = JSON.parse(readFileSync(join(repoRoot, "protocol/screens.json"), "utf8")) as {
-  serverInfo: { sidebar: { id: string }[]; serverMenu: { id: string }[] };
+  serverInfo: { sidebar: { id: string }[]; serverMenu: { id: string }[]; chat: { id: string }[] };
 };
-const ids = [...fixture.serverInfo.sidebar, ...fixture.serverInfo.serverMenu].map(
-  (entry) => entry.id,
-);
+const ids = [
+  ...fixture.serverInfo.sidebar,
+  ...fixture.serverInfo.serverMenu,
+  ...fixture.serverInfo.chat,
+].map((entry) => entry.id);
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const idPatterns = ids.map((id) => new RegExp(escape(id)));
 const wordPatterns = ids.map(

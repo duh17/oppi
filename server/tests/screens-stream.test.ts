@@ -1,7 +1,5 @@
-import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -18,10 +16,19 @@ afterAll(() => {
 
 import { PluginHost } from "../src/plugin-host.js";
 import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
-import { announceViewListings, serveViews } from "../src/plugin-views.js";
+import {
+  announceViewListings,
+  CHAT_INDEX_ID,
+  serveViews,
+  serveViewSessions,
+  viewSwitchesChanged,
+  type ViewConversation,
+  type ViewSession,
+} from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
-import type { ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
+import type { ScreensClientMessage } from "../src/types.js";
+import { FakeScreensSocket, screensClient } from "./harness/screens-client.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
 import type { RouteContext } from "../src/routes/types.js";
@@ -29,11 +36,13 @@ import { makeResponse, makeUnconfiguredVoiceBackendHealth } from "./harness/rout
 import { makeTempDir } from "./harness/temp-dir.js";
 
 const hosts: PluginHost[] = [];
-const sockets: FakeSocket[] = [];
+const sockets: FakeScreensSocket[] = [];
 afterEach(async () => {
   // A closed socket releases its watches before the host goes.
   for (const ws of sockets.splice(0)) ws.terminate();
   await Promise.all(hosts.splice(0).map((host) => host.close()));
+  serveViewSessions(undefined);
+  announceViewListings(undefined);
 });
 
 function write(path: string, text: string): void {
@@ -87,8 +96,9 @@ export default definePlugin({
 /**
  * The view host's own test bed: a count the test holds (`globalThis.counter`), whose load can
  * break and wait, and whose `bump` button takes its title, role, confirmation and `pending` from
- * its action. `version` stands for a plugin's code: a reload changes the page's title. Without
- * `watches` the view has no `watch`.
+ * its action. Its jobs, whose Stop is an item's action, show while the count is under 100.
+ * `version` stands for a plugin's code: a reload changes the page's title. Without `watches` the
+ * view has no `watch`.
  */
 function counterPlugin(version = 1, watches = true): string {
   const watch = `
@@ -112,8 +122,10 @@ export const view = defineView({
   page: (n) => ({ title: "Count v${version}", sections: [{ id: "main", rows: [
     { kind: "value", id: "n", label: "Count", value: String(n) },
     { kind: "button", id: "bump", action: "bump" },
-    { kind: "item", id: "job", title: "Job", action: { id: "stop", values: { job: "j1" } } },
-    { kind: "item", id: "job2", title: "Job 2", action: { id: "stop", values: { job: "j2" } } },
+    ...(n < 100 ? [
+      { kind: "item", id: "job", title: "Job", action: { id: "stop", values: { job: "j1" } } },
+      { kind: "item", id: "job2", title: "Job 2", action: { id: "stop", values: { job: "j2" } } },
+    ] : []),
     { kind: "item", id: "log", title: "Log", action: { id: "inspect", values: { log: "l1" } } },
   ] }] }),
   actions: {
@@ -129,6 +141,52 @@ export const view = defineView({
   },${watches ? watch : ""}
 });
 export default definePlugin({ views: [view] });
+`;
+}
+
+/**
+ * A chat view: each chat's notes by `<view id>|<session id>` (`globalThis.notes`), so it needs no
+ * conversation and works in a Classic chat; a chat without notes has no view. Its summary counts the notes;
+ * `add` adds the value it is sent. With `extension`, its plugin has that switch and allows only
+ * the host runtime. It records each chat it loads for, and whether it had a conversation
+ * (`globalThis.chatLoads`), and each page it watches, by `<key>|<page>`, with its `changed`
+ * (`globalThis.chatWatches`).
+ */
+function chatPlugin(id: string, order: number, extension?: string): string {
+  return `
+import { chat, defineExtension, definePlugin, defineView } from "oppi/v1";
+const notes = () => globalThis.notes;
+const key = (target) => ${JSON.stringify(id)} + "|" + target.sessionId;
+const of = (target) => notes().get(key(target));
+const view = defineView({
+  id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)}, icon: "list.bullet",
+  placement: chat({ order: ${order}${extension ? ', opens: "pane", size: "wide"' : ""} }),
+  load: ({ target }) => {
+    globalThis.chatLoads.push(${JSON.stringify(id)} + " " + target.sessionId + (target.conversation ? " conversation" : ""));
+    return of(target)?.length ? { words: [...of(target)] } : undefined;
+  },
+  page: ({ words }) => ({
+    title: ${JSON.stringify(id)},
+    summary: { title: ${JSON.stringify(id)}, status: { text: words.length + " notes", tone: "accent" } },
+    sections: [{ id: "notes", rows: words.map((word, i) => ({ kind: "text", id: "n" + i, text: word })) }],
+  }),
+  actions: {
+    add: { title: "Add", run: ({ values }, { at }) => {
+      const list = of(at.target) ?? [];
+      list.push(String(values.note));
+      notes().set(key(at.target), list);
+    } },
+  },
+  watch: (at, changed) => {
+    const watching = key(at.target) + "|" + at.page;
+    globalThis.chatWatches.set(watching, changed);
+    return () => globalThis.chatWatches.delete(watching);
+  },
+});
+export default definePlugin({
+  ${extension ? `extension: defineExtension({ name: ${JSON.stringify(extension)}, runtimes: ["host"] }),` : ""}
+  views: [view],
+});
 `;
 }
 
@@ -153,6 +211,13 @@ function resetCounter(): Counter {
 
 async function loadedHost() {
   const counter = resetCounter();
+  (globalThis as { notes?: Map<string, string[]> }).notes = new Map();
+  const chatLoads: string[] = [];
+  (globalThis as { chatLoads?: string[] }).chatLoads = chatLoads;
+  const chatWatches = new Map<string, () => void>();
+  (globalThis as { chatWatches?: Map<string, () => void> }).chatWatches = chatWatches;
+  /** The extensions switched off; every other is on. */
+  const switchedOff = new Set<string>();
   const base = makeTempDir("oppi-screens-");
   const builtInDir = join(base, "built-in");
   const agentDir = join(base, "agent");
@@ -161,7 +226,7 @@ async function loadedHost() {
     JSON.stringify({
       name: "test-built-ins",
       private: true,
-      chord: { plugins: ["./things", "./first", "./menu", "./counter"] },
+      chord: { plugins: ["./things", "./first", "./menu", "./counter", "./notes", "./tasks"] },
     }),
   );
   for (const [dir, source] of [
@@ -169,6 +234,8 @@ async function loadedHost() {
     ["first", viewPlugin("test.first", 10)],
     ["menu", viewPlugin("test.menu", 30, undefined, true)],
     ["counter", counterPlugin()],
+    ["notes", chatPlugin("test.notes", 20)],
+    ["tasks", chatPlugin("test.tasks", 10, "test-tasks")],
   ] as const) {
     write(join(builtInDir, dir, "package.json"), JSON.stringify({ name: dir }));
     write(join(builtInDir, dir, "server.ts"), source);
@@ -180,6 +247,7 @@ async function loadedHost() {
     builtInDir,
     agentDir,
     required: new Set(),
+    enabled: (name) => !switchedOff.has(name),
     core: { first: [CodingTools], afterBuiltIns: [] },
   });
   hosts.push(host);
@@ -190,28 +258,7 @@ async function loadedHost() {
     write(join(builtInDir, "counter", "server.ts"), counterPlugin(version, watches));
     expect((await host.reload()).errors).toEqual([]);
   };
-  return Object.assign(host, { reloadCounter, counter });
-}
-
-class FakeSocket extends EventEmitter {
-  readonly OPEN = 1;
-  readyState = 1;
-  readonly sent: ScreensServerMessage[] = [];
-  /** Whether the app answers pings; a socket the network dropped answers none. */
-  answersPings = true;
-  pings = 0;
-  send(text: string): void {
-    this.sent.push(JSON.parse(text) as ScreensServerMessage);
-  }
-  ping(): void {
-    this.pings += 1;
-    if (this.answersPings) queueMicrotask(() => this.emit("pong"));
-  }
-  terminate(): void {
-    if (this.readyState !== this.OPEN) return;
-    this.readyState = 3;
-    this.emit("close", 1006);
-  }
+  return Object.assign(host, { reloadCounter, counter, switchedOff, chatLoads, chatWatches });
 }
 
 async function connect(options: { pingIntervalMs?: number } = {}) {
@@ -224,35 +271,9 @@ async function connect(options: { pingIntervalMs?: number } = {}) {
     workspaceExists: (id) => id === "ws1",
     ...options,
   });
-  const ws = new FakeSocket();
-  sockets.push(ws);
-  mux.handleWebSocket(ws as never);
-  const send = (message: ScreensClientMessage): void => {
-    ws.emit("message", Buffer.from(JSON.stringify(message)), false);
-  };
-  /** The next frame after the `seen` first ones that `match` accepts. */
-  const frame = async <T extends ScreensServerMessage["type"]>(
-    type: T,
-    seen = 0,
-  ): Promise<Extract<ScreensServerMessage, { type: T }>> =>
-    vi.waitFor(() => {
-      const found = ws.sent.slice(seen).find((message) => message.type === type);
-      if (!found) throw new Error(`no ${type} frame yet`);
-      return found as Extract<ScreensServerMessage, { type: T }>;
-    });
-  /** What the app holds for `id`: the first value with every ops frame applied, in order. */
-  const replica = (id = "w1"): unknown => {
-    let value: unknown;
-    for (const message of ws.sent) {
-      if (message.type === "value" && message.watch === id) value = message.value;
-      if (message.type === "ops" && message.watch === id)
-        value = applyImmutable(value, message.ops as Op[]);
-    }
-    return value;
-  };
-  const settled = (id: string, expected: unknown) =>
-    vi.waitFor(() => expect(replica(id)).toEqual(expected));
-  return { host, mux, ws, features, send, frame, replica, settled };
+  const client = screensClient(mux);
+  sockets.push(client.ws);
+  return { host, mux, features, ...client };
 }
 
 const watch = (overrides: Partial<Extract<ScreensClientMessage, { type: "watch" }>> = {}) =>
@@ -342,11 +363,32 @@ describe("plugin screens", () => {
       },
     ]);
     // The server menu's view is never in `sidebar`, which an older app lists whole; while its
-    // `listedWhen` says no it is in no list, but the stream still serves it.
+    // `listedWhen` says no it is in no list, but the stream still serves it. Chat views are apart
+    // too, by order, each saying what it opens in; the chat index leads what the stream serves.
     expect(loaded.serverMenu).toEqual([]);
+    const chatEntry = { icon: "list.bullet", scopes: ["session"], at: "chat" };
+    expect(loaded.chat).toEqual([
+      {
+        id: "test.tasks",
+        title: "test.tasks",
+        ...chatEntry,
+        order: 10,
+        opens: "pane",
+        size: "wide",
+      },
+      {
+        id: "test.notes",
+        title: "test.notes",
+        ...chatEntry,
+        order: 20,
+        opens: "drawer",
+        size: "regular",
+      },
+    ]);
+    const served = ["test.things", "test.first", "test.menu", "test.counter", "test.notes"];
     expect(loaded.capabilities.screens).toEqual({
       v: 1,
-      entries: ["test.things", "test.first", "test.menu", "test.counter"],
+      entries: [CHAT_INDEX_ID, ...served, "test.tasks"],
     });
     menu.menuListed = true;
     const listed = await info(async () => host.views());
@@ -355,8 +397,15 @@ describe("plugin screens", () => {
     ]);
     expect(listed.sidebar).toEqual(loaded.sidebar);
     // A plugin that offers only views is no extension: sessions and the lists skip it.
-    expect(host.plugins.map((plugin) => plugin.name)).toEqual(["things"]);
+    expect(host.plugins.map((plugin) => plugin.name)).toEqual(["things", "tasks"]);
     expect(loaded.features).toEqual(SERVER_FEATURE_DEFAULTS);
+
+    // A view whose plugin's extension is off is neither listed nor served.
+    host.switchedOff.add("test-tasks");
+    const tasksOff = await info(async () => host.views());
+    expect((tasksOff.chat as { id: string }[]).map((entry) => entry.id)).toEqual(["test.notes"]);
+    expect(tasksOff.capabilities.screens).toEqual({ v: 1, entries: [CHAT_INDEX_ID, ...served] });
+    host.switchedOff.clear();
 
     // A view whose feature is off is not listed, nor served; the switches say which are off.
     const mcpOff = await info(async () => host.views(), { features: { mcp: false } });
@@ -366,7 +415,7 @@ describe("plugin screens", () => {
     ]);
     expect(mcpOff.capabilities.screens).toEqual({
       v: 1,
-      entries: ["test.first", "test.menu", "test.counter"],
+      entries: [CHAT_INDEX_ID, ...served.slice(1), "test.tasks"],
     });
     expect(mcpOff.features).toEqual({ ...SERVER_FEATURE_DEFAULTS, mcp: false });
     delete menu.menuListed;
@@ -405,7 +454,7 @@ describe("plugin screens", () => {
       features: () => SERVER_FEATURE_PRESETS.all,
       workspaceExists: () => true,
     });
-    const ws = new FakeSocket();
+    const ws = new FakeScreensSocket();
     mux.handleWebSocket(ws as never);
     for (let n = 1; n <= 17; n++)
       ws.emit("message", Buffer.from(JSON.stringify(watch({ watch: `w${n}` }))), false);
@@ -797,6 +846,29 @@ describe("the view host", () => {
     expect(c.host.counter.stopped).toEqual([]);
   });
 
+  it("keeps an action an item named off the app's values once no item on the page shows it", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    // The jobs finish: no item on the page names `stop` any more.
+    c.host.counter.value = 100;
+    c.send({ type: "act", watch: "w1", call: "c0", action: "refresh" });
+    await vi.waitFor(() => expect(JSON.stringify(c.replica("w1"))).not.toContain('"id":"stop"'));
+    // An app holding the page from before sends Stop with values of its own, or with none.
+    const values = [{ field: "job", value: "someone-else" }];
+    c.send({ type: "act", watch: "w1", call: "c1", action: "stop", row: "job", values });
+    c.send({ type: "act", watch: "w1", call: "c2", action: "stop", values });
+    await vi.waitFor(() => expect(c.ws.sent.filter((m) => m.type === "result")).toHaveLength(3));
+    for (const call of ["c1", "c2"])
+      expect(c.ws.sent).toContainEqual({
+        type: "result",
+        call,
+        ok: false,
+        message: "That row has no such action.",
+      });
+    expect(c.host.counter.stopped).toEqual([]);
+  });
+
   it("shows one item's run as pending on that item alone, while others of its action stay", async () => {
     const c = await connect();
     c.send(counter);
@@ -978,5 +1050,227 @@ describe("the view host", () => {
     c.host.counter.changed?.();
     await c.settled("w1", counterPage(5, {}, "Count v4"));
     expect(c.ws.sent.filter((m) => m.type === "ended" || m.type === "failed")).toEqual([]);
+  });
+});
+
+describe("chat views", () => {
+  /** Stands for a durable chat's conversation: the views here only say whether they had one. */
+  const conversation = { conversationId: 7 } as unknown as ViewConversation;
+  const durable = (sessionId: string, runtime: "host" | "sandbox"): ViewSession => ({
+    target: { scope: "session", sessionId, conversation },
+    runtime,
+  });
+  /** Two durable chats, one in a sandbox workspace, and a Classic chat, which has no target. */
+  const chats = new Map<string, ViewSession>([
+    ["a", durable("a", "host")],
+    ["b", durable("b", "host")],
+    ["boxed", durable("boxed", "sandbox")],
+    ["classic", { runtime: "host" }],
+  ]);
+
+  /** A stream whose `session:<id>` scopes name `chats`, its notes, and the views by id. */
+  async function connectChats() {
+    const c = await connect();
+    serveViewSessions({
+      find: (id) => chats.get(id),
+      // A conversation's `api` names its chat here as the server's DurableSessionDoc does.
+      of: async (api) => (api as unknown as { sessionId?: string }).sessionId,
+    });
+    // As the server wires it: what views offer moved, so watches no longer offered end.
+    announceViewListings(() => c.mux.featuresChanged());
+    const notes = (globalThis as unknown as { notes: Map<string, string[]> }).notes;
+    const view = (id: string) =>
+      c.host
+        .views()
+        .views()
+        .find((hosted) => hosted.view.id === id)!.view;
+    return { ...c, notes, view };
+  }
+
+  const index = (chat: string, id = "i1") =>
+    watch({ watch: id, entry: CHAT_INDEX_ID, scope: `session:${chat}` });
+  /** A chat view's item on its chat's index: its summary, opening the view. */
+  const item = (view: string, chat: string, notes: number) => ({
+    kind: "item",
+    id: view,
+    title: view,
+    symbol: "list.bullet",
+    status: { text: `${notes} notes`, tone: "accent" },
+    link: `oppi://panel?session=${chat}&id=${view}`,
+  });
+  const indexPage = (...rows: object[]) => ({ title: "Chat", sections: [{ id: "views", rows }] });
+
+  it("refuses a chat the server does not have in words, and a scope a view does not serve", async () => {
+    const c = await connectChats();
+    c.send(index("nobody"));
+    c.send(watch({ watch: "w2", entry: "test.notes", scope: "server" }));
+    c.send(watch({ watch: "w3", entry: "test.first", scope: "session:a" }));
+    c.send(watch({ watch: "w4", entry: "test.notes", scope: "session:" }));
+    expect(await c.ended("i1")).toEqual({
+      type: "ended",
+      watch: "i1",
+      reason: "gone",
+      message: "No session nobody on this server.",
+    });
+    for (const id of ["w2", "w3", "w4"])
+      expect(await c.ended(id)).toEqual({ type: "ended", watch: id, reason: "unsupported" });
+  });
+
+  it("lists a chat's live views by order then id, from their summaries, each opening its view", async () => {
+    const c = await connectChats();
+    c.notes.set("test.notes|a", ["one", "two"]);
+    c.notes.set("test.tasks|a", ["three"]);
+    c.notes.set("test.notes|b", ["four"]);
+    c.send(index("a"));
+    c.send(index("b", "i2"));
+    // `tasks` sorts first by its order; each item opens its view in its own chat.
+    await c.settled("i1", indexPage(item("test.tasks", "a", 1), item("test.notes", "a", 2)));
+    // A view whose load answers nothing (no notes here) has no item.
+    await c.settled("i2", indexPage(item("test.notes", "b", 1)));
+    // Each view loaded for its chat, with that chat's conversation.
+    expect(c.host.chatLoads).toEqual(
+      expect.arrayContaining(["test.notes a conversation", "test.notes b conversation"]),
+    );
+
+    // The view's own page, in the chat it is for.
+    c.send(watch({ watch: "w1", entry: "test.notes", scope: "session:a" }));
+    await c.settled("w1", {
+      title: "test.notes",
+      summary: { title: "test.notes", status: { text: "2 notes", tone: "accent" } },
+      sections: [
+        {
+          id: "notes",
+          rows: [
+            { kind: "text", id: "n0", text: "one" },
+            { kind: "text", id: "n1", text: "two" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("draws the index again after an action, changed() for the chat, and a tool's changed(api)", async () => {
+    const c = await connectChats();
+    c.notes.set("test.notes|a", ["one"]);
+    c.send(index("a"));
+    c.send(index("b", "i2"));
+    await c.settled("i1", indexPage(item("test.notes", "a", 1)));
+    await c.settled("i2", indexPage());
+
+    // An action on the view's page shows on the chat's pill too.
+    c.send(watch({ watch: "w1", entry: "test.notes", scope: "session:a" }));
+    await vi.waitFor(() => expect(c.replica("w1")).toMatchObject({ title: "test.notes" }));
+    c.send({
+      type: "act",
+      watch: "w1",
+      call: "c1",
+      action: "add",
+      values: [{ field: "note", value: "two" }],
+    });
+    expect(await c.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
+    await c.settled("i1", indexPage(item("test.notes", "a", 2)));
+
+    // `changed` for one chat: a view that had nothing there now has an item; the other chat's
+    // index is not loaded again.
+    const loadsOfB = () => c.host.chatLoads.filter((line) => line.includes(" b ")).length;
+    const before = loadsOfB();
+    c.notes.set("test.tasks|a", ["three"]);
+    c.view("test.tasks").changed({ target: { scope: "session", sessionId: "a" } });
+    await c.settled("i1", indexPage(item("test.tasks", "a", 1), item("test.notes", "a", 2)));
+    expect(loadsOfB()).toBe(before);
+
+    // A tool's `api` names its chat through its conversation.
+    c.notes.set("test.notes|b", ["four"]);
+    c.view("test.notes").changed({ conversationId: 7, sessionId: "b" } as never);
+    await c.settled("i2", indexPage(item("test.notes", "b", 1)));
+
+    // Its load answers nothing again: the item goes.
+    c.notes.delete("test.tasks|a");
+    c.view("test.tasks").changed();
+    await c.settled("i1", indexPage(item("test.notes", "a", 2)));
+  });
+
+  it("offers a chat view only while its extension is on and allows the chat's runtime", async () => {
+    const c = await connectChats();
+    for (const chat of ["a", "boxed"]) {
+      c.notes.set(`test.tasks|${chat}`, ["one"]);
+      c.notes.set(`test.notes|${chat}`, ["two"]);
+    }
+    c.send(index("a"));
+    c.send(index("boxed", "i2"));
+    const both = indexPage(item("test.tasks", "a", 1), item("test.notes", "a", 1));
+    await c.settled("i1", both);
+    // `tasks` allows only host sessions: a sandbox chat lists the views-only plugin's alone.
+    await c.settled("i2", indexPage(item("test.notes", "boxed", 1)));
+    c.send(watch({ watch: "w1", entry: "test.tasks", scope: "session:boxed" }));
+    expect(await c.ended("w1")).toEqual({
+      type: "ended",
+      watch: "w1",
+      reason: "off",
+      message: "test-tasks does not run in sandbox sessions.",
+    });
+
+    // Switched off: gone from the index, and an open page of it ends in words.
+    c.send(watch({ watch: "w2", entry: "test.tasks", scope: "session:a" }));
+    await vi.waitFor(() => expect(c.replica("w2")).toMatchObject({ title: "test.tasks" }));
+    c.host.switchedOff.add("test-tasks");
+    viewSwitchesChanged();
+    await c.settled("i1", indexPage(item("test.notes", "a", 1)));
+    expect(await c.ended("w2")).toEqual({
+      type: "ended",
+      watch: "w2",
+      reason: "off",
+      message:
+        "test-tasks is turned off on this server: `oppi extensions enable test-tasks` turns it on.",
+    });
+
+    // On again: back on the index.
+    c.host.switchedOff.delete("test-tasks");
+    viewSwitchesChanged();
+    await c.settled("i1", both);
+  });
+
+  it("follows each chat view's own watch while the index is watched", async () => {
+    const c = await connectChats();
+    c.send(index("a"));
+    await c.settled("i1", indexPage());
+    // The index watches each of the chat's views at its first page, as the view's page would.
+    await vi.waitFor(() =>
+      expect([...c.host.chatWatches.keys()].sort()).toEqual([
+        "test.notes|a|list",
+        "test.tasks|a|list",
+      ]),
+    );
+    c.notes.set("test.notes|a", ["one"]);
+    c.host.chatWatches.get("test.notes|a|list")!();
+    await c.settled("i1", indexPage(item("test.notes", "a", 1)));
+
+    // Leaving the chat stops them.
+    c.send({ type: "unwatch", watch: "i1" });
+    await vi.waitFor(() => expect(c.host.chatWatches.size).toBe(0));
+  });
+
+  it("answers a Classic chat's index cleanly, with no views, and refuses its chat views in words", async () => {
+    const c = await connectChats();
+    // Even with state a view would show, a Classic chat has none of its chat views.
+    c.notes.set("test.notes|classic", ["one"]);
+    c.send(index("classic"));
+    c.send(watch({ watch: "w1", entry: "test.notes", scope: "session:classic" }));
+    await c.settled("i1", indexPage());
+    expect(await c.ended("w1")).toEqual({
+      type: "ended",
+      watch: "w1",
+      reason: "gone",
+      message: "Chat views need a durable session.",
+    });
+    // A pull draws the same empty index; no view was loaded or watched for that chat.
+    c.send({ type: "act", watch: "i1", call: "c1", action: "refresh" });
+    expect(await c.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
+    expect(c.replica("i1")).toEqual(indexPage());
+    expect(
+      c.ws.sent.filter((m) => m.type === "failed" || (m.type === "ended" && m.watch === "i1")),
+    ).toEqual([]);
+    expect(c.host.chatLoads.filter((line) => line.includes(" classic"))).toEqual([]);
+    expect([...c.host.chatWatches.keys()].filter((key) => key.includes("|classic|"))).toEqual([]);
   });
 });

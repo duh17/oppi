@@ -8,7 +8,7 @@ import { makeTempDir } from "./harness/temp-dir.js";
 // `oppi/v1` as an outside plugin author gets it: the server package installed under the name
 // `oppi` (`npm install --save-dev oppi@npm:oppi-server`), resolved through its `exports`, with
 // no path mapping. The shipped example plugins, copied out of the repository, must type-check
-// against it, and so must the panel example the docs print.
+// against it, and so must the view examples the docs print.
 
 const serverRoot = fileURLToPath(new URL("..", import.meta.url));
 const tsc = join(serverRoot, "node_modules", "@typescript", "native", "bin", "tsc");
@@ -76,9 +76,11 @@ describe("oppi/v1 published types", () => {
     // The view the plugin guide prints (docs/extensions/plugins.md, Views).
     const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "plugins.md"), "utf8");
     files["guide-view.ts"] = /## Views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    // And its chat view (Views, Chat views).
+    files["guide-chat-view.ts"] = /### Chat views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
-      'import { defineView, definePlugin, serverMenu, surface } from "oppi/v1";',
+      'import { chat, defineView, definePlugin, serverMenu, surface } from "oppi/v1";',
       'import { str } from "oppi/v1/schema";',
       "// @ts-expect-error a surface needs a view",
       'surface<{ n: number }>({ id: "x", title: "X" });',
@@ -89,6 +91,8 @@ describe("oppi/v1 published types", () => {
       'const view = defineView({ id: "x", title: "X", icon: "list.bullet", load: () => 1, page: (n) => ({ title: String(n), sections: [] }) });',
       "// @ts-expect-error a server-menu view has no workspace page",
       "serverMenu({ order: 1, workspace: true });",
+      "// @ts-expect-error a chat view opens in a drawer or a pane",
+      'chat({ opens: "sheet" });',
       "// @ts-expect-error a plugin without views needs its extension",
       "definePlugin({ views: undefined });",
       "definePlugin({ views: [view] });",

@@ -39,7 +39,11 @@ import { FileLiveActivityStateStore, liveActivityStatePath } from "./live-activi
 import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-marker.js";
 import { AgentScheduleRunner } from "./agent-schedule-runner.js";
 import { intervalFromEnv, ServerResourceSampler } from "./server-resource-sampler.js";
-import { announceViewListings, viewListingsMayHaveChanged } from "./plugin-views.js";
+import {
+  announceViewListings,
+  serveViewSessions,
+  viewListingsMayHaveChanged,
+} from "./plugin-views.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { serveUsageToPlugins } from "./server-stats.js";
 import { HostResourceProbe } from "./host-resource-probe.js";
@@ -1090,7 +1094,14 @@ export class Server {
     // A view's `listedWhen` may read any setting: each save re-checks the listings, and apps hear
     // when the listed set changed, as for a feature switch.
     onSettingApplied(viewListingsMayHaveChanged);
-    announceViewListings(() => this.appEventStreamMux.emitFeaturesChanged());
+    // What views offer moved (a listing, an extension switch): apps read `/server/info` again,
+    // and watches of a view no longer offered end.
+    announceViewListings(() => {
+      this.appEventStreamMux.emitFeaturesChanged();
+      this.screensStreamMux.featuresChanged();
+    });
+    // A chat view's `session:<id>` scope reads the server's sessions.
+    serveViewSessions(this.sessions.viewSessions());
 
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({

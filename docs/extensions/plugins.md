@@ -34,8 +34,8 @@ Oppi ships five example plugins, off until you turn one on with `oppi extensions
 |---|---|
 | [`example-release-notes`](https://github.com/duh17/oppi/tree/main/server/plugins/example-release-notes) | A tool that runs a command in the session's environment |
 | [`example-bookmarks`](https://github.com/duh17/oppi/tree/main/server/plugins/example-bookmarks) | Two tools that keep state in a durable document |
-| [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | A panel with a pill, a drawer, and a button that saves ([A panel plugin](native-ui.md#a-panel-plugin)) |
-| [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A panel of [tiles](native-ui.md#tiles), drawn by a hook |
+| [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | A [chat view](#chat-views): a pill, a drawer, and a Done button that saves to a conversation document |
+| [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A [chat view](#chat-views) of tiles that open the chat's files and subagents, drawn again by a hook |
 | [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Three [data sources](data-sources.md) a document charts, maps or plays: rows, a map and a track |
 
 To start from one, copy its folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and any document `kind`. A copy that keeps a built-in's names fails to load.
@@ -191,10 +191,11 @@ const board = defineView({
 export default definePlugin({ views: [board] });
 ```
 
-- `placement` lists the view: `sidebar({ order })`, `settings({ order, topic })` (Server Settings, and with `workspace: true` Workspace Settings too), or `serverMenu({ order, listedWhen })`, the host pill's menu, beside Model Providers and Server Settings. `feature` hides a sidebar or Settings view while that switch in **Server Settings → Features** is off; `listedWhen` lists a server-menu view only while it answers true: the server checks it again after every saved server setting, and when it reads any other state, call `view.changed()` as that state moves. Without a placement, only a link opens the view.
-- The app opens the page `list` first. `load(at, previous)` reads what a page shows; `at.page` is the path a row opened and `at.target` the server or one workspace. `page(state, at)` turns it into the page, and must not read anything else.
-- The host shows the page loading while its first `load` runs, and draws it again after each action, on a pull to refresh, and when `watch(at, changed)` calls `changed` or plugin code calls `view.changed()`. A throw from `load` or `page` shows the page as failed with Retry, and the server log names the plugin.
-- An action's `run` gets the tapped row's values and the page's last state. Throw `ViewError` to refuse in words; return `{ nav: { kind: "pop" } }` to close the page. A button that names an action takes its title, `role` and `confirm` where it sets none, and shows `pending` while it runs.
+- `placement` lists the view: `sidebar({ order })`, `settings({ order, topic })` (Server Settings, and with `workspace: true` Workspace Settings too), `serverMenu({ order, listedWhen })`, the host pill's menu, beside Model Providers and Server Settings, or `chat({ order, opens, size })`, by each chat's composer ([below](#chat-views)). `feature` hides a sidebar or Settings view while that switch in **Server Settings → Features** is off; `listedWhen` lists a server-menu view only while it answers true: the server checks it again after every saved server setting, and when it reads any other state, call `view.changed()` as that state moves. Without a placement, only a link opens the view.
+- A view is offered while its plugin's extension is on: `oppi extensions disable <name>` hides its views with its tools and data sources. A plugin that offers only views has no switch and is always on.
+- The app opens the page `list` first. `load(at, previous, context)` reads what a page shows; `at.page` is the path a row opened and `at.target` the server, one workspace, or one chat. `context` ends when nobody watches the page. `page(state, at)` turns it into the page, and must not read anything else.
+- The host shows the page loading while its first `load` runs, and draws it again after each action, on a pull to refresh, and when `watch(at, changed, context)` calls `changed` or plugin code calls `view.changed()`. A throw from `load` or `page` shows the page as failed with Retry, and the server log names the plugin.
+- An action's `run(input, on, context)` gets the tapped row's values and the page's last state. Throw `ViewError` to refuse in words; return `{ nav: { kind: "pop" } }` to close the page. A button that names an action takes its title, `role` and `confirm` where it sets none, and shows `pending` while it runs. Its `context` is not the page's: leaving the page does not cancel the change.
 - `oppi view show <id>` prints a view's page as text.
 
 ### Rows for running work
@@ -235,14 +236,108 @@ actions: {
 
 | Field | Where | What the app does |
 |---|---|---|
-| `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }`. Not drawn yet; `oppi view show` prints it under the title. |
+| `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }`. A [chat view](#chat-views)'s pill is made from it; `oppi view show` prints it under the title. |
 | `since` | item | Counts up from it (epoch milliseconds) while the page is on screen. |
 | `progress` | item | A bar, 0 to 1. Nothing spins or animates. |
-| `action` | item | A small button at the row's end, red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app, and runs an action an item names only for such an item. `pending` shows on the tapped row alone. |
+| `action` | item | A small button at the row's end, red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app. Once an item on a page has named an action, that action runs only for an item on the page that names it, with that row's values, until the page closes, even after no item shows it. `pending` shows on the tapped row alone. |
 | `detail` | item | Rows behind a chevron, opened in place. Detail rows count toward their section's 200 and carry no `detail` of their own. |
 | `link` | item | An `oppi://` link, opened as a link in a chat opens. An item opens one of `push`, `url`, `file` or `link`. |
 | `collapsed` | section | The section opens folded; its header folds and unfolds it, and the app keeps the person's choice while the page is open. |
 | `tiles` | row kind | Places drawn as the Pinned screen draws pins: `items: { id, link, title?, subtitle? }[]`, each link one a pin could name (a file, a folder, a session, a stream), without `server=`. An older Oppi shows the tiles' titles as text. |
+
+### Chat views
+
+A chat view is about one chat. With `placement: chat()`, each chat lists it by its composer as a pill, made from the page's `summary`, while its `load` answers for that chat; a tap opens it in a drawer, or with `opens: "pane"` in a pane beside the chat (`size`: `narrow`, `regular` or `wide`). `order` sorts a chat's pills, then their ids. The core of [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board):
+
+```ts
+import { chat, defineDoc, defineExtension, definePlugin, defineTool, defineView, ViewError } from "oppi/v1";
+import { obj, str } from "oppi/v1/schema";
+
+type Board = { items: { id: string; title: string; done: boolean }[] };
+const BoardDoc = defineDoc<Board>({
+  kind: "acme.board",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "current",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+const board = defineView<Board>({
+  id: "acme.board",
+  title: "Board",
+  icon: "list.bullet",
+  placement: chat(),
+  // No items: no view, so the chat shows no pill.
+  load: async ({ target }, _previous, context) => {
+    const conversation = target.scope === "session" ? target.conversation : undefined;
+    if (!conversation) return undefined;
+    const saved = await conversation.snapshot(BoardDoc, conversation.conversationId, context);
+    return saved && saved.items.length > 0 ? saved : undefined;
+  },
+  actions: {
+    done: {
+      title: "Done",
+      pending: "Saving…",
+      run: async ({ values }, { at }, context) => {
+        const conversation = at.target.scope === "session" ? at.target.conversation : undefined;
+        if (!conversation) throw new ViewError("This chat has no board.");
+        await conversation.commit(async (tx) => {
+          const item = (await tx.doc(BoardDoc, conversation.conversationId)).items.find((i) => i.id === values.item);
+          if (item) item.done = true;
+        }, context);
+      }, // the host loads and draws the page, and the pill, again
+    },
+  },
+  page: ({ items }) => {
+    const open = items.filter((item) => !item.done).length;
+    return {
+      title: "Board",
+      summary: { title: "Board", status: { text: `${open} open`, tone: open > 0 ? "accent" : "success" } },
+      sections: [
+        {
+          id: "items",
+          rows: items.map((item) => ({
+            kind: "item" as const,
+            id: item.id,
+            title: item.title,
+            ...(item.done
+              ? { status: { text: "Done", tone: "success" as const } }
+              : { action: { id: "done", values: { item: item.id } } }),
+          })),
+        },
+      ],
+    };
+  },
+});
+
+const add = defineTool({
+  name: "acme_board_add",
+  description: "Add an item to the board of this chat.",
+  parameters: obj({ title: str() }),
+  async execute(args, api, context) {
+    await api.commit(async (tx) => {
+      const saved = await tx.doc(BoardDoc, api.conversationId);
+      saved.items.push({ id: `item-${saved.items.length + 1}`, title: args.title, done: false });
+    }, context);
+    board.changed(api); // this chat's board and pill draw again
+    return { output: [{ type: "text", text: `Added "${args.title}".` }] };
+  },
+});
+
+export default definePlugin({
+  extension: defineExtension({ name: "acme-board", runtimes: ["host", "sandbox"], tools: [add] }),
+  views: [board],
+});
+```
+
+- **Chat views need a durable session:** their state lives in its conversation, so a Classic chat has none.
+- **The target is the chat:** `{ scope: "session", sessionId, conversation }`. `conversation` reads (`snapshot`) and commits on the chat's conversation, as a tool's `api` does; pass it where an `oppiHost()` call takes `api`.
+- **Drawn from saved state.** The host loads and draws the page whenever someone looks, after each of its actions, and when the view's `watch` or `view.changed()` says so; the chat's pill follows. A tool, hook or task passes its `api` (`board.changed(api)`) to draw that chat's. Nothing is published or restored, so a chat view comes back after a server restart as it was.
+- **Its switch.** A chat view shows while its plugin's extension is on and lists the chat's runtime in `runtimes`: a chat in a sandbox workspace runs `sandbox`. It does not wait for a session to select the extension.
+- `oppi view show oppi.chat --scope session:<id>` prints a chat's pills, and `oppi view show <view id> --scope session:<id>` one view. A unique prefix of the session id works too.
+- The chat draws its pills from its index, a page the server serves per chat; an app from before chat views shows none.
 
 ## Stream a tool's work live
 

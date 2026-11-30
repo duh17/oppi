@@ -2,6 +2,6 @@
   "name": "oppi-example-shelf",
   "version": "0.0.0",
   "private": true,
-  "description": "Oppi example plugin (off by default): a shelf panel of tiles that open the files and subagents of the chat.",
+  "description": "Oppi example plugin (off by default): a shelf chat view of tiles that open the files and subagents of the chat.",
   "type": "module"
 }
