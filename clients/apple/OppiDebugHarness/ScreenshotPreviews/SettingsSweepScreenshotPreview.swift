@@ -31,6 +31,8 @@ import UIKit
 /// `agents-pi` serve them too. `SCREENSHOT_SWEEP_SHOWS_WRITES=1` shows the
 /// last write the fixture server received (`settingsSweep.lastWrite`);
 /// `SCREENSHOT_SWEEP_WRITE_DELAY=<seconds>` holds each write's answer that long.
+/// `mac-server-off`, `mac-server-on`, `mac-server-approval`, `mac-server-cli`:
+/// Settings › Server on This Mac in each state.
 /// `SCREENSHOT_COLOR_SCHEME=dark|light|oled|night|custom:Paper` selects that theme.
 final class SettingsSweepPreviewController: PreviewRootController {
     // The fixtures the pages read, held as long as the preview the way the
@@ -622,9 +624,28 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 prepare: { _ = try? await client.serverInfo() },
                 content: { skillFilePage() }
             )
+        case "mac-server-off", "mac-server-on", "mac-server-approval", "mac-server-cli":
+            // Settings › Server on This Mac over a login item in each state macOS reports.
+            let status: LoginAgentStatus = switch page {
+            case "mac-server-on", "mac-server-cli": .enabled
+            case "mac-server-approval": .requiresApproval
+            default: .notRegistered
+            }
+            let agent = BundledServerAgent(
+                registration: PreviewLoginAgent(status: status),
+                cliInstalled: { page == "mac-server-cli" }
+            )
+            return stack { MacServerSettingsViewController(agent: agent) }
         default:
             return PreviewHost.unknownScreen("Unknown SCREENSHOT_SWEEP_PAGE \(page)")
         }
+    }
+
+    /// A login item that stays in the state the page asked for.
+    private struct PreviewLoginAgent: LoginAgentRegistration {
+        let status: LoginAgentStatus
+        func register() throws {}
+        func unregister() throws {}
     }
 
     // MARK: - Fixtures

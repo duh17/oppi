@@ -22,6 +22,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 
 | Page | What it sets |
 |---|---|
+| **Server on This Mac** | Mac only, under the paired servers: runs the app's own server as a login item, or says the `oppi server install` server is in use ([Keep it running](onboarding.md#keep-it-running)) |
 | **General** | **Haptic Feedback**, **Keep Awake After Activity**, and **Open Links** (Oppi's in-app browser or your default browser) |
 | **Appearance** | The theme: Dark, OLED, Light, Night, or a [custom theme](themes.md), chosen by hand or following iOS light and dark. **Pi Icon** is **Color** or **Monochrome**. |
 | **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, and **Monospaced Messages** |

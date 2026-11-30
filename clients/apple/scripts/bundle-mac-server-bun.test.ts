@@ -3,18 +3,19 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  LAUNCHER_IDENTIFIER,
   PINNED_BUN_VERSION,
   SERVER_WORKER_IDENTIFIER,
   assertPinnedBunMatchesServer,
   bundledBunPath,
   bunReleaseZipUrl,
-  codesignArgs,
   downloadVerifiedZip,
-  machOSigningOrder,
+  helpersCodesignCommands,
   pruneToArm64,
   readMachO,
   serverBunEntitlementsPlist,
   sha256Hex,
+  signingFromXcode,
   stageBundledBun,
 } from "./bundle-mac-server-bun";
 
@@ -51,42 +52,84 @@ function put(path: string, bytes: Buffer | string): string {
 }
 
 describe("signing", () => {
-  test("only bun carries the worker identifier and entitlements, never Oppi's DR", () => {
-    expect(SERVER_WORKER_IDENTIFIER).toBe("dev.chenda.Oppi.server");
-    const worker = codesignArgs({
-      identity: "Developer ID Application: Example (TEAMID)",
-      path: "/tmp/Oppi.app/Contents/Helpers/bun",
-      entitlementsPath: "/tmp/Oppi.server.entitlements",
-    });
-    expect(worker.slice(0, 5)).toEqual(["codesign", "--force", "--options", "runtime", "--timestamp"]);
-    expect(worker[worker.indexOf("--identifier") + 1]).toBe("dev.chenda.Oppi.server");
-    expect(worker[worker.indexOf("--entitlements") + 1]).toBe("/tmp/Oppi.server.entitlements");
-    expect(worker.at(-1)).toBe("/tmp/Oppi.app/Contents/Helpers/bun");
-    expect(worker).not.toContain("--requirements");
+  const developerID = { identity: "Developer ID Application: Example (ABCDE12345)", team: "ABCDE12345", timestamp: true };
 
-    const addon = codesignArgs({ identity: "X", path: "/tmp/a.node" });
-    expect(addon).not.toContain("--identifier");
-    expect(addon).not.toContain("--entitlements");
-    expect(addon).toContain("runtime");
+  function helpersApp(): { app: string; bun: string; launcher: string; addon: string; tool: string } {
+    const app = join(dir, "Oppi.app");
+    const helpers = join(app, "Contents/Helpers");
+    const server = join(app, "Contents/Resources/server");
+    const paths = {
+      app,
+      bun: put(join(helpers, "bun"), thinMachO(ARM64)),
+      launcher: put(join(helpers, "oppi-server"), thinMachO(ARM64)),
+      addon: put(join(server, "node_modules/a/build/Release/a.node"), thinMachO(ARM64)),
+      tool: put(join(server, "node_modules/b/bin/tool"), thinMachO(ARM64)),
+    };
+    put(join(server, "dist/src/cli.js"), "#!/usr/bin/env node\n");
+    put(join(app, "Contents/Resources/Assets.car"), "not code");
+    return paths;
+  }
+
+  function flag(args: string[], name: string): string | undefined {
+    const index = args.indexOf(name);
+    return index === -1 ? undefined : args[index + 1];
+  }
+
+  // A privacy grant (Full Disk Access) is kept for code that satisfies the requirement it
+  // was given to: identifier and team survive a new build and another certificate of the team.
+  test("bun and the launcher are signed to identifier-and-team requirements; only bun gets entitlements", () => {
+    const { app, bun, launcher, addon, tool } = helpersApp();
+    const commands = helpersCodesignCommands(app, developerID, "/tmp/server.entitlements");
+
+    expect(commands.map((args) => args.at(-1))).toEqual([addon, tool, bun, launcher]);
+    const byPath = new Map(commands.map((args) => [args.at(-1), args]));
+    const bunArgs = byPath.get(bun)!;
+    expect(flag(bunArgs, "--identifier")).toBe(SERVER_WORKER_IDENTIFIER);
+    expect(flag(bunArgs, "--requirements")).toBe(
+      `=designated => identifier "${SERVER_WORKER_IDENTIFIER}" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"`,
+    );
+    expect(flag(bunArgs, "--entitlements")).toBe("/tmp/server.entitlements");
+
+    const launcherArgs = byPath.get(launcher)!;
+    expect(flag(launcherArgs, "--identifier")).toBe(LAUNCHER_IDENTIFIER);
+    expect(flag(launcherArgs, "--requirements")).toContain(`identifier "${LAUNCHER_IDENTIFIER}"`);
+    expect(launcherArgs).not.toContain("--entitlements");
+
+    for (const args of [byPath.get(addon)!, byPath.get(tool)!]) {
+      expect(args).not.toContain("--identifier");
+      expect(args).not.toContain("--entitlements");
+      expect(args).toContain("--preserve-metadata=entitlements");
+    }
+    for (const args of commands) {
+      expect(args.slice(0, 5)).toEqual(["codesign", "--force", "--options", "runtime", "--timestamp"]);
+    }
+  });
+
+  test("Xcode's identity: Developer ID gets a timestamp, development does not, ad hoc names no team", () => {
+    const base = { CODE_SIGNING_ALLOWED: "YES", DEVELOPMENT_TEAM: "ABCDE12345" };
+    expect(
+      signingFromXcode({ ...base, EXPANDED_CODE_SIGN_IDENTITY: "AA", EXPANDED_CODE_SIGN_IDENTITY_NAME: "Developer ID Application: X (ABCDE12345)" }),
+    ).toEqual({ identity: "AA", team: "ABCDE12345", timestamp: true });
+    expect(
+      signingFromXcode({ ...base, EXPANDED_CODE_SIGN_IDENTITY: "BB", EXPANDED_CODE_SIGN_IDENTITY_NAME: "Apple Development: X (P1)" }),
+    ).toEqual({ identity: "BB", team: "ABCDE12345", timestamp: false });
+    expect(signingFromXcode({ ...base, EXPANDED_CODE_SIGN_IDENTITY: "-" })).toEqual({ identity: "-", timestamp: false });
+    expect(signingFromXcode({ ...base, CODE_SIGNING_ALLOWED: "NO", EXPANDED_CODE_SIGN_IDENTITY: "BB" })).toBeNull();
+    expect(() => signingFromXcode({ EXPANDED_CODE_SIGN_IDENTITY: "BB" })).toThrow(/DEVELOPMENT_TEAM/);
+
+    const { app } = helpersApp();
+    const adHoc = helpersCodesignCommands(app, { identity: "-", timestamp: false }, "/tmp/e");
+    expect(adHoc.flat()).not.toContain("--requirements");
   });
 
   test("worker entitlements allow the JIT and are not Oppi's GUI entitlements", () => {
     const xml = serverBunEntitlementsPlist();
     expect(xml).toContain("com.apple.security.cs.allow-jit");
+    expect(xml).toContain("com.apple.security.cs.disable-library-validation");
     expect(xml).not.toContain("com.apple.security.device.audio-input");
     expect(xml).not.toContain("com.apple.security.app-sandbox");
   });
 
-  test("lists every Mach-O under Contents/Helpers inside-out, bun last", () => {
-    const app = join(dir, "Oppi.app");
-    const helpers = join(app, "Contents/Helpers");
-    const bun = put(join(helpers, "bun"), thinMachO(ARM64));
-    const addon = put(join(helpers, "server/node_modules/a/build/Release/a.node"), thinMachO(ARM64));
-    const tool = put(join(helpers, "server/node_modules/b/bin/tool"), thinMachO(ARM64));
-    put(join(helpers, "server/dist/src/cli.js"), "#!/usr/bin/env node\n");
-
-    expect(machOSigningOrder(app)).toEqual([addon, tool, bun]);
-  });
 });
 
 describe("arm64 pruning", () => {

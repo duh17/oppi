@@ -36,6 +36,23 @@ enum PreviewHost {
         host.view.addSubview(HarnessLaunchReset.markerView(
             id: "screenshot.ready", value: "ready", tag: screenshotReadyTag
         ))
+        if let path = ProcessInfo.processInfo.environment["SCREENSHOT_WINDOW_PNG"] {
+            writeWindowPNG(of: host, to: path)
+        }
+    }
+
+    /// `SCREENSHOT_WINDOW_PNG=<path>`: the preview's window, drawn by the app itself a
+    /// second after it is ready, as a PNG. A Mac capture tool needs Screen Recording; this
+    /// needs nothing, and leaves out the title bar AppKit draws.
+    private static func writeWindowPNG(of host: UIViewController, to path: String) {
+        Task { @MainActor [weak host] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let window = host?.view.window else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try? image.pngData()?.write(to: URL(filePath: path), options: .atomic)
+        }
     }
 
     /// Publishes `root` as the window's app root, for UIKit code anywhere in the

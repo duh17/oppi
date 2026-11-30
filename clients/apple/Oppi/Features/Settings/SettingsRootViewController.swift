@@ -24,6 +24,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     enum Item: Hashable, Sendable {
         case server(String)
         case addServer
+        /// The Mac app's own server (`BundledServerAgent`), where the app carries one.
+        case macServer
         case general, appearance, text, editor, chat, sessions, panes, voice, tailscale
         case sshTerminal, privacy, experiments, storage
     }
@@ -95,6 +97,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
                 .servers,
                 header: String(localized: "Servers"),
                 items: serverStore.servers.map { .server($0.id) } + [.addServer]
+                    + (BundledServerAgent.current == nil ? [] : [.macServer])
             ),
             ListSection(.pages, items: Self.pages.filter { $0 != .panes || showsPanes }),
         ]
@@ -136,6 +139,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             return AnyHashable(AppPreferences.Voice.engineMode.label)
         case .tailscale:
             return AnyHashable(tailscaleSummary)
+        case .macServer:
+            return AnyHashable(macServerSummary)
         case .experiments:
             return AnyHashable(experimentsSummary)
         case .storage:
@@ -210,6 +215,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: ""
         case .addServer: String(localized: "Add Server")
+        case .macServer: String(localized: "Server on This Mac")
         case .general: String(localized: "General")
         case .appearance: String(localized: "Appearance")
         case .text: String(localized: "Text")
@@ -230,6 +236,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: "desktopcomputer"
         case .addServer: "plus"
+        case .macServer: "server.rack"
         case .general: "gearshape"
         case .appearance: "paintpalette"
         case .text: "textformat.size"
@@ -257,6 +264,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .editor: CodeEditorPreferences.shared.keybindings.label
         case .voice: AppPreferences.Voice.engineMode.label
         case .tailscale: tailscaleSummary
+        case .macServer: macServerSummary
         case .experiments: experimentsSummary
         case .storage: cacheSizeText
         default: nil
@@ -267,6 +275,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .server: "settings.server"
         case .addServer: "settings.addServer"
+        case .macServer: "settings.row.macServer"
         case .general: "settings.row.general"
         case .appearance: "settings.row.appearance"
         case .text: "settings.row.text"
@@ -301,6 +310,10 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         TailnetSettingsViewController.statusLabel(TailnetNodeController.shared.state)
     }
 
+    private var macServerSummary: String {
+        BundledServerAgent.current.map { MacServerSettingsViewController.statusLabel($0.state) } ?? ""
+    }
+
     private var experimentsSummary: String {
         let count = SettingsExperimentsViewController.enabledCount()
         return "\(count) on"
@@ -313,6 +326,10 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         switch item {
         case .addServer:
             presentAddServer()
+        case .macServer:
+            if let agent = BundledServerAgent.current {
+                Router.push(MacServerSettingsViewController(agent: agent), from: self)
+            }
         case .general:
             Router.push(SettingsGeneralViewController(root: root), from: self)
         case .appearance:

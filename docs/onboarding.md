@@ -94,6 +94,7 @@ oppi server uninstall  # the service only
 ```
 
 - **macOS:** the LaunchAgent `dev.chaosdonkey.oppi` starts Oppi at login and restarts it after a crash. Logs go to `~/.config/oppi/server.log`; finished days are kept beside it for 14 days.
+- **Oppi on the Mac:** the Mac app carries its own server. **Settings → Server on This Mac → Turn On** adds it to **System Settings → General → Login Items**, where it starts at login and keeps running after you quit the app; it uses the same `~/.config/oppi` data and log. If macOS shows **Needs Approval**, choose **Open Login Items** and turn Oppi on there. One server runs per Mac: while `oppi server install` has set up the LaunchAgent above, the page shows **CLI Server Installed** and the app uses that server. To move to the app's server, run `oppi server uninstall`, then **Turn On**. Grant **Full Disk Access** to `Oppi.app/Contents/Helpers/bun` once if sessions need protected folders such as the Photos library; the grant lasts across app updates installed at the same place.
 - **Linux:** the systemd user service restarts Oppi after a crash. Logs: `journalctl --user -u oppi`. The installer turns on lingering (`loginctl enable-linger`) so Oppi runs after you log out. If that needs an admin, the installer says so, and Oppi stops when your last session ends until someone runs `sudo loginctl enable-linger <user>`.
 - **No systemd** (most containers): the installer starts `oppi serve` in the background and logs to `~/.oppi/serve.log`. Run `oppi serve` under your own supervisor to keep it running.
 
