@@ -329,6 +329,8 @@ export interface ScreenSidebarEntry {
    */
   opens?: "drawer" | "pane";
   size?: "narrow" | "regular" | "wide";
+  /** A chat view's: its drawer's menu offers Pin. Sent only when set; absent is off. */
+  pinnable?: true;
 }
 
 // ---------------------------------------------------------------------------------------------

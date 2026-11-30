@@ -72,8 +72,9 @@ extension ChatViewController {
     }
 
     /// The drawer's menu, read when it opens: Open in Side Pane where the chat has one (Open Full
-    /// Screen where it has not), then Pin or Unpin the view's link, where the server keeps pins.
-    private func chatViewMenuItems(_ pill: ChatViewPill) -> [UIMenuElement] {
+    /// Screen where it has not), then Pin or Unpin the view's link where the server keeps pins and
+    /// lists the view `pinnable`. A pin made before still opens the view from Pinned.
+    func chatViewMenuItems(_ pill: ChatViewPill) -> [UIMenuElement] {
         let beside = opensPanelsBeside
         let open = UIAction(
             title: beside ? String(localized: "Open in Side Pane") : String(localized: "Open Full Screen"),
@@ -86,7 +87,7 @@ extension ChatViewController {
         }
         open.accessibilityIdentifier = beside ? "chatView.menu.openInPane" : "chatView.menu.fullScreen"
         var items: [UIMenuElement] = [open]
-        if connection.pinsAvailable, let api = connection.apiClient {
+        if connection.pinsAvailable, chatViewListing(pill.id)?.pinnable == true, let api = connection.apiClient {
             items.append(PinMenu.toggle(
                 route: pill.route(sessionId: sessionId),
                 identifiers: ("chatView.menu.pin", "chatView.menu.unpin"),

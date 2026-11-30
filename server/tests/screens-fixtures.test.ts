@@ -53,10 +53,12 @@ describe("plugin screens protocol fixture", () => {
         },
       })),
     );
-    // Each listed chat view says what it opens in.
-    expect(serverInfo.chat.map(({ at, opens, size }) => ({ at, opens, size }))).toEqual([
-      { at: "chat", opens: "drawer", size: "regular" },
-      { at: "chat", opens: "pane", size: "regular" },
+    // Each listed chat view says what it opens in, and the board alone offers Pin.
+    expect(
+      serverInfo.chat.map(({ at, opens, size, pinnable }) => ({ at, opens, size, pinnable })),
+    ).toEqual([
+      { at: "chat", opens: "drawer", size: "regular", pinnable: true },
+      { at: "chat", opens: "pane", size: "regular", pinnable: undefined },
     ]);
   });
 

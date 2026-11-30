@@ -148,7 +148,7 @@ export default definePlugin({ views: [view] });
  * A chat view: each chat's notes by `<view id>|<session id>` (`globalThis.notes`), so it needs no
  * conversation and works in a Classic chat; a chat without notes has no view. Its summary counts the notes;
  * `add` adds the value it is sent. With `extension`, its plugin has that switch and allows only
- * the host runtime. It records each chat it loads for, and whether it had a conversation
+ * the host runtime, and its view opens in a wide pane and is pinnable. It records each chat it loads for, and whether it had a conversation
  * (`globalThis.chatLoads`), and each page it watches, by `<key>|<page>`, with its `changed`
  * (`globalThis.chatWatches`).
  */
@@ -160,7 +160,7 @@ const key = (target) => ${JSON.stringify(id)} + "|" + target.sessionId;
 const of = (target) => notes().get(key(target));
 const view = defineView({
   id: ${JSON.stringify(id)}, title: ${JSON.stringify(id)}, icon: "list.bullet",
-  placement: chat({ order: ${order}${extension ? ', opens: "pane", size: "wide"' : ""} }),
+  placement: chat({ order: ${order}${extension ? ', opens: "pane", size: "wide", pinnable: true' : ""} }),
   load: ({ target }) => {
     globalThis.chatLoads.push(${JSON.stringify(id)} + " " + target.sessionId + (target.conversation ? " conversation" : ""));
     return of(target)?.length ? { words: [...of(target)] } : undefined;
@@ -368,7 +368,8 @@ describe("plugin screens", () => {
     ]);
     // The server menu's view is never in `sidebar`, which an older app lists whole; while its
     // `listedWhen` says no it is in no list, but the stream still serves it. Chat views are apart
-    // too, by order, each saying what it opens in; the chat index leads what the stream serves.
+    // too, by order, each saying what it opens in, and `pinnable` only where the view opts in; the
+    // chat index leads what the stream serves.
     expect(loaded.serverMenu).toEqual([]);
     const chatEntry = { icon: "list.bullet", scopes: ["session"], at: "chat" };
     expect(loaded.chat).toEqual([
@@ -379,6 +380,7 @@ describe("plugin screens", () => {
         order: 10,
         opens: "pane",
         size: "wide",
+        pinnable: true,
       },
       {
         id: "test.notes",
@@ -389,6 +391,8 @@ describe("plugin screens", () => {
         size: "regular",
       },
     ]);
+    // Off by default: the entry leaves the field out, which an app reads as no Pin.
+    expect(loaded.chat[1]).not.toHaveProperty("pinnable");
     const served = ["test.things", "test.first", "test.menu", "test.counter", "test.notes"];
     expect(loaded.capabilities.screens).toEqual({
       v: 1,

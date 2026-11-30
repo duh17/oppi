@@ -59,7 +59,7 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * behind a disclosure, a collapsed section, and a `tiles` row. Every row kind appears. Chat views:
  * `chatIndex` names the index a chat watches (`oppi.chat` in `session:<id>`), whose items open
  * their view by `link`, with its watch and a worded refusal; `pages.chatIndex` is one chat's, over `pages.board` and `pages.shelf`, the
- * example plugins' real pages; `serverInfo.chat` says what each opens in. Pages are as
+ * example plugins' real pages; `serverInfo.chat` says what each opens in and whether it offers Pin. Pages are as
  * the stream sends them: only `tiles` carries a computed `fallback`. `newer` is what a newer server sends this app: rows of kinds
  * this vocabulary lacks, each with the floor that server sends, which this server's writer would
  * refuse, beside a row whose author wrote its own fallback.

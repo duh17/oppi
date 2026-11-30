@@ -192,7 +192,7 @@ const board = defineView({
 export default definePlugin({ views: [board] });
 ```
 
-- `placement` lists the view: `sidebar({ order })`, `settings({ order, topic })` (Server Settings, and with `workspace: true` Workspace Settings too), `serverMenu({ order, listedWhen })`, the host pill's menu, beside Model Providers and Server Settings, or `chat({ order, opens, size })`, by each chat's composer ([below](#chat-views)). `feature` hides a sidebar or Settings view while that switch in **Server Settings → Features** is off; `listedWhen` lists a server-menu view only while it answers true: the server checks it again after every saved server setting, and when it reads any other state, call `view.changed()` as that state moves. Without a placement, only a link opens the view.
+- `placement` lists the view: `sidebar({ order })`, `settings({ order, topic })` (Server Settings, and with `workspace: true` Workspace Settings too), `serverMenu({ order, listedWhen })`, the host pill's menu, beside Model Providers and Server Settings, or `chat({ order, opens, size, pinnable })`, by each chat's composer ([below](#chat-views)). `feature` hides a sidebar or Settings view while that switch in **Server Settings → Features** is off; `listedWhen` lists a server-menu view only while it answers true: the server checks it again after every saved server setting, and when it reads any other state, call `view.changed()` as that state moves. Without a placement, only a link opens the view.
 - A view is offered while its plugin's extension is on: `oppi extensions disable <name>` hides its views with its tools and data sources. A plugin that offers only views has no switch and is always on.
 - The app opens the page `list` first. `load(at, previous, context)` reads what a page shows; `at.page` is the path a row opened and `at.target` the server, one workspace, or one chat. `context` ends when nobody watches the page. `page(state, at)` turns it into the page, and must not read anything else.
 - The host shows the page loading while its first `load` runs, and draws it again after each action, on a pull to refresh, and when `watch(at, changed, context)` calls `changed` or plugin code calls `view.changed()`. A throw from `load` or `page` shows the page as failed with Retry, and the server log names the plugin.
@@ -282,7 +282,7 @@ actions: {
 
 ### Chat views
 
-A chat view is about one chat. With `placement: chat()`, each chat lists it by its composer as a pill, made from the page's `summary`, while its `load` answers for that chat; a tap opens it in a drawer, or with `opens: "pane"` in a pane beside the chat (`size`: `narrow`, `regular` or `wide`). `order` sorts a chat's pills, then their ids. The core of [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board):
+A chat view is about one chat. With `placement: chat()`, each chat lists it by its composer as a pill, made from the page's `summary`, while its `load` answers for that chat; a tap opens it in a drawer, or with `opens: "pane"` in a pane beside the chat (`size`: `narrow`, `regular` or `wide`). `order` sorts a chat's pills, then their ids. `pinnable: true` lets the person pin the view from its drawer; leave it off for a view that only matters inside its chat, such as a list of the chat's jobs. The core of [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board):
 
 ```ts
 import { chat, defineDoc, defineExtension, definePlugin, defineTool, defineView, ViewError } from "oppi/v1";
@@ -303,7 +303,7 @@ const board = defineView<Board>({
   id: "acme.board",
   title: "Board",
   icon: "list.bullet",
-  placement: chat(),
+  placement: chat({ pinnable: true }),
   // No items: no view, so the chat shows no pill.
   load: async ({ target }, _previous, context) => {
     const conversation = target.scope === "session" ? target.conversation : undefined;
@@ -374,7 +374,7 @@ export default definePlugin({
 - `oppi view show oppi.chat --scope session:<id>` prints a chat's pills, and `oppi view show <view id> --scope session:<id>` one view. A unique prefix of the session id works too.
 - The chat draws its pills from its index, a page the server serves per chat; an app from before chat views shows none. The index calls the view's `load` and `watch` with `at.summary` set: it reads only the summary, so skip what only the rows show, such as sampling a process.
 - A plugin that writes its own facet with `defineFacet` offers views with `self.contribute(Views, [view])`, as `definePlugin({ views })` does.
-- **In the app.** The pill sits in the strip above the composer with the chat's other pills and shows the summary's title, symbol, status word and tone, a count from `since`, and `progress` as a percentage. Only the count moves. The drawer holds the view's page as any page draws, as tall as its rows up to `size` and the room above the composer, and scrolls past that. Its **…** and collapse buttons sit at the end of the page's first section header, so a page always has a header on its first section there, and they scroll away with it. Its **…** menu has **Open in Side Pane** and **Pin**, both of which use the view's link.
+- **In the app.** The pill sits in the strip above the composer with the chat's other pills and shows the summary's title, symbol, status word and tone, a count from `since`, and `progress` as a percentage. Only the count moves. The drawer holds the view's page as any page draws, as tall as its rows up to `size` and the room above the composer, and scrolls past that. Its **…** and collapse buttons sit at the end of the page's first section header, so a page always has a header on its first section there, and they scroll away with it. Its **…** menu has **Open in Side Pane** (**Open Full Screen** on iPhone), and **Pin** for a view placed with `pinnable: true`; both use the view's link. A pin made before still opens the view.
 - **Links.** `oppi://panel?session=<id>&id=<view>` opens a chat's view beside that chat. Without `session`, `oppi://panel?id=<view>` opens a server view in a pane, and `&workspace=<id>` opens one workspace's view. `&page=<path>` opens a page other than the first. A pin names a chat's view.
 
 ## Stream a tool's work live

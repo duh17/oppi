@@ -57,6 +57,8 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     /// not know reads as the default (`opensInPane`, `ChatViewSize`).
     var opens: String?
     var size: String?
+    /// A chat view's: its drawer's menu offers Pin. Absent is off.
+    var pinnable: Bool?
 
     struct Settings: Codable, Sendable, Equatable, Hashable {
         var topic: String?

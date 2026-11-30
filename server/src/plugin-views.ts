@@ -196,6 +196,11 @@ export type ViewPlacement =
       readonly opens?: "drawer" | "pane";
       /** The pane's first width. Default `regular`. */
       readonly size?: "narrow" | "regular" | "wide";
+      /**
+       * The drawer's menu offers Pin, which adds the view to Pinned. Off by default: a view whose
+       * page only matters inside its chat has no use as a pin. A pin made earlier still opens.
+       */
+      readonly pinnable?: boolean;
     };
 
 type Placed<At extends ViewPlacement["at"]> = Omit<Extract<ViewPlacement, { at: At }>, "at">;
@@ -433,6 +438,8 @@ function placementProblem(value: unknown): string | undefined {
       return "opens neither a drawer nor a pane";
     if (value.size !== undefined && !["narrow", "regular", "wide"].includes(value.size as string))
       return "has a size other than narrow, regular or wide";
+    if (value.pinnable !== undefined && typeof value.pinnable !== "boolean")
+      return "has a pinnable that is not true or false";
     return undefined;
   }
   if (at === "serverMenu") {
@@ -546,6 +553,7 @@ export function viewEntryInfo(
       // What the app opens it in, written out so the app keeps no defaults of its own.
       opens: placement.opens ?? "drawer",
       size: placement.size ?? "regular",
+      ...(placement.pinnable ? { pinnable: true as const } : {}),
     };
   return {
     id: view.id,

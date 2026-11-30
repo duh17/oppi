@@ -52,6 +52,9 @@ struct PluginScreenProtocolTests {
         let menu = try #require(info.appCapabilities?.pluginServerMenu)
         #expect(!menu.isEmpty && menu.allSatisfy { $0.placement == "serverMenu" })
         #expect(HostSwitcherDestination.menuItems(serverMenu: menu) == [.modelProviders] + menu.map(HostSwitcherDestination.view) + [.serverSettings])
+        // Chat views come apart too; only the one that opts in offers Pin from its drawer.
+        let chat = try #require(info.appCapabilities?.pluginChat)
+        #expect(chat.map(\.pinnable) == [true, nil])
         // An entry with a workspace scope names its switch, which Workspace Settings finds it by.
         let workspace = try #require(entries.first { $0.scopes.contains("workspace") })
         #expect(workspace.feature.flatMap(ServerFeature.init(rawValue:)) != nil)

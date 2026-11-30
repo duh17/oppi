@@ -6,8 +6,8 @@ import UIKit
 /// A chat view's drawer in a durable chat, opened from its pill, with the page served over a
 /// scripted screens stream: the composer keeps its height and its place inside the safe area
 /// whatever the drawer holds; the drawer is as tall as its page up to the room above the composer
-/// and scrolls past it; and an item's chevron opens its detail in place, with the drawer still
-/// open.
+/// and scrolls past it; an item's chevron opens its detail in place, with the drawer still
+/// open; and the drawer's menu offers Pin only for a view its server lists as pinnable.
 @MainActor
 @Suite("Chat view drawer in a chat", .serialized)
 struct ChatViewDrawerInChatTests {
@@ -76,6 +76,17 @@ struct ChatViewDrawerInChatTests {
         #expect(host.frame(of: drawer).maxY <= raised.minY + 0.5, "the drawer covers the composer")
         let list = page.collectionView
         #expect(list.bounds.height > 0 && list.contentSize.height > list.bounds.height, "the page does not scroll: \(list.contentSize) in \(list.bounds)")
+    }
+
+    @Test("the drawer's menu offers Pin only for a view its server lists as pinnable", arguments: [true, false])
+    func menuOffersPinOnlyForAPinnableView(pinnable: Bool) async throws {
+        let host = try await Host.open(pinnable: pinnable)
+        defer { host.hide() }
+        let pill = try #require(host.chat.chatViews.pills.first)
+        let items = host.chat.chatViewMenuItems(pill).map { ($0 as? UIAction)?.accessibilityIdentifier }
+        // iPhone-sized, so the chat has no side pane: Open Full Screen, with Pin when pinnable.
+        let expected = pinnable ? ["chatView.menu.fullScreen", "chatView.menu.pin"] : ["chatView.menu.fullScreen"]
+        #expect(items == expected)
     }
 
     // MARK: - Pages
@@ -151,7 +162,8 @@ struct ChatViewDrawerInChatTests {
             self.appRoot = appRoot
         }
 
-        static func open() async throws -> Host {
+        /// `pinnable`: the server lists the view as pinnable, on a server that keeps pins.
+        static func open(pinnable: Bool? = nil) async throws -> Host {
             let sessionId = "drawer-\(UUID().uuidString)"
             let (connection, _) = await makeTestConnection(sessionId: sessionId)
             var session = makeTestSession(id: sessionId, status: .ready)
@@ -159,10 +171,11 @@ struct ChatViewDrawerInChatTests {
             connection.sessionStore.upsert(session)
             connection.setSplitStreamCapabilitiesForTesting(
                 durableSessions: true,
+                pins: true,
                 pluginSidebar: [],
                 pluginChat: [PluginScreenSidebarEntry(
                     id: ChatViewDrawerInChatTests.view, title: "Jobs", icon: "terminal", order: 1, scopes: ["session"],
-                    at: "chat", opens: "drawer", size: "wide"
+                    at: "chat", opens: "drawer", size: "wide", pinnable: pinnable
                 )]
             )
             let factory = ScriptedScreenSocketFactory(pings: [])

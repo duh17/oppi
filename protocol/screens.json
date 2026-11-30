@@ -99,7 +99,8 @@
         ],
         "at": "chat",
         "opens": "drawer",
-        "size": "regular"
+        "size": "regular",
+        "pinnable": true
       },
       {
         "id": "example-shelf",

@@ -67,8 +67,8 @@ export const board = defineView<Board>({
   id: "example-board",
   title: "Board",
   icon: "list.bullet",
-  // A pill by the composer, opening a drawer.
-  placement: chat(),
+  // A pill by the composer, opening a drawer, whose menu offers Pin.
+  placement: chat({ pinnable: true }),
   // No items: no view, so the chat shows no pill.
   load: async ({ target }, _previous, context) => {
     const conversation = conversationOf(target);
