@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 202
+    "routeCount": 208
   },
   "routes": [
     {
@@ -1113,6 +1113,72 @@
         "file"
       ],
       "operationId": "getDataSourceTrackMediaArtwork",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
+      "path": "/render/requests",
+      "params": [],
+      "operationId": "createRenderRequest",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/render/requests/{requestId}",
+      "params": [
+        "requestId"
+      ],
+      "operationId": "getRenderRequest",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "DELETE",
+      "path": "/render/requests/{requestId}",
+      "params": [
+        "requestId"
+      ],
+      "operationId": "cancelRenderRequest",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
+      "path": "/render/requests/{requestId}/state",
+      "params": [
+        "requestId"
+      ],
+      "operationId": "postRenderState",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/render/requests/{requestId}/pages/{page}",
+      "params": [
+        "requestId",
+        "page"
+      ],
+      "operationId": "getRenderPage",
+      "surface": "core",
+      "auth": "owner",
+      "transport": "http"
+    },
+    {
+      "method": "PUT",
+      "path": "/render/requests/{requestId}/pages/{page}",
+      "params": [
+        "requestId",
+        "page"
+      ],
+      "operationId": "putRenderPage",
       "surface": "core",
       "auth": "owner",
       "transport": "http"

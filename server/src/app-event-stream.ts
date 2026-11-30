@@ -13,6 +13,7 @@ import {
   MAX_AUTH_RENEW_FRAME_BYTES,
   type RenewStreamAccess,
 } from "./stream-auth-renewal.js";
+import type { RenderProviderPort } from "./render-preview.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { Storage } from "./storage.js";
 import type { PairingApprovalEvents } from "./device-pairing.js";
@@ -61,6 +62,12 @@ export const APP_EVENT_CONNECTION_TYPES = [
   "app_events_connected",
 ] as const satisfies readonly AppEventMessage["type"][];
 
+/** Sent to one socket (the render preview's chosen device), never broadcast. */
+export const APP_EVENT_TARGETED_TYPES = [
+  "render_requested",
+  "render_settled",
+] as const satisfies readonly AppEventMessage["type"][];
+
 export const APP_EVENT_FORBIDDEN_SERVER_MESSAGE_TYPES = [
   "state",
   "connected",
@@ -89,13 +96,15 @@ export const APP_EVENT_FORBIDDEN_SERVER_MESSAGE_TYPES = [
   "git_status",
 ] as const satisfies readonly ServerMessage["type"][];
 
-const appEventAllowedTypeSet = new Set<string>([
+const appEventBroadcastTypeSet = new Set<string>([
   ...APP_EVENT_CONNECTION_TYPES,
   ...APP_EVENT_ALLOWED_TYPES,
 ]);
+const appEventTargetedTypeSet = new Set<string>(APP_EVENT_TARGETED_TYPES);
 
+/** Whether the stream may send this type at all, to every socket or to one. */
 export function isAppEventAllowedType(type: string): type is AppEventMessage["type"] {
-  return appEventAllowedTypeSet.has(type);
+  return appEventBroadcastTypeSet.has(type) || appEventTargetedTypeSet.has(type);
 }
 
 export interface AppEventSessionRuntimeProvider extends PendingUIRequestProvider {
@@ -110,8 +119,13 @@ export interface AppEventStreamContext {
   untrackConnection: (ws: WebSocket) => void;
   metrics?: ServerTelemetry;
   now?: () => number;
-  /** Answers `auth_renew`, the one client frame this stream reads. */
+  /** Answers `auth_renew`, one of the two client frames this stream reads. */
   renewAccess?: RenewStreamAccess;
+  /**
+   * Render preview's broker: given every paired device's socket, it reads that socket's
+   * `render_provider` frames (the other client frame) and sends it targeted events.
+   */
+  renderProviders?: RenderProviderPort;
 }
 
 export interface AppEventEmitter {
@@ -186,7 +200,8 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     return this.subscribers.size > 0;
   }
 
-  handleWebSocket(ws: WebSocket, upgradeReceivedAt?: number): void {
+  /** `deviceId`: the paired device the socket was admitted for; absent for the owner's. */
+  handleWebSocket(ws: WebSocket, upgradeReceivedAt?: number, deviceId?: string): void {
     const connectedAt = this.now();
     const metrics = this.ctx.metrics;
     const connId = this.nextConnId();
@@ -226,11 +241,16 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       send(message);
     };
     this.subscribers.add(subscriber);
+    // Only a paired device's socket can draw: the owner token, which agents on this Mac can
+    // reach, never registers a provider.
+    const provider =
+      deviceId !== undefined ? this.ctx.renderProviders?.attach(deviceId, send) : undefined;
 
     const cleanup = (code: number, reason?: Buffer): void => {
       if (connectionClosed) return;
       connectionClosed = true;
       this.subscribers.delete(subscriber);
+      provider?.closed();
       stopPing();
       this.ctx.untrackConnection(ws);
       metrics?.record(
@@ -262,14 +282,24 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
         );
         return;
       }
-      // The stream reads no other client frame, so only a frame small enough to be
-      // `auth_renew` is parsed.
-      const renewToken =
+      // The stream reads two client frames, `auth_renew` and `render_provider`, both small:
+      // a larger frame is never parsed.
+      const decoded =
         toBuffer(data).byteLength <= MAX_AUTH_RENEW_FRAME_BYTES
-          ? incomingAuthRenewToken(parseIncomingJsonRecord(data))
+          ? parseIncomingJsonRecord(data)
           : undefined;
+      const renewToken = incomingAuthRenewToken(decoded);
       if (renewToken !== undefined) {
         answerAuthRenew(this.ctx.renewAccess, ws, renewToken, "app_events", send);
+        return;
+      }
+      if (provider && decoded?.ok && decoded.record.type === "render_provider") {
+        provider.frame(decoded.record);
+        metrics?.record(
+          "server.ws_message_received",
+          { messages: 1, binary_bytes: 0 },
+          { stream: "app_events", message_type: "render_provider" },
+        );
         return;
       }
       metrics?.record(
@@ -568,7 +598,8 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
   }
 
   private emit(message: AppEventMessage): void {
-    if (!isAppEventAllowedType(message.type)) {
+    // A targeted type (a render request) is never broadcast.
+    if (!appEventBroadcastTypeSet.has(message.type)) {
       return;
     }
 

@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import type { LocalApiConnection } from "../cli/local-api-client.js";
+import type { RenderApproval, RenderDeviceBlock, RenderDeviceReport } from "../types.js";
 import {
   checkViewWithLinks,
   diskProbe,
@@ -32,7 +33,7 @@ import {
 import type { LinkGroup } from "./links.js";
 import { answerMessage, askServer, isSourcePath, sourceRequest } from "./sources.js";
 
-/** Why there is no picture, until a server can ask an app to draw one. */
+/** Why there is no picture from a server that cannot ask an app to draw, or is not running. */
 export const NO_RENDERER_REASON = "This server cannot ask an app to draw yet.";
 /** `--no-image`: the picture was never asked for. */
 export const NOT_ASKED_REASON = "Not asked (--no-image).";
@@ -40,17 +41,39 @@ export const NOT_ASKED_REASON = "Not asked (--no-image).";
 /** What a block draws as: a vega-lite fence is a chart, a csv or tsv a table, a geojson or topojson a map. */
 export type BlockKind = "chart" | "table" | "map";
 
-export type ReportBlock = { line: number; kind: BlockKind } & Omit<BlockResult, "line">;
+/** What the device drew for a block: its outcome, rows, and place in the pages. */
+export type DrawnBlock = Omit<RenderDeviceBlock, "kind">;
+
+export type ReportBlock = { line: number; kind: BlockKind; drawn?: DrawnBlock } & Omit<
+  BlockResult,
+  "line"
+>;
+
+/** Whether a picture was drawn, is waiting on someone, or why there is none. */
+export type ReportPicture =
+  | { state: "none"; reason: string; requestId?: string }
+  | { state: "waiting"; reason: string; requestId: string; until?: number }
+  | { state: "drawn"; requestId: string; truncated: boolean };
+
+export type ReportRenderer = RenderDeviceReport["renderer"] & {
+  /** The device's name. */
+  device: string;
+  /** The devices whose text metrics the picture matches; null for the Mac drawing another width. */
+  exactFor: "iPhone and iPad" | "Mac" | null;
+};
 
 export interface RenderReport {
   v: 1;
   /** The argument as given: a path, or `-` for stdin. */
   file: string;
-  picture: { state: "none"; reason: string };
-  renderer: null;
-  approval: null;
-  pages: never[];
+  picture: ReportPicture;
+  renderer: ReportRenderer | null;
+  approval: RenderApproval | null;
+  /** The drawn pages, in order, where the CLI wrote each. */
+  pages: Array<{ n: number; width: number; height: number; path: string }>;
   blocks: ReportBlock[];
+  /** Blocks the checker does not read (stats, diagrams, math, images), as the device drew them. */
+  uncheckedBlocks: RenderDeviceBlock[];
   /** The front matter's controls, or null when the document has none. */
   controls: ControlsReport | null;
   links: LinkGroup[];
@@ -130,6 +153,7 @@ export async function checkDocument(document: DocumentToCheck): Promise<RenderRe
     approval: null,
     pages: [],
     blocks: blocks.map(({ line, ...rest }) => ({ line, kind: blockKind(rest.fence), ...rest })),
+    uncheckedBlocks: [],
     controls: controls ?? null,
     links,
     layouts,
@@ -163,17 +187,130 @@ function checkoutRoot(dir: string): string | undefined {
   return top || undefined;
 }
 
-/** 1 when a block is a card or invalid or a control has an error; no picture is never a failure. */
+/** A drawn picture, as the CLI collected it. */
+export interface DrawnPicture {
+  requestId: string;
+  /** The device's name. */
+  device: string;
+  report: RenderDeviceReport;
+  approval: RenderApproval | null;
+  /** Where the CLI wrote each page, by number. */
+  paths: ReadonlyMap<number, string>;
+}
+
+/** The window `--width mac` asks for: a Mac drawing it is exact. */
+export const MAC_WINDOW = 1024;
+
+/**
+ * The report with a device's drawing merged in. Blocks are matched by kind in document order: the
+ * device's nth chart is the checker's nth chart. A device block past the checker's of its kind
+ * (stats, diagrams, math, images) goes to `uncheckedBlocks`. What the device drew counts.
+ */
+export function withDrawing(report: RenderReport, drawn: DrawnPicture): RenderReport {
+  const { renderer, pages, blocks: deviceBlocks } = drawn.report;
+  const blocks = report.blocks.map((block) => ({ ...block }));
+  const unchecked: RenderDeviceBlock[] = [];
+  for (const source of deviceBlocks) {
+    const target = blocks.find((block) => !block.drawn && block.kind === source.kind);
+    if (!target) {
+      unchecked.push(source);
+      continue;
+    }
+    const { kind: _kind, ...outcome } = source;
+    target.drawn = outcome;
+  }
+  return {
+    ...report,
+    picture: {
+      state: "drawn",
+      requestId: drawn.requestId,
+      // A block placed past the last page: the drawing stopped at the page limit.
+      truncated: deviceBlocks.some((block) => block.page > pages.length),
+    },
+    renderer: {
+      ...renderer,
+      device: drawn.device,
+      exactFor:
+        renderer.idiom !== "mac"
+          ? "iPhone and iPad"
+          : renderer.window === MAC_WINDOW
+            ? "Mac"
+            : null,
+    },
+    approval: drawn.approval,
+    pages: pages.map((page) => ({ ...page, path: drawn.paths.get(page.n) ?? "" })),
+    blocks,
+    uncheckedBlocks: unchecked,
+  };
+}
+
+/** What the checker expects the app to draw for a block, in the device's words. */
+function checkerOutcome(block: ReportBlock): RenderDeviceBlock["outcome"] {
+  if (block.verdict === "card" || block.verdict === "invalid") return "card";
+  if (block.kind !== "chart") return "drawn";
+  return block.verdict === "vega" ? "engine" : "native";
+}
+
+const OUTCOME_WORDS: Record<RenderDeviceBlock["outcome"], string> = {
+  native: "native",
+  engine: "via Vega",
+  card: "a card",
+  drawn: "drawn",
+};
+/** `checker says <x>, the app drew <y>`. */
+const DREW_WORDS: Record<RenderDeviceBlock["outcome"], string> = { ...OUTCOME_WORDS, drawn: "it" };
+
+/**
+ * 1 when a block draws as a card (the device's outcome where it drew, else the checker's card or
+ * invalid) or a control has an error; no picture is never a failure.
+ */
 export function reportExitCode(report: RenderReport): 0 | 1 {
-  return report.blocks.every((block) => block.verdict === "ok" || block.verdict === "vega") &&
-    (report.controls?.errors.length ?? 0) === 0
-    ? 0
-    : 1;
+  const card = report.blocks.some((block) =>
+    block.drawn
+      ? block.drawn.outcome === "card"
+      : block.verdict === "card" || block.verdict === "invalid",
+  );
+  return card ||
+    report.uncheckedBlocks.some((block) => block.outcome === "card") ||
+    (report.controls?.errors.length ?? 0) > 0
+    ? 1
+    : 0;
+}
+
+/** The first line: what became of the picture. */
+function pictureLine(report: RenderReport): string {
+  const { picture, renderer, pages } = report;
+  if (picture.state === "none") return `picture: none. ${picture.reason}`;
+  if (picture.state === "waiting") return `picture: ${picture.reason}`;
+  if (!renderer) return `picture: ${pages.length} pages`;
+  const count = `${pages.length} ${pages.length === 1 ? "page" : "pages"}`;
+  return [
+    `picture: ${count}${picture.truncated ? ", truncated: the document continues past the page limit (--pages, at most 8)" : ""}`,
+    renderer.device,
+    `${renderer.surface} ${renderer.contentWidth} pt`,
+    renderer.theme,
+    `text size ${renderer.textSize}`,
+    renderer.exactFor ? `exact for ${renderer.exactFor}` : "Mac text metrics",
+  ].join(" · ");
+}
+
+function drawnWords(drawn: DrawnBlock): string {
+  return [
+    OUTCOME_WORDS[drawn.outcome],
+    ...(drawn.rows !== undefined ? [`${drawn.rows} ${drawn.rows === 1 ? "row" : "rows"}`] : []),
+    `page ${drawn.page}`,
+  ].join(", ");
 }
 
 /** The report as text: the picture first, then a line per block and what each says. */
 export function reportLines(report: RenderReport): string[] {
-  const lines = [`picture: ${report.picture.state}. ${report.picture.reason}`];
+  const lines = [pictureLine(report)];
+  for (const page of report.pages) lines.push(`  ${page.path}`);
+  // Without a picture, the first line already says what became of the approval.
+  if (report.approval && report.picture.state === "drawn") {
+    const { state, device, scope } = report.approval;
+    lines.push(`approval: ${state} on "${device}"${scope ? ` (${scope})` : ""}`);
+  }
   const { blocks, controls, links, layouts, pathWarnings } = report;
   const count = (verdict: BlockResult["verdict"]): number =>
     blocks.filter((block) => block.verdict === verdict).length;
@@ -184,15 +321,26 @@ export function reportLines(report: RenderReport): string[] {
   for (const message of report.warnings) lines.push(`  · ${message}`);
   for (const block of blocks) {
     const label = block.embed !== undefined ? `![[${block.embed}]]` : block.fence;
+    const drawn = block.drawn;
     lines.push(
-      `  L${block.line}${label ? ` (${label})` : ""}: ${block.verdict === "vega" ? "draws via Vega" : block.verdict}`,
+      `  L${block.line}${label ? ` (${label})` : ""}: ${block.verdict === "vega" ? "draws via Vega" : block.verdict}${drawn ? ` · app: ${drawnWords(drawn)}` : ""}`,
     );
+    if (drawn && drawn.outcome !== checkerOutcome(block)) {
+      lines.push(
+        `    ≠ checker says ${OUTCOME_WORDS[checkerOutcome(block)]}, the app drew ${DREW_WORDS[drawn.outcome]}`,
+      );
+    }
+    if (drawn?.reason) lines.push(`    app: ${drawn.reason}`);
     for (const message of block.errors) lines.push(`    ✗ ${message}`);
     for (const message of block.card) lines.push(`    ⊘ ${message}`);
     // Why it is not native: it still draws, through the engine.
     for (const message of block.outside) lines.push(`    → ${message}`);
     for (const message of block.warnings) lines.push(`    · ${message}`);
     for (const line of block.describe ?? []) lines.push(`      ${line}`);
+  }
+  for (const block of report.uncheckedBlocks) {
+    lines.push(`  ${block.kind}: app: ${drawnWords(block)}`);
+    if (block.reason) lines.push(`    app: ${block.reason}`);
   }
   // The document's bar: each control's choices and what it opens at.
   if (controls) {

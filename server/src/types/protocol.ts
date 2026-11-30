@@ -5,6 +5,7 @@ import type {
 import type { PairingMethod } from "./config.js";
 import type { GitStatus } from "./git.js";
 import type { LayoutProposal } from "./layout.js";
+import type { RenderSettledOutcome } from "./render-preview.js";
 import type { Session, SessionSummary } from "./session.js";
 import type { StyledSegment } from "./shared.js";
 import type { StreamAuthRenewResultMessage } from "./stream-auth-renewal.js";
@@ -1041,6 +1042,14 @@ export type AppEventMessage =
       type: "pairing_approval_settled";
       approvalId: string;
       outcome: PairingApprovalOutcome;
+    })
+  // Sent to the chosen device's socket alone, never broadcast: read `GET /render/requests/{id}`.
+  | (AppEventBase & { type: "render_requested"; requestId: string; expiresAt: number })
+  // The server ended or moved the device's request: drop its prompt or drawing.
+  | (AppEventBase & {
+      type: "render_settled";
+      requestId: string;
+      outcome: RenderSettledOutcome;
     });
 
 export type AssistantMessageContentPart =

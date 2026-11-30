@@ -1,19 +1,27 @@
 import { join } from "node:path";
 
 import type { LocalApiConnection } from "../src/cli/local-api-client.js";
-import type { ServerConfig } from "../src/types.js";
-import { checkDocument, NO_RENDERER_REASON } from "../src/view-check/report.js";
-import { PROTOCOL_DIR } from "./protocol-fixtures.js";
+import {
+  parseProviderFrame,
+  parseStatePost,
+  RenderPreviewBroker,
+  type RenderPreviewEvent,
+} from "../src/render-preview.js";
+import type { RenderDeviceReport, RenderStatePost, ServerConfig } from "../src/types.js";
+import { checkDocument, NO_RENDERER_REASON, withDrawing } from "../src/view-check/report.js";
+import { PROTOCOL_DIR, RENDER_PREVIEW_APP_EVENTS } from "./protocol-fixtures.js";
 
 /**
- * `protocol/render-preview.json`: what `oppi render --json` prints (`report`) and what a device
- * uploads with a drawn picture (`deviceReport`). The design and the locked field names are the
- * render preview build contract; later slices add the provider frame, the events, the request
- * and its states.
+ * `protocol/render-preview.json`, v1: the render preview's wire shapes.
  *
- * `report` is the real checker (`server/src/view-check/report.ts`) run on `DOCUMENT` with no
- * server to answer its `datasource:` path, so the sample carries a document warning.
- * `deviceReport` is the contract's sample, written here because no server code builds one.
+ * - `report`: what `oppi render --json` prints. The real checker (`server/src/view-check/report.ts`)
+ *   run on `DOCUMENT` with no server to answer its `datasource:` path (so it carries a document
+ *   warning), with `deviceReport` merged in as the CLI merges a drawn picture (`withDrawing`).
+ * - `deviceReport`: what a device uploads with `done`; the contract's sample, written here.
+ * - `provider`: the `render_provider` frame an app sends on its app-event stream.
+ * - `events`: `render_requested` and `render_settled`, as in `app-event-messages.json`.
+ * - `request`: what the chosen device reads, from the real broker (`server/src/render-preview.ts`).
+ * - `state`: each `POST /render/requests/{id}/state` body a device sends, by state.
  *
  * Only this serializer defines the bytes. `render-preview-fixtures.test.ts` rebuilds it in memory
  * and compares against the committed file; `npm run protocol:fixtures:update` writes it.
@@ -90,7 +98,7 @@ const NO_SERVER: LocalApiConnection = {
 };
 
 /** The contract's sample of what a device uploads with `done`. */
-const DEVICE_REPORT = {
+const DEVICE_REPORT: RenderDeviceReport = {
   v: 1,
   renderer: {
     idiom: "phone",
@@ -125,8 +133,69 @@ const DEVICE_REPORT = {
   ],
 };
 
+const REQUEST_ID = RENDER_PREVIEW_APP_EVENTS.render_requested.requestId;
+const EMITTED_AT = RENDER_PREVIEW_APP_EVENTS.render_requested.emittedAt;
+
+export const PROVIDER_FRAME = {
+  type: "render_provider",
+  v: 1,
+  available: true,
+  phase: "active",
+  locked: false,
+  idiom: "phone",
+  window: [393, 852],
+  build: "1.2.0 (62)",
+} as const;
+
+/** One body per state a device posts; each must read back through the server's parser. */
+const STATE_POSTS: Record<RenderStatePost["state"], RenderStatePost> = {
+  awaiting_approval: { state: "awaiting_approval" },
+  drawing: { state: "drawing", scope: "session" },
+  done: { state: "done", report: DEVICE_REPORT },
+  denied: { state: "denied" },
+  refused: { state: "refused", reason: "not_active" },
+  failed: { state: "failed", message: "The chart's data did not load in time." },
+};
+
+/** What the chosen device reads, from the real broker on a fixed clock; its random id replaced. */
+function deviceRequest(): Record<string, unknown> {
+  const broker = new RenderPreviewBroker({
+    dataDir: "/nonexistent/oppi",
+    devices: () => [{ id: "dev-phone", name: "Sam's iPhone" }],
+    clock: { now: () => EMITTED_AT, setTimeout: () => undefined, clearTimeout: () => {} },
+  });
+  const sent: RenderPreviewEvent[] = [];
+  broker
+    .attach("dev-phone", (event) => sent.push(event) > 0)
+    .frame({ ...PROVIDER_FRAME, window: [...PROVIDER_FRAME.window] });
+  const view = broker.create({
+    caller: {
+      kind: "session",
+      sessionId: "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
+      sessionName: "Training page",
+      agentId: "agent-coach",
+      agentName: "Coach",
+      workspaceId: "ws-kypu",
+      workspaceName: "kypu",
+    },
+    subject: {
+      kind: "document",
+      markdown: "# Training\n\nWeekly distance and the long runs.\n",
+      sourceFilePath: "notes/training.md",
+      workspaceId: "ws-kypu",
+      surface: "chat",
+    },
+    window: 393,
+    prefer: "phone",
+    pages: 4,
+    drawMs: 10_000,
+    document: { markdown: "", file: "notes/training.md", folder: "/workspace/kypu/notes" },
+  });
+  return { ...broker.deviceRead(view.id, "dev-phone"), id: REQUEST_ID };
+}
+
 export async function buildRenderPreviewFixture(): Promise<Record<string, unknown>> {
-  const report = await checkDocument({
+  const checked = await checkDocument({
     text: DOCUMENT,
     file: "notes/training.md",
     folder: "/workspace/notes",
@@ -135,14 +204,35 @@ export async function buildRenderPreviewFixture(): Promise<Record<string, unknow
     pictureReason: NO_RENDERER_REASON,
     files: { size: () => undefined, read: () => "" },
   });
+  const report = withDrawing(checked, {
+    requestId: REQUEST_ID,
+    device: "Sam's iPhone",
+    report: DEVICE_REPORT,
+    approval: { state: "remembered", device: "Sam's iPhone", scope: "session" },
+    paths: new Map(
+      DEVICE_REPORT.pages.map((page) => [
+        page.n,
+        `/tmp/oppi-render/${REQUEST_ID}/page-${page.n}.png`,
+      ]),
+    ),
+  });
+  if (!parseProviderFrame({ ...PROVIDER_FRAME })) throw new Error("provider: unreadable");
+  for (const post of Object.values(STATE_POSTS)) {
+    if (typeof parseStatePost(post) === "string")
+      throw new Error(`state ${post.state}: unreadable`);
+  }
   return {
     _meta: {
       description:
-        "Render preview (v1): report is what `oppi render --json` prints, the checker's real report for a fixed note with no server reachable; deviceReport is what a device uploads with a drawn picture. Built by server/tests/render-preview-fixtures.ts; server/tests/render-preview-fixtures.test.ts fails when the committed bytes differ.",
-      source: "server/src/view-check/report.ts",
+        "Render preview (v1). report: what `oppi render --json` prints, the checker's real report for a fixed note (no server reachable) with deviceReport merged in. deviceReport: what a device uploads with `done`. provider: the `render_provider` frame on /app/events/stream. events: render_requested and render_settled, sent to the chosen device's socket only. request: what the chosen device reads (GET /render/requests/{id}). state: each POST /render/requests/{id}/state body, by state. Built by server/tests/render-preview-fixtures.ts; server/tests/render-preview-fixtures.test.ts fails when the committed bytes differ.",
+      source: "server/src/view-check/report.ts, server/src/render-preview.ts",
     },
     report,
     deviceReport: DEVICE_REPORT,
+    provider: PROVIDER_FRAME,
+    events: RENDER_PREVIEW_APP_EVENTS,
+    request: deviceRequest(),
+    state: STATE_POSTS,
   };
 }
 

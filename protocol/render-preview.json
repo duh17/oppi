@@ -1,18 +1,47 @@
 {
   "_meta": {
-    "description": "Render preview (v1): report is what `oppi render --json` prints, the checker's real report for a fixed note with no server reachable; deviceReport is what a device uploads with a drawn picture. Built by server/tests/render-preview-fixtures.ts; server/tests/render-preview-fixtures.test.ts fails when the committed bytes differ.",
-    "source": "server/src/view-check/report.ts"
+    "description": "Render preview (v1). report: what `oppi render --json` prints, the checker's real report for a fixed note (no server reachable) with deviceReport merged in. deviceReport: what a device uploads with `done`. provider: the `render_provider` frame on /app/events/stream. events: render_requested and render_settled, sent to the chosen device's socket only. request: what the chosen device reads (GET /render/requests/{id}). state: each POST /render/requests/{id}/state body, by state. Built by server/tests/render-preview-fixtures.ts; server/tests/render-preview-fixtures.test.ts fails when the committed bytes differ.",
+    "source": "server/src/view-check/report.ts, server/src/render-preview.ts"
   },
   "report": {
     "v": 1,
     "file": "notes/training.md",
     "picture": {
-      "state": "none",
-      "reason": "This server cannot ask an app to draw yet."
+      "state": "drawn",
+      "requestId": "rr_8f2cK1x0aQ9b",
+      "truncated": false
     },
-    "renderer": null,
-    "approval": null,
-    "pages": [],
+    "renderer": {
+      "idiom": "phone",
+      "surface": "chat",
+      "window": 393,
+      "contentWidth": 361,
+      "scale": 2,
+      "theme": "dark",
+      "textSize": "L",
+      "build": "1.2.0 (62)",
+      "device": "Sam's iPhone",
+      "exactFor": "iPhone and iPad"
+    },
+    "approval": {
+      "state": "remembered",
+      "device": "Sam's iPhone",
+      "scope": "session"
+    },
+    "pages": [
+      {
+        "n": 1,
+        "width": 393,
+        "height": 750,
+        "path": "/tmp/oppi-render/rr_8f2cK1x0aQ9b/page-1.png"
+      },
+      {
+        "n": 2,
+        "width": 393,
+        "height": 412,
+        "path": "/tmp/oppi-render/rr_8f2cK1x0aQ9b/page-2.png"
+      }
+    ],
     "blocks": [
       {
         "line": 8,
@@ -21,7 +50,18 @@
         "errors": [],
         "outside": [],
         "card": [],
-        "warnings": []
+        "warnings": [],
+        "drawn": {
+          "outcome": "native",
+          "rows": 48,
+          "page": 1,
+          "frame": [
+            16,
+            120,
+            361,
+            240
+          ]
+        }
       },
       {
         "line": 12,
@@ -32,7 +72,18 @@
           "spec.transform[0]: uses the `sample` transform"
         ],
         "card": [],
-        "warnings": []
+        "warnings": [],
+        "drawn": {
+          "outcome": "engine",
+          "reason": "transform sample is not in the native subset",
+          "page": 1,
+          "frame": [
+            16,
+            380,
+            361,
+            240
+          ]
+        }
       },
       {
         "line": 17,
@@ -42,7 +93,18 @@
         "errors": [],
         "outside": [],
         "card": [],
-        "warnings": []
+        "warnings": [],
+        "drawn": {
+          "outcome": "card",
+          "reason": "the card's own text",
+          "page": 2,
+          "frame": [
+            16,
+            40,
+            361,
+            88
+          ]
+        }
       },
       {
         "line": 23,
@@ -56,6 +118,7 @@
         ]
       }
     ],
+    "uncheckedBlocks": [],
     "controls": {
       "line": 2,
       "controls": [
@@ -157,5 +220,145 @@
         ]
       }
     ]
+  },
+  "provider": {
+    "type": "render_provider",
+    "v": 1,
+    "available": true,
+    "phase": "active",
+    "locked": false,
+    "idiom": "phone",
+    "window": [
+      393,
+      852
+    ],
+    "build": "1.2.0 (62)"
+  },
+  "events": {
+    "render_requested": {
+      "type": "render_requested",
+      "emittedAt": 1764400000000,
+      "requestId": "rr_8f2cK1x0aQ9b",
+      "expiresAt": 1764400120000
+    },
+    "render_settled": {
+      "type": "render_settled",
+      "emittedAt": 1764400009000,
+      "requestId": "rr_8f2cK1x0aQ9b",
+      "outcome": "cancelled"
+    }
+  },
+  "request": {
+    "v": 1,
+    "id": "rr_8f2cK1x0aQ9b",
+    "expiresAt": 1764400120000,
+    "caller": {
+      "kind": "session",
+      "sessionId": "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
+      "sessionName": "Training page",
+      "agentId": "agent-coach",
+      "agentName": "Coach",
+      "workspaceId": "ws-kypu",
+      "workspaceName": "kypu"
+    },
+    "subject": {
+      "kind": "document",
+      "markdown": "# Training\n\nWeekly distance and the long runs.\n",
+      "sourceFilePath": "notes/training.md",
+      "workspaceId": "ws-kypu",
+      "surface": "chat"
+    },
+    "page": {
+      "window": 393,
+      "scale": 2,
+      "pageHeight": 750,
+      "maxPages": 4
+    }
+  },
+  "state": {
+    "awaiting_approval": {
+      "state": "awaiting_approval"
+    },
+    "drawing": {
+      "state": "drawing",
+      "scope": "session"
+    },
+    "done": {
+      "state": "done",
+      "report": {
+        "v": 1,
+        "renderer": {
+          "idiom": "phone",
+          "surface": "chat",
+          "window": 393,
+          "contentWidth": 361,
+          "scale": 2,
+          "theme": "dark",
+          "textSize": "L",
+          "build": "1.2.0 (62)"
+        },
+        "pages": [
+          {
+            "n": 1,
+            "width": 393,
+            "height": 750
+          },
+          {
+            "n": 2,
+            "width": 393,
+            "height": 412
+          }
+        ],
+        "blocks": [
+          {
+            "kind": "chart",
+            "outcome": "native",
+            "rows": 48,
+            "page": 1,
+            "frame": [
+              16,
+              120,
+              361,
+              240
+            ]
+          },
+          {
+            "kind": "chart",
+            "outcome": "engine",
+            "reason": "transform sample is not in the native subset",
+            "page": 1,
+            "frame": [
+              16,
+              380,
+              361,
+              240
+            ]
+          },
+          {
+            "kind": "table",
+            "outcome": "card",
+            "reason": "the card's own text",
+            "page": 2,
+            "frame": [
+              16,
+              40,
+              361,
+              88
+            ]
+          }
+        ]
+      }
+    },
+    "denied": {
+      "state": "denied"
+    },
+    "refused": {
+      "state": "refused",
+      "reason": "not_active"
+    },
+    "failed": {
+      "state": "failed",
+      "message": "The chart's data did not load in time."
+    }
   }
 }

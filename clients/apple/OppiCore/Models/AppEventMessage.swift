@@ -40,6 +40,13 @@ enum AppEventMessage: Sendable, Equatable {
     case pairingApprovalRequested(emittedAt: Int64, approval: PendingPairingApproval)
     case pairingApprovalSettled(emittedAt: Int64, approvalId: String, outcome: PairingApprovalSettlement)
 
+    /// The server chose this device to draw a render preview: read
+    /// `GET /render/requests/{requestId}`. Sent to this socket alone, and only
+    /// after it declared itself with `render_provider`.
+    case renderRequested(requestId: String, expiresAt: Int64, emittedAt: Int64)
+    /// The server ended or moved the render request this device holds.
+    case renderSettled(requestId: String, outcome: RenderPreviewSettledOutcome, emittedAt: Int64)
+
     /// Unknown or explicitly focused-stream-only frame types are decoded but ignored.
     case ignored(type: String)
 }
@@ -52,6 +59,7 @@ extension AppEventMessage: Decodable {
         case seq, currentSeq
         case approval, approvalId, outcome
         case revision
+        case requestId, expiresAt
     }
 
     private static let focusedStreamOnlyTypes: Set<String> = [
@@ -213,6 +221,20 @@ extension AppEventMessage: Decodable {
                 emittedAt: try c.decode(Int64.self, forKey: .emittedAt),
                 approvalId: try c.decode(String.self, forKey: .approvalId),
                 outcome: try c.decode(PairingApprovalSettlement.self, forKey: .outcome)
+            )
+
+        case "render_requested":
+            self = .renderRequested(
+                requestId: try c.decode(String.self, forKey: .requestId),
+                expiresAt: try c.decode(Int64.self, forKey: .expiresAt),
+                emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
+            )
+
+        case "render_settled":
+            self = .renderSettled(
+                requestId: try c.decode(String.self, forKey: .requestId),
+                outcome: try c.decode(RenderPreviewSettledOutcome.self, forKey: .outcome),
+                emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
             )
 
         default:

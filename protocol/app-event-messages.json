@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Canonical AppEventMessage JSON — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 32
+    "messageCount": 34
   },
   "messages": {
     "app_events_connected": {
@@ -654,6 +654,18 @@
       "emittedAt": 1791650100000,
       "approvalId": "pa_fixture",
       "outcome": "approved"
+    },
+    "render_requested": {
+      "type": "render_requested",
+      "emittedAt": 1764400000000,
+      "requestId": "rr_8f2cK1x0aQ9b",
+      "expiresAt": 1764400120000
+    },
+    "render_settled": {
+      "type": "render_settled",
+      "emittedAt": 1764400009000,
+      "requestId": "rr_8f2cK1x0aQ9b",
+      "outcome": "cancelled"
     }
   }
 }

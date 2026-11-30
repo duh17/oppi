@@ -740,6 +740,57 @@ const rawApiRouteSpecs = [
       "The embedded cover of an audio source's track, under the file's ETag; 404 without one.",
   },
   {
+    method: "POST",
+    path: "/render/requests",
+    operationId: "createRenderRequest",
+    surface: "core",
+    auth: "owner",
+    description:
+      "Owner only: ask a connected app to draw a document; the chosen device, or why none.",
+  },
+  {
+    method: "GET",
+    path: "/render/requests/{requestId}",
+    operationId: "getRenderRequest",
+    surface: "core",
+    auth: "owner",
+    description:
+      "The owner long-polls state, report and pages (?wait=25&after=<revision>); the chosen device reads the request.",
+  },
+  {
+    method: "DELETE",
+    path: "/render/requests/{requestId}",
+    operationId: "cancelRenderRequest",
+    surface: "core",
+    auth: "owner",
+    description: "Owner only: cancel; the device hears render_settled.",
+  },
+  {
+    method: "POST",
+    path: "/render/requests/{requestId}/state",
+    operationId: "postRenderState",
+    surface: "core",
+    auth: "owner",
+    description:
+      "The chosen device only: awaiting_approval, drawing, then done, denied, refused or failed.",
+  },
+  {
+    method: "GET",
+    path: "/render/requests/{requestId}/pages/{page}",
+    operationId: "getRenderPage",
+    surface: "core",
+    auth: "owner",
+    description: "Owner only: one drawn page, image/png.",
+  },
+  {
+    method: "PUT",
+    path: "/render/requests/{requestId}/pages/{page}",
+    operationId: "putRenderPage",
+    surface: "core",
+    auth: "owner",
+    description: "The chosen device only, while drawing: one page, image/png, at most 4 MB.",
+  },
+  {
     method: "GET",
     path: "/mirror/v1/bridge",
     operationId: "openMirrorBridge",

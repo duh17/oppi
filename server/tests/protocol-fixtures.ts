@@ -1138,6 +1138,25 @@ const appEventSessionBase = {
   workspaceId: appEventSession.workspaceId,
   emittedAt: appEventEmittedAt,
 };
+/**
+ * Render preview's events, sent to the chosen device's socket alone; `render-preview.json`'s
+ * `events` section shows the same two.
+ */
+export const RENDER_PREVIEW_APP_EVENTS = {
+  render_requested: {
+    type: "render_requested",
+    emittedAt: 1_764_400_000_000,
+    requestId: "rr_8f2cK1x0aQ9b",
+    expiresAt: 1_764_400_120_000,
+  },
+  render_settled: {
+    type: "render_settled",
+    emittedAt: 1_764_400_009_000,
+    requestId: "rr_8f2cK1x0aQ9b",
+    outcome: "cancelled",
+  },
+} as const satisfies Record<string, AppEventMessage>;
+
 const APP_EVENT_CANONICAL_EXAMPLES = {
   app_events_connected: {
     type: "app_events_connected",
@@ -1289,6 +1308,7 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     approvalId: "pa_fixture",
     outcome: "approved",
   },
+  ...RENDER_PREVIEW_APP_EVENTS,
 } satisfies Record<string, AppEventMessage>;
 
 type TypedCanonicalAppEventMessageType =
@@ -1378,6 +1398,8 @@ const APP_EVENT_MESSAGE_ORDER = [
   "live_streams_changed",
   "pairing_approval_requested",
   "pairing_approval_settled",
+  "render_requested",
+  "render_settled",
 ] as const satisfies readonly (
   keyof typeof APP_EVENT_CANONICAL_EXAMPLES | keyof typeof APP_EVENT_COMPATIBILITY_EXAMPLES
 )[];

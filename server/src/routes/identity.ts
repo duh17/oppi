@@ -574,6 +574,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // Relay mode: paired apps that opt in register with this relay, then PUT
         // /me/push-registration (protocol/push/spec.md, section 5).
         pushNotifications: pushRelayCapability(),
+        // An app may declare itself a render provider (`render_provider` on the app-event
+        // stream) and answer `render_requested` (`/render/requests`, protocol/render-preview.json).
+        renderPreview: { version: 1 },
       },
       // Each voice feature's backend state, for About This Server → Voice.
       voiceBackends,

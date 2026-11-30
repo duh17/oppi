@@ -67,8 +67,9 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     path: ["render"],
     title: "Render a document",
     summary:
-      "Check how the app draws a Markdown document: a verdict per chart, table and map, with the app's own reasons.",
-    usage: "oppi render <file | -> [--root <dir>] [--json] [--no-image]",
+      "Check how the app draws a Markdown document: a verdict per chart, table and map, with the app's own reasons, and PNG pages when a connected Oppi app draws it.",
+    usage:
+      "oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--approval-wait <s>] [--resume <id>] [--json] [--no-image]",
     flags: [
       {
         name: "--root",
@@ -76,21 +77,56 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
           "the workspace root: relative paths and bare wiki embeds read from it (default: the file's folder, and for bare wiki embeds its git checkout; the working folder for -)",
       },
       {
+        name: "--width",
+        summary:
+          "the window to draw in: phone (393 pt, the default), ipad (744), mac (1024), or a width in points; the app subtracts the surface's own insets",
+      },
+      {
+        name: "--surface",
+        summary:
+          "chat (a reply in the chat column, the default) or page (a plugin page's Markdown row)",
+      },
+      {
+        name: "--device",
+        summary:
+          "ask this device only: its name or id, or phone, ipad or mac (default: an iPhone or iPad in the foreground, the width's idiom first, else the Mac app)",
+      },
+      { name: "--pages", summary: "at most this many pages, 1 to 8 (default 4)" },
+      {
+        name: "--out",
+        summary: "write the pages here (default: a folder of its own under the temp folder)",
+      },
+      { name: "--timeout", summary: "seconds the app may take to draw, 5 to 30 (default 10)" },
+      {
+        name: "--approval-wait",
+        summary:
+          "seconds to wait while the device asks its owner (default 60; 0 returns at once); the request stays open for --resume",
+      },
+      {
+        name: "--resume",
+        summary:
+          "collect a request that was waiting for approval; without a file, checks the document it was made with",
+      },
+      {
         name: "--json",
         summary:
-          "print the report as JSON: v, file, picture, blocks, controls, links, layouts, pathWarnings, warnings",
+          "print the report as JSON: v, file, picture, renderer, approval, pages, blocks, uncheckedBlocks, controls, links, layouts, pathWarnings, warnings",
       },
       { name: "--no-image", summary: "do not ask for a picture; the report alone" },
     ],
     notes: [
-      "The first line says what became of the picture: 'picture: none.' and why. This server cannot ask an app to draw yet, so the report is the check.",
+      "The first line says what became of the picture: its pages, the device and how it drew them, 'picture: waiting for approval…' with the --resume command, or 'picture: none.' and why. Without a picture the report is the check.",
+      "The device draws in its own theme and text size. An iPhone or iPad picture is exact for both; the Mac app's is labelled Mac text metrics unless --width mac.",
+      "Where the app drew a block differently from the checker's verdict, the block says 'checker says <x>, the app drew <y>', and what the app drew counts.",
       "Verdicts: ok draws natively; draws via Vega is valid Vega-Lite outside the native subset, drawn by the app's Vega engine; card shows the app's card (data off the device, over a cap); invalid is broken for every renderer.",
       "A datasource: path is read from the running server, with the document's control defaults; a server that is not reached leaves those paths unchecked, with a warning.",
-      "Exits 1 when a block is a card or invalid or a control has an error, 2 for usage; no picture is never a failure.",
+      "Exits 1 when a block draws as a card or is invalid or a control has an error, 2 for usage; no picture is never a failure.",
     ],
     examples: [
       { command: "oppi render notes/training.md" },
       { command: "oppi render - --root . < reply.md" },
+      { command: "oppi render notes/training.md --width ipad --pages 2" },
+      { command: "oppi render --resume rr_8f2cK1x0aQ9b" },
       { command: "oppi render notes/training.md --json" },
     ],
     usageExitCode: 2,

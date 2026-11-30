@@ -28,11 +28,11 @@ describe("CLI flag allow-list", () => {
   });
 
   it("exits with the topic's usage code for a flag it lacks or a command line that does not parse", async () => {
-    const unsupported = await runCli(["render", "note.md", "--width", "393"], {
+    const unsupported = await runCli(["render", "note.md", "--theme", "dark"], {
       captureHuman: true,
     });
     expect(unsupported.exitCode).toBe(2);
-    expect(unsupported.humanOutput).toContain("Unsupported flag for 'render': --width.");
+    expect(unsupported.humanOutput).toContain("Unsupported flag for 'render': --theme.");
 
     const unparsable = await runCli(["render", "note.md", "-z"], { captureHuman: true });
     expect(unparsable.exitCode).toBe(2);

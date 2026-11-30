@@ -124,6 +124,7 @@ import {
 } from "./request-trust.js";
 import { AuthModule, type AuthGateRequest } from "./auth-module.js";
 import { DevicePairing } from "./device-pairing.js";
+import { RenderPreviewBroker } from "./render-preview.js";
 import {
   getPackageInfo,
   removeRetiredRuntimeStatusFile,
@@ -465,6 +466,8 @@ export class Server {
   private dictationStreamMux!: DictationStreamMux;
   private screensStreamMux!: ScreensStreamMux;
   private readonly liveStreams: LiveStreams;
+  /** Asks a connected app to draw a document for `oppi render`. */
+  private readonly renderPreview: RenderPreviewBroker;
   private mirrorRuntime!: PiTuiMirrorRuntime;
   private sessionRuntimes!: SessionRuntimes;
   // REST route handler (dispatch + all HTTP handlers)
@@ -695,6 +698,10 @@ export class Server {
       createDictationManager: () => this.createDictationManager(),
     };
 
+    this.renderPreview = new RenderPreviewBroker({
+      dataDir,
+      devices: () => this.storage.listDevices(),
+    });
     // Create global app, split session, and audio stream muxes.
     this.appEventStreamMux = new AppEventStreamMux({
       storage: this.storage,
@@ -705,6 +712,7 @@ export class Server {
       untrackConnection: (ws: WebSocket) => this.sockets.untrack(ws),
       metrics: this.opsMetrics,
       renewAccess,
+      renderProviders: this.renderPreview,
     });
     this.pairing = new DevicePairing({
       storage: this.storage,
@@ -1116,6 +1124,7 @@ export class Server {
       serverUpdate: this.serverUpdate,
       serverRestart: this.drain,
       liveStreams: this.liveStreams,
+      renderPreview: this.renderPreview,
       onDeviceRevoked: (deviceId) => this.sockets.closeDevice(deviceId),
       endLiveActivityCard: (deviceId) =>
         this.liveActivityNotifier.endCardOf(deviceId, LIVE_ACTIVITY_REVOKE_END_MS),
@@ -1221,6 +1230,8 @@ export class Server {
     // Healing earlier let a second server that then failed the lock mark the
     // live server's sessions stopped. This runs before any request is served.
     queueOrphanedSessionsForRestart(this.storage);
+    // Render preview pages an earlier run kept: their requests ended with it.
+    this.renderPreview.removeLeftovers();
     await this.sessions.resumeDurableSessions();
     // Heal stale persisted contextWindow fallbacks: it saves sessions, so it waits for ownership.
     this.models.healPersistedSessionContextWindows();
@@ -1297,6 +1308,7 @@ export class Server {
     this.stopUploadGcLoop();
     this.voiceCallController.dispose();
     this.pairing.dispose();
+    this.renderPreview.dispose();
     // A phone's card would show stale counts for hours once this server is gone. Only a stop
     // the person asked for (`oppi server stop`/`uninstall`, Ctrl-C) ends it. Any other SIGTERM,
     // the in-app update and a crash restart look alike, and a restarted server reads the saved
@@ -1965,7 +1977,14 @@ export class Server {
     }
     if (route.appEventStreamMatch) {
       this.sockets.notePresence(ws);
-      this.appEventStreamMux.handleWebSocket(ws, route.upgradeReceivedAt);
+      // Only a paired device's access token may offer to draw, as only one may watch a live
+      // stream: an owner or legacy-token socket is never a render provider.
+      const principal = this.sockets.principalOf(ws);
+      this.appEventStreamMux.handleWebSocket(
+        ws,
+        route.upgradeReceivedAt,
+        isDeviceAccessPrincipal(principal) ? principal.deviceId : undefined,
+      );
       return;
     }
     if (route.dictationStreamMatch) {

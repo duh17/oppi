@@ -110,6 +110,11 @@ extension ServerConnection {
         case .pairingApprovalSettled(_, let approvalId, _):
             pairingApprovals.remove(id: approvalId)
 
+        case .renderRequested, .renderSettled:
+            // No owner yet: this build never sends `render_provider`, so no
+            // server chooses it and these never arrive.
+            break
+
         case .ignored:
             break
         }

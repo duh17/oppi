@@ -191,7 +191,7 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
     case "render": {
       // Loaded only here: the checker reads its tables and the Vega engine when it loads.
       const { cmdRender } = await import("./commands/render.js");
-      await cmdRender(connection, positional, flags);
+      await cmdRender(connection, positional, flags, options.callerSessionId);
       return;
     }
     case "extensions":
