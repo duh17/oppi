@@ -12,7 +12,7 @@ import UIKit
 /// Tap opens `FullScreenCodeViewController` with two-axis scrolling and
 /// full export support.
 @MainActor
-final class NativeLatexBlockView: UIView, UIScrollViewDelegate {
+final class NativeLatexBlockView: UIView {
 
     // MARK: - Subviews
 
@@ -23,6 +23,7 @@ final class NativeLatexBlockView: UIView, UIScrollViewDelegate {
     /// pan independently while vertical/diagonal drags stay with the timeline.
     private let formulaScrollView: HorizontalPanPassthroughScrollView = {
         let scrollView = HorizontalPanPassthroughScrollView()
+        scrollView.fadesOverflowingEdges = true
         scrollView.showsHorizontalScrollIndicator = true
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = false
@@ -113,47 +114,6 @@ final class NativeLatexBlockView: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// A formula wider than the page fades out at the edge it continues past,
-    /// so it reads as scrollable instead of cut off. An alpha mask, so the
-    /// fade works on any background.
-    private let edgeFade: CAGradientLayer = {
-        let gradient = CAGradientLayer()
-        gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        return gradient
-    }()
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        updateEdgeFade()
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        updateEdgeFade()
-    }
-
-    private func updateEdgeFade() {
-        let scrollView = formulaScrollView
-        let width = scrollView.bounds.width
-        let overflow = scrollView.contentSize.width - width
-        guard isShowingFormula, width > 0, overflow > 1 else {
-            scrollView.layer.mask = nil
-            return
-        }
-        let fade = min(32, width / 4) / width
-        let opaque = UIColor.black.cgColor
-        let clear = UIColor.clear.cgColor
-        let offset = scrollView.contentOffset.x
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // A scroll view's bounds move with its offset; the mask follows them.
-        edgeFade.frame = scrollView.bounds
-        edgeFade.colors = [offset > 1 ? clear : opaque, opaque, opaque, offset < overflow - 1 ? clear : opaque]
-        edgeFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
-        scrollView.layer.mask = edgeFade
-        CATransaction.commit()
-    }
-
     private func setupViews() {
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -162,7 +122,6 @@ final class NativeLatexBlockView: UIView, UIScrollViewDelegate {
         addSubview(codeBlockView)
 
         formulaScrollView.isHidden = true
-        formulaScrollView.delegate = self
         addSubview(formulaScrollView)
 
         formulaCanvas.translatesAutoresizingMaskIntoConstraints = false

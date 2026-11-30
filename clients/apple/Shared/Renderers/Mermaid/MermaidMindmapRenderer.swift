@@ -113,8 +113,7 @@ enum MermaidMindmapRenderer {
         }
         // A branching layout wider than the view may fall back to the
         // outline, which grows down instead of across and wraps labels to the
-        // width. It is used only when it shows larger on screen: a tall
-        // outline the inline height cap would shrink more keeps the branches.
+        // width. It is used only when it shows larger on screen.
         var choice = RenderFitChoice(natural: layoutResult, size: layoutResult.size, configuration: configuration)
         if choice.canImprove(minimumWidth: 0) {
             let outline = outlineLayout(for: diagram.root, constants: constants, maxWidth: configuration.maxWidth)

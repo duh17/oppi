@@ -128,7 +128,7 @@ enum MermaidClassRenderer {
     /// left-to-right diagram top to bottom (below
     /// `MermaidFlowchartRenderer.directionBreakpoint`), then the turned
     /// diagram with tighter spacing. `RenderFitChoice` keeps whichever shows
-    /// largest on screen, counting the inline height cap.
+    /// largest on screen.
     nonisolated static func layout(
         _ diagram: ClassDiagram,
         configuration: RenderConfiguration
@@ -148,9 +148,7 @@ enum MermaidClassRenderer {
         // No arrangement is narrower than its widest box.
         let widestBox = (natural.boxes.map(\.rect.width).max() ?? 0) + natural.constants.outerMargin * 2
         let runsAcross = diagram.direction == .LR || diagram.direction == .RL
-        // Across, tight spacing halves the sibling gaps that stack boxes, so it
-        // can come out shorter.
-        if choice.canImprove(minimumWidth: widestBox, minimumHeight: runsAcross ? 0 : nil) {
+        if choice.canImprove(minimumWidth: widestBox) {
             let tight = arrange(diagram, configuration: configuration, tight: true)
             choice.consider(tight, size: tight.size)
         }

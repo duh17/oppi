@@ -146,8 +146,7 @@ enum MermaidTimelineRenderer {
         if diagram.direction == .TD {
             return buildLayoutTD(diagram, configuration: configuration)
         }
-        // Top-down is used only when it shows larger on screen: a long
-        // timeline the inline height cap would shrink more stays across.
+        // Top-down is used only when it shows larger on screen.
         let across = buildLayoutLR(diagram, configuration: configuration)
         var choice = RenderFitChoice(natural: across, size: across.size, configuration: configuration)
         guard choice.canImprove(minimumWidth: 0) else { return across }

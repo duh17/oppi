@@ -86,6 +86,20 @@ enum DocumentRenderPipeline {
         maxBytes: 48 * 1_024 * 1_024
     )
 
+    /// Inline diagrams and charts. A diagram shows at about its natural size
+    /// and full height (`MermaidInlinePresentation`), so its bitmap may run
+    /// as long as the GPU texture limit (16,384 px) to keep 2 px a point up
+    /// to 8,192 pt; the pixel-count and byte ceilings stay those of
+    /// `naturalRasterBudget`, so one bitmap still costs at most 48 MB. A
+    /// 60-message sequence diagram (about 340 × 4,900 pt on a phone) is
+    /// 6.6 million pixels, 27 MB, at 2x.
+    static let inlineRasterBudget = NaturalRasterBudget(
+        maxPointDimension: 8_192,
+        maxPixelDimension: 16_384,
+        maxPixelCount: 12_582_912,
+        maxBytes: 48 * 1_024 * 1_024
+    )
+
     /// File/share exports may be larger than timeline rasters, but every bitmap
     /// allocation still has an explicit point, pixel, and byte ceiling.
     static let exportRasterBudget = NaturalRasterBudget(
@@ -99,28 +113,25 @@ enum DocumentRenderPipeline {
     /// naturally first; families with alternatives (tighter spacing, narrower
     /// wrapping, a turned direction, an outline or top-down arrangement)
     /// try them only when that does not fit `maxWidth`, and keep whichever
-    /// shows largest on screen. Whatever still overflows scales to fit.
-    /// Text stays at `fontSize` either way.
+    /// shows largest on screen. What still overflows is the surface's to
+    /// show: inline it scrolls sideways (`MermaidInlinePresentation`), full
+    /// screen zooms. Text stays at `fontSize` either way.
     ///
     /// `availableWidth` is the surface's content width (bubble, reader column,
     /// full-screen container). It is clamped to `mermaidLayoutWidthRange` so a
-    /// transient tiny or huge width cannot produce a degenerate layout.
-    /// `maxDisplayHeight` is the surface's height cap (inline diagrams);
-    /// full screen and export pass nil because they scroll or zoom. The
-    /// layout and raster caches key on both, so callers that pass the same
-    /// values (fence-close height reservation and the raster it reserves
-    /// for) get the same geometry.
+    /// transient tiny or huge width cannot produce a degenerate layout. The
+    /// layout and raster caches key on it, so callers that pass the same
+    /// width (fence-close height reservation and the raster it reserves for,
+    /// inline and full screen) get the same geometry.
     static func mermaidConfiguration(
         theme: RenderTheme,
-        availableWidth: CGFloat,
-        maxDisplayHeight: CGFloat? = nil
+        availableWidth: CGFloat
     ) -> RenderConfiguration {
         RenderConfiguration(
             fontSize: 14,
             maxWidth: mermaidLayoutWidth(forAvailableWidth: availableWidth),
             theme: theme,
-            displayMode: .document,
-            maxDisplayHeight: maxDisplayHeight
+            displayMode: .document
         )
     }
 
@@ -283,12 +294,7 @@ enum DocumentRenderPipeline {
         config: RenderConfiguration,
         scale: CGFloat
     ) -> NSString {
-        "\(kind)|\(config.fontSize)|\(Int(config.maxWidth.rounded()))|\(heightCapKey(config))|\(config.displayMode)|\(scale)|\(renderThemeSignature(config.theme))|\(text)" as NSString
-    }
-
-    /// The height cap picks among layouts, so it is part of the geometry key.
-    private static func heightCapKey(_ config: RenderConfiguration) -> String {
-        config.maxDisplayHeight.map { "h\(Int($0.rounded()))" } ?? "-"
+        "\(kind)|\(config.fontSize)|\(Int(config.maxWidth.rounded()))|\(config.displayMode)|\(scale)|\(renderThemeSignature(config.theme))|\(text)" as NSString
     }
 
     private static func parseCacheKey(kind: String, text: String) -> NSString {
@@ -300,7 +306,7 @@ enum DocumentRenderPipeline {
         text: String,
         config: RenderConfiguration
     ) -> NSString {
-        "\(kind)|\(config.fontSize)|\(Int(config.maxWidth.rounded()))|\(heightCapKey(config))|\(config.displayMode)|\(renderThemeSignature(config.theme))|\(text)" as NSString
+        "\(kind)|\(config.fontSize)|\(Int(config.maxWidth.rounded()))|\(config.displayMode)|\(renderThemeSignature(config.theme))|\(text)" as NSString
     }
 
     private static func renderThemeSignature(_ theme: RenderTheme) -> String {
@@ -588,11 +594,12 @@ enum DocumentRenderPipeline {
     ) -> (image: UIImage, size: CGSize)? {
         let entry = renderCached(kind: kind, text: text, config: config, scale: scale) {
             let layout = makeLayout()
-            // A diagram too large for `scale` rasterizes at a lower one rather
-            // than falling back to source. Inline display is capped at the
-            // surface width and height, so the reduced raster still has more
-            // pixels than the screen shows; fullscreen draws vectors.
-            guard let rasterScale = naturalRasterBudget.fittingScale(
+            // Inline shows the diagram at 0.9–1 of its size and full height,
+            // so it needs the raster at `scale` to stay sharp; the inline
+            // budget allows that up to 8,192 pt. Only a diagram beyond the
+            // budget rasterizes at a lower scale (softer, never falling back
+            // to source); full screen draws vectors at any size.
+            guard let rasterScale = inlineRasterBudget.fittingScale(
                 pointSize: layout.size,
                 preferredScale: scale
             ) else {

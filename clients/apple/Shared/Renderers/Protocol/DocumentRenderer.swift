@@ -45,11 +45,6 @@ struct RenderConfiguration: Sendable {
     /// in inline vs fullscreen (e.g. LaTeX display mode vs inline mode).
     let displayMode: RenderDisplayMode
 
-    /// Tallest the surface shows content before scaling it down (the inline
-    /// diagram cap). Nil when the surface scrolls or zooms instead
-    /// (full screen, export), so height never shrinks the content.
-    var maxDisplayHeight: CGFloat? = nil
-
     static func `default`(maxWidth: CGFloat = 360) -> Self {
         Self(
             fontSize: 14,
@@ -59,20 +54,16 @@ struct RenderConfiguration: Sendable {
         )
     }
 
-    /// Scale the surface shows content of `size` at: 1 when it fits, else
-    /// whatever fits it within `maxWidth` and `maxDisplayHeight`.
+    /// Scale that fits content of `size` within `maxWidth`: 1 when it fits.
+    /// No surface shrinks a diagram for its height; they scroll instead.
     func displayScale(for size: CGSize) -> CGFloat {
         guard size.width > 0, size.height > 0 else { return 1 }
-        var scale = min(1, maxWidth / size.width)
-        if let maxDisplayHeight {
-            scale = min(scale, maxDisplayHeight / size.height)
-        }
-        return scale
+        return min(1, maxWidth / size.width)
     }
 }
 
-/// Picks among layouts of one diagram by the scale each will be shown at,
-/// so text stays as large as possible on screen.
+/// Picks among layouts of one diagram by the scale each needs to fit the
+/// width, so text stays as large as possible on screen.
 ///
 /// Candidates rank least change first, starting with the natural layout:
 /// tighter spacing, then narrower wrapping, then a turned direction or an
@@ -81,12 +72,11 @@ struct RenderConfiguration: Sendable {
 struct RenderFitChoice<Candidate> {
     private(set) var best: Candidate
     private(set) var bestScale: CGFloat
-    private var bestSize: CGSize
     private var bestRank = 0
     private let naturalWidth: CGFloat
     private let configuration: RenderConfiguration
     /// Only overflowing the width starts fitting. A diagram that fits the
-    /// width keeps its natural layout even when the height cap shrinks it.
+    /// width keeps its natural layout, however tall it is.
     let needsFit: Bool
 
     /// Scale gains below this are ties.
@@ -94,7 +84,6 @@ struct RenderFitChoice<Candidate> {
 
     init(natural: Candidate, size: CGSize, configuration: RenderConfiguration) {
         best = natural
-        bestSize = size
         bestScale = configuration.displayScale(for: size)
         naturalWidth = size.width
         self.configuration = configuration
@@ -102,18 +91,10 @@ struct RenderFitChoice<Candidate> {
     }
 
     /// Whether a candidate could still show larger than the best, so it is
-    /// worth laying out. `minimumWidth` and `minimumHeight` are lower bounds
-    /// on the candidate's size. A nil `minimumHeight` means the candidate is
-    /// no shorter than the best so far: wrapping and turning trade width for
-    /// height, so such a candidate cannot help once the height cap is what
-    /// shrinks the best.
-    func canImprove(minimumWidth: CGFloat, minimumHeight: CGFloat? = nil) -> Bool {
+    /// worth laying out. `minimumWidth` is a lower bound on its width.
+    func canImprove(minimumWidth: CGFloat) -> Bool {
         guard needsFit, bestScale < 1 - Self.tolerance else { return false }
-        var ceiling: CGFloat = minimumWidth > 0 ? min(1, configuration.maxWidth / minimumWidth) : 1
-        if let cap = configuration.maxDisplayHeight {
-            let height = minimumHeight ?? bestSize.height
-            if height > 0 { ceiling = min(ceiling, cap / height) }
-        }
+        let ceiling: CGFloat = minimumWidth > 0 ? min(1, configuration.maxWidth / minimumWidth) : 1
         return ceiling > bestScale + Self.tolerance
     }
 
@@ -133,7 +114,6 @@ struct RenderFitChoice<Candidate> {
         guard wins else { return }
         best = candidate
         bestScale = scale
-        bestSize = size
         bestRank = rank
     }
 }

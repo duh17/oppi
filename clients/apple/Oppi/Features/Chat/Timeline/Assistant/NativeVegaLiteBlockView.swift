@@ -789,14 +789,14 @@ final class NativeVegaLiteBlockView: UIView {
 /// How tall an inline chart stands. A chart lays out at the block's width
 /// and its own height, and its text is never scaled to fit a cap: in a note
 /// (the reader, an Org file) it stands at that height up to `noteMaxHeight`,
-/// about twice a phone's screen; in a chat bubble up to `chatMaxHeight`, as
-/// tall as a Mermaid diagram there. A taller chart is clipped at the cap, its
+/// about twice a phone's screen; in a chat bubble up to `chatMaxHeight`. A
+/// taller chart is clipped at the cap, its
 /// foot faded under an Open full screen button: laying it out at the cap
 /// instead would squeeze its bands and panels until their labels thin out,
 /// which changes what the chart says, while the top of a clipped chart reads
 /// as drawn and the whole is one tap away.
 struct VegaLiteInlinePresentation: Equatable {
-    static let chatMaxHeight: CGFloat = MermaidInlinePresentation.maxHeight
+    static let chatMaxHeight: CGFloat = 400
     static let noteMaxHeight: CGFloat = 1_600
 
     /// The block's height.

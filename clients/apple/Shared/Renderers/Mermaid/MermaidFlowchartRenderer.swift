@@ -328,14 +328,13 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
     ///    (other subgraph directions stay as written), then the turned
     ///    diagram with tighter spacing.
     ///
-    /// `RenderFitChoice` keeps whichever shows largest on screen, counting the
-    /// inline height cap; ties go to the smaller change. So a tiny overflow
-    /// that tight spacing fixes never turns the diagram, and a turn that
-    /// comes out too tall is not used. Text always stays at `fontSize`.
+    /// `RenderFitChoice` keeps whichever needs the least scaling to fit the
+    /// width; ties go to the smaller change. So a tiny overflow that tight
+    /// spacing fixes never turns the diagram. Text always stays at `fontSize`.
     ///
     /// Each pass is a full layout on the caller's thread, so a variant is
     /// skipped when one already shows at full size or when a cheap lower
-    /// bound on its size (`fitWidthFloor`, `fitHeightFloor`) rules out
+    /// bound on its width (`fitWidthFloor`, `spacingWidthFloor`) rules out
     /// beating the best. Smaller changes whose bound allows a fit go first;
     /// the rest are laid out after the turn, and only if they could still win.
     private func layoutFlowchart(
@@ -380,16 +379,12 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         )
         let narrowLabels = narrow.rewrappedLabels(of: natural.layout)
         var narrowFloor = narrowLabels.map { narrow.fitWidthFloor(natural.layout, nodeWidths: $0.nodeWidths) }
-        let tightHeightFloor = fitHeightFloor(flowchart, naturalHeight: natural.size.height)
-        // A rank is as tall as its tallest node, so the diagram gets shorter
-        // by at most the sum of how much each node got shorter.
-        let narrowHeightFloor = max(0, tightHeightFloor - (narrowLabels?.heightShrink ?? 0))
 
         // Smaller changes that could fit go first, so a fit there ends the
         // search before any turn is laid out.
         var tightWidth: CGFloat?
         var triedNarrow = false
-        if tightFloor <= limit, choice.canImprove(minimumWidth: tightFloor, minimumHeight: tightHeightFloor) {
+        if tightFloor <= limit, choice.canImprove(minimumWidth: tightFloor) {
             tightWidth = consider(tight.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 1).width
         }
         // Tight spacing that came out wider than natural re-packed parts into
@@ -408,7 +403,7 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         }
         boundNarrowByTight()
         if let narrowFloor, narrowFloor <= limit, narrowCanBeNarrower(),
-           choice.canImprove(minimumWidth: narrowFloor, minimumHeight: narrowHeightFloor) {
+           choice.canImprove(minimumWidth: narrowFloor) {
             consider(narrow.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 2)
             triedNarrow = true
         }
@@ -417,30 +412,24 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
            choice.canImprove(minimumWidth: widestNode),
            let turned = turnedFlowchart(flowchart, naturalFrames: natural.layout.subgraphFrames, limit: limit) {
             let turnedSize = consider(layoutFlowchartPass(turned, configuration: configuration), changeRank: 3)
-            // Tighter spacing narrows the turned diagram only when its own
-            // width, not its height, is what still overflows.
+            // Tighter spacing narrows the turned diagram when it still
+            // overflows the width.
             var tightTurned = self
             tightTurned.fit.tight = true
             tightTurned.fit.tightRanks = runsAcross(turned.direction)
-            if turnedSize.width > limit,
-               choice.canImprove(
-                minimumWidth: widestNode,
-                minimumHeight: fitHeightFloor(turned, naturalHeight: turnedSize.height)
-               ) {
+            if turnedSize.width > limit, choice.canImprove(minimumWidth: widestNode) {
                 consider(tightTurned.layoutFlowchartPass(turned, configuration: configuration), changeRank: 4)
             }
         }
 
         // Then the smaller changes that cannot fit but could still show
-        // larger than the best. Both keep the natural ranks; the narrow
-        // bound also allows for nodes that rewrapping made shorter.
-        if tightWidth == nil,
-           choice.canImprove(minimumWidth: tightFloor, minimumHeight: tightHeightFloor) {
+        // larger than the best. Both keep the natural ranks.
+        if tightWidth == nil, choice.canImprove(minimumWidth: tightFloor) {
             tightWidth = consider(tight.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 1).width
             boundNarrowByTight()
         }
         if !triedNarrow, let narrowFloor, narrowCanBeNarrower(),
-           choice.canImprove(minimumWidth: narrowFloor, minimumHeight: narrowHeightFloor) {
+           choice.canImprove(minimumWidth: narrowFloor) {
             consider(narrow.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 2)
         }
         return finalized(choice.best)
@@ -470,21 +459,17 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         )
     }
 
-    /// Labels under this renderer's wrapping: each node's width, how much
-    /// narrower all labels got in total (nodes plus edge labels), and how
-    /// much shorter all nodes got in total. Wrapping narrower adds lines,
-    /// but a diamond's height grows with its text width and a circle's
-    /// with its longer side, so those can come out shorter. Nil when that
-    /// wrapping breaks no label differently from `layout` (a narrow-label
-    /// pass would only repeat the tight pass).
+    /// Labels under this renderer's wrapping: each node's width and how much
+    /// narrower all labels got in total (nodes plus edge labels). Nil when
+    /// that wrapping breaks no label differently from `layout` (a
+    /// narrow-label pass would only repeat the tight pass).
     private func rewrappedLabels(
         of layout: FlowchartLayout
-    ) -> (nodeWidths: [String: CGFloat], totalShrink: CGFloat, heightShrink: CGFloat)? {
+    ) -> (nodeWidths: [String: CGFloat], totalShrink: CGFloat)? {
         let font = CTFontCreateWithName("Helvetica" as CFString, layout.fontSize, nil)
         var rewraps = false
         var widths: [String: CGFloat] = [:]
         var shrink: CGFloat = 0
-        var heightShrink: CGFloat = 0
         for node in layout.flowchart.nodes {
             let label = node.isMarkdown
                 ? node.label
@@ -495,7 +480,6 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             widths[node.id] = size.width
             let natural = layout.graphResult.nodePositions[node.id]?.size ?? size
             shrink += max(0, natural.width - size.width)
-            heightShrink += max(0, natural.height - size.height)
         }
         let (labelFont, labelFontSize) = flowEdgeLabelFont(fontSize: layout.fontSize)
         for (index, edge) in layout.flowchart.edges.enumerated() {
@@ -507,29 +491,7 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             shrink += max(0, MermaidTextUtils.measureText(current, font: labelFont, fontSize: labelFontSize).width
                 - MermaidTextUtils.measureText(wrapped, font: labelFont, fontSize: labelFontSize).width)
         }
-        return rewraps ? (widths, shrink, heightShrink) : nil
-    }
-
-    /// A lower bound on the padded height of `chart` laid out with tight
-    /// spacing and the same labels, given its height at natural spacing.
-    /// Only a top-down diagram of one connected part without subgraphs has
-    /// one: tight spacing keeps its rank gaps. Across, tight spacing halves
-    /// the sibling gaps that stack nodes,
-    /// and packed parts or subgraph contents can rewrap onto fewer rows, so
-    /// those have no useful bound.
-    private func fitHeightFloor(_ chart: FlowchartDiagram, naturalHeight: CGFloat) -> CGFloat {
-        guard chart.direction != .LR, chart.direction != .RL, chart.subgraphs.isEmpty else { return 0 }
-        var parent = Dictionary(uniqueKeysWithValues: chart.nodes.map { ($0.id, $0.id) })
-        func root(_ id: String) -> String {
-            var id = id
-            while let next = parent[id], next != id { id = next }
-            return id
-        }
-        for edge in chart.edges where parent[edge.from] != nil && parent[edge.to] != nil {
-            parent[root(edge.from)] = root(edge.to)
-        }
-        let parts = Set(chart.nodes.map { root($0.id) }).count
-        return parts <= 1 ? naturalHeight : 0
+        return rewraps ? (widths, shrink) : nil
     }
 
     /// A lower bound on the padded width of `natural` laid out again with

@@ -119,7 +119,7 @@ enum MermaidERRenderer {
     /// turning a left-to-right diagram top to bottom (below
     /// `MermaidFlowchartRenderer.directionBreakpoint`), then the turned
     /// diagram with tighter spacing. `RenderFitChoice` keeps whichever shows
-    /// largest on screen, counting the inline height cap.
+    /// largest on screen.
     nonisolated static func layout(
         _ diagram: ERDiagram,
         configuration: RenderConfiguration

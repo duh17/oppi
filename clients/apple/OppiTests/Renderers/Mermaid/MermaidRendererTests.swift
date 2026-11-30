@@ -1329,15 +1329,7 @@ struct MermaidRendererTests {
         }
     }
 
-    private static func inline(maxWidth: CGFloat) -> RenderConfiguration {
-        RenderConfiguration(
-            fontSize: 14, maxWidth: maxWidth, theme: .fallback, displayMode: .document,
-            maxDisplayHeight: MermaidInlinePresentation.maxHeight
-        )
-    }
-
-    @Test(arguments: [true, false])
-    func tinyOverflowTightensSpacingInsteadOfTurning(inline: Bool) throws {
+    @Test func tinyOverflowTightensSpacingInsteadOfTurning() throws {
         // A few points too wide at its natural spacing.
         let source = """
             flowchart LR
@@ -1346,20 +1338,14 @@ struct MermaidRendererTests {
         let natural = fitLayout(source, maxWidth: 2_000)
         let naturalWidth = renderer.boundingBox(natural).width
         let limit = naturalWidth - 3
-        let layout = renderer.layout(
-            parser.parse(source),
-            configuration: inline ? Self.inline(maxWidth: limit) : .default(maxWidth: limit)
-        )
+        let layout = renderer.layout(parser.parse(source), configuration: .default(maxWidth: limit))
         #expect(renderer.boundingBox(layout).width <= limit, "tight spacing alone fits")
         let a = try #require(layout.graphResult.nodePositions["A"])
         let b = try #require(layout.graphResult.nodePositions["B"])
         #expect(b.minX >= a.maxX, "A=\(a) B=\(b) must stay left to right")
     }
 
-    @Test func turnTheInlineHeightCapWouldShrinkMoreIsNotUsedInline() throws {
-        // Turning this top to bottom fits the width but comes out much taller
-        // than the inline cap, so inline it would show smaller than the
-        // natural layout. Full screen has no cap and takes the turn.
+    @Test func nestedSubgraphsTurnTopToBottomToFitAPhone() throws {
         let source = """
             flowchart LR
               subgraph TOP
@@ -1376,54 +1362,11 @@ struct MermaidRendererTests {
               A --> TOP --> B
               B1 --> B2
             """
-        let diagram = parser.parse(source)
-        let inlineConfig = Self.inline(maxWidth: 360)
-        let natural = renderer.layout(diagram, configuration: .default(maxWidth: 2_000))
-        let naturalScale = inlineConfig.displayScale(for: renderer.boundingBox(natural))
-
-        let inlineLayout = renderer.layout(diagram, configuration: inlineConfig)
-        #expect(inlineConfig.displayScale(for: renderer.boundingBox(inlineLayout)) >= naturalScale)
-        let inlineA = try #require(inlineLayout.graphResult.nodePositions["A"])
-        let inlineB = try #require(inlineLayout.graphResult.nodePositions["B"])
-        #expect(inlineB.minX >= inlineA.maxX, "inline keeps the root left to right")
-
-        let fullScreen = renderer.layout(diagram, configuration: .default(maxWidth: 360))
-        #expect(renderer.boundingBox(fullScreen).width <= 360)
-        let a = try #require(fullScreen.graphResult.nodePositions["A"])
-        let b = try #require(fullScreen.graphResult.nodePositions["B"])
-        #expect(b.minY >= a.maxY, "without a height cap the turn fits and is used")
-    }
-
-    @Test func narrowWrappingThatShortensRoundNodesIsUsedUnderTheInlineCap() throws {
-        // A circle is as tall as its longer side, so wrapping these labels
-        // narrower makes every node shorter as well as narrower. The column
-        // is too tall for the inline cap, and only narrower wrapping shows
-        // it larger.
-        let source = """
-            flowchart TD
-                A((Check the incoming request headers)) --> B((Validate the session token now))
-                B --> C{Look up the account settings first}
-                C --> D((Write the audit record entry))
-            """
-        let diagram = parser.parse(source)
-        let natural = renderer.layout(diagram, configuration: .default(maxWidth: 2_000))
-        let naturalSize = renderer.boundingBox(natural)
-        let limit = naturalSize.width - 20
-        let inlineConfig = Self.inline(maxWidth: limit)
-        let naturalScale = inlineConfig.displayScale(for: naturalSize)
-        try #require(
-            MermaidInlinePresentation.maxHeight / naturalSize.height < limit / naturalSize.width,
-            "the height cap, not the width, limits the natural layout: \(naturalSize)"
-        )
-
-        let fitted = renderer.layout(diagram, configuration: inlineConfig)
-        let fittedScale = inlineConfig.displayScale(for: renderer.boundingBox(fitted))
-        #expect(fittedScale > naturalScale + 0.05, "natural \(naturalScale), fitted \(fittedScale)")
-        let naturalA = try #require(natural.graphResult.nodePositions["A"])
-        let fittedA = try #require(fitted.graphResult.nodePositions["A"])
-        let fittedB = try #require(fitted.graphResult.nodePositions["B"])
-        #expect(fittedA.height < naturalA.height, "the circle rewraps narrower and shorter")
-        #expect(fittedB.minY >= fittedA.maxY, "the diagram keeps running top to bottom")
+        let layout = renderer.layout(parser.parse(source), configuration: .default(maxWidth: 360))
+        #expect(renderer.boundingBox(layout).width <= 360)
+        let a = try #require(layout.graphResult.nodePositions["A"])
+        let b = try #require(layout.graphResult.nodePositions["B"])
+        #expect(b.minY >= a.maxY, "the turn fits and is used")
     }
 
     @Test(arguments: [false, true])

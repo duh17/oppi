@@ -268,8 +268,7 @@ struct MarkdownStressCrashRegressionTests {
                 availableWidth: availableWidth
             )
         )
-        let scale = min(1.0, availableWidth / max(layout.size.width, 1))
-        let expectedHeight = max(1, min(layout.size.height * scale, 400))
+        let expectedHeight = MermaidInlinePresentation(naturalSize: layout.size, availableWidth: availableWidth).height
         let result = NativeMermaidBlockView.RasterResult(
             image: solidImage(color: .red),
             size: layout.size

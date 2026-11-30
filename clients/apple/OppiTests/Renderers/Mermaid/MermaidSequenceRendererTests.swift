@@ -255,42 +255,6 @@ struct MermaidSequenceRendererTests {
         #expect(selfSize.height > 0)
     }
 
-    @Test func rightmostSelfMessageLoopAndLabelStayInsideCanvas() throws {
-        let source = """
-            sequenceDiagram
-                participant Client
-                participant Renderer
-                Client->>Renderer: Render the conversation
-                Renderer->>Renderer: Recalculate a bounded width-aware graphical layout
-            """
-        guard case .sequence(let diagram) = parser.parse(source) else {
-            Issue.record("Expected sequence")
-            return
-        }
-        let inline = RenderConfiguration(
-            fontSize: config.fontSize,
-            maxWidth: 720,
-            theme: config.theme,
-            displayMode: .inline
-        )
-        let facts = MermaidSequenceRenderer.layoutFacts(diagram, configuration: inline)
-        let layout = MermaidSequenceRenderer.layout(diagram, configuration: inline)
-        guard let renderer = facts.participants.first(where: { $0.id == "Renderer" }),
-              let selfMessage = facts.messages.last else {
-            Issue.record("Expected rightmost participant and self message")
-            return
-        }
-        let requiredWidth = MermaidSequenceRenderer.selfMessageCanvasWidth(
-            participantCenterX: renderer.centerX,
-            labelWidth: selfMessage.rect.width,
-            fontSize: inline.fontSize
-        )
-
-        #expect(facts.size.width >= requiredWidth - 0.5)
-        #expect(layout.customSize?.width == facts.size.width)
-        #expect(try drawLayout(layout))
-    }
-
     // MARK: - Arrow styles
 
     @Test func solidArrowRenders() throws {
@@ -1049,6 +1013,208 @@ struct MermaidSequenceRendererTests {
                     "Gap below minimum: \(previous.id) to \(participant.id) gap=\(gap) min=\(minGap)"
                 )
             }
+        }
+    }
+
+    // MARK: - Labels never overlap
+
+    /// The diagram from the report that started this: a wrapped self-message
+    /// label (S->>S) was laid out in a narrow column without reserving its
+    /// height, so the next message's label was drawn over it.
+    static let renderFlow = """
+        sequenceDiagram
+            participant A as Agent
+            participant S as Oppi server
+            participant P as Your iPhone / iPad / Mac app
+            A->>S: oppi render note.md --width phone
+            S->>S: pick a connected app (foreground iPhone/iPad first, else the Mac app)
+            S->>P: "render this" over the connection the app already has open
+            P->>P: draw it off screen with the real Share → Image code,<br/>reading data sources like a normal open
+            P->>S: PNG page(s) + one line per block
+            S->>A: picture saved to a file + the report
+            A->>A: looks at the picture, fixes, renders again
+        """
+
+    static let overlapCases: [String] = [
+        renderFlow,
+        // Long labels: long names, an unbreakable word, a message across
+        // every lifeline, and labels on both sides of one gap.
+        """
+        sequenceDiagram
+            participant C as Mobile client running the latest TestFlight build
+            participant G as API gateway
+            participant D as Primary database cluster
+            C->>D: https://api.example.com/v1/sessions/0123456789abcdef/messages?include=attachments
+            C->>G: a request whose description is long enough to wrap onto several lines at any width
+            G-->>C: a reply that is just as long and wordy as the request that came before it
+            G->>D: write
+            D-->>C: done, with a summary of everything that changed in this session
+        """,
+        // Self-messages back to back on every participant, with activations.
+        """
+        sequenceDiagram
+            participant A
+            participant B
+            participant C
+            A->>+B: start the work
+            B->>B: think about it for a while before answering
+            B->>B: think some more, and longer this time, before answering anything at all
+            B->>C: ask
+            C->>C: look it up in the local cache first
+            C->>C: then on disk
+            C-->>B: answer
+            B-->>-A: done
+            A->>A: write it all down for later
+        """,
+        // Notes beside, over, and across participants, at the outer edges too.
+        """
+        sequenceDiagram
+            participant Alice
+            participant Bob
+            participant Carol
+            Note left of Alice: the very first participant has a note on its left side
+            Alice->>Bob: Hello
+            Note right of Carol: and the last one has a note on its right side that is long
+            Note over Alice,Carol: a note across all three participants with enough text to wrap
+            Note over Bob: one over Bob alone
+            Bob->>Carol: Hi
+            Note right of Bob: between Bob and Carol, and long enough to push them apart
+            Carol-->>Alice: bye
+        """,
+        // Frames: nested loop, alt with else, opt, par with and, critical,
+        // break, a rect, and long conditions.
+        """
+        sequenceDiagram
+            autonumber
+            participant U as User
+            participant S as Server
+            participant W as Worker
+            loop Every 30 seconds until the worker answers or the job times out
+                U->>S: poll
+                alt the worker accepted the job and is running it right now
+                    S->>W: status?
+                    W-->>S: running
+                    S->>S: record the progress in the job table
+                else the worker is gone
+                    S->>S: mark the job lost
+                    Note right of W: restarts on its own
+                end
+            end
+            opt the user asked for a receipt
+                S-->>U: receipt
+            end
+            par notify the user
+                S-->>U: push
+            and notify the worker
+                S-->>W: ack
+            end
+            critical write the result
+                W->>S: result
+            option the write fails
+                S->>S: retry later with backoff
+            end
+            break when the user cancels
+                U->>S: cancel
+            end
+            rect rgb(200, 150, 255)
+                S-->>U: final answer
+            end
+        """,
+        // `box` groups with titles, actors, create and destroy.
+        """
+        sequenceDiagram
+            box Purple Client side of the system
+            actor U as A user with a long name
+            participant App
+            end
+            box Server side
+            participant API
+            participant DB
+            end
+            U->>App: open
+            App->>API: fetch everything this user may see
+            create participant Cache
+            API->>Cache: warm the cache with the first page
+            API->>DB: query
+            destroy Cache
+            API-xCache: drop the cache
+            DB-->>API: rows
+            API-->>App: page
+            App-->>U: show
+        """,
+    ]
+
+    /// Labels, names, notes, and titles never overlap each other, no arrow
+    /// or self-message loop runs through one, and all of it lies on the
+    /// canvas, at a phone's width, an iPad's, and with room to spare.
+    @Test(arguments: Self.overlapCases, [300, 360, 744, 2_000] as [CGFloat])
+    func textNeverOverlapsAndStaysOnTheCanvas(source: String, maxWidth: CGFloat) throws {
+        guard case .sequence(let diagram) = parser.parse(source) else {
+            Issue.record("Expected sequence")
+            return
+        }
+        let facts = MermaidSequenceRenderer.layoutFacts(diagram, configuration: RenderConfiguration(
+            fontSize: config.fontSize, maxWidth: maxWidth, theme: config.theme, displayMode: .document
+        ))
+        let canvas = CGRect(origin: .zero, size: facts.size)
+        let texts = facts.texts
+        #expect(texts.count(where: { $0.kind == .message }) == facts.messages.count(where: { $0.rect.width > 0 }))
+        for (index, text) in texts.enumerated() {
+            #expect(canvas.contains(text.rect), "\(text.kind) \"\(text.text)\" \(text.rect) leaves the \(facts.size) canvas")
+            for other in texts[(index + 1)...] {
+                #expect(
+                    !text.rect.insetBy(dx: 0.5, dy: 0.5).intersects(other.rect.insetBy(dx: 0.5, dy: 0.5)),
+                    "\(text.kind) \"\(text.text)\" \(text.rect) overlaps \(other.kind) \"\(other.text)\" \(other.rect)"
+                )
+            }
+        }
+        for message in facts.messages {
+            #expect(canvas.contains(message.arrowRect), "arrow of \"\(message.text)\" leaves the canvas")
+            for text in texts {
+                #expect(
+                    !message.arrowRect.insetBy(dx: 0.5, dy: 0.5).intersects(text.rect.insetBy(dx: 0.5, dy: 0.5)),
+                    "arrow of \"\(message.text)\" \(message.arrowRect) runs through \(text.kind) \"\(text.text)\" \(text.rect)"
+                )
+            }
+        }
+    }
+
+    /// Each event takes the height its label needs: a self-message's label
+    /// and loop end above the next message's label, however many lines it
+    /// wraps to.
+    @Test func selfMessageReservesItsLabelAndLoopBeforeTheNextMessage() throws {
+        guard case .sequence(let diagram) = parser.parse(Self.renderFlow) else {
+            Issue.record("Expected sequence")
+            return
+        }
+        let facts = MermaidSequenceRenderer.layoutFacts(diagram, configuration: RenderConfiguration(
+            fontSize: config.fontSize, maxWidth: 360, theme: config.theme, displayMode: .document
+        ))
+        let messages = facts.messages
+        let selfIndex = try #require(messages.firstIndex { $0.text.hasPrefix("pick a connected app") })
+        let selfMessage = messages[selfIndex]
+        let next = messages[selfIndex + 1]
+        #expect(selfMessage.rect.height > config.fontSize * 2, "the self label wraps onto several lines")
+        #expect(selfMessage.rect.maxY < selfMessage.y, "the self label sits above its loop")
+        #expect(selfMessage.arrowRect.maxY < next.rect.minY, "the loop ends above the next label")
+    }
+
+    /// A phone-width layout wraps labels to a readable measure (7 em), never
+    /// into a narrow column of one- and two-word lines; what still does not
+    /// fit scrolls.
+    @Test func narrowScreensKeepAReadableLineLength() throws {
+        guard case .sequence(let diagram) = parser.parse(Self.renderFlow) else {
+            Issue.record("Expected sequence")
+            return
+        }
+        let facts = MermaidSequenceRenderer.layoutFacts(diagram, configuration: RenderConfiguration(
+            fontSize: config.fontSize, maxWidth: 240, theme: config.theme, displayMode: .document
+        ))
+        for message in facts.messages where message.rect.height > config.fontSize * 1.5 {
+            #expect(
+                message.rect.width >= config.fontSize * 4.5,
+                "\"\(message.text)\" wraps into a \(message.rect.width)pt column"
+            )
         }
     }
 }

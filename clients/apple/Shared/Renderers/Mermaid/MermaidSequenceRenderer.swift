@@ -4,9 +4,36 @@ import Foundation
 
 /// Inspectable sequence layout for unit tests. Not a pixel oracle.
 struct SequenceLayoutFacts: Equatable, Sendable {
-    struct PlacedItem: Equatable, Sendable {
+    struct MessageFact: Equatable, Sendable {
         let text: String
+        /// The arrow; a self-message's loop starts here.
         let y: CGFloat
+        /// Where the label is drawn. Zero for a message with no label.
+        let rect: CGRect
+        /// The arrow line, or the self-message loop, with its arrowheads.
+        let arrowRect: CGRect
+    }
+
+    struct NoteFact: Equatable, Sendable {
+        let text: String
+        /// The note's top edge.
+        let y: CGFloat
+        let rect: CGRect
+    }
+
+    /// A piece of text the diagram draws and the box it takes.
+    struct TextFact: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case participant
+            case groupTitle
+            case message
+            case note
+            case frameTitle
+            case divider
+        }
+
+        let kind: Kind
+        let text: String
         let rect: CGRect
     }
 
@@ -37,11 +64,15 @@ struct SequenceLayoutFacts: Equatable, Sendable {
 
     let size: CGSize
     let participants: [ParticipantFact]
-    let messages: [PlacedItem]
-    let notes: [PlacedItem]
+    let messages: [MessageFact]
+    let notes: [NoteFact]
     let frames: [FrameFact]
     let dividers: [DividerFact]
     let activations: [ActivationFact]
+    /// Every name, label, note, and title the diagram draws: heads (top,
+    /// created, and bottom copies), `box` group titles, message labels,
+    /// notes, frame titles, and divider labels.
+    let texts: [TextFact]
     let bottomParticipantCopyCount: Int
     let createdParticipantIds: [String]
     let destroyedParticipantIds: [String]
@@ -51,9 +82,12 @@ struct SequenceLayoutFacts: Equatable, Sendable {
 
 /// Renderer for Mermaid sequence diagrams.
 ///
-/// Draws participants across the top, vertical lifelines, and horizontal
-/// message arrows between them. Returns a `FlowchartLayout` with `customDraw`
-/// and `customSize` set — the flowchart renderer delegates to these when drawing.
+/// Lays a diagram out the way Mermaid's sequence renderer does: participant
+/// heads across the top, a label above each arrow, lifelines as far apart as
+/// the labels between them need, and every message, note, and frame taking
+/// the height its text needs, so nothing is drawn over anything else.
+/// Returns a `FlowchartLayout` with `customDraw` and `customSize` set; the
+/// flowchart renderer delegates to these when drawing.
 ///
 /// All methods are `nonisolated static`. The draw closure captures only value
 /// types and the pre-computed layout, keeping everything `Sendable`.
@@ -63,56 +97,90 @@ enum MermaidSequenceRenderer {
 
     private struct Constants {
         let fontSize: CGFloat
-        /// Narrower padding and gaps for the pass that runs only when the
-        /// natural layout is wider than `RenderConfiguration.maxWidth`.
-        var tight = false
+        /// Narrower whitespace for a diagram that does not fit its width
+        /// even with labels wrapped to `minimumMeasure`. Text keeps its size.
+        var compact = false
+        /// Message, note, and self-message labels.
+        var labelFontSize: CGFloat { fontSize * 0.85 }
+        /// Frame and `box` group titles.
+        var titleFontSize: CGFloat { fontSize * 0.78 }
+        /// `else`, `and`, and `option` divider labels.
+        var dividerFontSize: CGFloat { fontSize * 0.72 }
+        /// Widest a message or note line grows before it wraps, when the
+        /// diagram has the room.
+        var naturalMeasure: CGFloat { fontSize * 20 }
+        /// Narrowest a message or note wraps to fit a narrow screen. Below
+        /// this a label turns into a column of two-word lines, so a diagram
+        /// that still does not fit is scrolled or zoomed instead.
+        var minimumMeasure: CGFloat { fontSize * 7 }
         /// Horizontal padding inside participant boxes.
-        var boxPadH: CGFloat { fontSize * (tight ? 0.6 : 1.2) }
+        var boxPadH: CGFloat { fontSize * (compact ? 0.6 : 1.2) }
         /// Narrowest participant box.
-        var minBoxWidth: CGFloat { fontSize * (tight ? 3 : 4) }
+        var minBoxWidth: CGFloat { fontSize * (compact ? 3 : 4) }
+        /// Widest a participant box grows before its name wraps.
+        var maxBoxWidth: CGFloat { fontSize * 11 }
         /// Vertical padding inside participant boxes.
         var boxPadV: CGFloat { fontSize * 0.6 }
-        /// Minimum horizontal gap between participant boxes. Message and
-        /// note labels widen the gaps they sit in beyond this.
-        var participantGap: CGFloat { fontSize * (tight ? 0.8 : 2) }
-        /// Widest a natural-pass message label grows before it wraps.
-        var naturalLabelCap: CGFloat { fontSize * 20 }
-        /// Room kept between a message label and the lifelines it spans.
-        var messageLabelPad: CGFloat { labelGap * (tight ? 3 : 4) }
-        /// Narrowest wrap width for a message label.
-        var minMessageWrap: CGFloat { fontSize * (tight ? 3 : 5) }
+        /// Least gap between neighbouring participant boxes. Labels between
+        /// two lifelines widen it as far as they need.
+        var participantGap: CGFloat { fontSize * (compact ? 0.8 : 2) }
+        /// Room kept between a label and each lifeline beside it.
+        var labelSidePad: CGFloat { fontSize * (compact ? 0.45 : 0.6) }
         /// Padding a `box` group draws around its participants.
         var groupPad: CGFloat { fontSize * 0.9 }
         /// Least room between a `box` group's border and the canvas edge.
-        /// The natural side margin already leaves more; the tight one, being
-        /// narrower than `groupPad`, relies on this.
         var groupEdgeInset: CGFloat { fontSize * 0.5 }
-        /// Vertical spacing between consecutive messages. Extra room so arrows do not cluster.
-        var messageSpacing: CGFloat { fontSize * 4.2 }
-        /// Title band inside an alt/loop/par frame.
-        var frameHeaderHeight: CGFloat { fontSize * 1.7 }
+        /// Least room between a label or note and the canvas edge, or the
+        /// side of the innermost frame around it.
+        var edgeInset: CGFloat { fontSize * 0.5 }
+        /// Left/right margin around the participant heads.
+        var sideMargin: CGFloat { fontSize * (compact ? 0.75 : 1.5) }
+        /// Top margin above participant boxes.
+        var topMargin: CGFloat { fontSize }
+        /// Space between the heads and the first event.
+        var headerGap: CGFloat { fontSize * 0.6 }
+        /// Space between the last event and the bottom heads (or the end of
+        /// the lifelines).
+        var footerGap: CGFloat { fontSize * 1.2 }
+        /// Bottom margin below everything.
+        var bottomMargin: CGFloat { fontSize }
+        /// Space above each message's label, or its arrow when it has none.
+        var messageGap: CGFloat { fontSize * 0.9 }
+        /// Gap between a label and the arrow under it.
+        var labelGap: CGFloat { fontSize * 0.3 }
+        /// How far below the event before it an arrow with no label sits.
+        var bareArrowLead: CGFloat { fontSize * 0.6 }
+        /// Clearance under an arrow for its arrowheads and markers.
+        var arrowPad: CGFloat { fontSize * 0.45 }
+        /// A self-message's loop, out from its lifeline and back down.
+        var selfLoopWidth: CGFloat { fontSize * 2.2 }
+        var selfLoopHeight: CGFloat { fontSize * 1.3 }
+        /// Space above a note.
+        var noteGap: CGFloat { fontSize * 0.7 }
+        /// Distance from a lifeline to a note beside it, or how far a note
+        /// over several participants reaches past their lifelines.
+        var noteOffset: CGFloat { fontSize * 0.8 }
+        /// Horizontal padding inside note boxes.
+        var notePadH: CGFloat { fontSize * 1.0 }
+        /// Vertical padding inside note boxes.
+        var notePadV: CGFloat { fontSize * 0.65 }
+        /// Space above a frame (loop, alt, opt, par, critical, break, rect).
+        var frameGap: CGFloat { fontSize * 0.6 }
+        /// Least height of a frame's title band.
+        var frameHeaderHeight: CGFloat { fontSize * 1.3 }
         /// Padding below the last item in a frame.
         var frameFooterPad: CGFloat { fontSize * 0.75 }
         /// Nested frames inset from their parent.
         var frameInset: CGFloat { fontSize * 0.9 }
-        /// Extra space for an else/and/option divider.
-        var dividerGap: CGFloat { fontSize * 1.65 }
+        /// Frame and divider titles sit this far in from the frame's left side.
+        var frameTitleInsetX: CGFloat { 8 }
+        /// Space above an else/and/option divider.
+        var dividerGap: CGFloat { fontSize * 0.6 }
         /// Activation bar width on the lifeline.
         var activationWidth: CGFloat { fontSize * 0.75 }
-        /// Gap after a note before the next event.
-        var noteGap: CGFloat { fontSize * 1.15 }
-        /// Top margin above participant boxes.
-        var topMargin: CGFloat { fontSize }
-        /// Space below participant boxes before first message.
-        var headerGap: CGFloat { fontSize * 2 }
-        /// Bottom margin below last message.
-        var bottomMargin: CGFloat { fontSize * 2 }
-        /// Left/right margin around the diagram.
-        var sideMargin: CGFloat { fontSize * (tight ? 0.75 : 1.5) }
-        /// Height of the self-message loopback arc.
-        var selfMessageHeight: CGFloat { fontSize * 2.5 }
-        /// Horizontal offset for self-message loopback.
-        var selfMessageWidth: CGFloat { fontSize * 3 }
+        /// Lifelines and activation bars stop this far short of a label
+        /// drawn across them.
+        var knockoutPad: CGFloat { fontSize * 0.2 }
         /// Dash pattern for dashed lines.
         var dashLengths: [CGFloat] { [fontSize * 0.4, fontSize * 0.3] }
         /// Lifeline dash pattern.
@@ -121,12 +189,6 @@ enum MermaidSequenceRenderer {
         var arrowSize: CGFloat { fontSize * 0.5 }
         /// Cross marker size.
         var crossSize: CGFloat { fontSize * 0.4 }
-        /// Gap between message arrow and label text.
-        var labelGap: CGFloat { fontSize * 0.3 }
-        /// Horizontal padding inside note boxes.
-        var notePadH: CGFloat { fontSize * 1.0 }
-        /// Vertical padding inside note boxes.
-        var notePadV: CGFloat { fontSize * 0.65 }
     }
 
     /// Pre-computed positions for a single participant column.
@@ -142,17 +204,19 @@ enum MermaidSequenceRenderer {
 
     private struct MessageLayout: Sendable {
         let message: SequenceMessage
-        let sequenceNumber: String?
         let wrappedText: String
-        let labelSize: CGSize
+        /// Where the label is drawn: centred above a straight arrow between
+        /// its lifelines, or above a self-message's loop on its lifeline.
+        /// Zero when the message has no label.
+        let labelRect: CGRect
+        /// The arrow; a self-message's loop starts here.
         let y: CGFloat
     }
 
     private struct NoteLayout: Sendable {
         let note: SequenceNote
         let wrappedText: String
-        let y: CGFloat
-        let size: CGSize
+        let rect: CGRect
     }
 
     private struct FrameLayout: Sendable {
@@ -161,16 +225,28 @@ enum MermaidSequenceRenderer {
         /// Keyword plus label, wrapped to the frame width.
         let title: String
         let rect: CGRect
+        let titleRect: CGRect
         let depth: Int
     }
 
     private struct DividerLayout: Sendable {
         let kind: SequenceBlockDividerKind
         let label: String
+        /// Keyword plus label, wrapped to the frame width, drawn under the line.
+        let title: String
         let y: CGFloat
         let x: CGFloat
         let width: CGFloat
+        let titleRect: CGRect
         let parentLabel: String
+    }
+
+    private struct GroupLayout: Sendable {
+        let box: SequenceBox
+        let title: String
+        let rect: CGRect
+        /// The title's own text box, centred in the band above the heads.
+        let titleRect: CGRect
     }
 
     private struct ActivationLayout: Sendable {
@@ -186,7 +262,7 @@ enum MermaidSequenceRenderer {
         let frames: [FrameLayout]
         let dividers: [DividerLayout]
         let activations: [ActivationLayout]
-        let boxes: [SequenceBox]
+        let groups: [GroupLayout]
         let participantIndex: [String: Int]
         let constants: Constants
         let createY: [String: CGFloat]
@@ -194,6 +270,13 @@ enum MermaidSequenceRenderer {
         let createdIds: Set<String>
         let showBottomCopies: Bool
         let bottomCopyY: CGFloat
+        let lifelineEndY: CGFloat
+        /// Labels and notes drawn across lifelines; lifelines and
+        /// activation bars leave a gap behind each.
+        let knockouts: [CGRect]
+        /// Widest message or note line, or participant box, which says
+        /// whether wrapping to a narrower measure would change anything.
+        let widestLabel: CGFloat
         let totalWidth: CGFloat
         let totalHeight: CGFloat
         let fontSize: CGFloat
@@ -207,23 +290,6 @@ enum MermaidSequenceRenderer {
         configuration: RenderConfiguration
     ) -> SequenceLayoutFacts {
         prepare(diagram, configuration: configuration).facts
-    }
-
-    /// Rightmost canvas edge required by the self-message loop, its label,
-    /// and the ordinary sequence side margin. Kept inspectable for layout
-    /// tests because Core Graphics silently clips outside the bitmap bounds.
-    nonisolated static func selfMessageCanvasWidth(
-        participantCenterX: CGFloat,
-        labelWidth: CGFloat,
-        fontSize: CGFloat
-    ) -> CGFloat {
-        ceil(
-            participantCenterX
-                + fontSize * 3
-                + fontSize * 0.3
-                + labelWidth
-                + fontSize * 1.5
-        )
     }
 
     nonisolated static func layout(
@@ -282,36 +348,20 @@ enum MermaidSequenceRenderer {
         }
 
         for (index, message) in prepared.messages.enumerated() {
-            guard let from = prepared.participants.first(where: { $0.id == message.message.from }),
-                  let to = prepared.participants.first(where: { $0.id == message.message.to }) else { continue }
+            guard let fromIndex = prepared.participantIndex[message.message.from],
+                  let toIndex = prepared.participantIndex[message.message.to] else { continue }
             let targetID = MermaidSemanticID.message(index + 1)
-            let isSelf = from.id == to.id
-            if isSelf {
-                let loopW = c.selfMessageWidth
-                let loopH = c.selfMessageHeight * 0.6
-                let start = CGPoint(x: from.centerX, y: message.y)
-                let topRight = CGPoint(x: from.centerX + loopW, y: message.y)
-                let bottomRight = CGPoint(x: from.centerX + loopW, y: message.y + loopH)
-                let end = CGPoint(x: from.centerX, y: message.y + loopH)
+            let from = prepared.participants[fromIndex]
+            let to = prepared.participants[toIndex]
+            if fromIndex == toIndex {
+                let loop = selfLoopPoints(
+                    message: message, participant: from, activations: prepared.activations, constants: c
+                )
                 regions.append(SemanticRegion(
                     targetID: targetID,
-                    geometry: .polyline(points: [start, topRight, bottomRight, end], strokeWidth: 1.5),
+                    geometry: .polyline(points: loop, strokeWidth: 1.5),
                     precedence: 60
                 ))
-                if !message.wrappedText.isEmpty {
-                    let textX = from.centerX + loopW + c.labelGap
-                    let textY = message.y + loopH * 0.3 - c.fontSize * 0.4
-                    regions.append(SemanticRegion(
-                        targetID: targetID,
-                        geometry: .rectangle(CGRect(
-                            x: textX,
-                            y: textY,
-                            width: max(message.labelSize.width, 1),
-                            height: max(message.labelSize.height, 1)
-                        )),
-                        precedence: 65
-                    ))
-                }
             } else {
                 let ends = straightMessageEndpoints(
                     message: message,
@@ -325,117 +375,98 @@ enum MermaidSequenceRenderer {
                     geometry: .polyline(points: [ends.from, ends.to], strokeWidth: 1.5),
                     precedence: 60
                 ))
-                if !message.wrappedText.isEmpty {
-                    let midX = (ends.from.x + ends.to.x) / 2
-                    regions.append(SemanticRegion(
-                        targetID: targetID,
-                        geometry: .rectangle(CGRect(
-                            x: midX - message.labelSize.width / 2,
-                            y: message.y - message.labelSize.height - c.labelGap,
-                            width: max(message.labelSize.width, 1),
-                            height: max(message.labelSize.height, 1)
-                        )),
-                        precedence: 65
-                    ))
-                }
+            }
+            if message.labelRect.width > 0 {
+                regions.append(SemanticRegion(
+                    targetID: targetID,
+                    geometry: .rectangle(message.labelRect),
+                    precedence: 65
+                ))
             }
         }
         return regions
     }
 
-    /// Lays the diagram out at its natural spacing. Only when that is wider
-    /// than `configuration.maxWidth` does it retry with tight spacing and
-    /// labels wrapped to a per-participant budget (at most three extra
-    /// passes, each narrower). `RenderFitChoice` keeps whichever pass shows
-    /// largest on screen, so wrapping that makes the diagram taller than the
-    /// inline height cap allows is not used. Text stays at
-    /// `configuration.fontSize`; view scaling is the fallback.
+    /// Lays the diagram out with lines wrapping at `naturalMeasure`. Only
+    /// when that is wider than `configuration.maxWidth` does it lay out
+    /// again, with narrower lines down to `minimumMeasure` and then with
+    /// narrower whitespace, keeping the first that fits. One that still does
+    /// not fit keeps the narrowest; the surface scrolls or zooms it rather
+    /// than wrap labels into columns of single words. Text stays at
+    /// `configuration.fontSize` throughout.
     private static func prepare(
         _ diagram: SequenceDiagram,
         configuration: RenderConfiguration
     ) -> PreparedSequenceLayout {
-        let natural = prepare(diagram, configuration: configuration, labelBudget: nil)
-        let size = { (layout: PreparedSequenceLayout) in CGSize(width: layout.totalWidth, height: layout.totalHeight) }
-        var choice = RenderFitChoice(natural: natural, size: size(natural), configuration: configuration)
-        guard choice.needsFit, !diagram.participants.isEmpty else { return natural }
-        let available = configuration.maxWidth
-        let floor = configuration.fontSize * 4
-        let count = CGFloat(diagram.participants.count)
-        var budget = max(floor, (available - configuration.fontSize * 1.5) / count)
-        // The first pass also tightens spacing, which can lower the height.
-        var minimumHeight: CGFloat? = 0
-        for _ in 0..<3 {
-            guard choice.canImprove(minimumWidth: 0, minimumHeight: minimumHeight) else { break }
-            minimumHeight = nil
-            let candidate = prepare(diagram, configuration: configuration, labelBudget: budget)
-            choice.consider(candidate, size: size(candidate))
-            if candidate.totalWidth <= available + 0.5 { break }
-            let next = max(floor, budget - (candidate.totalWidth - available) / count)
-            guard next < budget - 0.5 else { break }
-            budget = next
+        let base = Constants(fontSize: configuration.fontSize)
+        let measures = [base.naturalMeasure, base.fontSize * 14, base.fontSize * 10, base.minimumMeasure]
+        let passes = [false, true].flatMap { compact in measures.map { (compact: compact, measure: $0) } }
+        let limit = configuration.maxWidth + 0.5
+        var best = prepare(diagram, configuration: configuration, measure: base.naturalMeasure, compact: false)
+        for pass in passes.dropFirst() where best.totalWidth > limit {
+            // Lines no wider than this measure would wrap the same.
+            if best.constants.compact == pass.compact, best.widestLabel <= pass.measure + 0.5 { continue }
+            best = prepare(diagram, configuration: configuration, measure: pass.measure, compact: pass.compact)
         }
-        return choice.best
+        return best
     }
 
-    /// One layout pass. `labelBudget == nil` is the natural layout. A budget
-    /// selects the tight constants and wraps participant, message, and note
-    /// labels to roughly that width per participant column.
+    /// One layout pass: message and note lines wrap at `measure`, and
+    /// `compact` selects the narrower whitespace.
     private static func prepare(
         _ diagram: SequenceDiagram,
         configuration: RenderConfiguration,
-        labelBudget: CGFloat?
+        measure: CGFloat,
+        compact: Bool
     ) -> PreparedSequenceLayout {
         var c = Constants(fontSize: configuration.fontSize)
-        c.tight = labelBudget != nil
+        c.compact = compact
         let font = CTFontCreateWithName("Helvetica" as CFString, c.fontSize, nil)
-        let msgFontSize = c.fontSize * 0.85
-        let msgFont = CTFontCreateWithName("Helvetica" as CFString, msgFontSize, nil)
-        let noteFontSize = c.fontSize * 0.85
-        let noteFont = CTFontCreateWithName("Helvetica" as CFString, noteFontSize, nil)
-        let maxWidth = max(configuration.maxWidth, c.fontSize * 12)
+        let labelFont = CTFontCreateWithName("Helvetica" as CFString, c.labelFontSize, nil)
+        let titleFont = CTFontCreateWithName("Helvetica-Bold" as CFString, c.titleFontSize, nil)
+        let dividerFont = CTFontCreateWithName("Helvetica" as CFString, c.dividerFontSize, nil)
         let showBottomCopies = configuration.displayMode != .inline
+        let count = diagram.participants.count
 
         var participantIndex: [String: Int] = [:]
         for (i, p) in diagram.participants.enumerated() {
             participantIndex[p.id] = i
         }
 
-        let tight = labelBudget != nil
-        // Natural boxes wrap at a comfortable intrinsic width; the tight pass
-        // wraps them to the per-column budget instead.
-        let maxBoxWidth = labelBudget.map { max($0, c.minBoxWidth) } ?? c.fontSize * 11
-
-        var wrappedLabels: [String: String] = [:]
-        var boxWidths: [String: CGFloat] = [:]
-        var labelSizes: [String: CGSize] = [:]
-        for p in diagram.participants {
-            // The tight pass wraps names between words, never inside one.
-            let wrapLimit = tight
-                ? max(maxBoxWidth - c.boxPadH * 2, MermaidTextUtils.widestWord(p.label, font: font, fontSize: c.fontSize))
-                : max(maxBoxWidth - c.boxPadH * 2, c.fontSize * 4)
-            let wrapped = MermaidTextUtils.wrapText(
-                p.label,
-                maxWidth: wrapLimit,
-                font: font,
-                fontSize: c.fontSize
+        func labelSize(_ text: String) -> CGSize {
+            text.isEmpty ? .zero : MermaidTextUtils.measureText(text, font: labelFont, fontSize: c.labelFontSize)
+        }
+        func messageLabel(_ text: String, number: String?, width: CGFloat) -> String {
+            wrapMessageLabel(
+                text, sequenceNumber: number, maxWidth: width, keepWords: true,
+                font: labelFont, fontSize: c.labelFontSize
             )
-            let boxCap = max(maxBoxWidth, wrapLimit + c.boxPadH * 2)
-            wrappedLabels[p.id] = wrapped
-            let size = MermaidTextUtils.measureText(wrapped, font: font, fontSize: c.fontSize)
-            labelSizes[p.id] = size
-            boxWidths[p.id] = min(max(size.width + c.boxPadH * 2, c.minBoxWidth), boxCap + c.boxPadH)
         }
 
-        // Self-message labels sit right of their loop and wrap at a fixed
-        // width; message labels between lifelines wrap to the final span.
-        let selfLabelWrap = labelBudget.map { max($0 - c.selfMessageWidth - c.labelGap, c.fontSize * 4) }
-            ?? min(max(c.fontSize * 8, maxWidth * 0.35), 180)
-        let naturalNoteWrap = min(max(maxWidth * 0.55, c.fontSize * 10), 240)
-        let noteGap = c.fontSize * 0.8
+        // Heads. Names wrap between words, never inside one, at the box cap,
+        // which narrows with the measure. An actor's head is its figure with
+        // the name under it; every head in the row is as tall as the tallest.
+        let boxCap = min(c.maxBoxWidth, max(measure, c.fontSize * 8))
+        var heads: [(wrapped: String, width: CGFloat, height: CGFloat)] = []
+        for p in diagram.participants {
+            let wrapLimit = max(
+                boxCap - c.boxPadH * 2,
+                MermaidTextUtils.widestWord(p.label, font: font, fontSize: c.fontSize)
+            )
+            let wrapped = MermaidTextUtils.wrapText(p.label, maxWidth: wrapLimit, font: font, fontSize: c.fontSize)
+            let size = MermaidTextUtils.measureText(wrapped, font: font, fontSize: c.fontSize)
+            var height = size.height + c.boxPadV * 2
+            if p.isActor || p.kind == .actor {
+                let ink = actorInkLayout(centerX: 0, topY: 0, label: wrapped, constants: c, fontSize: c.fontSize)
+                height = max(height, ink.labelRect.maxY)
+            }
+            heads.append((wrapped, max(size.width + c.boxPadH * 2, c.minBoxWidth), height))
+        }
+        let headHeight = heads.map(\.height).max() ?? c.fontSize * 2
 
-        // Message and note labels say how far apart the lifelines they touch
-        // must be. Measured before placement; keyed by lo * count + hi.
-        let count = diagram.participants.count
+        // Labels say how far apart the lifelines they touch must be:
+        // center-to-center distances, measured before placement and keyed by
+        // lo * count + hi.
         var needs: [Int: CGFloat] = [:]
         func need(_ lo: Int, _ hi: Int, _ width: CGFloat) {
             guard lo >= 0, hi < count, lo < hi else { return }
@@ -444,58 +475,51 @@ enum MermaidSequenceRenderer {
         }
 
         let sequenceNumbers = sequenceNumberLabels(for: diagram)
-        func messageLabel(_ text: String, number: String?, maxWidth: CGFloat) -> String {
-            wrapMessageLabel(
-                text, sequenceNumber: number, maxWidth: maxWidth, keepWords: tight,
-                font: msgFont, fontSize: msgFontSize
-            )
-        }
-
-        var preparedNotes: [Int: (wrapped: String, size: CGSize)] = [:]
+        var numbers: [Int: String] = [:]
+        var labels: [Int: (wrapped: String, size: CGSize)] = [:]
+        var noteTexts: [Int: (wrapped: String, size: CGSize)] = [:]
+        // Heads narrow with the measure too (`boxCap`).
+        var widestLabel = heads.map(\.width).max() ?? 0
         var messageIndex = 0
         for (eventIndex, event) in diagram.events.enumerated() {
             switch event {
             case .message(let message):
                 let number = messageIndex < sequenceNumbers.count ? sequenceNumbers[messageIndex] : nil
                 messageIndex += 1
-                guard let a = participantIndex[message.from], let b = participantIndex[message.to],
-                      !message.text.isEmpty || number != nil else { continue }
+                numbers[eventIndex] = number
+                let wrapped = messageLabel(message.text, number: number, width: measure)
+                let size = labelSize(wrapped)
+                labels[eventIndex] = (wrapped, size)
+                widestLabel = max(widestLabel, size.width)
+                guard let a = participantIndex[message.from], let b = participantIndex[message.to] else { continue }
                 if a == b {
-                    let wrapped = messageLabel(message.text, number: number, maxWidth: selfLabelWrap)
-                    let width = MermaidTextUtils.measureText(wrapped, font: msgFont, fontSize: msgFontSize).width
-                    need(a, a + 1, c.selfMessageWidth + c.labelGap + width + c.fontSize * 0.5)
-                } else {
-                    let lo = min(a, b), hi = max(a, b)
-                    let limit = labelBudget.map {
-                        max($0 * CGFloat(hi - lo) - c.messageLabelPad, c.minMessageWrap)
-                    } ?? c.naturalLabelCap
-                    let wrapped = messageLabel(message.text, number: number, maxWidth: limit)
-                    let width = MermaidTextUtils.measureText(wrapped, font: msgFont, fontSize: msgFontSize).width
-                    need(lo, hi, width + c.messageLabelPad)
+                    // Centred on its lifeline above the loop, as in Mermaid:
+                    // half the label reaches into each neighbouring gap.
+                    need(a - 1, a, size.width / 2 + c.labelSidePad)
+                    need(a, a + 1, max(size.width / 2, c.selfLoopWidth + c.activationWidth) + c.labelSidePad)
+                } else if size.width > 0 {
+                    need(min(a, b), max(a, b), size.width + c.labelSidePad * 2)
                 }
             case .note(let note):
-                let indices = note.actors.compactMap { participantIndex[$0] }
-                let spanned = CGFloat((indices.max() ?? 0) - (indices.min() ?? 0) + 1)
-                var wrap = naturalNoteWrap
-                if let labelBudget {
-                    let room = note.position == .over ? labelBudget * spanned : labelBudget
-                    wrap = min(wrap, max(room, c.fontSize * 6), configuration.maxWidth - c.sideMargin)
-                    // Wrap between words, never inside one.
-                    wrap = max(wrap, MermaidTextUtils.widestWord(note.text, font: noteFont, fontSize: noteFontSize) + c.notePadH * 2)
-                }
-                let wrapped = MermaidTextUtils.wrapText(
-                    note.text, maxWidth: wrap - c.notePadH * 2, font: noteFont, fontSize: noteFontSize
+                let wrapLimit = max(
+                    measure,
+                    MermaidTextUtils.widestWord(note.text, font: labelFont, fontSize: c.labelFontSize)
                 )
-                let textSize = MermaidTextUtils.measureText(wrapped, font: noteFont, fontSize: noteFontSize)
-                let size = CGSize(width: textSize.width + c.notePadH * 2, height: textSize.height + c.notePadV * 2)
-                preparedNotes[eventIndex] = (wrapped, size)
+                let wrapped = MermaidTextUtils.wrapText(
+                    note.text, maxWidth: wrapLimit, font: labelFont, fontSize: c.labelFontSize
+                )
+                let text = MermaidTextUtils.measureText(wrapped, font: labelFont, fontSize: c.labelFontSize)
+                let size = CGSize(width: text.width + c.notePadH * 2, height: text.height + c.notePadV * 2)
+                noteTexts[eventIndex] = (wrapped, size)
+                widestLabel = max(widestLabel, text.width)
+                let indices = note.actors.compactMap { participantIndex[$0] }
                 guard let a = indices.first else { continue }
                 switch note.position {
-                case .rightOf: need(a, a + 1, size.width + noteGap * 2)
-                case .leftOf: need(a - 1, a, size.width + noteGap * 2)
-                case .over where indices.count == 1:
-                    need(a - 1, a, size.width / 2 + noteGap)
-                    need(a, a + 1, size.width / 2 + noteGap)
+                case .rightOf: need(a, a + 1, size.width + c.noteOffset * 2)
+                case .leftOf: need(a - 1, a, size.width + c.noteOffset * 2)
+                case .over where Set(indices).count == 1:
+                    need(a - 1, a, size.width / 2 + c.noteOffset)
+                    need(a, a + 1, size.width / 2 + c.noteOffset)
                 case .over: break
                 }
             default:
@@ -512,7 +536,7 @@ enum MermaidSequenceRenderer {
         var gaps: [CGFloat] = (0..<max(count - 1, 0)).map { i in
             let left = diagram.participants[i].id
             let right = diagram.participants[i + 1].id
-            let halves = ((boxWidths[left] ?? 0) + (boxWidths[right] ?? 0)) / 2
+            let halves = (heads[i].width + heads[i + 1].width) / 2
             var grouping: CGFloat = 0
             if groupOf[left] != groupOf[right] {
                 grouping = (groupOf[left] == nil ? 0 : c.groupPad) + (groupOf[right] == nil ? 0 : c.groupPad)
@@ -532,117 +556,141 @@ enum MermaidSequenceRenderer {
             for i in span.lo..<span.hi { gaps[i] += share }
         }
 
-        var participants: [ParticipantLayout] = []
-        var currentX = c.sideMargin
-        for (i, p) in diagram.participants.enumerated() {
-            let boxW = boxWidths[p.id] ?? c.minBoxWidth
-            let halfW = boxW / 2
-            currentX += i == 0 ? halfW : gaps[i - 1]
-            let textSize = labelSizes[p.id] ?? .zero
-            let boxH = textSize.height + c.boxPadV * 2
-            participants.append(ParticipantLayout(
-                id: p.id,
-                label: p.label,
-                wrappedLabel: wrappedLabels[p.id] ?? p.label,
-                isActor: p.isActor,
-                kind: p.kind,
-                centerX: currentX,
-                boxRect: CGRect(x: currentX - halfW, y: c.topMargin, width: boxW, height: boxH)
-            ))
+        var centers: [CGFloat] = []
+        var x = c.sideMargin
+        for i in 0..<count {
+            x += i == 0 ? heads[0].width / 2 : gaps[i - 1]
+            centers.append(x)
         }
+        var totalWidth = (centers.last ?? c.sideMargin) + (heads.last?.width ?? 0) / 2 + c.sideMargin
 
-        let maxBoxH = participants.map(\.boxRect.height).max() ?? (c.fontSize * 2)
-        func moved(_ p: ParticipantLayout, centerX: CGFloat) -> ParticipantLayout {
-            ParticipantLayout(
-                id: p.id,
-                label: p.label,
-                wrappedLabel: p.wrappedLabel,
-                isActor: p.isActor,
-                kind: p.kind,
-                centerX: centerX,
-                boxRect: CGRect(x: centerX - p.boxRect.width / 2, y: p.boxRect.minY, width: p.boxRect.width, height: maxBoxH)
-            )
-        }
-        participants = participants.map { moved($0, centerX: $0.centerX) }
-
-        let lastCenter = participants.last?.centerX ?? c.sideMargin
-        let lastHalf = (participants.last?.boxRect.width ?? 0) / 2
-        var totalWidth = lastCenter + lastHalf + c.sideMargin
-
-        // Notes beside or over the outer participants, and `box` group
-        // padding, may reach past the participant heads; widen the canvas
-        // on that side so they are not pushed onto the lifelines or clipped.
+        // Self-message labels and notes beside or over the outer
+        // participants, and `box` group padding, may reach past the heads;
+        // widen the canvas on that side so nothing is clipped. Inside a frame
+        // they also keep clear of the frame's sides.
         var leftOverhang: CGFloat = 0
         var rightOverhang: CGFloat = 0
         func keepInside(minX: CGFloat, maxX: CGFloat, inset: CGFloat) {
             leftOverhang = max(leftOverhang, inset - minX)
             rightOverhang = max(rightOverhang, maxX + inset - totalWidth)
         }
+        func contentInset(depth: Int) -> CGFloat {
+            depth == 0 ? c.edgeInset : frameSideInset(depth: depth - 1, constants: c) + c.edgeInset
+        }
+        var frameDepth = 0
         for (eventIndex, event) in diagram.events.enumerated() {
-            guard case .note(let note) = event, let prepared = preparedNotes[eventIndex],
-                  let x = noteRawX(note, width: prepared.size.width, participants: participants,
-                                   participantIndex: participantIndex, constants: c)
-            else { continue }
-            keepInside(minX: x, maxX: x + prepared.size.width, inset: c.sideMargin * 0.25)
+            switch event {
+            case .blockOpen: frameDepth += 1
+            case .blockClose: frameDepth = max(frameDepth - 1, 0)
+            case .message(let message):
+                guard message.from == message.to, let i = participantIndex[message.from] else { continue }
+                let half = (labels[eventIndex]?.size.width ?? 0) / 2
+                keepInside(
+                    minX: centers[i] - half,
+                    maxX: centers[i] + max(half, c.selfLoopWidth + c.activationWidth),
+                    inset: contentInset(depth: frameDepth)
+                )
+            case .note(let note):
+                guard let size = noteTexts[eventIndex]?.size,
+                      let frame = noteFrame(note, size: size, centers: centers, participantIndex: participantIndex, constants: c)
+                else { continue }
+                keepInside(minX: frame.minX, maxX: frame.maxX, inset: contentInset(depth: frameDepth))
+            default:
+                continue
+            }
+        }
+        func groupExtent(_ box: SequenceBox) -> (minX: CGFloat, maxX: CGFloat)? {
+            let indices = box.participantIds.compactMap { participantIndex[$0] }
+            guard let minX = indices.map({ centers[$0] - heads[$0].width / 2 }).min(),
+                  let maxX = indices.map({ centers[$0] + heads[$0].width / 2 }).max() else { return nil }
+            return (minX - c.groupPad, maxX + c.groupPad)
         }
         for box in diagram.boxes {
-            let rects = box.participantIds.compactMap { participantIndex[$0].map { participants[$0].boxRect } }
-            guard let minX = rects.map(\.minX).min(), let maxX = rects.map(\.maxX).max() else { continue }
-            keepInside(minX: minX - c.groupPad, maxX: maxX + c.groupPad, inset: c.groupEdgeInset)
+            guard let extent = groupExtent(box) else { continue }
+            keepInside(minX: extent.minX, maxX: extent.maxX, inset: c.groupEdgeInset)
         }
         if leftOverhang > 0 {
-            participants = participants.map { moved($0, centerX: $0.centerX + leftOverhang) }
+            centers = centers.map { $0 + leftOverhang }
         }
         totalWidth += leftOverhang + rightOverhang
 
         // Spread to fill a ~360 chat bubble. Do not stretch participant
         // span across an 800pt document canvas — that flattens the ratio.
-        let chatSpreadCap: CGFloat = 360
-        let spreadTarget = min(maxWidth, chatSpreadCap)
-        if totalWidth < spreadTarget, participants.count > 1 {
+        let spreadTarget = min(max(configuration.maxWidth, c.fontSize * 12), 360)
+        if totalWidth < spreadTarget, count > 1 {
             // Spread intrinsic boxes across useful available width without
             // shrinking heads or any label-driven gap.
-            let first = participants[0]
-            let last = participants[participants.count - 1]
-            let newFirstCenter = c.sideMargin + first.boxRect.width / 2 + leftOverhang
-            let newLastCenter = spreadTarget - c.sideMargin - last.boxRect.width / 2 - rightOverhang
-            let oldSpan = last.centerX - first.centerX
-            let newSpan = newLastCenter - newFirstCenter
+            let newFirst = c.sideMargin + heads[0].width / 2 + leftOverhang
+            let newLast = spreadTarget - c.sideMargin - heads[count - 1].width / 2 - rightOverhang
+            let oldSpan = centers[count - 1] - centers[0]
+            let newSpan = newLast - newFirst
             if newSpan > oldSpan, oldSpan > 0 {
-                let origin = first.centerX
-                participants = participants.map { p in
-                    moved(p, centerX: newFirstCenter + (p.centerX - origin) / oldSpan * newSpan)
-                }
+                let origin = centers[0]
+                centers = centers.map { newFirst + ($0 - origin) / oldSpan * newSpan }
                 totalWidth = spreadTarget
             }
         }
 
-        func wrapWidth(from: String, to: String) -> CGFloat {
-            guard let fromIdx = participantIndex[from], let toIdx = participantIndex[to] else {
-                return max(c.fontSize * 8, maxWidth * 0.4)
-            }
-            if fromIdx == toIdx {
-                return selfLabelWrap
-            }
-            let span = abs(participants[fromIdx].centerX - participants[toIdx].centerX)
-            return max(span - c.messageLabelPad, c.minMessageWrap)
+        // A label between two lifelines takes the room its final span
+        // leaves it, up to the natural measure, so a narrow measure does not
+        // stack a label that has the room for longer lines.
+        for (eventIndex, event) in diagram.events.enumerated() {
+            guard case .message(let message) = event, message.from != message.to,
+                  let label = labels[eventIndex], label.size.width > 0,
+                  let a = participantIndex[message.from], let b = participantIndex[message.to] else { continue }
+            let room = min(abs(centers[b] - centers[a]) - c.labelSidePad * 2, c.naturalMeasure)
+            guard room > measure + 0.5 else { continue }
+            let wrapped = messageLabel(message.text, number: numbers[eventIndex], width: room)
+            labels[eventIndex] = (wrapped, labelSize(wrapped))
         }
 
-        var messageNumberIndex = 0
-        let frameTitleFontSize = c.fontSize * 0.78
-        let frameTitleFont = CTFontCreateWithName("Helvetica-Bold" as CFString, frameTitleFontSize, nil)
-        let frameTitleLineHeight = MermaidTextUtils.measureText(" ", font: frameTitleFont, fontSize: frameTitleFontSize).height
+        // `box` group titles sit in a band above the heads.
+        let groupTop = c.topMargin * 0.45
+        let groupTitles: [(title: String, size: CGSize)] = diagram.boxes.map { box in
+            guard let label = box.label, !label.isEmpty, let extent = groupExtent(box) else { return ("", .zero) }
+            let title = MermaidTextUtils.wrapText(
+                label, maxWidth: extent.maxX - extent.minX - 16, font: titleFont, fontSize: c.titleFontSize
+            )
+            return (title, MermaidTextUtils.measureText(title, font: titleFont, fontSize: c.titleFontSize))
+        }
+        let groupTitleHeight = groupTitles.map(\.size.height).max() ?? 0
+        let headTop = groupTitleHeight > 0
+            ? max(c.topMargin, groupTop + 3 + groupTitleHeight + c.fontSize * 0.4)
+            : c.topMargin
+
+        let participants = diagram.participants.enumerated().map { i, p in
+            ParticipantLayout(
+                id: p.id,
+                label: p.label,
+                wrappedLabel: heads[i].wrapped,
+                isActor: p.isActor,
+                kind: p.kind,
+                centerX: centers[i],
+                boxRect: CGRect(
+                    x: centers[i] - heads[i].width / 2,
+                    y: headTop,
+                    width: heads[i].width,
+                    height: headHeight
+                )
+            )
+        }
+
+        func frameX(depth: Int) -> (x: CGFloat, width: CGFloat) {
+            let inset = frameSideInset(depth: depth, constants: c)
+            return (inset, max(1, totalWidth - inset * 2))
+        }
 
         struct OpenFrame {
             let kind: SequenceBlockKind
             let label: String
             let title: String
+            let titleSize: CGSize
             let startY: CGFloat
             let depth: Int
             var dividers: [DividerLayout]
         }
 
-        var currentY = c.topMargin + maxBoxH + c.headerGap
+        var currentY = headTop + headHeight + c.headerGap
         var openFrames: [OpenFrame] = []
         var frames: [FrameLayout] = []
         var dividers: [DividerLayout] = []
@@ -658,23 +706,15 @@ enum MermaidSequenceRenderer {
         // Keyword activate/deactivate attach to the last message arrow, matching +/-.
         var lastMessageY: CGFloat?
 
-        func frameX(depth: Int) -> (x: CGFloat, width: CGFloat) {
-            let inset = c.frameInset * CGFloat(depth)
-            let x = c.sideMargin * 0.35 + inset
-            let width = max(1, totalWidth - c.sideMargin * 0.7 - inset * 2)
-            return (x, width)
-        }
-
         func closeActivation(participantId: String, at y: CGFloat) {
             guard var stack = activationStacks[participantId], let start = stack.popLast() else { return }
             activationStacks[participantId] = stack
             guard let index = participantIndex[participantId] else { return }
             let height = max(y - start, c.fontSize * 0.9)
             let width = c.activationWidth
-            let x = participants[index].centerX - width / 2
             activations.append(ActivationLayout(
                 participantId: participantId,
-                rect: CGRect(x: x, y: start, width: width, height: height)
+                rect: CGRect(x: centers[index] - width / 2, y: start, width: width, height: height)
             ))
         }
 
@@ -686,88 +726,111 @@ enum MermaidSequenceRenderer {
 
         func closeFrame(at y: CGFloat) {
             guard let open = openFrames.popLast() else { return }
+            dividers.append(contentsOf: open.dividers)
             if open.kind == .rect, open.label.isEmpty { return }
             let pair = frameX(depth: open.depth)
-            let rect = CGRect(
-                x: pair.x,
-                y: open.startY,
-                width: pair.width,
-                height: max(c.fontSize, y - open.startY)
-            )
+            let rect = CGRect(x: pair.x, y: open.startY, width: pair.width, height: max(c.fontSize, y - open.startY))
             frames.append(FrameLayout(
-                kind: open.kind, label: open.label, title: open.title, rect: rect, depth: open.depth
+                kind: open.kind,
+                label: open.label,
+                title: open.title,
+                rect: rect,
+                titleRect: CGRect(
+                    origin: CGPoint(x: rect.minX + c.frameTitleInsetX, y: rect.minY + 4),
+                    size: open.titleSize
+                ),
+                depth: open.depth
             ))
-            dividers.append(contentsOf: open.dividers)
         }
 
         for (eventIndex, event) in diagram.events.enumerated() {
             switch event {
             case .blockOpen(let kind, let label):
+                currentY += c.frameGap
                 let depth = openFrames.count
                 // Long frame titles wrap inside the frame and grow its header.
                 let title = MermaidTextUtils.wrapText(
                     sequenceBlockTitle(SequenceBlock(kind: kind, label: label, elseBlocks: nil)),
-                    maxWidth: frameX(depth: depth).width - 16,
-                    font: frameTitleFont,
-                    fontSize: frameTitleFontSize
+                    maxWidth: frameX(depth: depth).width - c.frameTitleInsetX * 2,
+                    font: titleFont,
+                    fontSize: c.titleFontSize
                 )
-                let titleHeight = title.isEmpty
-                    ? 0
-                    : MermaidTextUtils.measureText(title, font: frameTitleFont, fontSize: frameTitleFontSize).height
+                let titleSize = title.isEmpty
+                    ? .zero
+                    : MermaidTextUtils.measureText(title, font: titleFont, fontSize: c.titleFontSize)
                 openFrames.append(OpenFrame(
-                    kind: kind,
-                    label: label,
-                    title: title,
-                    startY: currentY,
-                    depth: depth,
-                    dividers: []
+                    kind: kind, label: label, title: title, titleSize: titleSize,
+                    startY: currentY, depth: depth, dividers: []
                 ))
-                currentY += c.frameHeaderHeight + max(0, titleHeight - frameTitleLineHeight)
+                currentY += title.isEmpty ? c.frameFooterPad : max(c.frameHeaderHeight, titleSize.height + 8)
 
             case .blockDivider(let kind, let label):
-                currentY += c.dividerGap * 0.35
-                let depth = max(openFrames.count - 1, 0)
-                let pair = frameX(depth: depth)
+                currentY += c.dividerGap
+                let pair = frameX(depth: max(openFrames.count - 1, 0))
+                let title = MermaidTextUtils.wrapText(
+                    sequenceDividerTitle(kind: kind, label: label),
+                    maxWidth: pair.width - c.frameTitleInsetX * 2,
+                    font: dividerFont,
+                    fontSize: c.dividerFontSize
+                )
+                let titleSize = MermaidTextUtils.measureText(title, font: dividerFont, fontSize: c.dividerFontSize)
                 let divider = DividerLayout(
                     kind: kind,
                     label: label,
+                    title: title,
                     y: currentY,
                     x: pair.x,
                     width: pair.width,
+                    titleRect: CGRect(
+                        origin: CGPoint(x: pair.x + c.frameTitleInsetX, y: currentY + 3),
+                        size: titleSize
+                    ),
                     parentLabel: openFrames.last?.label ?? ""
                 )
-                if !openFrames.isEmpty {
+                if openFrames.isEmpty {
+                    dividers.append(divider)
+                } else {
                     openFrames[openFrames.count - 1].dividers.append(divider)
                 }
-                currentY += c.dividerGap * 0.65
+                currentY = divider.titleRect.maxY
 
             case .blockClose:
                 currentY += c.frameFooterPad
                 closeFrame(at: currentY)
 
             case .note(let note):
-                guard let prepared = preparedNotes[eventIndex] else { continue }
-                noteLayouts.append(NoteLayout(
-                    note: note, wrappedText: prepared.wrapped, y: currentY, size: prepared.size
-                ))
-                currentY += prepared.size.height + c.noteGap
+                guard let text = noteTexts[eventIndex],
+                      let frame = noteFrame(note, size: text.size, centers: centers, participantIndex: participantIndex, constants: c)
+                else { continue }
+                currentY += c.noteGap
+                let rect = CGRect(x: frame.minX, y: currentY, width: frame.width, height: text.size.height)
+                noteLayouts.append(NoteLayout(note: note, wrappedText: text.wrapped, rect: rect))
+                currentY = rect.maxY
 
             case .message(let message):
-                let number = messageNumberIndex < sequenceNumbers.count
-                    ? sequenceNumbers[messageNumberIndex]
-                    : nil
-                messageNumberIndex += 1
-                let wrapped = messageLabel(
-                    message.text, number: number, maxWidth: wrapWidth(from: message.from, to: message.to)
-                )
-                let labelSize = MermaidTextUtils.measureText(wrapped, font: msgFont, fontSize: msgFontSize)
-                currentY += labelSize.height + c.labelGap
+                let label = labels[eventIndex] ?? ("", .zero)
+                let fromX = participantIndex[message.from].map { centers[$0] } ?? c.sideMargin
+                let toX = participantIndex[message.to].map { centers[$0] } ?? c.sideMargin
                 let isSelf = message.from == message.to
+                currentY += c.messageGap
+                let labelRect: CGRect
+                if label.size.width > 0 {
+                    let midX = isSelf ? fromX : (fromX + toX) / 2
+                    labelRect = CGRect(
+                        x: midX - label.size.width / 2,
+                        y: currentY,
+                        width: label.size.width,
+                        height: label.size.height
+                    )
+                    currentY = labelRect.maxY + c.labelGap
+                } else {
+                    labelRect = .zero
+                    currentY += c.bareArrowLead
+                }
                 messageLayouts.append(MessageLayout(
                     message: message,
-                    sequenceNumber: number,
-                    wrappedText: wrapped,
-                    labelSize: labelSize,
+                    wrappedText: label.wrapped,
+                    labelRect: labelRect,
                     y: currentY
                 ))
                 lastMessageY = currentY
@@ -784,7 +847,7 @@ enum MermaidSequenceRenderer {
                 } else if message.activationModifier == .deactivate {
                     closeActivation(participantId: message.from, at: currentY)
                 }
-                currentY += isSelf ? c.selfMessageHeight : c.messageSpacing * 0.55
+                currentY += (isSelf ? c.selfLoopHeight : 0) + c.arrowPad
 
             case .activate(let actorId):
                 activationStacks[actorId, default: []].append(lastMessageY ?? currentY)
@@ -794,8 +857,9 @@ enum MermaidSequenceRenderer {
 
             case .create(let participant):
                 createdIds.insert(participant.id)
+                currentY += c.messageGap
                 createY[participant.id] = currentY
-                currentY += maxBoxH + c.headerGap * 0.45
+                currentY += headHeight
 
             case .destroy(let actorId):
                 pendingDestroy.append(actorId)
@@ -810,78 +874,126 @@ enum MermaidSequenceRenderer {
             currentY += c.crossSize * 3
         }
 
-        let contentEndY = currentY
-        // Unmatched +/- or activate must end on the last arrow, not after messageSpacing*0.55.
-        let leftoverCloseY = lastMessageY ?? contentEndY
+        // Unmatched +/- or activate must end on the last arrow, not after the spacing below it.
+        let leftoverCloseY = lastMessageY ?? currentY
         let leftoverActivations = activationStacks
         for (id, stack) in leftoverActivations {
             for _ in stack {
                 closeActivation(participantId: id, at: leftoverCloseY)
             }
         }
+        // With every activation bar known, a label between two lifelines
+        // centres on its arrow as drawn, which starts and ends at the side of
+        // a bar. The shift is under half a bar, well inside `labelSidePad`.
+        messageLayouts = messageLayouts.map { message in
+            guard message.labelRect.width > 0,
+                  let from = participantIndex[message.message.from],
+                  let to = participantIndex[message.message.to], from != to else { return message }
+            let ends = straightMessageEndpoints(
+                message: message, from: participants[from], to: participants[to],
+                activations: activations, constants: c
+            )
+            var labelRect = message.labelRect
+            labelRect.origin.x = (ends.from.x + ends.to.x) / 2 - labelRect.width / 2
+            return MessageLayout(message: message.message, wrappedText: message.wrappedText, labelRect: labelRect, y: message.y)
+        }
         while !openFrames.isEmpty {
             currentY += c.frameFooterPad
             closeFrame(at: currentY)
         }
 
-        var bottomCopyY = currentY
+        currentY += c.footerGap
+        let lifelineEndY = currentY
+        let bottomCopyY = currentY
         var bottomCopyCount = 0
         if showBottomCopies {
-            let survivingCount = participants.filter { !destroyedIds.contains($0.id) }.count
-            if survivingCount > 0 {
-                currentY += c.headerGap
-                bottomCopyY = currentY
-                currentY += maxBoxH
-                bottomCopyCount = survivingCount
+            bottomCopyCount = participants.filter { !destroyedIds.contains($0.id) }.count
+            if bottomCopyCount > 0 {
+                currentY += headHeight
             }
-        }
-
-        // A self-message draws its loop and label to the right of the
-        // participant lifeline. Include that real paint extent in customSize;
-        // otherwise a self-message on the rightmost participant is clipped by
-        // the bitmap even though the participant headers themselves fit.
-        for (message, layout) in zip(diagram.messages, messageLayouts)
-        where message.from == message.to {
-            guard let index = participantIndex[message.from] else { continue }
-            let centerX = participants[index].centerX
-            let requiredWidth: CGFloat
-            if layout.wrappedText.isEmpty {
-                requiredWidth = ceil(centerX + c.selfMessageWidth + c.sideMargin)
-            } else {
-                requiredWidth = Self.selfMessageCanvasWidth(
-                    participantCenterX: centerX,
-                    labelWidth: layout.labelSize.width,
-                    fontSize: c.fontSize
-                )
-            }
-            totalWidth = max(totalWidth, requiredWidth)
         }
 
         let totalHeight = currentY + c.bottomMargin
         let size = CGSize(width: max(totalWidth, 40), height: max(totalHeight, 40))
 
+        var groups: [GroupLayout] = []
+        for (box, title) in zip(diagram.boxes, groupTitles) {
+            guard let extent = groupExtent(box) else { continue }
+            let rect = CGRect(
+                x: extent.minX,
+                y: groupTop,
+                width: extent.maxX - extent.minX,
+                height: max(1, totalHeight - groupTop - c.bottomMargin * 0.5)
+            )
+            groups.append(GroupLayout(
+                box: box,
+                title: title.title,
+                rect: rect,
+                titleRect: CGRect(
+                    x: rect.midX - title.size.width / 2,
+                    y: rect.minY + 3,
+                    width: title.size.width,
+                    height: title.size.height
+                )
+            ))
+        }
+
+        // A note's fill is translucent, so the lifelines it covers stop at
+        // its border instead of running through its text.
+        let pad = c.knockoutPad
+        let knockouts = (messageLayouts.map(\.labelRect) + frames.map(\.titleRect) + dividers.map(\.titleRect))
+            .filter { $0.width > 0 && $0.height > 0 }
+            .map { $0.insetBy(dx: -pad, dy: -pad) }
+            + noteLayouts.map(\.rect)
+
+        var texts: [SequenceLayoutFacts.TextFact] = []
+        for group in groups where !group.title.isEmpty {
+            texts.append(.init(kind: .groupTitle, text: group.title, rect: group.titleRect))
+        }
+        for p in participants {
+            if !createdIds.contains(p.id) {
+                texts.append(.init(kind: .participant, text: p.label, rect: p.boxRect))
+            }
+            if let y = createY[p.id] {
+                texts.append(.init(kind: .participant, text: p.label, rect: p.boxRect.offsetBy(dx: 0, dy: y - p.boxRect.minY)))
+            }
+            if bottomCopyCount > 0, !destroyedIds.contains(p.id) {
+                texts.append(.init(
+                    kind: .participant, text: p.label, rect: p.boxRect.offsetBy(dx: 0, dy: bottomCopyY - p.boxRect.minY)
+                ))
+            }
+        }
+        for message in messageLayouts where message.labelRect.width > 0 {
+            texts.append(.init(kind: .message, text: message.wrappedText, rect: message.labelRect))
+        }
+        for note in noteLayouts {
+            texts.append(.init(kind: .note, text: note.wrappedText, rect: note.rect))
+        }
+        for frame in frames where !frame.title.isEmpty {
+            texts.append(.init(kind: .frameTitle, text: frame.title, rect: frame.titleRect))
+        }
+        for divider in dividers {
+            texts.append(.init(kind: .divider, text: divider.title, rect: divider.titleRect))
+        }
+
         let facts = SequenceLayoutFacts(
             size: size,
             participants: participants.map {
-                SequenceLayoutFacts.ParticipantFact(
-                    id: $0.id,
-                    centerX: $0.centerX,
-                    rect: $0.boxRect
-                )
+                SequenceLayoutFacts.ParticipantFact(id: $0.id, centerX: $0.centerX, rect: $0.boxRect)
             },
-            messages: messageLayouts.map {
-                SequenceLayoutFacts.PlacedItem(
-                    text: $0.message.text,
-                    y: $0.y,
-                    rect: CGRect(x: 0, y: $0.y, width: $0.labelSize.width, height: $0.labelSize.height)
+            messages: messageLayouts.map { message in
+                SequenceLayoutFacts.MessageFact(
+                    text: message.message.text,
+                    y: message.y,
+                    rect: message.labelRect,
+                    arrowRect: arrowBounds(
+                        message, participants: participants, participantIndex: participantIndex,
+                        activations: activations, constants: c
+                    )
                 )
             },
             notes: noteLayouts.map {
-                SequenceLayoutFacts.PlacedItem(
-                    text: $0.note.text,
-                    y: $0.y,
-                    rect: CGRect(x: 0, y: $0.y, width: $0.size.width, height: $0.size.height)
-                )
+                SequenceLayoutFacts.NoteFact(text: $0.note.text, y: $0.rect.minY, rect: $0.rect)
             },
             frames: frames.map {
                 SequenceLayoutFacts.FrameFact(kind: $0.kind, label: $0.label, rect: $0.rect, depth: $0.depth)
@@ -892,6 +1004,7 @@ enum MermaidSequenceRenderer {
             activations: activations.map {
                 SequenceLayoutFacts.ActivationFact(participantId: $0.participantId, rect: $0.rect)
             },
+            texts: texts,
             bottomParticipantCopyCount: bottomCopyCount,
             createdParticipantIds: createdIds.sorted(),
             destroyedParticipantIds: destroyedIds.sorted(),
@@ -907,7 +1020,7 @@ enum MermaidSequenceRenderer {
             frames: frames,
             dividers: dividers,
             activations: activations,
-            boxes: diagram.boxes,
+            groups: groups,
             participantIndex: participantIndex,
             constants: c,
             createY: createY,
@@ -915,11 +1028,94 @@ enum MermaidSequenceRenderer {
             createdIds: createdIds,
             showBottomCopies: showBottomCopies,
             bottomCopyY: bottomCopyY,
+            lifelineEndY: lifelineEndY,
+            knockouts: knockouts,
+            widestLabel: widestLabel,
             totalWidth: size.width,
             totalHeight: size.height,
             fontSize: configuration.fontSize,
             theme: configuration.theme
         )
+    }
+
+    /// The box a message's arrow line, or self-message loop, and its
+    /// arrowheads cover.
+    private static func arrowBounds(
+        _ message: MessageLayout,
+        participants: [ParticipantLayout],
+        participantIndex: [String: Int],
+        activations: [ActivationLayout],
+        constants c: Constants
+    ) -> CGRect {
+        guard let fromIndex = participantIndex[message.message.from],
+              let toIndex = participantIndex[message.message.to] else { return .zero }
+        let points: [CGPoint]
+        if fromIndex == toIndex {
+            points = selfLoopPoints(
+                message: message, participant: participants[fromIndex], activations: activations, constants: c
+            )
+        } else {
+            let ends = straightMessageEndpoints(
+                message: message, from: participants[fromIndex], to: participants[toIndex],
+                activations: activations, constants: c
+            )
+            points = [ends.from, ends.to]
+        }
+        let xs = points.map(\.x)
+        let ys = points.map(\.y)
+        let head = c.arrowSize / 2
+        return CGRect(
+            x: xs.min() ?? 0,
+            y: (ys.min() ?? 0) - head,
+            width: (xs.max() ?? 0) - (xs.min() ?? 0),
+            height: (ys.max() ?? 0) - (ys.min() ?? 0) + head * 2
+        )
+    }
+
+    /// How far a frame at `depth` sits in from each side of the canvas.
+    private static func frameSideInset(depth: Int, constants c: Constants) -> CGFloat {
+        c.sideMargin * 0.35 + c.frameInset * CGFloat(depth)
+    }
+
+    private static func sequenceDividerTitle(kind: SequenceBlockDividerKind, label: String) -> String {
+        let keyword: String
+        switch kind {
+        case .else: keyword = "else"
+        case .and: keyword = "and"
+        case .option: keyword = "option"
+        }
+        return label.isEmpty ? keyword : "\(keyword) \(label)"
+    }
+
+    /// A note's horizontal extent: beside its participant, centred over one,
+    /// or spanning several from just outside the first lifeline to just
+    /// outside the last (wider when its text needs it). Nil when none of its
+    /// participants exist.
+    private static func noteFrame(
+        _ note: SequenceNote,
+        size: CGSize,
+        centers: [CGFloat],
+        participantIndex: [String: Int],
+        constants c: Constants
+    ) -> (minX: CGFloat, width: CGFloat, maxX: CGFloat)? {
+        let indices = note.actors.compactMap { participantIndex[$0] }
+        guard let first = indices.first else { return nil }
+        let minX: CGFloat
+        var width = size.width
+        switch note.position {
+        case .rightOf:
+            minX = centers[first] + c.noteOffset
+        case .leftOf:
+            minX = centers[first] - c.noteOffset - width
+        case .over:
+            let lo = indices.map { centers[$0] }.min() ?? centers[first]
+            let hi = indices.map { centers[$0] }.max() ?? centers[first]
+            if hi > lo {
+                width = max(width, hi - lo + c.noteOffset * 2)
+            }
+            minX = (lo + hi) / 2 - width / 2
+        }
+        return (minX, width, minX + width)
     }
 
     // MARK: - Empty layout
@@ -953,46 +1149,32 @@ enum MermaidSequenceRenderer {
         let ox = origin.x
         let oy = origin.y
         let participants = prepared.participants
-        let messages = prepared.messages
-        let notes = prepared.notes
         let participantIndex = prepared.participantIndex
         let c = prepared.constants
         let fontSize = prepared.fontSize
         let theme = prepared.theme
-        let totalWidth = prepared.totalWidth
-        let totalHeight = prepared.totalHeight
 
-        for box in prepared.boxes {
-            drawSequenceBox(
-                ctx: ctx,
-                ox: ox,
-                oy: oy,
-                box: box,
-                participants: participants,
-                participantIndex: participantIndex,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme,
-                totalHeight: totalHeight
-            )
+        for group in prepared.groups {
+            drawSequenceBox(ctx: ctx, ox: ox, oy: oy, group: group, constants: c, theme: theme)
         }
 
         for frame in prepared.frames.sorted(by: { $0.depth < $1.depth }) {
-            drawFrame(
-                ctx: ctx, ox: ox, oy: oy,
-                frame: frame,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme
-            )
+            drawFrame(ctx: ctx, ox: ox, oy: oy, frame: frame, constants: c, theme: theme)
         }
 
-        drawLifelines(
-            ctx: ctx, ox: ox, oy: oy,
-            prepared: prepared
-        )
-
+        // Lifelines and activation bars leave a gap behind every label drawn
+        // across them, so text never sits on a dashed line.
+        ctx.saveGState()
+        if !prepared.knockouts.isEmpty {
+            ctx.addRect(CGRect(x: ox, y: oy, width: prepared.totalWidth, height: prepared.totalHeight))
+            for rect in prepared.knockouts {
+                ctx.addRect(rect.offsetBy(dx: ox, dy: oy))
+            }
+            ctx.clip(using: .evenOdd)
+        }
+        drawLifelines(ctx: ctx, ox: ox, oy: oy, prepared: prepared)
         drawActivationBars(ctx: ctx, ox: ox, oy: oy, prepared: prepared)
+        ctx.restoreGState()
 
         for p in participants where !prepared.createdIds.contains(p.id) {
             drawParticipantBox(
@@ -1018,7 +1200,7 @@ enum MermaidSequenceRenderer {
             }
         }
 
-        if prepared.showBottomCopies {
+        if prepared.facts.bottomParticipantCopyCount > 0 {
             for p in participants where prepared.destroyY[p.id] == nil {
                 drawParticipantBox(
                     ctx: ctx, ox: ox, oy: oy,
@@ -1032,7 +1214,7 @@ enum MermaidSequenceRenderer {
         }
 
         for divider in prepared.dividers {
-            drawDivider(ctx: ctx, ox: ox, oy: oy, divider: divider, fontSize: fontSize, theme: theme, constants: c)
+            drawDivider(ctx: ctx, ox: ox, oy: oy, divider: divider, theme: theme, constants: c)
         }
 
         for (id, y) in prepared.destroyY {
@@ -1045,31 +1227,13 @@ enum MermaidSequenceRenderer {
             )
         }
 
-        for ml in messages {
-            drawMessage(
-                ctx: ctx, ox: ox, oy: oy,
-                message: ml,
-                participants: participants,
-                participantIndex: participantIndex,
-                activations: prepared.activations,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme
-            )
+        for message in prepared.messages {
+            drawMessage(ctx: ctx, ox: ox, oy: oy, message: message, prepared: prepared)
         }
 
         // Draw notes after messages so note boxes stay readable.
-        for note in notes {
-            drawNote(
-                ctx: ctx, ox: ox, oy: oy,
-                noteLayout: note,
-                participants: participants,
-                participantIndex: participantIndex,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme,
-                totalWidth: totalWidth
-            )
+        for note in prepared.notes {
+            drawNote(ctx: ctx, ox: ox, oy: oy, note: note, constants: c, theme: theme)
         }
     }
 
@@ -1079,30 +1243,13 @@ enum MermaidSequenceRenderer {
         ctx: CGContext,
         ox: CGFloat,
         oy: CGFloat,
-        box: SequenceBox,
-        participants: [ParticipantLayout],
-        participantIndex: [String: Int],
+        group: GroupLayout,
         constants c: Constants,
-        fontSize: CGFloat,
-        theme: RenderTheme,
-        totalHeight: CGFloat
+        theme: RenderTheme
     ) {
-        let indices = box.participantIds.compactMap { participantIndex[$0] }
-        guard let first = indices.min(), let last = indices.max() else { return }
-
-        let minParticipantX = participants[first...last].map(\.boxRect.minX).min() ?? participants[first].boxRect.minX
-        let maxParticipantX = participants[first...last].map(\.boxRect.maxX).max() ?? participants[last].boxRect.maxX
-        let horizontalPadding = c.groupPad
-        let titleHeight = box.label == nil ? c.fontSize * 0.4 : c.fontSize * 1.7
-        let rect = CGRect(
-            x: ox + minParticipantX - horizontalPadding,
-            y: oy + c.topMargin * 0.45,
-            width: maxParticipantX - minParticipantX + horizontalPadding * 2,
-            height: max(1, totalHeight - c.topMargin - c.bottomMargin * 0.25)
-        )
-
+        let rect = group.rect.offsetBy(dx: ox, dy: oy)
         ctx.saveGState()
-        let fillColor = box.color.flatMap { parseSequenceColor($0, theme: theme) }
+        let fillColor = group.box.color.flatMap { parseSequenceColor($0, theme: theme) }
             ?? theme.foregroundDim.copy(alpha: 0.06)
             ?? theme.background
         ctx.setFillColor(fillColor)
@@ -1112,20 +1259,16 @@ enum MermaidSequenceRenderer {
         ctx.drawPath(using: .fillStroke)
         ctx.restoreGState()
 
-        guard let label = box.label, !label.isEmpty else { return }
-        let titleFontSize = fontSize * 0.78
-        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, titleFontSize, nil)
+        guard !group.title.isEmpty else { return }
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, c.titleFontSize, nil)
         MermaidTextUtils.drawText(
-            label,
-            centeredIn: CGRect(
-                x: rect.minX + 8,
-                y: rect.minY + 3,
-                width: max(1, rect.width - 16),
-                height: titleHeight
-            ),
+            group.title,
+            at: CGPoint(x: ox + group.titleRect.minX, y: oy + group.titleRect.minY),
+            width: group.titleRect.width,
             font: font,
-            fontSize: titleFontSize,
+            fontSize: c.titleFontSize,
             foregroundColor: theme.foreground,
+            alignment: .center,
             in: ctx
         )
     }
@@ -1151,14 +1294,7 @@ enum MermaidSequenceRenderer {
             } else {
                 startY = oy + p.boxRect.maxY
             }
-            let endY: CGFloat
-            if let destroyY = prepared.destroyY[p.id] {
-                endY = oy + destroyY
-            } else if prepared.showBottomCopies {
-                endY = oy + prepared.bottomCopyY
-            } else {
-                endY = oy + prepared.totalHeight - c.bottomMargin
-            }
+            let endY = oy + (prepared.destroyY[p.id] ?? prepared.lifelineEndY)
             // One stroke per lifeline: Core Graphics rasterizes a path over
             // its whole bounding box, and one path holding every lifeline
             // spans the full canvas.
@@ -1193,7 +1329,6 @@ enum MermaidSequenceRenderer {
         oy: CGFloat,
         frame: FrameLayout,
         constants c: Constants,
-        fontSize: CGFloat,
         theme: RenderTheme
     ) {
         let rect = frame.rect.offsetBy(dx: ox, dy: oy)
@@ -1207,24 +1342,24 @@ enum MermaidSequenceRenderer {
         ctx.restoreGState()
 
         guard !frame.title.isEmpty else { return }
-        let titleFontSize = fontSize * 0.78
-        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, titleFontSize, nil)
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, c.titleFontSize, nil)
         MermaidTextUtils.drawText(
             frame.title,
-            at: CGPoint(x: rect.minX + 8, y: rect.minY + 4),
+            at: CGPoint(x: ox + frame.titleRect.minX, y: oy + frame.titleRect.minY),
             font: font,
-            fontSize: titleFontSize,
+            fontSize: c.titleFontSize,
             foregroundColor: theme.foreground,
             in: ctx
         )
     }
 
+    /// An else/and/option divider: a dashed line across its frame with the
+    /// keyword and condition under it.
     private static func drawDivider(
         ctx: CGContext,
         ox: CGFloat,
         oy: CGFloat,
         divider: DividerLayout,
-        fontSize: CGFloat,
         theme: RenderTheme,
         constants c: Constants
     ) {
@@ -1239,20 +1374,12 @@ enum MermaidSequenceRenderer {
         ctx.strokePath()
         ctx.restoreGState()
 
-        let keyword: String
-        switch divider.kind {
-        case .else: keyword = "else"
-        case .and: keyword = "and"
-        case .option: keyword = "option"
-        }
-        let title = divider.label.isEmpty ? keyword : "\(keyword) \(divider.label)"
-        let titleFontSize = fontSize * 0.72
-        let font = CTFontCreateWithName("Helvetica" as CFString, titleFontSize, nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, c.dividerFontSize, nil)
         MermaidTextUtils.drawText(
-            title,
-            at: CGPoint(x: x + 8, y: y - titleFontSize - 2),
+            divider.title,
+            at: CGPoint(x: ox + divider.titleRect.minX, y: oy + divider.titleRect.minY),
             font: font,
-            fontSize: titleFontSize,
+            fontSize: c.dividerFontSize,
             foregroundColor: theme.foreground,
             in: ctx
         )
@@ -1543,13 +1670,7 @@ enum MermaidSequenceRenderer {
         constants c: Constants
     ) -> (from: CGPoint, to: CGPoint) {
         func inset(for participantId: String) -> CGFloat {
-            let y = message.y
-            if activations.contains(where: {
-                $0.participantId == participantId && $0.rect.minY - 0.5 <= y && y <= $0.rect.maxY + 0.5
-            }) {
-                return c.activationWidth / 2 + 1
-            }
-            return 0
+            activationInset(participantId: participantId, y: message.y, activations: activations, constants: c)
         }
 
         var fromX = from.centerX
@@ -1775,24 +1896,11 @@ enum MermaidSequenceRenderer {
     private static func drawNote(
         ctx: CGContext,
         ox: CGFloat, oy: CGFloat,
-        noteLayout: NoteLayout,
-        participants: [ParticipantLayout],
-        participantIndex: [String: Int],
+        note: NoteLayout,
         constants c: Constants,
-        fontSize: CGFloat,
-        theme: RenderTheme,
-        totalWidth: CGFloat
+        theme: RenderTheme
     ) {
-        let rect = noteRect(
-            noteLayout,
-            participants: participants,
-            participantIndex: participantIndex,
-            constants: c,
-            ox: ox,
-            oy: oy,
-            totalWidth: totalWidth
-        )
-
+        let rect = note.rect.offsetBy(dx: ox, dy: oy)
         ctx.saveGState()
         ctx.setFillColor(theme.accentYellow.copy(alpha: 0.22) ?? theme.background)
         ctx.setStrokeColor(theme.accentOrange.copy(alpha: 0.78) ?? theme.foregroundDim)
@@ -1801,66 +1909,15 @@ enum MermaidSequenceRenderer {
         ctx.drawPath(using: .fillStroke)
         ctx.restoreGState()
 
-        let noteFontSize = fontSize * 0.85
-        let font = CTFontCreateWithName("Helvetica" as CFString, noteFontSize, nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, c.labelFontSize, nil)
         MermaidTextUtils.drawText(
-            noteLayout.wrappedText,
+            note.wrappedText,
             centeredIn: rect.insetBy(dx: c.notePadH * 0.5, dy: c.notePadV * 0.35),
             font: font,
-            fontSize: noteFontSize,
+            fontSize: c.labelFontSize,
             foregroundColor: theme.foreground,
             in: ctx
         )
-    }
-
-    private static func noteRect(
-        _ noteLayout: NoteLayout,
-        participants: [ParticipantLayout],
-        participantIndex: [String: Int],
-        constants c: Constants,
-        ox: CGFloat,
-        oy: CGFloat,
-        totalWidth: CGFloat
-    ) -> CGRect {
-        let width = noteLayout.size.width
-        let height = noteLayout.size.height
-        let y = oy + noteLayout.y
-        let rawX = ox + (noteRawX(
-            noteLayout.note,
-            width: width,
-            participants: participants,
-            participantIndex: participantIndex,
-            constants: c
-        ) ?? c.sideMargin)
-
-        let minX = ox + c.sideMargin * 0.25
-        let maxX = max(minX, ox + totalWidth - c.sideMargin * 0.25 - width)
-        let clampedX = min(max(rawX, minX), maxX)
-        return CGRect(x: clampedX, y: y, width: width, height: height)
-    }
-
-    /// Unclamped left edge of a note in layout space, or nil when none of
-    /// its participants exist. Layout widens the canvas to contain it.
-    private static func noteRawX(
-        _ note: SequenceNote,
-        width: CGFloat,
-        participants: [ParticipantLayout],
-        participantIndex: [String: Int],
-        constants c: Constants
-    ) -> CGFloat? {
-        let gap = c.fontSize * 0.8
-        let indices = note.actors.compactMap { participantIndex[$0] }
-        guard let first = indices.first, let last = indices.last else { return nil }
-        switch note.position {
-        case .rightOf:
-            return participants[first].centerX + gap
-        case .leftOf:
-            return participants[first].centerX - width - gap
-        case .over:
-            let minX = min(participants[first].centerX, participants[last].centerX)
-            let maxX = max(participants[first].centerX, participants[last].centerX)
-            return (minX + maxX) / 2 - width / 2
-        }
     }
 
     // MARK: - Messages
@@ -1869,196 +1926,103 @@ enum MermaidSequenceRenderer {
         ctx: CGContext,
         ox: CGFloat, oy: CGFloat,
         message ml: MessageLayout,
-        participants: [ParticipantLayout],
-        participantIndex: [String: Int],
-        activations: [ActivationLayout],
-        constants c: Constants,
-        fontSize: CGFloat,
-        theme: RenderTheme
+        prepared: PreparedSequenceLayout
     ) {
-        guard let fromIdx = participantIndex[ml.message.from],
-              let toIdx = participantIndex[ml.message.to] else { return }
+        guard let fromIndex = prepared.participantIndex[ml.message.from],
+              let toIndex = prepared.participantIndex[ml.message.to] else { return }
+        let c = prepared.constants
+        let theme = prepared.theme
+        let from = prepared.participants[fromIndex]
+        let to = prepared.participants[toIndex]
+        let style = ml.message.arrowStyle
 
-        let ends = straightMessageEndpoints(
-            message: ml,
-            from: participants[fromIdx],
-            to: participants[toIdx],
-            activations: activations,
-            constants: c
-        )
-        let fromX = ox + ends.from.x
-        let toX = ox + ends.to.x
-        let y = oy + ends.from.y
-        let isSelf = fromIdx == toIdx
-
-        if isSelf {
-            drawSelfMessage(
-                ctx: ctx,
-                x: fromX, y: y,
-                message: ml.message,
-                wrappedText: ml.wrappedText,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme
-            )
+        ctx.saveGState()
+        ctx.setStrokeColor(theme.foreground)
+        ctx.setLineWidth(1.5)
+        if isDashedStyle(style) {
+            ctx.setLineDash(phase: 0, lengths: c.dashLengths)
+        }
+        let start: CGPoint
+        let end: CGPoint
+        let pointsRight: Bool
+        if fromIndex == toIndex {
+            // Out from the lifeline, down, and back: right, down, left.
+            let loop = selfLoopPoints(
+                message: ml, participant: from, activations: prepared.activations, constants: c
+            ).map { CGPoint(x: ox + $0.x, y: oy + $0.y) }
+            ctx.addLines(between: loop)
+            start = loop[0]
+            end = loop[loop.count - 1]
+            pointsRight = false
         } else {
-            drawStraightMessage(
-                ctx: ctx,
-                fromX: fromX, toX: toX, y: y,
-                message: ml.message,
-                wrappedText: ml.wrappedText,
-                labelSize: ml.labelSize,
-                constants: c,
-                fontSize: fontSize,
-                theme: theme
+            let ends = straightMessageEndpoints(
+                message: ml, from: from, to: to, activations: prepared.activations, constants: c
             )
+            start = CGPoint(x: ox + ends.from.x, y: oy + ends.from.y)
+            end = CGPoint(x: ox + ends.to.x, y: oy + ends.to.y)
+            ctx.move(to: start)
+            ctx.addLine(to: end)
+            pointsRight = end.x > start.x
         }
-    }
-
-    private static func drawStraightMessage(
-        ctx: CGContext,
-        fromX: CGFloat, toX: CGFloat, y: CGFloat,
-        message: SequenceMessage,
-        wrappedText: String,
-        labelSize: CGSize,
-        constants c: Constants,
-        fontSize: CGFloat,
-        theme: RenderTheme
-    ) {
-        let isDashed = isDashedStyle(message.arrowStyle)
-
-        // Draw the line.
-        ctx.saveGState()
-        ctx.setStrokeColor(theme.foreground)
-        ctx.setLineWidth(1.5)
-        if isDashed {
-            ctx.setLineDash(phase: 0, lengths: c.dashLengths)
-        }
-        ctx.move(to: CGPoint(x: fromX, y: y))
-        ctx.addLine(to: CGPoint(x: toX, y: y))
         ctx.strokePath()
         ctx.restoreGState()
 
-        // Draw the arrow markers.
-        let goingRight = toX > fromX
-        drawEndMarker(
-            ctx: ctx,
-            at: CGPoint(x: toX, y: y),
-            pointingRight: goingRight,
-            style: message.arrowStyle,
-            constants: c,
-            theme: theme
-        )
+        drawEndMarker(ctx: ctx, at: end, pointingRight: pointsRight, style: style, constants: c, theme: theme)
         drawStartMarker(
             ctx: ctx,
-            at: CGPoint(x: fromX, y: y),
-            pointingRight: !goingRight,
-            style: message.arrowStyle,
+            at: start,
+            pointingRight: fromIndex == toIndex ? false : !pointsRight,
+            style: style,
             constants: c,
             theme: theme
         )
-        drawCentralConnectionMarkers(
-            ctx: ctx,
-            from: CGPoint(x: fromX, y: y),
-            to: CGPoint(x: toX, y: y),
-            message: message,
-            constants: c,
-            theme: theme
-        )
+        drawCentralConnectionMarkers(ctx: ctx, from: start, to: end, message: ml.message, constants: c, theme: theme)
 
-        // Draw the (possibly wrapped) label above the arrow.
-        if !wrappedText.isEmpty {
-            let msgFontSize = fontSize * 0.85
-            let font = CTFontCreateWithName("Helvetica" as CFString, msgFontSize, nil)
-            let midX = (fromX + toX) / 2
-            let textX = midX - labelSize.width / 2
-            let textY = y - labelSize.height - c.labelGap
-            MermaidTextUtils.drawText(
-                wrappedText,
-                at: CGPoint(x: textX, y: textY),
-                width: labelSize.width,
-                font: font,
-                fontSize: msgFontSize,
-                foregroundColor: theme.foreground,
-                alignment: .center,
-                in: ctx
-            )
-        }
+        guard ml.labelRect.width > 0 else { return }
+        let font = CTFontCreateWithName("Helvetica" as CFString, c.labelFontSize, nil)
+        MermaidTextUtils.drawText(
+            ml.wrappedText,
+            at: CGPoint(x: ox + ml.labelRect.minX, y: oy + ml.labelRect.minY),
+            width: ml.labelRect.width,
+            font: font,
+            fontSize: c.labelFontSize,
+            foregroundColor: theme.foreground,
+            alignment: .center,
+            in: ctx
+        )
     }
 
-    private static func drawSelfMessage(
-        ctx: CGContext,
-        x: CGFloat, y: CGFloat,
-        message: SequenceMessage,
-        wrappedText: String,
-        constants c: Constants,
-        fontSize: CGFloat,
-        theme: RenderTheme
-    ) {
-        let isDashed = isDashedStyle(message.arrowStyle)
-        let loopW = c.selfMessageWidth
-        let loopH = c.selfMessageHeight * 0.6
+    /// A self-message's loop in layout space: from its lifeline (or the
+    /// right side of an activation bar there) out, down, and back.
+    private static func selfLoopPoints(
+        message: MessageLayout,
+        participant: ParticipantLayout,
+        activations: [ActivationLayout],
+        constants c: Constants
+    ) -> [CGPoint] {
+        let x = participant.centerX
+            + activationInset(participantId: participant.id, y: message.y, activations: activations, constants: c)
+        let y = message.y
+        return [
+            CGPoint(x: x, y: y),
+            CGPoint(x: x + c.selfLoopWidth, y: y),
+            CGPoint(x: x + c.selfLoopWidth, y: y + c.selfLoopHeight),
+            CGPoint(x: x, y: y + c.selfLoopHeight),
+        ]
+    }
 
-        // Draw the loopback path: right, down, left.
-        ctx.saveGState()
-        ctx.setStrokeColor(theme.foreground)
-        ctx.setLineWidth(1.5)
-        if isDashed {
-            ctx.setLineDash(phase: 0, lengths: c.dashLengths)
+    /// How far an arrow at `y` starts or ends off a lifeline: half an
+    /// activation bar when one is open there, else nothing.
+    private static func activationInset(
+        participantId: String,
+        y: CGFloat,
+        activations: [ActivationLayout],
+        constants c: Constants
+    ) -> CGFloat {
+        let active = activations.contains {
+            $0.participantId == participantId && $0.rect.minY - 0.5 <= y && y <= $0.rect.maxY + 0.5
         }
-
-        let startPoint = CGPoint(x: x, y: y)
-        let topRight = CGPoint(x: x + loopW, y: y)
-        let bottomRight = CGPoint(x: x + loopW, y: y + loopH)
-        let endPoint = CGPoint(x: x, y: y + loopH)
-
-        ctx.move(to: startPoint)
-        ctx.addLine(to: topRight)
-        ctx.addLine(to: bottomRight)
-        ctx.addLine(to: endPoint)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        // Arrow markers at the return point and optional reverse/bidirectional start point.
-        drawEndMarker(
-            ctx: ctx,
-            at: endPoint,
-            pointingRight: false,
-            style: message.arrowStyle,
-            constants: c,
-            theme: theme
-        )
-        drawStartMarker(
-            ctx: ctx,
-            at: startPoint,
-            pointingRight: false,
-            style: message.arrowStyle,
-            constants: c,
-            theme: theme
-        )
-        drawCentralConnectionMarkers(
-            ctx: ctx,
-            from: startPoint,
-            to: endPoint,
-            message: message,
-            constants: c,
-            theme: theme
-        )
-
-        if !wrappedText.isEmpty {
-            let msgFontSize = fontSize * 0.85
-            let font = CTFontCreateWithName("Helvetica" as CFString, msgFontSize, nil)
-            let textX = x + loopW + c.labelGap
-            let textY = y + loopH * 0.3 - fontSize * 0.4
-            MermaidTextUtils.drawText(
-                wrappedText,
-                at: CGPoint(x: textX, y: textY),
-                font: font,
-                fontSize: msgFontSize,
-                foregroundColor: theme.foreground,
-                in: ctx
-            )
-        }
+        return active ? c.activationWidth / 2 + 1 : 0
     }
 
     // MARK: - Markers (arrowhead, open, cross)

@@ -605,8 +605,7 @@ struct AssistantTimelineRowContentViewTests {
     @MainActor
     @Test(.timeLimit(.minutes(1))) func mermaidInlineDiagramRecomputesPresentationWhenWidthChanges() async throws {
         // About 300pt wide left to right: a 330pt bubble shows it as written,
-        // and a 210pt bubble lays it out top to bottom (and scales what still
-        // overflows the 240pt minimum layout width). The last label keeps
+        // and a 210pt bubble lays it out top to bottom. The last label keeps
         // this source unique so the process-wide hook reports only this view.
         let mermaidCode = """
         flowchart LR
@@ -729,8 +728,8 @@ struct AssistantTimelineRowContentViewTests {
     }
 
     /// A live resize (rotation, split view, Stage Manager) steps the width
-    /// many times. The shown raster stays up, scaled, while the width moves,
-    /// and the diagram is laid out once, at the width it settles at.
+    /// many times. The shown raster stays up while the width moves, and the
+    /// diagram is laid out once, at the width it settles at.
     @MainActor
     @Test(.timeLimit(.minutes(1))) func mermaidLiveResizeLaysOutOnceAtTheSettledWidth() async throws {
         let mermaidCode = """
@@ -771,8 +770,7 @@ struct AssistantTimelineRowContentViewTests {
             container.frame.size.width = width
             container.layoutIfNeeded()
             #expect(view.debugRenderCountForTesting == 1, "no layout while the width is changing (\(width))")
-            #expect(view.debugRenderedImageForTesting === shownImage, "the shown raster stays up, scaled")
-            #expect(view.debugDiagramImageFrameForTesting.width <= width + 0.5)
+            #expect(view.debugRenderedImageForTesting === shownImage, "the shown raster stays up")
         }
         let settled = container.frame.width
 

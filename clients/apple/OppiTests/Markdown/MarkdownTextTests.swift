@@ -5095,20 +5095,26 @@ struct NativeMermaidBlockViewTests {
         #expect(image.size.width <= 360, "raster \(image.size) is wider than the bubble")
     }
 
-    /// A 40-step top-down chain lays out thousands of points tall, past the
-    /// inline raster budget at 2x. It still shows as a diagram, rasterized at
-    /// a lower scale, instead of falling back to its Mermaid source.
-    @Test func diagramTallerThanTheRasterBudgetStillRenders() throws {
-        let source = "flowchart TD\n" + (1..<40).map { "    N\($0)[Step \($0)] --> N\($0 + 1)[Step \($0 + 1)]" }
-            .joined(separator: "\n")
+    /// Inline shows a diagram at about its natural size and full height, so
+    /// one thousands of points tall (a 40-step top-down chain, a 60-message
+    /// sequence diagram) still gets 2 pixels a point: its text stays sharp.
+    @Test(arguments: [
+        "flowchart TD\n" + (1..<40).map { "    N\($0)[Step \($0)] --> N\($0 + 1)[Step \($0 + 1)]" }
+            .joined(separator: "\n"),
+        "sequenceDiagram\n    participant A as Agent\n    participant S as Server\n    participant P as Phone\n"
+            + (0..<60).map { ["    A->>S: request \($0) with a few words", "    S->>S: think about request \($0)",
+                              "    S-->>P: forward \($0)"][$0 % 3] }.joined(separator: "\n"),
+    ])
+    func tallDiagramKeepsTwoPixelsAPointInline(source: String) throws {
         let view = makeDiagramView()
         view.layoutIfNeeded()
         view.applyAsDiagramSync(code: source, palette: ThemeID.dark.palette, availableWidth: 360)
 
-        #expect(view.isDisplayingRenderedDiagram, "an over-budget diagram fell back to source")
+        #expect(view.isDisplayingRenderedDiagram, "a tall diagram fell back to source")
         let image = try #require(view.debugRenderedImageForTesting)
-        let budget = DocumentRenderPipeline.naturalRasterBudget
-        #expect(!budget.permits(pointSize: image.size, scale: 2), "diagram no longer exceeds the 2x budget")
+        #expect(image.size.height > 2_048, "fixture is only \(image.size.height) pt tall")
+        #expect(image.scale >= 2, "drawn at \(image.scale) px/pt")
+        let budget = DocumentRenderPipeline.inlineRasterBudget
         let pixelWidth = image.size.width * image.scale
         let pixelHeight = image.size.height * image.scale
         #expect(max(pixelWidth, pixelHeight) <= CGFloat(budget.maxPixelDimension))
@@ -5170,8 +5176,6 @@ struct NativeMermaidBlockViewTests {
         #expect(rendered, "Diagram never rendered")
         let tapTarget = try #require(renderedDiagramTapTarget(in: mermaidView))
 
-        #expect(!(tapTarget is UIScrollView), "Diagram must not introduce an inline scroll view")
-        #expect(!(tapTarget.superview is UIScrollView), "Diagram tap must not compete with an inline scroll view")
         let taps = (tapTarget.gestureRecognizers ?? []).compactMap { $0 as? UITapGestureRecognizer }
         #expect(!taps.isEmpty, "Rendered diagram must own a tap gesture")
 
@@ -5329,9 +5333,9 @@ struct NativeMermaidBlockViewTests {
         return colors.count
     }
 
-    /// A tall chart used to clip with a "Partial preview" footer. Inline now
-    /// scales the whole diagram into the bubble instead.
-    @Test func tallDiagramFitsEntirelyInsteadOfClipping() {
+    /// A tall diagram is neither clipped nor shrunk to a height cap: inline
+    /// shows all of it, at reading size.
+    @Test func tallDiagramShowsWholeAtItsFullHeight() {
         let natural = CGSize(width: 360, height: 900)
         let availableWidth: CGFloat = 358
         let result = NativeMermaidBlockView.RasterResult(
@@ -5360,7 +5364,8 @@ struct NativeMermaidBlockViewTests {
 
         let frame = view.debugDiagramImageFrameForTesting
         let height = view.debugDiagramHeightConstantForTesting ?? 0
-        #expect(abs(height - 400) <= 0.5, "Tall diagrams cap at the inline height, got \(height)")
+        let fitted = natural.height * availableWidth / natural.width
+        #expect(abs(height - fitted) <= 0.5, "the whole diagram shows, fitted to the width, got \(height)")
         #expect(frame.minX >= -0.5 && frame.maxX <= availableWidth + 0.5)
         #expect(frame.minY >= -0.5 && frame.maxY <= height + 0.5)
         #expect(
@@ -5368,6 +5373,45 @@ struct NativeMermaidBlockViewTests {
             "Fitted frame \(frame) must keep the diagram aspect, not crop it"
         )
         #expect(view.accessibilityLabel?.localizedCaseInsensitiveContains("partial") != true)
+    }
+
+    /// Diagram text stays at reading size: a diagram a little wider than the
+    /// bubble shrinks to fit it, one far wider stops shrinking at
+    /// `minimumScale` and scrolls sideways, and one that fits is left alone.
+    @Test(arguments: [
+        (natural: CGSize(width: 300, height: 200), scale: 1.0, scrolls: false),
+        (natural: CGSize(width: 380, height: 200), scale: 358.0 / 380.0, scrolls: false),
+        (natural: CGSize(width: 900, height: 600), scale: MermaidInlinePresentation.minimumScale, scrolls: true),
+    ] as [(natural: CGSize, scale: CGFloat, scrolls: Bool)])
+    func wideDiagramShrinksOnlyToReadingSizeThenScrolls(
+        fixture: (natural: CGSize, scale: CGFloat, scrolls: Bool)
+    ) {
+        let availableWidth: CGFloat = 358
+        let result = NativeMermaidBlockView.RasterResult(image: solidImage(color: .systemBlue), size: fixture.natural)
+        let view = NativeMermaidBlockView(rasterizer: .init(
+            renderSync: { _, _, _ in result },
+            renderAsync: { _, _, _ in result }
+        ))
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: availableWidth, height: 800))
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        container.layoutIfNeeded()
+        view.applyAsDiagramSync(code: "flowchart LR\n    A-->B", palette: ThemeID.dark.palette, availableWidth: availableWidth)
+        container.layoutIfNeeded()
+
+        let frame = view.debugDiagramImageFrameForTesting
+        let content = view.debugDiagramContentSizeForTesting
+        #expect(abs(frame.width - fixture.natural.width * fixture.scale) <= 0.5, "shown at \(frame.width / fixture.natural.width)")
+        #expect(abs(frame.height - fixture.natural.height * fixture.scale) <= 0.5, "never shrunk for its height")
+        #expect(abs((view.debugDiagramHeightConstantForTesting ?? 0) - frame.height) <= 0.5, "the block is as tall as the diagram")
+        #expect((content.width > availableWidth + 0.5) == fixture.scrolls, "content \(content.width) in \(availableWidth)")
+        if !fixture.scrolls {
+            #expect(abs(frame.midX - availableWidth / 2) <= 0.5, "a diagram that fits is centred")
+        }
     }
 
     @Test func closedFenceReservesLayoutHeightBeforeRasterWithoutSecondJump() async throws {
@@ -5384,8 +5428,7 @@ struct NativeMermaidBlockViewTests {
             )
         )
         #expect(layout.size.width > 0 && layout.size.height > 0)
-        let scale = min(1.0, availableWidth / layout.size.width)
-        let expectedHeight = max(1, min(layout.size.height * scale, 400))
+        let expectedHeight = MermaidInlinePresentation(naturalSize: layout.size, availableWidth: availableWidth).height
 
         let controlled = ControlledMermaidRasterizer()
         let result = NativeMermaidBlockView.RasterResult(
@@ -5442,8 +5485,8 @@ struct NativeMermaidBlockViewTests {
         #expect(rendered, "over-budget mermaid never rasterized")
         let image = try #require(view.debugRenderedImageForTesting)
         #expect(
-            !DocumentRenderPipeline.naturalRasterBudget.permits(pointSize: image.size, scale: 2),
-            "fixture no longer exceeds the 2x budget at the view's layout"
+            !DocumentRenderPipeline.inlineRasterBudget.permits(pointSize: image.size, scale: 2),
+            "fixture no longer exceeds the inline 2x budget at the view's layout"
         )
         #expect(view.debugIsShowingDiagramForTesting)
         #expect(view.debugDiagramHeightConstantForTesting == reservedHeight, "raster changed the reserved height")
@@ -5465,7 +5508,7 @@ struct NativeMermaidBlockViewTests {
                 displayMode: .inline
             )
         )
-        let expectedHeight = max(1, min(layout.size.height * min(1.0, availableWidth / layout.size.width), 400))
+        let expectedHeight = MermaidInlinePresentation(naturalSize: layout.size, availableWidth: availableWidth).height
         let controlled = ControlledMermaidRasterizer()
         let result = NativeMermaidBlockView.RasterResult(
             image: solidImage(color: .red),
@@ -5507,8 +5550,8 @@ struct NativeMermaidBlockViewTests {
 
     private func overBudgetMermaidSource(theme: RenderTheme) -> String? {
         // Label wrapping keeps a single long token within the bitmap budget.
-        // A connected chain still grows vertically beyond the natural-raster cap.
-        for count in [32, 64, 128] {
+        // A connected chain still grows vertically beyond the inline raster cap.
+        for count in [128, 256] {
             let edges = (0..<count).map { "    N\($0) --> N\($0 + 1)" }
             let source = "graph TD\n" + edges.joined(separator: "\n")
             let layout = DocumentRenderPipeline.layoutGraphical(
@@ -5519,7 +5562,7 @@ struct NativeMermaidBlockViewTests {
             )
             if layout.size.width > 0,
                layout.size.height > 0,
-               !DocumentRenderPipeline.naturalRasterBudget.permits(
+               !DocumentRenderPipeline.inlineRasterBudget.permits(
                 pointSize: layout.size,
                 scale: 2
                ) {

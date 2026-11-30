@@ -15,6 +15,15 @@ final class HorizontalPanPassthroughScrollView: UIScrollView {
     /// Code/diff and legacy terminal previews retain outer vertical ownership.
     var allowsVerticalPan = false
 
+    /// Content wider than the view fades out at each edge it continues past,
+    /// so it reads as scrollable instead of cut off. An alpha mask, so the
+    /// fade works on any background.
+    var fadesOverflowingEdges = false {
+        didSet { setNeedsLayout() }
+    }
+
+    private var edgeFade: CAGradientLayer?
+
     #if DEBUG
     /// Unit tests cannot synthesize UIKit touch velocity. This seam still runs
     /// through the real nested scroll view's gestureRecognizerShouldBegin path.
@@ -25,6 +34,40 @@ final class HorizontalPanPassthroughScrollView: UIScrollView {
     override var isDragging: Bool { draggingOverrideForTesting ?? super.isDragging }
     override var isDecelerating: Bool { deceleratingOverrideForTesting ?? super.isDecelerating }
     #endif
+
+    // A scroll view lays out at every offset change, so the fade follows it.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateEdgeFade()
+    }
+
+    private func updateEdgeFade() {
+        let width = bounds.width
+        let overflow = contentSize.width - width
+        guard fadesOverflowingEdges, width > 0, overflow > 1 else {
+            if let edgeFade, layer.mask === edgeFade { layer.mask = nil }
+            return
+        }
+        let gradient = edgeFade ?? {
+            let gradient = CAGradientLayer()
+            gradient.startPoint = CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1, y: 0.5)
+            edgeFade = gradient
+            return gradient
+        }()
+        let fade = min(32, width / 4) / width
+        let opaque = UIColor.black.cgColor
+        let clear = UIColor.clear.cgColor
+        let offset = contentOffset.x
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // A scroll view's bounds move with its offset; the mask follows them.
+        gradient.frame = bounds
+        gradient.colors = [offset > 1 ? clear : opaque, opaque, opaque, offset < overflow - 1 ? clear : opaque]
+        gradient.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
+        layer.mask = gradient
+        CATransaction.commit()
+    }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === panGestureRecognizer else {
