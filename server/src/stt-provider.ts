@@ -447,12 +447,15 @@ export class StreamingSttProvider implements SttProvider {
     }
     this.takeAbort.abort();
 
-    if (this.sessionId) {
-      await this.deleteSession(this.sessionId);
-      this.sessionId = null;
-    }
+    // Release this take's state before awaiting the DELETE (up to 5 s): a newer take's
+    // start() may install its own session and hints meanwhile, and they stay its own.
+    const sessionId = this.sessionId;
+    this.sessionId = null;
     this.takeContextualStrings = undefined;
     this.contextApplied = false;
+    if (sessionId) {
+      await this.deleteSession(sessionId);
+    }
   }
 
   // ─── Internal ───

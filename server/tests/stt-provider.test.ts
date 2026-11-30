@@ -339,6 +339,87 @@ describe("StreamingSttProvider", () => {
     expect(calls).toHaveLength(0);
   });
 
+  describe("a canceled take's slow cleanup", () => {
+    /** Engine whose DELETEs of the first session hang until `releaseFirstDelete()`. */
+    function slowFirstDeleteEngine() {
+      let sessionCounter = 0;
+      const heldDeletes: Array<() => void> = [];
+      const engine = {
+        /** The next feed answers 404 (session gone), once. */
+        loseNextSession: false,
+        releaseFirstDelete: () => heldDeletes.splice(0).forEach((release) => release()),
+      };
+      const mock = createMockFetch([
+        { match: isCreate, response: () => jsonResponse({ session_id: `s${++sessionCounter}` })() },
+        {
+          match: isFeed,
+          response: () => {
+            if (!engine.loseNextSession) return jsonResponse({ text: "next" })();
+            engine.loseNextSession = false;
+            return errorResponse(404)();
+          },
+        },
+        {
+          match: (url, method) => isDelete(url, method) && url === `${STREAM_URL}/s1`,
+          response: () =>
+            new Promise<Response>((resolve) => {
+              heldDeletes.push(() => resolve(new Response("")));
+            }),
+        },
+        { match: isDelete, response: jsonResponse({ text: "next final" }) },
+      ]);
+      return { ...mock, engine };
+    }
+
+    it("leaves the next take's session in place once it finishes", async () => {
+      const { fetchFn, calls, engine } = slowFirstDeleteEngine();
+      const provider = makeProvider(fetchFn);
+      await provider.start();
+
+      const disposing = provider.dispose();
+      await provider.start();
+      engine.releaseFirstDelete();
+      await disposing;
+
+      provider.feedAudio(Buffer.from([1, 2]));
+      vi.advanceTimersByTime(100);
+      await flush();
+      const s2Feeds = calls.filter((c) => isFeed(c.url, c.method) && c.url === `${STREAM_URL}/s2`);
+      expect(Buffer.concat(s2Feeds.map((c) => c.body ?? Buffer.alloc(0)))).toEqual(
+        Buffer.from([1, 2]),
+      );
+
+      expect(await provider.stop()).toEqual({ text: "next final" });
+      expect(calls.filter((c) => isDelete(c.url, c.method)).map((c) => c.url)).toEqual([
+        `${STREAM_URL}/s1`,
+        `${STREAM_URL}/s2`,
+      ]);
+    });
+
+    it("leaves the next take's hints for a mid-take session recreate", async () => {
+      const { fetchFn, calls, engine } = slowFirstDeleteEngine();
+      const provider = makeProvider(fetchFn);
+      await provider.start({ contextualStrings: ["Yuwp"] });
+
+      const disposing = provider.dispose();
+      await provider.start({ contextualStrings: ["Oppi"] });
+      engine.releaseFirstDelete();
+      await disposing;
+
+      engine.loseNextSession = true;
+      provider.feedAudio(Buffer.from([1, 2]));
+      vi.advanceTimersByTime(100);
+      await flush();
+
+      expect(createBodies(calls)).toEqual([
+        { model: "test-model", stream_config: { contextual_strings: ["Yuwp"] } },
+        { model: "test-model", stream_config: { contextual_strings: ["Oppi"] } },
+        { model: "test-model", stream_config: { contextual_strings: ["Oppi"] } },
+      ]);
+      await provider.stop();
+    });
+  });
+
   it("start throws when backend is down", async () => {
     const { fetchFn } = createMockFetch([{ match: isCreate, response: errorResponse(500) }]);
     const provider = makeProvider(fetchFn);
