@@ -2268,7 +2268,7 @@ const HELP_TOPICS: HelpTopic[] = [
         name: "--engine",
         value: "<classic|durable>",
         summary:
-          "agent engine; default durable while Durable Sessions is on (experimental.serverDurable, on unless false), else classic",
+          "agent engine; default durable while Durable Sessions is on (experimental.serverDurable true; off unless set), else classic",
       },
       {
         name: "--idempotency-key",

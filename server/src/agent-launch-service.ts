@@ -145,7 +145,7 @@ export function defaultSessionEngine(
  * Resolve a create request's `engine`. A saved Agent's `launchConstraints.requiredEngine` wins
  * and refuses any other engine; a request that names none gets `defaultSessionEngine`, and
  * `defaulted` says so. Naming classic always works; naming durable needs Durable Sessions on
- * (`experimental.serverDurable`, on unless set to false).
+ * (`experimental.serverDurable` set to true; off when unset).
  */
 export function parseRequestedEngine(
   engine: unknown,

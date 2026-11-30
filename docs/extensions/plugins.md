@@ -5,7 +5,7 @@ A plugin is an extension for [durable sessions](../sessions.md#durable-sessions)
 ## Try one
 
 1. Put the plugin in `~/.pi/agent/plugins/<name>/` and run `oppi extensions reload`. `oppi extensions list` shows its row, its tools, and any load error.
-2. Start a session. Quick Session starts on **∞ Durable** while **Server Settings → Durable Sessions** is on; a server set up before durable was the default has it off until you turn it on.
+2. Start a session. Quick Session starts on **∞ Durable** while **Server Settings → Durable Sessions** is on; it is off until you turn it on.
 
 ## Layout
 

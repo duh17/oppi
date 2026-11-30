@@ -31,12 +31,6 @@ services:
       OPPI_E2E_UI_HARNESS: ${OPPI_E2E_UI_HARNESS:-0}
       # Use the real pi binary from node_modules (installed via npm ci in Dockerfile)
       OPPI_PI_BIN: /opt/oppi-server/node_modules/.bin/pi
-    # A new server has Durable Sessions on, and a create that names no engine is then durable.
-    # These lanes name none and test classic sessions, so turn it off before the server starts.
-    entrypoint:
-      - /bin/bash
-      - -c
-      - oppi config set experimental.serverDurable false && exec /usr/local/bin/oppi-entrypoint.sh
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

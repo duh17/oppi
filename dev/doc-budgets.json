@@ -31,7 +31,7 @@
     },
     "dev/architecture-server.md": {
       "words": 1830,
-      "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15), plus 11 for the live streams page's row (2026-11-28), plus 67 for the engines rule, durable the default and classic fixes-only (2026-11-28); headroom max(15%, 100 words)."
+      "reason": "Server map and cross-cutting owners: program status, push, Live Voice and barge-in, the protocol boundary checklist, settings and route registries (feature switches included), and the boundary rules the architecture check links to. 1476 words, plus 24 for feature switches (2026-11-15), plus 11 for the live streams page's row (2026-11-28), plus 67 for the engines rule, classic the default, durable opt-in, classic fixes-only (2026-11-28); headroom max(15%, 100 words)."
     },
     "dev/architecture-server/blocks-and-boundaries.md": {
       "words": 930,

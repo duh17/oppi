@@ -149,7 +149,8 @@ function gitIn(cwd: string, args: string[]): string {
 async function fixture(
   responses: FauxResponseStep[],
   options?: {
-    serverDurable?: boolean;
+    /** `experimental.serverDurable`, true unless given; "unset" leaves it out of the config. */
+    serverDurable?: boolean | "unset";
     tokensPerSecond?: number;
     git?: boolean;
     /**
@@ -218,7 +219,9 @@ async function fixture(
   // These tests exercise `ask`, background jobs, and `subagent`, which ship off.
   storage.mutateConfig(() => ({
     experimental: {
-      serverDurable: options?.serverDurable ?? true,
+      ...(options?.serverDurable === "unset"
+        ? {}
+        : { serverDurable: options?.serverDurable ?? true }),
       durableExtensions: featuresOn(),
     },
   }));
@@ -4732,24 +4735,27 @@ describe("durable engine on create requests", () => {
     expect(await createdDurable(f, { ephemeral: true })).toBe(false);
   });
 
-  it("starts every create classic while Durable Sessions is off, and rejects one that names durable", async () => {
-    const f = await fixture([], { serverDurable: false });
-    expect(await createdDurable(f, { name: "Engine omitted" })).toBe(false);
-    const before = f.storage.listSessions().length;
-    const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
-      prompt: "Should not start",
-      engine: "durable",
-    });
-    expect(created.status).toBe(409);
-    expect(created.body.error).toContain("experimental.serverDurable");
-    expect(f.storage.listSessions()).toHaveLength(before);
-    const invalid = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
-      engine: "fast",
-    });
-    expect(invalid.status).toBe(400);
-    const info = await route(f, "GET", "/server/info");
-    expect(info.body.capabilities.sessionEngines).toEqual({ version: 1, default: "classic" });
-  });
+  it.each([false, "unset"] as const)(
+    "starts every create classic while Durable Sessions is off (serverDurable %s), and rejects one that names durable",
+    async (serverDurable) => {
+      const f = await fixture([], { serverDurable });
+      expect(await createdDurable(f, { name: "Engine omitted" })).toBe(false);
+      const before = f.storage.listSessions().length;
+      const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
+        prompt: "Should not start",
+        engine: "durable",
+      });
+      expect(created.status).toBe(409);
+      expect(created.body.error).toContain("experimental.serverDurable");
+      expect(f.storage.listSessions()).toHaveLength(before);
+      const invalid = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
+        engine: "fast",
+      });
+      expect(invalid.status).toBe(400);
+      const info = await route(f, "GET", "/server/info");
+      expect(info.body.capabilities.sessionEngines).toEqual({ version: 1, default: "classic" });
+    },
+  );
 
   it("refuses durable requests the durable engine cannot run, before saving a session", async () => {
     const f = await fixture([]);

@@ -25,7 +25,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `asr.*`, `tts.*` | [Voice](#voice) backends |
 | `push.mode`, `push.relays` | [Push](#push) |
 | `features`, `features.<name>` | Which [features](settings.md#features) the server offers |
-| `experimental.serverDurable` | New sessions start on the [durable engine](sessions.md#durable-sessions) (default `true`); `false` makes every new session Classic |
+| `experimental.serverDurable` | `true` starts new sessions on the [durable engine](sessions.md#durable-sessions); unset or `false` (the default) starts every new session on Classic |
 | `serverMetrics.enabled` | Sample CPU, memory, disk, and GPU for the app's **Server Metrics** page |
 | `uploadStore.maxFileBytes`, `uploadStore.maxTurnBytes` | [Attachment](#attachment-uploads) caps |
 | `images.autoResize` | Phones resize images over 2000 px before upload (default `true`) |

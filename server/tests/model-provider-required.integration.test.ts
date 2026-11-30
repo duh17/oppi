@@ -46,7 +46,13 @@ beforeEach(async () => {
   // The test home has no Pi credentials (vitest.setup.ts), so no model is usable.
   dataDir = makeTempDir("oppi-provider-required-");
   storage = new Storage(dataDir);
-  storage.mutateConfig(() => ({ port: 0, host: "127.0.0.1", tls: { mode: "self-signed" } }));
+  // Durable Sessions on, so a create may name either engine.
+  storage.mutateConfig(() => ({
+    port: 0,
+    host: "127.0.0.1",
+    tls: { mode: "self-signed" },
+    experimental: { serverDurable: true },
+  }));
   storage.ensurePaired();
   const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" }) as { x: string; y: string };

@@ -263,11 +263,11 @@ const SETTINGS = {
     revisioned: true,
     validate: validateEnabledPatch,
   },
-  // A new server's value; a config.json from before durable was the default keeps it off.
+  // Off until saved on: classic is the default engine.
   durableSessions: {
     scope: "server",
     storage: "config",
-    default: { enabled: true } as EnabledPatch,
+    default: { enabled: false } as EnabledPatch,
     revisioned: true,
     validate: validateEnabledPatch,
   },

@@ -225,23 +225,21 @@ describe("Storage config validation", () => {
     });
   });
 
-  it("keeps a config from before durable was the default classic, once, and starts a new one durable", () => {
+  it("starts every config classic until it sets durable on", () => {
     const durableOn = (config: unknown) =>
       readConfigSetting(Storage.validateConfig(config, dir, true).config!, "durableSessions")
         .enabled;
     const fresh = Storage.getDefaultConfig(dir);
-    expect(durableOn(fresh)).toBe(true);
-
-    // It never chose and ran classic: `false` is saved as its choice.
-    const migrated = Storage.validateConfig({ ...fresh, configVersion: 3 }, dir, true).config!;
-    expect(migrated.experimental?.serverDurable).toBe(false);
-    expect(durableOn(migrated)).toBe(false);
-    // One that had turned durable sessions on keeps them.
+    expect(durableOn(fresh)).toBe(false);
+    expect(durableOn({ ...fresh, experimental: { serverDurable: true } })).toBe(true);
+    expect(durableOn({ ...fresh, experimental: { serverDurable: false } })).toBe(false);
+    // A config from an older version reads the same: unset is off, and nothing is written for it.
+    const older = Storage.validateConfig({ ...fresh, configVersion: 3 }, dir, true).config!;
+    expect(older.experimental?.serverDurable).toBeUndefined();
+    expect(durableOn(older)).toBe(false);
     expect(durableOn({ ...fresh, configVersion: 3, experimental: { serverDurable: true } })).toBe(
       true,
     );
-    // Once: the migrated config with the saved value taken out again reads as a new one does.
-    expect(durableOn({ ...migrated, experimental: undefined })).toBe(true);
   });
 
   it("rejects unknown top-level keys in strict mode", () => {

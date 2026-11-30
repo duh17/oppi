@@ -36,7 +36,7 @@ executing XCUITests through sim-pool.sh.
 
 Options:
   --native              Use a native local server instead of Docker.
-  --durable             Keep the server's default, Durable Sessions on, and have
+  --durable             Turn Durable Sessions on (off by default) and have
                         E2ETestCase create sessions with engine "durable". Needs --native.
   --faux-model          Serve the scripted test-only model oppi-e2e-faux/oppi-e2e-faux-1
                         instead of DeepSeek (no provider credential needed). Needs --durable.
@@ -487,11 +487,10 @@ if $NATIVE_MODE; then
             exit 1
         fi
         OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set tls '{"mode":"self-signed"}'
-        # A new server has Durable Sessions on, and a create that names no engine is then
-        # durable. The durable lane runs on that default; the classic lanes name no engine
-        # either, so they turn it off.
-        if [ "$E2E_SESSION_ENGINE" != "durable" ]; then
-            OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable false
+        # Durable Sessions is off on a new server, so a create that names no engine is classic.
+        # The durable lane turns it on; the classic lanes run on the default.
+        if [ "$E2E_SESSION_ENGINE" = "durable" ]; then
+            OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable true
         fi
         # A bare session is plain Pi; the durable suites exercise ask, background jobs,
         # subagents, and the SQL explorer, which ship off.

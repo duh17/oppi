@@ -48,7 +48,7 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
   },
   "experimental.serverDurable": {
     type: "boolean",
-    desc: "Durable Sessions: new sessions that name no engine start durable, and --engine classic stays available (default true; false makes every new session classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
+    desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
   features: {
     type: "features",

@@ -113,7 +113,7 @@
       "- Tailscale: in-app sign-in runs a userspace node for Oppi's own connections; no VPN profile or Network Extension.",
       "- Model Providers, MCP Servers: keys and tokens stay on the user's server; browser sign-in for providers built into Pi (Anthropic, OpenAI, GitHub Copilot, xAI, others) and for MCP servers.",
       "- Edit with Oppi: \"Describe a change\" on an Agent, schedule, or workspace starts a session that asks before applying it.",
-      "- Durable Sessions (Server Settings, on for a new server): the server saves each turn and resumes sessions after a restart.",
+      "- Durable Sessions (Server Settings, off until turned on): the server saves each turn and resumes sessions after a restart.",
       "- Not on the review server: Rex and Herdr (terminal tools; Server Settings > Features), Sandbox workspaces, Server dictation, read aloud.",
       "",
       "NOTES",

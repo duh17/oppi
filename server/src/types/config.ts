@@ -187,10 +187,9 @@ export interface ServerConfig {
    */
   experimental?: {
     /**
-     * Durable Sessions, on unless `false`: a create that names no engine starts durable and one
-     * may name either; off, new sessions are classic and naming durable is refused. A config.json
-     * from before durable was the default has `false` saved once (`normalizeConfig`). The running
-     * server latches it at startup; a save through `PUT /server/durable-sessions/settings`
+     * Durable Sessions, on only when `true`: a create that names no engine starts durable and one
+     * may name either; off (the default, unset included), new sessions are classic and naming
+     * durable is refused. The running server latches it at startup; a save through `PUT /server/durable-sessions/settings`
      * (the app's Server Settings switch) applies at once, `oppi config set` at the next restart.
      */
     serverDurable?: boolean;

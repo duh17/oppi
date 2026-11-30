@@ -9,7 +9,7 @@ An example Oppi plugin that ships with the server, turned off. It shows a chat v
 
 ## Turn it on
 
-Plugins run only in durable sessions. New sessions are durable while **Server Settings → Durable Sessions** is on, as it is on a new server; a server set up before durable was the default has it off until you turn it on (or `oppi config set experimental.serverDurable true` and restart the server). Then:
+Plugins run only in durable sessions. New sessions are durable while **Server Settings → Durable Sessions** is on; it is off until you turn it on (or `oppi config set experimental.serverDurable true` and restart the server). Then:
 
 ```bash
 oppi extensions enable example-shelf

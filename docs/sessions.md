@@ -40,7 +40,7 @@ A session that started subagents is one row with a strip under it. The strip nam
 - an [Agent](agents.md), or none for plain Pi;
 - the model and thinking level. Type `@` in any composer to mention a file or a model;
 - **Incognito** (the eye-slash pill): the session lives in server memory only, with no transcript, search entry, or resume after a restart. Leaving its chat deletes it. Not offered with an Agent selected;
-- **Durable** or **Classic**, the [engine](#durable-sessions) the session runs on. The pill starts on **∞ Durable**.
+- **Durable** or **Classic**, the [engine](#durable-sessions) the session runs on. While Durable Sessions is on, the pill shows and starts on **∞ Durable**.
 
 ## Prompt, steer, follow up, stop
 
@@ -99,20 +99,20 @@ Pin anything you open often: sessions, folders, files, web pages, [live streams]
 
 ## Durable sessions
 
-New sessions run on the server's durable engine. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. A durable session shows **∞** after its title.
+New sessions run on **Classic**, Pi's own session runtime, unless the server has **Durable Sessions** on. Classic works as Pi's coding agent does, and gets fixes and keeps up with Pi.
 
-The other engine is **Classic**: Pi's own session runtime. It stays available, and gets fixes only; new session features come to durable sessions. Choose Classic for what a durable session lacks:
+The **durable** engine is opt-in: turn on **Server Settings → Durable Sessions**. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. A durable session shows **∞** after its title. New session features come to durable sessions. Stay on Classic for what a durable session lacks:
 
 - **Pi extensions.** A durable session runs [plugins](extensions/plugins.md), not Pi extensions: an extension without a plugin adds no tools, hooks, or commands there, and Pi prompt templates are not offered. **Extensions** marks each row **Plugin**, **Pi extension**, or both.
 - **Incognito** sessions and sessions imported from terminal Pi, which are always Classic.
 
 Where the engine is chosen:
 
-- **Per session:** Quick Session's **∞ Durable** pill; tap it for **Classic**. Sessions started elsewhere (the session list's new-session button, a Review quick action, Siri, Shortcuts, the share sheet, schedules, the CLI) use the server's default.
-- **Per device:** turn off **Server Settings → Start Sessions as Durable** and Quick Session on this device starts on **Classic**.
-- **Per server:** turn off **Server Settings → Durable Sessions** and every new session, from every paired device, is Classic. From the host: `oppi config set experimental.serverDurable false`, then restart. Sessions that are already durable keep working. A server set up before durable was the default starts with this off; turn it on to move to durable.
+- **Per server:** **Server Settings → Durable Sessions**, off unless you turn it on. On, new sessions that name no engine start durable, from every paired device. Off, every new session is Classic, and sessions that are already durable keep working. From the host: `oppi config set experimental.serverDurable true` (or `false`), then restart.
+- **Per session:** while Durable Sessions is on, Quick Session shows an **∞ Durable** pill; tap it for **Classic**. Sessions started elsewhere (the session list's new-session button, a Review quick action, Siri, Shortcuts, the share sheet, schedules, the CLI) use the server's default.
+- **Per device:** while Durable Sessions is on, turn off **Server Settings → Start Sessions as Durable** and Quick Session on this device starts on **Classic**.
 - **Per Agent:** an Agent can [require the durable engine](agents.md#launch-constraints).
-- **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine classic`, and `--engine` on `oppi schedule create`.
+- **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine durable` (or `classic`), and `--engine` on `oppi schedule create`. Naming `durable` needs Durable Sessions on.
 
 In a durable session, **Outline → Tree** shows the branches: pick an earlier message of an idle session and choose **Switch branch** to continue from there. The branch you left stays in the tree. To branch into a separate session, fork from a message.
 

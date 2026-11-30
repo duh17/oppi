@@ -21,8 +21,8 @@
       "scope": "server",
       "storage": "config",
       "type": "{ enabled: boolean }",
-      "default": { "enabled": true },
-      "validation": "PUT /server/durable-sessions/settings takes enabled as a boolean; it is stored as experimental.serverDurable (revision as experimental.serverDurableRevision) and applies without a restart. GET answers the value the running server uses. On, a session create that names no engine is durable; a config.json from before durable was the default starts with it off.",
+      "default": { "enabled": false },
+      "validation": "PUT /server/durable-sessions/settings takes enabled as a boolean; it is stored as experimental.serverDurable (revision as experimental.serverDurableRevision) and applies without a restart. GET answers the value the running server uses. On, a session create that names no engine is durable; off, including while experimental.serverDurable is unset, it is classic.",
       "revisioned": true
     },
     {
