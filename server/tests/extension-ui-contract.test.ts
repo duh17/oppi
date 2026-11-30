@@ -136,12 +136,6 @@ describe("extension UI contract", () => {
       "extension-native-ui:v1:prompt-native",
       "extension-native-ui:v1:surface-native",
       "extension-native-ui:v1:osc8-links",
-      "extension-native-ui:v2:composites",
-      "extension-native-ui:v2:blocks",
-      "extension-native-ui:v2:elapsed",
-      "extension-native-ui:v2:panel",
-      "extension-native-ui:v2:working",
-      "extension-native-ui:v2:tiles",
     ]);
     expect([...EXTENSION_NATIVE_UI_RENDER_NATIVE_CAPABILITIES]).toEqual([
       "extension-native-ui:v1:text-fallback",
@@ -815,6 +809,30 @@ describe("extension UI contract", () => {
         { maxBytes: 16 },
       ),
     ).toBeUndefined();
+  });
+
+  it("keeps a widget's pane hints, and drops ones the host cannot draw", () => {
+    const widget = {
+      version: 1,
+      id: "widget:agents",
+      source: "widget",
+      presentation: {
+        style: "surfacePanel",
+        title: "Agents",
+        subtitle: "1 running",
+        icon: "person.2",
+        size: "narrow",
+      },
+      blocks: [{ type: "text", id: "summary", spans: [{ text: "1 agent running" }] }],
+    };
+    expect(normalizeExtensionUINativeSurface(widget)?.presentation).toEqual(widget.presentation);
+    const unknown = { ...widget, presentation: { ...widget.presentation, icon: "flame", size: 3 } };
+    // A classic widget's hint is decoration: the widget still shows, without it.
+    expect(normalizeExtensionUINativeSurface(unknown)?.presentation).toEqual({
+      style: "surfacePanel",
+      title: "Agents",
+      subtitle: "1 running",
+    });
   });
 
   it("keeps bounded future native blocks forward-compatible", () => {

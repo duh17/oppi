@@ -132,7 +132,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
         let sessionStream: CapabilityVersion?
         let dictationStream: CapabilityVersion?
         let appEventStream: CapabilityVersion?
-        let extensionNativeUI: ExtensionNativeUICapability?
         /// An Agent's definition states capabilities (tools, plugins, MCP servers, Skills,
         /// context) instead of Pi tool lists and extension IDs. Missing means the server stores
         /// the old shape, so the app shows an Agent read-only.
@@ -269,11 +268,6 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
     struct ScreensCapability: Codable, Sendable, Equatable {
         let v: Int
-    }
-
-    struct ExtensionNativeUICapability: Codable, Sendable, Equatable {
-        let version: Int
-        let capabilities: [String]
     }
 
     struct ServerStats: Codable, Sendable, Equatable {

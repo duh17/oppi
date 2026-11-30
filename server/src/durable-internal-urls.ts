@@ -22,7 +22,7 @@ import {
   type SchemeReader,
   type SchemeViewer,
 } from "./internal-urls.js";
-import { surfaceConversation } from "./durable-surface.js";
+import { heldConversation } from "./plugin-views.js";
 import { readDurableInputCardOutputByRequest } from "./durable-input-cards.js";
 import { isRecord } from "./json-shape.js";
 import type { TraceEvent } from "./trace.js";
@@ -117,7 +117,7 @@ export async function viewInternalUrl(
   const { target, viewer } = viewerTarget(url);
   const view = await viewer.view(
     target,
-    surfaceConversation(id, async () => harness),
+    heldConversation(id, (run) => run(harness)),
     BACKGROUND_CONTEXT,
   );
   const { id: fullId, output, stoppable, ...shown } = view;
@@ -150,7 +150,7 @@ export async function stopInternalUrl(
   if (!stop) throw new InternalUrlNotFound(`Oppi cannot stop ${url}`);
   return stop(
     target,
-    surfaceConversation(id, async () => harness),
+    heldConversation(id, (run) => run(harness)),
     BACKGROUND_CONTEXT,
   );
 }

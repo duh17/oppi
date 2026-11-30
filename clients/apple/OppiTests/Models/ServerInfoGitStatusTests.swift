@@ -102,13 +102,6 @@ struct ServerInfoTests {
         #expect(decoded.capabilities?.dictationStream?.version == 1)
         #expect(decoded.capabilities?.appEventStream?.version == 1)
         #expect(decoded.capabilities?.liveVoice?.version == 1)
-        #expect(decoded.capabilities?.extensionNativeUI?.version == 1)
-        #expect(decoded.capabilities?.extensionNativeUI?.capabilities == [
-            "extension-native-ui:v1:text-fallback",
-            "extension-native-ui:v1:prompt-native",
-            "extension-native-ui:v1:surface-native",
-            "extension-native-ui:v1:osc8-links",
-        ])
         #expect(decoded.capabilities?.hasRequiredSplitStreamCapabilities == true)
     }
 
@@ -173,8 +166,7 @@ struct ServerInfoTests {
         let capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
             dictationStream: nil,
-            appEventStream: nil,
-            extensionNativeUI: nil
+            appEventStream: nil
         )
 
         #expect(capabilities.hasRequiredSplitStreamCapabilities)
@@ -185,8 +177,7 @@ struct ServerInfoTests {
         let capabilities = ServerInfo.Capabilities(
             sessionStream: nil,
             dictationStream: nil,
-            appEventStream: nil,
-            extensionNativeUI: nil
+            appEventStream: nil
         )
 
         #expect(capabilities.missingRequiredSplitStreamCapabilities == [

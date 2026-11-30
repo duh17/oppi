@@ -194,8 +194,7 @@ func makeTestServerInfo(appEventStream: Bool = false) -> ServerInfo {
         capabilities: .init(
             sessionStream: .init(version: 1),
             dictationStream: nil,
-            appEventStream: appEventStream ? .init(version: 1) : nil,
-            extensionNativeUI: nil
+            appEventStream: appEventStream ? .init(version: 1) : nil
         ),
         stats: .init(
             workspaceCount: 0,

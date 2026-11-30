@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { MCP_HTTP_SNAPSHOT_FILE, serializeMcpHttpFixture } from "../tests/mcp-protocol-fixtures.js";
 import {
   CONVERSATION_STREAM_SNAPSHOT_FILE,
@@ -37,11 +37,6 @@ import {
   RENDER_PREVIEW_SNAPSHOT_FILE,
   serializeRenderPreviewFixture,
 } from "../tests/render-preview-fixtures.js";
-import {
-  buildSurfaceFixtures,
-  serializeSurfaceFixture,
-  SURFACE_FIXTURES_DIR,
-} from "../tests/surface-fixtures.js";
 import {
   APP_EVENT_MESSAGES_FIXTURE_DESCRIPTION,
   APP_EVENT_MESSAGES_SNAPSHOT_FILE,
@@ -93,12 +88,6 @@ const fixtures = [
   { path: LIVE_DOCUMENTS_SNAPSHOT_FILE, content: await serializeLiveDocumentsFixture() },
   // What `oppi render --json` prints, from the real checker, and what a device uploads.
   { path: RENDER_PREVIEW_SNAPSHOT_FILE, content: await serializeRenderPreviewFixture() },
-  // One surface per composite, plus the action, patch, and unknown-composite messages, decoded
-  // by the server's tests and the Apple Codable tests from these same bytes.
-  ...Object.entries(buildSurfaceFixtures()).map(([name, value]) => ({
-    path: resolve(SURFACE_FIXTURES_DIR, name),
-    content: serializeSurfaceFixture(value),
-  })),
 ];
 
 for (const fixture of fixtures) {

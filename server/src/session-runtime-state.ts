@@ -6,7 +6,7 @@ import type { CacheMissModelPriceSource, CacheMissTrackerState } from "./cache-m
 import { noticesOff, type NoticeSettings, type ReasoningDropSummary } from "./notices.js";
 import type { ExtensionUIState } from "./extension-ui-state.js";
 import type { ProgramRunTracker } from "./program-status.js";
-import type { SessionMessageSubscriber, SessionSurfaces } from "./session-surfaces.js";
+import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import { TurnDedupeCache } from "./turn-cache.js";
 import type { MessageQueueState, Session } from "./types.js";
 
@@ -16,8 +16,6 @@ export interface RuntimeSessionStateScaffold<
   session: Session;
   /** Event-folded run state behind `session.programStatus`; created on first sync. */
   programRun?: ProgramRunTracker;
-  /** Composable surfaces a plugin published here; created on first publish, stopped at teardown. */
-  surfaces?: SessionSurfaces;
   subscribers: Set<SessionMessageSubscriber>;
   seq: number;
   runtimeEpoch: string;

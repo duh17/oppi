@@ -115,30 +115,40 @@ struct ChatReaderPaneRoutingTests {
 
     // MARK: - Extension panels
 
-    /// The `panel-hints.json` surface with its header subtitle and revision replaced.
-    private func jobsSurface(subtitle: String, revision: Int) throws -> ExtensionUISurface {
-        let data = try ProtocolFixtures.data("surfaces/panel-hints.json")
-        var json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        var header = try #require(json["header"] as? [String: Any])
-        header["subtitle"] = subtitle
-        json["header"] = header
-        json["revision"] = revision
-        return try JSONDecoder().decode(ExtensionUISurface.self, from: JSONSerialization.data(withJSONObject: json))
+    /// The id a native widget keyed `jobs` is shown by in its panel pane.
+    private static let jobsWidgetId = "widget:jobs"
+
+    /// A classic widget's native surface keyed `jobs`, titled Jobs, with `subtitle`, and pane hints.
+    private func jobsWidget(subtitle: String) -> ExtensionUINotification {
+        ExtensionUINotification(
+            method: "setWidget", message: nil, notifyType: nil, statusKey: nil, statusText: nil,
+            title: nil, text: nil, widgetKey: "jobs", widgetLines: [], widgetPlacement: nil,
+            nativeSurface: ExtensionUINativeSurface(
+                version: 1,
+                id: Self.jobsWidgetId,
+                source: "widget",
+                presentation: ExtensionUINativePresentation(
+                    style: "surfacePanel", title: "Jobs", subtitle: subtitle, icon: "terminal", size: "wide"
+                ),
+                blocks: [.markdown(base: ExtensionUIBlockBase(id: nil, accessibility: nil), markdown: "npm test")],
+                fallback: ExtensionUINativeFallback(text: "1 job running", lines: nil)
+            )
+        )
     }
 
     private func mountedPanel(_ host: Host) -> ExtensionPanelViewController? {
         host.chat.attachedLeaf.mountedScreen as? ExtensionPanelViewController
     }
 
-    @Test("a surface opens in its panel pane beside the chat, linked, and follows the session's snapshots")
+    @Test("a widget opens in its panel pane beside the chat, linked, and follows the session's snapshots")
     func aSurfaceOpensInItsPanelPane() async throws {
         let host = try await makeHost(horizontalSizeClass: .regular)
         defer { host.hide() }
         let surfaces = host.chat.connection.extensionSurfaces
-        surfaces.apply(try jobsSurface(subtitle: "1 running", revision: 7), sessionId: host.chat.sessionId)
+        surfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
 
         let openPanel = try #require(host.chat.extensionDrawerActions().openPanel)
-        openPanel("jobs")
+        openPanel(Self.jobsWidgetId)
         let mounted = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
         #expect(mounted, "the panel never mounted in the attached leaf")
         let panel = try #require(mountedPanel(host))
@@ -146,10 +156,10 @@ struct ChatReaderPaneRoutingTests {
         #expect(panel.shownState == .content)
         #expect(panel.navigationItem.title == "Jobs")
         #expect(panel.navigationItem.subtitle == "1 running")
-        #expect(host.chat.shownPanelSurfaceId == "jobs")
+        #expect(host.chat.shownPanelSurfaceId == Self.jobsWidgetId)
         let tree = try #require(PaneHostController.hosting(host.chat)?.panes.tree)
         #expect(tree.leaves.first { $0.origin == .attached }?.stack.last == PaneStackEntry(
-            serverId: "sha256:reader-routing", route: .panel(session: host.chat.sessionId, id: "jobs")
+            serverId: "sha256:reader-routing", route: .panel(session: host.chat.sessionId, id: Self.jobsWidgetId)
         ), "the pane has a link, so the window restores it")
 
         // P3: parked behind a full-screen cover, the pane misses an update and
@@ -161,7 +171,7 @@ struct ChatReaderPaneRoutingTests {
             host.chat.attachedLeaf.mountedScreen == nil
         }
         #expect(parked, "the pane stayed mounted under the cover")
-        surfaces.apply(try jobsSurface(subtitle: "2 finished", revision: 8), sessionId: host.chat.sessionId)
+        surfaces.apply(jobsWidget(subtitle: "2 finished"), sessionId: host.chat.sessionId)
         host.chat.dismiss(animated: false)
         let returned = await waitForMainActorCondition(timeout: .seconds(3)) {
             mountedPanel(host)?.updatePropertiesIfNeeded()
@@ -175,8 +185,8 @@ struct ChatReaderPaneRoutingTests {
         let host = try await makeHost(horizontalSizeClass: .regular)
         defer { host.hide() }
         let surfaces = host.chat.connection.extensionSurfaces
-        surfaces.apply(try jobsSurface(subtitle: "1 running", revision: 7), sessionId: host.chat.sessionId)
-        host.chat.openExtensionPanel("jobs")
+        surfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
+        host.chat.openExtensionPanel(Self.jobsWidgetId)
         _ = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
         let panel = try #require(mountedPanel(host))
         panel.updatePropertiesIfNeeded()
@@ -197,7 +207,7 @@ struct ChatReaderPaneRoutingTests {
     func anUnpublishedPanelWaitsOrIsUnavailable() async throws {
         let host = try await makeHost(horizontalSizeClass: .regular)
         defer { host.hide() }
-        host.chat.openExtensionPanel("jobs")
+        host.chat.openExtensionPanel(Self.jobsWidgetId)
         _ = await waitForMainActorCondition(timeout: .seconds(3)) { mountedPanel(host) != nil }
         let panel = try #require(mountedPanel(host))
         panel.updatePropertiesIfNeeded()
@@ -207,9 +217,7 @@ struct ChatReaderPaneRoutingTests {
         panel.updatePropertiesIfNeeded()
         #expect(panel.shownState == .waiting)
 
-        host.chat.connection.extensionSurfaces.apply(
-            try jobsSurface(subtitle: "1 running", revision: 7), sessionId: host.chat.sessionId
-        )
+        host.chat.connection.extensionSurfaces.apply(jobsWidget(subtitle: "1 running"), sessionId: host.chat.sessionId)
         panel.updatePropertiesIfNeeded()
         #expect(panel.shownState == .content)
     }

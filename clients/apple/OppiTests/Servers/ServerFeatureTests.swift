@@ -11,7 +11,7 @@ struct ServerFeatureTests {
 
     private static func capabilities(features: [String: Bool]?) -> ServerInfo.Capabilities {
         var capabilities = ServerInfo.Capabilities(
-            sessionStream: .init(version: 1), dictationStream: nil, appEventStream: .init(version: 1), extensionNativeUI: nil
+            sessionStream: .init(version: 1), dictationStream: nil, appEventStream: .init(version: 1)
         )
         capabilities.features = features
         return capabilities

@@ -1,5 +1,5 @@
 import type { SessionCatchUpResponse } from "./session-broadcast.js";
-import type { SessionMessageSubscriber } from "./session-surfaces.js";
+import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import { composeModelId } from "./session-state.js";
 import type { ExtensionUIResponse } from "./extension-ui-state.js";
 import type {

@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import type { SurfaceConversation } from "./durable-surface.js";
+import type { ViewConversation } from "./plugin-views.js";
 import type { InternalUrlView } from "./types/protocol.js";
 
 // Internal URLs (`agent://`, `history://`, `mcp://`, `ssh://`, `proc://`) that the agent's `read` tool
@@ -61,13 +61,13 @@ export interface SchemeView extends Omit<InternalUrlView, "url" | "output" | "st
 export interface SchemeViewer {
   view(
     target: InternalTarget,
-    conversation: SurfaceConversation,
+    conversation: ViewConversation,
     context: Context,
   ): Promise<SchemeView>;
   /** Stops what `target` names; resolves a reason when it cannot (it already ended). */
   stop?(
     target: InternalTarget,
-    conversation: SurfaceConversation,
+    conversation: ViewConversation,
     context: Context,
   ): Promise<string | undefined>;
 }

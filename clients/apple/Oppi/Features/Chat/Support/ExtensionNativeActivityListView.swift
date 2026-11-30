@@ -115,7 +115,7 @@ final class ExtensionNativeActivityRowView: UIView, UIContextMenuInteractionDele
     private let detailLabel = ExtensionNativeBlockStyle.label(.caption1)
     private let progressBar = ExtensionNativeProgressBar()
     private let text = UIStackView()
-    private let elapsed = BlocksElapsedView()
+    private let elapsed = ExtensionNativeElapsedView()
     private let chevron = UIImageView()
     private let separator = UIView()
     private let childContainer = UIView()
@@ -335,10 +335,7 @@ final class ExtensionNativeActivityRowView: UIView, UIContextMenuInteractionDele
         if let since = row.since {
             elapsed.isHidden = false
             elapsed.apply(
-                ExtensionUISurfaceElapsedNode(
-                    base: ExtensionUISurfaceNodeBase(id: nil, accessibility: nil),
-                    since: since, style: nil, tone: nil, format: "short"
-                ),
+                since: since,
                 font: ExtensionNativeBlockStyle.font(.footnote, monospacedDigits: true),
                 color: palette.ui.comment
             )

@@ -67,8 +67,7 @@ extension ServerConnection {
                 )
             }
 
-        case .extensionUISettled(let id, let sessionId, let workspaceId, _):
-            extensionSurfaces.settle(requestId: id, sessionId: sessionId)
+        case .extensionUISettled(_, let sessionId, let workspaceId, _):
             applyCleanupEffects(ServerMessageEffects.cleanupEffects(for: event))
             if let workspaceId {
                 syncWorkspaceSummary(workspaceId: workspaceId)

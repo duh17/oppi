@@ -27,7 +27,7 @@ import {
   type SchemeReader,
   type SchemeViewer,
   type Submission,
-  type SurfaceConversation,
+  type ViewConversation,
   Views,
 } from "oppi/v1";
 import {
@@ -787,7 +787,7 @@ const readProc: SchemeReader = async (target, api, context) => {
 /** The backgrounded job `target` names, as `read` lists them: a foreground call is not one. */
 async function procJob(
   target: InternalTarget,
-  conversation: SurfaceConversation,
+  conversation: ViewConversation,
   context: Context,
 ): Promise<Job> {
   const jobs =

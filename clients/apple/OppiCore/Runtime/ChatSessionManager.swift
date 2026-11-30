@@ -132,8 +132,7 @@ final class ChatSessionManager {
 
     /// Live tails of the subagent conversations the replica's tool calls name, followed on the
     /// same socket (`attach { mode: live }`): one live driver per conversation, for
-    /// the newest `maxChildTails` children whose naming call still runs, and all of them while
-    /// `followsReturnedChildren`.
+    /// the newest `maxChildTails` children whose naming call still runs.
     @ObservationIgnored private var childStreams: [Int: ChildStream] = [:]
     /// Conversations whose live attach the server refused on this socket; not retried until
     /// the next `connected`.
@@ -143,14 +142,6 @@ final class ChatSessionManager {
     private(set) var inlineChildTails: [String: ConversationChildTail] = [:]
     /// Every followed busy child's tail, by session id, for surfaces that list child sessions.
     private(set) var childTails: [String: ConversationChildTail] = [:]
-    /// A surface listing child sessions is showing (an expanded extension drawer): also follow
-    /// the children whose call already returned. Off, they stream nothing.
-    var followsReturnedChildren = false {
-        didSet {
-            guard followsReturnedChildren != oldValue else { return }
-            followChildTails()
-        }
-    }
     static let maxChildTails = 8
     static let childTailPublishInterval: Duration = .milliseconds(250)
     @ObservationIgnored private var childTailPublishTask: Task<Void, Never>?
@@ -2041,7 +2032,7 @@ final class ChatSessionManager {
     private func followChildTails() {
         guard let conversationStream else { return }
         let wanted = conversationStream.children.children(limit: Self.maxChildTails)
-            .filter { followsReturnedChildren || $0.callIsRunning }
+            .filter(\.callIsRunning)
         let wantedIds = Set(wanted.map(\.conversationId))
         for (conversationId, child) in childStreams where !wantedIds.contains(conversationId) {
             childStreams[conversationId] = nil

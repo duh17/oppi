@@ -15,20 +15,12 @@ import os
 /// `CHAT_ROUTES_ASK=1` puts a two-question ask in the composer (`single`: one question).
 /// The `chatRoutes.raiseAsk` control raises the one-question ask later, over what is already open.
 /// `CHAT_ROUTES_QUEUE=long` queues a report taller than the screen.
-/// `CHAT_ROUTES_SURFACE=tall` publishes a composable surface (a long table
-/// card, then an Actions card with Run again) whose drawer is taller than the
-/// space above the composer. `chatRoutes.surfaceActions` lists the surface
-/// actions the chat sent over its socket. `CHAT_ROUTES_SURFACE=jobs` publishes the Background jobs
-/// surface with one running job and a long output block (`ChatRoutesJobsSurface`).
-/// `CHAT_ROUTES_SURFACE=panel` publishes a surface placed as a panel, with pane hints (the shape
-/// of `protocol/surfaces/panel-hints.json`), whose pill opens its pane with no drawer.
 /// `CHAT_ROUTES_NATIVE_WIDGET_FILE=<path>` publishes a version 1 native widget read from that file
 /// (`ChatRoutesNativeWidget`); `CHAT_ROUTES_SURFACE=subagents` publishes the Subagents widget.
-/// `CHAT_ROUTES_INTERNAL_URL_FILE=<path>` serves `proc://` views from that file (`ChatRoutesInternalURL`).
-/// `CHAT_ROUTES_SURFACE_FILE=<path>[,<path>...]` publishes the
-/// surface JSON in those files instead (a server's rendered `ExtensionUISurface`, so a panel is shown
-/// as the phone receives it). `CHAT_ROUTES_REVIEW_COMMENT=none` stages no review comment, leaving
-/// the strip to the surfaces. `CHAT_ROUTES_WARNINGS=N` gives the session N launch warnings, and
+/// `CHAT_ROUTES_TICK=1` ticks the session's activity clock, repainting the footer as a busy
+/// session's does. `CHAT_ROUTES_INTERNAL_URL_FILE=<path>` serves `proc://` views from that file
+/// (`ChatRoutesInternalURL`). `CHAT_ROUTES_REVIEW_COMMENT=none` stages no review comment, leaving
+/// the strip to the widgets. `CHAT_ROUTES_WARNINGS=N` gives the session N launch warnings, and
 /// `CHAT_ROUTES_WARNINGS=launch` one long MCP-drop warning as the server writes it; both show on
 /// the notice chip above the composer, the text only in the drawer a tap opens.
 /// `SCREENSHOT_COLOR_SCHEME=light` shows the chat in the light theme.
@@ -77,7 +69,6 @@ final class ChatRoutesPreviewController: PreviewRootController {
     private let scrollController: ChatScrollController
     private let landingProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.landing")
     private let createdSessionsProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.createdSessions")
-    private let surfaceActionsProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.surfaceActions")
     private var loops: [Task<Void, Never>] = []
     /// The reader last pushed for app navigation, so each new one pushes once.
     private var pushedReader: ChatReaderNavTarget?
@@ -206,7 +197,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
         controls.axis = .vertical
         controls.spacing = 2
         paneResizeReadout?.install(in: view)
-        for subview in [controls, landingProbe, createdSessionsProbe, surfaceActionsProbe] {
+        for subview in [controls, landingProbe, createdSessionsProbe] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -225,8 +216,6 @@ final class ChatRoutesPreviewController: PreviewRootController {
             landingProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
             createdSessionsProbe.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
             createdSessionsProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
-            surfaceActionsProbe.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
-            surfaceActionsProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
         ])
     }
 
@@ -263,7 +252,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
                 ChatRoutesFixture.landFirstMessage(into: reducer)
             },
             // A busy session's store updates all the time, and each one repaints the footer
-            // and the drawer in it (`CHAT_ROUTES_SURFACE=tall`).
+            // and the drawer in it (`CHAT_ROUTES_TICK=1`).
             Task { @MainActor [connection] in
                 var tick = 0
                 while !Task.isCancelled, ChatRoutesFixture.ticksSession {
@@ -288,7 +277,6 @@ final class ChatRoutesPreviewController: PreviewRootController {
     override func updateProperties() {
         super.updateProperties()
         setProbe(createdSessionsProbe, "\(ChatRoutesStubRecord.shared.createdSessions)")
-        setProbe(surfaceActionsProbe, ChatRoutesStubRecord.shared.surfaceActions.joined(separator: ","))
         let target = openedChatReader
         guard target != pushedReader else { return }
         pushedReader = target
@@ -347,8 +335,6 @@ final class ChatRoutesPreviewController: PreviewRootController {
 private final class ChatRoutesStubRecord {
     static let shared = ChatRoutesStubRecord()
     var createdSessions = 0
-    /// `<surfaceId>/<compositeId>/<actionId>` of each surface action the chat sent.
-    var surfaceActions: [String] = []
 }
 
 enum ChatRoutesFixture {
@@ -465,7 +451,6 @@ enum ChatRoutesFixture {
         stubQueue = .empty
         lastArrival = ""
         ChatRoutesStubRecord.shared.createdSessions = 0
-        ChatRoutesStubRecord.shared.surfaceActions = []
         landedFirstMessage = false
     }
 
@@ -478,13 +463,6 @@ enum ChatRoutesFixture {
         // which the harness never opens: answer `get_session_stats`, and fail
         // every other send the way an unopened socket does.
         connection._sendMessageForTesting = { [weak connection] message in
-            if case .extensionUIAction(let surfaceId, let compositeId, let actionId, _, _, _, _, _) = message {
-                // A socket that took the action; the server's settle never comes.
-                Task { @MainActor in
-                    ChatRoutesStubRecord.shared.surfaceActions.append("\(surfaceId)/\(compositeId)/\(actionId)")
-                }
-                return
-            }
             if case .getPromptSection(let key, let requestId?) = message {
                 Task { @MainActor in
                     _ = connection?.commands.resolveCommandResult(
@@ -569,8 +547,8 @@ enum ChatRoutesFixture {
         connection.messageQueueStore.apply(stubQueue, for: sessionId)
     }
 
-    /// `CHAT_ROUTES_SURFACE=tall`: a table card of 14 rows, then an Actions card, in one
-    /// surface above the composer. Reseeded like Share, since the connect loop clears surfaces.
+    /// The widget `CHAT_ROUTES_NATIVE_WIDGET_FILE` or `CHAT_ROUTES_SURFACE` names, above the
+    /// composer. Reseeded like Share, since the connect loop clears surfaces.
     @MainActor static func seedSurfaceIfNeeded(on connection: ServerConnection) {
         let widget: [ExtensionUINotification]? = if let path = environment["CHAT_ROUTES_NATIVE_WIDGET_FILE"] {
             ChatRoutesNativeWidget.notifications(path: path)
@@ -581,76 +559,16 @@ enum ChatRoutesFixture {
         } else {
             nil
         }
-        if let widget {
-            guard connection.extensionSurfaces.surface(for: sessionId).state.nativeSurfaces.isEmpty else { return }
-            for notification in widget {
-                connection.extensionSurfaces.apply(notification, sessionId: sessionId)
-            }
+        guard let widget, connection.extensionSurfaces.surface(for: sessionId).state.nativeSurfaces.isEmpty else {
             return
         }
-        let documents: [Data] = if let paths = environment["CHAT_ROUTES_SURFACE_FILE"] {
-            paths.split(separator: ",").compactMap { FileManager.default.contents(atPath: String($0)) }
-        } else if environment["CHAT_ROUTES_SURFACE"] == "tall" {
-            [Data(tallSurfaceJSON.utf8)]
-        } else if environment["CHAT_ROUTES_SURFACE"] == "jobs" {
-            [Data(ChatRoutesJobsSurface.json.utf8)]
-        } else if environment["CHAT_ROUTES_SURFACE"] == "panel" {
-            [Data(panelSurfaceJSON.utf8)]
-        } else {
-            []
-        }
-        guard !documents.isEmpty,
-              connection.extensionSurfaces.surface(for: sessionId).state.composableSurfaces.isEmpty
-        else { return }
-        for json in documents {
-            guard let surface = try? JSONDecoder().decode(ExtensionUISurface.self, from: json) else { continue }
-            connection.extensionSurfaces.apply(surface, sessionId: sessionId)
+        for notification in widget {
+            connection.extensionSurfaces.apply(notification, sessionId: sessionId)
         }
     }
 
-    /// Whether the session's activity clock ticks, repainting the footer (`CHAT_ROUTES_SURFACE=tall`).
-    static var ticksSession: Bool { ["tall", "jobs"].contains(environment["CHAT_ROUTES_SURFACE"] ?? "") }
-
-    static let tallSurfaceId = "query"
-    static let tallSurfaceActionsCardId = "actions"
-    static let tallSurfaceActionId = "again"
-
-    private static let panelSurfaceJSON = #"""
-    {"version":2,"id":"jobs","title":"Jobs","placement":{"kind":"panel","preferred":"aboveComposer"},
-     "panel":{"icon":"terminal","size":"wide"},"lifecycle":"persistent",
-     "header":{"title":"Jobs","subtitle":"1 running · 2 finished"},
-     "sections":[{"composite":"blocks","id":"list","state":{"kind":"content"},"actions":["refresh"],
-       "fallback":{"text":"1 job running"},
-       "body":{"type":"stack","children":[{"type":"text","text":"npm test · running"}]}}],
-     "actions":{"refresh":{"title":"Refresh"}},"fallback":{"text":"1 job running"},"revision":7,
-     "extensionScopeId":"npm:deploy-helper","extensionDisplayName":"Deploy Helper"}
-    """#
-
-    private static var tallSurfaceJSON: String {
-        let rows = (1...14).map { index in
-            #"{"id":"row\#(index)","cells":{"name":"table_\#(index)","rows":\#(index * 100)}}"#
-        }.joined(separator: ",")
-        return #"""
-        {
-          "version": 2, "id": "\#(tallSurfaceId)", "title": "Query",
-          "placement": {"kind": "strip", "preferred": "aboveComposer"},
-          "lifecycle": "persistent",
-          "header": {"title": "telemetry.db", "subtitle": "14 rows"},
-          "actions": {"\#(tallSurfaceActionId)": {"title": "Run again", "role": "primary"}},
-          "fallback": {"text": "telemetry.db: 14 rows"},
-          "revision": 1,
-          "sections": [
-            {"composite": "dataTable", "id": "rows", "header": {"title": "Schema objects"},
-             "state": {"kind": "content"}, "fallback": {"text": "Schema objects"},
-             "columns": [{"id": "name", "title": "Name"}, {"id": "rows", "title": "Rows", "kind": "number"}],
-             "rows": [\#(rows)]},
-            {"composite": "actionBar", "id": "\#(tallSurfaceActionsCardId)", "header": {"title": "Actions"},
-             "state": {"kind": "content"}, "actions": ["\#(tallSurfaceActionId)"],
-             "fallback": {"text": "Actions"}}
-          ]
-        }
-        """#
-    }
+    /// Whether the session's activity clock ticks, repainting the footer (`CHAT_ROUTES_TICK=1`).
+    static var ticksSession: Bool { environment["CHAT_ROUTES_TICK"] == "1" }
 
     @MainActor static func enableShare(on connection: ServerConnection) {
         guard connection.chatState.slashCommands.isEmpty else { return }

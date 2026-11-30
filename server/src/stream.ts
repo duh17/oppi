@@ -9,9 +9,7 @@ import { WebSocket, type RawData } from "ws";
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import type { SessionManager } from "./sessions.js";
 import type { Storage } from "./storage.js";
-import { extensionUISurfaceWidgetKey } from "./extension-surface.js";
 import { PANE_LAYOUTS_CLIENT_CAPABILITY } from "./extension-ui-contract.js";
-import type { ExtensionUISurfaceAudience } from "./extension-surface-runtime.js";
 import type {
   ClientMessage,
   ConversationStreamAttach,
@@ -142,23 +140,6 @@ function restatedByConversationStream(message: ServerMessage): boolean {
 }
 
 // ─── Keepalive ───
-
-/** The v1 widget slot one surface id occupies, shared with `extensionUISurfaceProjectionRequest`. */
-const SURFACE_WIDGET_PREFIX = extensionUISurfaceWidgetKey("");
-
-/**
- * The surface a frame establishes, whichever shape it was built for: a composable surface names
- * its id, and a v1 projection names the widget it draws. A clear establishes nothing.
- */
-function establishedSurfaceId(message: ServerMessage): string | undefined {
-  if (message.type === "extension_ui_surface") return message.surface.id;
-  if (message.type !== "extension_ui_notification" || message.nativeSurface === undefined) {
-    return undefined;
-  }
-  const key = message.widgetKey;
-  if (key === undefined || !key.startsWith(SURFACE_WIDGET_PREFIX)) return undefined;
-  return key.slice(SURFACE_WIDGET_PREFIX.length);
-}
 
 /** Default server-side ping interval (seconds). */
 const PING_INTERVAL_MS = 30_000;
@@ -634,25 +615,16 @@ export class BoundSessionStreamMux {
         (error: unknown) => send({ type: "error", error: safeErrorMessage(error), sessionId }),
       );
     };
-    /** Whether this socket draws the shape a frame was built for; frames with no shape go to all. */
-    const drawsAudience = (audience?: ExtensionUISurfaceAudience): boolean =>
-      !audience || audience === this.ctx.sessions.surfaceAudience(sessionId, connId);
     /**
-     * Whether this socket said it draws layout cards (`pane-layouts:v1`). Like a surface shape,
-     * a later declaration without it never takes it back.
+     * Whether this socket said it draws layout cards (`pane-layouts:v1`). A later declaration
+     * without it never takes it back.
      */
     let drawsLayoutCards = false;
     const declare = (capabilities: readonly string[]): void => {
       if (capabilities.includes(PANE_LAYOUTS_CLIENT_CAPABILITY)) drawsLayoutCards = true;
     };
-    const broadcastForSession = (
-      msg: ServerMessage,
-      audience?: ExtensionUISurfaceAudience,
-    ): void => {
+    const broadcastForSession = (msg: ServerMessage): void => {
       if (this.ctx.isLiveVoiceCallConnection?.(connId)) return;
-      // A composable surface frame is built twice, once per shape: this socket gets only the
-      // shape it draws (`client_capabilities`), and the session stream never mixes them.
-      if (!drawsAudience(audience)) return;
       if (msg.type === "layout_proposal" && !drawsLayoutCards) return;
       if (durable && restatedByConversationStream(msg)) return;
       sendForSession(msg);
@@ -679,7 +651,6 @@ export class BoundSessionStreamMux {
     }
     liveSockets.add(ws);
     liveConnectionCleanup.run = () => {
-      this.ctx.sessions.forgetSurfaceAudience(sessionId, connId);
       const connections = this.liveSessionConnections.get(sessionId);
       connections?.delete(broadcastForSession);
       if (connections?.size === 0) {
@@ -695,8 +666,6 @@ export class BoundSessionStreamMux {
     // Dialog responses must bypass startup's await (and queued prompts). Do not
     // admit any model turn until the runtime's trust decision and load finish.
     const startupMessages: Array<{ data: RawData; isBinary: boolean }> = [];
-    /** What this socket declared it draws while it was still opening, if it said anything. */
-    let startupCapabilities: string[] | undefined;
     /**
      * Renewal is answered as it arrives, during startup too and ahead of queued commands: a
      * command waiting on a slow handler must not hold the socket past its access deadline.
@@ -728,9 +697,8 @@ export class BoundSessionStreamMux {
           });
         return;
       }
-      // What this socket draws decides the shape the bootstrap below sends, so it is held for that
-      // rather than queued behind it: no frame has been built for this socket yet, so the replay
-      // is the only reconcile it needs. A declaration that asked for an answer gets one now,
+      // What this socket draws decides which frames the bootstrap below sends it, so it is read
+      // now rather than queued behind it. A declaration that asked for an answer gets one now,
       // because the command queue is not reached until the replay has run.
       if (
         parsed?.ok &&
@@ -738,7 +706,6 @@ export class BoundSessionStreamMux {
         (parsed.message.sessionId ?? sessionId) === sessionId
       ) {
         msgRecv += 1;
-        startupCapabilities = parsed.message.capabilities;
         declare(parsed.message.capabilities);
         const { requestId } = parsed.message;
         if (requestId !== undefined) {
@@ -791,13 +758,9 @@ export class BoundSessionStreamMux {
       }
 
       let bootstrapping = true;
-      // Frames that arrive while the bootstrap runs, with the audience they were built for:
-      // a surface frame reaches only the sockets that draw that shape.
-      const bootstrapLiveQueue: Array<{
-        message: ServerMessage;
-        audience?: ExtensionUISurfaceAudience;
-      }> = [];
-      const callback = (msg: ServerMessage, audience?: ExtensionUISurfaceAudience): void => {
+      // Frames that arrive while the bootstrap runs.
+      const bootstrapLiveQueue: ServerMessage[] = [];
+      const callback = (msg: ServerMessage): void => {
         const outbound =
           msg.type === "state"
             ? {
@@ -806,10 +769,10 @@ export class BoundSessionStreamMux {
               }
             : msg;
         if (bootstrapping) {
-          bootstrapLiveQueue.push({ message: outbound, audience });
+          bootstrapLiveQueue.push(outbound);
           return;
         }
-        broadcastForSession(outbound, audience);
+        broadcastForSession(outbound);
       };
       unsubscribeBoundSession = this.ctx.sessionRuntimes.subscribe(sessionId, callback);
       unsubscribed = false;
@@ -868,27 +831,15 @@ export class BoundSessionStreamMux {
         sendForSession(event);
       }
 
-      // The session is live now and this socket's declaration is known: record the shape before a
-      // frame is built for it, so the drain below and the replay are already in the shape it draws.
-      if (startupCapabilities) {
-        this.ctx.sessions.declareSurfaceCapabilities(sessionId, connId, startupCapabilities);
-        startupCapabilities = undefined;
-      }
-
       // Events emitted after subscribe may also be present in the ring snapshot. Drain
       // them only after replay and discard sequenced overlap to preserve exactly-once,
       // monotonically ordered delivery at the catch-up/live boundary. Keep buffering
       // until the queue is empty so reentrant callbacks cannot overtake queued events.
-      // A surface delivered here is not sent again by the subscribe replay below.
-      const surfacedDuringBootstrap = new Set<string>();
       for (let index = 0; index < bootstrapLiveQueue.length; index += 1) {
-        const queued = bootstrapLiveQueue[index];
-        if (!queued) continue;
-        const event = queued.message;
+        const event = bootstrapLiveQueue[index];
+        if (!event) continue;
         if (typeof event.seq === "number" && event.seq <= bootstrapCurrentSeq) continue;
-        broadcastForSession(event, queued.audience);
-        const surfaceId = drawsAudience(queued.audience) ? establishedSurfaceId(event) : undefined;
-        if (surfaceId !== undefined) surfacedDuringBootstrap.add(surfaceId);
+        broadcastForSession(event);
       }
       bootstrapping = false;
 
@@ -911,14 +862,6 @@ export class BoundSessionStreamMux {
       const pendingUIMsgs = this.ctx.sessionRuntimes.getPendingUIRequestMessages(sessionId);
       for (const pendingUIMsg of pendingUIMsgs) {
         sendForSession(pendingUIMsg);
-      }
-      // A client that arrives after a plugin published a surface gets it now, in the shape it
-      // draws: v1 until it declares composites, which then clears the projections it was sent.
-      // One already sent above carries the same state, so it is not sent twice.
-      for (const surfaceMessage of this.ctx.sessions.getSurfaceMessages(sessionId, connId)) {
-        const surfaceId = establishedSurfaceId(surfaceMessage);
-        if (surfaceId !== undefined && surfacedDuringBootstrap.has(surfaceId)) continue;
-        broadcastForSession(surfaceMessage);
       }
       const pendingRebindNotice = takePendingWorktreeRebindNotice(sessionId);
       if (openResult.rebound || pendingRebindNotice) {
@@ -979,6 +922,12 @@ export class BoundSessionStreamMux {
                 { stream: "session" },
               );
             }
+
+            // A tap on an extension panel from an app of build 59 or older, still open across the
+            // upgrade that removed panels: it gets no answer, so that app shows no error row for a
+            // panel it still draws until it relaunches. Drop this case once those builds are no
+            // longer supported (protocol/README.md, Older app builds).
+            if (decoded.ok && decoded.record.type === "extension_ui_action") return;
 
             const parsed = parseIncomingSessionCommand(decoded);
             if (!parsed.ok) {

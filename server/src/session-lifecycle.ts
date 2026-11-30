@@ -1,5 +1,4 @@
 import { clearExtensionUIState, type ExtensionUIState } from "./extension-ui-state.js";
-import type { SessionSurfaces } from "./session-surfaces.js";
 import type { AgentBackend } from "./agent-backend.js";
 import type { EventTags } from "./telemetry/catalog.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -21,8 +20,6 @@ export interface SessionLifecycleSessionState extends ExtensionUIState {
   session: Session;
   sdkBackend: AgentBackend;
   workspaceId: string;
-  /** Composable surfaces a plugin published here, if any. */
-  surfaces?: SessionSurfaces;
   /** Event-folded run state behind `session.programStatus`; the wake watch sets `awaitingWake`. */
   programRun?: ProgramRunTracker;
 }
@@ -155,15 +152,6 @@ export class SessionLifecycleCoordinator {
       clearExtensionUIState(active);
     } catch (error) {
       recordFailure("extension_ui_cleanup", error);
-    }
-
-    // A surface is the Session's own state too: its deadlines and action work stop here, and the
-    // clients still watching are told each surface is gone. It stops even when the dialog cleanup
-    // above failed, so nothing keeps running past the Session.
-    try {
-      active.surfaces?.stop();
-    } catch (error) {
-      recordFailure("surface_cleanup", error);
     }
 
     if (!active.sdkBackend.isDisposed) {

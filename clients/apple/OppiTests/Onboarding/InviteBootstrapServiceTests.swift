@@ -616,8 +616,7 @@ private func pairingTestServerInfo() -> ServerInfo {
         capabilities: .init(
             sessionStream: .init(version: 1),
             dictationStream: nil,
-            appEventStream: nil,
-            extensionNativeUI: nil
+            appEventStream: nil
         ),
         stats: .init(
             workspaceCount: 0,

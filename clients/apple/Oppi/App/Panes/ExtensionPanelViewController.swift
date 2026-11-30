@@ -1,44 +1,23 @@
 import UIKit
 
-/// One surface as a panel pane reads it: a classic widget's v1 surface, or a durable plugin's v2
-/// one. Only protocol fields are read, so every extension takes the same path.
-enum ExtensionPanelSnapshot: Equatable {
-    case native(ExtensionNativeSurfaceState)
-    case composable(ExtensionUISurface)
+/// One classic widget's v1 surface as a panel pane reads it. Only protocol fields are read, so every
+/// extension takes the same path.
+struct ExtensionPanelSnapshot: Equatable {
+    let state: ExtensionNativeSurfaceState
 
     var title: String {
-        switch self {
-        case .native(let state):
-            state.surface.presentation.title?.trimmedNonEmpty ?? state.key.trimmedNonEmpty ?? String(localized: "Extension")
-        case .composable(let surface):
-            surface.header.title.trimmedNonEmpty ?? surface.title.trimmedNonEmpty ?? String(localized: "Extension")
-        }
+        state.surface.presentation.title?.trimmedNonEmpty ?? state.key.trimmedNonEmpty ?? String(localized: "Extension")
     }
 
-    var subtitle: String? {
-        switch self {
-        case .native(let state): state.surface.presentation.subtitle?.trimmedNonEmpty
-        case .composable(let surface): surface.header.subtitle?.trimmedNonEmpty
-        }
-    }
+    var subtitle: String? { state.surface.presentation.subtitle?.trimmedNonEmpty }
 
-    var hints: ExtensionUISurfacePanelHints? {
-        switch self {
-        case .native(let state): state.surface.presentation.panelHints
-        case .composable(let surface): surface.panel
-        }
-    }
+    var hints: ExtensionPanelHints? { state.surface.presentation.panelHints }
 
-    var extensionDisplayName: String? {
-        switch self {
-        case .native(let state): state.extensionDisplayName?.trimmedNonEmpty
-        case .composable(let surface): surface.extensionDisplayName?.trimmedNonEmpty
-        }
-    }
+    var extensionDisplayName: String? { state.extensionDisplayName?.trimmedNonEmpty }
 
-    /// The pane's widths from the surface's declared size: the size sets only the width the pane
+    /// The pane's widths from the widget's declared size: the size sets only the width the pane
     /// opens at; the person's resize wins after that.
-    static func widths(for hints: ExtensionUISurfacePanelHints?) -> PaneCompanionWidths {
+    static func widths(for hints: ExtensionPanelHints?) -> PaneCompanionWidths {
         widths(size: hints?.size)
     }
 
@@ -233,41 +212,19 @@ final class ExtensionPanelViewController: UIViewController {
         let id = source.surfaceId
         var liveNative: (@MainActor () -> ExtensionUINativeSurface?)?
         if let lookup = actions.liveSurface { liveNative = { lookup(id) } }
-        var liveComposable: (@MainActor () -> ExtensionUISurface?)?
-        if let lookup = actions.liveComposableSurface { liveComposable = { lookup(id) } }
-        // The suffixes the drawer's full-screen readers use, so a control has one identifier.
-        let mounted: UIViewController = switch snapshot {
-        case .native(let state):
-            ExtensionNativeSurfaceDetailViewController(
-                surface: state.surface,
-                identifierSuffix: id.extensionAccessibilityIdentifierComponent,
-                title: snapshot.title,
-                subtitle: snapshot.subtitle,
-                linkContext: actions.linkContext,
-                onOpenURL: actions.onOpenURL,
-                sessionMenu: actions.sessionMenu,
-                liveSurface: liveNative,
-                showsHeader: false,
-                onLeave: {}
-            )
-        case .composable(let surface):
-            ExtensionSurfaceDetailViewController(
-                content: ExtensionSurfaceReaderContent(
-                    surface: surface,
-                    identifierSuffix: "surface-\(ExtensionSurfaceIdentity.key(id))",
-                    title: snapshot.title,
-                    subtitle: snapshot.subtitle,
-                    liveSurface: liveComposable,
-                    pendingAction: actions.pendingAction,
-                    sendAction: actions.sendAction,
-                    server: actions.server,
-                    openURL: actions.onOpenURL,
-                    sessionMenu: actions.sessionMenu
-                ),
-                showsHeader: false,
-                onLeave: {}
-            )
-        }
+        // The suffix the drawer's full-screen reader uses, so a control has one identifier.
+        let mounted = ExtensionNativeSurfaceDetailViewController(
+            surface: snapshot.state.surface,
+            identifierSuffix: id.extensionAccessibilityIdentifierComponent,
+            title: snapshot.title,
+            subtitle: snapshot.subtitle,
+            linkContext: actions.linkContext,
+            onOpenURL: actions.onOpenURL,
+            sessionMenu: actions.sessionMenu,
+            liveSurface: liveNative,
+            showsHeader: false,
+            onLeave: {}
+        )
         addChild(mounted)
         mounted.view.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(mounted.view)
@@ -283,13 +240,5 @@ final class ExtensionPanelViewController: UIViewController {
 
     private func closePane() {
         onClose?()
-    }
-
-    /// Opens a place one of the panel's tiles names on the panel's own stack: it fills the pane
-    /// (beside the chat, or full screen on a narrow window) with Back to the panel, as a Git pane's
-    /// rows and a split pane's files open, never in a new pane.
-    func openPlace(_ entry: PaneStackEntry) {
-        guard let root = AppRootEnvironment.near(self) else { return }
-        Router.push(PaneSplitScreens.page(entry, root: root), from: self)
     }
 }

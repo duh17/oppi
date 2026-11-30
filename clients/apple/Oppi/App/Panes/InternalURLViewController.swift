@@ -261,7 +261,7 @@ final class InternalURLHeaderView: UIView {
     private let copyButton = UIButton(configuration: .plain())
     private var commandHeight: NSLayoutConstraint?
     private var palette = ThemeRuntimeState.currentThemeID().palette
-    private var tone = ExtensionSurfaceTone.neutral
+    private var tone = StatusTone.neutral
 
     /// Lines of command shown before it scrolls inside its box.
     private static let commandMaxLines: CGFloat = 8
@@ -375,7 +375,7 @@ final class InternalURLHeaderView: UIView {
     }
 
     func apply(_ view: InternalURLView, stopping: Bool) {
-        tone = ExtensionSurfaceTone(raw: view.status.tone)
+        tone = StatusTone(raw: view.status.tone)
         statusLabel.text = view.status.text
         statusIcon.image = UIImage(systemName: Self.symbol(for: tone, live: view.status.live))?
             .withConfiguration(UIImage.SymbolConfiguration(textStyle: .headline))
@@ -449,13 +449,38 @@ final class InternalURLHeaderView: UIView {
             : date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    private static func symbol(for tone: ExtensionSurfaceTone, live: Bool) -> String {
+    private static func symbol(for tone: StatusTone, live: Bool) -> String {
         if live { return WorkingMarkView.symbolName }
         return switch tone {
         case .success: "checkmark.circle.fill"
         case .warning: "exclamationmark.triangle.fill"
         case .danger: "xmark.circle.fill"
         case .accent, .neutral: "circle.fill"
+        }
+    }
+}
+
+/// A viewed URL's status tone word, painted with the host's palette; an unknown word is neutral.
+private enum StatusTone: Equatable {
+    case neutral, accent, success, warning, danger
+
+    init(raw: String?) {
+        switch (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "accent": self = .accent
+        case "success": self = .success
+        case "warning": self = .warning
+        case "danger": self = .danger
+        default: self = .neutral
+        }
+    }
+
+    func color(_ palette: ThemePalette) -> UIColor {
+        switch self {
+        case .neutral: palette.ui.comment
+        case .accent: palette.ui.cyan
+        case .success: palette.ui.green
+        case .warning: palette.ui.orange
+        case .danger: palette.ui.red
         }
     }
 }

@@ -3,7 +3,13 @@ import type { FacetHost, Host } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Watchable } from "@earendil-works/chord/watch";
-import type { CommitOptions, ConversationId, DocumentReader, Tx } from "@earendil-works/pi-durable";
+import type {
+  CommitOptions,
+  ConversationId,
+  DocumentReader,
+  Harness,
+  Tx,
+} from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-schema";
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
 import { createLogger } from "./logger.js";
@@ -73,6 +79,34 @@ export interface ViewConversation extends DocumentReader {
     context: Context,
     options?: CommitOptions,
   ): Promise<T>;
+}
+
+/**
+ * Conversation `id` as a `ViewConversation`, outside any tool call. `held` runs each read and
+ * commit against the Harness that holds the conversation's store, for as long as that step runs.
+ */
+export function heldConversation(
+  id: ConversationId,
+  held: <T>(run: (harness: Harness) => Promise<T>) => Promise<T>,
+): ViewConversation {
+  return {
+    conversationId: id,
+    // Both reads are overloaded, so they forward their arguments as they came.
+    snapshot: ((...args: unknown[]) =>
+      held((harness) =>
+        (harness.snapshot as (...read: unknown[]) => Promise<unknown>)(...args),
+      )) as ViewConversation["snapshot"],
+    snapshotAsOf: ((...args: unknown[]) =>
+      held((harness) =>
+        (harness.snapshotAsOf as (...read: unknown[]) => Promise<unknown>)(...args),
+      )) as ViewConversation["snapshotAsOf"],
+    commit: (change, context, options) =>
+      held(async (harness) => {
+        const handle = await harness.conversation(id, context);
+        if (!handle) throw new Error(`This chat's conversation ${id} is missing.`);
+        return handle.commit(change, context, options);
+      }),
+  };
 }
 
 /**

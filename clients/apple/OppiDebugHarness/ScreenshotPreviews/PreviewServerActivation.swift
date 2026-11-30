@@ -38,7 +38,6 @@ extension ConnectionCoordinator {
             sessionStream: .init(version: 1),
             dictationStream: nil,
             appEventStream: nil,
-            extensionNativeUI: nil,
             sessionEngines: durableSessions ? .durable : nil
         )
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`).

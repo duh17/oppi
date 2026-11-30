@@ -244,14 +244,6 @@ enum ServerMessage: Sendable, Equatable {
     case extensionUIRequest(ExtensionUIRequest)
     case extensionUINotification(ExtensionUINotification)
     case extensionUISettled(id: String, sessionId: String)
-    /// A composable surface: publish or replace by id. Present only for clients that advertise
-    /// `extension-native-ui:v2:composites`; everyone else gets the v1 widget projection.
-    case extensionUISurface(surface: ExtensionUISurface, sessionId: String?)
-    /// A change to a surface already held, keyed by its id; `removed` means the surface is gone.
-    case extensionUIPatch(patch: ExtensionUISurfacePatch)
-    /// Every composable surface the server just handed this client whole, after its subscribe
-    /// replay or a declaration: any other surface the client holds was removed while it was away.
-    case extensionUILiveSurfaces(surfaceIds: [String], sessionId: String?)
 
     // Git status (workspace/worktree-level, pushed after file-mutating tool calls)
     case gitStatus(workspaceId: String, worktreeId: String?, status: GitStatus)
@@ -459,10 +451,6 @@ extension ServerMessage: Decodable {
         case error, code, fatal
         // extension_ui_settled; extension UI requests and notifications decode through their own types
         case id, sessionId
-        // extension_ui_surface (a composable surface); extension_ui_patch decodes through its own type
-        case surface
-        // extension_ui_live_surfaces
-        case surfaceIds
         case message
         // command_result
         case command, requestId, success, data
@@ -727,21 +715,6 @@ extension ServerMessage: Decodable {
         case "extension_ui_notification":
             self = .extensionUINotification(try ExtensionUINotification(from: decoder))
 
-        case "extension_ui_surface":
-            self = .extensionUISurface(
-                surface: try c.decode(ExtensionUISurface.self, forKey: .surface),
-                sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId)
-            )
-
-        case "extension_ui_patch":
-            self = .extensionUIPatch(patch: try ExtensionUISurfacePatch(from: decoder))
-
-        case "extension_ui_live_surfaces":
-            self = .extensionUILiveSurfaces(
-                surfaceIds: try c.decode([String].self, forKey: .surfaceIds),
-                sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId)
-            )
-
         case "git_status":
             let workspaceId = try c.decode(String.self, forKey: .workspaceId)
             let worktreeId = try c.decodeIfPresent(String.self, forKey: .worktreeId)
@@ -970,9 +943,6 @@ extension ServerMessage {
         case .extensionUIRequest: "extensionUIRequest"
         case .extensionUINotification: "extensionUINotification"
         case .extensionUISettled: "extensionUISettled"
-        case .extensionUISurface: "extensionUISurface"
-        case .extensionUIPatch: "extensionUIPatch"
-        case .extensionUILiveSurfaces: "extensionUILiveSurfaces"
         case .gitStatus: "gitStatus"
         case .layoutProposal: "layoutProposal"
         case .voiceCallState: "voiceCallState"

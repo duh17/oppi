@@ -419,7 +419,7 @@ struct LANFirstConnectionPolicyTests {
             hostname: "fixture", nodeVersion: "22", piVersion: "1", configVersion: 1,
             identity: nil, uploadProtocol: nil, images: nil,
             capabilities: .init(sessionStream: .init(version: 1), dictationStream: nil,
-                                appEventStream: appEvents ? .init(version: 1) : nil, extensionNativeUI: nil),
+                                appEventStream: appEvents ? .init(version: 1) : nil),
             stats: .init(workspaceCount: 0, activeSessionCount: 0, totalSessionCount: 0, skillCount: 0, modelCount: 0)
         )
     }

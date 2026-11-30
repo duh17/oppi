@@ -2,7 +2,7 @@
 
 How to make a Pi extension work well in Oppi. For the extension API itself (package layout, hooks, tools, TUI rendering), read Pi's docs: [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) and [Pi packages](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md).
 
-- [Native UI](native-ui.md): prompts, widgets, and panels
+- [Native UI](native-ui.md): prompts and Pi widgets
 - [Attachments](attachments.md): images, audio, video
 - [Plugins](plugins.md): extensions for durable sessions
 - [Data sources](data-sources.md): live data a plugin offers to charts, tables, and maps

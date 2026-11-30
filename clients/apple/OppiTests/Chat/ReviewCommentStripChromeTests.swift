@@ -50,22 +50,6 @@ struct ReviewCommentStripChromeTests {
         #expect(chat.model.extensionDrawerCollapseRequestID == collapseRequest + 1)
     }
 
-    @Test("Live subagent tails keep streaming while any extension drawer stays expanded")
-    func liveTailsFollowTheDrawersTogether() async {
-        let (connection, _) = await makeTestConnection(sessionId: "drawer-tails")
-        let chat = ChatViewController(sessionId: "drawer-tails", connection: connection, navigation: SceneNavigation())
-
-        chat.handleExtensionDrawerExpansion(true, in: .aboveEditor)
-        chat.handleExtensionDrawerExpansion(true, in: .belowEditor)
-        chat.handleExtensionDrawerExpansion(false, in: .aboveEditor)
-        #expect(chat.model.extensionDrawerExpanded, "the below-editor drawer still shows tails")
-        #expect(chat.sessionManager.followsReturnedChildren)
-
-        chat.handleExtensionDrawerExpansion(false, in: .belowEditor)
-        #expect(!chat.model.extensionDrawerExpanded)
-        #expect(!chat.sessionManager.followsReturnedChildren)
-    }
-
     @Test("Collapsed pill title keeps the full staged-count phrase")
     func collapsedPillTitleKeepsStagedCountPhrase() {
         #expect(ReviewCommentStripChrome.stashTitle(count: 1) == "1 review comment staged")

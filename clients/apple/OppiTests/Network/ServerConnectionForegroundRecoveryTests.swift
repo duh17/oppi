@@ -389,8 +389,7 @@ private func foregroundRecoveryServerInfo() -> ServerInfo {
         capabilities: .init(
             sessionStream: .init(version: 1),
             dictationStream: nil,
-            appEventStream: .init(version: 1),
-            extensionNativeUI: nil
+            appEventStream: .init(version: 1)
         ),
         stats: .init(
             workspaceCount: 0,
@@ -462,7 +461,6 @@ private final class VoiceBackendScript: @unchecked Sendable {
                 sessionStream: .init(version: 1),
                 dictationStream: nil,
                 appEventStream: nil,
-                extensionNativeUI: nil,
                 speech: speechState == "ready" ? .init(version: 1) : nil
             ),
             stats: base.stats,

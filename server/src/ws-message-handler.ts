@@ -8,10 +8,6 @@ import {
   type HeldTurnInput,
 } from "./agent-runtime-transport.js";
 import { consumeSyntheticE2EUIRequest, recordE2EUIResponse } from "./e2e-ui-harness-state.js";
-import {
-  buildExtensionUIPatchMessage,
-  buildExtensionUISettledMessage,
-} from "./extension-ui-contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import {
@@ -27,7 +23,6 @@ import type { VoiceCallMediaCoordinator } from "./continuous-voice-media.js";
 import type {
   ChatAttachmentRef,
   ClientMessage,
-  ExtensionUISurfaceActionMessage,
   ModelInfo,
   PromptContextItem,
   ServerMessage,
@@ -53,36 +48,8 @@ export type WsSessionCommands = AgentRuntimeCommandTransport &
     supportsLiveVoice(sessionId: string): boolean;
   };
 
-/**
- * The live Session's composable surfaces, as a socket reaches them: the tap it sends, and the
- * shape it says it draws.
- */
-export interface WsSurfaceCommands {
-  /**
-   * Whether a tap could reach a surface now. Answered synchronously, before any handler runs, so
-   * this socket does not wait on the panel's own work to take its next message.
-   */
-  canAct(sessionId: string): boolean;
-  /**
-   * Start one tap; false when the Session has no surface loop, so the tap reached nothing. The
-   * work outlives this answer: the runtime sends the reply and ends the round trip itself.
-   */
-  act(
-    sessionId: string,
-    message: ExtensionUISurfaceActionMessage,
-    clientId: string,
-  ): Promise<boolean>;
-  /**
-   * What this socket says it draws, on subscribe. The frames it answers with reconcile the
-   * socket: the live surfaces in that shape, and the projections it held cleared.
-   */
-  declare(sessionId: string, clientId: string, capabilities: readonly string[]): ServerMessage[];
-}
-
 export interface WsMessageHandlerDeps {
   sessions: WsSessionCommands;
-  /** Absent for a caller that has no sockets: surfaces arrive through the durable host. */
-  surfaces?: WsSurfaceCommands;
   ensureSessionContextWindow: (session: Session) => Session;
   /** Picker catalog (GET /models): enabled models whose provider has auth. */
   getModelCatalog: () => ModelInfo[];
@@ -208,51 +175,10 @@ export class WsMessageHandler {
         return;
       }
 
-      // ── Composable surface actions (extension-native-ui:v2:composites) ──
-      // The loop lives with the session that published the surface (`SessionSurfaces`), which
-      // runs the panel's handler, sends the answer, and settles the tap's request id itself. A
-      // tap on a Session that is not live is answered here, on the same round trip. Reachability is
-      // decided before the handler runs and the work is not awaited: an action can take as long as
-      // the plugin's own work, and the socket's next message (a steer, or Stop) must not wait on it.
-      case "extension_ui_action": {
-        const clientId = meta.connId;
-        if (clientId && this.deps.surfaces?.canAct(session.id)) {
-          void this.deps.surfaces.act(session.id, msg, clientId).catch((error: unknown) => {
-            log.error("ws.extension_surface_action.failed", {
-              sessionId: session.id,
-              surfaceId: msg.surfaceId,
-              error: safeErrorMessage(error),
-            });
-          });
-          return;
-        }
-        // No live loop holds it, so the card this client taps is stale: clear it and end the tap.
-        log.info("ws.extension_surface_action.refused", {
-          sessionId: session.id,
-          surfaceId: msg.surfaceId,
-          actionId: msg.actionId,
-          reason: "session_not_live",
-        });
-        const revision = Number.isSafeInteger(msg.revision) ? msg.revision + 1 : 1;
-        send(buildExtensionUIPatchMessage(session.id, msg.surfaceId, revision, { removed: true }));
-        if (msg.requestId) send(buildExtensionUISettledMessage(session.id, msg.requestId));
-        return;
-      }
-
       // ── What this client draws ──
-      // One declaration per socket, on subscribe: the Session answers with its live surfaces in
-      // that shape, and a socket that starts drawing composites is sent the v1 projections it
-      // held cleared, so neither shape ever sits beside the other. A client that asks for an
-      // answer gets one; the frames are the answer's payload, not its success.
+      // The session stream reads the declaration itself (`stream.ts`); a caller that asked for an
+      // answer gets one.
       case "client_capabilities": {
-        const clientId = meta.connId;
-        if (clientId && this.deps.surfaces) {
-          for (const frame of this.deps.surfaces.declare(session.id, clientId, msg.capabilities)) {
-            send(frame);
-          }
-        }
-        // A caller that asked for an answer gets one even with no socket to shape: the frames are
-        // the answer's payload, and their absence is still a successful declaration.
         if (msg.requestId !== undefined) {
           send({
             type: "command_result",

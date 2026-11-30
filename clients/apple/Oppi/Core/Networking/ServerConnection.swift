@@ -928,7 +928,6 @@ final class ServerConnection {
         // Handle stream-level events (no sessionId)
         if case .streamConnected = message {
             sessionStreamCoordinator.clearSessionBootstrap()
-            declareStreamSurfaceCapabilities()
             handleStreamReconnected()
             return
         }
@@ -1875,50 +1874,6 @@ final class ServerConnection {
 
     func send(_ message: ClientMessage) async throws { try await sender.send(message) }
 
-    /// Sends one action on a composable surface at the revision the client holds, and shows the
-    /// action's declared pending state until `extension_ui_settled` names the request or a frame
-    /// newer than that revision answers it.
-    func sendExtensionSurfaceAction(_ intent: ExtensionSurfaceActionIntent, sessionId: String) {
-        let surface = extensionSurfaces.surface(for: sessionId).state.composableSurfaces[intent.surfaceId]?.surface
-        // A closed composite's pending state is declared in the action table; a node's is on the
-        // node that offered it, and the intent carries that one.
-        let definition = surface?.actions[intent.actionId]
-        let pending = intent.pending ?? definition?.pending
-        let requestId = UUID().uuidString
-        extensionSurfaces.beginAction(
-            ExtensionSurfacePendingAction(
-                requestId: requestId,
-                surfaceId: intent.surfaceId,
-                compositeId: intent.compositeId,
-                actionId: intent.actionId,
-                rowId: intent.rowId,
-                nodeId: intent.nodeId,
-                revision: intent.revision,
-                title: pending?.title,
-                disabledActionIds: Set(pending?.disabled ?? [])
-            ),
-            sessionId: sessionId
-        )
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await send(.extensionUIAction(
-                    surfaceId: intent.surfaceId,
-                    compositeId: intent.compositeId,
-                    actionId: intent.actionId,
-                    rowId: intent.rowId,
-                    nodeId: intent.nodeId,
-                    revision: intent.revision,
-                    values: intent.values,
-                    requestId: requestId
-                ))
-            } catch {
-                // Nothing reached the server, so nothing will settle it.
-                extensionSurfaces.settle(requestId: requestId, sessionId: sessionId)
-            }
-        }
-    }
-
     func requestState() async throws { try await sender.requestState() }
 
     func requestMessageQueue(timeout: Duration = MessageSender.commandRequestTimeoutDefault, sessionIdOverride: String? = nil) async throws {
@@ -2203,7 +2158,7 @@ final class ServerConnection {
     /// Whether this server advertises the v2 Agent shape, for a test of the editor's gate.
     func setAgentCapabilitiesForTesting(_ offered: Bool) {
         var capabilities = serverCapabilities
-            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil, extensionNativeUI: nil)
+            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil)
         capabilities.agentCapabilities = offered
             ? ServerInfo.CapabilityVersion(version: 2)
             : nil
@@ -2214,7 +2169,7 @@ final class ServerConnection {
     /// capabilities the connection holds.
     func setInternalURLViewSchemesForTesting(_ schemes: [String]) {
         var capabilities = serverCapabilities
-            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil, extensionNativeUI: nil)
+            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil)
         capabilities.internalUrlViews = ServerInfo.InternalURLViewsCapability(version: 1, schemes: schemes)
         serverCapabilities = capabilities
     }
@@ -2227,7 +2182,6 @@ final class ServerConnection {
         speech: Bool = false,
         liveVoice: Bool = false,
         pushRelay: URL? = nil,
-        extensionNativeUICapabilities: [String]? = nil,
         pins: Bool = false,
         promptContext: Bool = false,
         features: [String: Bool]? = nil,
@@ -2242,9 +2196,6 @@ final class ServerConnection {
             sessionStream: version(sessionStream),
             dictationStream: version(dictationStream),
             appEventStream: version(appEventStream),
-            extensionNativeUI: extensionNativeUICapabilities.map {
-                ServerInfo.ExtensionNativeUICapability(version: 1, capabilities: $0)
-            },
             sessionEngines: ServerInfo.SessionEnginesCapability(
                 version: 1,
                 default: (durableSessions ? SessionEngine.durable : .classic).rawValue

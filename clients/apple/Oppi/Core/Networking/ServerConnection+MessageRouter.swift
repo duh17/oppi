@@ -40,9 +40,6 @@ extension ServerConnection {
         case .extensionUIRequest, .extensionUINotification:
             applyUIEffects(ServerMessageEffects.uiEffects(for: message, isFocusedSession: true), sessionId: sessionId)
 
-        case .extensionUISurface, .extensionUIPatch, .extensionUILiveSurfaces:
-            applyComposableSurface(message, sessionId: sessionId)
-
         case .turnAck(let command, let clientTurnId, let stage, let requestId, _):
             _ = commands.resolveTurnAck(command: command, clientTurnId: clientTurnId, stage: stage, requestId: requestId, requiredStage: MessageSender.turnSendRequiredStage)
 
@@ -66,11 +63,7 @@ extension ServerConnection {
         case .error:
             break
 
-        case .extensionUISettled(let id, _):
-            extensionSurfaces.settle(requestId: id, sessionId: sessionId)
-            applyCleanupEffects(for: message, sessionId: sessionId, isFocusedSession: true)
-
-        case .sessionEnded, .sessionDeleted, .stopConfirmed:
+        case .extensionUISettled, .sessionEnded, .sessionDeleted, .stopConfirmed:
             applyCleanupEffects(for: message, sessionId: sessionId, isFocusedSession: true)
 
         default:
@@ -90,14 +83,7 @@ extension ServerConnection {
         case .extensionUIRequest, .extensionUINotification:
             applyUIEffects(ServerMessageEffects.uiEffects(for: message, isFocusedSession: false), sessionId: sessionId)
 
-        case .extensionUISurface, .extensionUIPatch, .extensionUILiveSurfaces:
-            applyComposableSurface(message, sessionId: sessionId)
-
-        case .extensionUISettled(let id, _):
-            extensionSurfaces.settle(requestId: id, sessionId: sessionId)
-            applyCleanupEffects(for: message, sessionId: sessionId, isFocusedSession: false)
-
-        case .state, .sessionSummary, .sessionEnded, .stopConfirmed, .sessionDeleted:
+        case .extensionUISettled, .state, .sessionSummary, .sessionEnded, .stopConfirmed, .sessionDeleted:
             applyCleanupEffects(for: message, sessionId: sessionId, isFocusedSession: false)
 
         default:
@@ -124,21 +110,6 @@ extension ServerConnection {
                 sessionId: sessionId,
                 isActiveSession: effects.isFocusedSession
             )
-        }
-    }
-
-    /// A composable surface's frame belongs to the session it names: a surface published by a
-    /// tool call outlives the turn, and a background session keeps the one its strip would show.
-    func applyComposableSurface(_ message: ServerMessage, sessionId: String) {
-        switch message {
-        case .extensionUISurface(let surface, let routedSessionId):
-            extensionSurfaces.apply(surface, sessionId: routedSessionId ?? sessionId)
-        case .extensionUIPatch(let patch):
-            extensionSurfaces.apply(patch, sessionId: patch.sessionId ?? sessionId)
-        case .extensionUILiveSurfaces(let surfaceIds, let routedSessionId):
-            extensionSurfaces.retain(surfaceIds, sessionId: routedSessionId ?? sessionId)
-        default:
-            break
         }
     }
 
@@ -285,9 +256,6 @@ extension ServerConnection {
         // Display versions are scoped to the backend instance. A fresh
         // stream bootstrap may follow a server/backend restart at version 1.
         messageQueueStore.clear(sessionId: session.id)
-        // The replay that follows ends with the set of live surfaces, which drops any removed while
-        // this stream was away; until then the old ones stay drawn.
-        extensionSurfaces.forgetDismissals(sessionId: session.id)
         sessionStore.upsert(session)
         sessionUsageMetrics.reportIfNeeded(session)
         syncThinkingLevel(from: session)
@@ -402,56 +370,5 @@ extension ServerConnection {
                 logger.warning("Model prefetch failed: \(error.localizedDescription)")
             }
         }
-    }
-}
-
-// MARK: - Surface capabilities
-
-extension ServerConnection {
-    /// Declare what this build draws on the session socket that just opened.
-    ///
-    /// This is the earliest moment the socket can carry a frame. `server/src/stream.ts` holds a
-    /// `client_capabilities` that arrives before the subscribe replay and applies it first, so a
-    /// bootstrap that outlasts a round trip replays the session's surfaces already in the shape
-    /// this screen draws. A declaration that lands after the replay still takes: the server sends
-    /// the clears for the projections it already sent, so the end state matches either order.
-    /// Every socket open declares again — first connect, reconnect, and a switch to another
-    /// focused session — because the server keeps one declaration per socket. Fire-and-forget:
-    /// the frames are the answer, and the subscribe never waits on one.
-    func declareStreamSurfaceCapabilities() {
-        guard let sessionId = focusedStreamBinder.boundSessionId else { return }
-        let capabilities = Self.surfaceCapabilities(
-            advertisedBy: serverCapabilities?.extensionNativeUI?.capabilities ?? []
-        )
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await sender.dispatchSend(
-                    .clientCapabilities(capabilities: capabilities),
-                    sessionIdOverride: sessionId
-                )
-            } catch {
-                var metadata = ClientLog.networkErrorMetadata(error)
-                metadata["sessionId"] = String(sessionId.prefix(8))
-                ClientLog.warning("Stream", "Surface capability declaration failed", metadata: metadata)
-            }
-        }
-    }
-
-    /// What this build draws, in the order the server wants it named: every server takes the
-    /// composites through `working`; `tiles` only when the server lists it, because a server
-    /// that does not would answer a tree that holds one with a frame this build cannot read.
-    static func surfaceCapabilities(advertisedBy advertised: [String]) -> [String] {
-        var capabilities = [
-            ClientCapability.extensionNativeUIComposites,
-            ClientCapability.extensionNativeUIBlocks,
-            ClientCapability.extensionNativeUIElapsed,
-            ClientCapability.extensionNativeUIPanel,
-            ClientCapability.extensionNativeUIWorking,
-        ]
-        if advertised.contains(ClientCapability.extensionNativeUITiles) {
-            capabilities.append(ClientCapability.extensionNativeUITiles)
-        }
-        return capabilities
     }
 }

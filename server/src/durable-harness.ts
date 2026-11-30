@@ -86,8 +86,6 @@ import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { DurableThreads } from "./durable-threads.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
-import { surfaceConversation, type SurfacePublisher } from "./durable-surface.js";
-import type { SurfaceLoop } from "./session-surfaces.js";
 import type { LiveVoiceRuntimePort } from "./live-voice-speech.js";
 import { OPPI_CALLER_SESSION_ID_ENV } from "./session-caller-identity.js";
 import { properLockfile } from "./pi-lockfile.js";
@@ -132,9 +130,6 @@ const RECOVERY_DELAYS_MS = [0, 1_000, 5_000];
 const CODEMODE_SCRIPT_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 /** Codemode script VMs running at once on this server, across every durable session. */
 const MAX_CODEMODE_SCRIPTS = 8;
-
-/** The publisher handed out for each Session loop: one object per loop, so panels can key by it. */
-const loopPublishers = new WeakMap<SurfaceLoop, SurfacePublisher>();
 
 /**
  * One socket's transcript stream; re-attached from its cursor when the store recovers or its
@@ -211,28 +206,6 @@ export class SessionHost {
     holdResume: boolean,
   ) {
     this.resumeHeld = holdResume;
-  }
-
-  /**
-   * What `oppiHost().surfaces(env)` hands a plugin for conversation `id`: the surface loop of the
-   * Session bound to it, with that conversation's reads and commits for a panel's `load` and its
-   * actions, which run outside any task. The same object for as long as the loop lives, so a panel
-   * keeps its state per chat by it. Undefined while no live Session is bound to `id`.
-   */
-  surfacesFor(id: ConversationId): SurfacePublisher | undefined {
-    const loop = this.runtime.surfacesFor(this.storeId, id);
-    if (!loop) return undefined;
-    let publisher = loopPublishers.get(loop);
-    if (!publisher) {
-      const conversation = surfaceConversation(id, async () => (await this.open()).harness);
-      publisher = Object.freeze({
-        publish: loop.publish,
-        dismiss: loop.dismiss,
-        conversation: Object.freeze(conversation),
-      });
-      loopPublishers.set(loop, publisher);
-    }
-    return publisher;
   }
 
   /** Close the session's previous MCP before opening its next one, which reuses the extension name. */
@@ -1268,7 +1241,7 @@ export interface DurableHarnessBindings {
   sessions?: DurableSessionBinding;
   /** Session names for `oppiHost().sessionName`; process-wide (`bindHostSessionNaming`). */
   sessionNaming?: DurableSessionNaming;
-  /** Session records for `oppiHost().sessionActivity` and `sessionSurfaces`, process-wide too. */
+  /** Session records for `oppiHost().sessionActivity`, process-wide too. */
   sessionRecords?: DurableSessionRecords;
 }
 
@@ -1437,10 +1410,6 @@ export class DurableHarness {
    */
   sessionIdOf(storeId: string, conversationId: ConversationId): string | undefined {
     return this.bindings.sessions?.sessionIdOf(storeId, conversationId);
-  }
-  /** What `oppiHost().surfaces(env)` publishes into: the loop of the Session bound to a conversation. */
-  surfacesFor(storeId: string, conversationId: ConversationId): SurfaceLoop | undefined {
-    return this.bindings.sessions?.surfacesFor(storeId, conversationId);
   }
   get boundNotify(): SessionNotifyPort | undefined {
     return this.bindings.notify;

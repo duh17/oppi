@@ -759,11 +759,11 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
-    /// A custom answer typed into the composer and sent from an ask card, with the surface drawer
+    /// A custom answer typed into the composer and sent from an ask card, with a widget's drawer
     /// open above the composer and the footer repainting under it as a busy session's does. The
     /// ask card covers the strip while it shows, so the drawer was opened first.
     func testAskCustomAnswerSendsWithTheSurfaceDrawerOpen() {
-        runAskCustomAnswer(environment: ["CHAT_ROUTES_SURFACE": "tall"], opensDrawer: true)
+        runAskCustomAnswer(environment: Self.tickingWidget, opensDrawer: true)
     }
 
     func testAskCustomAnswerSendsWithoutADrawer() {
@@ -772,15 +772,19 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
 
     /// The same answer typed into the expanded ask sheet's own field and sent from the sheet.
     func testAskSheetCustomAnswerSendsWithTheSurfaceDrawerOpen() {
-        runAskCustomAnswer(environment: ["CHAT_ROUTES_SURFACE": "tall"], opensDrawer: true, fromSheet: true)
+        runAskCustomAnswer(environment: Self.tickingWidget, opensDrawer: true, fromSheet: true)
     }
+
+    /// The Subagents widget, with the session's activity clock ticking under it as a busy
+    /// session's does: each tick repaints the footer.
+    private static let tickingWidget = ["CHAT_ROUTES_SURFACE": "subagents", "CHAT_ROUTES_TICK": "1"]
 
     private func runAskCustomAnswer(environment: [String: String], opensDrawer: Bool, fromSheet: Bool = false) {
         launch(environment: environment)
-        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-surface-query"]
+        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-widget-subagents"]
         if opensDrawer {
-            let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-surface-query"]
-            XCTAssertTrue(pill.waitUntilExists(timeout: 10), "The published surface shows its pill")
+            let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-widget-subagents"]
+            XCTAssertTrue(pill.waitUntilExists(timeout: 10), "The widget shows its pill")
             pill.tap()
             XCTAssertTrue(drawer.waitUntilExists(timeout: 5), "Tapping the pill opens its drawer")
         }
@@ -939,14 +943,6 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'quiet-work-line:'")).firstMatch
     }
 
-    /// A surface drawer taller than the space above the composer keeps its own height inside that
-    /// space and scrolls: the Actions card at its foot is reachable, and its button reaches the
-    /// socket. The session's activity clock ticks under the open drawer, as a busy session's does,
-    /// and each tick repaints the footer; the button must live through that.
-    func testTallSurfaceDrawerScrollsAboveTheComposerAndDispatchesItsAction() {
-        runTallSurfaceDrawer()
-    }
-
     /// The session's launch warnings are the strip's notice, never a banner: collapsed, the pill
     /// carries the short title only; a tap opens the drawer with the server's full text; Dismiss
     /// drops it.
@@ -980,55 +976,6 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let pill = app.descendants(matching: .any)["chat.extensionNotify.chip"]
         XCTAssertTrue(pill.waitUntilExists(timeout: 10), "A launch warning shows its notice pill")
         XCTAssertTrue(pill.waitUntilGone(timeout: 25), "The notice policy removes the pill on its own")
-        assertRunning()
-    }
-
-    private func runTallSurfaceDrawer() {
-        launch(environment: ["CHAT_ROUTES_SURFACE": "tall"])
-        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-surface-query"]
-        XCTAssertTrue(pill.waitUntilExists(timeout: 10), "The published surface shows its pill")
-        let composer = app.descendants(matching: .any)["chat.input"]
-        XCTAssertTrue(composer.waitUntilExists(timeout: 10))
-        attachScreenshot("surface-collapsed")
-        pill.tap()
-
-        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-surface-query"]
-        let again = app.buttons["extension.surface.query.actions.again"]
-        XCTAssertTrue(drawer.waitUntilExists(timeout: 5), "Tapping the pill opens its drawer")
-        attachScreenshot("surface-expanded")
-        XCTAssertLessThanOrEqual(
-            drawer.frame.maxY, composer.frame.minY,
-            "The drawer must end above the composer: \(drawer.frame) vs \(composer.frame)"
-        )
-        // The Duo's rail stands beside the chat, so nothing sits above the drawer but the screen's edge.
-        let aboveDrawer = app.buttons["chat.rail.session"].exists
-            ? app.windows.firstMatch.frame.minY
-            : app.buttons["chat.toolbar.context"].frame.maxY
-        XCTAssertGreaterThanOrEqual(
-            drawer.frame.minY, aboveDrawer,
-            "The drawer must start below the bar: \(drawer.frame)"
-        )
-
-        // The drawer's own scroll view takes the swipe: its viewport is a band inside the drawer
-        // (the title row and padding stay put), and a swipe aimed at the whole drawer's center can
-        // start on the title row, where nothing scrolls.
-        let viewport = drawer.scrollViews.firstMatch
-        for _ in 0..<8 where !(again.exists && again.isHittable) {
-            viewport.swipeUp(velocity: .slow)
-        }
-        XCTAssertTrue(again.isHittable, "Run again must scroll into reach: \(again.frame)")
-        XCTAssertLessThanOrEqual(
-            again.frame.maxY, composer.frame.minY,
-            "Run again must sit above the composer: \(again.frame)"
-        )
-        attachScreenshot("surface-scrolled")
-        // Held, so a repaint lands while the finger is down: a button replaced under it never
-        // sends.
-        again.press(forDuration: 0.5)
-        XCTAssertTrue(
-            waitFor(app.staticTexts["chatRoutes.surfaceActions"].label == "query/actions/again"),
-            "Run again must reach the socket: \(app.staticTexts["chatRoutes.surfaceActions"].label)"
-        )
         assertRunning()
     }
 
@@ -1106,48 +1053,11 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         return Double(changed) / Double(max(1, rows.count * columns.count))
     }
 
-    /// A surface placed as a panel (`placement.kind: "panel"`) has no drawer: its pill opens the
-    /// surface in its pane under Oppi's bar with the surface's title and subtitle. Where it goes
-    /// follows the fit rule, read from the window as the app reads it: beside the chat when both
-    /// minimums fit (iPad mini landscape), full over the chat with Close on a wide window that
-    /// cannot hold both (mini portrait), and full screen on a compact one.
-    func testAPanelPlacedSurfaceOpensItsPaneFromThePill() throws {
-        launch(environment: ["CHAT_ROUTES_SURFACE": "panel", "CHAT_ROUTES_REVIEW_COMMENT": "none"])
-        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-surface-jobs"]
-        XCTAssertTrue(pill.waitUntilExists(timeout: 10), "The panel surface shows its pill")
-        pill.tap()
-
-        let bar = app.navigationBars["Jobs"]
-        XCTAssertTrue(bar.waitUntilExists(timeout: 5), "The pill opens the surface's pane")
-        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-surface-jobs"]
-        XCTAssertFalse(drawer.exists, "A panel surface has no drawer")
-        XCTAssertTrue(app.staticTexts["npm test · running"].waitUntilExists(timeout: 5), "The pane draws the surface")
-        let window = app.windows.firstMatch
-        let wide = window.horizontalSizeClass == .regular
-        // The chat's 375 pt beside a panel's 390 pt and the divider.
-        let beside = wide && window.frame.width >= 375 + 1 + 390
-        let timeline = app.collectionViews["chat.timeline"]
-        XCTAssertTrue(
-            waitFor(timeline.isHittable == beside),
-            beside ? "Beside the chat when both fit" : "Over the chat when they do not (\(window.frame.width) pt)"
-        )
-        attachScreenshot(beside ? "panel-surface-beside-chat" : "panel-surface-full")
-
-        if wide {
-            app.buttons["extensionPanel.close"].tap()
-        } else {
-            bar.buttons.firstMatch.tap()
-        }
-        XCTAssertTrue(bar.waitUntilGone(timeout: 5), "The pane closes")
-        assertRunning()
-    }
-
     /// Opening a drawer grows the strip up over the timeline: the composer keeps the exact frame it
     /// has collapsed, the drawer spans the same column (never a narrower one sized to its content),
     /// and the timeline does not move, at its bottom or not: the drawer covers rows, never pushes
-    /// them. Closing it leaves the composer where it was. Modes: a native widget (Subagents) and a
-    /// composable surface (Background jobs); idle, and busy (steer composer) with a queued
-    /// follow-up's pill beside the widget's; with the keyboard up; the chat's full width and the
+    /// them. Closing it leaves the composer where it was. Modes: a native widget (Subagents), idle
+    /// and busy (steer composer) with a queued follow-up's pill beside the widget's; with the keyboard up; the chat's full width and the
     /// wide window's centred column (iPad landscape).
     func testOpeningAWidgetDrawerKeepsTheComposerWidth() {
         launch(environment: ["CHAT_ROUTES_SURFACE": "subagents", "CHAT_ROUTES_REVIEW_COMMENT": "none"])
@@ -1201,11 +1111,6 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
                 "Row \(id)'s working mark in the \(name) must centre on its title's line, about 17 pt under the row's top: \(offset)"
             )
         }
-    }
-
-    func testOpeningASurfaceDrawerKeepsTheComposerWidthWide() {
-        launchWide(environment: ["CHAT_ROUTES_SURFACE": "jobs", "CHAT_ROUTES_REVIEW_COMMENT": "none"])
-        assertDrawerKeepsTheComposer(surface: "surface-background_2djobs", shot: "jobs-wide")
     }
 
     func testOpeningAWidgetDrawerWhileBusyWithAQueuedFollowUpCoversTheTimeline() {
@@ -1298,71 +1203,6 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         if !keyboard, let row, let rowFrame {
             XCTAssertEqual(row.frame.minY, rowFrame.minY, accuracy: 0.5, "Closing leaves the timeline where it was")
         }
-        assertRunning()
-    }
-
-    /// A job card whose output block outgrows the drawer's cap: the drawer scrolls under a finger
-    /// that starts on the output, the block's expand control opens its text in the reader, and the
-    /// drawer's own full-screen button opens every card with its Stop button in reach.
-    func testLongJobOutputScrollsInTheDrawerAndOpensFullScreen() {
-        launch(environment: ["CHAT_ROUTES_SURFACE": "jobs"])
-        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-surface-background_2djobs"]
-        XCTAssertTrue(pill.waitUntilExists(timeout: 10), "The jobs surface shows its pill")
-        pill.tap()
-        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-surface-background_2djobs"]
-        XCTAssertTrue(drawer.waitUntilExists(timeout: 5), "Tapping the pill opens its drawer")
-        let fullScreen = app.buttons["extension.strip.fullScreen.aboveEditor"]
-        XCTAssertTrue(fullScreen.waitUntilExists(timeout: 5), "A body taller than the drawer's cap offers full screen")
-        attachScreenshot("jobs-drawer-open")
-
-        // The pan starts on the output block, which sits under the middle of the drawer. Wrapped,
-        // its lines take more height and its own scroll view stops scrolling sideways.
-        let output = app.textViews["markdown.codeBlock.text"]
-        XCTAssertTrue(output.exists, "The job's output block is in the drawer")
-        app.buttons["markdown.codeBlock.wrap"].tap()
-        hold()
-        let before = output.frame.minY
-        drawer.swipeUp(velocity: .slow)
-        XCTAssertTrue(
-            waitFor(output.frame.minY < before - 20),
-            "The drawer must scroll under a pan on the output: \(before) -> \(output.frame.minY)"
-        )
-        attachScreenshot("jobs-drawer-scrolled")
-        drawer.swipeDown(velocity: .slow)
-
-        // The output block's own expand control: the text in the full-screen code reader.
-        let expand = app.buttons["extension.surface.background_2djobs.jobs.tail_3abash_2d72.expand"]
-        XCTAssertTrue(expand.waitUntilExists(timeout: 5), "The output block offers to expand")
-        expand.tap()
-        let close = app.buttons["fullScreen.code.close"]
-        XCTAssertTrue(close.waitUntilExists(timeout: 5), "Expand opens the output in the full-screen reader")
-        attachScreenshot("jobs-output-full-screen")
-        close.tap()
-        XCTAssertTrue(close.waitUntilGone(timeout: 5), "Back returns to the chat")
-
-        // The drawer's full-screen button: every card, uncapped. At regular width it opens the
-        // surface's panel pane beside the chat, which leaves by its Close.
-        XCTAssertTrue(waitFor(fullScreen.isHittable), "The drawer is still open after the reader")
-        fullScreen.tap()
-        let back = app.windows.firstMatch.horizontalSizeClass == .regular
-            ? app.buttons["extensionPanel.close"]
-            : app.buttons["extension.surfaceReader.back.surface-background_2djobs"]
-        XCTAssertTrue(back.waitUntilExists(timeout: 5), "The drawer's full-screen button opens the surface reader")
-        // At regular width the reader sits in the pane beside the chat, whose
-        // drawer keeps its own Stop with the same identifier: ask the reader's.
-        let stop = app.scrollViews["extension.surfaceReader.scroll.surface-background_2djobs"]
-            .buttons["extension.surface.background_2djobs.jobs.stop_3abash_2d72"]
-        XCTAssertTrue(stop.waitUntilExists(timeout: 5), "The reader draws the job's Stop button")
-        XCTAssertTrue(stop.isHittable, "Stop is in reach without scrolling the reader")
-        attachScreenshot("jobs-surface-full-screen")
-        // Stop in the reader is the drawer's Stop: the same action reaches the session's socket.
-        stop.tap()
-        back.tap()
-        XCTAssertTrue(back.waitUntilGone(timeout: 5), "Back returns to the chat")
-        XCTAssertTrue(
-            waitFor(app.staticTexts["chatRoutes.surfaceActions"].label == "background-jobs/jobs/stop"),
-            "Stop in the reader must reach the socket: \(app.staticTexts["chatRoutes.surfaceActions"].label)"
-        )
         assertRunning()
     }
 

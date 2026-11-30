@@ -49,13 +49,22 @@ struct ExtensionUINativePresentation: Sendable, Equatable, Decodable {
     let style: String
     let title: String?
     let subtitle: String?
-    /// The pane hints a classic widget may give (`ExtensionUISurfacePanelHints`).
+    /// The pane hints a classic widget may give (`ExtensionPanelHints`).
     var icon: String? = nil
     var size: String? = nil
 
-    var panelHints: ExtensionUISurfacePanelHints? {
-        icon == nil && size == nil ? nil : ExtensionUISurfacePanelHints(icon: icon, size: size)
+    var panelHints: ExtensionPanelHints? {
+        icon == nil && size == nil ? nil : ExtensionPanelHints(icon: icon, size: size)
     }
+}
+
+/// A widget's pane hints (`icon` and `size` on its presentation). The app reads them for the
+/// pane's glyph and first width only.
+struct ExtensionPanelHints: Sendable, Equatable {
+    /// An SF Symbol name from the server's allow-list.
+    let icon: String?
+    /// `narrow`, `regular` or `wide`; anything else reads as `regular`.
+    let size: String?
 }
 
 struct ExtensionUINativeFallback: Sendable, Equatable, Decodable {

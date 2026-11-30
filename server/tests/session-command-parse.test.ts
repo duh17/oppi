@@ -119,20 +119,6 @@ describe("parseClientCommand", () => {
       requestId: "req-caps",
     },
     {
-      name: "extension_ui_action missing revision",
-      body: {
-        type: "extension_ui_action",
-        surfaceId: "deploy",
-        compositeId: "status",
-        actionId: "retry",
-        requestId: "req-action",
-      },
-      code: "invalid_field",
-      error: "Invalid payload: expected revision",
-      command: "extension_ui_action",
-      requestId: "req-action",
-    },
-    {
       name: "voice_call_start missing clientCallId",
       body: { type: "voice_call_start", requestId: "req-voice" },
       code: "invalid_field",

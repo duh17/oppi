@@ -6,8 +6,7 @@ import Foundation
 ///
 /// While that call still runs, the parent waits on the child (a foreground spawn), so the
 /// timeline shows the child's live tail under the call's row. Once the call has returned (a
-/// background spawn, a send), the tail belongs to whatever lists the child's session, such as
-/// an extension drawer row linking to it.
+/// background spawn, a send), the child is no longer followed: the chat's Subagents view shows it.
 struct ConversationChildReference: Equatable, Sendable {
     var conversationId: Int
     var sessionId: String

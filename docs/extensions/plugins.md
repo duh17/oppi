@@ -20,7 +20,7 @@ my-feature/
 
 `definePlugin` takes what the plugin offers:
 
-- `extension`: what sessions get, from `defineExtension`: tools, prompt sections, hooks, tasks, and panels. Its name is the plugin's switch (`oppi extensions disable <name>`).
+- `extension`: what sessions get, from `defineExtension`: tools, prompt sections, hooks, and tasks. Its name is the plugin's switch (`oppi extensions disable <name>`).
 - `dataSources` (optional): the [data sources](data-sources.md) documents read, from `defineDataSource`. They follow the extension's switch.
 - `views` (optional): pages the app lists, from `defineView` ([below](#views)). A plugin that offers only views may leave out `extension`; it then has no switch and no row in the extension lists.
 
@@ -143,8 +143,6 @@ const deploy = defineTool({
 | Call | Does |
 |---|---|
 | `oppiHost().notify(api.env)` | Returns a function that sends `{ title, body }` as a push under the same rules as the `notify` tool, or `undefined` when the conversation has no Oppi session |
-| `oppiHost().surfaces(api.env)` | The chat's surface loop, for [panels](native-ui.md#panels-version-2) |
-| `oppiHost().sessionSurfaces(api, context)` | The same, from a hook or task, which has no `api.env` |
 | `oppiHost().sessionName(api, context)` | `sessionId`, `get()`, and `set(name)` for the session's name |
 | `oppiHost().sessionActivity(api, context)` | Read only: `{ sessionId, changedFiles, children }`, the files its `edit` and `write` calls named and its subagent sessions |
 | `oppiHost().liveStreams(api.env)` | The server's [live streams](../live-streams.md): `publish(name)` and `viewers(name)` ([below](#stream-a-tools-work-live)) |
@@ -153,7 +151,7 @@ const deploy = defineTool({
 | `oppiHost().deviceHost()` | The host paired devices reach this server at, as its pairing invite names it (`publicUrl`, Tailscale, or the local name), or `undefined`: where a device opens another port on this machine |
 | `oppiHost().stopSubagent(api, sessionId, context)` | Stops a subagent session of the session `api` is for, as the app's **Stop** does. `false`, stopping nothing, for a session that session did not start |
 
-`requestUI` shows dialogs, `surface()` defines panels, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards.
+`requestUI` shows dialogs, and the `DurableUI` and `DurableInputCards` documents hold status, widgets, and transcript cards. A plugin's own UI by the composer is a [chat view](#chat-views).
 
 ## Views
 

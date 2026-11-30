@@ -26,7 +26,6 @@ import { managedSessionMessageOrigin } from "./cli/managed-session-message.js";
 import { abandonQueuedResume, openQueuedStores } from "./session-restart-resume.js";
 import type {
   ChatAttachmentRef,
-  ExtensionUISurfaceActionMessage,
   MessageQueueState,
   PromptContextItem,
   Session,
@@ -72,8 +71,7 @@ import { StartingRegistry } from "./session-starting.js";
 import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import type { LayoutFiles } from "./layout-files.js";
-import { SessionSurfaces, type SessionMessageSubscriber } from "./session-surfaces.js";
-import type { ExtensionUISurfaceAudience } from "./extension-surface-runtime.js";
+import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
 
 const log = createLogger({ base: { component: "sessions" } });
@@ -222,7 +220,6 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
           trace: (sessionId) => this.durableAccess.getServerDurableTrace(sessionId, "context"),
           getBuiltinPluginFacts: builtinPluginFacts,
         },
-        surfacesFor: (sessionId) => this.surfacesFor(sessionId),
         activeSession: (sessionId) => this.getActiveSession(sessionId),
         sessionNaming: () => this.sessionNaming,
         ownerStop: () => this.ownerStop,
@@ -893,69 +890,6 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
 
   broadcastSessionMessage(sessionId: string, message: ServerMessage): number {
     return this.broadcaster.broadcast(this.sessionKey(sessionId), message);
-  }
-
-  // ─── Composable surfaces ───
-
-  /**
-   * The surface loop of a live Session, created on first use. It is the Session's own state: a
-   * plugin publishes into it, a client taps into it, and it stops with the Session.
-   */
-  surfacesFor(sessionId: string): SessionSurfaces | undefined {
-    const key = this.sessionKey(sessionId);
-    const active = this.active.get(key);
-    if (!active) {
-      return undefined;
-    }
-    active.surfaces ??= new SessionSurfaces({
-      sessionId: active.session.id,
-      emit: (message, audience) => this.broadcaster.broadcast(key, message, audience),
-    });
-    return active.surfaces;
-  }
-
-  /** The live surfaces a client that has just subscribed draws, in the shape it draws. */
-  getSurfaceMessages(sessionId: string, clientId: string): ServerMessage[] {
-    return this.active.get(this.sessionKey(sessionId))?.surfaces?.messages(clientId) ?? [];
-  }
-
-  /**
-   * What a client says it draws, on subscribe, and the frames that reconcile it: the live surfaces
-   * in that shape, and the v1 widgets it held cleared when it starts drawing composites.
-   */
-  declareSurfaceCapabilities(
-    sessionId: string,
-    clientId: string,
-    capabilities: readonly string[],
-  ): ServerMessage[] {
-    return this.surfacesFor(sessionId)?.declare(clientId, capabilities) ?? [];
-  }
-
-  /** Whether a tap could reach this Session's surface loop now; false when it is not live. */
-  canActOnSurface(sessionId: string): boolean {
-    return this.surfacesFor(sessionId)?.canAct() ?? false;
-  }
-
-  /** One tap from one client; false when the Session is not live. */
-  actOnSurface(
-    sessionId: string,
-    message: ExtensionUISurfaceActionMessage,
-    clientId: string,
-  ): Promise<boolean> {
-    const surfaces = this.surfacesFor(sessionId);
-    return surfaces ? surfaces.act(message, clientId) : Promise.resolve(false);
-  }
-
-  /** The shape this client draws for this Session's surfaces; the v1 projection until it says. */
-  surfaceAudience(sessionId: string, clientId: string): ExtensionUISurfaceAudience {
-    return (
-      this.active.get(this.sessionKey(sessionId))?.surfaces?.audience(clientId) ?? "v1-projection"
-    );
-  }
-
-  /** A socket that closed: nothing else reads the shape it said it draws. */
-  forgetSurfaceAudience(sessionId: string, clientId: string): void {
-    this.active.get(this.sessionKey(sessionId))?.surfaces?.forget(clientId);
   }
 
   /** Persist an assistant fixture on the active Pi branch for deterministic E2E replay. */

@@ -30,22 +30,12 @@ extension ChatViewController {
             liveSurface: { [weak connection] id in
                 connection?.extensionSurfaces.surface(for: sessionId).layout.nativeSurfaces[id]?.surface
             },
-            sendAction: { [weak connection] intent in
-                connection?.sendExtensionSurfaceAction(intent, sessionId: sessionId)
-            },
-            liveComposableSurface: { [weak connection] id in
-                connection?.extensionSurfaces.surface(for: sessionId).layout.composableSurfaces[id]?.surface
-            },
-            pendingAction: { [weak connection] in
-                connection?.extensionSurfaces.surface(for: sessionId).pendingAction
-            },
             sessionMenu: { [weak self] linkedId, url, rowState in
                 self?.linkedSessionMenu(linkedId, url: url, rowState: rowState)
             },
             readerOpensBeside: opensPanelsBeside,
             openPanel: { [weak self] in self?.openExtensionPanel($0) },
             focusPanel: { [weak self] in self?.focusExtensionPanel() },
-            server: resolvedServerId.map { ExtensionSurfaceServer(id: $0, connection: connection) },
             chatViews: chatViewDrawerHost()
         )
     }
@@ -285,7 +275,6 @@ final class ChatFooterAboveView: UIView {
                 themeID: themeID,
                 collapseRequestID: chat.model.extensionDrawerCollapseRequestID,
                 sessionLiveTails: chat.drawerSessionLiveTails,
-                pendingAction: chat.extensionSurface.pendingAction,
                 paneSurfaceId: chat.shownPanelSurfaceId,
                 chatViews: chatViews,
                 chatViewsOpeningPane: chat.chatViewsOpeningPane(chatViews)
@@ -586,7 +575,6 @@ final class ChatFooterBelowView: UIView {
             themeID: chat.chromeThemeID,
             collapseRequestID: chat.model.extensionDrawerCollapseRequestID,
             sessionLiveTails: chat.drawerSessionLiveTails,
-            pendingAction: chat.extensionSurface.pendingAction,
             paneSurfaceId: chat.shownPanelSurfaceId
         ))
     }

@@ -19,12 +19,9 @@ Part of [Oppi server architecture](../architecture-server.md). The convention fo
 - **Working words:** a background task watches `pi.live` and publishes only a working message, cleared while idle; the host ensures one task per attachment.
 - **Subagent pill:** `oppi.sessions`' conversation-scoped task (`oppi.subagent-widget`, `widget.ts`) owns the children's rows, which the chat view `subagents/view.ts` draws. It follows documents (`oppi.subagents`, each child's `pi.live` and `oppi.extension-ui`), never a timer, and writes only when derived state changes; attach calls `ensureSubagentWidget` (`sessions/contract.ts`). Stop uses `oppiHost().stopSubagent`, refused for another chat's child. Cadence and invocation lifetime: `widget.ts`.
 
-## Panels
+## The `oppi/v1` surface
 
-- `surface()` (`durable-surface.ts`) keeps a panel's state per Session loop, so one module-level panel serves every chat.
-- `SessionHost.surfacesFor` is `oppiHost().surfaces(env)`: the loop plus the conversation's reads and commits, one object per loop.
-- Owner: `SessionSurfaces` (`session-surfaces.ts`), one per live Session, stopped with it; its `ExtensionSurfaceRuntime` runs publish, act, and patch. Clients draw the shape their `client_capabilities` declare. Neither names a plugin.
-- Surfaces are memory only; never persist them. On attach, `DurableBackend.restoreSurfaces` syncs the panels selected extensions list in `surfaces`.
+- A plugin's UI by the composer is a chat view (`plugin-views.ts`); `oppi/v1` has no panel API.
 - `tsconfig.v1-types.json` emits `oppi/v1`'s declarations; exported types must be nameable from public exports (`tests/plugin-types.test.ts`).
 - `oppi-v1.ts` names every export, upstream ones too, never `export *`; `tests/plugin-v1-exports.test.ts` pins the surface by declaring package, so a Chord or pi-durable bump that changes it fails there.
 

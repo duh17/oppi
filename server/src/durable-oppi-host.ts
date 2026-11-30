@@ -26,19 +26,17 @@ import { mcpForPlugins } from "./mcp-service.js";
 import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
 import { usageForPlugins } from "./server-stats.js";
-import type { SurfaceLoop } from "./session-surfaces.js";
 
 /**
  * The Session bound to a store's conversation: which Session a conversation's host bash reports,
- * which Session `notify` sends for, and what `oppiHost().surfaces` publishes into.
+ * and which Session `notify` sends for.
  */
 export interface DurableSessionBinding {
   sessionIdOf(storeId: string, conversationId: ConversationId): string | undefined;
-  surfacesFor(storeId: string, conversationId: ConversationId): SurfaceLoop | undefined;
 }
 
 /**
- * What `oppiHost().sessionActivity` and `sessionSurfaces` read of an Oppi Session: the files it
+ * What `oppiHost().sessionActivity` reads of an Oppi Session: the files it
  * changed (relative to its working folder) and its subagent Sessions, and its store.
  */
 export interface DurableSessionRecords {
@@ -107,7 +105,7 @@ export function bindHostSessionNaming(naming: DurableSessionNaming): void {
   boundSessionNaming = naming;
 }
 
-/** Session records for `oppiHost().sessionActivity` and `sessionSurfaces`, process-wide like naming. */
+/** Session records for `oppiHost().sessionActivity`, process-wide like naming. */
 export function bindHostSessionRecords(
   records: DurableSessionRecords,
   runtime: DurableHarness,
@@ -164,10 +162,6 @@ const durableHost: OppiDurableHost = {
     const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
     return port && sessionId ? (input) => port.notify(sessionId, input) : undefined;
   },
-  surfaces: (env) => {
-    const caller = conversationOfEnv(env);
-    return caller?.host.surfacesFor(caller.conversationId);
-  },
   liveVoice: (env) => {
     const caller = conversationOfEnv(env);
     if (!caller) return undefined;
@@ -211,8 +205,6 @@ const durableHost: OppiDurableHost = {
         }
       : undefined;
   },
-  sessionSurfaces: async (api, context) =>
-    (await sessionHostOf(api, context))?.surfacesFor(api.conversationId),
   sessionLiveStreams: async (api, context) => {
     const host = await sessionHostOf(api, context);
     const streams = host?.runtime.boundLiveStreams;

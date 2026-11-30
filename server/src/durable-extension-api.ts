@@ -10,7 +10,6 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { SurfacePublisher } from "./durable-surface.js";
 import type { Job } from "../plugins/background-jobs/contract.js";
 import type { SubagentWorktree, SubagentWorktreeState } from "../plugins/subagents/contract.js";
 import type { NotifyInput, NotifyOutcome } from "../plugins/notify/contract.js";
@@ -40,9 +39,9 @@ export type { OppiUsageHost } from "./server-stats.js";
  */
 
 /**
- * Oppi's extension UI: dialogs (`requestUI`), persistent notifications, transcript cards, and
- * composable surfaces (`surface()`), kept in the conversation's `oppi.extension-ui` and
- * `oppi.input-cards` documents and shown by the server's generic projection.
+ * Oppi's extension UI: dialogs (`requestUI`), persistent notifications, and transcript cards, kept
+ * in the conversation's `oppi.extension-ui` and `oppi.input-cards` documents and shown by the
+ * server's generic projection.
  */
 export {
   answerUI,
@@ -58,73 +57,6 @@ export {
   type UIResponse,
   type UIState,
 } from "./durable-ui.js";
-
-/**
- * Composable surfaces: the extension says what a surface is, and the host draws it. Authoring is
- * typed and validated here (`surface()`, `statusCard`, `checklist`, `dataTable`, `actionBar`, and
- * the `blocks` primitives); actions answer with a patch, a replacement surface, or an error on
- * their own card.
- */
-export {
-  actionBar,
-  badge,
-  blocks,
-  button,
-  chart,
-  checklist,
-  code,
-  dataTable,
-  divider,
-  elapsed,
-  group,
-  icon,
-  keyValue,
-  markdown,
-  menu,
-  pill,
-  progress,
-  row,
-  spacer,
-  stack,
-  statusCard,
-  surface,
-  surfaceActionAnswer,
-  table,
-  text,
-  tiles,
-  toggle,
-  type ActionBarFields,
-  type BadgeNodeFields,
-  type BlocksFields,
-  type ButtonNodeFields,
-  type ChecklistFields,
-  type DataTableFields,
-  type GroupNodeFields,
-  type MenuNodeFields,
-  type NodeActionFields,
-  type PillFields,
-  type RowNodeFields,
-  type StackNodeFields,
-  type StatusCardFields,
-  type TableNodeFields,
-  type TextNodeFields,
-  type TilesNodeFields,
-  type ToggleNodeFields,
-  type Surface,
-  type SurfaceActionHandler,
-  type SurfaceActionInvocation,
-  type SurfaceActionReturn,
-  type SurfaceCompositeFields,
-  type RestorableSurface,
-  type SurfaceContext,
-  type SurfaceConversation,
-  type SurfaceDefinition,
-  type SurfaceDispatch,
-  type SurfaceOptions,
-  type SurfacePublisher,
-  type SurfaceTap,
-  type SurfaceView,
-} from "./durable-surface.js";
 
 /** The Oppi Session a conversation belongs to: `snapshot(DurableSessionDoc, id)`, for a hook or task with no env. */
 export { DurableSessionDoc } from "./durable-session-doc.js";
@@ -146,13 +78,6 @@ export interface OppiDurableHost {
    * server binds its threads.
    */
   sessions(env: ExecutionEnv | undefined): DurableSessionsHost | undefined;
-  /**
-   * `surface()`'s way in for the Session bound to the conversation running `env`: the panel
-   * publishes into it, its actions answer from it, and its `conversation` reads and commits that
-   * conversation's documents. One object per live Session loop. Undefined for an env the server
-   * did not make, a conversation without a Session, or a Session that is not live.
-   */
-  surfaces(env: ExecutionEnv | undefined): SurfacePublisher | undefined;
   /**
    * A push to the user's devices for the Session bound to the conversation running `env`, the
    * send behind Oppi's `notify` tool and open to any plugin. It sends only for a top-level
@@ -209,15 +134,6 @@ export interface OppiDurableHost {
     api: DocumentReader & { readonly conversationId: ConversationId },
     context: Context,
   ): Promise<OppiSessionActivity | undefined>;
-  /**
-   * The surface loop of the Session the conversation `api` is for, read like `sessionName`: what
-   * `surfaces(env)` returns for a tool call, for a hook or task, which has no execution env.
-   * Undefined for a conversation without a live Session, or until the server binds it.
-   */
-  sessionSurfaces(
-    api: DocumentReader & { readonly conversationId: ConversationId },
-    context: Context,
-  ): Promise<SurfacePublisher | undefined>;
   /**
    * Work that reaches the conversation `api` is for from one of its own tasks (a background job's
    * result), read like `sessionName`: attach its Oppi Session, starting it again when it was

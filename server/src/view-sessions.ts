@@ -1,7 +1,7 @@
-import type { ConversationId, Harness } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DurableHarness } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
-import type { ViewConversation, ViewSessions } from "./plugin-views.js";
+import { heldConversation, type ViewSessions } from "./plugin-views.js";
 import { admitSessionRoute, type SessionRouteStore } from "./session-route-scope.js";
 import { hasServerDurableBinding } from "./session-runtime-capabilities.js";
 
@@ -30,26 +30,9 @@ export function createViewSessions(
       // Each read and commit holds the session's store from start to end. A stopped chat's store
       // opens for it alone and closes once idle, so a Harness kept past the hold may be closed by
       // its next step: "Session is closed" on a stopped chat's Done.
-      const held = async <T>(run: (bound: Harness) => Promise<T>): Promise<T> =>
-        (await harness()).withSession(session, (bound) => run(bound));
-      const conversation: ViewConversation = {
-        conversationId: id,
-        // Both reads are overloaded, so they forward their arguments as they came.
-        snapshot: ((...args: unknown[]) =>
-          held((bound) =>
-            (bound.snapshot as (...read: unknown[]) => Promise<unknown>)(...args),
-          )) as ViewConversation["snapshot"],
-        snapshotAsOf: ((...args: unknown[]) =>
-          held((bound) =>
-            (bound.snapshotAsOf as (...read: unknown[]) => Promise<unknown>)(...args),
-          )) as ViewConversation["snapshotAsOf"],
-        commit: (change, context, options) =>
-          held(async (bound) => {
-            const handle = await bound.conversation(id, context);
-            if (!handle) throw new Error(`This chat's conversation ${id} is missing.`);
-            return handle.commit(change, context, options);
-          }),
-      };
+      const conversation = heldConversation(id, async (run) =>
+        (await harness()).withSession(session, (bound) => run(bound)),
+      );
       return { target: { scope: "session", sessionId, conversation }, runtime };
     },
     // The Session a conversation belongs to, as `oppiHost().sessionName` finds it.

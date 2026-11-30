@@ -179,9 +179,7 @@ class ExtensionDrawerPanelView: UIView {
 /// The height is all constraints, so a drawer measures in one pass.
 final class CappedScrollView: UIView {
     let scrollView = UIScrollView()
-    /// Whether the content is taller than the cap, so the viewport scrolls it. Called when that
-    /// changes, from layout.
-    var onOverflowChange: ((Bool) -> Void)?
+    /// Whether the content is taller than the cap, so the viewport scrolls it.
     private(set) var overflows = false
     private var maxHeightConstraint: NSLayoutConstraint?
     /// The cap; a change lays the viewport out again.
@@ -235,10 +233,7 @@ final class CappedScrollView: UIView {
         let canScroll = scrollView.contentSize.height > scrollView.bounds.height + 0.5
         scrollView.isScrollEnabled = canScroll
         scrollView.alwaysBounceVertical = canScroll
-        if canScroll != overflows {
-            overflows = canScroll
-            onOverflowChange?(canScroll)
-        }
+        overflows = canScroll
         let maxOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height)
         if scrollView.contentOffset.y > maxOffset + 0.5 {
             scrollView.contentOffset.y = maxOffset
@@ -372,25 +367,17 @@ private extension ExtensionSurfacePlacementGroup {
 
 // MARK: - Strip pill
 
-/// One extension entry's pill: a tone dot (or the queue's icon), title, subtitle, media hint, and a
-/// disclosure chevron. A pill a surface composed draws that surface's own content row instead.
+/// One extension entry's pill: a tone dot (or the entry's icon), title, subtitle, media hint, and a
+/// disclosure chevron.
 private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     private let marker = UIImageView()
     private let dot = UIView()
     /// The tone dot's place while the surface's most urgent row is running: the app's static working icon.
     private let workingMark = WorkingMarkView(textStyle: .caption1)
-    /// The facts the surface composed for its pill, drawn in place of the header-derived title.
-    private let content = ExtensionSurfacePillContentView()
     private let titleLabel = ExtensionChromeFont.label(.caption1, .semibold)
     private let subtitleLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private let mediaLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private let chevron = UIImageView()
-    /// The drawer's own tap target. While the pill's tap sends an action, this stays the only
-    /// control that opens the drawer, so the chevron's promise and the pill's tap agree.
-    private let drawerButton = UIButton(type: .custom)
-    /// What the pill says, read each time VoiceOver asks (`applyAccessibility`).
-    private var spokenLabel: (() -> String?)?
-    private var spokenValue: (() -> String?)?
     var onTap: (() -> Void)?
     /// Open in Pane (`ExtensionPanelPillRole.openInPane`): the pill's menu and its accessibility action.
     var openInPane: (() -> Void)? {
@@ -400,19 +387,6 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         }
     }
 
-    override var accessibilityLabel: String? {
-        get { spokenLabel.map { $0() } ?? super.accessibilityLabel }
-        set { super.accessibilityLabel = newValue }
-    }
-
-    override var accessibilityValue: String? {
-        get { spokenValue.map { $0() } ?? super.accessibilityValue }
-        set { super.accessibilityValue = newValue }
-    }
-
-    /// Set while the surface's pill sends its own action, where a tap would otherwise open the drawer.
-    private var onPillAction: (() -> Void)?
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         dot.layer.cornerRadius = 4
@@ -420,34 +394,17 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         titleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.lineBreakMode = .byTruncatingTail
         mediaLabel.accessibilityIdentifier = "chat.messageQueue.widget.media"
-        content.isHidden = true
         workingMark.isHidden = true
-        for view in [marker, dot, workingMark, content, titleLabel, subtitleLabel, mediaLabel, chevron] {
+        for view in [marker, dot, workingMark, titleLabel, subtitleLabel, mediaLabel, chevron] {
             row.addArrangedSubview(view)
         }
-        drawerButton.translatesAutoresizingMaskIntoConstraints = false
-        drawerButton.backgroundColor = .clear
-        // Pinned to the pill's edges, so its own intrinsic height (34 pt) must not set the pill's.
-        drawerButton.setContentCompressionResistancePriority(.fittingSizeLevel, for: .vertical)
-        drawerButton.setContentHuggingPriority(.fittingSizeLevel, for: .vertical)
-        drawerButton.isUserInteractionEnabled = false
-        drawerButton.isAccessibilityElement = false
-        addSubview(drawerButton)
-        drawerButton.addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
             titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
             subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 150),
-            drawerButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            drawerButton.topAnchor.constraint(equalTo: topAnchor),
-            drawerButton.bottomAnchor.constraint(equalTo: bottomAnchor),
-            drawerButton.widthAnchor.constraint(equalToConstant: 40),
         ])
-        addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            if let onPillAction { onPillAction() } else { onTap?() }
-        }, for: .touchUpInside)
+        addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
     }
 
     override func contextMenuInteraction(
@@ -462,9 +419,7 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         isActive: Bool,
         inPane: Bool = false,
         placement: ExtensionSurfacePlacementGroup,
-        palette: ThemePalette,
-        pill: ExtensionSurfacePillContent?,
-        summaryOnly: Bool
+        palette: ThemePalette
     ) {
         let tone = entry.stateTone.color(palette)
         if let image = entry.leadingSystemImage {
@@ -482,116 +437,27 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
             workingMark.apply(palette: palette)
         }
         workingMark.isHidden = !working
-        applyPill(pill, summaryOnly: summaryOnly)
-        // A composed pill replaces the words the strip would have derived from the header: the
-        // surface said what its one line is.
-        let showsContent = pill != nil
-        // Two leading indicators would only disagree: a content row that starts with an icon
-        // already shows the state the strip's dot would repeat.
-        if showsContent, content.startsWithIcon {
-            dot.isHidden = true
-            workingMark.isHidden = true
-        }
         titleLabel.text = entry.title
         titleLabel.textColor = palette.ui.fg
-        titleLabel.isHidden = showsContent
         let subtitle = entry.subtitle?.trimmedNonEmpty
         subtitleLabel.text = subtitle
         subtitleLabel.textColor = palette.ui.comment
-        subtitleLabel.isHidden = showsContent || subtitle == nil
+        subtitleLabel.isHidden = subtitle == nil
         let media = entry.mediaSubtitle?.trimmedNonEmpty
         mediaLabel.text = media
         mediaLabel.textColor = palette.ui.fg
-        mediaLabel.isHidden = showsContent || media == nil
+        mediaLabel.isHidden = media == nil
         chevron.image = UIImage.scaledSymbol(isActive ? "chevron.down" : "chevron.right", style: .caption2, weight: .bold, color: palette.ui.comment)
         surface.apply(palette: palette, active: isActive ? tone : nil)
 
-        let identifier = "extension-strip-\(placement.accessibilityIdentifierComponent)-pill-\(entry.identifierSuffix)"
-        accessibilityIdentifier = identifier
-        // The drawer and the body are separate controls while the pill's tap sends an action, so
-        // each carries its own scoped id: a person or a driver names them, never their words.
-        drawerButton.accessibilityIdentifier = "\(identifier).drawer"
-        content.accessibilityIdentifier = "\(identifier).body"
-        applyAccessibility(
-            entry: entry, isActive: isActive, inPane: inPane, showsContent: showsContent, pill: pill, media: media
-        )
-    }
-
-    /// Who says what. A pill whose tap opens the drawer is one element. A pill whose tap sends an
-    /// action is two: the body sends the action, and the chevron is the drawer's own control, the
-    /// only one that says "Expand".
-    private func applyAccessibility(
-        entry: ExtensionSurfaceStripEntry,
-        isActive: Bool,
-        inPane: Bool,
-        showsContent: Bool,
-        pill: ExtensionSurfacePillContent?,
-        media: String?
-    ) {
-        // The content row's words are read again whenever VoiceOver asks: an elapsed count in the
-        // row moves on its own, and words captured here would keep the count it had then.
-        // Weak: the closures are stored on the pill and on the content row itself.
-        let kindLabel = entry.kindLabel
-        let subtitle = entry.subtitle?.trimmedNonEmpty
-        let bodyWords = { [weak content] in
-            [content?.words, kindLabel].compactMap(\.self).joined(separator: ", ")
-        }
-        let drawerWords = inPane
+        accessibilityIdentifier = "extension-strip-\(placement.accessibilityIdentifierComponent)-pill-\(entry.identifierSuffix)"
+        isAccessibilityElement = true
+        accessibilityLabel = inPane
             ? "\(entry.title) \(entry.kindLabel)"
             : "\(isActive ? "Collapse" : "Expand") \(entry.title) \(entry.kindLabel)"
         let state = inPane ? String(localized: "Shown in Pane") : (isActive ? "Expanded" : "Collapsed")
-        let value = { [weak content] in
-            let parts = [showsContent ? content?.words : subtitle, media].compactMap(\.self)
-            return parts.isEmpty ? state : parts.joined(separator: " • ")
-        }
-        let sendsAction = onPillAction != nil
-        isAccessibilityElement = !sendsAction
-        spokenLabel = sendsAction ? { bodyWords() } : { drawerWords }
-        spokenValue = { value() }
-        drawerButton.isUserInteractionEnabled = sendsAction
-        drawerButton.isAccessibilityElement = sendsAction
-        drawerButton.accessibilityLabel = drawerWords
-        drawerButton.accessibilityValue = isActive ? "Expanded" : "Collapsed"
-        drawerButton.accessibilityTraits = .button
-        content.isAccessibilityElement = sendsAction
-        content.onActivate = onPillAction
-        content.spokenLabel = bodyWords
-        content.accessibilityValue = nil
-        content.accessibilityTraits = .button
-        content.accessibilityHint = actionWords(pill).map {
-            String(format: String(localized: "Sends %@"), $0)
-        }
-    }
-
-    /// The declared words of the action the pill's own tap sends, when it sends one.
-    private func actionWords(_ pill: ExtensionSurfacePillContent?) -> String? {
-        guard let pill, case .action(let action) = pill.pill.tap else { return nil }
-        return pill.context.surface.actions[action.id]?.title
-    }
-
-    private func applyPill(_ pill: ExtensionSurfacePillContent?, summaryOnly: Bool) {
-        guard let pill else {
-            content.isHidden = true
-            onPillAction = nil
-            return
-        }
-        content.isHidden = false
-        content.apply(
-            pill,
-            identifierRoot: ExtensionSurfaceIdentity.composite(
-                surfaceId: pill.context.surface.id,
-                compositeId: ExtensionSurfacePillContent.compositeId
-            ),
-            summaryOnly: summaryOnly
-        )
-        switch pill.pill.tap {
-        case .drawer:
-            onPillAction = nil
-        case .action(let action):
-            // The pill is its own composite id: the tap names the pill, not a node or a card.
-            let context = pill.context
-            onPillAction = { context.onAction?(context.pillIntent(action)) }
-        }
+        let parts = [subtitle, media].compactMap(\.self)
+        accessibilityValue = parts.isEmpty ? state : parts.joined(separator: " • ")
     }
 }
 
@@ -605,20 +471,15 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
     private var entry: ExtensionSurfaceStripEntry
     private let placement: ExtensionSurfacePlacementGroup
     var actions: ExtensionSurfaceDrawerActions
-    private let titleLabel = ExtensionChromeFont.label(.subheadline, .semibold)
-    private let subtitleLabel = ExtensionChromeFont.label(.caption1, lines: 0)
     private let mediaLabel = ExtensionChromeFont.label(.caption1, .semibold)
     private let collapseButton = MinimumHitTargetButton(type: .custom)
     /// The way to the whole surface: full screen on a narrow screen, the attached leaf beside the
-    /// chat on a wide one. Always shown for a native or widget body; a composable drawer shows it
-    /// while its body is taller than the cap.
+    /// chat on a wide one. Shown for a native or widget body.
     private let fullScreenButton = MinimumHitTargetButton(type: .custom)
     /// The full-screen button as an icon, the collapse button's size: at accessibility sizes its
     /// words would not fit beside the collapse button, so they are only its spoken label.
     private lazy var fullScreenIconWidth = fullScreenButton.widthAnchor.constraint(equalToConstant: 32)
     private var nativeViewport: ExtensionNativeBlockScrollView?
-    /// A composable surface's cards, in a viewport that hugs them up to the drawer's cap.
-    private var compositesViewport: ExtensionSurfaceCompositesView?
     /// The rounded well around a status or native body.
     private var inset: UIView?
     private var bodyLabel: UILabel?
@@ -647,10 +508,11 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         let placementID = placement.accessibilityIdentifierComponent
         accessibilityIdentifier = "extension-strip-\(placementID)-drawer-\(entry.identifierSuffix)"
 
-        let titles = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, mediaLabel])
+        // The pill right above already shows the entry's title and subtitle: the header says only
+        // what the pill does not.
+        let titles = UIStackView(arrangedSubviews: [mediaLabel])
         titles.axis = .vertical
         titles.alignment = .leading
-        titles.spacing = 2
         collapseButton.layer.cornerRadius = 16
         collapseButton.accessibilityIdentifier = "extension-strip-\(placementID)-drawer-collapse"
         collapseButton.accessibilityLabel = "Collapse \(entry.title) \(entry.kindLabel)"
@@ -732,13 +594,6 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             let viewport = ExtensionNativeBlockScrollView()
             nativeViewport = viewport
             stack.addArrangedSubview(viewport)
-        case .composable:
-            let composites = ExtensionSurfaceCompositesView()
-            composites.opens(through: { [weak self] in self?.actions })
-            compositesViewport = composites
-            let capped = CappedScrollView(content: composites, maxHeight: ExtensionNativeSurfaceLayout.expandedMaxHeight)
-            capped.onOverflowChange = { [weak self] overflows in self?.setOffersFullScreen(overflows) }
-            stack.addArrangedSubview(capped)
         case .messageQueue:
             let queue = MessageQueueView(presentation: .drawer)
             queue.onOpenMessage = { [weak self] item in self?.openQueuedMessage(item) }
@@ -779,21 +634,11 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         _ entry: ExtensionSurfaceStripEntry,
         themeID: ThemeID,
         messageQueue configuration: MessageQueueSurfaceConfiguration?,
-        sessionLiveTails: [String: ConversationChildTail],
-        pendingAction: ExtensionSurfacePendingAction?
+        sessionLiveTails: [String: ConversationChildTail]
     ) {
         self.entry = entry
         let palette = themeID.palette
         surface.apply(palette: palette)
-        // The pill right above already shows the title and subtitle, unless a composed pill
-        // replaced them with its own line: the header says only what the pill does not.
-        titleLabel.text = entry.title
-        titleLabel.textColor = palette.ui.fg
-        titleLabel.isHidden = !entry.hasComposedPill
-        let subtitle = entry.hasComposedPill ? entry.subtitle?.trimmedNonEmpty : nil
-        subtitleLabel.text = subtitle
-        subtitleLabel.textColor = palette.ui.comment
-        subtitleLabel.isHidden = subtitle == nil
         let media = entry.mediaSubtitle?.trimmedNonEmpty
         mediaLabel.text = media
         mediaLabel.textColor = palette.ui.fg
@@ -871,14 +716,6 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
                 messageQueue?.apply(configuration, themeID: themeID)
             }
             messageQueue?.isHidden = configuration == nil
-        case .composable(let composable):
-            compositesViewport?.server = actions.server
-            compositesViewport?.apply(
-                surface: composable.surface,
-                pending: pendingAction.flatMap { $0.surfaceId == composable.surface.id ? $0 : nil },
-                themeID: themeID,
-                onAction: { [weak self] intent in self?.actions.sendAction?(intent) }
-            )
         case .chatView(let pill, _):
             let host = actions.chatViews
             // Its items read the pins when it opens; built again only for a new pill, so a tick of
@@ -903,19 +740,6 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         adoptedWidth = nativeViewport.bounds.width
         nativeViewport.adoptLayoutWidth(adoptedWidth)
         nativeViewport.contentDidChange()
-    }
-
-    /// A composable drawer offers full screen only while its body is taller than the drawer's cap.
-    private func setOffersFullScreen(_ offers: Bool) {
-        fullScreenButton.isHidden = !offers
-        accessibilityCustomActions = offers
-            ? [
-                UIAccessibilityCustomAction(name: String(localized: "Open Full Screen")) { [weak self] _ in
-                    self?.openFullScreen()
-                    return true
-                },
-            ]
-            : nil
     }
 
     /// Opens the whole surface. Beside the chat it opens in its panel pane and the drawer closes,
@@ -947,21 +771,6 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             actions.openReader(.document(
                 content: .terminal(content: widget.lines.joined(separator: "\n"), command: nil)
             ))
-        case .composable(let composable):
-            let id = composable.surface.id
-            var liveSurface: (@MainActor () -> ExtensionUISurface?)?
-            if let lookup = actions.liveComposableSurface {
-                liveSurface = { lookup(id) }
-            }
-            actions.openReader(.extensionSurface(ExtensionSurfaceReaderContent(
-                surface: composable.surface,
-                identifierSuffix: entry.identifierSuffix,
-                title: entry.title, subtitle: entry.subtitle,
-                liveSurface: liveSurface,
-                pendingAction: actions.pendingAction,
-                sendAction: actions.sendAction, server: actions.server, openURL: actions.onOpenURL,
-                sessionMenu: actions.sessionMenu
-            )))
         case .title, .status, .messageQueue, .chatView:
             break
         }
@@ -1005,8 +814,6 @@ final class ExtensionSurfacePanelView: UIView {
         /// Busy child sessions' live tails by session id, shown under drawer rows that link
         /// to them. Empty while no drawer is expanded.
         var sessionLiveTails: [String: ConversationChildTail] = [:]
-        /// The composable surface action waiting on the server, if one is.
-        var pendingAction: ExtensionSurfacePendingAction?
         /// The surface the chat's panel pane shows: its pill draws selected, and a tap on it
         /// focuses the pane instead of opening the drawer.
         var paneSurfaceId: String?
@@ -1072,10 +879,6 @@ final class ExtensionSurfacePanelView: UIView {
             stripRow.trailingAnchor.constraint(equalTo: stripScroll.contentLayoutGuide.trailingAnchor, constant: -Self.edgeInset),
             stripScroll.frameLayoutGuide.heightAnchor.constraint(equalTo: stripRow.heightAnchor),
         ])
-        // A split resized or a device turned: the pills' summary-only form follows the width.
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (panel: Self, _) in
-            panel.lastContent.map(panel.apply)
-        }
     }
 
     @available(*, unavailable)
@@ -1119,8 +922,6 @@ final class ExtensionSurfacePanelView: UIView {
 
         var arranged: [UIView] = leadingViews
         var keptPills: [String: ExtensionSurfaceStripPill] = [:]
-        // A narrow strip has no room for a pill's free-text line; the drawer it opens has it.
-        let summaryOnly = !AdaptiveWidth.isWide(traitCollection)
         for entry in entries {
             let pill = pills[entry.id] ?? ExtensionSurfaceStripPill()
             let pane = ExtensionPanelPillRole(
@@ -1134,9 +935,7 @@ final class ExtensionSurfacePanelView: UIView {
                 isActive: entry.id == expandedEntryID || pane.inPane,
                 inPane: pane.inPane,
                 placement: placement,
-                palette: palette,
-                pill: pillContent(for: entry, content: content),
-                summaryOnly: summaryOnly
+                palette: palette
             )
             let id = entry.id
             pill.onTap = pane.tapAction { [weak self] in self?.toggle(id) }
@@ -1172,8 +971,7 @@ final class ExtensionSurfacePanelView: UIView {
                 active,
                 themeID: content.themeID,
                 messageQueue: content.messageQueue,
-                sessionLiveTails: content.sessionLiveTails,
-                pendingAction: content.pendingAction
+                sessionLiveTails: content.sessionLiveTails
             )
         } else if let drawer {
             drawer.removeFromSuperview()
@@ -1207,30 +1005,6 @@ final class ExtensionSurfacePanelView: UIView {
         }
         RunLoop.main.add(timer, forMode: .common)
         clock = timer
-    }
-
-    /// A surface's composed pill, unless a card failed: a failure's own words are what the strip
-    /// has to say, and its danger tone stays the strip's tone either way.
-    private func pillContent(
-        for entry: ExtensionSurfaceStripEntry,
-        content: Content
-    ) -> ExtensionSurfacePillContent? {
-        guard entry.hasComposedPill, case .composable(let composable) = entry,
-              let pill = composable.surface.pill else {
-            return nil
-        }
-        let pending = content.pendingAction.flatMap {
-            $0.surfaceId == composable.surface.id ? $0 : nil
-        }
-        return ExtensionSurfacePillContent(
-            pill: pill,
-            context: ExtensionSurfaceCompositeContext(
-                themeID: content.themeID,
-                surface: composable.surface,
-                pending: pending,
-                onAction: actions.sendAction
-            )
-        )
     }
 
     private func setExpanded(_ id: String?) {
@@ -1276,9 +1050,6 @@ final class ExtensionSurfacePanelView: UIView {
                     titleOverride: surface.displayTitle(for: widget)
                 )
             }
-        })
-        result.append(contentsOf: surface.composableSurfaceEntries(in: placement).map {
-            .composable($0)
         })
         if placement == .aboveEditor {
             result.append(contentsOf: content.chatViews.map {

@@ -248,11 +248,10 @@ extension ChatViewController {
         }
     }
 
-    /// The pane hints of one of this session's surfaces, as it holds them now.
-    private func panelHints(_ surfaceId: String) -> ExtensionUISurfacePanelHints? {
-        let layout = connection.extensionSurfaces.surface(for: sessionId).layout
-        if let native = layout.nativeSurfaces[surfaceId] { return native.surface.presentation.panelHints }
-        return layout.composableSurfaces[surfaceId]?.surface.panel
+    /// The pane hints of one of this session's widgets, as it holds them now.
+    private func panelHints(_ surfaceId: String) -> ExtensionPanelHints? {
+        connection.extensionSurfaces.surface(for: sessionId).layout
+            .nativeSurfaces[surfaceId]?.surface.presentation.panelHints
     }
 
     /// Opens a surface's panel pane, or a chat view at `page`, beside this
@@ -266,13 +265,13 @@ extension ChatViewController {
     }
 
     /// A panel's screen: a chat view's page when `id` is one of this chat's
-    /// views (`isChatView`), else the extension surface's panel pane.
+    /// views (`isChatView`), else the widget's panel pane.
     func makePanelScreen(_ id: String, page: String?, closes: Bool) -> UIViewController {
         if isChatView(id), let screen = makeChatViewScreen(id, page: page, closes: closes) { return screen }
         return makeExtensionPanel(id, closes: closes)
     }
 
-    /// The panel pane for a surface of this chat's session. `closes`: it is
+    /// The panel pane for a widget of this chat's session. `closes`: it is
     /// the attached leaf, with Close; a pushed page leaves by Back.
     func makeExtensionPanel(_ surfaceId: String, closes: Bool) -> ExtensionPanelViewController {
         let connection = connection
@@ -283,9 +282,8 @@ extension ChatViewController {
                 surfaceId: surfaceId,
                 actions: extensionDrawerActions(),
                 snapshot: { [weak connection] in
-                    guard let layout = connection?.extensionSurfaces.surface(for: sessionId).layout else { return nil }
-                    if let native = layout.nativeSurfaces[surfaceId] { return .native(native) }
-                    return layout.composableSurfaces[surfaceId].map { .composable($0.surface) }
+                    connection?.extensionSurfaces.surface(for: sessionId).layout
+                        .nativeSurfaces[surfaceId].map(ExtensionPanelSnapshot.init(state:))
                 },
                 session: {
                     switch sessionStore.session(id: sessionId)?.status {

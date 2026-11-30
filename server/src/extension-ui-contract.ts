@@ -1,7 +1,6 @@
 import type {
   AskQuestion,
   ExtensionUINativeSurface,
-  ExtensionUISurface,
   ExtensionUITextSpan,
   ExtensionUINotifyType,
   ExtensionUIWidgetPlacement,
@@ -58,42 +57,6 @@ export const EXTENSION_NATIVE_UI_PROMPT_NATIVE_CAPABILITY = "extension-native-ui
 export const EXTENSION_NATIVE_UI_SURFACE_NATIVE_CAPABILITY =
   "extension-native-ui:v1:surface-native";
 export const EXTENSION_NATIVE_UI_OSC8_LINKS_CAPABILITY = "extension-native-ui:v1:osc8-links";
-/** v2 composites: the client draws `extension_ui_surface` and answers `extension_ui_action`. */
-export const EXTENSION_NATIVE_UI_COMPOSITES_CAPABILITY = "extension-native-ui:v2:composites";
-/**
- * v2 blocks: the client draws a `blocks` section's tree and the composed pill, not just the four
- * closed composites. A client that names only `composites` gets the v1 projection of a surface
- * that uses a tree, because one frame cannot mix the two shapes.
- */
-export const EXTENSION_NATIVE_UI_BLOCKS_CAPABILITY = "extension-native-ui:v2:blocks";
-/**
- * v2 elapsed: the client ticks an `elapsed` node itself, and draws a pill's text at the strip's
- * size (`headline` as a strip pill's title, `caption` as its secondary line). A blocks client
- * without it decodes the node as unsupported, so it is sent each one as static text of the span at
- * send time; it draws a pill's `headline` at a card title's size, so it is sent `caption` instead.
- */
-export const EXTENSION_NATIVE_UI_ELAPSED_CAPABILITY = "extension-native-ui:v2:elapsed";
-/**
- * v2 panel: the client opens a surface in a pane beside the chat. It alone is sent a v2 surface's
- * `panel` hints and a `panel` placement; any other client gets the surface without the hints and
- * placed as `strip`. Implies `blocks` and `elapsed`: a client that names it without them draws
- * what those name.
- */
-export const EXTENSION_NATIVE_UI_PANEL_CAPABILITY = "extension-native-ui:v2:panel";
-/**
- * v2 working: the client draws an `icon` node named `working` as the host's still working mark.
- * Any other tree client is sent the stand-in symbol in its place, since it leaves an icon name it
- * does not know as an empty gap. Implies `panel`: a client that names it without `panel` draws what
- * `panel` names.
- */
-export const EXTENSION_NATIVE_UI_WORKING_CAPABILITY = "extension-native-ui:v2:working";
-/**
- * v2 tiles: the client draws a `tiles` node as the Pinned screen's tiles, each opening its link.
- * Any other tree client is sent each tiles node as a Markdown list of links, since it draws a node
- * kind it does not know as "Unsupported block". Implies `working`: a client that names it without
- * `working` draws what `working` names.
- */
-export const EXTENSION_NATIVE_UI_TILES_CAPABILITY = "extension-native-ui:v2:tiles";
 /**
  * Pane layouts: the client draws a `layout_proposal` as a card. Declared in the same
  * `client_capabilities` list; a socket that has not named it is never sent one.
@@ -104,12 +67,6 @@ export const EXTENSION_NATIVE_UI_SERVER_CAPABILITIES = [
   EXTENSION_NATIVE_UI_PROMPT_NATIVE_CAPABILITY,
   EXTENSION_NATIVE_UI_SURFACE_NATIVE_CAPABILITY,
   EXTENSION_NATIVE_UI_OSC8_LINKS_CAPABILITY,
-  EXTENSION_NATIVE_UI_COMPOSITES_CAPABILITY,
-  EXTENSION_NATIVE_UI_BLOCKS_CAPABILITY,
-  EXTENSION_NATIVE_UI_ELAPSED_CAPABILITY,
-  EXTENSION_NATIVE_UI_PANEL_CAPABILITY,
-  EXTENSION_NATIVE_UI_WORKING_CAPABILITY,
-  EXTENSION_NATIVE_UI_TILES_CAPABILITY,
 ] as const;
 export const EXTENSION_NATIVE_UI_RENDER_NATIVE_CAPABILITIES = [
   EXTENSION_NATIVE_UI_TEXT_FALLBACK_CAPABILITY,
@@ -1021,40 +978,6 @@ export function buildExtensionUISettledMessage(sessionId: string, id: string): S
   return {
     type: "extension_ui_settled",
     id,
-    sessionId,
-  };
-}
-
-export function buildExtensionUISurfaceMessage(
-  sessionId: string,
-  surface: ExtensionUISurface,
-): ServerMessage {
-  return { type: "extension_ui_surface", surface, sessionId };
-}
-
-/**
- * The ids of every surface a client was just handed whole. It ends a subscribe replay, so a client
- * that was away when a surface went drops it: a removal is sent once and never replayed.
- */
-export function buildExtensionUILiveSurfacesMessage(
-  sessionId: string,
-  surfaceIds: string[],
-): ServerMessage {
-  return { type: "extension_ui_live_surfaces", surfaceIds, sessionId };
-}
-
-export function buildExtensionUIPatchMessage(
-  sessionId: string,
-  surfaceId: string,
-  revision: number,
-  change: { patch?: Record<string, unknown>; removed?: boolean },
-): ServerMessage {
-  return {
-    type: "extension_ui_patch",
-    surfaceId,
-    revision,
-    ...(change.patch === undefined ? {} : { patch: change.patch }),
-    ...(change.removed ? { removed: true } : {}),
     sessionId,
   };
 }

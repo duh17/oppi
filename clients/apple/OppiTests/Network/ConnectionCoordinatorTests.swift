@@ -2166,8 +2166,7 @@ struct ConnectionCoordinatorTests {
             capabilities: .init(
                 sessionStream: .init(version: 1),
                 dictationStream: nil,
-                appEventStream: appEvents ? .init(version: 1) : nil,
-                extensionNativeUI: nil
+                appEventStream: appEvents ? .init(version: 1) : nil
             ),
             stats: .init(
                 workspaceCount: 0,

@@ -1,6 +1,4 @@
 import { safeErrorMessage } from "./log-utils.js";
-import type { ExtensionUISurfaceAudience } from "./extension-surface-runtime.js";
-import type { SessionMessageSubscriber } from "./session-surfaces.js";
 import type { EventRing, SequencedMessage } from "./event-ring.js";
 import type { Session, ServerMessage } from "./types.js";
 import { createLogger } from "./logger.js";
@@ -9,6 +7,9 @@ import {
   type ProgramStatusChangeListener,
   type ProgramStatusHost,
 } from "./program-status.js";
+
+/** One client's frame handler. */
+export type SessionMessageSubscriber = (message: ServerMessage) => void;
 
 export interface SessionCatchUpResponse {
   events: ServerMessage[];
@@ -117,12 +118,8 @@ export class SessionBroadcaster {
     };
   }
 
-  /**
-   * Fan one frame out to the session's clients. `audience` names the shape it was built for: a
-   * composable surface frame reaches only the clients that draw that shape, and the frame for the
-   * other shape reaches the rest.
-   */
-  broadcast(key: string, message: ServerMessage, audience?: ExtensionUISurfaceAudience): number {
+  /** Fan one frame out to the session's clients. */
+  broadcast(key: string, message: ServerMessage): number {
     if (SessionBroadcaster.PROGRAM_STATUS_SYNC_TYPES.has(message.type)) {
       this.syncProgramStatus(key);
     }
@@ -130,7 +127,7 @@ export class SessionBroadcaster {
       return this.broadcastDurable(key, message);
     }
 
-    return this.broadcastEphemeral(key, message, audience);
+    return this.broadcastEphemeral(key, message);
   }
 
   markSessionDirty(key: string): void {
@@ -215,11 +212,7 @@ export class SessionBroadcaster {
     return active.subscribers.size;
   }
 
-  private broadcastEphemeral(
-    key: string,
-    message: ServerMessage,
-    audience?: ExtensionUISurfaceAudience,
-  ): number {
+  private broadcastEphemeral(key: string, message: ServerMessage): number {
     const active = this.deps.getActiveSession(key);
     if (!active) {
       return 0;
@@ -244,7 +237,7 @@ export class SessionBroadcaster {
 
     for (const cb of active.subscribers) {
       try {
-        cb(message, audience);
+        cb(message);
       } catch (err) {
         log.error("session_broadcast.subscriber_callback.failed", {
           sessionId: active.session.id,

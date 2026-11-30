@@ -85,29 +85,22 @@ type RuntimeOverride = {
   getPendingUIRequestMessages?: (id: string) => ServerMessage[];
 };
 
-type MockAudience = "v1-projection" | "composites";
-type MockSubscriber = (msg: ServerMessage, audience?: MockAudience) => void;
+type MockSubscriber = (msg: ServerMessage) => void;
 
 function createMockContext(sessions: Session[]): {
   ctx: StreamContext;
   sessionMap: Map<string, Session>;
   subscribers: Map<string, Set<MockSubscriber>>;
   runtimeOverrides: Map<string, RuntimeOverride>;
-  /** Which shape each test socket draws, by connection id. */
-  surfaceAudiences: Map<string, MockAudience>;
-  /** The live surfaces a subscribe replays; the mux decides the shape per socket. */
-  surfaceReplay: ServerMessage[];
-  broadcastTo: (sessionId: string, msg: ServerMessage, audience?: MockAudience) => void;
+  broadcastTo: (sessionId: string, msg: ServerMessage) => void;
 } {
   const sessionMap = new Map(sessions.map((s) => [s.id, s]));
   const subscribers = new Map<string, Set<MockSubscriber>>();
-  const surfaceAudiences = new Map<string, MockAudience>();
-  const surfaceReplay: ServerMessage[] = [];
 
-  const broadcastTo = (sessionId: string, msg: ServerMessage, audience?: MockAudience): void => {
+  const broadcastTo = (sessionId: string, msg: ServerMessage): void => {
     const subs = subscribers.get(sessionId);
     if (subs) {
-      for (const cb of subs) cb(msg, audience);
+      for (const cb of subs) cb(msg);
     }
   };
 
@@ -188,11 +181,6 @@ function createMockContext(sessions: Session[]): {
         return session ? { events: [], currentSeq: 0, session, catchUpComplete: true } : null;
       },
       getPendingUIRequestMessages: () => [],
-      // Composable surfaces: a socket draws the v1 projection until a test says otherwise.
-      surfaceAudience: (_id: string, clientId: string) =>
-        surfaceAudiences.get(clientId) ?? "v1-projection",
-      getSurfaceMessages: () => [...surfaceReplay],
-      forgetSurfaceAudience: vi.fn(),
     } as unknown as StreamContext["sessions"],
     sessionRuntimes,
     ensureSessionContextWindow: (s: Session) => s,
@@ -209,8 +197,6 @@ function createMockContext(sessions: Session[]): {
     sessionMap,
     subscribers,
     runtimeOverrides,
-    surfaceAudiences,
-    surfaceReplay,
     broadcastTo,
   };
 }
@@ -445,55 +431,6 @@ describe("BoundSessionStreamMux", () => {
     await opening;
     expect(ctx.handleClientMessage).not.toHaveBeenCalled();
     expect(ws.sentOfType("connected")).toHaveLength(0);
-  });
-
-  it("replays live surfaces at subscribe and sends each frame only to the shape it was built for", async () => {
-    const session = makeSession("sess-surfaces", "w1");
-    const { ctx, broadcastTo, surfaceAudiences, surfaceReplay } = createMockContext([session]);
-    const projection: ServerMessage = {
-      type: "extension_ui_notification",
-      method: "setWidget",
-      widgetKey: "surface:deploy",
-      widgetLines: ["Deploy running"],
-    };
-    surfaceReplay.push(projection);
-
-    const mux = new BoundSessionStreamMux(ctx);
-    const ws = new FakeWebSocket();
-    await mux.handleWebSocket("w1", session.id, ws as unknown as WebSocket);
-    // A client that subscribes after a plugin published is handed the surface in the shape it
-    // draws: the v1 projection, until it declares composites.
-    // The socket's frames carry the session they belong to.
-    expect(ws.sentOfType("extension_ui_notification")).toEqual([
-      { ...projection, sessionId: session.id },
-    ]);
-    const connId = mux.connectionIdFor(ws as unknown as WebSocket);
-    expect(connId).toBeDefined();
-
-    const surface = {
-      type: "extension_ui_surface",
-      sessionId: session.id,
-      surface: { version: 2, id: "deploy" },
-    } as unknown as ServerMessage;
-    const cleared: ServerMessage = { ...projection, widgetLines: [], sessionId: session.id };
-    broadcastTo(session.id, surface, "composites");
-    broadcastTo(session.id, cleared, "v1-projection");
-    expect(ws.sentOfType("extension_ui_surface")).toEqual([]);
-    expect(ws.sentOfType("extension_ui_notification")).toEqual([
-      { ...projection, sessionId: session.id },
-      cleared,
-    ]);
-
-    // The same socket declares composites, and now gets the surface and not the projection.
-    surfaceAudiences.set(connId as string, "composites");
-    broadcastTo(session.id, surface, "composites");
-    broadcastTo(session.id, cleared, "v1-projection");
-    expect(ws.sentOfType("extension_ui_surface")).toEqual([surface]);
-    expect(ws.sentOfType("extension_ui_notification")).toEqual([
-      { ...projection, sessionId: session.id },
-      cleared,
-    ]);
-    ws.close();
   });
 
   it("closes workspace streams for a session in another workspace", async () => {
@@ -762,6 +699,30 @@ describe("BoundSessionStreamMux", () => {
 
     expect(ctx.handleClientMessage).not.toHaveBeenCalled();
     expect(ws.sent).toEqual([expected]);
+  });
+
+  it("answers nothing to a panel tap from an app that still draws panels", async () => {
+    const session = makeSession("sess-bound", "w1");
+    const { ctx } = createMockContext([session]);
+    const mux = new BoundSessionStreamMux(ctx);
+    const ws = new FakeWebSocket();
+    await mux.handleWebSocket("w1", "sess-bound", ws as unknown as WebSocket);
+    await drain();
+
+    ws.sent.length = 0;
+    const tap = {
+      type: "extension_ui_action",
+      surfaceId: "background-jobs",
+      compositeId: "jobs",
+      actionId: "stop",
+      revision: 3,
+      requestId: "req-tap",
+    };
+    ws.emit("message", Buffer.from(JSON.stringify(tap)), false);
+    await drain();
+
+    expect(ctx.handleClientMessage).not.toHaveBeenCalled();
+    expect(ws.sent).toEqual([]);
   });
 
   it("serializes commands that arrive while an earlier stream command is in flight", async () => {

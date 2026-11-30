@@ -194,11 +194,6 @@
       "budget": 2060,
       "owner": "server telemetry",
       "reason": "Declared-once event catalog that generates the Swift twin; keep one file. The name-tag rules and review groups moved to their own files. Raised from 1700 for the live-stream, chart, embed and dictation-interruption events, from 1800 for the temporary app.feature_open event and its feature list, and from 1830 for the temporary app.chart_draw event and its five tags, which go once the engine is cut or kept; the next split candidate is the tag vocabulary (TAGS)."
-    },
-    "server/src/types/protocol.ts": {
-      "budget": 1510,
-      "owner": "protocol type modules",
-      "reason": "The ServerMessage, ClientMessage and AppEventMessage unions in one file; a move-only split by message family later."
     }
   }
 }

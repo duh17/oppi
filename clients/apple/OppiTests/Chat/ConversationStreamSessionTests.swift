@@ -917,20 +917,15 @@ struct ConversationStreamSessionTests {
         await harness.finish()
     }
 
-    /// A subagent tool row's details name a child conversation; while a drawer lists children,
-    /// its live tail streams on the parent's socket apart from the parent's own replica. The
-    /// call already returned, so the tail is not inline.
-    @Test func followsAReturnedChildsLiveTailWhileADrawerShowsItAcrossAReconnect() async throws {
+    /// A subagent tool call that still runs names a child conversation: its live tail streams on
+    /// the parent's socket apart from the parent's own replica, under the call's row, and the
+    /// child attaches again after a reconnect.
+    @Test func followsAWaitedChildsLiveTailAcrossAReconnect() async throws {
         let harness = Harness()
         await harness.connect()
-        harness.manager.followsReturnedChildren = true
         let own = try await harness.attach(1)
         harness.yield(.commandResult(command: "attach", requestId: own.requestId, success: true, data: nil, error: nil))
-        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [
-            Wire.user(1, "Delegate"),
-            Wire.assistant(2, [Wire.toolCall("call-s", "subagent", ["action": "spawn"])]),
-            Wire.toolResult(3, callId: "call-s", output: "Started kid", details: Wire.child(9, "child-session")),
-        ], docs: [:])))
+        harness.frame(Self.parentWithChild)
         #expect(await harness.waitForRows(["1", "call-s"]))
         let tailAttach = try await harness.attach(2)
         #expect(tailAttach.conversationId == 9 && tailAttach.mode == .live && tailAttach.afterEntryId == nil)
@@ -942,7 +937,7 @@ struct ConversationStreamSessionTests {
             harness.manager.childTails["child-session"]?.lines.map(\.text) == ["Reading files", "found two"]
         })
         #expect(harness.manager.childTails["child-session"]?.reference.toolCallId == "call-s")
-        #expect(harness.manager.inlineChildTails.isEmpty)
+        #expect(harness.manager.inlineChildTails["call-s"]?.lines.map(\.text) == ["Reading files", "found two"])
         harness.frame(.update(.init(conversationId: 9, docs: ["pi.live": [
             .append([.key("generation"), .key("message"), .key("content"), .index(0), .key("text")], "\nand a third"),
         ]])))
@@ -956,7 +951,7 @@ struct ConversationStreamSessionTests {
         // A reconnect resumes the parent and attaches the child again, which snapshots.
         harness.yield(.connected(session: harness.session))
         let resumed = try await harness.attach(3)
-        #expect(resumed.conversationId == 7 && resumed.afterEntryId == 3)
+        #expect(resumed.conversationId == 7 && resumed.afterEntryId == 2)
         let again = try await harness.attach(4)
         #expect(again.conversationId == 9 && again.mode == .live)
         harness.frame(.snapshot(.init(conversationId: 9, head: 0, hasOlder: false, entries: [], docs: [
@@ -978,14 +973,12 @@ struct ConversationStreamSessionTests {
     @Test func childTailsNeverDriveTheSessionsRunStateOrQueue() async throws {
         let harness = Harness()
         await harness.connect()
-        harness.manager.followsReturnedChildren = true
         let own = try await harness.attach(1)
         harness.yield(.commandResult(command: "attach", requestId: own.requestId, success: true, data: nil, error: nil))
         harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [
             Wire.user(1, "Delegate"),
-            Wire.assistant(2, [Wire.toolCall("call-s", "subagent", ["action": "spawn"])]),
-            Wire.toolResult(3, callId: "call-s", output: "Started kid", details: Wire.child(9, "child-session")),
-        ], docs: ["pi.inbox": Wire.queue()])))
+            Wire.assistant(2, [Wire.toolCall("call-s", "subagent", ["action": "spawn", "wait": true])]),
+        ], docs: ["pi.inbox": Wire.queue(), "pi.live": Wire.waiting(on: [("call-s", 9, "child-session")])])))
         #expect(await harness.waitForRows(["1", "call-s"]))
         let tailAttach = try await harness.attach(2)
         #expect(tailAttach.conversationId == 9 && tailAttach.mode == .live)
@@ -1011,19 +1004,19 @@ struct ConversationStreamSessionTests {
     @Test func followsTheNewestChildrenAndKeepsTheSessionWhenATailIsRefused() async throws {
         let harness = Harness()
         await harness.connect()
-        harness.manager.followsReturnedChildren = true
         _ = try await harness.attach(1)
         let max = ChatSessionManager.maxChildTails
-        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: (1 ... max + 1).map { index in
-            Wire.toolResult(index, callId: "call-\(index)", output: "ok", details: Wire.child(100 + index, "child-\(index)"))
-        }, docs: [:])))
+        let waited = (1 ... max + 1).map { ("call-\($0)", 100 + $0, "child-\($0)") }
+        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [], docs: [
+            "pi.live": Wire.waiting(on: waited),
+        ])))
         #expect(await waitForMainActorCondition { harness.attaches.count == 1 + max })
         let followed = harness.attaches.dropFirst().compactMap(\.conversationId)
         #expect(Set(followed) == Set((2 ... max + 1).map { 100 + $0 }))
 
         // A newer child: the oldest followed one is detached.
-        harness.frame(.update(.init(conversationId: 7, entries: [
-            Wire.toolResult(20, callId: "call-20", output: "ok", details: Wire.child(120, "child-20")),
+        harness.frame(.update(.init(conversationId: 7, docs: [
+            "pi.live": [.replace(Wire.waiting(on: waited + [("call-20", 120, "child-20")]))],
         ])))
         #expect(await waitForMainActorCondition { harness.detaches.map(\.conversationId) == [102] })
         #expect(harness.attaches.last?.conversationId == 120)
@@ -1047,7 +1040,6 @@ struct ConversationStreamSessionTests {
     @Test func aDetachedChildsLateSnapshotNeverReplacesTheSessionsReplica() async throws {
         let harness = Harness()
         await harness.connect()
-        harness.manager.followsReturnedChildren = true
         _ = try await harness.attach(1)
         harness.frame(Self.parentWithChild)
         _ = try await harness.attach(2)
@@ -1092,9 +1084,8 @@ struct ConversationStreamSessionTests {
         await harness.finish()
     }
 
-    /// A child the parent waits on (its spawn call still runs) streams with no drawer open and
-    /// shows under that call's row. Once the call returns, its tail leaves the timeline and it
-    /// streams only while a drawer could list it.
+    /// A child the parent waits on (its spawn call still runs) streams and shows under that call's
+    /// row. Once the call returns, its tail leaves the timeline and it stops streaming.
     @Test func aChildTheParentWaitsOnShowsInlineUntilItsCallReturns() async throws {
         let harness = Harness()
         await harness.connect()
@@ -1116,7 +1107,7 @@ struct ConversationStreamSessionTests {
         })
         #expect(harness.manager.childTails["child-session"] != nil)
 
-        // The call returns: no inline tail, and with no drawer open the child is detached.
+        // The call returns: no inline tail, and the child is detached.
         harness.frame(.update(.init(
             conversationId: 7,
             entries: [Wire.toolResult(3, callId: "call-s", output: "done", details: Wire.child(9, "child-session"))],
@@ -1125,32 +1116,16 @@ struct ConversationStreamSessionTests {
         #expect(await waitForMainActorCondition { harness.detaches.map(\.conversationId) == [9] })
         #expect(harness.manager.inlineChildTails.isEmpty)
         #expect(harness.manager.childTails.isEmpty)
-
-        // A drawer opens: the child streams again for it, still not inline.
-        harness.manager.followsReturnedChildren = true
-        let again = try await harness.attach(3)
-        #expect(again.conversationId == 9 && again.mode == .live)
-        harness.frame(.snapshot(.init(conversationId: 9, head: 0, hasOlder: false, entries: [], docs: [
-            "pi.live": Wire.live(text: "Writing the report"),
-        ])))
-        #expect(await waitForMainActorCondition {
-            harness.manager.childTails["child-session"]?.lines.map(\.text) == ["Writing the report"]
-        })
-        #expect(harness.manager.inlineChildTails.isEmpty)
-
-        // The drawer closes: the child stops streaming.
-        harness.manager.followsReturnedChildren = false
-        #expect(await waitForMainActorCondition { harness.detaches.map(\.conversationId) == [9, 9] })
-        #expect(harness.manager.childTails.isEmpty)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { harness.attaches.count == 2 })
         await harness.finish()
     }
 
+    /// A parent waiting on its spawn call, which names child conversation 9.
     private static let parentWithChild = ConversationStreamServerMessage.snapshot(.init(
         conversationId: 7, head: 0, hasOlder: false, entries: [
             Wire.user(1, "Delegate"),
-            Wire.assistant(2, [Wire.toolCall("call-s", "subagent", ["action": "spawn"])]),
-            Wire.toolResult(3, callId: "call-s", output: "ok", details: Wire.child(9, "child-session")),
-        ], docs: [:]
+            Wire.assistant(2, [Wire.toolCall("call-s", "subagent", ["action": "spawn", "wait": true])]),
+        ], docs: ["pi.live": Wire.waiting(on: [("call-s", 9, "child-session")])]
     ))
 
     /// A script's calls are cells of its own row while it runs, become the landed result's
@@ -1270,15 +1245,14 @@ struct ConversationChildTailPerfTests {
         let children = ChatSessionManager.maxChildTails
         let harness = Harness()
         await harness.connect()
-        harness.manager.followsReturnedChildren = true
         _ = try await harness.attach(1)
-        var entries: [ConversationEntryView] = []
-        for index in 0..<children {
-            let call = "call-\(index)"
-            entries.append(Wire.assistant(index * 2 + 1, [Wire.toolCall(call, "subagent", ["action": "spawn"])]))
-            entries.append(Wire.toolResult(index * 2 + 2, callId: call, output: "ok", details: Wire.child(100 + index, "child-\(index)")))
+        let waited = (0..<children).map { ("call-\($0)", 100 + $0, "child-\($0)") }
+        let entries = waited.enumerated().map { index, child in
+            Wire.assistant(index + 1, [Wire.toolCall(child.0, "subagent", ["action": "spawn", "wait": true])])
         }
-        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: entries, docs: [:])))
+        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: entries, docs: [
+            "pi.live": Wire.waiting(on: waited),
+        ])))
         #expect(await waitForMainActorCondition { harness.attaches.count == 1 + children })
         for index in 0..<children {
             harness.frame(.snapshot(.init(conversationId: 100 + index, head: 0, hasOlder: false, entries: [], docs: [
@@ -1443,6 +1417,14 @@ enum Wire {
     /// Tool details that name a child conversation, as `subagent`'s do.
     static func child(_ conversationId: Int, _ sessionId: String) -> JSONValue {
         ["name": "kid", "conversationId": .number(Double(conversationId)), "sessionId": .string(sessionId)]
+    }
+
+    /// `pi.live` while the parent waits on running `subagent` calls, each naming its child
+    /// (call id, conversation id, session id). No `run`: the parent's own state stays idle.
+    static func waiting(on children: [(String, Int, String)]) -> JSONValue {
+        ["tools": .array(children.map { callId, conversationId, sessionId in
+            ["callId": .string(callId), "name": "subagent", "status": "running", "details": child(conversationId, sessionId)]
+        })]
     }
 
     static func text(_ text: String) -> JSONValue { ["type": "text", "text": .string(text)] }

@@ -31,7 +31,7 @@ Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI
 Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)). These pages cover what Oppi adds:
 
 - [Extensions in Oppi](extensions/index.md): what loads, tool output, and making an extension work on a phone
-- [Native UI](extensions/native-ui.md): prompts, widgets, and panels
+- [Native UI](extensions/native-ui.md): prompts and Pi widgets
 - [Attachments](extensions/attachments.md): images, audio, video, and Markdown embeds
 - [Plugins](extensions/plugins.md): extensions for durable sessions
 - [Data sources](extensions/data-sources.md): live data a plugin offers to charts, tables, and maps

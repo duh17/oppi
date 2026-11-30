@@ -81,8 +81,6 @@ extension ChatViewController {
         } else {
             model.expandedExtensionDrawerPlacements.remove(placement)
         }
-        // Children whose call returned stream only while a drawer could list them.
-        sessionManager.followsReturnedChildren = model.extensionDrawerExpanded
         if expanded {
             model.reviewCommentDrawerExpanded = false
             model.nowPlayingDrawerExpanded = false

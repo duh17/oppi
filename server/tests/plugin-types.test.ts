@@ -80,10 +80,8 @@ describe("oppi/v1 published types", () => {
     files["guide-chat-view.ts"] = /### Chat views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
-      'import { chat, defineView, definePlugin, serverMenu, surface } from "oppi/v1";',
+      'import { chat, defineView, definePlugin, serverMenu } from "oppi/v1";',
       'import { str } from "oppi/v1/schema";',
-      "// @ts-expect-error a surface needs a view",
-      'surface<{ n: number }>({ id: "x", title: "X" });',
       "// @ts-expect-error a string schema takes options, not a number",
       "str(1);",
       "// @ts-expect-error a page reads what load answers",

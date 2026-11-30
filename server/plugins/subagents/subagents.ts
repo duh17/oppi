@@ -400,7 +400,7 @@ export interface SubagentGroups {
 /**
  * One child's place in the pill: Needs You (the oldest question or failure first), Working (the
  * oldest run first), Recent (the newest finished), and Earlier (the rest). Both the version 1
- * widget and the composable surface order their rows by this, so the two never disagree.
+ * widget and the chat view order their rows by this, so the two never disagree.
  */
 export function subagentGroups(subagents: Subagent[]): SubagentGroups {
   const oldestFirst = (a: Subagent, b: Subagent): number =>

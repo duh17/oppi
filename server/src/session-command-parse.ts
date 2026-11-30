@@ -142,12 +142,6 @@ function validateKnownCommand(type: string, command: Record<string, unknown>): v
     case "extension_ui_response":
       readRequiredString(command.id, "id");
       return;
-    case "extension_ui_action":
-      readRequiredString(command.surfaceId, "surfaceId");
-      readRequiredString(command.compositeId, "compositeId");
-      readRequiredString(command.actionId, "actionId");
-      readRequiredNumber(command.revision, "revision");
-      return;
     case "client_capabilities":
       readCapabilities(command.capabilities);
       return;

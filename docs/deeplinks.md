@@ -14,7 +14,7 @@
 | `oppi://files?workspace=<id>[&path=<folder>]` | The file browser. `oppi://files?host=1[&path=~/<folder>]` opens the server's home folder. |
 | `oppi://git?workspace=<id>[&worktree=<id>]` | The workspace's Git panel |
 | `oppi://git/commit/<sha>?workspace=<id>` | One commit |
-| `oppi://panel?session=<id>&id=<surface id>` | A session's chat with an extension's [panel](extensions/native-ui.md#panel-panes) beside it |
+| `oppi://panel?session=<id>&id=<view or widget id>` | A session's chat with one of its [chat views](extensions/plugins.md#chat-views) or [widgets](extensions/native-ui.md#widget-panes) beside it |
 | `oppi://read?session=<id>&url=<internal URL>` | A session's chat with one of its internal URLs, such as a background job's `proc://bash-3`, beside it |
 | `oppi://browser?url=<percent-encoded URL>` | A web page pane. `http` or `https` only, at most 2 KiB, not a loopback host. |
 | `oppi://stream/<name>` | A [live stream](live-streams.md) of the server, in its viewer |
