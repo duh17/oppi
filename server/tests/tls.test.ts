@@ -1,5 +1,5 @@
-import { execFile, execSync } from "node:child_process";
-import { createHash, X509Certificate } from "node:crypto";
+import { execFile, execFileSync, execSync } from "node:child_process";
+import { createHash, createPrivateKey, X509Certificate } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -9,6 +9,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -1168,29 +1169,86 @@ describe("prepareTlsForServer", () => {
       "openssl executable is unavailable",
     ),
   )("self-signed generation (requires openssl)", () => {
-    it("generates cert material in dataDir", () => {
+    it("generates an ECDSA P-256 CA and leaf signed with SHA-256 under dataDir", () => {
       const config = makeConfig({ tls: { mode: "self-signed" }, dataDir: tmpDir });
-      const result = prepareTlsForServer(config, tmpDir);
+      const result = prepareTlsForServer(config, tmpDir, {
+        additionalHosts: ["myhost.example.com", "192.0.2.42"],
+      });
+      const selfSignedDir = join(tmpDir, "tls", "self-signed");
+      expect(result).toMatchObject({
+        mode: "self-signed",
+        enabled: true,
+        certPath: join(selfSignedDir, "server.crt"),
+        keyPath: join(selfSignedDir, "server.key"),
+        caPath: join(selfSignedDir, "ca.crt"),
+      });
+      const caKeyPath = join(selfSignedDir, "ca.key");
+      const leaf = new X509Certificate(readFileSync(result.certPath!));
+      const ca = new X509Certificate(readFileSync(result.caPath!));
 
-      expect(result.mode).toBe("self-signed");
-      expect(result.enabled).toBe(true);
-      expect(result.certPath).toBeDefined();
-      expect(result.keyPath).toBeDefined();
-      expect(result.caPath).toBeDefined();
-      expect(existsSync(result.certPath!)).toBe(true);
-      expect(existsSync(result.keyPath!)).toBe(true);
-      expect(existsSync(result.caPath!)).toBe(true);
+      const certText = (path: string) =>
+        execFileSync("openssl", ["x509", "-in", path, "-noout", "-text"], { encoding: "utf8" });
+      for (const [cert, path] of [
+        [leaf, result.certPath!],
+        [ca, result.caPath!],
+      ] as const) {
+        expect(cert.publicKey.asymmetricKeyType).toBe("ec");
+        expect(cert.publicKey.asymmetricKeyDetails?.namedCurve).toBe("prime256v1");
+        expect(certText(path)).toContain("Signature Algorithm: ecdsa-with-SHA256");
+      }
+
+      // The CA signed the leaf, and each certificate carries its own key.
+      expect(leaf.ca).toBe(false);
+      expect(leaf.checkIssued(ca)).toBe(true);
+      expect(leaf.verify(ca.publicKey)).toBe(true);
+      expect(leaf.checkPrivateKey(createPrivateKey(readFileSync(result.keyPath!)))).toBe(true);
+      expect(ca.checkPrivateKey(createPrivateKey(readFileSync(caKeyPath)))).toBe(true);
+
+      // A TLS server certificate for loopback plus the requested hosts.
+      expect(leaf.keyUsage).toEqual(["1.3.6.1.5.5.7.3.1"]);
+      expect(certText(result.certPath!)).toMatch(/Key Usage: critical\n\s*Digital Signature\n/);
+      const sans = (leaf.subjectAltName ?? "").split(", ");
+      expect(sans).toEqual(
+        expect.arrayContaining([
+          "DNS:localhost",
+          "DNS:myhost.example.com",
+          "IP Address:127.0.0.1",
+          "IP Address:192.0.2.42",
+        ]),
+      );
+      expect(leaf.checkIP("::1")).toBe("::1");
+
+      const dayMs = 24 * 60 * 60 * 1000;
+      const validityDays = (cert: X509Certificate) =>
+        (Date.parse(cert.validTo) - Date.parse(cert.validFrom)) / dayMs;
+      expect(validityDays(leaf)).toBe(825);
+      expect(validityDays(ca)).toBe(3650);
+
+      const mode = (path: string) => statSync(path).mode & 0o777;
+      expect(mode(result.keyPath!)).toBe(0o600);
+      expect(mode(caKeyPath)).toBe(0o600);
+      expect(mode(result.certPath!)).toBe(0o644);
+      expect(mode(result.caPath!)).toBe(0o644);
     });
 
-    it("produces a cert with valid fingerprint and future expiry", () => {
+    it("keeps an earlier release's RSA material, so paired devices keep their pin", () => {
       const config = makeConfig({ tls: { mode: "self-signed" }, dataDir: tmpDir });
-      const result = prepareTlsForServer(config, tmpDir);
+      const { certPath, keyPath, caPath } = resolveTlsConfig(config, tmpDir);
+      mkdirSync(dirname(certPath!), { recursive: true });
+      generateLeafCertificate(certPath!, keyPath!, { dnsSans: ["localhost"] });
+      // Reuse depends only on all three files being present.
+      writeFileSync(caPath!, readFileSync(certPath!));
+      const pin = readCertificateFingerprint(certPath!);
+      const key = readFileSync(keyPath!, "utf8");
 
-      const fp = readCertificateFingerprint(result.certPath!);
-      expect(fp).toMatch(/^sha256:/);
+      // A host the certificate does not cover does not regenerate it either.
+      const result = prepareTlsForServer(config, tmpDir, { additionalHosts: ["192.0.2.42"] });
 
-      const expiryMs = readCertificateExpiryMs(result.certPath!);
-      expect(expiryMs).toBeGreaterThan(Date.now());
+      expect(readCertificateFingerprint(result.certPath!)).toBe(pin);
+      expect(readFileSync(result.keyPath!, "utf8")).toBe(key);
+      expect(new X509Certificate(readFileSync(result.certPath!)).publicKey.asymmetricKeyType).toBe(
+        "rsa",
+      );
     });
 
     it("skips generation when material already exists", () => {

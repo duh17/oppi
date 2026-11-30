@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Security
 @testable import Oppi
 
 @Suite("TLSPinning")
@@ -45,6 +46,56 @@ struct TLSPinningTests {
         #expect(Data().sha256Fingerprint == "sha256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU")
     }
 
+    /// A leaf made the way `tls.mode=self-signed` makes one (ECDSA P-256 key,
+    /// ecdsa-with-SHA256 signature from its P-256 local CA, loopback SANs), and
+    /// the pin the server's `readCertificateFingerprint` puts in an invite for it.
+    private static let ecdsaSelfSignedLeafDER =
+        "MIIBhDCCASmgAwIBAgIUGhjBoxMnqXAY0EG4GVAjPREjkvwwCgYIKoZIzj0EAwIwGDEWMBQGA1UEAwwNb3BwaS1sb2NhbC1jYTAeFw0yNjExMzAwMDQ2MTJaFw0yOTAzMDQwMDQ2MTJaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDAied65Ol4lVXM2GIWaSZ7amkoyFbcyw7QJyGzoRBFCyt+okvumgFl9lmpZPT7Q2wzrurvQ7xHLMgL14coeR7WjVTBTMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAsBgNVHREEJTAjgglsb2NhbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoZIzj0EAwIDSQAwRgIhALH3a9mZV68NApb2t7+fQlT/JZzpqdal58HhF6xal5rSAiEArPPvpupzC4Bak8XHVzHUPDLCv6ozWL5asbsHIB/mD8s="
+    private static let ecdsaSelfSignedLeafPin = "sha256:uJ01QUgjK9rBAzXGPgYI_J0cjrvQiie_kHwoBqilAKw"
+
+    @Test("a pinned ECDSA P-256 self-signed leaf is trusted, and only under its own pin")
+    func pinnedECDSASelfSignedLeafIsTrusted() throws {
+        let der = try #require(Data(base64Encoded: Self.ecdsaSelfSignedLeafDER))
+        let certificate = try #require(SecCertificateCreateWithData(nil, der as CFData))
+        let key = try #require(SecCertificateCopyKey(certificate))
+        let attributes = try #require(SecKeyCopyAttributes(key) as? [CFString: Any])
+        #expect(attributes[kSecAttrKeyType] as? String == kSecAttrKeyTypeECSECPrimeRandom as String)
+        #expect(attributes[kSecAttrKeySizeInBits] as? Int == 256)
+
+        var trust: SecTrust?
+        #expect(SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, nil), &trust) == errSecSuccess)
+        let serverTrust = try #require(trust)
+
+        let pinned = Self.serverTrustOutcome(pin: Self.ecdsaSelfSignedLeafPin, trust: serverTrust)
+        #expect(pinned.disposition == .useCredential)
+        #expect(pinned.hasCredential)
+
+        let otherPin = Self.serverTrustOutcome(pin: Data().sha256Fingerprint, trust: serverTrust)
+        #expect(otherPin.disposition == .cancelAuthenticationChallenge)
+        #expect(!otherPin.hasCredential)
+    }
+
+    /// Runs one server-trust challenge from a LAN address through the delegate.
+    private static func serverTrustOutcome(
+        pin: String,
+        trust: SecTrust
+    ) -> (disposition: URLSession.AuthChallengeDisposition?, hasCredential: Bool) {
+        let delegate = PinnedServerTrustDelegate(pinnedLeafFingerprint: pin)
+        let challenge = URLAuthenticationChallenge(
+            protectionSpace: ServerTrustProtectionSpace(host: "192.168.1.20", trust: trust),
+            proposedCredential: nil,
+            previousFailureCount: 0,
+            failureResponse: nil,
+            error: nil,
+            sender: UnusedChallengeSender()
+        )
+        let capture = ChallengeOutcomeCapture()
+        delegate.urlSession(URLSession.shared, didReceive: challenge) { disposition, credential in
+            capture.record(disposition, hasCredential: credential != nil)
+        }
+        return capture.outcome
+    }
+
     @Test("public CA fallback is allowed for Tailscale hostnames")
     func publicCAFallbackAllowedForTailscaleHosts() {
         #expect(PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "mac-studio.tail123.ts.net"))
@@ -66,5 +117,49 @@ struct TLSPinningTests {
         #expect(PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "example.com"))
         #expect(PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "evil-ts.net.example.com"))
         #expect(!ServerTLSTrustPolicy.isTailscaleHostname("evil-ts.net.example.com"))
+    }
+}
+
+/// URLSession's server-trust protection space, which a test cannot build directly.
+private final class ServerTrustProtectionSpace: URLProtectionSpace, @unchecked Sendable {
+    private let trust: SecTrust
+
+    init(host: String, trust: SecTrust) {
+        self.trust = trust
+        super.init(
+            host: host,
+            port: 7749,
+            protocol: NSURLProtectionSpaceHTTPS,
+            realm: nil,
+            authenticationMethod: NSURLAuthenticationMethodServerTrust
+        )
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var serverTrust: SecTrust? { trust }
+}
+
+/// The delegate answers through its completion handler, never the sender.
+private final class UnusedChallengeSender: NSObject, URLAuthenticationChallengeSender {
+    func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+    func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+    func cancel(_ challenge: URLAuthenticationChallenge) {}
+}
+
+private final class ChallengeOutcomeCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var disposition: URLSession.AuthChallengeDisposition?
+    private var hasCredential = false
+
+    var outcome: (disposition: URLSession.AuthChallengeDisposition?, hasCredential: Bool) {
+        lock.withLock { (disposition, hasCredential) }
+    }
+
+    func record(_ disposition: URLSession.AuthChallengeDisposition, hasCredential: Bool) {
+        lock.withLock {
+            self.disposition = disposition
+            self.hasCredential = hasCredential
+        }
     }
 }

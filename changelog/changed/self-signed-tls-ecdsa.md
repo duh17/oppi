@@ -1,0 +1,1 @@
+- **Server:** `tls.mode=self-signed` now generates an ECDSA P-256 local CA and server certificate instead of RSA-2048. An existing certificate stays in use, so paired devices keep connecting without pairing again. To move an existing install to the new key, delete the `tls/self-signed` folder in the data folder, restart the server, and pair each device again.

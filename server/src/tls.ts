@@ -358,6 +358,10 @@ function ensureSelfSignedMaterial(resolved: ResolvedTlsConfig, additionalHosts: 
     serialPath: join(caDir, "ca.srl"),
   };
 
+  // Complete material is reused whatever its key type. The app pins the leaf
+  // certificate's SHA-256, so regenerating would force every paired device to
+  // pair again; an install whose earlier release generated RSA keeps it until
+  // a file goes missing.
   const hasAllMaterial =
     existsSync(paths.certPath) && existsSync(paths.keyPath) && existsSync(paths.caPath);
 
@@ -396,7 +400,7 @@ function ensureSelfSignedMaterial(resolved: ResolvedTlsConfig, additionalHosts: 
     const sans = collectSubjectAltNames(additionalHosts);
     writeFileSync(opensslConfigPath, renderOpenSslConfig(sans), { mode: 0o600 });
 
-    runOpenSsl(["genrsa", "-out", paths.caKeyPath, "2048"]);
+    generateP256Key(paths.caKeyPath);
     runOpenSsl([
       "req",
       "-x509",
@@ -413,7 +417,7 @@ function ensureSelfSignedMaterial(resolved: ResolvedTlsConfig, additionalHosts: 
       paths.caPath,
     ]);
 
-    runOpenSsl(["genrsa", "-out", paths.keyPath, "2048"]);
+    generateP256Key(paths.keyPath);
     runOpenSsl([
       "req",
       "-new",
@@ -964,6 +968,26 @@ function ensureOpenSslAvailable(): void {
   }
 }
 
+/**
+ * ECDSA P-256 private key with the curve encoded by name, which TLS peers
+ * require. `ecparam` takes these flags on OpenSSL and on macOS's LibreSSL
+ * alike; `-sha256` on the signing commands makes the signatures
+ * ecdsa-with-SHA256.
+ */
+function generateP256Key(keyPath: string): void {
+  runOpenSsl([
+    "ecparam",
+    "-name",
+    "prime256v1",
+    "-param_enc",
+    "named_curve",
+    "-genkey",
+    "-noout",
+    "-out",
+    keyPath,
+  ]);
+}
+
 function runOpenSsl(args: string[]): void {
   try {
     execFileSync("openssl", args, {
@@ -1039,7 +1063,6 @@ export function renderOpenSslConfig(sans: { dns: string[]; ips: string[] }): str
 
   return [
     "[ req ]",
-    "default_bits = 2048",
     "prompt = no",
     "default_md = sha256",
     "distinguished_name = dn",
@@ -1049,7 +1072,8 @@ export function renderOpenSslConfig(sans: { dns: string[]; ips: string[] }): str
     `CN = ${commonName}`,
     "",
     "[ v3_req ]",
-    "keyUsage = critical, digitalSignature, keyEncipherment",
+    // An EC leaf signs the handshake and never enciphers keys (RFC 5480 §3).
+    "keyUsage = critical, digitalSignature",
     "extendedKeyUsage = serverAuth",
     "subjectAltName = @alt_names",
     "",
