@@ -8,8 +8,8 @@ import { isAbsolute, normalize, relative as relativePath } from "node:path";
 import { sessionWorkRoot } from "./session-work-root.js";
 import { plainRelativePath } from "./storage/pins-store.js";
 import { hasUrlScheme } from "./tool-mutations.js";
-import type { OppiLiveStreams } from "./durable-extension-api.js";
 import type { DurableHarness, SessionHost } from "./durable-harness.js";
+import type { LiveStreams } from "./live-streams/live-streams.js";
 import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { DurableThreadsDeps } from "./durable-threads.js";
 import type { LiveVoiceSpeech } from "./live-voice-speech.js";
@@ -34,8 +34,11 @@ export interface DurableHarnessOwner {
   notifyPort: () => SessionNotifyPort | null;
   liveVoiceSpeech: () => LiveVoiceSpeech | null;
   /** The server's live streams, what `oppiHost().liveStreams(env)` publishes into. */
-  liveStreams: () => OppiLiveStreams | null;
+  liveStreams: () => ServerLiveStreams | null;
 }
+
+/** What plugins reach of the server's live streams: a publish says who made it. */
+export type ServerLiveStreams = Pick<LiveStreams, "publish" | "viewers">;
 
 /**
  * A Session's changed files as paths inside its working folder `root`: a relative path as the
@@ -136,10 +139,10 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
     },
     // Frozen: every plugin gets this one object, so none can replace a method under the others.
     liveStreams: Object.freeze({
-      publish: async (name: string) => {
+      publish: async (name: string, sessionId: string | undefined) => {
         const streams = owner.liveStreams();
         if (!streams) throw new Error("This Oppi server has no live streams");
-        return streams.publish(name);
+        return streams.publish(name, { kind: "plugin", ...(sessionId ? { sessionId } : {}) });
       },
       viewers: (name: string) => owner.liveStreams()?.viewers(name) ?? 0,
     }),

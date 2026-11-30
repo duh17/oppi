@@ -21,6 +21,10 @@
  *   tools that name streams per run leave nothing behind. A stream `oppi stream add` made stays.
  * - A local program reads a stream as FLV (`read`, `GET /media/v1/streams/{name}/flv` on the
  *   owner's socket only); the owner's list counts these readers apart from `viewers`.
+ * - Every list says who started each stream (`origin`) and, while live, its publish
+ *   (`publisher`), so the owner always knows what the Mac streams: the owner, a session (whose
+ *   `oppi stream add` or `show` named it), or a plugin. A publish whose starter names a session
+ *   calls `publishStarted`, which sends the owner a push once per session and stream.
  */
 import type { WebSocket } from "ws";
 import { isRecord } from "../json-shape.js";
@@ -37,6 +41,7 @@ import type {
   LiveStreamCreateResponse,
   LiveStreamIngestStatus,
   LiveStreamListResponse,
+  LiveStreamOrigin,
   LiveStreamOwnerSummary,
   LiveStreamPauseResponse,
   LiveStreamSummary,
@@ -49,6 +54,7 @@ import {
   LiveStreamStore,
   newLiveStream,
   type StoredLiveStream,
+  type StreamOrigin,
 } from "./store.js";
 
 const log = createLogger({ base: { component: "live_streams" } });
@@ -60,11 +66,38 @@ const PING_INTERVAL_MS = 30_000;
 export const PLUGIN_STREAM_IDLE_MS = 10 * 60_000;
 /** How often plugin streams are checked; one goes up to this much past its idle time. */
 const PLUGIN_STREAM_SWEEP_MS = 60_000;
+/**
+ * How long a show's claim waits for a publish: one made while the stream is not live, or one
+ * whose publish ended, lapses after this long without the next. A producer's reconnect stays the
+ * showing session's; a later publish by someone else is not.
+ */
+export const SHOW_CLAIM_IDLE_MS = 60_000;
+
+/** An origin that names a session: the ones a publish start tells the owner about. */
+export interface SessionStreamOrigin {
+  kind: "session" | "plugin";
+  sessionId: string;
+}
+
+/** A session's `oppi stream show`: it takes the stream's publish now, or the next to start. */
+interface ShowClaim {
+  origin: StreamOrigin;
+  /** Since when the stream had no publish for it; undefined while one runs. */
+  idleSince?: number;
+}
 
 /** A stream a plugin's publish added: in memory only. */
 interface PluginStream extends StoredLiveStream {
   /** When a check first found it neither live nor watched; undefined while it is either. */
   idleSince?: number;
+}
+
+function sameOrigin(a: StreamOrigin, b: StreamOrigin): boolean {
+  return (
+    a.kind === b.kind &&
+    (a.kind === "owner" ? undefined : a.sessionId) ===
+      (b.kind === "owner" ? undefined : b.sessionId)
+  );
 }
 
 /** The stream a lane path names (`/media/v1/streams/<name>`), or undefined for another path. */
@@ -87,6 +120,11 @@ export interface LiveStreamsOptions {
   changed?: () => void;
   /** Where publishes and ingest refusals are recorded. */
   metrics?: ServerTelemetry;
+  /** A session's names, for the origins in a list; undefined for a session that is gone. */
+  describeSession?: (sessionId: string) => { sessionName?: string; agentName?: string } | undefined;
+  /** A publish started whose starter names a session. Runs after the turn that started it. */
+  publishStarted?: (stream: string, origin: SessionStreamOrigin) => void;
+  now?: () => number;
 }
 
 export class LiveStreams {
@@ -100,10 +138,24 @@ export class LiveStreams {
   private changeQueued = false;
   private readonly pluginStreams = new Map<string, PluginStream>();
   private sweepTimer: NodeJS.Timeout | undefined;
+  /**
+   * Each live stream's publish, by who started it (undefined when no one is known); a stream
+   * leaves it when its publish ends.
+   */
+  private readonly publishes = new Map<string, StreamOrigin | undefined>();
+  private readonly claims = new Map<string, ShowClaim>();
+  /** The extension publish being handed to the relay now, so its start is the plugin's. */
+  private extensionPublish: { name: string; origin: StreamOrigin } | undefined;
+  private readonly now: () => number;
 
   constructor(private readonly options: LiveStreamsOptions) {
+    this.now = options.now ?? Date.now;
     this.relay = new LiveStreamRelay({
-      changed: () => this.queueChanged(),
+      // Each publish's start and end calls this as it happens, so a reconnect is seen as two.
+      changed: () => {
+        this.notePublishes();
+        this.queueChanged();
+      },
       metrics: options.metrics,
     });
     this.store = new LiveStreamStore(options.dataDir);
@@ -165,27 +217,55 @@ export class LiveStreams {
     return this.enabled && this.relay.has(name);
   }
 
+  /**
+   * The streams as the owner sees them (publish URLs, the listener), or as a device does. A
+   * device's list goes on without the stored streams' origins while the store cannot be read;
+   * the owner's fails, as its URLs need the keys.
+   */
   list(owner: boolean): LiveStreamListResponse {
-    const streams = this.relay.list();
-    if (!owner) return { streams };
-    const stored = new Map(this.definitions().map((stream) => [stream.name, stream]));
+    let definitions: StoredLiveStream[];
+    try {
+      definitions = this.definitions();
+    } catch (error) {
+      if (owner) throw error;
+      definitions = [...this.pluginStreams.values()];
+    }
+    const stored = new Map(definitions.map((stream) => [stream.name, stream]));
+    const streams = this.relay.list().flatMap((state) => {
+      const definition = stored.get(state.name);
+      if (!definition) return owner ? [] : [state];
+      const summary = this.summary(definition, state);
+      return [owner ? this.ownerSummary(definition, summary) : summary];
+    });
+    return owner ? { streams, ingest: this.ingestStatus() } : { streams };
+  }
+
+  /** Adds stream `name`, started by `origin`: the owner, or the session whose call ran the add. */
+  async create(name: string, origin: StreamOrigin): Promise<LiveStreamCreateResponse> {
+    const stream = this.store.add(name, origin, [...this.pluginStreams.values()]);
+    this.relay.define(this.definitions());
+    await this.sync();
+    const summary = { name, live: false, paused: false, viewers: 0 };
     return {
-      streams: streams.flatMap((summary): LiveStreamOwnerSummary[] => {
-        const definition = stored.get(summary.name);
-        return definition ? [this.ownerSummary(definition, summary)] : [];
-      }),
+      stream: this.ownerSummary(stream, this.summary(stream, summary)),
       ingest: this.ingestStatus(),
     };
   }
 
-  async create(name: string): Promise<LiveStreamCreateResponse> {
-    const stream = this.store.add(name, [...this.pluginStreams.values()]);
-    this.relay.define(this.definitions());
-    await this.sync();
-    return {
-      stream: this.ownerSummary(stream, { name, live: false, paused: false, viewers: 0 }),
-      ingest: this.ingestStatus(),
-    };
+  /**
+   * `oppi stream show` by `origin`: the stream's publish now counts as its, unless a plugin's,
+   * and so does the next to start while the claim lasts (`SHOW_CLAIM_IDLE_MS`).
+   */
+  claim(name: string, origin: StreamOrigin): void {
+    if (!this.relay.has(name)) return;
+    const live = this.publishes.has(name);
+    const publisher = this.publishes.get(name);
+    this.claims.set(name, live ? { origin } : { origin, idleSince: this.now() });
+    if (!live || publisher?.kind === "plugin" || (publisher && sameOrigin(publisher, origin)))
+      return;
+    this.publishes.set(name, origin);
+    this.announce(name, origin);
+    this.queueChanged();
   }
 
   /**
@@ -193,12 +273,15 @@ export class LiveStreams {
    * stream when there is none. The relay takes it as it takes an RTMP publish, under the stream's
    * key, so one publisher per stream holds for both. Rejects with a reason for the model.
    */
-  async publish(name: string): Promise<ExtensionPublish> {
+  async publish(
+    name: string,
+    origin: Extract<StreamOrigin, { kind: "plugin" }> = { kind: "plugin" },
+  ): Promise<ExtensionPublish> {
     if (!this.enabled)
       throw new Error("Live Streams is off on this server (Server Settings → Features)");
     if (!this.relay.has(name)) {
       // Added and defined in this turn, so a second publish of the name finds it.
-      const stream = newLiveStream(name, this.definitions());
+      const stream = newLiveStream(name, this.definitions(), origin);
       this.pluginStreams.set(name, stream);
       this.relay.define(this.definitions());
       this.sweepTimer ??= setInterval(() => this.sweepPluginStreams(), PLUGIN_STREAM_SWEEP_MS);
@@ -209,11 +292,17 @@ export class LiveStreams {
     if (!key || !this.relay.has(name)) throw new Error(`No live stream named ${name}`);
     // The relay takes the call that ends the publish before the publish exists.
     const owner: { publish?: ExtensionPublish } = {};
-    const result = this.relay.publish(key, "plugin", () =>
-      owner.publish?.closedByServer(
-        !this.enabled ? "off" : this.relay.has(name) ? "closed" : "removed",
-      ),
-    );
+    this.extensionPublish = { name, origin };
+    let result: ReturnType<LiveStreamRelay["publish"]>;
+    try {
+      result = this.relay.publish(key, "plugin", () =>
+        owner.publish?.closedByServer(
+          !this.enabled ? "off" : this.relay.has(name) ? "closed" : "removed",
+        ),
+      );
+    } finally {
+      this.extensionPublish = undefined;
+    }
     if ("reason" in result) {
       this.options.metrics?.record(
         "server.live_stream_refused",
@@ -256,6 +345,7 @@ export class LiveStreams {
   /** False when no stream has that name. Its viewers end `removed` and its publisher drops. */
   async remove(name: string): Promise<boolean> {
     if (!this.pluginStreams.delete(name) && !this.store.remove(name)) return false;
+    this.claims.delete(name);
     this.relay.define(this.definitions());
     await this.sync();
     return true;
@@ -278,8 +368,9 @@ export class LiveStreams {
     const stream = plugin ?? this.store.setPaused(name, paused);
     if (!stream) return undefined;
     this.relay.define(this.definitions());
-    const summary = this.relay.list().find((candidate) => candidate.name === name);
-    if (!summary) return undefined;
+    const state = this.relay.list().find((candidate) => candidate.name === name);
+    if (!state) return undefined;
+    const summary = this.summary(stream, state);
     return { stream: owner ? this.ownerSummary(stream, summary) : summary };
   }
 
@@ -365,6 +456,77 @@ export class LiveStreams {
       return;
     }
     void this.sync();
+  }
+
+  /**
+   * Notes each publish that started or ended since the last call, and who started each that
+   * started: an extension's publish is its plugin's; a program's is the claim of the session that
+   * showed the stream, while that lasts, else whoever added the stream.
+   */
+  private notePublishes(): void {
+    const now = this.now();
+    const live = new Set<string>();
+    for (const state of this.relay.list()) {
+      if (!state.live) continue;
+      live.add(state.name);
+      if (this.publishes.has(state.name)) continue;
+      const origin = this.startedBy(state.name, now);
+      this.publishes.set(state.name, origin);
+      if (origin) this.announce(state.name, origin);
+    }
+    for (const name of this.publishes.keys()) {
+      if (live.has(name)) continue;
+      this.publishes.delete(name);
+      const claim = this.claims.get(name);
+      if (claim) claim.idleSince = now;
+    }
+    for (const name of this.claims.keys()) if (!this.relay.has(name)) this.claims.delete(name);
+  }
+
+  /** Who started the publish of `name` that just began; undefined when no one is known. */
+  private startedBy(name: string, now: number): StreamOrigin | undefined {
+    if (this.extensionPublish?.name === name) return this.extensionPublish.origin;
+    const claim = this.claims.get(name);
+    if (claim && (claim.idleSince === undefined || now - claim.idleSince < SHOW_CLAIM_IDLE_MS)) {
+      claim.idleSince = undefined;
+      return claim.origin;
+    }
+    this.claims.delete(name);
+    try {
+      return this.definitions().find((stream) => stream.name === name)?.origin;
+    } catch {
+      // A damaged store names no one; the publish goes on.
+      return undefined;
+    }
+  }
+
+  /** Tells `publishStarted` of a publish whose starter names a session, after this turn. */
+  private announce(name: string, origin: StreamOrigin): void {
+    const publishStarted = this.options.publishStarted;
+    if (!publishStarted || origin.kind === "owner" || !origin.sessionId) return;
+    const named: SessionStreamOrigin = { kind: origin.kind, sessionId: origin.sessionId };
+    queueMicrotask(() => publishStarted(name, named));
+  }
+
+  /** `state` with who started the stream and its publish, names as they are now. */
+  private summary(stream: StoredLiveStream, state: LiveStreamSummary): LiveStreamSummary {
+    const publisher = state.live ? this.publishes.get(stream.name) : undefined;
+    return {
+      ...state,
+      ...(stream.origin ? { origin: this.described(stream.origin) } : {}),
+      ...(publisher ? { publisher: this.described(publisher) } : {}),
+    };
+  }
+
+  private described(origin: StreamOrigin): LiveStreamOrigin {
+    if (origin.kind === "owner" || !origin.sessionId) return { kind: origin.kind };
+    const names = this.options.describeSession?.(origin.sessionId);
+    return {
+      kind: origin.kind,
+      sessionId: origin.sessionId,
+      ...(names?.sessionName ? { sessionName: names.sessionName } : {}),
+      ...(names?.agentName ? { agentName: names.agentName } : {}),
+    };
   }
 
   /** Once for the changes of one turn: a pause drops a publisher and pauses in one call. */

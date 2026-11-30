@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { isRecord } from "../json-shape.js";
 import { LIVE_STREAMS_PATH, type LiveStreams } from "../live-streams/live-streams.js";
+import type { StreamOrigin } from "../live-streams/store.js";
 import { isLocalRequest } from "../request-trust.js";
 import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
@@ -52,6 +53,17 @@ function serveRead(streams: LiveStreams, name: string, res: ServerResponse): voi
 const ROW_PATH = /^\/media\/v1\/streams\/([^/]+)\/(show|hide)$/;
 
 /**
+ * Who asks to add or show a stream: the session `callerSessionId` names (the CLI sends the
+ * session whose tool call runs it, `OPPI_CALLER_SESSION_ID`), else the owner.
+ */
+function callerOrigin(body: unknown): StreamOrigin {
+  const sessionId = isRecord(body) ? body.callerSessionId : undefined;
+  return typeof sessionId === "string" && sessionId.trim()
+    ? { kind: "session", sessionId: sessionId.trim() }
+    : { kind: "owner" };
+}
+
+/**
  * Live streams (`live-streams/live-streams.ts`). `GET /media/v1/streams` lists them: a paired
  * device sees names and states while the switch is on; the owner (the local socket, what
  * `oppi stream` uses) also sees each publish URL and the listener. Only the owner adds
@@ -70,6 +82,9 @@ const ROW_PATH = /^\/media\/v1\/streams\/([^/]+)\/(show|hide)$/;
  * `POST /media/v1/streams/{name}/show`, `{ sessionId, label? }`, is the owner's (`oppi stream
  * show`, run from a tool call): the stream shows under the row of the tool call that durable
  * session runs now, until that call ends. `/hide`, `{ sessionId }`, takes it off again.
+ *
+ * An add and a show take `callerSessionId`, the session whose tool call asks: the stream, or its
+ * publish, is then that session's (`LiveStreams.create`, `claim`), not the owner's.
  */
 export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers): RouteDispatcher {
   return async ({ method, path, req, res, principal }) => {
@@ -141,13 +156,14 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
           helpers.error(res, 409, `Session ${sessionId} runs no tool call`);
           return true;
         }
+        streams.claim(name, callerOrigin(body));
         helpers.json(res, { stream: name, sessionId, toolCallId });
         return true;
       }
       if (path === LIVE_STREAMS_PATH && method === "POST") {
         const body = await helpers.parseBody<unknown>(req, { maxBytes: 1024 });
         const name = isRecord(body) && typeof body.name === "string" ? body.name : "";
-        helpers.json(res, await streams.create(name), 201);
+        helpers.json(res, await streams.create(name, callerOrigin(body)), 201);
         return true;
       }
       if (method === "DELETE") {

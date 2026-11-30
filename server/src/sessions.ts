@@ -69,7 +69,6 @@ import type { SessionStopTimers } from "./session-stop.js";
 import { sessionEventRingCapacity } from "./session-runtime-state.js";
 import { notifySandboxWorkspaceActivity } from "./workspace-sandbox-lifecycle.js";
 import { StartingRegistry } from "./session-starting.js";
-import type { OppiLiveStreams } from "./durable-extension-api.js";
 import type { DurableSessionNaming } from "./durable-oppi-host.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import type { LayoutFiles } from "./layout-files.js";
@@ -93,7 +92,7 @@ import { DurableSessionAccess } from "./durable-session-access.js";
 import type { PluginCatalog } from "./plugin-host.js";
 import { loadedViews, type ViewHost } from "./plugin-views.js";
 import { enabledSources, type HostedSource } from "./sources.js";
-import { loadDurableHarness } from "./session-durable-harness.js";
+import { loadDurableHarness, type ServerLiveStreams } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
 import { readConfigSetting } from "./settings/config-settings.js";
 import {
@@ -153,7 +152,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   liveVoiceSpeech: LiveVoiceSpeech | null = null;
 
   /** Injected by the server: its live streams, for `oppiHost().liveStreams(env)`. */
-  liveStreams: OppiLiveStreams | null = null;
+  liveStreams: ServerLiveStreams | null = null;
 
   /** The session side of server restarts (session-restart-hold.ts). */
   readonly restartHold = new SessionRestartHold({

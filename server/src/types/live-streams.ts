@@ -9,6 +9,24 @@ export type LiveStreamName = string;
 /** A video codec a stream carries; the media header names it by number (`live-streams/media-frame.ts`). */
 export type LiveStreamCodec = "h264" | "hevc";
 
+/**
+ * Who started a stream, or the publish into it now, so the owner always knows what the Mac
+ * streams. Attribution, not authentication: the CLI reports the session it runs in from the
+ * environment Oppi sets in a tool call's shell (`OPPI_CALLER_SESSION_ID`).
+ * - `owner`: the owner, from the app or `oppi stream` outside any session.
+ * - `session`: a session's tool call ran `oppi stream add`, or `oppi stream show`.
+ * - `plugin`: a plugin published into it (`oppiHost().liveStreams`), from a session's tool call
+ *   or hook when `sessionId` is present.
+ */
+export interface LiveStreamOrigin {
+  kind: "owner" | "session" | "plugin";
+  sessionId?: string;
+  /** The session's name now; absent when it has none or is gone. */
+  sessionName?: string;
+  /** The name of the Agent the session runs; absent for a session without one. */
+  agentName?: string;
+}
+
 /** What a paired device sees of one stream (`GET /media/v1/streams`). */
 export interface LiveStreamSummary {
   name: LiveStreamName;
@@ -23,6 +41,14 @@ export interface LiveStreamSummary {
   codec?: LiveStreamCodec;
   /** Devices watching now. */
   viewers: number;
+  /** Who added the stream; absent for one added before Oppi kept it. */
+  origin?: LiveStreamOrigin;
+  /**
+   * While `live`: who started this publish. A plugin's publish is the plugin's; a program's
+   * (RTMP) counts as the session that showed the stream (`oppi stream show`) just before or
+   * during it, else as `origin`.
+   */
+  publisher?: LiveStreamOrigin;
 }
 
 /**

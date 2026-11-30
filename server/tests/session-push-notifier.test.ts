@@ -705,4 +705,75 @@ describe("SessionPushNotifier", () => {
       });
     });
   });
+
+  describe("a session's live stream starting", () => {
+    it("tells every device, present or not, once per session and stream", () => {
+      const push = makePush(["phone", "ipad"]);
+      const notifier = makeNotifier(
+        push,
+        makeStorage(makeSession({ name: "Simulator QA" }), makeSession({ id: "s2", name: "Docs" })),
+        { presentDevices: ["dev-ipad"] },
+      );
+
+      notifier.liveStreamStarted("s1", "sim");
+      expect(push.send.mock.calls.map(([sent]) => sent.deviceId)).toEqual([
+        "dev-phone",
+        "dev-ipad",
+      ]);
+      expect(push.send.mock.calls[0]?.[1]).toEqual({
+        event: "live_stream_started",
+        title: "Live Stream Started",
+        body: "Simulator QA started streaming sim",
+        sessionId: "s1",
+        workspaceId: "w1",
+        subtitle: "Simulator QA",
+      });
+
+      // Its producer reconnecting, or the plugin's next publish, is the same start.
+      notifier.liveStreamStarted("s1", "sim");
+      expect(push.send).toHaveBeenCalledTimes(2);
+      // Another stream of the session, or another session on the stream, is a start of its own.
+      notifier.liveStreamStarted("s1", "browser");
+      notifier.liveStreamStarted("s2", "sim");
+      expect(push.send.mock.calls.map(([, sent]) => sent.body)).toEqual([
+        "Simulator QA started streaming sim",
+        "Simulator QA started streaming sim",
+        "Simulator QA started streaming browser",
+        "Simulator QA started streaming browser",
+        "Docs started streaming sim",
+        "Docs started streaming sim",
+      ]);
+    });
+
+    it("names the Agent a session runs, and an unnamed session's as an agent", () => {
+      const push = makePush(["phone"]);
+      const agentSession = makeSession({
+        name: "Fix the flaky test",
+        launch: { status: "created", requestedAt: 1, agentId: "agent-coder" },
+      });
+      const storage = Object.assign(makeStorage(agentSession, makeSession({ id: "s2" })), {
+        getAgentDefinitionStore: () => ({
+          getAgent: (id: string) =>
+            id === "agent-coder" ? { definition: { name: "Coder" } } : undefined,
+        }),
+      }) as unknown as Storage;
+      const notifier = makeNotifier(push, storage);
+
+      notifier.liveStreamStarted("s1", "browser");
+      notifier.liveStreamStarted("s2", "browser");
+      expect(push.send.mock.calls.map(([, sent]) => [sent.body, sent.subtitle])).toEqual([
+        ["Coder started streaming browser", "Fix the flaky test"],
+        ["An agent started streaming browser", undefined],
+      ]);
+    });
+
+    it("sends nothing while no device takes the alert", () => {
+      const push = makePush([]);
+      const storage = makeStorage();
+      makeNotifier(push, storage).liveStreamStarted("s1", "sim");
+      expect(push.registrations).toHaveBeenCalledWith("live_stream_started");
+      expect(push.send).not.toHaveBeenCalled();
+      expect(storage.getSession).not.toHaveBeenCalled();
+    });
+  });
 });

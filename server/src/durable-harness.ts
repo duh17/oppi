@@ -38,7 +38,7 @@ import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   SESSION_REPORTER_TASK,
   wakingTasks,
-  type OppiLiveStreams,
+  type OppiLiveStreamPublisher,
 } from "./durable-extension-api.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
 import {
@@ -1245,6 +1245,15 @@ export class SessionHost {
   }
 }
 
+/**
+ * The server's live streams as plugins reach them (`oppiHost().liveStreams`): each publish names
+ * the Session it was made for, so lists and the owner's push say who started it.
+ */
+export interface DurableLiveStreams {
+  publish(name: string, sessionId: string | undefined): Promise<OppiLiveStreamPublisher>;
+  viewers(name: string): number;
+}
+
 /** What the server injects into its durable runtime after constructing it, each read at use. */
 export interface DurableHarnessBindings {
   /** The server config's durable extension switches, read at each use. */
@@ -1254,7 +1263,7 @@ export interface DurableHarnessBindings {
   /** Live Voice for `speak` and for each attachment's call-state toggle. */
   liveVoice?: LiveVoiceRuntimePort;
   /** The server's live streams, for `oppiHost().liveStreams(env)`. */
-  liveStreams?: OppiLiveStreams;
+  liveStreams?: DurableLiveStreams;
   /** The Session each store's conversations belong to (caller identity and `notify`'s target). */
   sessions?: DurableSessionBinding;
   /** Session names for `oppiHost().sessionName`; process-wide (`bindHostSessionNaming`). */
@@ -1419,7 +1428,7 @@ export class DurableHarness {
   get boundLiveVoice(): LiveVoiceRuntimePort | undefined {
     return this.bindings.liveVoice;
   }
-  get boundLiveStreams(): OppiLiveStreams | undefined {
+  get boundLiveStreams(): DurableLiveStreams | undefined {
     return this.bindings.liveStreams;
   }
   /**

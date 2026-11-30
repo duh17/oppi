@@ -7,7 +7,16 @@
           "live": true,
           "paused": false,
           "codec": "h264",
-          "viewers": 1
+          "viewers": 1,
+          "origin": {
+            "kind": "owner"
+          },
+          "publisher": {
+            "kind": "session",
+            "sessionId": "2f8c1b7e-5d4a-4e3b-9c2d-1a0b9c8d7e6f",
+            "sessionName": "Simulator QA",
+            "agentName": "Tester"
+          }
         },
         {
           "name": "desk",
@@ -19,7 +28,11 @@
           "name": "browser",
           "live": false,
           "paused": true,
-          "viewers": 2
+          "viewers": 2,
+          "origin": {
+            "kind": "plugin",
+            "sessionId": "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d"
+          }
         }
       ]
     },
@@ -33,7 +46,16 @@
           "viewers": 1,
           "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
           "createdAt": 1764300000000,
-          "readers": 1
+          "readers": 1,
+          "origin": {
+            "kind": "owner"
+          },
+          "publisher": {
+            "kind": "session",
+            "sessionId": "2f8c1b7e-5d4a-4e3b-9c2d-1a0b9c8d7e6f",
+            "sessionName": "Simulator QA",
+            "agentName": "Tester"
+          }
         }
       ],
       "ingest": {
@@ -50,7 +72,13 @@
         "viewers": 0,
         "url": "rtmp://127.0.0.1:1935/live/sim-q2V8yJ0aV5mH3cN7tB1wXg",
         "createdAt": 1764300000000,
-        "readers": 0
+        "readers": 0,
+        "origin": {
+          "kind": "session",
+          "sessionId": "2f8c1b7e-5d4a-4e3b-9c2d-1a0b9c8d7e6f",
+          "sessionName": "Simulator QA",
+          "agentName": "Tester"
+        }
       },
       "ingest": {
         "enabled": false,

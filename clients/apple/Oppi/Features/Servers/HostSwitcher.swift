@@ -100,6 +100,9 @@ struct HostSwitcherModel {
 
     var currentLockBadge: ScopedLockState { locks.badge(.server(current.id)) }
 
+    /// The connection of the server the switcher shows, which need not be the active one.
+    private var currentConnection: ServerConnection? { coordinator.connection(for: current.id) }
+
     /// The bar's switcher, on the rail or as the pill. Tests find it by this id and read the
     /// current server from its label.
     static let switcherIdentifier = "server.switcher"
@@ -111,7 +114,7 @@ struct HostSwitcherModel {
         let state = badgeState(for: current)
         let title = ServerConnectionLanePresentation.title(
             server: current,
-            connection: coordinator.connection(for: current.id),
+            connection: currentConnection,
             state: state,
             isPreparing: coordinator.preparingServerIds.contains(current.id)
         )
@@ -125,9 +128,39 @@ struct HostSwitcherModel {
         Task { await coordinator.retryServerConnection(serverId) }
     }
 
+    /// The current server's live streams now (`LiveStreamDirectory`), once it is known to offer
+    /// them. Reading it starts the server's first list read; read from `updateProperties()`, it
+    /// repaints the switcher whenever the list changes.
+    var liveStreams: LiveStreamIndicator {
+        guard let connection = currentConnection,
+              connection.serverCapabilities?.offers(.liveStreams) == true else { return .none }
+        return LiveStreamIndicator(streams: connection.liveStreams.all(api: connection.apiClient))
+    }
+
+    /// Stops stream `name` on the current server: pauses it, as Stop Stream in its viewer does,
+    /// so its publisher is disconnected and refused until someone resumes it. The list is read
+    /// again once the server answers, so the indicator does not wait for `live_streams_changed`;
+    /// a refusal shows on the window's front screen.
+    func stopLiveStream(_ name: String) {
+        let connection = currentConnection
+        let window = navigation.window
+        Task {
+            do {
+                guard let connection, let api = connection.apiClient else { throw URLError(.notConnectedToInternet) }
+                try await api.setLiveStreamPaused(name: name, paused: true)
+                await connection.liveStreams.refresh(api: api)
+            } catch {
+                window?.rootViewController.map(Router.topPresenter(from:))?.errorAlerts.show(
+                    title: String(localized: "Couldn\u{2019}t Stop Stream"),
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
     var destinations: [HostSwitcherDestination] {
         HostSwitcherDestination.menuItems(
-            serverMenu: coordinator.connection(for: current.id)?.serverCapabilities?.pluginServerMenu
+            serverMenu: currentConnection?.serverCapabilities?.pluginServerMenu
         )
     }
 

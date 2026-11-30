@@ -17,6 +17,15 @@ import { writeFileAtomic } from "../storage/atomic-file.js";
 export const LIVE_STREAM_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const MAX_LIVE_STREAMS = 32;
 
+/**
+ * Who started a stream or a publish (`LiveStreamOrigin` without the names, which are read when
+ * listed, so a renamed session shows its name now).
+ */
+export type StreamOrigin =
+  | { kind: "owner" }
+  | { kind: "session"; sessionId: string }
+  | { kind: "plugin"; sessionId?: string };
+
 export interface StoredLiveStream {
   name: string;
   /** `<name>-<22 base64url characters>`: the publish name a producer puts in its RTMP URL. */
@@ -24,14 +33,26 @@ export interface StoredLiveStream {
   createdAt: number;
   /** Stopped: the key publishes nothing until the stream is resumed. */
   paused: boolean;
+  /** Who added it; absent for a stream added before Oppi kept it. */
+  origin?: StreamOrigin;
 }
 
 export class LiveStreamStoreError extends HttpStatusError {}
+
+/** `value` as a stored origin, or undefined when it is not one. */
+function storedOrigin(value: unknown): StreamOrigin | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.kind === "owner") return { kind: "owner" };
+  if (value.kind === "session" && typeof value.sessionId === "string" && value.sessionId)
+    return { kind: "session", sessionId: value.sessionId };
+  return undefined;
+}
 
 /** A new stream named `name` beside `existing`, with a fresh key; throws when it may not be. */
 export function newLiveStream(
   name: string,
   existing: readonly { name: string }[],
+  origin: StreamOrigin,
 ): StoredLiveStream {
   if (!LIVE_STREAM_NAME_PATTERN.test(name)) {
     throw new LiveStreamStoreError(
@@ -50,6 +71,7 @@ export function newLiveStream(
     key: `${name}-${randomBytes(16).toString("base64url")}`,
     createdAt: Date.now(),
     paused: false,
+    origin,
   };
 }
 
@@ -75,15 +97,18 @@ export class LiveStreamStore {
           typeof item.key !== "string" ||
           item.key.length < 16 ||
           typeof item.createdAt !== "number" ||
-          (item.paused !== undefined && typeof item.paused !== "boolean")
+          (item.paused !== undefined && typeof item.paused !== "boolean") ||
+          (item.origin !== undefined && !storedOrigin(item.origin))
         ) {
           throw Error();
         }
+        const origin = storedOrigin(item.origin);
         return {
           name: item.name,
           key: item.key,
           createdAt: item.createdAt,
           paused: item.paused === true,
+          ...(origin ? { origin } : {}),
         };
       });
       if (new Set(streams.map((stream) => stream.name)).size !== streams.length) throw Error();
@@ -93,10 +118,17 @@ export class LiveStreamStore {
     }
   }
 
-  /** Adds stream `name`; `others` are the streams kept elsewhere, which its name and the cap count. */
-  add(name: string, others: readonly { name: string }[] = []): StoredLiveStream {
+  /**
+   * Adds stream `name` for `origin`; `others` are the streams kept elsewhere, which its name and
+   * the cap count.
+   */
+  add(
+    name: string,
+    origin: StreamOrigin,
+    others: readonly { name: string }[] = [],
+  ): StoredLiveStream {
     const streams = this.list();
-    const stream = newLiveStream(name, [...streams, ...others]);
+    const stream = newLiveStream(name, [...streams, ...others], origin);
     this.persist([...streams, stream]);
     return stream;
   }

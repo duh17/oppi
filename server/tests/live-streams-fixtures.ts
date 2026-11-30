@@ -3,6 +3,7 @@ import { encodeMediaFrame, type MediaFrameHeader } from "../src/live-streams/med
 import type {
   LiveStreamCreateResponse,
   LiveStreamListResponse,
+  LiveStreamOrigin,
   LiveStreamPauseResponse,
   LiveStreamServerMessage,
 } from "../src/types.js";
@@ -84,11 +85,31 @@ function stream(
 }
 
 export function buildLiveStreamsFixture() {
+  const bySession: LiveStreamOrigin = {
+    kind: "session",
+    sessionId: "2f8c1b7e-5d4a-4e3b-9c2d-1a0b9c8d7e6f",
+    sessionName: "Simulator QA",
+    agentName: "Tester",
+  };
   const deviceList: LiveStreamListResponse = {
     streams: [
-      { name: "sim", live: true, paused: false, codec: "h264", viewers: 1 },
+      {
+        name: "sim",
+        live: true,
+        paused: false,
+        codec: "h264",
+        viewers: 1,
+        origin: { kind: "owner" },
+        publisher: bySession,
+      },
       { name: "desk", live: false, paused: false, viewers: 0 },
-      { name: "browser", live: false, paused: true, viewers: 2 },
+      {
+        name: "browser",
+        live: false,
+        paused: true,
+        viewers: 2,
+        origin: { kind: "plugin", sessionId: "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d" },
+      },
     ],
   };
   const ownerList: LiveStreamListResponse = {
@@ -102,6 +123,8 @@ export function buildLiveStreamsFixture() {
         url: URL,
         createdAt: CREATED_AT,
         readers: 1,
+        origin: { kind: "owner" },
+        publisher: bySession,
       },
     ],
     ingest: { enabled: true, listening: true, port: 1935 },
@@ -115,6 +138,7 @@ export function buildLiveStreamsFixture() {
       url: URL,
       createdAt: CREATED_AT,
       readers: 0,
+      origin: bySession,
     },
     ingest: { enabled: false, listening: false, port: 1935 },
   };

@@ -451,6 +451,7 @@ const TAGS = {
       "blocked",
       "error",
       "notify",
+      "live_stream_started",
       "pairing_approval",
       "device_enrolled",
       "live_activity_start",

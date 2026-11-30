@@ -233,7 +233,7 @@ describe("an extension's publish into a live stream", () => {
       const dataDir = makeTempDir("oppi-live-stream-plugin-");
       const streams = new LiveStreams({ dataDir, enabled: () => true, rtmpPort: () => 0 });
       opened.push(streams);
-      await streams.create("sim");
+      await streams.create("sim", { kind: "owner" });
       const publish = await streams.publish("browser");
       expect(readFileSync(join(dataDir, "live-streams.json"), "utf8")).not.toContain("browser");
       const names = (): string[] => streams.list(true).streams.map((stream) => stream.name);

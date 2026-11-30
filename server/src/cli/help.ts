@@ -660,7 +660,7 @@ const HELP_TOPICS: HelpTopic[] = [
       {
         name: "list",
         summary:
-          "list streams, their state (live, not live, paused), devices watching, local readers, push URLs, and the listener",
+          "list streams, their state (live, not live, paused), devices watching, local readers, who added each and started its publish, push URLs, and the listener",
       },
       {
         name: "read <name>",
@@ -698,6 +698,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Paired devices can stop and resume a stream too (Stop Stream in the app's viewer), never add or remove one or see its key. A paused stream's producer is refused with NetStream.Publish.Denied each time it tries.",
       "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",
       "Open a stream in the app with oppi://stream/<name>; show it in Markdown with ![label](stream:<name>).",
+      "add and show run from a session's tool call make the stream, or its publish, that session's (OPPI_CALLER_SESSION_ID): the app shows who started each live stream, and a session's start alerts devices with push on, once per session and stream.",
       "read is for programs on this Mac, agents included: pipe it to ffmpeg to record or take a frame. It ends at the publish's end or a change of resolution or codec, and exits 1 when the stream is removed, Live Streams goes off, or the server stops. A reader that falls behind skips to the next keyframe. It takes no --json.",
     ],
     examples: [

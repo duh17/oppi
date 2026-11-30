@@ -13,11 +13,12 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   bindOppiHost,
   type OppiDurableHost,
+  type OppiLiveStreams,
   type OppiSessionActivity,
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
-import type { DurableHarness, SessionHost } from "./durable-harness.js";
+import type { DurableHarness, DurableLiveStreams, SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
 import { mcpForPlugins } from "./mcp-service.js";
 import { serverMetricsForPlugins } from "./server-metrics-history.js";
@@ -93,6 +94,20 @@ export function bindHostSessionRecords(
   boundSessionActivity = { records, runtime };
 }
 
+/**
+ * The live streams a plugin gets for one Session's conversation: its publishes are that
+ * Session's, so the owner learns which session started a stream. Frozen, as each caller's own.
+ */
+function liveStreamsFor(
+  streams: DurableLiveStreams,
+  sessionId: string | undefined,
+): OppiLiveStreams {
+  return Object.freeze({
+    publish: (name: string) => streams.publish(name, sessionId),
+    viewers: (name: string) => streams.viewers(name),
+  });
+}
+
 /** Resolve the open store host for a conversation's Oppi Session, via `DurableSessionDoc`. */
 async function sessionHostOf(
   api: DocumentReader & { readonly conversationId: ConversationId },
@@ -140,7 +155,13 @@ const durableHost: OppiDurableHost = {
     const sessionId = runtime.sessionIdOf(caller.host.storeId, caller.conversationId);
     return port && sessionId ? (text) => port.spoke(sessionId, text) : undefined;
   },
-  liveStreams: (env) => conversationOfEnv(env)?.host.runtime.boundLiveStreams,
+  liveStreams: (env) => {
+    const caller = conversationOfEnv(env);
+    const streams = caller?.host.runtime.boundLiveStreams;
+    if (!caller || !streams) return undefined;
+    const { host, conversationId } = caller;
+    return liveStreamsFor(streams, host.runtime.sessionIdOf(host.storeId, conversationId));
+  },
   sessionName: async (api, context) => {
     const naming = boundSessionNaming;
     if (!naming) return undefined;
@@ -175,8 +196,9 @@ const durableHost: OppiDurableHost = {
     const host = await sessionHostOf(api, context);
     const streams = host?.runtime.boundLiveStreams;
     const rows = host?.toolRows.get(api.conversationId);
-    if (!streams || !rows) return undefined;
-    const { publish, viewers } = streams;
+    if (!host || !streams || !rows) return undefined;
+    const sessionId = host.runtime.sessionIdOf(host.storeId, api.conversationId);
+    const { publish, viewers } = liveStreamsFor(streams, sessionId);
     return Object.freeze({
       publish,
       viewers,

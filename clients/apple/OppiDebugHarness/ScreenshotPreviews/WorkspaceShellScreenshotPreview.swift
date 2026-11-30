@@ -4,7 +4,10 @@ import UIKit
 /// Production All Sessions chrome in the real workspace shell, with in-memory
 /// sessions so the rail can be captured without a paired server
 /// (`SCREENSHOT_SCREEN=workspace-shell`; the router's navigation smoke test
-/// drives it). `SCREENSHOT_ORIENTATION` poses the Duo.
+/// drives it). `SCREENSHOT_ORIENTATION` poses the Duo. With
+/// `SCREENSHOT_LIVE_STREAMS=1` and `SCREENSHOT_FEATURES_ON=liveStreams`, two of
+/// the server's streams are live (`LiveStreamsFixtureURLProtocol`), so the
+/// switcher wears its live indicator.
 final class WorkspaceShellPreviewController: PreviewRootController {
     init() {
         let root = AppRootEnvironment.preview(coordinator: Self.makeCoordinator())
@@ -48,7 +51,7 @@ final class WorkspaceShellPreviewController: PreviewRootController {
         let coordinator = ConnectionCoordinator(serverStore: ServerStore())
         coordinator.serverStore.replaceServersForPreview([server, otherServer])
         // Sampling on, so the host pill offers Server Metrics beside Usage (its route smoke).
-        let connection = coordinator.activatePreviewServer(server, serverMenu: [
+        let connection = coordinator.activatePreviewServer(server, apiClient: liveStreamsClient(), serverMenu: [
             PluginScreenSidebarEntry(
                 id: "oppi.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
             ),
@@ -76,6 +79,19 @@ final class WorkspaceShellPreviewController: PreviewRootController {
             ),
         ]
         return coordinator
+    }
+
+    /// A client whose stream list and Stop the fixture answers, for `SCREENSHOT_LIVE_STREAMS=1`;
+    /// every other request goes out as without it, to the server's unreachable host.
+    private static func liveStreamsClient() -> APIClient? {
+        guard ProcessInfo.processInfo.environment["SCREENSHOT_LIVE_STREAMS"] == "1" else { return nil }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LiveStreamsFixtureURLProtocol.self] + (configuration.protocolClasses ?? [])
+        return APIClient(
+            baseURL: URL(string: "https://mac-studio.invalid:7749") ?? URL(fileURLWithPath: "/"),
+            token: "sk_preview",
+            configuration: configuration
+        )
     }
 
     private static func pairedServer(
@@ -130,6 +146,60 @@ final class WorkspaceShellPreviewController: PreviewRootController {
             session.programStatus = ProgramStatus(state: .done, since: Date(timeIntervalSinceNow: 1))
         }
         return session
+    }
+}
+
+/// The preview server's live streams: `browser`, a plugin's in a session that runs an Agent,
+/// and `sim`, the owner's stream a session's publish took, are live; `desk` is not. A Stop
+/// (`POST …/pause`) stops the stream, so the next read lists it stopped.
+final class LiveStreamsFixtureURLProtocol: URLProtocol {
+    nonisolated(unsafe) private static var paused: Set<String> = []
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path.hasPrefix(LiveStreamWire.pathPrefix) == true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        var stream: [String: Any]?
+        if request.httpMethod == "POST", path.hasSuffix("/pause") {
+            let name = path.dropLast("/pause".count).split(separator: "/").last.map(String.init) ?? ""
+            Self.paused.insert(name)
+            stream = Self.streams().first { $0["name"] as? String == name }
+        }
+        let body: [String: Any] = stream.map { ["stream": $0] } ?? ["streams": Self.streams()]
+        let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+        if let url = request.url,
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        }
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func streams() -> [[String: Any]] {
+        let research: [String: Any] = [
+            "kind": "plugin",
+            "sessionId": "rail-4",
+            "sessionName": "Ask before I ship the rail",
+            "agentName": "Reviewer",
+        ]
+        let simulatorQA: [String: Any] = ["kind": "session", "sessionId": "rail-1", "sessionName": "Fill the Duo side rail"]
+        func state(_ name: String, live: Bool, origin: [String: Any], publisher: [String: Any]?) -> [String: Any] {
+            let stopped = paused.contains(name)
+            var stream: [String: Any] = ["name": name, "live": live && !stopped, "paused": stopped, "viewers": 1, "origin": origin]
+            if live, !stopped, let publisher { stream["publisher"] = publisher }
+            return stream
+        }
+        return [
+            state("browser", live: true, origin: research, publisher: research),
+            state("sim", live: true, origin: ["kind": "owner"], publisher: simulatorQA),
+            state("desk", live: false, origin: ["kind": "owner"], publisher: nil),
+        ]
     }
 }
 #endif

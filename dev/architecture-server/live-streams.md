@@ -17,6 +17,7 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 | A local read as FLV (`GET /media/v1/streams/{name}/flv`, `oppi stream read`) | `live-streams/flv-writer.ts`, `LiveStreamRelay.read`, `routes/live-streams.ts` |
 | The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
 | `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}`, `POST …/{name}/pause|resume` | `routes/live-streams.ts` |
+| Who started a stream (`origin`) and its publish (`publisher`); the Live Stream Started push | `LiveStreams` (`claim`, `notePublishes`); `SessionPushNotifier.liveStreamStarted` |
 | `oppi stream add|list|read|pause|resume|remove` | `cli/commands/stream.ts`; `localApiStream` in `cli/local-api-client.ts` |
 | Stream pins (`PinRoute` `stream`) | `storage/pins-store.ts`, `routes/pins.ts` |
 
@@ -31,12 +32,13 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 - `ended` (stream removed, switch off) is final; any other close is transient and the app reconnects. One publisher per stream: a second is refused while the first is connected.
 - Paused outlasts a restart. A paused stream keeps its viewers (`hello` and `state` carry `paused`); its key gets `NetStream.Publish.Denied`. Refusals log at most once a minute per stream and reason (`RefusalLog`).
 - Devices may pause and resume, never add, remove, or read a key: owner routes only.
+- Origins are attribution: the CLI sends `OPPI_CALLER_SESSION_ID` as `callerSessionId`. A sandbox VM reaches neither ingest nor API (`sandbox-live-streams.test.ts`).
 - A read is served on the owner's local socket only (`isLocalRequest`), never over TCP. Readers are not `viewers`. A read ends at its publish's end, a new configuration, pause, removal, switch-off, or server stop (`X-Oppi-Read-End` trailer); `stop()` ends reads first.
 
 ## Apple client
 
 - `LiveStreamClient` (`Core/Networking`): one socket per viewer with its own pinned, routed `URLSession`, `maximumMessageSize` 16 MiB (the default 1 MiB ends the socket at a large keyframe), the connection's `StreamAuthRenewer`, and a ping keepalive. A 404 upgrade is `closed(refused:)`.
-- The viewer's … menu: Pin Stream, Stop Stream (`LiveStreamControls`); Stopped follows the socket. `LiveStreamDirectory` (per `ServerConnection`) reads the device list for pinned rows, again on `live_streams_changed`.
+- The viewer's … menu: Pin Stream, Stop Stream (`LiveStreamControls`); Stopped follows the socket. `LiveStreamDirectory` (per `ServerConnection`) reads the device list for pinned rows and the server switcher's live indicator (`LiveStreamIndicator`, `SessionListServerSwitcher`), again on `live_streams_changed`.
 - `LiveStreamPlayer` (`Features/LiveStreams`): one per viewer. It streams only between `setActive(true)` and `setActive(false)`: on screen, scene active, App Lock open; or while `setPictureInPicture(true)` holds it. A decode failure reconnects after the backoff, because a new socket starts at the cached keyframe; the third with no playback between is final (`undecodable`). Only playback, a second of frames with no decode failure, resets the backoff.
 - `LiveStreamPictureInPicture` (`Features/LiveStreams`): the one Picture in Picture; it owns its source's player and picture until the window closes, drawing worded states as a card (`LiveStreamPictureView.showCard`). The `audio` background mode covers it.
 - `LiveStreamDecoder`: the format comes from the record's parameter sets, replaced by a keyframe's in-band sets when they differ. Samples hold only picture NAL units with 4-byte lengths, and a P-frame carries `DependsOnOthers` and `NotSync`, or the decoder takes it for a sync sample and fails it.
@@ -47,4 +49,4 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 
 ## Tests
 
-Server: `live-stream-relay.test.ts`, `live-stream-flv-writer.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (a throwaway Chromium and real ffmpeg; no gate lane).
+Server: `live-stream-origins.test.ts`, `sandbox-live-streams.test.ts`, `live-stream-relay.test.ts`, `live-stream-flv-writer.test.ts`, `live-stream-ingest.test.ts` (replays real ffmpeg 9 publishes from `server/tests/fixtures/live-streams/`), `live-streams-lane.integration.test.ts`, `live-streams-fixtures.test.ts`, `live-stream-extension-publish.test.ts`, `durable-live-streams.test.ts`. Apple: `LiveStreamProtocolTests` (decodes the fixture media with VideoToolbox), `LiveStreamIndicatorTests`, `LiveStreamPlayerTests`, `LiveStreamViewerTests`, `MarkdownLiveStreamEmbedTests`, `PinnedScreenTests`, `PaneLinkCodecTests`, `TimelineLiveStreamTailTests`. `pi-extensions/live-browser`: `npm test` there (a throwaway Chromium and real ffmpeg; no gate lane).

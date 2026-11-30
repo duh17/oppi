@@ -3,6 +3,7 @@ import type {
   LiveStreamCreateResponse,
   LiveStreamIngestStatus,
   LiveStreamListResponse,
+  LiveStreamOrigin,
   LiveStreamOwnerSummary,
   LiveStreamPauseResponse,
 } from "../../types.js";
@@ -94,6 +95,17 @@ function ingestLine(ingest: LiveStreamIngestStatus): string {
   return c.yellow(`  RTMP ingest is not listening: ${ingest.error}`);
 }
 
+/** Who `origin` names, for a person: you, a session by name and id, or a plugin in one. */
+function originText(origin: LiveStreamOrigin): string {
+  if (origin.kind === "owner") return "you";
+  const named = [origin.agentName, origin.sessionName].filter(Boolean).join(" · ");
+  const session = origin.sessionId
+    ? `session ${named ? `${named} (${origin.sessionId})` : origin.sessionId}`
+    : undefined;
+  if (origin.kind === "session") return session ?? "a session";
+  return session ? `a plugin in ${session}` : "a plugin";
+}
+
 function streamLine(stream: LiveStreamOwnerSummary): string {
   const state = stream.paused
     ? c.yellow("paused")
@@ -102,7 +114,17 @@ function streamLine(stream: LiveStreamOwnerSummary): string {
       : c.dim("not live");
   const viewers = stream.viewers === 1 ? "1 viewer" : `${stream.viewers} viewers`;
   const readers = stream.readers === 1 ? "1 reader" : `${stream.readers} readers`;
-  return `  ${c.bold(stream.name)}  ${state}  ${viewers}  ${readers}\n    ${stream.url}`;
+  const added = stream.origin && originText(stream.origin);
+  const publishing = stream.publisher && originText(stream.publisher);
+  const started =
+    publishing && publishing === added
+      ? [`added and started by ${added}`]
+      : [
+          ...(publishing ? [`publish started by ${publishing}`] : []),
+          ...(added ? [`added by ${added}`] : []),
+        ];
+  const startedLine = started.length > 0 ? `\n    ${c.dim(started.join("; "))}` : "";
+  return `  ${c.bold(stream.name)}  ${state}  ${viewers}  ${readers}${startedLine}\n    ${stream.url}`;
 }
 
 /**
@@ -132,9 +154,11 @@ export async function cmdStream(
       case "add": {
         const name = args[0];
         if (!name) throw new Error(USAGE);
+        // A session's tool call adds the stream as that session's, not the owner's.
+        const callerSessionId = callerSessionIdFromEnvironment();
         const result = await call<LiveStreamCreateResponse>("/media/v1/streams", {
           method: "POST",
-          body: { name },
+          body: { name, ...(callerSessionId ? { callerSessionId } : {}) },
         });
         const commands = producerCommands(result.stream.url);
         output({ ...result, commands }, () => {
@@ -186,7 +210,9 @@ export async function cmdStream(
         const name = args[0];
         if (!name) throw new Error(USAGE);
         // The calling session, from the tool call this runs in, unless `--session` names one.
-        const sessionId = flags.session || callerSessionIdFromEnvironment();
+        // Its publish counts as the caller's, the one this runs in, whichever row shows it.
+        const callerSessionId = callerSessionIdFromEnvironment();
+        const sessionId = flags.session || callerSessionId;
         if (!sessionId)
           throw new Error(
             `oppi stream ${action} runs inside a session's tool call (OPPI_CALLER_SESSION_ID), or takes --session <id>`,
@@ -195,7 +221,11 @@ export async function cmdStream(
           `/media/v1/streams/${encodeURIComponent(name)}/${action}`,
           {
             method: "POST",
-            body: { sessionId, ...(flags.label ? { label: flags.label } : {}) },
+            body: {
+              sessionId,
+              ...(flags.label ? { label: flags.label } : {}),
+              ...(callerSessionId ? { callerSessionId } : {}),
+            },
           },
         );
         output(result, () =>

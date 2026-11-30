@@ -145,13 +145,13 @@ byte before `sig`: `[0, 577)`, or `[0, 1665)` for `0x03`. The signature covers t
 | --- | --- |
 | `v` | `1` |
 | `ts` | Server time in Unix milliseconds when sealed. |
-| `event` | `blocked`, `error`, `notify`, `pairing_approval`, or `device_enrolled` |
+| `event` | `blocked`, `error`, `notify`, `live_stream_started`, `pairing_approval`, or `device_enrolled` |
 | `kind` | `blocked` only: `permission`, `question`, or `auth` |
 | `sessionId` | Session the push is about; omitted for `pairing_approval` and `device_enrolled` |
 | `workspaceId` | Present when the session has a workspace |
 | `approvalId` | `pairing_approval` only: the pending approval (`pa_...`) |
 | `deviceId` | `device_enrolled` only: the newly paired device |
-| `title`, `body` | Display text. For `blocked`, the title is fixed ("Needs Approval", "Question", "Sign-in Needed") and the body is what the session waits on: the first line of the dialog title (lines below it often carry a command, diff, or tool input and never leave the server) or an `ask`'s first question, else the fixed body in 2.6. For `notify`, the agent's own words (title at most 80 code points, body at most 200) |
+| `title`, `body` | Display text. For `blocked`, the title is fixed ("Needs Approval", "Question", "Sign-in Needed") and the body is what the session waits on: the first line of the dialog title (lines below it often carry a command, diff, or tool input and never leave the server) or an `ask`'s first question, else the fixed body in 2.6. For `notify`, the agent's own words (title at most 80 code points, body at most 200). For `live_stream_started`, the title is `Live Stream Started` and the body `<Agent or session name> started streaming <stream>` |
 | `subtitle` | Session name. Session events always keep it: the server caps the name at 40 code points and 96 JSON bytes and shortens the body, ending it in an ellipsis (U+2026), until the JSON fits 510 bytes. Pairing events have none |
 
 Pairing pushes carry no session:
@@ -231,6 +231,7 @@ plaintext.
 | `blocked`/`auth` | Sign-in Needed | Waiting for you to sign in. |
 | `error` | Session Failed | Stopped with an error. |
 | `notify` | Agent Message | Open Oppi to read it. |
+| `live_stream_started` | Live Stream Started | An agent started a live stream. |
 | `pairing_approval` | Approve New Device? | A new device is waiting for your approval. |
 | `device_enrolled` | New Device Paired | A new device was paired with your server. |
 
@@ -606,7 +607,7 @@ removes them from Notification Center when it becomes active: they open nothing.
   "issuedAt": 1760000000000,
   "signature": "<base64url 64-byte P-256 r||s>",
   "liveActivity": true,
-  "events": ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+  "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled"],
   "suites": ["chacha20-poly1305", "aes-256-gcm"]
 }
 ```
@@ -653,21 +654,27 @@ removes them from Notification Center when it becomes active: they open nothing.
   and 10 alerts per minute for each device, the same numbers as the relay's quota. The relay's quota is per phone and shared by every
   server that phone is paired with, so a server within its own budget can still get a relay
   `429` once other servers have used the phone's quota; the relay's answer decides. Routine events
-  (`error`, `notify`, `device_enrolled`) stop at 90 a day and 8 a minute; the rest
+  (`error`, `notify`, `live_stream_started`, `device_enrolled`) stop at 90 a day and 8 a minute; the rest
   is kept for `blocked` and `pairing_approval`, which wait on the user. Live Activity
   starts and updates stop at 70 (below). A relay `429` with
   `Retry-After` pauses that device's pushes until it passes; so does a relay `503
   relay_capacity` with `Retry-After` (section 3), the same way (per device for alerts, per
   event kind for Live Activity). A `503` without `Retry-After` is a relay failure.
-- Session events, at most once a minute per session and event. `blocked` (Needs you): any
+- Session events, at most once a minute per session and event, except `live_stream_started`
+  (below). `blocked` (Needs you): any
   session enters `blocked`, skipping devices that hold a live stream; the body names what it
   waits on (2.4). `error` (Failed): a
   top-level session goes from `working` or `blocked` to `error`, with fixed text. A failed
   model call that an automatic retry recovers never leaves `working`, so it pushes nothing;
   a run that finishes or is stopped, and a session ending, push nothing. `notify` (Agent
   message): a top-level session's agent calls the `notify` tool, which the server offers only
-  while some device holds a push registration. `error` and `notify` go to every registered
-  device, present or not; the app hides one while that session's chat is on screen.
+  while some device holds a push registration. `live_stream_started` (Live Stream Started): a
+  publish began into a live stream that a session started, through `oppi stream add` or
+  `oppi stream show` in its tool call, or a plugin publishing from it; once per session and
+  stream while the server runs, so a reconnect or the session's next publish sends none.
+  Streams the owner started send nothing. `error`, `notify`, and `live_stream_started` go to
+  every registered device, present or not; the app hides one while that session's chat is on
+  screen.
   `pairing_approval` when a pairing waits
   for approval and `device_enrolled` after each enrollment (never to the new device). See
   [onboarding](../../docs/onboarding.md) for when pairing needs approval.
@@ -677,7 +684,8 @@ removes them from Notification Center when it becomes active: they open nothing.
 - `collapseId` = base64url of the first 16 bytes of
   `HMAC-SHA256(key = SHA-256(sendToken), "oppi-push-collapse-v1\n" + key)`, where `key` is the
   `sessionId` for `blocked` and `error`, `notify:<sessionId>` for `notify` (so a later
-  question never replaces a message the user has not read), `pairing:<approvalId>` for
+  question never replaces a message the user has not read), `live_stream:<sessionId>` for
+  `live_stream_started`, `pairing:<approvalId>` for
   `pairing_approval`, and
   `device:<deviceId>` for `device_enrolled`: stable per device and subject, unlinkable across
   devices.

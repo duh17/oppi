@@ -111,6 +111,9 @@ struct PushAlertPresentation: Equatable, Sendable {
         case .error: (String(localized: "Session Failed"), String(localized: "Stopped with an error."))
         // The agent's own words stay out of a redacted alert.
         case .notify: (String(localized: "Agent Message"), String(localized: "Open Oppi to read it."))
+        // Which session and stream stay out of a redacted alert.
+        case .liveStreamStarted:
+            (String(localized: "Live Stream Started"), String(localized: "An agent started a live stream."))
         case .pairingApproval:
             (String(localized: "Approve New Device?"), String(localized: "A new device is waiting for your approval."))
         case .deviceEnrolled:
@@ -123,6 +126,7 @@ struct PushAlertPresentation: Equatable, Sendable {
         case .blocked: SessionNotificationCategory.sessionBlocked
         case .error: SessionNotificationCategory.sessionFailed
         case .notify: SessionNotificationCategory.agentMessage
+        case .liveStreamStarted: SessionNotificationCategory.liveStreamStarted
         case .pairingApproval: SessionNotificationCategory.pairingApproval
         case .deviceEnrolled: SessionNotificationCategory.deviceEnrolled
         }
@@ -131,7 +135,7 @@ struct PushAlertPresentation: Equatable, Sendable {
     private static func interruption(for event: PushPlaintext.Event) -> Interruption {
         switch event {
         case .blocked, .pairingApproval: .timeSensitive
-        case .deviceEnrolled, .error, .notify: .active
+        case .deviceEnrolled, .error, .notify, .liveStreamStarted: .active
         }
     }
 
@@ -141,7 +145,7 @@ struct PushAlertPresentation: Equatable, Sendable {
             plaintext.approvalId.map { "pairing:\($0)" } ?? ""
         case .deviceEnrolled:
             plaintext.deviceId.map { "device:\($0)" } ?? ""
-        case .blocked, .error, .notify:
+        case .blocked, .error, .notify, .liveStreamStarted:
             plaintext.sessionId ?? ""
         }
     }

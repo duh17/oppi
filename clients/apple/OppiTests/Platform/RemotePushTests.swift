@@ -75,8 +75,12 @@ struct RemotePushTests {
 
     // MARK: - Foreground and local alerts
 
-    @Test func failedRunsAndAgentMessagesShowInFrontUnlessTheirChatIsOnScreen() {
-        for category in [AttentionNotificationPolicy.sessionFailedCategoryId, AttentionNotificationPolicy.agentMessageCategoryId] {
+    @Test func failedRunsAgentMessagesAndStreamStartsShowInFrontUnlessTheirChatIsOnScreen() {
+        for category in [
+            AttentionNotificationPolicy.sessionFailedCategoryId,
+            AttentionNotificationPolicy.agentMessageCategoryId,
+            AttentionNotificationPolicy.liveStreamStartedCategoryId,
+        ] {
             #expect(AttentionNotificationPolicy.showsInForeground(categoryIdentifier: category, sessionIsOnScreen: false))
             #expect(!AttentionNotificationPolicy.showsInForeground(categoryIdentifier: category, sessionIsOnScreen: true))
         }
@@ -85,6 +89,41 @@ struct RemotePushTests {
             categoryIdentifier: AttentionNotificationPolicy.sessionBlockedCategoryId,
             sessionIsOnScreen: false
         ))
+    }
+
+    /// A session's stream start: an alert about that session, which a tap opens, and which says
+    /// neither the session nor the stream under a lock.
+    @Test func aStreamStartIsASessionAlertThatALockRedacts() throws {
+        let json = #"{"v":1,"ts":1,"event":"live_stream_started","sessionId":"s1","workspaceId":"w1","title":"Live Stream Started","subtitle":"Simulator QA","body":"Tester started streaming sim"}"#
+        let plaintext = try JSONDecoder().decode(PushPlaintext.self, from: Data(json.utf8))
+        #expect(plaintext.event == .liveStreamStarted)
+
+        let alert = PushAlertPresentation.make(serverId: "sha256:a", plaintext: plaintext, redacted: false, actionTag: nil)
+        #expect(alert.title == "Live Stream Started")
+        #expect(alert.subtitle == "Simulator QA")
+        #expect(alert.body == "Tester started streaming sim")
+        #expect(alert.categoryIdentifier == AttentionNotificationPolicy.liveStreamStartedCategoryId)
+        #expect(alert.threadIdentifier == "s1")
+        #expect(AttentionNotificationPolicy.navigationSessionId(
+            categoryIdentifier: alert.categoryIdentifier,
+            userInfo: alert.userInfo
+        ) == "s1")
+
+        let sessionLock = PushRedactionSnapshot(
+            appLockEnabled: false,
+            lockedScopes: [.init(serverId: "sha256:a", workspaceId: nil, sessionId: "s1")]
+        )
+        #expect(sessionLock.redacts(serverId: "sha256:a", plaintext: plaintext))
+        let redacted = PushAlertPresentation.make(serverId: "sha256:a", plaintext: plaintext, redacted: true, actionTag: nil)
+        #expect(redacted.title == String(localized: "Live Stream Started"))
+        #expect(redacted.body == String(localized: "An agent started a live stream."))
+        #expect(redacted.subtitle.isEmpty)
+
+        // Like every session alert, it is not one without its session.
+        let sessionless = #"{"v":1,"ts":1,"event":"live_stream_started","title":"Live Stream Started","body":"x"}"#
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(PushPlaintext.self, from: Data(sessionless.utf8))
+        }
     }
 
     /// The server pushes a failed run to every device, present or not: a backgrounded app that
@@ -461,7 +500,9 @@ struct PushSendPermissionTests {
             try storeRelayRegistration("r_A")
             try await connect()
 
-            #expect(backend.sentEvents == [["blocked", "error", "notify", "pairing_approval", "device_enrolled"]])
+            #expect(backend.sentEvents == [[
+                "blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled",
+            ]])
         }
     }
 

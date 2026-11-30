@@ -729,6 +729,21 @@ export class Server {
       // A pinned stream's row says whether it is live: apps read the list again.
       changed: () => this.appEventStreamMux.emitLiveStreamsChanged(),
       metrics: this.opsMetrics,
+      describeSession: (sessionId) => {
+        const session = this.storage.getSession(sessionId);
+        if (!session) return undefined;
+        const agentId = session.launch?.agentId;
+        const agent = agentId
+          ? this.storage.getAgentDefinitionStore().getAgent(agentId)
+          : undefined;
+        return {
+          ...(session.name ? { sessionName: session.name } : {}),
+          ...(agent ? { agentName: agent.definition.name } : {}),
+        };
+      },
+      // A session's stream going live tells the owner, once per session and stream.
+      publishStarted: (stream, origin) =>
+        this.sessionPushNotifier.liveStreamStarted(origin.sessionId, stream),
     });
     this.sessions.liveStreams = this.liveStreams;
 

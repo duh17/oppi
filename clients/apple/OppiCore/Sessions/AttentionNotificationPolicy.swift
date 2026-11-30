@@ -3,25 +3,35 @@ import Foundation
 /// UIKit-free attention-notification policy shared by iOS and Mac painters.
 ///
 /// Local banners exist only for agent asks. Every other session alert is a server push
-/// (`SESSION_BLOCKED`, `SESSION_FAILED`, `AGENT_MESSAGE`), and these categories also route its tap.
+/// (`SESSION_BLOCKED`, `SESSION_FAILED`, `AGENT_MESSAGE`, `LIVE_STREAM_STARTED`), and these
+/// categories also route its tap to the session.
 enum AttentionNotificationPolicy: Sendable {
     static let askCategoryId = SessionNotificationCategory.ask
     static let sessionBlockedCategoryId = SessionNotificationCategory.sessionBlocked
     static let sessionFailedCategoryId = SessionNotificationCategory.sessionFailed
     static let agentMessageCategoryId = SessionNotificationCategory.agentMessage
+    static let liveStreamStartedCategoryId = SessionNotificationCategory.liveStreamStarted
 
     static let sessionCategoryIds = [
         askCategoryId,
         sessionBlockedCategoryId,
         sessionFailedCategoryId,
         agentMessageCategoryId,
+        liveStreamStartedCategoryId,
     ]
 
-    /// The server pushes a failed run and an agent's message to every device, even one with
-    /// Oppi open, so the app shows them unless that session's chat is on screen.
+    /// The pushes the server sends every device, even one with Oppi open.
+    static let pushedToEveryDeviceCategoryIds: Set<String> = [
+        sessionFailedCategoryId,
+        agentMessageCategoryId,
+        liveStreamStartedCategoryId,
+    ]
+
+    /// The server pushes a failed run, an agent's message, and a session's stream start to every
+    /// device, even one with Oppi open, so the app shows them unless that session's chat is on
+    /// screen.
     static func showsInForeground(categoryIdentifier: String, sessionIsOnScreen: Bool) -> Bool {
-        (categoryIdentifier == sessionFailedCategoryId || categoryIdentifier == agentMessageCategoryId)
-            && !sessionIsOnScreen
+        pushedToEveryDeviceCategoryIds.contains(categoryIdentifier) && !sessionIsOnScreen
     }
 
     static func shouldNotify(

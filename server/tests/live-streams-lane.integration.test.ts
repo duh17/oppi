@@ -10,11 +10,12 @@ import { request as httpsRequest } from "node:https";
 import { connect, createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, type RawData } from "ws";
 
 import { FlvStreamReader } from "../src/live-streams/flv-stream.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
+import { PushSender } from "../src/push/push-sender.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
 import { CLOCK_SKEW_MS } from "../src/storage/device-auth.js";
@@ -123,6 +124,7 @@ beforeEach(async () => {
 }, 30_000);
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const watcher of watchers.splice(0)) watcher.ws.terminate();
   for (const socket of publishers.splice(0)) socket.destroy();
   await server.stop().catch(() => {});
@@ -471,6 +473,96 @@ describe("live stream lane", { timeout: 30_000 }, () => {
     expect(ended.tags[1]).toMatch(/^K/);
     expect(ended.tags.filter((tag) => tag.startsWith("K"))).toHaveLength(1);
     expect(ended.tags.length).toBeGreaterThan(2);
+  });
+
+  it("says who started a stream and its publish, and tells the owner once of a session's", async () => {
+    const session = storage.createSession("Simulator QA", "faux/faux-1");
+    const device = enroll(storage);
+    storage.setPushRegistration({
+      deviceId: device.id,
+      keyId: "kid-phone",
+      publicKey: "public-key",
+      sendToken: "osp1.r_a.p_a.secret-a",
+      registeredAt: 1,
+      events: ["blocked", "live_stream_started"],
+      suites: ["aes-256-gcm"],
+    });
+    // The relay is never called: what the server hands the push sender is the alert.
+    const send = vi.spyOn(PushSender.prototype, "send").mockResolvedValue({ status: "delivered" });
+    const streamAlerts = () =>
+      send.mock.calls
+        .map(([, notification]) => notification)
+        .filter((notification) => notification.event === "live_stream_started");
+
+    // `oppi stream add` from a session's tool call: the CLI sends the session it runs in.
+    const created = await local("/media/v1/streams", "POST", {
+      name: "sim",
+      callerSessionId: session.id,
+    });
+    expect(created.status).toBe(201);
+    const bySession = { kind: "session", sessionId: session.id, sessionName: "Simulator QA" };
+    expect(created.body).toMatchObject({ stream: { name: "sim", origin: bySession } });
+    // From a plain terminal it is the owner's.
+    expect((await local("/media/v1/streams", "POST", { name: "desk" })).status).toBe(201);
+    const listed = (await network("/media/v1/streams", device.token))
+      .body as LiveStreamListResponse;
+    expect(listed.streams).toEqual([
+      { name: "fixture", live: false, paused: false, viewers: 0 },
+      { name: "sim", live: false, paused: false, viewers: 0, origin: bySession },
+      { name: "desk", live: false, paused: false, viewers: 0, origin: { kind: "owner" } },
+    ]);
+
+    // The recording publishes to `fixture`'s key: make it a stream that session added.
+    await server.stop();
+    writeFileSync(
+      join(dataDir, "live-streams.json"),
+      JSON.stringify({
+        version: 1,
+        streams: [
+          {
+            name: "fixture",
+            key: FIXTURE_KEY,
+            createdAt: 1,
+            origin: { kind: "session", sessionId: session.id },
+          },
+        ],
+      }),
+    );
+    server = new Server(storage);
+    await server.start();
+
+    const watcher = watch(device.token);
+    await watcher.until("hello:false");
+    const first = await publish(PUBLISH_STILL_LIVE);
+    await watcher.until("K10");
+    expect(
+      ((await network("/media/v1/streams", device.token)).body as LiveStreamListResponse).streams,
+    ).toEqual([
+      {
+        name: "fixture",
+        live: true,
+        paused: false,
+        codec: "h264",
+        viewers: 1,
+        origin: bySession,
+        publisher: bySession,
+      },
+    ]);
+    await vi.waitFor(() => expect(streamAlerts()).toHaveLength(1));
+    expect(streamAlerts()[0]).toMatchObject({
+      title: "Live Stream Started",
+      body: "Simulator QA started streaming fixture",
+      sessionId: session.id,
+      subtitle: "Simulator QA",
+    });
+
+    // The producer reconnects: the same start, no second alert.
+    first.end();
+    await watcher.until("state:false");
+    await publish(PUBLISH_STILL_LIVE);
+    await watcher.until("state:true");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(streamAlerts()).toHaveLength(1);
   });
 
   it("refuses a read anywhere but the owner's local socket", async () => {

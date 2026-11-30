@@ -52,7 +52,7 @@ An empty list turns that kind of match off. `LIVE_BROWSER_FFMPEG` in the server'
 
 ## Privacy
 
-- It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams.
+- It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](../../docs/live-streams.md#who-started-a-stream)).
 - It streams only while a session runs a tool call and the agent works in the browser, and for at most 20 seconds after; never in the background, and never after the turn ends. It cannot tell your own clicks in that browser from the agent's while a call runs: switching tabs there then shows your tab.
 - It watches the configured browsers' tab addresses while any tool call runs, and closes the connections 20 seconds after the last call ends.
 - It only observes. Its CDP client sends target discovery and a tab's screencast (`Target.setDiscoverTargets`, `getTargets`, `attachToTarget`, `detachFromTarget`, `Page.startScreencast`, `stopScreencast`, `screencastFrameAck`) and refuses anything else, so it never launches, closes, focuses, or navigates a browser or tab, and never runs script in a page.

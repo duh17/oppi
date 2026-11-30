@@ -70,7 +70,14 @@ describe("PushSender", () => {
       keyId: vectors.recipient.keyId,
       publicKey: vectors.recipient.publicKey,
       sendToken: "osp1.r_a.p_a.secret-a",
-      events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
+      events: [
+        "blocked",
+        "error",
+        "notify",
+        "live_stream_started",
+        "pairing_approval",
+        "device_enrolled",
+      ],
       suites: ["aes-256-gcm"],
     });
   });
@@ -117,14 +124,29 @@ describe("PushSender", () => {
     ).toEqual({
       status: "delivered",
     });
+    expect(
+      await push.send(registration, {
+        ...notification,
+        event: "live_stream_started",
+        kind: undefined,
+      }),
+    ).toEqual({ status: "delivered" });
 
-    expect(calls.map((call) => call.url)).toEqual([`${PRIMARY}/v1/push`, `${PRIMARY}/v1/push`]);
+    expect(calls.map((call) => call.url)).toEqual([
+      `${PRIMARY}/v1/push`,
+      `${PRIMARY}/v1/push`,
+      `${PRIMARY}/v1/push`,
+    ]);
     expect(calls[0]?.authorization).toBe("Bearer osp1.r_a.p_a.secret-a");
     expect(calls[0]?.body.ttl).toBe(3600);
     expect(calls[0]?.body.collapseId).toMatch(/^[A-Za-z0-9_-]{22}$/);
     // A later Needs you never replaces what the agent asked the user to read.
     expect(calls[0]?.body.collapseId).toBe(pushCollapseId("osp1.r_a.p_a.secret-a", "s1"));
     expect(calls[1]?.body.collapseId).toBe(pushCollapseId("osp1.r_a.p_a.secret-a", "notify:s1"));
+    // Nor does a stream start replace either.
+    expect(calls[2]?.body.collapseId).toBe(
+      pushCollapseId("osp1.r_a.p_a.secret-a", "live_stream:s1"),
+    );
     // The relay body carries no readable content.
     expect(JSON.stringify(calls)).not.toContain("Deploy");
     expect(JSON.stringify(calls)).not.toContain("Needs Approval");
@@ -269,7 +291,7 @@ describe("PushSender", () => {
     expect(sender(fetchImpl).relays()).toEqual([OPPI_PUSH_RELAY]);
 
     // A push block without a mode, read back from config.json, is relay mode.
-    storage.mutateConfig(() => ({ push: { relays: [PRIMARY] } } as never));
+    storage.mutateConfig(() => ({ push: { relays: [PRIMARY] } }) as never);
     const reloaded = new Storage(dataDir);
     expect(
       new PushSender(reloaded, { signingKey: signing.privateKey, fetch: fetchImpl }).relays(),

@@ -47,8 +47,11 @@ extension ConnectionCoordinator {
         }
         // A server that lists server-menu views speaks this app's view vocabulary.
         if serverMenu != nil { capabilities.screens = .init(v: PluginScreens.version) }
-        // `SCREENSHOT_FEATURES_OFF=terminal,herdr`: the server's feature switches turned off.
-        let off = ProcessInfo.processInfo.environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []
+        // `SCREENSHOT_FEATURES_OFF=terminal,herdr`: the server's feature switches turned off;
+        // `SCREENSHOT_FEATURES_ON=liveStreams`: ones that are off by default, turned on.
+        let environment = ProcessInfo.processInfo.environment
+        let off = environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []
+        let on = environment["SCREENSHOT_FEATURES_ON"]?.split(separator: ",") ?? []
         var info = ServerInfo(
             name: "Preview",
             version: ServerReleaseVersion.minimumSupported,
@@ -71,8 +74,11 @@ extension ConnectionCoordinator {
                 modelCount: 0
             )
         )
-        if !off.isEmpty {
-            info.features = Dictionary(uniqueKeysWithValues: off.map { (String($0), false) })
+        if !off.isEmpty || !on.isEmpty {
+            info.features = Dictionary(
+                off.map { (String($0), false) } + on.map { (String($0), true) },
+                uniquingKeysWith: { _, last in last }
+            )
         }
         info.serverMenu = serverMenu
         return info

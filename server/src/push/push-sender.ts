@@ -238,8 +238,9 @@ export function pushCollapseId(sendToken: string, collapseKey: string): string {
 }
 
 /**
- * Session alerts collapse per session, an agent's message apart from them so a later question
- * never replaces what it asked the user to read; pairing pushes per approval or enrolled device.
+ * Session alerts collapse per session, an agent's message and a stream start apart from them so
+ * a later question never replaces what the user has not read; pairing pushes per approval or
+ * enrolled device.
  */
 function pushCollapseKey(notification: PushNotification): string {
   switch (notification.event) {
@@ -249,6 +250,8 @@ function pushCollapseKey(notification: PushNotification): string {
       return `device:${notification.deviceId}`;
     case "notify":
       return `notify:${notification.sessionId}`;
+    case "live_stream_started":
+      return `live_stream:${notification.sessionId}`;
     default:
       return notification.sessionId;
   }

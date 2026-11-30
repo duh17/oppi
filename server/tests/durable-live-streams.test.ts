@@ -7,7 +7,7 @@ import {
   fauxProvider,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { LiveStreams } from "../src/live-streams/live-streams.js";
+import { LiveStreams, type SessionStreamOrigin } from "../src/live-streams/live-streams.js";
 import { readMediaFrameHeader } from "../src/live-streams/media-frame.js";
 import type { ViewerSocket } from "../src/live-streams/relay.js";
 import { SessionManager } from "../src/sessions.js";
@@ -178,13 +178,19 @@ async function fixture(
   session.workspaceId = workspace.id;
   storage.saveSession(session);
 
-  const liveStreams = new LiveStreams({ dataDir: dir, enabled: () => true, rtmpPort: () => 0 });
+  const started: [string, SessionStreamOrigin][] = [];
+  const liveStreams = new LiveStreams({
+    dataDir: dir,
+    enabled: () => true,
+    rtmpPort: () => 0,
+    publishStarted: (stream, origin) => started.push([stream, origin]),
+  });
   streams.push(liveStreams);
   const manager = new SessionManager(storage);
   managers.push(manager);
   manager.liveStreams = liveStreams;
   await manager.resumeDurableSessions();
-  return { liveStreams, manager, session, storage, workspace };
+  return { liveStreams, manager, session, started, storage, workspace };
 }
 
 describe("oppiHost().liveStreams(env)", () => {
@@ -199,7 +205,7 @@ describe("oppiHost().liveStreams(env)", () => {
       }),
     );
     // A device already watching the stream the tool will add, as a reopened chat would be.
-    await f.liveStreams.create("probe");
+    await f.liveStreams.create("probe", { kind: "owner" });
     const viewer = new Viewer();
     f.liveStreams.relay.watch("probe", viewer);
 
@@ -207,6 +213,8 @@ describe("oppiHost().liveStreams(env)", () => {
     await ended;
 
     expect(viewer.frames()).toEqual(["config", "K", "P", "P", "P", "P", "K", "P", "P", "P", "P"]);
+    // The owner's stream, published by the plugin from this session's call: the session started it.
+    expect(f.started).toEqual([["probe", { kind: "plugin", sessionId: f.session.id }]]);
     const liveStream = { name: "probe", label: "Probe" };
     // While it runs, its row already names the stream, so the app can show it as it plays.
     expect(messages).toContainEqual(
@@ -351,6 +359,8 @@ describe("DurableSessionAccess.durableToolRows (oppi stream show|hide)", () => {
       status: 409,
       message: `Session ${f.session.id} is not a running durable session`,
     });
-    await expect(f.manager.durableAccess.durableToolRows("missing")).rejects.toMatchObject({ status: 404 });
+    await expect(f.manager.durableAccess.durableToolRows("missing")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });

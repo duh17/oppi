@@ -67,6 +67,23 @@ struct LiveStreamProtocolTests {
         #expect(http.paused.stream == LiveStreamSummary(name: "sim", live: false, paused: true, viewers: 1))
     }
 
+    /// Who added each stream and who started its publish, as the server names them.
+    @Test func aDevicesListSaysWhoStartedEachStream() throws {
+        let streams = try Self.fixture().http.deviceList.streams
+        let session = LiveStreamOrigin(
+            kind: .session,
+            sessionId: "2f8c1b7e-5d4a-4e3b-9c2d-1a0b9c8d7e6f",
+            sessionName: "Simulator QA",
+            agentName: "Tester"
+        )
+        #expect(streams.map(\.origin) == [
+            LiveStreamOrigin(kind: .owner),
+            nil,
+            LiveStreamOrigin(kind: .plugin, sessionId: "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d"),
+        ])
+        #expect(streams.map(\.publisher) == [session, nil, nil])
+    }
+
     @Test func everyFrameHeaderReadsBackWithItsPayload() throws {
         for media in try Self.fixture().media {
             let frame = Data(hexString: media.frameHex)

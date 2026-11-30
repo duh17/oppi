@@ -5,6 +5,7 @@ const PUSH_EVENTS: ReadonlySet<string> = new Set<PushEvent>([
   "blocked",
   "error",
   "notify",
+  "live_stream_started",
   "pairing_approval",
   "device_enrolled",
 ]);

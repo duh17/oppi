@@ -39,6 +39,9 @@ const BLOCKED_PRESENTATION = {
 /** Fixed text; never the error itself. */
 const ERROR_PRESENTATION = { title: "Session Failed", body: "Stopped with an error." } as const;
 
+/** Stream starts remembered, so each session's start of each stream alerts once. */
+const LIVE_STREAM_STARTS_MAX = 1024;
+
 type PushEventContent = {
   event: SessionPushEvent;
   kind?: ProgramStatusKind;
@@ -83,6 +86,10 @@ export interface SessionPushNotifierOptions {
  * Deliberate, from the agent (`notify` tool): a top-level session tells the user there is
  * something to read. Offered only while some device can receive it.
  *
+ * From live streams (`liveStreamStarted`): a publish began that a session started, itself or
+ * through a plugin. Once per session and stream: a producer's reconnect, a plugin's next publish,
+ * and the per-minute rate are not new starts. Streams the owner started never alert.
+ *
  * A device that stops being present (`deviceLeft`) gets the Needs you of each session that
  * became blocked in the last two minutes, unless it was already told: an app suspended with
  * its sockets still open stays present until the ping timeout, and a session that blocked in
@@ -108,6 +115,8 @@ export class SessionPushNotifier implements SessionNotifyPort {
    */
   private readonly blockedAlerts = new Map<string, { at: number; since: number }>();
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** `sessionId` NUL `stream` of each stream start alerted, oldest first. */
+  private readonly liveStreamStarts = new Set<string>();
   private stopped = false;
   private readonly now: () => number;
 
@@ -260,6 +269,39 @@ export class SessionPushNotifier implements SessionNotifyPort {
     }, BLOCKED_RETRY_DELAY_MS);
     timer.unref();
     this.retryTimers.set(key, timer);
+  }
+
+  /**
+   * Session `sessionId` started a publish into `stream`: "<Agent or session> started streaming
+   * <stream>" to every device registered for it, present or not (the app hides it while that
+   * session's chat is on screen), the first time only.
+   */
+  liveStreamStarted(sessionId: string, stream: string): void {
+    if (this.stopped) return;
+    const key = `${sessionId}\u0000${stream}`;
+    if (this.liveStreamStarts.has(key)) return;
+    this.liveStreamStarts.add(key);
+    if (this.liveStreamStarts.size > LIVE_STREAM_STARTS_MAX) {
+      const oldest = this.liveStreamStarts.values().next().value;
+      if (oldest !== undefined) this.liveStreamStarts.delete(oldest);
+    }
+    const registrations = this.push.registrations("live_stream_started");
+    if (registrations.length === 0) return;
+    const session = this.storage.getSession(sessionId);
+    const agentId = session?.launch?.agentId;
+    const agentName = agentId
+      ? this.storage.getAgentDefinitionStore().getAgent(agentId)?.definition.name
+      : undefined;
+    // Capped like the subtitle, so the stream's name at the end always fits.
+    const who =
+      clip(oneLine(agentName ?? session?.name ?? ""), SESSION_NAME_MAX, SESSION_NAME_MAX_BYTES) ||
+      "An agent";
+    const notification = this.notification(sessionId, {
+      event: "live_stream_started",
+      title: "Live Stream Started",
+      body: `${who} started streaming ${stream}`,
+    });
+    void this.deliver(sessionId, notification, registrations);
   }
 
   /** Top-level sessions, while some device registered for agent messages. */

@@ -5,6 +5,7 @@ enum SessionNotificationCategory {
     static let sessionBlocked = "SESSION_BLOCKED"
     static let sessionFailed = "SESSION_FAILED"
     static let agentMessage = "AGENT_MESSAGE"
+    static let liveStreamStarted = "LIVE_STREAM_STARTED"
     static let pairingApproval = "PAIRING_APPROVAL"
     static let deviceEnrolled = "DEVICE_ENROLLED"
 }

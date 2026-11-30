@@ -455,6 +455,7 @@ enum TelemetryTag {
         case blocked
         case error
         case notify
+        case liveStreamStarted = "live_stream_started"
         case pairingApproval = "pairing_approval"
         case deviceEnrolled = "device_enrolled"
         case liveActivityStart = "live_activity_start"

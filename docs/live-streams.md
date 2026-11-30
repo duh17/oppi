@@ -10,7 +10,7 @@ Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless br
 | Command | What it does |
 |---|---|
 | `oppi stream add <name>` | Adds a stream and prints its push URL and producer commands. A name is 1 to 32 lowercase letters, digits, and hyphens. |
-| `oppi stream list` | Lists streams, whether each is live, not live, or paused, how many devices watch it, how many local programs read it, and its push URL |
+| `oppi stream list` | Lists streams, whether each is live, not live, or paused, how many devices watch it, how many local programs read it, who added it and who started its publish ([Who started a stream](#who-started-a-stream)), and its push URL |
 | `oppi stream read <name>` | Writes the stream to stdout as FLV ([Read a stream](#read-a-stream)) |
 | `oppi stream pause <name>` | Stops a stream, as **Stop Stream** in the app does: its publisher is disconnected and refused until you resume it, across server restarts |
 | `oppi stream resume <name>` | Takes publishes to a paused stream again |
@@ -19,6 +19,27 @@ Watch live video from the server's Mac in Oppi: the iOS Simulator, a headless br
 | `oppi stream hide <name>` | Takes the stream off the calling session's rows before the call ends |
 
 Add `--json` for an agent. Sessions can run these commands.
+
+## Who started a stream
+
+Oppi records who started each stream, so you always know what your Mac streams.
+
+| Started by | When |
+|---|---|
+| You | `oppi stream add` in a terminal outside any session |
+| A session | That session's tool call ran `oppi stream add`. The command reads the session it runs in from `OPPI_CALLER_SESSION_ID`, which Oppi sets in every tool call's shell. |
+| A plugin in a session | A plugin's tool or hook published into the stream from that session ([`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser), say) |
+
+A publish counts as started by:
+
+- a plugin's publish: the plugin, in the session it published from;
+- a program's publish (ffmpeg, OBS): the session whose tool call ran `oppi stream show <name>` during that publish or within a minute before it, and the producer's reconnects within a minute; otherwise whoever added the stream.
+
+A stream added before Oppi kept this names no one. This is attribution, not a lock: a program can leave out or change `OPPI_CALLER_SESSION_ID`.
+
+In the app, while any stream on a server is live, that server's pill (on a wide iPad, its item on the rail) wears a red dot on the server's badge. Its menu opens with **Live Now**: each live stream with who started it, and **Stop**, which stops the stream as **Stop Stream** does, without asking. **Resume** in the stream's viewer takes it back.
+
+When a session, or a plugin in a session, starts publishing to a stream, every device with [push](notifications.md) on gets **Live Stream Started**, such as "Coder started streaming sim": the session's Agent, else its name. It comes once per session and stream: a reconnect, or that session's next publish to the stream, sends none. Streams you started never alert.
 
 ## Publish
 
@@ -84,4 +105,5 @@ A live view connects only while it is on screen. Scrolled away, in the backgroun
 - Only paired devices can watch, over the server's connection. Revoking a device disconnects its streams.
 - Local programs running as you can read any stream with `oppi stream read`, and that includes agents: a session can record or look at a stream when you ask it to. A stream of the screen then reaches them without their own Screen Recording permission. To keep an agent from reading streams, refuse `oppi stream read` in a plugin's `beforeTool` hook, as a permission gate does ([Ask the user](extensions/plugins.md#ask-the-user)). Programs running as another user cannot read a stream, and nothing on the network can.
 - A paired device can stop and resume a stream, and pin it. Only the server's owner adds and removes streams, and no device ever sees a key.
+- A [sandbox](sandbox.md) session cannot publish or get a key: its VM reaches neither the ingest nor Oppi's API on the Mac's loopback, since the VM passes only HTTP and TLS and never to loopback or private addresses, and it mounts neither the key file nor the local socket. A plugin the workspace opts in runs on the Mac and can publish for it, as any plugin can.
 - The server records and keeps nothing. A program that reads a stream keeps what it writes.

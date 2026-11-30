@@ -146,6 +146,46 @@ enum LiveStreamServerMessage: Decodable, Equatable, Sendable {
     }
 }
 
+/// Who started a stream or its publish (`LiveStreamOrigin` on the server): the owner, a session's
+/// tool call (`oppi stream add` or `show`), or a plugin publishing from a session.
+struct LiveStreamOrigin: Decodable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case owner, session, plugin
+        /// A kind a newer server names: who it is stays unsaid.
+        case unknown
+    }
+
+    let kind: Kind
+    let sessionId: String?
+    /// The session's name now.
+    let sessionName: String?
+    /// The Agent the session runs.
+    let agentName: String?
+
+    init(kind: Kind, sessionId: String? = nil, sessionName: String? = nil, agentName: String? = nil) {
+        self.kind = kind
+        self.sessionId = sessionId
+        self.sessionName = sessionName
+        self.agentName = agentName
+    }
+
+    private enum Keys: String, CodingKey { case kind, sessionId, sessionName, agentName }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        self.kind = switch kind {
+        case "owner": .owner
+        case "session": .session
+        case "plugin": .plugin
+        default: .unknown
+        }
+        sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId)
+        sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName)
+        agentName = try container.decodeIfPresent(String.self, forKey: .agentName)
+    }
+}
+
 /// One stream as a paired device lists it (`GET /media/v1/streams`): never its publish key.
 struct LiveStreamSummary: Decodable, Equatable, Sendable {
     let name: String
@@ -154,6 +194,10 @@ struct LiveStreamSummary: Decodable, Equatable, Sendable {
     /// Stopped: nothing publishes until it is resumed.
     let paused: Bool
     let viewers: Int
+    /// Who added the stream; nil from a server that predates it, or for a stream added before.
+    var origin: LiveStreamOrigin?
+    /// While `live`: who started this publish.
+    var publisher: LiveStreamOrigin?
 }
 
 /// `GET /media/v1/streams` as a device reads it.

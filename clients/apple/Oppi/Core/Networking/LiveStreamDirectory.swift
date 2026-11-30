@@ -5,8 +5,9 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Live
 
 /// One server's live streams as a device lists them (`GET /media/v1/streams` plus
 /// `live_streams_changed`), for what shows a stream's state without watching it: a pinned
-/// stream's row. Each `ServerConnection` owns one. Nothing reads the list until something asks
-/// for a stream's state; after that, every change the server announces reads it again.
+/// stream's row, and the server switcher's live indicator. Each `ServerConnection` owns one.
+/// Nothing reads the list until something asks for a stream's state; after that, every change
+/// the server announces reads it again.
 @MainActor @Observable
 final class LiveStreamDirectory {
     /// The streams by name as last read; nil before the first read answers.
@@ -19,11 +20,21 @@ final class LiveStreamDirectory {
     /// Stream `name` as last read; nil before a read, or when the server has no such stream.
     /// The first ask starts the first read through `api`.
     func summary(named name: String, api: APIClient?) -> LiveStreamSummary? {
-        if streams == nil, !firstReadRequested, let api {
-            firstReadRequested = true
-            Task { await refresh(api: api) }
-        }
+        requestFirstRead(api: api)
         return streams?[name]
+    }
+
+    /// Every stream as last read, for the live indicator; empty before a read. The first ask
+    /// starts the first read through `api`.
+    func all(api: APIClient?) -> [LiveStreamSummary] {
+        requestFirstRead(api: api)
+        return streams.map { Array($0.values) } ?? []
+    }
+
+    private func requestFirstRead(api: APIClient?) {
+        guard streams == nil, !firstReadRequested, let api else { return }
+        firstReadRequested = true
+        Task { await refresh(api: api) }
     }
 
     /// Reads the list. An answer older than another read started since is dropped.

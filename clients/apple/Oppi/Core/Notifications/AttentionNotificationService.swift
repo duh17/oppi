@@ -617,8 +617,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             completionHandler([.banner, .sound])
         case Self.deviceEnrolledCategoryId:
             completionHandler([.banner])
-        case AttentionNotificationPolicy.sessionFailedCategoryId, AttentionNotificationPolicy.agentMessageCategoryId:
-            let category = content.categoryIdentifier
+        case let category where AttentionNotificationPolicy.pushedToEveryDeviceCategoryIds.contains(category):
             let serverId = content.userInfo["serverId"] as? String
             let sessionId = content.userInfo["sessionId"] as? String
             let completion = PresentationCompletion(completionHandler)

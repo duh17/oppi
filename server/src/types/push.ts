@@ -1,7 +1,7 @@
 // ─── Push ───
 
 /** Session events that push (protocol/push/spec.md §5). Pairing events: `PushSubject`. */
-export type SessionPushEvent = "blocked" | "error" | "notify";
+export type SessionPushEvent = "blocked" | "error" | "notify" | "live_stream_started";
 
 /** Every alert event (spec §2.4). */
 export type PushEvent = SessionPushEvent | "pairing_approval" | "device_enrolled";

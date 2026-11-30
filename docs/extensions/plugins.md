@@ -225,6 +225,7 @@ return { output: [{ type: "text", text: "Done." }], details: { liveStream: { nam
 - A stream it adds shows in `oppi stream list` but is not saved: it stays between publishes and goes about 10 minutes after it was last live or watched, or with a server restart, so a tool can name a stream per run and leave nothing behind. A stream `oppi stream add` made stays until it is removed, and a plugin publishes into it as into its own. `publish.ended` settles when the publish ends: by `end()`, bytes that are not FLV, or the server (the stream was removed or stopped, or Live Streams went off). Stop the work that feeds it then.
 - `details.liveStream` names the stream on the tool's row: set it with `api.details()` before the work starts, so the row shows the stream while the tool runs, and return it in the result. See [Tool output](index.md#tool-output).
 - Stream only while the work goes on: end the publish when it stops, and at the turn's final answer (an `onYield` hook on `GenerationTask` that returns nothing). `viewers(name)` says how many devices watch, for a tool that waits for someone to watch before it starts.
+- Your publish counts as started by a plugin in the Session whose call or hook made it: the owner sees that in the app's live indicator and `oppi stream list`, and gets **Live Stream Started** once per Session and stream ([Who started a stream](../live-streams.md#who-started-a-stream)).
 
 ### Show work you watch
 

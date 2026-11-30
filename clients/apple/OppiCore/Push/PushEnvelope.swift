@@ -82,12 +82,14 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     /// server sends no other event, so a push this app cannot open never reaches it.
     enum Event: String, CaseIterable, Decodable, Sendable {
         case blocked, error, notify
+        /// A session, itself or through a plugin, started publishing to a live stream.
+        case liveStreamStarted = "live_stream_started"
         case pairingApproval = "pairing_approval"
         case deviceEnrolled = "device_enrolled"
 
         var isSessionEvent: Bool {
             switch self {
-            case .blocked, .error, .notify: true
+            case .blocked, .error, .notify, .liveStreamStarted: true
             case .pairingApproval, .deviceEnrolled: false
             }
         }
@@ -170,7 +172,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
             case .deviceEnrolled:
                 deviceId = try Self.decodeRequiredNonEmpty(c, key: .deviceId)
                 approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
-            case .blocked, .error, .notify:
+            case .blocked, .error, .notify, .liveStreamStarted:
                 approvalId = nil
                 deviceId = nil
             }
