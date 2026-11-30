@@ -122,7 +122,9 @@ final class SubagentsViewE2ETests: E2ETestCase {
         // Read now: a child stopped before its bash call went to the background leaves Working.
         let workerRow = worker.identifier
         let workerId = String(workerRow.dropFirst("\(Self.page).working.".count))
-        tap(app.buttons["\(workerRow).action"], named: "Stop")
+        let stop = app.buttons["\(workerRow).action"]
+        XCTAssertTrue(reveal(stop, in: list), "The working child's Stop scrolled away")
+        tap(stop, named: "Stop")
         let confirm = app.buttons["\(workerRow).action.confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Stop did not ask first")
         try shot("5-stop-confirm")
@@ -139,10 +141,12 @@ final class SubagentsViewE2ETests: E2ETestCase {
         XCTAssertNotEqual(secondStatus, "stopped", "Stop reached another child")
         try shot("5b-stopped")
 
-        // Dismiss: the failure leaves Needs You, and the pill says the next most urgent thing.
+        // Dismiss: the failure leaves Needs You, and the pill says the next most urgent thing. The
+        // button itself on screen: a row cut by the drawer's top edge is hittable below its button.
         XCTAssertTrue(reveal(broken, in: list), "The failed child scrolled away")
-        XCTAssertTrue(app.buttons["\(broken.identifier).action"].exists, "The failure has no Dismiss")
-        tap(app.buttons["\(broken.identifier).action"], named: "Dismiss")
+        let dismiss = app.buttons["\(broken.identifier).action"]
+        XCTAssertTrue(reveal(dismiss, in: list), "The failure's Dismiss scrolled away")
+        tap(dismiss, named: "Dismiss")
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: broken)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 20), .completed, "The failure is still under Needs You")
         XCTAssertTrue(waitFor(pill, valueContains: "1 needs you"), "Pill reads \(String(describing: pill.value))")
@@ -155,6 +159,44 @@ final class SubagentsViewE2ETests: E2ETestCase {
         tap(second, named: "second worker row")
         XCTAssertEqual(waitForFocusedSessionId(childId, timeout: 20), childId, "The child did not open")
         try shot("7-child")
+    }
+
+    /// One working child and **Recent**, folded, with the one that finished: with the drawer open
+    /// the composer keeps its place, with the keyboard down and up, and the drawer stands above
+    /// it. Screenshots: `/tmp/oppi-screenshots/subagents-<device>-drawer*.png`.
+    func testDrawerStandsAboveTheComposer() throws {
+        guard E2ELabServerContext.durableSessions else {
+            throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+
+        createSession()
+        waitForWebSocketConnected()
+        let parentId = waitForFocusedSessionId(timeout: 20)
+        waitForAckedSubscription(sessionId: parentId, level: "full")
+        sendMessage("faux:subagents worker faux:bash sleep 300 || helper Name one prime number.")
+
+        // The helper answers and finishes: one child works on, the other is Recent.
+        let pill = app.descendants(matching: .any)[Self.pill]
+        XCTAssertTrue(pill.waitForExistence(timeout: 90), "The Subagents pill did not appear")
+        XCTAssertTrue(waitFor(pill, valueContains: "1 working", timeout: 120), "Pill reads \(String(describing: pill.value))")
+        waitForTurnToEnd(timeout: 180)
+        dismissTip()
+        let composer = app.textViews["chat.input"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 30), "No composer")
+        let atRest = composer.frame
+
+        tap(pill, named: "Subagents pill")
+        let drawer = app.descendants(matching: .any)[Self.drawer]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 10), "The drawer did not open")
+        XCTAssertTrue(row("working", "worker").waitForExistence(timeout: 15), "The working child is not listed")
+        let recent = app.descendants(matching: .any)["\(Self.page).recent"].firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 30), "No Recent section")
+        try saveLabScreenshot(name: "subagents-\(device)-drawer")
+        assertComposer(composer, keepsItsPlace: atRest, under: drawer, "With the drawer open")
+        try assertDrawerKeepsAboveTheRaisedComposer(
+            composer, drawer: drawer, pill: pill, screenshot: "subagents-\(device)-drawer-keyboard"
+        )
     }
 
     /// The page's row for the child `name` in `section`.

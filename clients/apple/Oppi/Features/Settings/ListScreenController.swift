@@ -166,6 +166,27 @@ final class ListHeaderCell: UICollectionViewListCell {
     }
 }
 
+/// A header's place for the holding surface's controls (`ListScreenController.topTrailingControls`),
+/// as its trailing accessory. A cell owns its accessories' views: a header that drops one puts it
+/// back in itself to animate it away, even after another header took it. With the controls
+/// themselves as the accessory, two headers took them from each other (five times for one new
+/// first section), and each move had the list measure its headers again. Each header that holds
+/// them gets a slot of its own, so only configuring a header moves the controls.
+private final class HostControlsSlot: UIView {
+    /// Puts `controls` in this slot, out of the slot that held them before.
+    func hold(_ controls: UIView) {
+        guard controls.superview !== self else { return }
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(controls)
+        NSLayoutConstraint.activate([
+            controls.topAnchor.constraint(equalTo: topAnchor),
+            controls.bottomAnchor.constraint(equalTo: bottomAnchor),
+            controls.leadingAnchor.constraint(equalTo: leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+}
+
 /// A section's state row: the list's own state (`LoadState`, the type every
 /// screen's whole-screen state is) and the identifier that finds it.
 struct ListStateRow {
@@ -405,18 +426,25 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     let listIdentifier: String
     private let showsHeaders: Bool
     private let showsFooters: Bool
-    private let listEndsAtKeyboard: Bool
     private let dismissesKeyboardOnDrag: Bool
     private var appliedThemeID: ThemeID?
+    /// Whether the list ends at the top of the keyboard, so a field in it scrolls above it. A page
+    /// another surface holds above the keyboard already (a chat view in its chat's drawer, over the
+    /// composer) turns it off: the view's keyboard guide follows the window's bottom, so it would
+    /// pull that surface down to the window's bottom edge. Set before it loads.
+    var endsAtKeyboard: Bool
     /// Whether the page paints the theme's background behind its cards. A page another surface
     /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
     var paintsBackground = true
     /// Controls of the surface that holds the page (a chat view's drawer: its menu and collapse),
     /// drawn at the trailing end of the first section's header line, beside its fold's chevron.
-    /// They are part of the page, so they scroll away with its rows and never cover one. A cell
-    /// accessory sizes the view by its fitting size, so it keeps its autoresizing mask (a stack of
-    /// fixed-size buttons). Set before it loads.
+    /// They are part of the page, so they scroll away with its rows and never cover one. The
+    /// header holds them at their fitting size (`HostControlsSlot`): a stack of fixed-size buttons.
+    /// Set before it loads.
     var topTrailingControls: UIView?
+    /// The header that holds `topTrailingControls` now, and the slot it holds them in.
+    private weak var controlsHolder: UICollectionViewListCell?
+    private var controlsSlot: HostControlsSlot?
     private var changedRows = ChangedRows<ListSlot<Section, Item>>()
     private var models: [Section: ListSection<Section, Item>] = [:]
     /// Which registration drew each shown row, by `cellKind(of:)`, as of the last snapshot.
@@ -459,7 +487,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         self.listIdentifier = listIdentifier
         showsHeaders = headers
         showsFooters = footers
-        listEndsAtKeyboard = endsAtKeyboard
+        self.endsAtKeyboard = endsAtKeyboard
         self.dismissesKeyboardOnDrag = dismissesKeyboardOnDrag
         super.init(nibName: nil, bundle: nil)
         self.title = title
@@ -857,14 +885,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     }
 
     /// Pins the list to the view at the readable form width. With
-    /// `listEndsAtKeyboard` the list ends at the top of the keyboard rather than
+    /// `endsAtKeyboard` the list ends at the top of the keyboard rather than
     /// the bottom of the view, so a field or editor in it can scroll above the
-    /// keyboard.
+    /// keyboard. Without it the view never makes its keyboard guide.
     private func pinCollectionView() {
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
         let bottom: NSLayoutConstraint
-        if listEndsAtKeyboard {
+        if endsAtKeyboard {
             view.keyboardLayoutGuide.usesBottomSafeArea = false
             bottom = collectionView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         } else {
@@ -1176,9 +1204,23 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         // for another section lets them go.
         let controls = kind == UICollectionView.elementKindSectionHeader && indexPath.section == controlsSection()
             ? topTrailingControls : nil
+        // The header holds them in a slot of its own (`HostControlsSlot`): a new slot when they
+        // move to another header, the same one while they stay.
+        var slot: HostControlsSlot?
+        if let controls {
+            if controlsHolder !== view || controlsSlot == nil {
+                controlsHolder = view
+                controlsSlot = HostControlsSlot()
+            }
+            controlsSlot?.hold(controls)
+            slot = controlsSlot
+        } else if controlsHolder === view {
+            controlsHolder = nil
+            controlsSlot = nil
+        }
         // At the trailing edge itself, after every other trailing accessory: outside a fold's
         // chevron, which keeps the place a header without controls gives it.
-        let hostControls: [UICellAccessory] = controls.map {
+        let hostControls: [UICellAccessory] = slot.map {
             [.customView(configuration: .init(
                 customView: $0, placement: .trailing(at: { $0.count }), reservedLayoutWidth: .actual
             ))]

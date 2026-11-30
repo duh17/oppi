@@ -494,6 +494,42 @@ extension E2ETestCase {
         return (response.statusCode, response.body)
     }
 
+    /// A chat view's drawer above the composer: `composer` (`chat.input`) where it was before the
+    /// drawer opened, at its height, inside the window, with `drawer` above it.
+    func assertComposer(
+        _ composer: XCUIElement, keepsItsPlace atRest: CGRect, under drawer: XCUIElement, _ when: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        // Squeezed off the screen, it has no element at all.
+        guard composer.exists else {
+            return XCTFail("\(when), the composer is gone from the screen (it was at \(atRest))", file: file, line: line)
+        }
+        let frame = composer.frame
+        XCTAssertEqual(frame.minY, atRest.minY, accuracy: 1, "\(when), the composer moved from \(atRest) to \(frame)", file: file, line: line)
+        XCTAssertEqual(frame.height, atRest.height, accuracy: 1, "\(when), the composer changed height: \(frame)", file: file, line: line)
+        XCTAssertLessThanOrEqual(
+            frame.maxY, app.windows.firstMatch.frame.maxY, "\(when), the composer runs off the screen: \(frame)", file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(drawer.frame.maxY, frame.minY + 1, "\(when), the drawer covers the composer", file: file, line: line)
+    }
+
+    /// The keyboard raised from `composer`: the composer rides on it, and `drawer` keeps to the room
+    /// above the composer, under its `pill`, which stays clear of the bar. Saves `screenshot` with
+    /// the keyboard up. A simulator with a hardware keyboard shows none, and checks nothing.
+    func assertDrawerKeepsAboveTheRaisedComposer(
+        _ composer: XCUIElement, drawer: XCUIElement, pill: XCUIElement, screenshot: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        focusChatInput()
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitForExistence(timeout: 5) else { return }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        try saveLabScreenshot(name: screenshot)
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 1, "The keyboard covers the composer", file: file, line: line)
+        XCTAssertLessThanOrEqual(drawer.frame.maxY, composer.frame.minY + 1, "The drawer covers the composer", file: file, line: line)
+        XCTAssertTrue(pill.isHittable, "The strip went under the bar: pill \(pill.frame), drawer \(drawer.frame)", file: file, line: line)
+    }
+
     /// Saves a full-device screenshot to `/tmp/oppi-screenshots` and attaches it
     /// to the XCTest result bundle.
     @discardableResult

@@ -296,6 +296,95 @@ struct PluginScreenRunningWorkTests {
         #expect(fold.accessibilityTraits.contains(.button))
     }
 
+    /// A holding surface's controls that note each header they land in: put straight into one, or
+    /// in a view a header then takes in.
+    private final class TrackedControls: UIStackView {
+        var holders: [ObjectIdentifier] = []
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            noteHeader()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            noteHeader()
+        }
+
+        private func noteHeader() {
+            var view = superview
+            while let current = view, !(current is UICollectionReusableView) { view = current.superview }
+            if let header = view { holders.append(ObjectIdentifier(header)) }
+        }
+    }
+
+    @Test("a holding surface's controls belong to one header at a time, as a section comes above them, a detail opens and a section unfolds")
+    func hostsControlsBelongToOneHeaderAtATime() async throws {
+        let screen = screen()
+        let controls = TrackedControls(arrangedSubviews: (0..<2).map { _ in
+            let button = UIButton()
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 32), button.heightAnchor.constraint(equalToConstant: 32),
+            ])
+            return button
+        })
+        controls.spacing = 8
+        screen.topTrailingControls = controls
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        /// The headers the controls went to while `change` settled, one entry per stay. Two
+        /// headers holding one view take it from each other on every layout pass.
+        func moves(_ change: () -> Void, until ready: @escaping () -> Bool) async -> [ObjectIdentifier] {
+            controls.holders = []
+            change()
+            _ = await waitForMainActorCondition(timeout: .seconds(3)) {
+                screen.setNeedsUpdateProperties()
+                screen.updatePropertiesIfNeeded()
+                window.layoutIfNeeded()
+                return ready()
+            }
+            var stays: [ObjectIdentifier] = []
+            for holder in controls.holders where stays.last != holder { stays.append(holder) }
+            return stays
+        }
+        // Only what finished at first, under the controls; then a job starts, and Running comes
+        // above it, its header taking the controls while Finished's still shows.
+        await settle(screen)
+        let full = try Self.runningWork(since: Date())
+        guard case .object(var fields) = full, case .array(let sections)? = fields["sections"] else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        fields["sections"] = .array(sections.filter { section in
+            if case .object(let s) = section, s["id"] == .string("finished") { return true }
+            return false
+        })
+        let first = { screen.dataSource?.snapshot().sectionIdentifiers.first }
+        let finishedOnly = await moves(
+            { screen.receive(.value(watch: "w", value: .object(fields))) },
+            until: { first() == "finished" && self.header("finished", of: screen) != nil }
+        )
+        #expect(finishedOnly.count <= 1, "the controls went back and forth between headers: \(finishedOnly)")
+        let started = await moves(
+            { screen.receive(.value(watch: "w", value: full)) },
+            until: { first() == "running" && !self.items(in: "running", of: screen).isEmpty }
+        )
+        #expect(started.count == 1, "the controls did not go once to Running's header: \(started)")
+        // The chevron and the fold, as their taps send them, leave the controls where they are.
+        let chevron = try #require(views(UIButton.self, id("running", "job.test.detail"), in: screen).first)
+        let detail = await moves(
+            { chevron.sendActions(for: .primaryActionTriggered) },
+            until: { self.items(in: "running", of: screen).count == 4 }
+        )
+        #expect(detail.isEmpty, "the chevron moved the controls: \(detail)")
+        let finished = try #require(header("finished", of: screen))
+        let unfolded = await moves(
+            { _ = finished.accessibilityActivate() },
+            until: { self.items(in: "finished", of: screen) == ["job.lint"] }
+        )
+        #expect(unfolded.isEmpty, "the fold moved the controls: \(unfolded)")
+        #expect(try controls.isDescendant(of: #require(headerView("running", of: screen))), "the controls left the first header")
+    }
+
     @Test("a first section without a header still gets a header line for the holding surface's controls")
     func headerlessFirstSectionHoldsTheHostsControls() async throws {
         let screen = screen()

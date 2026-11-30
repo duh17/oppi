@@ -17,7 +17,9 @@ struct ChatViewDrawerHost {
 }
 
 /// A chat view's drawer body: its page, hosted as the chat's child while the drawer is in the
-/// window, as tall as the page's rows up to the view's cap, and scrolling past it.
+/// window, as tall as the page's rows up to the view's cap, and scrolling past it. The drawer
+/// stands on the composer, so the room above the composer caps it too: its height gives way
+/// before the chat's footer reaches past the top of the chat (`ChatViewController`'s footer limit).
 final class ChatViewDrawerBody: UIView {
     private var page: PluginScreenViewController?
     private var host: ChatViewDrawerHost?
@@ -25,7 +27,13 @@ final class ChatViewDrawerBody: UIView {
     private var collapse: (() -> Void)?
     /// The drawer's menu and collapse, which the page draws on its first header line.
     private var controls: UIView?
-    private lazy var height = heightAnchor.constraint(equalToConstant: 120)
+    /// The rows' height up to the cap. Below the footer's top limit (749), as a capped drawer
+    /// body's hug is (`CappedScrollView`): where the chat has less room, the page scrolls.
+    private lazy var height: NSLayoutConstraint = {
+        let height = heightAnchor.constraint(equalToConstant: 120)
+        height.priority = .defaultLow - 1
+        return height
+    }()
     private var contentObservation: NSKeyValueObservation?
     private var maxHeight: CGFloat = 320
 
@@ -51,7 +59,7 @@ final class ChatViewDrawerBody: UIView {
         self.collapse = collapse
         if let host { maxHeight = host.maxHeight(pill) }
         mountIfNeeded()
-        fit()
+        setNeedsUpdateConstraints()
     }
 
     override func didMoveToWindow() {
@@ -63,6 +71,10 @@ final class ChatViewDrawerBody: UIView {
         guard page == nil, window != nil, let pill, let host, let parent = host.parent, let collapse,
               let page = host.makePage(pill, collapse) else { return }
         page.topTrailingControls = controls
+        // The composer under the drawer already stands on the keyboard. A list that ended at the
+        // keyboard would make the page's own keyboard guide, which follows the window's bottom and
+        // pulls the drawer down to it, squeezing the composer off the screen.
+        page.endsAtKeyboard = false
         parent.addChild(page)
         page.view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(page.view)
@@ -74,18 +86,23 @@ final class ChatViewDrawerBody: UIView {
         ])
         page.didMove(toParent: parent)
         self.page = page
-        // The drawer is as tall as the page's rows: it grows as they arrive, up to the cap.
+        // The drawer is as tall as the page's rows: it grows as they arrive, up to the cap. The
+        // list reports its size from inside its own update pass (a snapshot applied, its rows
+        // measuring themselves), so the height follows in the next constraints pass, never
+        // changing the list's layout from inside that pass.
         contentObservation = page.collectionView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.fit() }
+            MainActor.assumeIsolated { self?.setNeedsUpdateConstraints() }
         }
     }
 
-    private func fit() {
-        guard let page else { return }
-        let list = page.collectionView
-        let content = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom
-        let next = min(max(content, 88), maxHeight)
-        if abs(height.constant - next) > 0.5 { height.constant = next }
+    override func updateConstraints() {
+        if let page {
+            let list = page.collectionView
+            let content = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom
+            let next = min(max(content, 88), maxHeight)
+            if abs(height.constant - next) > 0.5 { height.constant = next }
+        }
+        super.updateConstraints()
     }
 
     /// The drawer closed: the page leaves the chat, which ends its watch.

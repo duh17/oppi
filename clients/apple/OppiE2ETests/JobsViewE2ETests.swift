@@ -159,6 +159,62 @@ final class JobsViewE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "jobs-\(device)-9-cleared")
     }
 
+    /// One running job and **Finished**, folded: with the drawer open the composer keeps its place,
+    /// with the keyboard down and up, and the drawer stands above it. The running row's chevron
+    /// opens its detail in place, and the drawer stays open. Screenshots:
+    /// `/tmp/oppi-screenshots/jobs-<device>-drawer*.png`.
+    func testRunningJobsChevronOpensItsDetailAboveTheComposer() throws {
+        guard E2ELabServerContext.durableSessions else {
+            throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+
+        let workspaceId = try createLabWorkspace(named: "Jobs Drawer Lab")
+        try enableJobs()
+        let session = try e2eLabAPIJSON(
+            method: "POST", path: "/workspaces/\(workspaceId)/sessions",
+            body: ["name": "Long build", "engine": "durable"]
+        )
+        let sessionId = try XCTUnwrap((session["session"] as? [String: Any])?["id"] as? String)
+        openSessionDeepLink(id: sessionId)
+        waitForAckedSubscription(sessionId: sessionId, level: "full")
+        sendMessageAndWaitForResponse(#"faux:tool background_job {"action":"start","command":"sleep 300"}"#)
+        sendMessageAndWaitForResponse(#"faux:tool background_job {"action":"start","command":"echo built"}"#)
+
+        let pill = app.descendants(matching: .any)[Self.pill]
+        XCTAssertTrue(pill.waitForExistence(timeout: 60), "The Jobs pill did not appear")
+        XCTAssertTrue(waitFor(pill, valueContains: "1 running"), "Pill reads \(String(describing: pill.value))")
+        let composer = app.textViews["chat.input"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 30), "No composer")
+        let atRest = composer.frame
+
+        tap(pill, named: "Jobs pill")
+        let drawer = app.descendants(matching: .any)[Self.drawer]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 10), "The jobs drawer did not open")
+        let sleeper = app.buttons["\(Self.page).running.bash-1"]
+        XCTAssertTrue(sleeper.waitForExistence(timeout: 15), "The sleep is not listed")
+        let finished = app.descendants(matching: .any)["\(Self.page).finished"].firstMatch
+        XCTAssertTrue(finished.waitForExistence(timeout: 15), "No Finished section")
+        try saveLabScreenshot(name: "jobs-\(device)-drawer")
+        assertComposer(composer, keepsItsPlace: atRest, under: drawer, "With the drawer open")
+
+        // The chevron opens the sleep's detail under its row: its output, its process, Full output.
+        tap(app.buttons["\(Self.page).running.bash-1.detail"], named: "sleep chevron")
+        let full = app.buttons["\(Self.page).running.bash-1.output"]
+        let list = app.collectionViews["\(Self.page).list"].firstMatch
+        XCTAssertTrue(reveal(full, in: list), "The sleep's detail did not open")
+        XCTAssertTrue(drawer.exists, "The drawer closed")
+        XCTAssertEqual(
+            app.buttons["\(Self.page).running.bash-1.detail"].value as? String, "Expanded", "The chevron does not say Expanded"
+        )
+        try saveLabScreenshot(name: "jobs-\(device)-drawer-detail")
+        assertComposer(composer, keepsItsPlace: atRest, under: drawer, "With the detail open")
+
+        try assertDrawerKeepsAboveTheRaisedComposer(
+            composer, drawer: drawer, pill: pill, screenshot: "jobs-\(device)-drawer-keyboard"
+        )
+    }
+
     /// Scrolls the drawer's page until `element` is on screen: the list loads only the rows it shows,
     /// and an open detail can be taller than the drawer. Up first, then down.
     private func reveal(_ element: XCUIElement, in page: XCUIElement) -> Bool {
