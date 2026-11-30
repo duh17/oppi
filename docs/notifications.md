@@ -35,9 +35,14 @@ The number on Oppi's icon counts sessions waiting on you (approval, question, or
 
 ## Live Activity
 
-A Lock Screen and Dynamic Island card that shows two counts: agent threads running and threads that need you. It never shows session names or text.
+One Lock Screen and Dynamic Island card per server for all its agents: how many agent threads are working and how many need you ("◐ 3 working  ⚠ 1 needs you"), the session that has waited longest with what it asks, and a timer that counts on the phone. Tap it to open that session, or the session list when nothing waits. In the Dynamic Island it shows ◐3 ⚠1.
+
+- A run under a minute never shows, so short tasks don't make the card flicker.
+- When everything has finished, the card says **All done · 3 finished** for ten minutes, then goes away.
+- A card the server has not reached for two hours dims, since the server may have gone quiet.
+- With App Lock on, or a lock on the server, workspace, or session, the card shows what kind of wait it is but not the session's name or question.
 
 1. Turn on **Settings → Experiments → Live Activity**.
 2. Turn on **Server Settings → Notifications → Live Activities** for each server.
 
-With push also on, the server keeps the card current while Oppi is closed by sending the two counts through the relay, unencrypted. Without push, nothing about the card leaves the device.
+With push also on, the server keeps the card current while Oppi is closed. It pushes only when something changes: something new needs you (within seconds), or a run shows or finishes or a wait ends (at most every five minutes). The counts and timer go through the relay unencrypted; the waiting session's name and question are encrypted like an alert. The card itself never alerts: you get one Needs you notification as usual. If you dismiss the card, or turn Live Activities off in iOS Settings, the server stops sending until you next open Oppi. Without push, nothing about the card leaves the device.

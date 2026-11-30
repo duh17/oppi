@@ -2,8 +2,8 @@
 
 Status: v1, unreleased. Implemented by `server/src/push/`, `relay/`, and
 `clients/apple/OppiCore/Push/` with the `OppiNotificationService` extension. The
-counts-only Live Activity (section 3.6) rides the same registrations and send tokens; it is
-not encrypted and carries no text.
+Live Activity (section 3.6) rides the same registrations and send tokens; its counts and timer
+are not encrypted, and its one line of text is a sealed envelope like any alert.
 
 Oppi pushes are end-to-end encrypted. A paired Oppi server encrypts each notification to a
 key that only the phone holds and signs it with the server's identity key. The relay and
@@ -466,10 +466,12 @@ events stack per session.
 
 ### 3.6 Live Activity
 
-One counts-only card per paired server on the phone's Lock Screen and Dynamic Island: how
-many threads run and how many wait on the person (a thread is a top-level session with its
-subagents; section 5 gives the counting rule). Apple and the relay can read
-ActivityKit payloads, so this path carries two integers and a random slot, never text. It is not encrypted; there is nothing in it to encrypt beyond the counts.
+One card per paired server, for all its agents, on the phone's Lock Screen and Dynamic Island:
+how many threads run, how many wait on the person, and how many finished while the card was up
+(a thread is a top-level session with its subagents; section 5 gives the rules), a timer the
+phone counts, and what has waited longest. Apple and the relay can read ActivityKit payloads,
+so the counts, the timer's start, and a random slot travel in the clear, and the one line of
+text travels only as a sealed envelope (section 2) that the phone opens: `top`.
 
 **Slot.** The phone makes a random 16-byte value per server (22 base64url characters,
 kept on the phone). It names the card (`attributes.slot`) and keys its update token, and
@@ -524,16 +526,22 @@ at all), listing it as dismissed again is a new dismissal.
 **`POST /v1/live-activity`** (Bearer send token):
 
 ```json
-{ "event": "update", "running": 3, "needsYou": 1 }
+{ "event": "update", "running": 3, "needsYou": 1, "finished": 2, "since": 1760000000, "top": "<envelope>", "urgent": true, "staleAfter": 7200 }
 ```
 
 | Field | Rule |
 | --- | --- |
 | `event` | `start`, `update`, or `end` |
-| `running`, `needsYou` | integers 0-99; `start` and `update` need a sum of at least 1; `end` needs both 0 |
+| `running`, `needsYou` | integers 0-99; `start` needs a sum of at least 1; `end` needs both 0 |
+| `finished` | optional integer 0-99: threads that finished since the card came up. An `update` needs `running + needsYou + finished` of at least 1, so it may show only what finished (the card's "All done") |
+| `since` | optional Unix seconds, after 2020 and within 32 bits: when the card's timer started |
+| `top` | optional, only with `needsYou` above 0: a whole envelope (section 2), checked as `/v1/push` checks one (`413 envelope_size`, `400 bad_envelope`): the Needs you alert of what has waited longest, sealed to the phone |
+| `urgent` | optional boolean: an `update` with something new waiting on the person, sent at APNs priority 10 |
+| `staleAfter` | optional integer seconds, 60-28,800: the card turns stale this long after the event |
 
 No other field is accepted (`400 unknown_field`), `timestamp` included: the relay stamps
-each event itself. Results: `200 {"ok": true}`; `409
+each event itself. A relay older than the optional fields refuses them (`400 unknown_field`),
+so a relay is deployed before the servers that send them. Results: `200 {"ok": true}`; `409
 no_activity` when the phone lists no card for the permission, `start` finds no start token or
 a dismissed card, `update` or `end` finds no update token for the card, or `update` finds one at least
 8 hours old (Apple has ended that card; `end` still goes, to take it off the Lock Screen);
@@ -548,34 +556,52 @@ the registration and its alerts stay.
 
 APNs request, built by the relay alone: `:path` `/3/device/<token>` by the registration's
 environment, `apns-push-type: liveactivity`, `apns-topic: <bundle ID>.push-type.liveactivity`,
-`apns-priority: 5` for `update` (outside the phone's ActivityKit budget) and `10` for
-`start` and `end`, `apns-expiration: now + 3600`, no collapse ID. `T` is the relay's
+`apns-priority: 5` for `update` (outside the phone's ActivityKit budget), and `10` for an
+`urgent` update, `start`, and `end`; `apns-expiration: now + 3600`, no collapse ID. `T` is the relay's
 current Unix second, or one more than the registration's last Live Activity `T` when that is
 later, recorded in the same atomic step that charges the quota: each event is newer than the
 one before, so a `start` right after an `end` is never ignored as stale. Payloads:
 
 ```json
-{"aps":{"timestamp":T,"event":"start","content-state":{"running":R,"needsYou":N},"attributes-type":"OppiActivityAttributes","attributes":{"slot":"<slot>"},"input-push-token":1,"alert":{"title":"Oppi","body":"Agents are working."}}}
-{"aps":{"timestamp":T,"event":"update","content-state":{"running":R,"needsYou":N}}}
-{"aps":{"timestamp":T,"event":"end","content-state":{"running":0,"needsYou":0},"dismissal-date":T+30}}
+{"aps":{"timestamp":T,"event":"start","content-state":{"running":R,"needsYou":N,"finished":F,"since":S,"top":"<envelope>"},"stale-date":T+A,"relevance-score":V,"attributes-type":"OppiActivityAttributes","attributes":{"slot":"<slot>"},"input-push-token":1,"alert":{"title":"Oppi","body":"Agents are working."}}}
+{"aps":{"timestamp":T,"event":"update","content-state":{"running":R,"needsYou":N,"finished":F,"since":S,"top":"<envelope>"},"stale-date":T+A,"relevance-score":V}}
+{"aps":{"timestamp":T,"event":"end","content-state":{"running":0,"needsYou":0,"finished":F},"dismissal-date":T+30}}
 ```
 
-Apple requires an alert to start a card by push; it is fixed text. `input-push-token`
-asks iOS for the new card's update token, which the app reports with the PUT above.
+`content-state` holds `finished`, `since`, and `top` only when the server sent them, so an
+older server's card stays two counts. `stale-date` is `T + staleAfter`, only with `staleAfter`.
+`relevance-score` `V` is 100 while `needsYou` is above 0, else 50: among the phone's Oppi
+cards, one that waits on the person leads. Apple requires an alert to start a card by push;
+it is fixed text, and no update carries one: the server's Needs you push (section 5) is the
+alert. `input-push-token` asks iOS for the new card's update token, which the app reports with
+the PUT above.
 
-**Phone.** `OppiActivityAttributes` (`slot`) with `ContentState { running, needsYou }`, the
-relay template's keys. The app drives each card itself while it runs, requesting it with
-`pushType: .token`, and ends it 30 s after the counts reach zero. It adopts a card the relay
+**Phone.** `OppiActivityAttributes` (`slot`) with `ContentState { running, needsYou,
+finished?, since?, top?, waiting? }`, the relay template's keys; an app that predates a key
+ignores it, and one that predates none reads the counts of any card. `waiting` is the app's
+own top line in the clear: it sets it on a card it drives, never on the wire. The widget
+opens `top` with the push key that names it (section 2.5 steps 1-5: no freshness or replay
+check, as the line shows for as long as the card says something waits) and shows the
+session's name and what it waits on, or only the kind's fixed body (section 2.6) under App
+Lock or a lock that covers the session; a line that does not open shows nothing. Tapping the
+card opens that session (`oppi://session/<id>?server=<id>`), else the session list. The
+card's timer counts on the phone from `since`: the longest wait while anything needs you,
+else the longest run. A stale card dims and hides its timer.
+
+The app drives each card itself while it runs, with the server's rules (section 5) and the same
+stale date, requesting it with `pushType: .token` only for work running or waiting, and ends
+it, 30 s on, when the card is over. Going to the background, it pushes each card's stale date
+out once more. It adopts a card the relay
 started (same slot); a newer card for a slot replaces the older one. A card the person
-dismissed stays away until that server's counts reach zero: the app starts none, and lists
-the card as dismissed until it sees the counts reach zero or adopts a card a relay started
-while every relay holds the dismissal (which means a server ended it at zero). Every relay
+dismissed stays away until that server's card is over: the app starts none, and lists
+the card as dismissed until it sees the card over or adopts a card a relay started
+while every relay holds the dismissal (which means a server ended it). Every relay
 holds it when no upload is in flight and the dismissed cards each registration last accepted
 are the ones the phone lists now; a card a relay starts at any other time is ended at once.
 Dismissals survive the app being killed and are restored before the app requests any card.
 When the app comes back, a card ActivityKit still lists as dismissed counts as a dismissal if
-it showed nonzero counts (the app and the relay end cards at zero), no live card for the
-slot came after it, and the app has not counted that card before; the app keeps the ids of the
+it showed work running or waiting (a card that says "All done" is ending anyway), no live
+card for the slot came after it, and the app has not counted that card before; the app keeps the ids of the
 dismissed cards it counted while ActivityKit still lists them. On the same pass it forgets
 update tokens of cards ActivityKit no longer lists.
 
@@ -693,33 +719,57 @@ removes them from Notification Center when it becomes active: they open nothing.
   function constructs. No code path builds an APNs payload or a relay body from plaintext.
 - Live Activity (3.6), for devices whose registration has `liveActivity: true` and that
   hold no live stream (a present app drives its own card; the server never drives it at the
-  same time). Counts are per thread (a top-level session with all its subagents): `needsYou` =
-  threads where any session has program status `blocked`, `running` = the other threads where
-  any session is `working`, so a lead idling while its subagents work counts as running, once. The server sends only when the card's counts
-  would change, at most once a minute per device, the latest counts winning. Per device it
-  tracks whether a card exists: none (start when work begins), unknown (the app drove it, or
-  the server restarted with no saved card), live (started by this server), or lost (out of reach). Zero counts
-  end the card, from any state. A `start` goes out only when there is no card the server can reach: from none, right
-  after a delivered `end`, or after the update retries below; never after an `end` answered `409`, which could leave a
-  second card next to one the person sees or bring back one they dismissed. An `update`
-  answered `409 no_activity` is tried again once a minute up to 5 times (the phone may still
-  be reporting a new card's token); if every try fails, the server tries one `start` (work
-  that began while the app was backgrounded but connected has no card). A `start` answered
-  `409 no_activity` (dismissed card, no start token, or a server the phone did not list)
-  makes the card lost: no more starts until the counts reach zero, when an
-  `end` goes out (it ends a dismissal at the relay) and the next work starts a card. Every card is ended and started again
+  same time). One card per server for all its agents. Counts are per thread (a top-level
+  session with all its subagents): a thread waits on the person while any session in it has
+  program status `blocked`, else runs while any is `working`, so a lead idling while its
+  subagents work counts as running, once. A thread shows on the card once it has run a
+  minute, or at once when it waits, so a run under a minute never shows; it stays until
+  nothing in it has worked or waited for 2 minutes, then counts as `finished` (work that
+  resumes before then never stopped). `needsYou` and `running` count the threads that show.
+  The card lasts from the first thread that shows until 10 minutes after the last one
+  finished with none shown since: meanwhile it says "All done" (`finished` only), then it
+  ends and the finished count starts over. `since` is when the longest wait began while
+  anything needs you, else when the longest-running thread began; `top` is the Needs you
+  alert of the session that has waited longest, sealed to each device that can open it
+  (it listed `blocked` and the server's suite), the same text the alert carries (2.4).
+- The server folds session changes into the card 5 s after the last one, and no later than
+  10 s after the first, so a burst is one push. It pushes only when what a device's card
+  shows would change. Two pushes to a device are at least 20 s apart (the relay takes 3 a
+  minute). Something new waiting on the person (`needsYou` rises above what the card shows,
+  or a session the card did not count as waiting now waits longest) goes as an `urgent`
+  update as soon as that allows. Any other update, a wait that ends included, waits until 5
+  minutes after the device's last push and carries the card as it is then: the person is most
+  often in the app answering, and each push shares the phone's daily 100 with its alerts.
+  No push alerts: the card's start alert is Apple's (below), and the Needs you push is the
+  one alert. Each `start` and `update` sets `staleAfter` to 2 hours, and a card that shows
+  work and had no push for 1 hour 45 minutes gets its card again, so it dims only when the
+  server goes quiet.
+- Per device the server tracks whether a card exists: none (a `start` when a thread that
+  runs shows; waiting alone has its alert, and a start would be a second), unknown (the app
+  drove it, or the server restarted with no saved card), live (started by this server), or
+  gone (the relay has no card to reach). The card going ends it from any state but gone.
+  Any `409 no_activity` makes the device gone, except an `end`'s (there was nothing to end,
+  so none) and an `update` to a card the app drove. While something runs, the app may never
+  have reported that card's token, so the server tries one `start`; with nothing running
+  (only waits or "All done"), the device becomes none, and the next running work starts a card. A gone device gets
+  nothing, not even an `end`, until it holds a live stream again: the app starts its own card
+  there and lifts its dismissal. Every card is ended and started again
   by 8 hours from the earliest it can have started, while work goes on: when this server
-  started it; for an unknown card, the latest of the time the counts last rose from zero,
-  this server's last start, and 8 hours before the server lost track. The server saves each
-  `live` or `unknown` card's start in `<dataDir>/live-activity-state.json`; after a restart a
-  saved card under 7.5 hours old keeps that start and gets an `update` at the reconcile, and
-  any other card is ended and, while work goes on, restarted. A stop the person asked for
+  started it; for an unknown card, the latest of the time the card last came up,
+  this server's last start, and 8 hours before the server lost track; an `end` answered `409`
+  then makes the device gone, as a start could sit next to a card the person sees. The server
+  saves each `live` or `unknown` card's start, and each gone device, in
+  `<dataDir>/live-activity-state.json`; after a restart a
+  saved card under 7.5 hours old keeps that start and gets an `update` at the reconcile, a
+  gone device stays gone, and any other card is ended and, while work goes on, restarted. A
+  stop the person asked for
   (`oppi server stop` or `uninstall`, which leave a `server-stop-requested` marker, or Ctrl-C
   of a foreground serve) sends each away device whose card may be up one best-effort `end`,
   about 3 seconds in all; an ordinary restart sends none. Revoking a device or rotating the
   owner token sends the same best-effort `end` (3 seconds at most) before releasing the
-  permission. When a device leaves, the server assumes its card shows the current counts, unless they changed in
-  the 2 minutes before (a suspended app may have missed that), and then sends. A minute after
+  permission. When a device leaves, the server assumes its card shows the current card, unless
+  it changed in the 2 minutes before (a suspended app may have missed that), and then sends;
+  the card's 2 hours before it dims count from then. A minute after
   startup it reconciles each device once. Network failures retry after 5 minutes; a `429`, or a
   `503 relay_capacity` with `Retry-After`, waits it out, apart for an `end` and for a `start` or `update`: a day's quota
   that stops updates does not hold back the `end`. Budget: the device's daily 100, shared with
@@ -802,12 +852,14 @@ ciphersuite from it). The Ed25519 signature is classical too;
 forging it would need a quantum computer at the time of the attack, so there is nothing to
 harvest.
 
-**Live Activity metadata, by design:** the relay sees each Live Activity push's counts
-and timing (not stored), the phone's push-to-start and update tokens, the per-server slots
-and which permission may drive each, and when each update token arrived; Apple sees the
-counts, timing, slot, and the fixed start alert. Nobody else's text is in it. A stolen send
-token can set a phone's card to false counts, within the Live Activity quota, for the server
-it was minted for, while the phone lists its permission for that card.
+**Live Activity metadata, by design:** the relay sees each Live Activity push's counts,
+finished count, timer start, whether it is urgent, and timing (not stored), the phone's
+push-to-start and update tokens, the per-server slots and which permission may drive each, and
+when each update token arrived; Apple sees the same, the slot, and the fixed start alert. The
+top line is an envelope like any alert's: neither can read it. A stolen send token can set a
+phone's card to false counts and a false timer, within the Live Activity quota, for the server
+it was minted for, while the phone lists its permission for that card; it cannot forge a top
+line, which the phone opens only when the server's key signed it.
 
 **Out of scope for v1:** notification rules, a delivery log, a standby on
 another cloud, and the independent cryptographic review.

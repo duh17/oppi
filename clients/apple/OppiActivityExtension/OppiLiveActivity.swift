@@ -2,17 +2,22 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
-private let countAnimation = Animation.easeInOut(duration: 0.22)
+private let changeAnimation = Animation.easeInOut(duration: 0.22)
 
-/// Oppi's counts-only Live Activity on the Lock Screen and in the Dynamic Island: how many
-/// threads (a top-level session with its subagents) run and how many wait on you on one
-/// server. It shows no session names or text.
+/// Oppi's Live Activity on the Lock Screen and in the Dynamic Island: one card per server for
+/// all its agents. It counts threads (a top-level session with its subagents) that work, that
+/// wait on you, and that finished; names what has waited longest; and counts time on the
+/// phone, so the server pushes only when something changes. Tapping it opens the session that
+/// waits, else the session list.
 struct OppiLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: OppiActivityAttributes.self) { context in
-            LockScreenView(state: context.state)
+            let line = Self.topLine(context.state)
+            LockScreenView(state: context.state, line: line, isStale: context.isStale)
+                .widgetURL(line?.url ?? LiveActivityTopLine.sessionsURL)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let line = Self.topLine(context.state)
+            return DynamicIsland {
                 // Insets keep the top row concentric with the island's 44 pt corners;
                 // flush against the region edge the mark's top-left cells were clipped.
                 DynamicIslandExpandedRegion(.leading) {
@@ -24,34 +29,50 @@ struct OppiLiveActivity: Widget {
                     .padding(.leading, 10)
                     .padding(.top, 6)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spokenSummary(context.state))
+                    .accessibilityLabel(LiveActivityPresentation.spoken(context.state, line: line))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    PixelCounts(state: context.state, cellPitch: 3, showsIdleZero: false)
+                    CardTimer(state: context.state, isStale: context.isStale)
+                        .font(.caption.weight(.semibold))
                         .padding(.trailing, 10)
                         .padding(.top, 6)
                         .accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    SummaryLine(state: context.state)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 6)
-                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        CountsRow(state: context.state)
+                        if let line {
+                            TopLineText(line: line, lineLimit: 1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                    .accessibilityHidden(true)
                 }
             } compactLeading: {
                 LiveActivityPiMark(state: context.state, size: 18)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spokenSummary(context.state))
+                    .accessibilityLabel(LiveActivityPresentation.spoken(context.state, line: line))
             } compactTrailing: {
-                PixelCounts(state: context.state, cellPitch: 2.4, showsIdleZero: true)
+                CompactCounts(state: context.state)
                     .accessibilityHidden(true)
             } minimal: {
-                MinimalView(state: context.state)
+                MinimalCount(state: context.state)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spokenSummary(context.state))
+                    .accessibilityLabel(LiveActivityPresentation.spoken(context.state, line: line))
             }
+            .widgetURL(line?.url ?? LiveActivityTopLine.sessionsURL)
         }
+    }
+
+    /// The top line, opened with this phone's push key and the locks the app last published.
+    private static func topLine(_ state: OppiActivityAttributes.ContentState) -> LiveActivityTopLine? {
+        LiveActivityTopLine.resolve(
+            state,
+            key: { PushSharedStore.loadKey(keyId: $0)?.material },
+            redaction: { PushSharedStore.loadRedactionSnapshot() }
+        )
     }
 }
 
@@ -59,75 +80,171 @@ struct OppiLiveActivity: Widget {
 
 private struct LockScreenView: View {
     let state: OppiActivityAttributes.ContentState
+    let line: LiveActivityTopLine?
+    let isStale: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             LiveActivityPiMark(state: state, size: 30)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Oppi")
-                    .font(.subheadline.bold())
-                SummaryLine(state: state)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Oppi")
+                        .font(.subheadline.bold())
+                    Spacer(minLength: 8)
+                    CardTimer(state: state, isStale: isStale)
+                        .font(.subheadline.weight(.semibold))
+                }
+                CountsRow(state: state)
+                if let line {
+                    TopLineText(line: line, lineLimit: 2)
+                }
             }
-            Spacer(minLength: 12)
-            PixelCounts(state: state, cellPitch: 3, showsIdleZero: false)
         }
         .padding(16)
+        // Stale: the server has not reached the card for hours; it may have gone quiet.
+        .opacity(isStale ? 0.55 : 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenSummary(state))
+        .accessibilityLabel(LiveActivityPresentation.spoken(state, line: line))
     }
 }
 
 // MARK: - Parts
 
-/// Minimal shows live data over a logo when it can (HIG): the waiting count while anything
-/// needs you, otherwise the pi mark.
-private struct MinimalView: View {
+/// "◐ 3 working  ⚠ 1 needs you", or "✓ All done · 3 finished".
+private struct CountsRow: View {
+    let state: OppiActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if state.isDone {
+                Label(LiveActivityPresentation.done(finished: state.finished), systemImage: LiveActivityPresentation.doneSymbol)
+                    .foregroundStyle(LiveActivityPresentation.doneColor)
+            } else {
+                if state.running > 0 {
+                    Label(LiveActivityPresentation.running(state.running), systemImage: LiveActivityPresentation.runningSymbol)
+                        .foregroundStyle(LiveActivityPresentation.runningColor)
+                }
+                if state.needsYou > 0 {
+                    Label(LiveActivityPresentation.needsYou(state.needsYou), systemImage: LiveActivityPresentation.needsYouSymbol)
+                        .foregroundStyle(LiveActivityPresentation.needsYouColor)
+                }
+            }
+        }
+        .labelStyle(CountLabelStyle())
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .contentTransition(.numericText())
+        .animation(changeAnimation, value: state)
+    }
+}
+
+/// Icon and words a few points apart, the icon a little smaller than the text.
+private struct CountLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.imageScale(.small)
+            configuration.title
+        }
+    }
+}
+
+/// What has waited longest: "Release notes: Ship the draft tonight?".
+private struct TopLineText: View {
+    let line: LiveActivityTopLine
+    let lineLimit: Int
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.primary)
+            .lineLimit(lineLimit)
+            .multilineTextAlignment(.leading)
+    }
+
+    /// The session's name in bold, then what it waits on.
+    private var text: AttributedString {
+        var text = AttributedString(line.message ?? line.fixed)
+        if let name = line.name {
+            var lead = AttributedString("\(name): ")
+            lead.inlinePresentationIntent = .stronglyEmphasized
+            text = lead + text
+        }
+        return text
+    }
+}
+
+/// How long the longest wait has gone on (orange), or the longest run (secondary). The phone
+/// counts it: no push ever moves it. Hidden once all are done, and when the card is stale.
+private struct CardTimer: View {
+    let state: OppiActivityAttributes.ContentState
+    let isStale: Bool
+
+    var body: some View {
+        if let since = state.sinceDate, !state.isDone, !isStale {
+            Text(timerInterval: min(since, .now)...Date.distantFuture, countsDown: false)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .foregroundStyle(state.needsYou > 0 ? LiveActivityPresentation.needsYouColor : .secondary)
+                // A timer text takes all the width it is offered.
+                .frame(maxWidth: 72, alignment: .trailing)
+        }
+    }
+}
+
+/// "◐3 ⚠1", or "✓3" once all are done.
+private struct CompactCounts: View {
+    let state: OppiActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if state.isDone {
+                CompactCount(symbol: LiveActivityPresentation.doneSymbol, value: state.finished, color: LiveActivityPresentation.doneColor)
+            } else {
+                if state.running > 0 {
+                    CompactCount(symbol: LiveActivityPresentation.runningSymbol, value: state.running, color: LiveActivityPresentation.runningColor)
+                }
+                if state.needsYou > 0 {
+                    CompactCount(symbol: LiveActivityPresentation.needsYouSymbol, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
+                }
+            }
+        }
+        .animation(changeAnimation, value: state)
+    }
+}
+
+/// Minimal shows live data (HIG): what needs you while anything does, else what works.
+private struct MinimalCount: View {
     let state: OppiActivityAttributes.ContentState
 
     var body: some View {
         if state.needsYou > 0 {
-            LiveActivityPixelNumber(value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
+            CompactCount(symbol: LiveActivityPresentation.needsYouSymbol, value: state.needsYou, color: LiveActivityPresentation.needsYouColor)
+        } else if state.running > 0 {
+            CompactCount(symbol: LiveActivityPresentation.runningSymbol, value: state.running, color: LiveActivityPresentation.runningColor)
         } else {
-            LiveActivityPiMark(state: state, size: 16)
+            Image(systemName: LiveActivityPresentation.doneSymbol)
+                .foregroundStyle(LiveActivityPresentation.doneColor)
         }
     }
 }
 
-/// "3 running · 1 needs you", or "All done" as the card ends.
-private struct SummaryLine: View {
-    let state: OppiActivityAttributes.ContentState
+private struct CompactCount: View {
+    let symbol: String
+    let value: Int?
+    let color: Color
 
     var body: some View {
-        Text(LiveActivityPresentation.summary(state))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .contentTransition(.numericText())
-            .animation(countAnimation, value: state)
-    }
-}
-
-/// The running count in blue and the waiting count in orange, in the pi mark's pixel cells.
-/// Compact trailing keeps a "0" when nothing runs (`showsIdleZero`); the expanded and
-/// Lock Screen layouts leave the summary line to say "All done".
-private struct PixelCounts: View {
-    let state: OppiActivityAttributes.ContentState
-    let cellPitch: CGFloat
-    let showsIdleZero: Bool
-
-    var body: some View {
-        HStack(spacing: cellPitch * 2.5) {
-            if state.running > 0 || (showsIdleZero && state.needsYou == 0) {
-                LiveActivityPixelNumber(value: state.running, color: LiveActivityPresentation.runningColor, cellPitch: cellPitch)
-            }
-            if state.needsYou > 0 {
-                LiveActivityPixelNumber(value: state.needsYou, color: LiveActivityPresentation.needsYouColor, cellPitch: cellPitch)
+        HStack(spacing: 2) {
+            Image(systemName: symbol)
+                .imageScale(.small)
+            if let value {
+                Text(value, format: .number)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
             }
         }
-        .animation(countAnimation, value: state)
+        .font(.caption.weight(.bold))
+        .foregroundStyle(color)
     }
-}
-
-private func spokenSummary(_ state: OppiActivityAttributes.ContentState) -> String {
-    "Oppi, \(LiveActivityPresentation.summary(state))"
 }

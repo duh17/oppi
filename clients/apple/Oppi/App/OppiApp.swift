@@ -699,6 +699,8 @@ final class OppiApp {
             if connectionPlan != .keepOpen {
                 SSHTerminalRegistry.shared.appDidEnterBackground()
             }
+            // The server keeps the cards current from here and dims them two hours on.
+            LiveActivityManager.shared.enterBackground()
             let draftFallbackInterval = lifecycleSignposter.beginInterval("scene.background.draft_fallback")
             composerDraftStore.saveQuickSessionLifecycleFallback()
             composerDraftStore.saveLifecycleFallback(activeComposerDraftRecord())

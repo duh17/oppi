@@ -145,6 +145,23 @@ struct PushEnvelopeTests {
         }
     }
 
+    /// The Live Activity's top line opens with `openSigned`: a genuine envelope however old (it
+    /// shows for as long as the card says something waits), and nothing tampered or foreign.
+    @Test func theCardLineOpensAGenuineEnvelopeOfAnyAgeAndNothingElse() throws {
+        let vectors = try Self.vectors()
+        let key = try Self.keyLookup(vectors)
+        for vector in vectors.invalid {
+            do {
+                let opened = try PushEnvelopeOpener.openSigned(base64url: vector.envelope, key: key)
+                #expect(vector.reason == "stale", "\(vector.name) opened")
+                #expect(opened.serverId == Self.serverId)
+            } catch {
+                #expect(vector.reason != "stale", "\(vector.name) did not open")
+                #expect(error.rawValue == vector.reason, "\(vector.name)")
+            }
+        }
+    }
+
     @Test func derivesTheServersKeyIdFromThePublicKey() throws {
         let vectors = try Self.vectors()
         let publicKey = try #require(Data(base64URLEncoded: vectors.recipient.publicKey))

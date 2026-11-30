@@ -9,12 +9,17 @@ const log = createLogger({ base: { component: "live_activity" } });
 
 const STORE_VERSION = 1;
 
-/** A card this server believes is up on a device. */
-export interface PersistedCard {
-  activity: "live" | "unknown";
-  /** The earliest the card can have started (epoch ms); its 8-hour restart counts from here. */
-  startedAt: number;
-}
+/**
+ * A card this server believes is up on a device, or a device whose card the relay could not
+ * reach (`gone`), which gets nothing until its app opens again. An older server skips `gone`.
+ */
+export type PersistedCard =
+  | {
+      activity: "live" | "unknown";
+      /** The earliest the card can have started (epoch ms); its 8-hour restart counts from here. */
+      startedAt: number;
+    }
+  | { activity: "gone" };
 
 /** Where `LiveActivityNotifier` keeps its cards across a server restart. */
 export interface LiveActivityStateStore {
@@ -59,8 +64,10 @@ export class FileLiveActivityStateStore implements LiveActivityStateStore {
       return cards;
     }
     for (const [deviceId, value] of Object.entries(record.cards)) {
-      const card = value as Partial<PersistedCard> | null;
-      if (
+      const card = value as { activity?: unknown; startedAt?: unknown } | null;
+      if (card?.activity === "gone") {
+        cards.set(deviceId, { activity: "gone" });
+      } else if (
         card &&
         (card.activity === "live" || card.activity === "unknown") &&
         typeof card.startedAt === "number" &&

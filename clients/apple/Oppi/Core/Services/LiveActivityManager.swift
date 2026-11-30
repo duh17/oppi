@@ -7,40 +7,52 @@ import OSLog
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "LiveActivity")
 
-/// Oppi's Live Activity: one counts-only card per server whose card is on
-/// (`LiveActivitySettings`), saying how many threads (a top-level session with its subagents) run
-/// and how many wait on you.
+/// Oppi's Live Activity: one card per server whose card is on (`LiveActivitySettings`) for all
+/// its agents: how many threads (a top-level session with its subagents) work, wait on you, and
+/// finished, what has waited longest, and a timer the phone counts (`LiveActivityBoard`).
 ///
-/// While Oppi runs it drives each card from the server's sessions. While Oppi is closed, a
-/// server with push on drives the same card through the relay (protocol/push/spec.md "Live
-/// Activity"); the server skips a device that holds a live stream, so the two never drive the
-/// card at once. Every card is requested with `pushType: .token`, and every card's update token,
-/// including those the relay started, goes to `LiveActivityRelaySync`.
+/// While Oppi runs it drives each card from the server's sessions, with the server's rules, so
+/// the card says the same either way. While Oppi is closed, a server with push on drives the
+/// same card through the relay (protocol/push/spec.md "Live Activity"); the server skips a
+/// device that holds a live stream, so the two never drive the card at once. Every card is
+/// requested with `pushType: .token`, and every card's update token, including those the relay
+/// started, goes to `LiveActivityRelaySync`. Each update dims the card two hours on unless
+/// another comes first, and going to the background pushes that out once more, since the server
+/// counts its own two hours from when the app leaves.
 ///
-/// A card the person dismissed stays away until that server's counts reach zero: this app
-/// starts none for it, and the relay, told through `LiveActivityRelaySync`, lets no server
-/// start one until the server ends it at zero. Dismissals survive the app being killed, and a
-/// dismissed card that ActivityKit still lists when Oppi comes back counts as one.
+/// A card the person dismissed stays away until that server's card is over: this app starts
+/// none for it, and the relay, told through `LiveActivityRelaySync`, lets no server start one
+/// until the server ends it. Dismissals survive the app being killed, and a dismissed card that
+/// ActivityKit still lists when Oppi comes back counts as one.
 @MainActor @Observable
 final class LiveActivityManager {
     static let shared = LiveActivityManager()
 
-    typealias Counts = OppiActivityAttributes.ContentState
+    typealias CardState = OppiActivityAttributes.ContentState
 
-    static let noCounts = Counts(running: 0, needsYou: 0)
     /// Whether Settings allows Live Activities for Oppi.
     static var systemAllowsActivities: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
     /// An ended card leaves the Lock Screen this long after it ends; the relay uses the same.
     static let dismissalDelay: TimeInterval = 30
+    /// A card dims this long after its last update: the server's `LIVE_ACTIVITY_STALE_AFTER_SECONDS`.
+    static let staleAfter: TimeInterval = 2 * 60 * 60
+    /// Relevance among this phone's Oppi cards, as the relay sets it: one that waits on you leads.
+    static func relevance(_ state: CardState) -> Double { state.needsYou > 0 ? 100 : 50 }
 
-    /// Counts of each synced server whose card is on, by server ID.
-    private(set) var countsByServer: [String: Counts] = [:]
+    /// The card of each synced server whose card is on, by server ID; no entry, no card.
+    private(set) var cardByServer: [String: CardState] = [:]
+    /// Each server's card model and the sessions it last folded.
+    @ObservationIgnored private var boards: [String: LiveActivityBoard] = [:]
+    @ObservationIgnored private var sessionsByServer: [String: [Session]] = [:]
+    /// Folds a server's sessions again when its card would change on its own: a thread reaching
+    /// its minute or finishing, or the "All done" running out.
+    @ObservationIgnored private var wakes: [String: Task<Void, Never>] = [:]
     /// The card for each slot.
     private var activities: [String: Activity<OppiActivityAttributes>] = [:]
-    /// The counts this manager last sent each slot's card. ActivityKit's `content` is a
+    /// The state this manager last sent each slot's card. ActivityKit's `content` is a
     /// synchronous call into the system, so `apply` compares against this instead. A card with
     /// no entry (adopted, or after a return to the foreground) gets one update.
-    private var sentCounts: [String: Counts] = [:]
+    private var sentStates: [String: CardState] = [:]
     /// Token and state watchers, by activity ID.
     private var watchers: [String: Task<Void, Never>] = [:]
     private var systemObservers: [Task<Void, Never>] = []
@@ -59,17 +71,20 @@ final class LiveActivityManager {
     private let serverDrivesCard: @MainActor (String) -> Bool
     private let relaySync: LiveActivityRelaySync
     private let defaults: UserDefaults
+    private let now: () -> Date
 
     init(
         isEnabled: @escaping @MainActor (String) -> Bool = { LiveActivitySettings.isEnabled(serverId: $0) },
         serverDrivesCard: @escaping @MainActor (String) -> Bool = { PushRegistration.isEnabled(serverId: $0) },
         relaySync: LiveActivityRelaySync = .shared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        now: @escaping () -> Date = Date.init
     ) {
         self.isEnabled = isEnabled
         self.serverDrivesCard = serverDrivesCard
         self.relaySync = relaySync
         self.defaults = defaults
+        self.now = now
         // Before any card is requested: a dismissal from before the app was killed holds.
         dismissals = Dismissals.load(from: defaults)
         relaySync.setDismissed(dismissals.slots)
@@ -100,16 +115,16 @@ final class LiveActivityManager {
         let id: String
         let slot: String
         let state: ActivityState
-        let counts: Counts
+        let content: CardState
     }
 
     /// Listed cards the person dismissed that this app has not counted yet: dismissed while
-    /// they showed work (this app and the relay end a card at zero), with no live card for
-    /// the slot since.
+    /// they showed work (one that says "All done" is ending anyway), with no live card for the
+    /// slot since.
     static func uncountedDismissals(in listed: [ListedCard], counted: Set<String>) -> [ListedCard] {
         let live = Set(listed.filter { $0.state == .active || $0.state == .stale }.map(\.slot))
         return listed.filter { card in
-            card.state == .dismissed && card.counts != noCounts
+            card.state == .dismissed && !card.content.isDone
                 && !live.contains(card.slot) && !counted.contains(card.id)
         }
     }
@@ -120,56 +135,23 @@ final class LiveActivityManager {
         dismissals.activityIds.insert(activityId)
     }
 
-    // MARK: - Counts
-
-    /// One count per thread (a top-level session with all its subagents), matching the server:
-    /// a thread needs you while any session in it is blocked, else runs while any is working.
-    static func counts(for sessions: [Session]) -> Counts {
-        let byId = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var blockedThreads = Set<String>()
-        var workingThreads = Set<String>()
-        for session in sessions {
-            let kind = SessionStatusKind.resolve(session: session, seenAt: nil)
-            if kind.isBlocked {
-                blockedThreads.insert(threadRoot(session, byId: byId))
-            } else if kind == .working {
-                workingThreads.insert(threadRoot(session, byId: byId))
-            }
-        }
-        var counts = noCounts
-        counts.needsYou = blockedThreads.count
-        counts.running = workingThreads.subtracting(blockedThreads).count
-        return counts
-    }
-
-    /// The thread's top-level session id, or the topmost ancestor id when that session is gone.
-    private static func threadRoot(_ session: Session, byId: [String: Session]) -> String {
-        var current = session
-        var seen: Set<String> = [session.id]
-        while let parentId = current.parentSessionId {
-            guard let parent = byId[parentId], seen.insert(parentId).inserted else { return parentId }
-            current = parent
-        }
-        return current.id
-    }
-
     // MARK: - Inputs
 
     /// The server's current sessions. `connectionId` is the server ID.
     func sync(connectionId serverId: String, sessions: [Session]) {
         guard isEnabled(serverId) else {
-            countsByServer.removeValue(forKey: serverId)
+            forget(serverId)
             endCard(serverId: serverId)
             return
         }
-        countsByServer[serverId] = Self.counts(for: sessions)
-        apply(serverId: serverId)
+        sessionsByServer[serverId] = sessions
+        fold(serverId: serverId)
     }
 
     /// The app stopped following this server. A server with push on keeps the card current;
     /// otherwise nothing would, so it ends.
     func removeConnection(_ serverId: String) {
-        countsByServer.removeValue(forKey: serverId)
+        forget(serverId)
         if !(isEnabled(serverId) && serverDrivesCard(serverId)) {
             endCard(serverId: serverId)
         }
@@ -178,7 +160,7 @@ final class LiveActivityManager {
     /// The server's card or push setting changed.
     func settingsChanged(serverId: String) {
         if !isEnabled(serverId) {
-            countsByServer.removeValue(forKey: serverId)
+            forget(serverId)
             endCard(serverId: serverId)
         }
         relaySync.publish()
@@ -189,17 +171,62 @@ final class LiveActivityManager {
     /// A card that is on again starts from the server's next sync.
     func allSettingsChanged() {
         let held = activities.keys.compactMap { LiveActivitySettings.serverId(forSlot: $0, defaults: defaults) }
-        for serverId in Set(countsByServer.keys).union(held) where !isEnabled(serverId) {
-            countsByServer.removeValue(forKey: serverId)
+        for serverId in Set(sessionsByServer.keys).union(held) where !isEnabled(serverId) {
+            forget(serverId)
             endCard(serverId: serverId)
         }
         relaySync.publish()
+    }
+
+    /// Oppi went to the background: from now on the server keeps the cards current, and it
+    /// counts their two hours before they dim from now. Push each card's stale date out to match.
+    func enterBackground() {
+        let staleDate = now().addingTimeInterval(Self.staleAfter)
+        for (slot, activity) in activities {
+            guard let state = sentStates[slot] else { continue }
+            nonisolated(unsafe) let detached = activity
+            Task {
+                await detached.update(
+                    ActivityContent(state: state, staleDate: staleDate, relevanceScore: Self.relevance(state))
+                )
+            }
+        }
+    }
+
+    // MARK: - Card model
+
+    /// Fold the server's sessions into its card, apply it, and wake when it would change alone.
+    private func fold(serverId: String) {
+        var board = boards[serverId] ?? LiveActivityBoard()
+        let state = board.observe(sessionsByServer[serverId] ?? [], serverId: serverId, now: now())
+        boards[serverId] = board
+        cardByServer[serverId] = state
+        wakes.removeValue(forKey: serverId)?.cancel()
+        if let wakeAt = board.nextChangeAt {
+            let delay = max(0, wakeAt.timeIntervalSince(now()))
+            wakes[serverId] = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.sessionsByServer[serverId] != nil else { return }
+                self.fold(serverId: serverId)
+            }
+        }
+        apply(serverId: serverId)
+    }
+
+    private func forget(_ serverId: String) {
+        sessionsByServer.removeValue(forKey: serverId)
+        boards.removeValue(forKey: serverId)
+        cardByServer.removeValue(forKey: serverId)
+        wakes.removeValue(forKey: serverId)?.cancel()
     }
 
     /// Watch for cards the relay starts and for the push-to-start token. Call once at launch,
     /// including a background launch: iOS wakes Oppi so it can report a pushed card's token.
     func startObservingSystem() {
         guard systemObservers.isEmpty else { return }
+        // The card's top line follows App Lock and scoped locks from this snapshot, which the
+        // app otherwise writes only for push.
+        PushRegistration.publishRedactionSnapshot()
         adoptExisting()
         systemObservers.append(Task { [weak self] in
             for await activity in Activity<OppiActivityAttributes>.activityUpdates {
@@ -220,14 +247,14 @@ final class LiveActivityManager {
     /// the relay any state it has not accepted.
     func recoverIfNeeded() {
         adoptExisting()
-        // A relay may have moved the cards while away: send each card the counts once more.
+        // A relay may have moved the cards while away: send each card its state once more.
         // This runs inside the scene's activation update, where ActivityKit's blocking calls
         // can trip the scene-update watchdog, so the sends run after that update finishes, when
         // `AppScenePhase` has seen the activation. A scene that deactivated meanwhile starts no card.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            sentCounts.removeAll()
-            for serverId in countsByServer.keys { apply(serverId: serverId) }
+            sentStates.removeAll()
+            for serverId in sessionsByServer.keys { fold(serverId: serverId) }
         }
         relaySync.publish()
     }
@@ -239,30 +266,37 @@ final class LiveActivityManager {
     /// card cannot start in the background anyway. Until the scene is active, `apply` does not
     /// start a card; `recoverIfNeeded` applies every server then.
     private func apply(serverId: String) {
-        guard let counts = countsByServer[serverId] else { return }
+        guard sessionsByServer[serverId] != nil else { return }
         let slot = LiveActivitySettings.slot(serverId: serverId, defaults: defaults)
-        if counts == Self.noCounts {
+        guard let state = cardByServer[serverId] else {
+            // The card is over: the dismissal with it.
             dismissals.slots.remove(slot)
             endCard(serverId: serverId)
             return
         }
+        let content = ActivityContent(
+            state: state,
+            staleDate: now().addingTimeInterval(Self.staleAfter),
+            relevanceScore: Self.relevance(state)
+        )
         if let activity = activities[slot] {
-            guard sentCounts[slot] != counts else { return }
-            sentCounts[slot] = counts
+            guard sentStates[slot] != state else { return }
+            sentStates[slot] = state
             nonisolated(unsafe) let detached = activity
-            Task { await detached.update(ActivityContent(state: counts, staleDate: nil)) }
+            Task { await detached.update(content) }
             return
         }
-        guard AppScenePhase.shared.phase == .active, !dismissals.slots.contains(slot),
+        // No card just to say "All done".
+        guard !state.isDone, AppScenePhase.shared.phase == .active, !dismissals.slots.contains(slot),
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
             let activity = try Activity.request(
                 attributes: OppiActivityAttributes(slot: slot),
-                content: ActivityContent(state: counts, staleDate: nil),
+                content: content,
                 pushType: .token
             )
             adopt(activity)
-            sentCounts[slot] = counts
+            sentStates[slot] = state
         } catch {
             logger.error("Live Activity request failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -270,15 +304,21 @@ final class LiveActivityManager {
 
     private func endCard(serverId: String) {
         let slot = LiveActivitySettings.slot(serverId: serverId, defaults: defaults)
-        sentCounts.removeValue(forKey: slot)
+        let finished = sentStates.removeValue(forKey: slot)?.finished
         guard let activity = activities.removeValue(forKey: slot) else { return }
-        end(activity, dismissal: .after(Date().addingTimeInterval(Self.dismissalDelay)))
+        end(activity, finished: finished, dismissal: .after(now().addingTimeInterval(Self.dismissalDelay)))
         relaySync.removeActivity(slot: slot)
     }
 
-    private func end(_ activity: Activity<OppiActivityAttributes>, dismissal: ActivityUIDismissalPolicy) {
+    /// End with nothing running or waiting, keeping what finished for the card's last seconds.
+    private func end(
+        _ activity: Activity<OppiActivityAttributes>,
+        finished: Int? = nil,
+        dismissal: ActivityUIDismissalPolicy
+    ) {
         nonisolated(unsafe) let detached = activity
-        Task { await detached.end(ActivityContent(state: Self.noCounts, staleDate: nil), dismissalPolicy: dismissal) }
+        let state = CardState(running: 0, needsYou: 0, finished: finished)
+        Task { await detached.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: dismissal) }
     }
 
     /// Adopt every live card ActivityKit lists, count the dismissals that happened while Oppi
@@ -289,7 +329,7 @@ final class LiveActivityManager {
             adopt(activity)
         }
         let cards = listed.map {
-            ListedCard(id: $0.id, slot: $0.attributes.slot, state: $0.activityState, counts: $0.content.state)
+            ListedCard(id: $0.id, slot: $0.attributes.slot, state: $0.activityState, content: $0.content.state)
         }
         for card in Self.uncountedDismissals(in: cards, counted: dismissals.activityIds)
             where LiveActivitySettings.serverId(forSlot: card.slot, defaults: defaults).map(isEnabled) == true {
@@ -324,7 +364,7 @@ final class LiveActivityManager {
             dismissals.slots.remove(slot)
         }
         if let held { end(held, dismissal: .immediate) }
-        sentCounts.removeValue(forKey: slot)
+        sentStates.removeValue(forKey: slot)
         activities[slot] = activity
         watch(activity, slot: slot)
     }
@@ -338,12 +378,12 @@ final class LiveActivityManager {
                     relaySync.setActivityToken(token, slot: slot)
                 }
             }
-            // Track what the card shows (relay pushes move it too) so `sentCounts` never goes
+            // Track what the card shows (relay pushes move it too) so `sentStates` never goes
             // stale against the card without a synchronous read of `activity.content`.
             let contents = Task { [weak self] in
                 for await content in activity.contentUpdates {
                     guard let self, activities[slot]?.id == activity.id else { continue }
-                    sentCounts[slot] = content.state
+                    sentStates[slot] = content.state
                 }
             }
             defer {
@@ -362,11 +402,11 @@ final class LiveActivityManager {
         watchers.removeValue(forKey: activity.id)
         guard activities[slot]?.id == activity.id else { return }
         activities.removeValue(forKey: slot)
-        sentCounts.removeValue(forKey: slot)
+        sentStates.removeValue(forKey: slot)
         relaySync.removeActivity(slot: slot)
         logger.info("Live Activity ended (state=\(String(describing: state), privacy: .public))")
         // Apple's 8 hours ran out while work goes on: start a new card. A dismissed card
-        // stays away until the work it counted is over.
+        // stays away until the work it showed is over.
         if state == .dismissed {
             recordDismissal(slot: slot, activityId: activity.id)
         } else if let serverId = LiveActivitySettings.serverId(forSlot: slot, defaults: defaults) {
@@ -389,5 +429,6 @@ final class LiveActivityManager {
     func allSettingsChanged() {}
     func startObservingSystem() {}
     func recoverIfNeeded() {}
+    func enterBackground() {}
 }
 #endif

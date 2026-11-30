@@ -1,22 +1,50 @@
 import SwiftUI
 
-/// What the counts-only card says and how it looks. Shared by the widget extension and the
-/// app's screenshot previews.
+/// What the Live Activity card says and how it looks: one card per server for all its agents,
+/// "◐ 3 working  ⚠ 1 needs you", what has waited longest, and a timer the phone counts.
+/// Shared by the widget extension and the app.
 enum LiveActivityPresentation {
-    /// "3 running · 1 needs you", "2 running", "1 needs you", or "All done".
+    /// "3 working".
+    static func running(_ count: Int) -> String {
+        String(localized: "\(count) working")
+    }
+
+    /// "1 needs you" or "2 need you".
+    static func needsYou(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 needs you") : String(localized: "\(count) need you")
+    }
+
+    /// "All done · 3 finished", or "All done" when the count is not known.
+    static func done(finished: Int?) -> String {
+        guard let finished, finished > 0 else { return String(localized: "All done") }
+        return String(localized: "All done · \(finished) finished")
+    }
+
+    /// "3 working · 1 needs you", "All done · 3 finished".
     static func summary(_ state: OppiActivityAttributes.ContentState) -> String {
+        if state.isDone { return done(finished: state.finished) }
         var parts: [String] = []
-        if state.running > 0 {
-            parts.append(String(localized: "\(state.running) running"))
+        if state.running > 0 { parts.append(running(state.running)) }
+        if state.needsYou > 0 { parts.append(needsYou(state.needsYou)) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The top line as one sentence: "Release notes: Ship the draft tonight?", or the fixed
+    /// words when a lock hides the session.
+    static func line(_ line: LiveActivityTopLine) -> String {
+        switch (line.name, line.message) {
+        case let (name?, message?): "\(name): \(message)"
+        case let (name?, nil): "\(name): \(line.fixed)"
+        case let (nil, message?): message
+        case (nil, nil): line.fixed
         }
-        if state.needsYou > 0 {
-            parts.append(
-                state.needsYou == 1
-                    ? String(localized: "1 needs you")
-                    : String(localized: "\(state.needsYou) need you")
-            )
-        }
-        return parts.isEmpty ? String(localized: "All done") : parts.joined(separator: " · ")
+    }
+
+    /// VoiceOver reads the card as one sentence.
+    static func spoken(_ state: OppiActivityAttributes.ContentState, line topLine: LiveActivityTopLine?) -> String {
+        let counts = "Oppi, \(summary(state))"
+        guard let topLine else { return counts }
+        return "\(counts). \(line(topLine))"
     }
 
     /// Waiting on the person leads: orange while anything needs you.
@@ -29,6 +57,10 @@ enum LiveActivityPresentation {
     static let runningColor = Color(red: 0.48, green: 0.64, blue: 0.97)
     static let needsYouColor = Color(red: 0.98, green: 0.52, blue: 0.18)
     static let doneColor = Color(red: 0.35, green: 0.86, blue: 0.62)
+
+    static let runningSymbol = "circle.lefthalf.filled"
+    static let needsYouSymbol = "exclamationmark.triangle.fill"
+    static let doneSymbol = "checkmark.circle.fill"
 }
 
 /// The app icon's pixel pi as a logo mark, drawn without a container (HIG: logo marks in a
@@ -62,40 +94,6 @@ struct LiveActivityPiMark: View {
     ]
     private static let sparkAmber = Color(red: 0.96, green: 0.63, blue: 0.17)
     private static let sparkRed = Color(red: 0.94, green: 0.35, blue: 0.18)
-}
-
-/// A count in the pi's pixel cells: 3x5 digits one empty column apart. The default 2.4 pt
-/// pitch makes a 12 pt tall digit, a little under the 18 pt pi so the mark leads. A new
-/// value fades in rather than morphing cell paths.
-struct LiveActivityPixelNumber: View {
-    let value: Int
-    let color: Color
-    var cellPitch: CGFloat = 2.4
-
-    var body: some View {
-        let digits = String(max(value, 0)).compactMap(\.wholeNumberValue)
-        let columns = digits.count * 4 - 1
-        let cells = digits.enumerated().flatMap { index, digit in
-            Self.font[digit].map { (index * 4 + $0.0, $0.1) }
-        }
-        PixelCells(cells: cells, columns: columns, rows: 5)
-            .fill(color)
-            .frame(width: CGFloat(columns) * cellPitch, height: 5 * cellPitch)
-            .id(value)
-            .transition(.opacity)
-    }
-
-    /// Lit (column, row) cells of each digit on a 3x5 grid.
-    private static let font: [[(Int, Int)]] = [
-        "111 101 101 101 111", "010 110 010 010 111", "111 001 111 100 111",
-        "111 001 111 001 111", "101 101 111 001 001", "111 100 111 001 111",
-        "111 100 111 101 111", "111 001 001 010 010", "111 101 111 101 111",
-        "111 101 111 001 111",
-    ].map { pattern in
-        pattern.split(separator: " ").enumerated().flatMap { row, bits in
-            bits.enumerated().compactMap { column, bit in bit == "1" ? (column, row) : nil }
-        }
-    }
 }
 
 /// Rounded square cells on a grid, matching the app icon's cell size and corner ratio.

@@ -198,6 +198,18 @@ export class SessionPushNotifier implements SessionNotifyPort {
     }
   }
 
+  /**
+   * The Needs you alert of a live session that waits on the person now: the Live Activity's top
+   * line, which goes sealed like the alert, so its text reaches only the phone. Undefined when
+   * the session waits on nothing. It never sends: the card's needs-you update is silent, and
+   * the alert `handleProgramStatusChange` sends (or its one retry) is the only alert.
+   */
+  needsYouOf(sessionId: string): PushNotification | undefined {
+    const status = this.options.liveSessions().find((s) => s.id === sessionId)?.programStatus;
+    if (status?.state !== "blocked") return undefined;
+    return this.notification(sessionId, blockedContent(status));
+  }
+
   /** True when a Needs you for this session reached the device in the last minute. */
   private alertedRecently(sessionId: string, deviceId: string): boolean {
     const alerted = this.blockedAlerts.get(`${sessionId}:${deviceId}`);

@@ -172,6 +172,12 @@ export type PushNotification = {
   body: string;
 } & PushSubject;
 
+/**
+ * A Live Activity push before sealing: the card's top line is the Needs you alert of what has
+ * waited longest, which `sendLiveActivity` seals to each phone like an alert.
+ */
+export type LiveActivityCardPush = Omit<LiveActivityPush, "top"> & { top?: PushNotification };
+
 export interface PushSenderStorage {
   getConfig(): Pick<ServerConfig, "push">;
   getPushRegistrations(): PushRegistration[];
@@ -400,22 +406,38 @@ export class PushSender {
   /**
    * Send one Live Activity push to a device that accepts them, within its budget. Prunes
    * the registration on a primary `410`, like `send`. Never throws.
+   *
+   * The top line goes sealed to the phone's push key, and only to a phone that can open it (it
+   * listed `blocked` and this server's suite); any other phone's card shows the counts alone.
    */
   async sendLiveActivity(
     registration: PushRegistration,
-    push: LiveActivityPush,
+    card: LiveActivityCardPush,
   ): Promise<LiveActivitySendResult | { status: "failed" } | { status: "throttled" } | null> {
     const relays = this.relays();
     if (!relays || !registration.liveActivity || !this.isCurrent(registration)) return null;
     const startedAt = this.now();
-    const event = `live_activity_${push.event}` as const;
-    if (!this.budget.allowsLiveActivity(registration.deviceId, push.event, startedAt)) {
+    const event = `live_activity_${card.event}` as const;
+    if (!this.budget.allowsLiveActivity(registration.deviceId, card.event, startedAt)) {
       log.info("push.device_budget_exhausted", { alert: event });
       this.options.metrics?.record("server.push", {}, { result: "throttled", notification: event });
       return { status: "throttled" };
     }
+    const { top, ...rest } = card;
+    const push: LiveActivityPush = rest;
     let result: LiveActivitySendResult | { status: "failed" };
     try {
+      if (
+        top &&
+        registration.events.includes(top.event) &&
+        registration.suites.includes(PUSH_SEAL_SUITE)
+      ) {
+        push.top = sealPushEnvelope({
+          recipientPublicKey: Buffer.from(registration.publicKey, "base64url"),
+          plaintext: pushPlaintext(top, this.now()),
+          signingKey: this.options.signingKey,
+        });
+      }
       result = await new RelayClient(relays, { fetch: this.options.fetch }).liveActivity(
         registration.sendToken,
         push,

@@ -18,15 +18,23 @@ struct PushRedactionSnapshot: Codable, Equatable, Sendable {
     static let unknown = Self(appLockEnabled: true, lockedScopes: [])
 
     func redacts(serverId: String, plaintext: PushPlaintext) -> Bool {
+        // Pairing events name a device, not a session: workspace and session locks do not apply.
+        guard plaintext.event.isSessionEvent else {
+            return appLockEnabled
+                || lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: nil))
+        }
+        return redacts(serverId: serverId, workspaceId: plaintext.workspaceId, sessionId: plaintext.sessionId)
+    }
+
+    /// For anything that names a session: an alert, or the Live Activity's top line.
+    func redacts(serverId: String, workspaceId: String?, sessionId: String?) -> Bool {
         if appLockEnabled { return true }
         if lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: nil)) { return true }
-        // Pairing events name a device, not a session: workspace and session locks do not apply.
-        if !plaintext.event.isSessionEvent { return false }
-        if let workspaceId = plaintext.workspaceId,
+        if let workspaceId,
            lockedScopes.contains(Scope(serverId: serverId, workspaceId: workspaceId, sessionId: nil)) {
             return true
         }
-        guard let sessionId = plaintext.sessionId else { return false }
+        guard let sessionId else { return false }
         return lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: sessionId))
     }
 }

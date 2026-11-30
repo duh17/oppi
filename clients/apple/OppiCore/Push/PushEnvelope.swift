@@ -291,6 +291,20 @@ enum PushEnvelopeOpener {
         now: Date,
         key: (Data) -> PushKeyMaterial?
     ) throws(PushEnvelopeRejection) -> OpenedPushEnvelope {
+        let opened = try openSigned(base64url: envelope, key: key)
+        let sealedAt = Date(timeIntervalSince1970: TimeInterval(opened.plaintext.ts) / 1000)
+        let age = now.timeIntervalSince(sealedAt)
+        guard age <= PushEnvelope.maxAge, age >= -PushEnvelope.maxClockSkew else { throw .stale }
+        return opened
+    }
+
+    /// Steps 1-5 of spec §2.5: a genuine envelope from a paired server, whatever its age. For
+    /// the Live Activity's top line, which names what waits on the person for as long as the
+    /// card shows it; an alert opens with `open`.
+    static func openSigned(
+        base64url envelope: String,
+        key: (Data) -> PushKeyMaterial?
+    ) throws(PushEnvelopeRejection) -> OpenedPushEnvelope {
         guard let bytes = Data(base64URLEncoded: envelope), bytes.count == PushEnvelope.length else {
             throw .size
         }
@@ -328,9 +342,6 @@ enum PushEnvelopeOpener {
         }
 
         let plaintext = try decodePadded(padded)
-        let sealedAt = Date(timeIntervalSince1970: TimeInterval(plaintext.ts) / 1000)
-        let age = now.timeIntervalSince(sealedAt)
-        guard age <= PushEnvelope.maxAge, age >= -PushEnvelope.maxClockSkew else { throw .stale }
         return OpenedPushEnvelope(
             keyId: keyId,
             messageId: encapsulatedKey,

@@ -30,13 +30,24 @@ export interface RelayPushRequest {
 }
 
 /**
- * A Live Activity push (spec "Live Activity"): an event and two counts, nothing else. The
- * relay builds the APNs payload from a fixed template and stamps the event's time.
+ * A Live Activity push (spec "Live Activity"): an event, counts, the card's timer, and the top
+ * line sealed like an alert, nothing else. The relay builds the APNs payload from a fixed
+ * template and stamps the event's time.
  */
 export interface LiveActivityPush {
   event: "start" | "update" | "end";
   running: number;
   needsYou: number;
+  /** Threads that were on the card and have stopped since it came up. */
+  finished?: number;
+  /** Unix seconds the card's timer counts from. */
+  since?: number;
+  /** What has waited longest, sealed to this phone; only while `needsYou` is above zero. */
+  top?: SealedPushEnvelope;
+  /** Something new waits on the person: APNs priority 10. */
+  urgent?: boolean;
+  /** The card turns stale this many seconds after the push, unless another comes first. */
+  staleAfter?: number;
 }
 
 export type LiveActivitySendResult =
@@ -107,11 +118,20 @@ export class RelayClient {
   }
 
   async liveActivity(sendToken: string, push: LiveActivityPush): Promise<LiveActivitySendResult> {
-    // Field by field, so nothing but the fixed schema can reach the relay.
+    // Field by field, so nothing but the fixed schema can reach the relay. The top line is the
+    // one string, and only a sealed envelope can be one.
+    if (push.top !== undefined && push.top.length !== ENVELOPE_BASE64URL_LENGTH) {
+      throw new Error("refusing to send a card line that is not a sealed v1 envelope");
+    }
     const body = JSON.stringify({
       event: push.event,
       running: push.running,
       needsYou: push.needsYou,
+      ...(push.finished !== undefined ? { finished: push.finished } : {}),
+      ...(push.since !== undefined ? { since: push.since } : {}),
+      ...(push.top !== undefined ? { top: push.top } : {}),
+      ...(push.urgent ? { urgent: true } : {}),
+      ...(push.staleAfter !== undefined ? { staleAfter: push.staleAfter } : {}),
     });
     let charged = false;
     for (const [index, origin] of this.origins.entries()) {

@@ -65,10 +65,14 @@ export const LIVE_ACTIVITY_START_ALERT = { title: "Oppi", body: "Agents are work
 export const LIVE_ACTIVITY_DISMISSAL_SECONDS = 30;
 const LIVE_ACTIVITY_TTL_SECONDS = 3600;
 
+/** Relevance among the app's own cards: a card with something waiting on the person leads. */
+const LIVE_ACTIVITY_RELEVANCE = { needsYou: 100, otherwise: 50 } as const;
+
 /**
- * The only Live Activity request the relay makes: two validated counts in a fixed template.
- * Routine updates go at priority 5 so they do not spend the phone's ActivityKit budget;
- * start and end go at 10.
+ * The only Live Activity request the relay makes: validated fields in a fixed template.
+ * Routine updates go at priority 5 so they do not spend the phone's ActivityKit budget; an
+ * `urgent` update (something new waits on the person), start, and end go at 10. No update
+ * carries an alert: the server's Needs you push is the one alert.
  */
 export function buildLiveActivityRequest(input: {
   environment: ApnsEnvironment;
@@ -77,18 +81,42 @@ export function buildLiveActivityRequest(input: {
   event: "start" | "update" | "end";
   running: number;
   needsYou: number;
+  finished?: number;
+  /** Unix seconds the card's timer counts from. */
+  since?: number;
+  /** The sealed envelope of the longest wait (spec §2), which only the phone opens. */
+  top?: string;
+  urgent?: true;
+  /** The card turns stale this many seconds after `timestamp`. */
+  staleAfter?: number;
   /** Unix seconds, later than the slot's previous event (`applyAuthorizeLiveActivity`). */
   timestamp: number;
   slot: string;
   now: number;
 }): ApnsRequest {
+  const highPriority = input.event !== "update" || input.urgent === true;
   const headers: Record<string, string> = {
     "apns-push-type": "liveactivity",
-    "apns-priority": input.event === "update" ? "5" : "10",
+    "apns-priority": highPriority ? "10" : "5",
     "apns-topic": `${input.bundleId}.push-type.liveactivity`,
     "apns-expiration": String(Math.floor(input.now / 1000) + LIVE_ACTIVITY_TTL_SECONDS),
   };
-  const contentState = { running: input.running, needsYou: input.needsYou };
+  // Optional keys only when the server sent them, so an older server's card stays two counts.
+  const contentState = {
+    running: input.running,
+    needsYou: input.needsYou,
+    ...(input.finished !== undefined ? { finished: input.finished } : {}),
+    ...(input.since !== undefined ? { since: input.since } : {}),
+    ...(input.top !== undefined ? { top: input.top } : {}),
+  };
+  // A card the server keeps current dims when it stops hearing from the server.
+  const live = {
+    ...(input.staleAfter !== undefined
+      ? { "stale-date": input.timestamp + input.staleAfter }
+      : {}),
+    "relevance-score":
+      input.needsYou > 0 ? LIVE_ACTIVITY_RELEVANCE.needsYou : LIVE_ACTIVITY_RELEVANCE.otherwise,
+  };
   let aps: Record<string, unknown>;
   switch (input.event) {
     case "start":
@@ -96,6 +124,7 @@ export function buildLiveActivityRequest(input: {
         timestamp: input.timestamp,
         event: "start",
         "content-state": contentState,
+        ...live,
         "attributes-type": LIVE_ACTIVITY_ATTRIBUTES_TYPE,
         attributes: { slot: input.slot },
         // Ask iOS for the new activity's update token (iOS 18 and later).
@@ -104,7 +133,12 @@ export function buildLiveActivityRequest(input: {
       };
       break;
     case "update":
-      aps = { timestamp: input.timestamp, event: "update", "content-state": contentState };
+      aps = {
+        timestamp: input.timestamp,
+        event: "update",
+        "content-state": contentState,
+        ...live,
+      };
       break;
     case "end":
       aps = {

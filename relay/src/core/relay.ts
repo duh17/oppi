@@ -64,8 +64,14 @@ const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const APNS_TOKEN = /^[0-9a-f]{64,200}$/;
 const COLLAPSE_ID = /^[A-Za-z0-9_-]{22}$/;
 const LIVE_ACTIVITY_SLOT = /^[A-Za-z0-9_-]{22}$/;
-/** Live Activity counts are top-level sessions; more than this shows as this. */
+/** Live Activity counts are threads (a top-level session and its subagents); more shows as this. */
 export const LIVE_ACTIVITY_MAX_COUNT = 99;
+/** A card's `staleAfter` bounds, in seconds: a minute up to Apple's 8 hours. */
+const LIVE_ACTIVITY_STALE_AFTER_MIN = 60;
+const LIVE_ACTIVITY_STALE_AFTER_MAX = 8 * 60 * 60;
+/** A card's `since` is Unix seconds: later than 2020 and within 32 bits. */
+const LIVE_ACTIVITY_SINCE_MIN = 1_577_836_800;
+const LIVE_ACTIVITY_SINCE_MAX = 0xffff_ffff;
 
 export interface RelayConfig {
   /** `<Team ID>.<bundle ID>`, the App Attest RP ID. */
@@ -230,6 +236,71 @@ async function readBody(request: Request): Promise<Uint8Array> {
     body.set(value, size);
     size += value.byteLength;
   }
+}
+
+/**
+ * Shape only, in the spec's order (§3.2): a suite's length, base64url, a known suite byte, and
+ * that suite's own length. The relay cannot open the envelope.
+ */
+function checkEnvelope(envelope: string): void {
+  if (!ENVELOPE_BASE64URL_LENGTHS.has(envelope.length)) throw new HttpError(413, "envelope_size");
+  const envelopeBytes = base64urlDecode(envelope);
+  if (!envelopeBytes) throw new HttpError(400, "bad_envelope");
+  const suite = envelopeBytes[0];
+  const suiteLength = suite === undefined ? undefined : ENVELOPE_BYTES_BY_SUITE.get(suite);
+  if (suiteLength === undefined) throw new HttpError(400, "bad_envelope");
+  if (envelopeBytes.length !== suiteLength) throw new HttpError(413, "envelope_size");
+}
+
+/** A server's Live Activity push, checked field by field (spec §3.6). */
+export interface LiveActivityCard {
+  event: LiveActivityEvent;
+  running: number;
+  needsYou: number;
+  finished?: number;
+  since?: number;
+  top?: string;
+  urgent?: true;
+  staleAfter?: number;
+}
+
+function parseLiveActivityCard(fields: Record<string, unknown>): LiveActivityCard {
+  const { event, running, needsYou, finished, since, top, urgent, staleAfter } = fields;
+  const isInteger = (value: unknown, min: number, max: number): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+  const isCount = (value: unknown): value is number => isInteger(value, 0, LIVE_ACTIVITY_MAX_COUNT);
+  if (
+    (event !== "start" && event !== "update" && event !== "end") ||
+    !isCount(running) ||
+    !isCount(needsYou) ||
+    (finished !== undefined && !isCount(finished)) ||
+    (since !== undefined && !isInteger(since, LIVE_ACTIVITY_SINCE_MIN, LIVE_ACTIVITY_SINCE_MAX)) ||
+    (urgent !== undefined && typeof urgent !== "boolean") ||
+    (staleAfter !== undefined &&
+      !isInteger(staleAfter, LIVE_ACTIVITY_STALE_AFTER_MIN, LIVE_ACTIVITY_STALE_AFTER_MAX)) ||
+    // The top line names what waits on the person, so it comes only with a needs-you count.
+    (top !== undefined && (typeof top !== "string" || needsYou === 0))
+  ) {
+    throw new HttpError(400, "bad_request");
+  }
+  // An end shows nothing running or waiting. A start needs something running or waiting; an
+  // update may show only what finished (the card's "All done" before it ends).
+  const shown = running + needsYou + (event === "update" ? (finished ?? 0) : 0);
+  if (event === "end" ? running + needsYou !== 0 : shown === 0) {
+    throw new HttpError(400, "bad_request");
+  }
+  // The top line is a sealed envelope, as a push carries: the relay checks its shape only.
+  if (typeof top === "string") checkEnvelope(top);
+  return {
+    event,
+    running,
+    needsYou,
+    ...(finished !== undefined ? { finished } : {}),
+    ...(since !== undefined ? { since } : {}),
+    ...(typeof top === "string" ? { top } : {}),
+    ...(urgent === true ? { urgent } : {}),
+    ...(staleAfter !== undefined ? { staleAfter } : {}),
+  };
 }
 
 function parseObject(bytes: Uint8Array, allowed: readonly string[]): Record<string, unknown> {
@@ -527,15 +598,7 @@ export function createRelayHandler(deps: RelayDeps): (
     ) {
       throw new HttpError(400, "bad_request");
     }
-    // Shape only, in the spec's order (§3.2): a suite's length, base64url, a known suite byte,
-    // and that suite's own length. The relay cannot open the envelope.
-    if (!ENVELOPE_BASE64URL_LENGTHS.has(envelope.length)) throw new HttpError(413, "envelope_size");
-    const envelopeBytes = base64urlDecode(envelope);
-    if (!envelopeBytes) throw new HttpError(400, "bad_envelope");
-    const suite = envelopeBytes[0];
-    const suiteLength = suite === undefined ? undefined : ENVELOPE_BYTES_BY_SUITE.get(suite);
-    if (suiteLength === undefined) throw new HttpError(400, "bad_envelope");
-    if (envelopeBytes.length !== suiteLength) throw new HttpError(413, "envelope_size");
+    checkEnvelope(envelope);
 
     const authorization = await store.authorizePush(
       token.registrationId,
@@ -645,27 +708,25 @@ export function createRelayHandler(deps: RelayDeps): (
       throw new HttpError(429, "rate_limited", { "retry-after": "60" });
     }
     const token = parseSendToken(bearer(request));
-    const { event, running, needsYou } = parseObject(body, ["event", "running", "needsYou"]);
-    const isCount = (value: unknown): value is number =>
-      typeof value === "number" &&
-      Number.isInteger(value) &&
-      value >= 0 &&
-      value <= LIVE_ACTIVITY_MAX_COUNT;
-    if (
-      (event !== "start" && event !== "update" && event !== "end") ||
-      !isCount(running) ||
-      !isCount(needsYou) ||
-      // Nothing running or waiting is an end, and an end shows nothing running or waiting.
-      (event === "end") !== (running + needsYou === 0)
-    ) {
-      throw new HttpError(400, "bad_request");
-    }
+    const card = parseLiveActivityCard(
+      parseObject(body, [
+        "event",
+        "running",
+        "needsYou",
+        "finished",
+        "since",
+        "top",
+        "urgent",
+        "staleAfter",
+      ]),
+    );
+    const { event } = card;
 
     const authorization = await store.authorizeLiveActivity(
       token.registrationId,
       token.permissionId,
       await secretHash(token.secret),
-      event as LiveActivityEvent,
+      event,
       now(),
     );
     if (!authorization.ok) {
@@ -680,9 +741,7 @@ export function createRelayHandler(deps: RelayDeps): (
       environment: authorization.environment,
       token: authorization.token,
       bundleId: deps.config.bundleId,
-      event: event as LiveActivityEvent,
-      running,
-      needsYou,
+      ...card,
       timestamp: authorization.timestamp,
       slot: authorization.slot,
       now: now(),

@@ -34,7 +34,7 @@ import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
 import type { ProgramStatusSync } from "./program-status.js";
 import { appAlertsForPending } from "./session-attention.js";
 import { SessionPushNotifier } from "./session-push-notifier.js";
-import { LiveActivityNotifier, liveActivityCounts } from "./live-activity-notifier.js";
+import { LiveActivityNotifier } from "./live-activity-notifier.js";
 import { FileLiveActivityStateStore, liveActivityStatePath } from "./live-activity-state-store.js";
 import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-marker.js";
 import { AgentScheduleRunner } from "./agent-schedule-runner.js";
@@ -536,7 +536,8 @@ export class Server {
     });
     this.liveActivityNotifier = new LiveActivityNotifier(this.push, {
       isDevicePresent: (deviceId) => this.sockets.isDevicePresent(deviceId),
-      counts: () => liveActivityCounts(this.liveSessions()),
+      liveSessions: () => this.liveSessions(),
+      needsYouOf: (sessionId) => this.sessionPushNotifier.needsYouOf(sessionId),
       state: new FileLiveActivityStateStore(liveActivityStatePath(dataDir)),
     });
     this.sessions = new SessionManager(storage, this.opsMetrics);
@@ -794,7 +795,7 @@ export class Server {
     this.sessions.on("session_event", handleSessionEvent);
     const handleProgramStatusChange = (session: Session, change: ProgramStatusSync): void => {
       this.sessionPushNotifier.handleProgramStatusChange(session, change);
-      this.liveActivityNotifier.countsChanged();
+      this.liveActivityNotifier.sessionsChanged();
     };
     this.sessions.on("program_status_change", handleProgramStatusChange);
     this.mirrorRuntime.on("program_status_change", handleProgramStatusChange);

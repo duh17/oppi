@@ -57,7 +57,7 @@ Push is relay-only and end-to-end encrypted ([protocol/push/spec.md](../protocol
 - `relay-client.ts` prunes a registration only on a primary `410`. `push-sender.ts` keeps no per-push state and never writes config; the phone deduplicates on the envelope's HPKE `enc`.
 - `registration.ts`: the device's enrolled P-256 key signs the push key and send token. `relay-origin.ts`: relays are HTTPS (HTTP only on loopback), with no path or credentials.
 - `SessionPushNotifier` (`server/src/session-push-notifier.ts`) is the one owner of session alerts (pairing alerts stay in `device-pairing.ts`) and of who is offered the agent `notify` tool, whose contract (`plugins/notify/contract.ts`) both engines share. `PushSender` sends a device only the events its registration lists.
-- `live-activity-notifier.ts` owns the counts-only Live Activity.
+- `live-activity-notifier.ts` owns the Live Activity; `LiveActivityBoard.swift` mirrors its card.
 - `PushRegistration` records live on `ServerConfig.pushRegistrations`; revoking a device or rotating the owner token removes them in the same write.
 - `relay/` imports nothing from `server/` or `clients/` and no HPKE/KEM package (`check-architecture-boundaries.ts --scope relay`). `protocol/push/vectors/` change only through `protocol/push/scripts/generate-vectors.sh` and `npm run push:canary -- --write-capture`.
 

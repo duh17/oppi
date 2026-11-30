@@ -5,9 +5,11 @@ Notification service (APNs). Apple accepts pushes for an app only from the devel
 signs it, so the relay holds that team's APNs key and an Oppi server holds only a per-device
 send token. The relay never sees a push key or alert content, and contains no decryption code.
 
-It also carries Oppi's Live Activity, a Lock Screen card with two counts ("3 running · 1 needs
-you"). The relay checks the counts and puts them into a fixed ActivityKit template; nothing else
-from the server reaches APNs.
+It also carries Oppi's Live Activity, one Lock Screen card per server for all its agents
+("3 working · 1 needs you", what has waited longest, and a timer). The relay checks the counts,
+the timer's start, and a sealed envelope for the line of text, and puts them into a fixed
+ActivityKit template; nothing else from the server reaches APNs, and the relay cannot read the
+line.
 
 App Store and TestFlight builds use Oppi's relay at `push.oppi.chaosdonkey.dev`; you do not
 need to run one. Run your own only if you build and sign Oppi with your own Apple team.
@@ -23,7 +25,7 @@ This package implements relay API v1.
 | Send permissions | — | Permission ID and `SHA-256` of its secret, up to 16 per registration |
 | Each push | Server IP address, time, an envelope it cannot open (641 bytes, or 1,729 for the post-quantum suite), an optional collapse ID | Daily and per-minute alert counts |
 | Live Activity state | Your device's IP address, push-to-start token; per server with a card on, the permission ID allowed to drive it, a random slot, the card's update token, and whether you dismissed it | These tokens, slots, and permission IDs, when each update token arrived, and which dismissed cards a server has ended since |
-| Each Live Activity push | Server IP address, time, `start`/`update`/`end`, the running and needs-you counts | Daily and per-minute Live Activity counts |
+| Each Live Activity push | Server IP address, time, `start`/`update`/`end`, the running, needs-you, and finished counts, when the card's timer started, whether it is urgent, and an envelope it cannot open | Daily and per-minute Live Activity counts |
 
 The relay stores no envelopes, IP addresses, request bodies, or request logs. Its logs carry
 event names and status codes only. Client addresses feed in-memory rate limits and are never
@@ -54,9 +56,13 @@ What the relay sends to APNs is fixed. An alert is always:
 ```
 
 with `apns-push-type: alert`, priority 10, and an expiration of at most an hour. A Live Activity
-push holds only the event, the two counts, the relay's timestamp, and the phone's slot; `start`
-adds the alert `Oppi` / `Agents are working.` that Apple requires. Only a server the phone lists
-for a card can start, update, or end it. See spec §3.6.
+push holds only the event, the counts, the timer's start and the envelope when the server sent
+them, the relay's timestamp, a stale date, a relevance score, and the phone's slot; `start` adds
+the alert `Oppi` / `Agents are working.` that Apple requires, and no update alerts. Updates go
+at priority 5 unless the server marks one urgent (something new waits on the person). Only a server the phone lists for a card can start, update, or end it. See spec §3.6.
+
+Deploy the relay before servers that send the card's newer fields (`finished`, `since`, `top`,
+`urgent`, `staleAfter`): an older relay refuses them as unknown fields.
 
 ## Limits
 

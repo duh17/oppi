@@ -6,9 +6,9 @@ import Observation
 ///
 /// Push is opt-in and shown only when the server pushes through a relay; turning it on first
 /// says what the relay can and cannot see (protocol/push/spec.md §6). The Live Activity is
-/// opt-in too, shown only while its experiment is on (`LiveActivitySettings`), and shows
-/// counts only. With push on, the server also keeps the card current
-/// while Oppi is closed; without push the card updates only while Oppi is open.
+/// opt-in too, shown only while its experiment is on (`LiveActivitySettings`). With push on,
+/// the server also keeps the card current while Oppi is closed, its counts and timer in the
+/// clear and its line of text sealed; without push the card updates only while Oppi is open.
 ///
 /// Anything that makes data leave the device asks first (docs/privacy.md, "The push relay"
 /// and "Live Activities"): turning push on, and turning Live Activities on while push is on.
@@ -62,9 +62,9 @@ enum ServerNotificationsSection {
             let relayHost = relay.host() ?? relay.absoluteString
             let base = String(localized: "Alerts travel through \(relayHost) on Cloudflare, then Apple, encrypted so only this device can read them. All three see this device's push token and when alerts are sent; only the relay and Cloudflare see the IP addresses of your server and of this device. App Attest checks with Apple that this is Oppi, so Apple learns this install uses push.")
             guard withCounts else { return base }
-            return base + " " + String(localized: "The Live Activity's two counts also reach all three unencrypted, up to once a minute.")
+            return base + " " + String(localized: "The Live Activity's counts and timer also reach all three unencrypted when they change; the name and question of a session that waits on you stay encrypted.")
         case .liveActivity(let relayHost):
-            return String(localized: "To keep the card current while Oppi is closed, its two counts go to \(relayHost), Cloudflare, and Apple unencrypted, up to once a minute. No names or other text.")
+            return String(localized: "To keep the card current while Oppi is closed, its counts and timer go to \(relayHost), Cloudflare, and Apple unencrypted when they change. The name and question of a session that waits on you are encrypted like an alert.")
         }
     }
 

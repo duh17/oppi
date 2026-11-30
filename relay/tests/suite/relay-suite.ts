@@ -532,6 +532,8 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
           timestamp,
           event: "start",
           "content-state": { running: 3, needsYou: 1 },
+          // Among the phone's cards, one with something waiting on the person leads.
+          "relevance-score": 100,
           "attributes-type": "OppiActivityAttributes",
           attributes: { slot: SLOT },
           "input-push-token": 1,
@@ -557,7 +559,12 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
       expect(update?.headers["apns-priority"]).toBe("5");
       expect(timestampOf(1)).toBeGreaterThan(timestamp);
       expect(JSON.parse(update?.payload ?? "{}")).toEqual({
-        aps: { timestamp: timestampOf(1), event: "update", "content-state": { running: 2, needsYou: 0 } },
+        aps: {
+          timestamp: timestampOf(1),
+          event: "update",
+          "content-state": { running: 2, needsYou: 0 },
+          "relevance-score": 50,
+        },
       });
 
       expect((await liveActivity(harness, sendToken, { event: "end", running: 0, needsYou: 0 })).status).toBe(200);
@@ -590,7 +597,20 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
         { event: "start", running: 1 },
         { event: "start", running: 0, needsYou: 0 },
         { event: "update", running: 0, needsYou: 0 },
+        { event: "update", running: 0, needsYou: 0, finished: 0 },
         { event: "end", running: 1, needsYou: 0 },
+        // Only an update may show nothing but what finished.
+        { event: "start", running: 0, needsYou: 0, finished: 2 },
+        { event: "start", running: 1, needsYou: 0, finished: 100 },
+        { event: "update", running: 1, needsYou: 0, since: 1_000 },
+        { event: "update", running: 1, needsYou: 0, since: 1_800_000_000.5 },
+        { event: "update", running: 1, needsYou: 0, urgent: 1 },
+        { event: "update", running: 1, needsYou: 0, staleAfter: 30 },
+        { event: "update", running: 1, needsYou: 0, staleAfter: 8 * 3600 + 1 },
+        // A top line names what waits on the person: never without a needs-you count.
+        { event: "update", running: 1, needsYou: 0, top: fakeEnvelope() },
+        { event: "end", running: 0, needsYou: 0, top: fakeEnvelope() },
+        { event: "update", running: 0, needsYou: 1, top: 7 },
       ]) {
         expect((await send(body)).json.error, JSON.stringify(body)).toBe("bad_request");
       }
@@ -605,8 +625,69 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
         const response = await send({ event: "start", running: 1, needsYou: 0, ...extra });
         expect(response).toMatchObject({ status: 400, json: { error: "unknown_field" } });
       }
+      // The top line is an envelope's shape and nothing else: text never reaches APNs.
+      expect((await send({ event: "update", running: 0, needsYou: 1, top: "Approve the deploy" })).json.error).toBe(
+        "envelope_size",
+      );
+      expect((await send({ event: "update", running: 0, needsYou: 1, top: fakeEnvelope(0x07) })).json.error).toBe(
+        "bad_envelope",
+      );
       expect(harness.apnsRequests).toHaveLength(0);
       expect((await call(harness, "POST", "/v1/live-activity", { body: { event: "end", running: 0, needsYou: 0 } })).status).toBe(401);
+    });
+
+    it("carries the card's finished count, timer, sealed top line, and stale date, urgent at priority 10", async () => {
+      const { registration, sendToken } = await liveActivityPhone(harness);
+      expect(
+        await putLiveActivity(harness, registration, {
+          startToken: START_TOKEN,
+          activities: [card(sendToken, { token: ACTIVITY_TOKEN })],
+        }),
+      ).toBe(204);
+      const top = fakeEnvelope();
+      const payload = (index: number) =>
+        JSON.parse(harness.apnsRequests[index]?.payload ?? "{}") as { aps: Record<string, unknown> };
+
+      // Something started waiting on the person: the card moves at once, but never alerts.
+      expect(
+        (
+          await liveActivity(harness, sendToken, {
+            event: "update",
+            running: 2,
+            needsYou: 1,
+            finished: 3,
+            since: 1_800_000_000,
+            top,
+            urgent: true,
+            staleAfter: 3600,
+          })
+        ).status,
+      ).toBe(200);
+      expect(harness.apnsRequests[0]?.headers["apns-priority"]).toBe("10");
+      const urgent = payload(0).aps;
+      expect(urgent).toEqual({
+        timestamp: urgent.timestamp,
+        event: "update",
+        "content-state": { running: 2, needsYou: 1, finished: 3, since: 1_800_000_000, top },
+        "stale-date": (urgent.timestamp as number) + 3600,
+        "relevance-score": 100,
+      });
+
+      // All done: an update may show only what finished, at the routine priority.
+      expect(
+        (await liveActivity(harness, sendToken, { event: "update", running: 0, needsYou: 0, finished: 4, urgent: false }))
+          .status,
+      ).toBe(200);
+      expect(harness.apnsRequests[1]?.headers["apns-priority"]).toBe("5");
+      expect(payload(1).aps["content-state"]).toEqual({ running: 0, needsYou: 0, finished: 4 });
+
+      expect((await liveActivity(harness, sendToken, { event: "end", running: 0, needsYou: 0, finished: 4 })).status).toBe(
+        200,
+      );
+      const end = payload(2).aps;
+      expect(end["content-state"]).toEqual({ running: 0, needsYou: 0, finished: 4 });
+      expect(end).not.toHaveProperty("stale-date");
+      expect(end).not.toHaveProperty("alert");
     });
 
     it("answers 409 without charging when there is no token to push to", async () => {

@@ -630,6 +630,61 @@ describe("PushSender", () => {
       expect(calls[0]?.body).toEqual({ event: "update", running: 2, needsYou: 1 });
     });
 
+    it("seals the card's top line to the phone like an alert, and leaves it off for a phone that cannot open it", async () => {
+      const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+      const push = liveActivitySender(fetchImpl);
+      const top = {
+        event: "blocked" as const,
+        kind: "question" as const,
+        sessionId: "s_waiting",
+        workspaceId: "w_1",
+        title: "Question",
+        subtitle: "Release notes",
+        body: "Ship the draft tonight?",
+      };
+      const card = {
+        ...update,
+        finished: 3,
+        since: 1_800_000_000,
+        urgent: true,
+        staleAfter: 3600,
+        top,
+      };
+      expect(await push.sendLiveActivity(push.registrations()[0]!, card)).toEqual({
+        status: "delivered",
+      });
+      const body = calls[0]?.body as unknown as Record<string, unknown>;
+      const { top: sealed, ...rest } = body;
+      expect(rest).toEqual({
+        event: "update",
+        running: 2,
+        needsYou: 1,
+        finished: 3,
+        since: 1_800_000_000,
+        urgent: true,
+        staleAfter: 3600,
+      });
+      // The relay sees an envelope, never the words.
+      expect(JSON.stringify(body)).not.toContain("Ship the draft");
+      expect(JSON.stringify(body)).not.toContain("Release notes");
+      expect(
+        openPushEnvelopeForTest(sealed as string, {
+          recipientPrivateKey,
+          serverPublicKey: signing.publicKey,
+        }),
+      ).toMatchObject({ v: 1, ts: clock, ...top });
+
+      // A phone that did not list Needs you, or cannot open this server's suite, gets the counts.
+      for (const registration of [
+        { events: ["error" as const], suites: ["aes-256-gcm" as const] },
+        { events: ["blocked" as const], suites: ["chacha20-poly1305" as const] },
+      ]) {
+        storage.setPushRegistration({ ...push.registrations()[0]!, ...registration });
+        await push.sendLiveActivity(push.registrations()[0]!, card);
+        expect(calls.at(-1)?.body).not.toHaveProperty("top");
+      }
+    });
+
     it("spends budget only on sends the relay counted", async () => {
       let relay: (() => Response) | undefined = () =>
         new Response(JSON.stringify({ error: "no_activity" }), { status: 409 });

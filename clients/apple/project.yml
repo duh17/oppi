@@ -521,6 +521,17 @@ targets:
         type: group
       - path: OppiCore/Formatting/SessionFormatting.swift
         type: file
+      # The card's top line arrives sealed like an alert; the widget opens it with this
+      # phone's push key and applies App Lock and scoped-lock redaction, as the
+      # Notification Service Extension does.
+      - path: OppiCore/Push
+        type: group
+      - path: Shared/Push
+        type: group
+      - path: OppiCore/Client/Base64URL.swift
+        type: file
+      - path: OppiCore/Client/CrossProcessFileLock.swift
+        type: file
     entitlements:
       path: OppiActivityExtension/OppiActivityExtension.entitlements
       properties:
@@ -634,8 +645,6 @@ targets:
       # Apple requires control-opening intents in both the app and widget targets.
       - path: Oppi/Core/Intents/QuickSessionOpenIntent.swift
         type: file
-      - path: Shared/Activity
-        type: group
       - path: Shared/Constants
         type: group
       - path: Shared/Logging

@@ -1,0 +1,1 @@
+- **Compatibility:** A server with this release sends the Live Activity's finished count, timer, encrypted top line, and stale date, which an older push relay refuses. Oppi's relay is updated first; if you run your own relay, deploy this release's relay before updating the server. Apps of any version read the new card's counts, and older servers keep sending two counts.

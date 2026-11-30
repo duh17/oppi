@@ -40,7 +40,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LiveActivityNotifier, liveActivityCounts } from "../src/live-activity-notifier.js";
+import {
+  LIVE_ACTIVITY_SETTLE_MS,
+  LIVE_ACTIVITY_STALE_AFTER_SECONDS,
+  LiveActivityNotifier,
+} from "../src/live-activity-notifier.js";
 import { PushSender } from "../src/push/push-sender.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
 import { SessionPushNotifier } from "../src/session-push-notifier.js";
@@ -469,9 +473,24 @@ async function runCanary(
       );
     }
 
-    // Live Activity: a canary-named session works while the phone is away.
+    // Live Activity: a canary-named session waits on a canary question while another has
+    // worked for over a minute, with the phone away. The card's top line names both, sealed.
     storage.setPushRegistration({ ...reregistered, liveActivity: true });
-    const working = { ...current, programStatus: { state: "working" as const, since: 5 } };
+    const since = Date.now() - 120_000;
+    const working = {
+      ...current,
+      id: `${canaries.sessionId}-worker`,
+      programStatus: { state: "working" as const, since },
+    };
+    const waiting = {
+      ...current,
+      programStatus: {
+        state: "blocked" as const,
+        kind: "question" as const,
+        message: canaries.agentTitle,
+        since,
+      },
+    };
     const liveSends: Array<Promise<unknown>> = [];
     const liveSessions: Session[] = [];
     const liveActivity = new LiveActivityNotifier(
@@ -483,13 +502,25 @@ async function runCanary(
           return result;
         },
       },
-      { isDevicePresent: () => false, counts: () => liveActivityCounts(liveSessions) },
+      {
+        isDevicePresent: () => false,
+        liveSessions: () => liveSessions,
+        needsYouOf: (sessionId) => ({
+          event: "blocked",
+          kind: "question",
+          sessionId,
+          workspaceId: canaries.workspaceId,
+          title: "Question",
+          subtitle: canaries.sessionName,
+          body: canaries.agentTitle,
+        }),
+      },
     );
-    // The phone leaves with nothing running, then the session starts working.
+    // The phone leaves with nothing running, then the sessions start; the card settles 5 s on.
     liveActivity.presenceChanged(enrolled.deviceId);
-    liveSessions.push(working);
-    liveActivity.countsChanged();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    liveSessions.push(working, waiting);
+    liveActivity.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, LIVE_ACTIVITY_SETTLE_MS + 500));
     liveActivity.stop();
     const liveResults = (await Promise.all(liveSends)) as Array<{ status: string } | null>;
     if (liveResults.length !== 1 || liveResults[0]?.status !== "delivered") {
@@ -566,10 +597,19 @@ async function runCanary(
     }
     const liveAps = (JSON.parse(liveApns[0]?.payload ?? "{}") as { aps?: Record<string, unknown> })
       .aps;
+    const liveState = liveAps?.["content-state"] as { top?: unknown } | undefined;
+    const liveTop = liveState?.top;
     const expectedLiveAps = {
       timestamp: liveAps?.timestamp,
       event: "start",
-      "content-state": { running: 1, needsYou: 0 },
+      "content-state": {
+        running: 1,
+        needsYou: 1,
+        since: Math.floor(since / 1000),
+        top: liveTop,
+      },
+      "stale-date": (liveAps?.timestamp as number) + LIVE_ACTIVITY_STALE_AFTER_SECONDS,
+      "relevance-score": 100,
       "attributes-type": "OppiActivityAttributes",
       attributes: { slot: LIVE_ACTIVITY_SLOT },
       "input-push-token": 1,
@@ -577,9 +617,10 @@ async function runCanary(
     };
     if (
       typeof liveAps?.timestamp !== "number" ||
+      typeof liveTop !== "string" ||
       JSON.stringify(liveAps) !== JSON.stringify(expectedLiveAps)
     ) {
-      fail(`${name}: Live Activity payload is not the fixed counts-only template`);
+      fail(`${name}: Live Activity payload is not the fixed template with a sealed top line`);
     }
     const surfaces = {
       "relay input": proxy.input(),
@@ -622,8 +663,19 @@ async function runCanary(
     for (const [label, canary] of Object.entries(canaries)) {
       if (!decrypted.includes(canary)) fail(`${name}: ${label} canary did not survive encryption`);
     }
+    // The card's top line opens to the waiting session's name and question, like an alert.
+    const cardTop = JSON.stringify(
+      openPushEnvelopeForTest(liveTop as string, {
+        recipientPrivateKey: Buffer.from(vectors.recipient.privateKey, "base64url"),
+        serverPublicKey: serverPublicKey,
+      }),
+    );
+    for (const canary of [canaries.sessionName, canaries.agentTitle, canaries.sessionId]) {
+      if (!cardTop.includes(canary))
+        fail(`${name}: the card's top line does not open to ${canary}`);
+    }
     console.log(
-      `PASS ${name}: 3 pushes (1 after re-registering the same key) and a counts-only Live Activity that started, turned off and on across two reconnects on one permission, and updated; canaries absent from relay input (${surfaces["relay input"].length} B), logs (${surfaces["relay logs"].length} B), storage (${surfaces["relay storage"].length} B), APNs output (${surfaces["APNs output"].length} B); all 3 envelopes open to them`,
+      `PASS ${name}: 3 pushes (1 after re-registering the same key) and a Live Activity that started with a sealed top line, turned off and on across two reconnects on one permission, and updated; canaries absent from relay input (${surfaces["relay input"].length} B), logs (${surfaces["relay logs"].length} B), storage (${surfaces["relay storage"].length} B), APNs output (${surfaces["APNs output"].length} B); all 3 envelopes open to them`,
     );
     return {
       canaries,

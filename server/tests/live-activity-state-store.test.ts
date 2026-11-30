@@ -28,9 +28,17 @@ describe("FileLiveActivityStateStore", () => {
         ["d_b", { activity: "unknown", startedAt: 2_000 }],
       ]),
     );
-    store.save(new Map([["d_a", { activity: "live", startedAt: 3_000 }]]));
+    store.save(
+      new Map([
+        ["d_a", { activity: "live", startedAt: 3_000 }],
+        ["d_gone", { activity: "gone" }],
+      ]),
+    );
     expect(new FileLiveActivityStateStore(path).load()).toEqual(
-      new Map([["d_a", { activity: "live", startedAt: 3_000 }]]),
+      new Map([
+        ["d_a", { activity: "live", startedAt: 3_000 }],
+        ["d_gone", { activity: "gone" }],
+      ]),
     );
     expect(readdirSync(dir)).toEqual(["live-activity-state.json"]);
   });
