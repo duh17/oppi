@@ -121,10 +121,10 @@ struct PluginScreenRunningWorkTests {
         #expect(count.text == "1:23")
         #expect(row.accessibilityLabel == "npm test")
         #expect(row.accessibilityValue == "server · 214 of 512 files, Running, 1 minute, 23 seconds, 42%")
-        let bar = try #require(Self.descendants(of: cell).compactMap { $0 as? UIProgressView }.first)
+        let bar = try #require(Self.descendants(of: cell).compactMap { $0 as? PluginScreenProgressBar }.first)
         #expect(bar.progress == 0.42)
 
-        // Stop: a small bordered button, red for its destructive action, its own element after
+        // Stop: a small outlined button, red for its destructive action, its own element after
         // the row's; and the chevron that opens the output.
         let stop = try #require(views(UIButton.self, id("running", "job.test.action"), in: screen).first)
         #expect(stop.configuration?.title == "Stop" && stop.isEnabled)
@@ -324,6 +324,44 @@ struct PluginScreenRunningWorkTests {
         let row = try #require(views(UIButton.self, id("main", "a"), in: screen).first)
         let cell = try #require(cell(holding: row, in: screen))
         #expect(cell.frame.height >= 44, "\(cell.frame.height)")
+    }
+
+    @Test("in a section where some items have an action, every item's count and percentage stand in one column")
+    func countsShareOneColumn() async throws {
+        let since = JSONValue.number(Date().timeIntervalSince1970 * 1000 - 65000)
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        func job(_ id: String, action: Bool, detail: Bool) -> JSONValue {
+            var fields: [String: JSONValue] = [
+                "kind": .string("item"), "id": .string(id), "title": .string(id), "since": since, "progress": .number(0.5),
+                "status": .object(["text": .string("Running")]),
+            ]
+            if action { fields["action"] = .object(["id": .string("stop"), "title": .string("Stop")]) }
+            if detail { fields["detail"] = .array([.object(["kind": .string("text"), "id": .string("\(id).out"), "text": .string("ok")])]) }
+            return .object(fields)
+        }
+        screen.receive(.value(watch: "w", value: .object([
+            "title": .string("Jobs"),
+            "sections": .array([.object([
+                "id": .string("main"),
+                "rows": .array([job("a", action: true, detail: true), job("b", action: true, detail: false), job("c", action: false, detail: false)]),
+            ])]),
+        ])))
+        await settle(screen) { self.items(in: "main", of: screen).count == 3 }
+        screen.collectionView.layoutIfNeeded()
+        let edges = try ["a", "b", "c"].map { id in
+            let row = try #require(views(UIButton.self, self.id("main", id), in: screen).first)
+            let cell = try #require(cell(holding: row, in: screen))
+            let count = try #require(Self.descendants(of: cell).compactMap { $0 as? PluginScreenElapsedLabel }.first)
+            let percent = try #require(Self.descendants(of: cell).compactMap { $0 as? UILabel }.first { $0.text == "50%" })
+            return (count.convert(count.bounds, to: screen.collectionView).maxX, percent.convert(percent.bounds, to: screen.collectionView).maxX)
+        }
+        for edge in edges.dropFirst() {
+            #expect(abs(edge.0 - edges[0].0) < 1, "count \(edge.0) vs \(edges[0].0)")
+            #expect(abs(edge.1 - edges[0].1) < 1, "percent \(edge.1) vs \(edges[0].1)")
+        }
+        #expect(abs(edges[0].0 - edges[0].1) < 1, "count \(edges[0].0) vs percent \(edges[0].1)")
     }
 
     @Test("a known row with a field it cannot read draws its text, with no control to act through")

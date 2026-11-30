@@ -154,7 +154,7 @@ const deploy = defineTool({
 
 ## Views
 
-A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. For now only Oppi's built-in plugins may add views: an owner plugin's are refused with a load warning.
+A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. The app draws every view alike, as a dense table in the theme's code colours: each section is one sheet, and counts, percentages and statuses are monospaced. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. For now only Oppi's built-in plugins may add views: an owner plugin's are refused with a load warning.
 
 ```ts
 import { definePlugin, defineView, sidebar, ViewError } from "oppi/v1";
@@ -238,7 +238,7 @@ actions: {
 |---|---|---|
 | `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }`. A [chat view](#chat-views)'s pill is made from it; `oppi view show` prints it under the title. |
 | `since` | item | Counts up from it (epoch milliseconds) while the page is on screen. |
-| `progress` | item | A bar, 0 to 1. Nothing spins or animates. |
+| `progress` | item | A bar with its percentage, 0 to 1. Nothing spins or animates. |
 | `action` | item | A small button at the row's end, red for a destructive action. It runs the view action `id` names, which lends its title, `role`, `confirm` and `pending`. `run` gets the `values` written on the row: the server reads them from the page it sent, never from the app. Once an item on a page has named an action, that action runs only for an item on the page that names it, with that row's values, until the page closes, even after no item shows it. `pending` shows on the tapped row alone. |
 | `detail` | item | Rows behind a chevron, opened in place. Detail rows count toward their section's 200 and carry no `detail` of their own. |
 | `link` | item | An `oppi://` link, opened as a link in a chat opens. An item opens one of `push`, `url`, `file` or `link`. |

@@ -4,8 +4,10 @@ import UIKit
 /// (`PluginScreenStream`, `protocol/screens.json`). The page is data in a closed vocabulary:
 /// sections of rows (`PluginScreens.rowFields`), the page's own state, up to two bar buttons, and
 /// an optional submit that makes it a form. A `markdown` row is a document drawn bare on the page
-/// (`PluginScreenMarkdownCell`): charts and tables reading host files in its folder. Every row is the list kit's own (`ListScreenController`), so a
-/// plugin page looks and reads like a native one, and nothing here knows which plugin it draws.
+/// (`PluginScreenMarkdownCell`): charts and tables reading host files in its folder. Every page
+/// draws as one dense table in the theme's code colours (`PluginScreenStyle`): a flat sheet per
+/// section on the list kit's base (`ListScreenController`), styled by row kind and fields only, so
+/// nothing here knows which plugin it draws.
 ///
 /// The page watches while it is on screen: appearing watches again and takes the current value,
 /// leaving unwatches and keeps the last rows. A form keeps a local draft of its toggles,
@@ -24,7 +26,7 @@ import UIKit
 /// Running work: an item with `since` counts up, every such count on the page advanced by the
 /// page's one clock, which runs once a second only while the page shows one; `progress` is a
 /// static bar. Nothing animates: only the chat timeline does. An item's `action` is a small
-/// bordered button at its trailing edge, asking first through the button rows' confirmation; its
+/// outlined button at its trailing edge, asking first through the button rows' confirmation; its
 /// `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
 /// opens folded, and its header's chevron folds and unfolds it; the person's choice holds while
 /// the page is open. A `tiles` row draws its places as the Pinned screen does (`PlaceTilesView`).
@@ -86,6 +88,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
     /// The page's one clock: it runs while the page is on screen and shows an item's count.
     private var clock: Timer?
+    /// The theme the list's sections were last laid out in.
+    private var laidOutTheme: ThemeID?
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
@@ -335,6 +339,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         super.viewDidLoad()
         // A `markdown` row grows as its charts and tables draw.
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+        PluginScreenStyle.prepare(collectionView.collectionViewLayout)
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
     }
@@ -375,6 +380,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         super.updateProperties()
+        // The sections' hairlines take the theme's colour when they are laid out.
+        let themeID = ThemeRuntimeState.currentThemeID()
+        if laidOutTheme != themeID {
+            laidOutTheme = themeID
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         updateClock()
         if let submit = content?.submit {
             submitItem.title = submit.title
@@ -545,7 +556,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A document's section keeps the list's width but not its card spacing, so the document
     /// sits under the bar as a native page's does.
     override func layoutSection(for section: String, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
-        guard let page = content?.sections.first(where: { $0.id == section }), isDocument(page) else { return nil }
+        let page = content?.sections.first(where: { $0.id == section })
+        guard let page, isDocument(page) else { return tableSection(section, page: page, environment: environment) }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
         config.headerMode = .none
@@ -554,6 +566,90 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         layout.contentInsets.top = 4
         if footer(of: page) == nil { layout.contentInsets.bottom = 4 }
         return layout
+    }
+
+    // MARK: - Table
+
+    /// Whether a section stands on a sheet (`PluginScreenStyle`): the host row, the page's state
+    /// and failures, and any section with rows of its own, except one of only notes, tiles and
+    /// documents, which stand on the page.
+    private func onSheet(_ id: String, page: PluginScreenPage.Section?) -> Bool {
+        guard let page else { return id != Self.updateSection }
+        return page.rows.contains { row in
+            let kind = drawnKind(row)
+            return kind != "tiles" && kind != "markdown" && !isNote(row, in: page.id)
+        }
+    }
+
+    /// A section as a table: a grouped list (a plain one pins its headers and footers over the
+    /// rows) on a sheet, a section background decoration that holds its header, its rows and its
+    /// footer. A rule under the header, hairlines between items across the sheet, and an item's
+    /// open detail ruled from its title.
+    private func tableSection(
+        _ id: String, page: PluginScreenPage.Section?, environment: NSCollectionLayoutEnvironment
+    ) -> NSCollectionLayoutSection {
+        let sheet = onSheet(id, page: page)
+        let headed = page.flatMap(header(of:)) != nil
+        let rulesHeader = headed && sheet
+        var config = UICollectionLayoutListConfiguration(appearance: .grouped)
+        config.backgroundColor = .clear
+        // Only a header with words: the host row's empty one would be a gap on the sheet.
+        config.headerMode = headed ? .supplementary : .none
+        config.footerMode = page.flatMap(footer(of:)) == nil ? .none : .supplementary
+        config.headerTopPadding = 0
+        var separators = UIListSeparatorConfiguration(listAppearance: .grouped)
+        separators.color = PluginScreenStyle.rule(palette)
+        config.separatorConfiguration = separators
+        config.itemSeparatorHandler = { [weak self] indexPath, configuration in
+            var configuration = configuration
+            guard let self else { return configuration }
+            // The sheet's edge closes the section: no line above the first row unless it rules
+            // off a header, none under the last.
+            configuration.topSeparatorVisibility = indexPath.item == 0 && rulesHeader ? .visible : .hidden
+            configuration.topSeparatorInsets = .zero
+            let last = indexPath.item == collectionView.numberOfItems(inSection: indexPath.section) - 1
+            configuration.bottomSeparatorVisibility = last ? .hidden : .visible
+            let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem
+            configuration.bottomSeparatorInsets = item.map(rulesFromTitle) == true
+                ? UIListSeparatorConfiguration.automaticInsets : .zero
+            return configuration
+        }
+        let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        // The width this list has, not the device's size class: a narrow drawer or pane on an
+        // iPad takes the phone's inset. The gap between sections is the layout's
+        // (`PluginScreenStyle.prepare`), outside the sheet, so the sheet ends with its section.
+        let side = PluginScreenStyle.sheetInset(containerWidth: environment.container.effectiveContentSize.width)
+        layout.contentInsetsReference = .none
+        layout.contentInsets = NSDirectionalEdgeInsets(
+            top: 0, leading: side, bottom: sheet ? PluginScreenStyle.sheetBottomPadding : 0, trailing: side
+        )
+        if sheet {
+            let background = NSCollectionLayoutDecorationItem.background(elementKind: PluginScreenSheetView.kind)
+            background.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: side, bottom: 0, trailing: side)
+            layout.decorationItems = [background]
+        }
+        return layout
+    }
+
+    /// Whether the line under `item` starts at its item's title (the row's own separator guide)
+    /// rather than across the sheet: a detail row, and an item whose detail is open under it.
+    private func rulesFromTitle(_ item: String) -> Bool {
+        if parent(of: item) != nil { return true }
+        guard let row = locate(item)?.row else { return false }
+        return !openDetail(of: row).isEmpty
+    }
+
+    override func decorate(header content: inout UIListContentConfiguration, section: String) {
+        PluginScreenStyle.decorate(header: &content, palette: palette)
+    }
+
+    override func decorate(footer content: inout UIListContentConfiguration, section: String) {
+        PluginScreenStyle.decorate(footer: &content, palette: palette)
+    }
+
+    /// The page's loading, empty and failed rows sit on their sheet as the rows do.
+    override func decorate(stateRow cell: UICollectionViewListCell, section: String) {
+        PluginScreenStyle.paintRow(cell, palette: palette)
     }
 
     /// A footnote alone in its section is a note under the list, drawn bare like a footer.
@@ -693,8 +789,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return AnyHashable([AnyHashable(row), AnyHashable(connection?.currentServerId)])
         }
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
+        // An item keeps its section's action column while any item there has an action.
+        let reserves = row.kind == "item" && locate(item).map { reservesAction(in: $0.section) } == true
         return AnyHashable([
             AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
+            AnyHashable(reserves),
         ])
     }
 
@@ -793,6 +892,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         let cell = dequeueRow(item, at: indexPath)
         guard let cell = cell as? UICollectionViewListCell else { return cell }
+        // Rows are clear on their sheet; tiles and documents keep their own.
+        if !(cell is PluginScreenTilesCell), !(cell is PluginScreenMarkdownCell) {
+            PluginScreenStyle.paintRow(cell, palette: palette)
+        }
         cell.indentationLevel = 0
         // An item's detail rows start where its title does, and so do the lines between them and
         // under the last: they read as the item's, and the next item as its peer.
@@ -871,34 +974,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         guard let (row, section) = locate(item) else { return }
         let id = identifier(row.id, in: section)
         switch drawnKind(row) {
-        case "value" where parent(of: row.id) != nil:
-            // In an item's detail: drawn as a view, so it starts where the item's title does.
-            cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
-                let mono = row.mono == true
-                let label = ControlRowViews.label(row.label, style: .body, color: mono ? palette.ui.comment : palette.ui.fg, lines: 1)
-                let value = ControlRowViews.label(row.stringValue, style: .body, color: mono ? palette.ui.fg : palette.ui.comment)
-                if mono { (label.font, value.font) = (.scaledMonospaced(.body), .scaledMonospaced(.body)) }
-                value.textAlignment = .right
-                label.setContentHuggingPriority(.required, for: .horizontal)
-                label.setContentCompressionResistancePriority(.required, for: .horizontal)
-                return ControlRowViews.stack([label, value], axis: .horizontal, spacing: 12, alignment: .firstBaseline)
-            }
-            cell.accessibilityIdentifier = id
-            cell.isAccessibilityElement = true
-            cell.accessibilityLabel = row.label
-            cell.accessibilityValue = row.stringValue
         case "value":
-            var content = UIListContentConfiguration.valueCell()
-            content.text = row.label
-            content.secondaryText = row.stringValue
-            if row.mono == true {
-                // A key and its value: both monospaced, the key quieter.
-                content.textProperties.font = .scaledMonospaced(.body)
-                content.textProperties.color = palette.ui.comment
-                content.secondaryTextProperties.font = .scaledMonospaced(.body)
-                content.secondaryTextProperties.color = palette.ui.fg
+            // Drawn as a view, so in an item's detail it starts where the item's title does.
+            cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
+                PluginScreenStyle.valueRow(row, palette: palette)
             }
-            cell.contentConfiguration = content
             cell.accessibilityIdentifier = id
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = row.label
@@ -906,15 +986,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case "text":
             let text = row.text ?? ""
             let style: UIFont.TextStyle = row.style == "footnote" ? .footnote : .body
-            let color = tone(row.tone, palette: palette) ?? palette.ui.fg
-            cell.contentConfiguration = ControlViewContent(insets: .init(top: 11, leading: 0, bottom: 11, trailing: 0)) {
+            let mono = row.mono == true
+            // Monospaced text (a job's output) is written in the theme's tool-output colour.
+            let color = tone(row.tone, palette: palette) ?? (mono ? palette.ui.toolOutput : palette.ui.fg)
+            cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
                 if row.selectable == true {
                     let selectable = ControlRowViews.selectableText(text, style: style, color: color)
-                    if row.mono == true { selectable.font = .scaledMonospaced(style) }
+                    if mono { selectable.font = .scaledMonospaced(style) }
                     return selectable
                 }
                 let label = ControlRowViews.label(text, style: style, color: color)
-                if row.mono == true { label.font = .scaledMonospaced(style) }
+                if mono { label.font = .scaledMonospaced(style) }
                 return label
             }
             cell.accessibilityIdentifier = id
@@ -1003,32 +1085,58 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 self?.toggleDetail(row.id)
             }
         }
+        // Two trailing columns every row lines up on (`PluginScreenStyle.actionWidth`,
+        // `chevronWidth`): the action's button, and the chevron's slot. In a section where any
+        // item has an action, every item keeps both, empty where it has neither.
         var accessories: [UICellAccessory] = []
         var controls: [UIControl] = []
+        let reservesAction = reservesAction(in: section)
+        let actionSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.actionWidth)
+        let chevronSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.chevronWidth)
         if let action = row.itemAction {
             let button = actionButton(action, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
-            accessories.append(.customView(configuration: .init(customView: button, placement: .trailing())))
+            accessories.append(.customView(configuration: .init(
+                customView: button, placement: .trailing(), reservedLayoutWidth: actionSlot, maintainsFixedSize: true
+            )))
             controls.append(button)
+        } else if reservesAction {
+            accessories.append(Self.emptySlot(PluginScreenStyle.actionWidth))
         }
         if hasDetail {
             let chevron = detailButton(row, identifier: id, palette: palette)
-            accessories.append(.customView(configuration: .init(customView: chevron, placement: .trailing())))
+            accessories.append(.customView(configuration: .init(
+                customView: chevron, placement: .trailing(), reservedLayoutWidth: chevronSlot, maintainsFixedSize: true
+            )))
             controls.append(chevron)
         } else if row.push != nil {
-            accessories.append(.disclosureIndicator())
+            accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: palette.ui.comment)))
+        } else if reservesAction {
+            accessories.append(Self.emptySlot(PluginScreenStyle.chevronWidth))
         }
         cell.accessories = accessories
         cell.trailingControls = controls
         cell.accessibilityElements = [cell.element] + controls
-        if drawsOwnContent(row) {
-            cell.contentConfiguration = runningContent(row, palette: palette)
-        } else if let symbol = row.symbol {
-            cell.contentConfiguration = symbolContent(row, symbol: symbol, palette: palette)
-        } else {
-            cell.contentConfiguration = ControlViewContent(insets: Self.itemInsets) {
-                Self.atLeastRowHeight(ControlRowViews.stack(self.itemLines(row, palette: palette), spacing: 4))
-            }
+        // Its lines start at its title, which its open detail lines up under (`titleInset`).
+        cell.contentConfiguration = ControlViewContent(
+            insets: PluginScreenStyle.itemInsets(hasAction: reservesAction), separatorLeading: titleInset(of: row)
+        ) { [self] in
+            let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: palette.ui.syntaxNumber) }
+            return Self.atLeastRowHeight(PluginScreenStyle.item(row, palette: palette, tone: tone(row.status?.tone, palette: palette), count: count))
         }
+    }
+
+    /// Whether `section`'s items keep the action's column: some item in it has an action.
+    private func reservesAction(in section: String) -> Bool {
+        content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.itemAction != nil } == true
+    }
+
+    /// A trailing column kept empty, `width` wide, so the row's other columns line up.
+    private static func emptySlot(_ width: CGFloat) -> UICellAccessory {
+        let slot = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 1))
+        slot.isAccessibilityElement = false
+        return .customView(configuration: .init(
+            customView: slot, placement: .trailing(), reservedLayoutWidth: .custom(width), maintainsFixedSize: true
+        ))
     }
 
     /// What an item's element says after its title: its subtitle, status, count and progress.
@@ -1041,10 +1149,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         ].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// An item row's content insets; with `atLeastRowHeight`, a title alone is a 44 pt row.
-    private static let itemInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
-
-    /// `content` in a view at least as tall as a list row's minimum (44 pt with `itemInsets`),
+    /// `content` in a view at least as tall as a list row's minimum (44 pt with the item's insets),
     /// centred in it: a one-line row is a full tap target, a taller one is as tall as its lines.
     private static func atLeastRowHeight(_ content: UIView) -> UIView {
         let container = UIView()
@@ -1055,100 +1160,32 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             content.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             content.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor),
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 44 - itemInsets.top - itemInsets.bottom),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualToConstant: 44 - PluginScreenStyle.itemInsets.top - PluginScreenStyle.itemInsets.bottom
+            ),
         ])
         return container
     }
 
-    /// An item's lines without a symbol: its title, subtitle and status.
-    private func itemLines(_ row: PluginScreenRow, palette: ThemePalette) -> [UIView] {
-        var views: [UIView] = [ControlRowViews.label(row.title, style: .headline, color: palette.ui.fg)]
-        if let subtitle = row.subtitle {
-            views.append(ControlRowViews.label(subtitle, style: .subheadline, color: palette.ui.comment))
-        }
-        if let status = row.status {
-            views.append(ControlRowViews.symbolLabel(
-                status.text, systemImage: status.symbol ?? "circle", style: .caption1,
-                color: tone(status.tone, palette: palette) ?? palette.ui.comment
-            ))
-        }
-        return views
-    }
-
-    /// A running item: its symbol, then its title, subtitle, a line of its status and its count
-    /// (which the page's clock advances), and its progress as a static bar.
-    /// An item drawn with `runningContent`: a running one, and one with detail, whose rows line up
-    /// under its title (`titleInset`).
-    private func drawsOwnContent(_ row: PluginScreenRow) -> Bool {
-        row.drawsAsItself && row.kind == "item" && (row.since != nil || row.progress != nil || !row.detailRows.isEmpty)
-    }
-
-    /// The symbol's column in `runningContent`: its width and the space after it.
-    private static let symbolColumn: CGFloat = 28 + 12
-
-    /// How far `runningContent` sets an item's title in from the row's content margin.
+    /// How far an item sets its title in from the row's content margin: the symbol's column and
+    /// the space after it.
     private func titleInset(of row: PluginScreenRow) -> CGFloat {
-        row.symbol == nil ? 0 : Self.symbolColumn
+        row.symbol == nil ? 0 : PluginScreenStyle.symbolWidth + PluginScreenStyle.symbolGap
     }
 
-    private func runningContent(_ row: PluginScreenRow, palette: ThemePalette) -> ControlViewContent {
-        ControlViewContent(insets: Self.itemInsets, separatorLeading: titleInset(of: row)) { [self] in
-            let toneColor = tone(row.status?.tone, palette: palette)
-            var lines: [UIView] = [ControlRowViews.label(row.title, style: row.symbol == nil ? .headline : .body, color: palette.ui.fg)]
-            if let subtitle = row.subtitle {
-                lines.append(ControlRowViews.label(subtitle, style: .subheadline, color: palette.ui.comment))
-            }
-            var facts: [UIView] = []
-            if let status = row.status {
-                facts.append(ControlRowViews.symbolLabel(
-                    status.text, systemImage: status.symbol ?? "circle", style: .footnote, color: toneColor ?? palette.ui.comment,
-                    lines: 1
-                ))
-            }
-            if let since = row.since {
-                facts.append(PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: since), color: palette.ui.comment))
-            }
-            if !facts.isEmpty {
-                facts.append(ControlRowViews.spacer())
-                lines.append(ControlRowViews.stack(facts, axis: .horizontal, spacing: 8, alignment: .firstBaseline))
-            }
-            if let progress = row.progress {
-                let bar = UIProgressView(progressViewStyle: .default)
-                bar.setProgress(Float(min(max(progress, 0), 1)), animated: false)
-                bar.progressTintColor = toneColor ?? palette.ui.blue
-                bar.trackTintColor = palette.ui.comment.withAlphaComponent(0.2)
-                bar.isAccessibilityElement = false
-                lines.append(bar)
-            }
-            let text = ControlRowViews.stack(lines, spacing: 3)
-            guard let symbol = row.symbol else { return Self.atLeastRowHeight(text) }
-            let image = UIImageView(image: UIImage(systemName: symbol))
-            image.tintColor = palette.ui.blue
-            image.contentMode = .center
-            image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
-            image.setContentHuggingPriority(.required, for: .horizontal)
-            image.widthAnchor.constraint(equalToConstant: 28).isActive = true
-            return Self.atLeastRowHeight(ControlRowViews.stack(
-                [image, text], axis: .horizontal, spacing: Self.symbolColumn - 28, alignment: .top
-            ))
-        }
-    }
-
-    /// An item's action: a small bordered button, red for a destructive one, retitled and off
-    /// while it runs. It asks first when its action has a confirmation.
+    /// An item's action: a small squared outlined button, red for a destructive one, off while it
+    /// runs. It asks first when its action has a confirmation.
     private func actionButton(
         _ action: PluginScreenRow.ItemAction, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
         palette: ThemePalette
     ) -> UIButton {
         let tint = action.role == "destructive" ? palette.ui.red : palette.ui.blue
-        var configuration = UIButton.Configuration.bordered()
-        configuration.buttonSize = .small
-        configuration.title = action.title
         // The list cell does not pass its tint down to an accessory: the colours are the button's.
-        configuration.baseForegroundColor = tint
-        configuration.baseBackgroundColor = tint.withAlphaComponent(0.16)
-        let button = UIButton(configuration: configuration)
+        let button = UIButton(configuration: PluginScreenStyle.actionConfiguration(title: action.title, tint: tint))
         button.tintColor = tint
+        // The column's width, or the title's when it needs more: a title never wraps.
+        let fits = button.intrinsicContentSize
+        button.frame.size = CGSize(width: max(PluginScreenStyle.actionWidth, fits.width), height: fits.height)
         button.isEnabled = enabled && action.disabled != true
         button.accessibilityIdentifier = "\(id).action"
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -1169,41 +1206,15 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
             .applying(UIImage.SymbolConfiguration(weight: .semibold))
         configuration.baseForegroundColor = palette.ui.comment
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0)
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 0)
         let button = UIButton(configuration: configuration)
+        button.frame.size = CGSize(width: PluginScreenStyle.chevronWidth, height: button.intrinsicContentSize.height)
+        button.contentHorizontalAlignment = .trailing
         button.accessibilityIdentifier = "\(id).detail"
         button.accessibilityLabel = String(localized: "Details")
         button.accessibilityValue = open ? String(localized: "Expanded") : String(localized: "Collapsed")
         button.addAction(UIAction { [weak self] _ in self?.toggleDetail(row.id) }, for: .primaryActionTriggered)
         return button
-    }
-
-    /// An item led by its symbol: the list kit's subtitle cell, the subtitle's lines and then the
-    /// status, led by its own symbol, as secondary text.
-    private func symbolContent(_ row: PluginScreenRow, symbol: String, palette: ThemePalette) -> UIListContentConfiguration {
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = row.title
-        content.textProperties.color = palette.ui.fg
-        content.image = UIImage(systemName: symbol)
-        content.imageProperties.tintColor = palette.ui.blue
-        let secondary = NSMutableAttributedString()
-        if let subtitle = row.subtitle, !subtitle.isEmpty {
-            secondary.append(NSAttributedString(string: subtitle, attributes: [.foregroundColor: palette.ui.comment]))
-        }
-        if let status = row.status {
-            let color = tone(status.tone, palette: palette) ?? palette.ui.comment
-            let font = UIListContentConfiguration.subtitleCell().secondaryTextProperties.font
-            if secondary.length > 0 { secondary.append(NSAttributedString(string: "\n")) }
-            if let image = UIImage(systemName: status.symbol ?? "circle", withConfiguration: UIImage.SymbolConfiguration(font: font))?
-                .withTintColor(color, renderingMode: .alwaysOriginal) {
-                secondary.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
-                secondary.append(NSAttributedString(string: " "))
-            }
-            secondary.append(NSAttributedString(string: status.text, attributes: [.foregroundColor: color]))
-        }
-        content.secondaryAttributedText = secondary
-        content.secondaryTextProperties.numberOfLines = 0
-        return content
     }
 
     private func tapButton(_ row: PluginScreenRow, section: String) {
