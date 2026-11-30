@@ -52,6 +52,17 @@ function facet(
   ].join("\n");
 }
 
+/** A `server.ts` plugin that offers one view, `id`, at `placement`, after `header`. */
+function viewFacet(id: string, placement = "sidebar({ order: 1 })", header = ""): string {
+  return [
+    header,
+    'import { definePlugin, defineView, serverMenu, sidebar } from "oppi/v1";',
+    `const view = defineView({ id: ${JSON.stringify(id)}, title: "T", icon: "list.bullet", placement: ${placement},`,
+    '  load: () => 1, page: () => ({ title: "T", sections: [] }) });',
+    "export default definePlugin({ views: [view] });",
+  ].join("\n");
+}
+
 /** A directory plugin: `package.json` named `name` and a `server.ts`. */
 function plugin(dir: string, name: string, source: string, manifest: object = {}): void {
   write(join(dir, "package.json"), JSON.stringify({ name, ...manifest }));
@@ -386,6 +397,96 @@ describe("plugin host", () => {
     await f.host.reload();
     expect(f.installed()).toContain("sql");
     expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  it("loads an owner plugin's views, and refuses in words one that takes what is Oppi's or imports past oppi/v1", async () => {
+    const f = fixture({ builtIns: ["./views"] });
+    plugin(join(f.builtInDir, "views"), "views", viewFacet("board"));
+    const owned = (name: string, source: string, manifest: object = {}) =>
+      plugin(join(f.agentDir, "plugins", name), name, source, manifest);
+    // Specifiers in comments, strings, templates and a regular expression are no imports, and a
+    // type-only import loads nothing. A package its package.json depends on is its own.
+    owned(
+      "fine",
+      viewFacet(
+        "fine.view",
+        "sidebar({ order: 2 })",
+        [
+          'import { join } from "node:path";',
+          'import { readFileSync } from "fs";',
+          'import { helper } from "./lib/helper.ts";',
+          'import { answer } from "@acme/duck/answer.js";',
+          'import type { Context } from "@earendil-works/chord";',
+          'export type { JsonValue } from "@earendil-works/chord/json";',
+          '// import chord from "@earendil-works/chord";',
+          '/* export * from "lodash"; */',
+          "const quoted = 'require(\"lodash\")';",
+          'const templated = `import x from "lodash" ${quoted.length} ${`from "chord"`}`;',
+          'const pattern = /from "lodash"[/\']/;',
+          "void [join, readFileSync, helper, answer, templated, pattern];",
+        ].join("\n"),
+      ),
+      { dependencies: { "@acme/duck": "1.0.0" } },
+    );
+    write(join(f.agentDir, "plugins/fine/lib/helper.ts"), "export const helper = 1;\n");
+    const duck = join(f.agentDir, "plugins/fine/node_modules/@acme/duck");
+    write(join(duck, "package.json"), JSON.stringify({ name: "@acme/duck", version: "1.0.0" }));
+    write(join(duck, "answer.js"), "exports.answer = 42;\n");
+    owned("taken", viewFacet("board"));
+    owned("reserved", viewFacet("oppi.usage"));
+    owned("menu", viewFacet("my.menu", "serverMenu({ order: 1 })"));
+    owned(
+      "upstream",
+      viewFacet(
+        "upstream.view",
+        undefined,
+        [
+          "globalThis.upstreamRan = true;",
+          'import { defineFacet } from "@earendil-works/chord";',
+          'import pad from "left-pad";',
+          'export { other } from "../fine/lib/helper.ts";',
+          "void [defineFacet, pad];",
+        ].join("\n"),
+      ),
+      // Declared or not, an @earendil-works package comes only through oppi/v1.
+      { dependencies: { "@earendil-works/chord": "1.7.0" } },
+    );
+
+    const report = await f.host.load();
+
+    const errors = Object.fromEntries(report.errors.map((issue) => [issue.plugin, issue.message]));
+    expect(errors).toEqual({
+      taken: 'View "board": its id is taken by plugin "views"',
+      reserved: 'View "oppi.usage": ids that start with "oppi." are Oppi\'s own',
+      menu: 'View "my.menu": only Oppi\'s built-in plugins add views to the server menu',
+      upstream:
+        'server.ts imports "@earendil-works/chord", "left-pad", "../fine/lib/helper.ts": a plugin\'s server.ts imports only oppi/v1, oppi/v1/schema, Node\'s own modules, its own files and the packages its package.json depends on (never an @earendil-works one)',
+    });
+    // Refused before it ran.
+    expect((globalThis as { upstreamRan?: boolean }).upstreamRan).toBeUndefined();
+    expect(
+      f.host
+        .views()
+        .views()
+        .map((hosted) => `${hosted.plugin}:${hosted.view.id}`),
+    ).toEqual(["@oppi/core:oppi.chat", "views:board", "fine:fine.view"]);
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "taken",
+        source: "owner",
+        loadError: 'View "board": its id is taken by plugin "views"',
+      }),
+    );
+
+    // A view id an owner plugin loaded first holds is a newcomer's load error too.
+    owned("aaa", viewFacet("fine.view"));
+    const second = await f.host.reload();
+    expect(second.errors).toContainEqual(
+      expect.objectContaining({
+        plugin: "aaa",
+        message: 'View "fine.view": its id is taken by plugin "fine"',
+      }),
+    );
   });
 
   it("serves host-owned extensions after the plugins and wakes the reader when they change", async () => {

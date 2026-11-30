@@ -56,6 +56,7 @@ import {
   type ViewHost,
 } from "./plugin-views.js";
 import { isPathWithinRoot } from "./path-utils.js";
+import { facetImportProblem } from "./plugin-facet-imports.js";
 import {
   serveSources,
   sourceProblem,
@@ -80,7 +81,7 @@ const log = createLogger({ base: { component: "plugins" } });
 /**
  * Oppi's plugin host: durable extensions as plugins in upstream Chord's layout
  * (`plugin-discovery.ts`), each `server.ts` a facet that contributes one extension to `Extensions`
- * (`oppi/v1`), or only to Oppi's other registries (a built-in's views, `Views`): such a
+ * (`oppi/v1`), or only to Oppi's other registries (its views, `Views`): such a
  * plugin gives sessions nothing and is not an extension the lists show. A store-less Chord host (`createHost`) loads them; its core facet composes the
  * contributions with the server's own extensions into the registry snapshot the Harness reads
  * through pi-durable's `registryReader`. Per-session extensions (MCP) live in an overlay the host
@@ -98,9 +99,13 @@ const log = createLogger({ base: { component: "plugins" } });
  * The losing plugin is a load error and keeps its previous code if it had any; Chord's own conflict
  * rule (first by plugin name) would let a new plugin push out a loaded one. Owner plugins may not
  * take a tool of the server's own extensions; built-ins may (background-jobs replaces CodingTools'
- * `bash`). An owner package named like a built-in is that built-in linked into Pi (a checkout's
- * `ask`): skipped, and its classic IDs stand for the built-in. A built-in the owner removed
- * (`removed`) is not loaded either.
+ * `bash`). An owner plugin's views are checked with its names: a view Oppi would refuse to serve,
+ * an id another plugin holds, an id under Oppi's own `oppi.` prefix, or a server-menu placement
+ * (that menu stays Oppi's) is its load error. So is an owner facet that imports anything but
+ * `oppi/v1`, Node, its own files and its declared packages (`plugin-facet-imports.ts`), checked
+ * before it runs. An owner package named like a built-in is that built-in linked into Pi (a
+ * checkout's `ask`): skipped before any check, and its classic IDs stand for the built-in. A built-in the owner removed (`removed`) is not
+ * loaded either.
  */
 
 export type PluginSource = "built-in" | "owner";
@@ -285,10 +290,15 @@ export interface PluginCatalog {
 const CORE_PLUGIN = "@oppi/core";
 
 /** A plugin as the host holds it; one without an extension contributes to other registries only. */
-type HostedPlugin = Omit<LoadedPlugin, "extension"> & { readonly extension?: Extension };
+type HostedPlugin = Omit<LoadedPlugin, "extension"> & {
+  readonly extension?: Extension;
+  /** What its setup contributes to `Views`, unchecked: the pre-check reads an owner plugin's. */
+  readonly views: unknown;
+};
 
-const hasExtension = (plugin: HostedPlugin): plugin is LoadedPlugin =>
-  plugin.extension !== undefined;
+const hasExtension = (
+  plugin: HostedPlugin,
+): plugin is HostedPlugin & { readonly extension: Extension } => plugin.extension !== undefined;
 
 type Entry = { readonly loaded: HostedPlugin; readonly facet: Facet<chord.Principal> };
 type Candidate = Entry & { readonly fresh: boolean };
@@ -319,7 +329,7 @@ export class PluginHost {
   };
   private sync: Promise<unknown> = Promise.resolve();
   private reader?: RegistryReader;
-  /** The composed views: the chat index, then built-in plugins' only, in install order. */
+  /** The composed views: the chat index, then the plugins', in install order. */
   private composedViews?: { readonly value: readonly HostedView[] };
   /** The composed sources, each with its plugin's extension name. */
   private composedSources?: { readonly value: readonly HostedSource[] };
@@ -471,9 +481,10 @@ export class PluginHost {
     host.serve(Extensions, {
       compose: (table, { report }) => this.compose(table, report),
     });
-    // Only built-ins may add a view (an owner plugin's is a reported conflict), and a view lives
-    // exactly while its plugin does; an id an earlier plugin in install order holds is a conflict,
-    // and the core's chat index comes first. Each view follows its plugin's extension switch.
+    // A view lives exactly while its plugin does; an id an earlier plugin in install order holds
+    // is a conflict, and the core's chat index comes first. An owner plugin's view also keeps out
+    // of what is Oppi's (`ownerViewProblem`); the pre-check made either its load error already.
+    // Each view follows its plugin's extension switch.
     host.serve(Views, {
       compose: (table, { report }) => {
         const { order, builtIns, extensions, runtimes } = this.composition;
@@ -491,8 +502,8 @@ export class PluginHost {
           }
           for (const view of value as readonly View[]) {
             const problem =
-              (builtIns.has(plugin) ? undefined : "only Oppi's built-in plugins add views") ??
               viewProblem(view) ??
+              (builtIns.has(plugin) ? undefined : ownerViewProblem(view)) ??
               (views.some((hosted) => hosted.view.id === view.id) ? "its id is taken" : undefined);
             if (problem)
               report({
@@ -675,8 +686,12 @@ export class PluginHost {
       seen.add(found.name);
       const old = previous.get(found.name);
       try {
+        if (found.source === "owner") {
+          const problem = await facetImportProblem(found.facet, found.dir);
+          if (problem) throw new Error(problem);
+        }
         const facet = await evaluateFacet(found.facet);
-        const { extension, runtimes } = contributionOf(facet);
+        const { extension, runtimes, views } = contributionOf(facet);
         candidates.push({
           fresh: true,
           facet,
@@ -689,6 +704,7 @@ export class PluginHost {
             ...(extension ? { extension } : {}),
             runtimes,
             extensionIds: found.extensionIds,
+            views,
           },
         });
       } catch (error) {
@@ -943,7 +959,7 @@ export class PluginHost {
   }
 
   private takenByCore(): Taken {
-    const taken: Taken = { names: new Map(), tools: new Map(), tasks: new Map() };
+    const taken: Taken = { names: new Map(), tools: new Map(), tasks: new Map(), views: new Map() };
     for (const name of this.coreNames) taken.names.set(name, "Oppi");
     for (const task of createRegistry().snapshot().tasks())
       taken.tasks.set(task.definition.name, "pi-durable");
@@ -958,6 +974,10 @@ export class PluginHost {
    * tool another plugin has.
    */
   private clashOf(plugin: HostedPlugin, taken: Taken): string | undefined {
+    if (plugin.source === "owner") {
+      const problem = ownerViewsProblem(plugin.views, taken);
+      if (problem) return problem;
+    }
     const { extension } = plugin;
     if (!extension) return undefined;
     const holder = taken.names.get(extension.name);
@@ -998,19 +1018,64 @@ export class PluginHost {
 const SECTION_KEY = /^[a-z][a-z0-9_-]*$/;
 const INSTRUCTIONS_KEY = "instructions";
 
-/** Extension names, tool names and task names, each with who holds it. */
+/** Extension names, tool names, task names and view ids, each with who holds it. */
 type Taken = {
   names: Map<string, string>;
   tools: Map<string, string>;
   tasks: Map<string, string>;
+  views: Map<string, string>;
 };
 
 function take(taken: Taken, plugin: HostedPlugin): void {
-  if (!hasExtension(plugin)) return;
   const holder = `plugin "${plugin.name}"`;
+  for (const id of viewIds(plugin.views)) if (!taken.views.has(id)) taken.views.set(id, holder);
+  if (!hasExtension(plugin)) return;
   taken.names.set(plugin.extension.name, holder);
   for (const tool of plugin.extension.tools ?? []) taken.tools.set(tool.name, holder);
   for (const task of plugin.extension.tasks ?? []) taken.tasks.set(task.definition.name, holder);
+}
+
+/** The ids of the views a plugin contributed, as far as they are ids. */
+function viewIds(views: unknown): string[] {
+  if (!Array.isArray(views)) return [];
+  return views.flatMap((view: unknown) => {
+    const id = (view as Partial<View> | null)?.id;
+    return typeof id === "string" ? [id] : [];
+  });
+}
+
+/**
+ * Why an owner plugin's view may not be served though a built-in's could: Oppi keeps the `oppi.`
+ * prefix (the chat index, its own views) and the server menu, which lists Oppi's own pages.
+ */
+function ownerViewProblem(view: View): string | undefined {
+  if (view.id.startsWith("oppi.")) return 'ids that start with "oppi." are Oppi\'s own';
+  if (view.placement?.at === "serverMenu")
+    return "only Oppi's built-in plugins add views to the server menu";
+  return undefined;
+}
+
+/**
+ * Why an owner plugin's views, as its setup contributed them, make it a load error: one the
+ * views registry would refuse, or an id another plugin before it holds. Undefined when it
+ * contributes none.
+ */
+function ownerViewsProblem(views: unknown, taken: Taken): string | undefined {
+  if (views === undefined) return undefined;
+  if (!Array.isArray(views)) return "Views: a plugin contributes its views as one list";
+  const ids = new Set<string>();
+  for (const view of views as unknown[]) {
+    const id = (view as Partial<View> | null)?.id;
+    const holder = typeof id === "string" ? taken.views.get(id) : undefined;
+    const problem =
+      viewProblem(view) ??
+      ownerViewProblem(view as View) ??
+      (ids.has(id as string) ? "it is listed twice" : undefined) ??
+      (holder ? `its id is taken by ${holder}` : undefined);
+    if (problem) return `View ${JSON.stringify(id)}: ${problem}`;
+    ids.add(id as string);
+  }
+  return undefined;
 }
 
 /** `list` in install order, built-ins first. */
@@ -1153,16 +1218,19 @@ async function evaluateFacet(file: string): Promise<Facet<chord.Principal>> {
 }
 
 /**
- * The extension a facet contributes to `Extensions`, from running its setup against a recorder
- * (Chord runs it again when it loads the plugin; a setup only declares). A facet may contribute
- * to other registries only (its views); it then has no extension. Throws when the setup
- * throws, contributes nothing, or contributes an invalid extension.
+ * The extension a facet contributes to `Extensions`, and its views as contributed, from running
+ * its setup against a recorder (Chord runs it again when it loads the plugin; a setup only
+ * declares). A facet may contribute to other registries only (its views); it then has no
+ * extension. Throws when the setup throws, contributes nothing, or contributes an invalid
+ * extension.
  */
 function contributionOf(facet: Facet<chord.Principal>): {
   extension?: Extension;
   runtimes: readonly PluginRuntime[];
+  views: unknown;
 } {
   let contributed: unknown;
+  let views: unknown;
   let contributes = false;
   let contributesSource = false;
   const host: FacetHost = {
@@ -1177,6 +1245,7 @@ function contributionOf(facet: Facet<chord.Principal>): {
       contributes = true;
       if (registry.name === Extensions.name) contributed = value;
       if (registry.name === DataSources.name) contributesSource = true;
+      if (registry.name === Views.name) views = value;
     },
   };
   facet.setup(host, self);
@@ -1187,13 +1256,13 @@ function contributionOf(facet: Facet<chord.Principal>): {
       throw new Error(
         "A plugin that contributes a data source must contribute its extension too (defineExtension), so it can be turned off",
       );
-    return { runtimes: [] };
+    return { runtimes: [], views };
   }
   const problem = notAnExtension(contributed);
   if (problem)
     throw new Error(`Its contribution is not a durable extension (defineExtension): ${problem}`);
   const extension = contributed as Extension & { runtimes?: unknown };
-  return { extension, runtimes: pluginRuntimes(extension.runtimes) };
+  return { extension, runtimes: pluginRuntimes(extension.runtimes), views };
 }
 
 function notAnExtension(value: unknown): string | undefined {

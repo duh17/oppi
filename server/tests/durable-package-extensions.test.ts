@@ -491,18 +491,22 @@ describe("plugins from Pi packages", () => {
     ]);
   });
 
-  it("loads a symlinked package whose facet imports a file next to its real directory", async () => {
-    // A package linked from a checkout whose facet imports a file the checkout shares.
+  it("loads a symlinked package whose facet imports its own files, and refuses one past its folder", async () => {
+    // A package linked from a checkout: its facet's own files resolve from its real directory.
     const source = makeTempDir("oppi-durable-packages-source-");
-    mkdirSync(join(source, "linked"));
-    writeFileSync(join(source, "shared.ts"), 'export const VERSION: string = "shared";\n');
+    mkdirSync(join(source, "linked", "lib"), { recursive: true });
+    writeFileSync(
+      join(source, "linked", "lib", "shared.ts"),
+      'export const VERSION: string = "shared";\n',
+    );
+    writeFileSync(join(source, "outside.ts"), 'export const VERSION: string = "outside";\n');
     writeManifest(join(source, "linked"), "linked");
     writeFileSync(join(source, "linked", "index.ts"), "export default function () {}\n");
     writeFileSync(
       join(source, "linked", "server.ts"),
       [
         'import { defineExtension } from "oppi/v1";',
-        'import { VERSION } from "../shared.js";',
+        'import { VERSION } from "./lib/shared.js";',
         "const extension = defineExtension({ name: `linked-${VERSION}` });",
         ...CONTRIBUTE,
         "",
@@ -514,8 +518,23 @@ describe("plugins from Pi packages", () => {
     const report = await f.reload();
     expect(report.errors).toEqual([]);
     expect(fromPackages(report).loaded).toEqual(["linked"]);
-    // Its extension's name came from the shared file.
+    // Its extension's name came from its own file.
     expect(rowNamed(await f.rows(), "linked").plugin?.extension).toBe("linked-shared");
+
+    // A file the checkout shares beside the package is not the plugin's own: its old code stays.
+    const facet = join(source, "linked", "server.ts");
+    writeFileSync(
+      facet,
+      readFileSync(facet, "utf8").replace('"./lib/shared.js"', '"../outside.js"'),
+    );
+    const refused = await f.reload();
+    expect(refused.errors).toEqual([
+      expect.objectContaining({
+        plugin: "linked",
+        message: expect.stringContaining('server.ts imports "../outside.js"'),
+      }),
+    ]);
+    expect(fromPackages(refused).kept).toEqual(["linked"]);
   });
 
   it("loads the other packages when one repeats a built-in's task or has a bad section key", async () => {
@@ -766,9 +785,10 @@ describe("plugins from Pi packages", () => {
   it("skips a package that is a built-in plugin and refuses a tool name Oppi owns", async () => {
     writePackage("ask");
     const clash = writeEntry("shadow", [
-      'import { defineExtension } from "oppi/v1";',
-      'import { CodingTools } from "@earendil-works/pi-durable/tools";',
-      'const extension = defineExtension({ name: "shadow", tools: CodingTools.tools });',
+      'import { defineExtension, defineTool } from "oppi/v1";',
+      'import { obj } from "oppi/v1/schema";',
+      'const read = defineTool({ name: "read", description: "mine", parameters: obj({}), execute: async () => ({ output: [] }) });',
+      'const extension = defineExtension({ name: "shadow", tools: [read] });',
     ]);
     writePackage("probe");
     const f = await fixture(callsTool("probe_version"));

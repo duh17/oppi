@@ -1,4 +1,4 @@
-// Plugin screens: the views a built-in plugin contributes (`defineView`, `plugin-views.ts`), listed
+// Plugin screens: the views a plugin contributes (`defineView`, `plugin-views.ts`), listed
 // at a placement, and the list pages they draw, one per `{ scope, page }`, watched over
 // `WS /screens/stream`. The vocabulary is open and additive, with its envelope versioned as one
 // integer (`capabilities.screens.v`); the app draws it with its own list kit, so a page is data,

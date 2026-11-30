@@ -28,9 +28,10 @@ import type {
 
 /**
  * Views, the author's side (`oppi/v1`): a page of rows a plugin computes from plain functions,
- * listed at a placement the app owns. A built-in plugin contributes them with `definePlugin`'s
- * `views`; the core serves every view through one Chord object, defined in this file and nowhere
- * else, so plugin code names no Chord concept (no `host.serve`, document or transaction).
+ * listed at a placement the app owns. A plugin, built-in or the owner's, contributes them with
+ * `definePlugin`'s `views`; the core serves every view through one Chord object, defined in this
+ * file and nowhere else, so plugin code names no Chord concept (no `host.serve`, document or
+ * transaction).
  *
  * ```ts
  * const things = defineView({
@@ -331,7 +332,7 @@ async function chatOf(of: ViewConversationOf): Promise<string | undefined> {
   }
 }
 
-/** Oppi's registry of views: each plugin contributes its list; only built-ins' are served. */
+/** Oppi's registry of views: each plugin contributes its list (`PluginHost` composes them). */
 export const Views = defineRegistry<readonly View[], readonly HostedView[]>("oppi.views", {
   version: 1,
 });

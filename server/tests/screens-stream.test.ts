@@ -240,9 +240,6 @@ async function loadedHost() {
     write(join(builtInDir, dir, "package.json"), JSON.stringify({ name: dir }));
     write(join(builtInDir, dir, "server.ts"), source);
   }
-  // An owner plugin may not add a view.
-  write(join(agentDir, "plugins/owned/package.json"), JSON.stringify({ name: "owned" }));
-  write(join(agentDir, "plugins/owned/server.ts"), viewPlugin("test.owned", 0));
   const host = new PluginHost({
     builtInDir,
     agentDir,
@@ -261,8 +258,8 @@ async function loadedHost() {
   return Object.assign(host, { reloadCounter, counter, switchedOff, chatLoads, chatWatches });
 }
 
-async function connect(options: { pingIntervalMs?: number } = {}) {
-  const host = await loadedHost();
+/** A screens stream over `host`'s views, and one app's socket on it. */
+function streamOf(host: PluginHost, options: { pingIntervalMs?: number } = {}) {
   /** The server's switches the stream reads; a test turns one off and calls `featuresChanged`. */
   const features = { ...SERVER_FEATURE_PRESETS.all };
   const mux = new ScreensStreamMux({
@@ -273,7 +270,44 @@ async function connect(options: { pingIntervalMs?: number } = {}) {
   });
   const client = screensClient(mux);
   sockets.push(client.ws);
-  return { host, mux, features, ...client };
+  return { mux, features, ...client };
+}
+
+async function connect(options: { pingIntervalMs?: number } = {}) {
+  const host = await loadedHost();
+  return { host, ...streamOf(host, options) };
+}
+
+/** `/server/info` as an app reads it, with `pluginViews` as the server's views. */
+async function serverInfo(pluginViews: () => Promise<unknown>, config: object = {}) {
+  const ctx = {
+    storage: {
+      getConfig: () => config,
+      listWorkspaces: () => [],
+      listSessions: () => [],
+      getDataDir: () => makeTempDir("oppi-screens-info-"),
+    },
+    sessions: { durableSessionsAvailable: () => false, pluginViews },
+    sessionRuntimes: { getActiveSessionIds: () => new Set() },
+    skillRegistry: { list: () => [] },
+    getModelCatalog: () => [],
+    voiceBackendHealth: makeUnconfiguredVoiceBackendHealth(),
+    serverStartedAt: Date.now(),
+  } as unknown as RouteContext;
+  const res = makeResponse();
+  await createIdentityRoutes(
+    ctx,
+    createRouteHelpers(),
+  )({
+    method: "GET",
+    path: "/server/info",
+    url: new URL("http://localhost/server/info"),
+    req: {} as never,
+    res: res as never,
+  });
+  return JSON.parse(res.body) as Record<string, unknown> & {
+    capabilities: Record<string, unknown>;
+  };
 }
 
 const watch = (overrides: Partial<Extract<ScreensClientMessage, { type: "watch" }>> = {}) =>
@@ -288,43 +322,13 @@ const watch = (overrides: Partial<Extract<ScreensClientMessage, { type: "watch" 
   }) as const;
 
 describe("plugin screens", () => {
-  it("answers /server/info while the plugins load, then lists built-in views by placement and order", async () => {
+  it("answers /server/info while the plugins load, then lists the views by placement and order", async () => {
     let loads = 0;
-    const info = async (pluginViews: () => Promise<unknown>, config: object = {}) => {
-      const ctx = {
-        storage: {
-          getConfig: () => config,
-          listWorkspaces: () => [],
-          listSessions: () => [],
-          getDataDir: () => makeTempDir("oppi-screens-info-"),
-        },
-        sessions: { durableSessionsAvailable: () => false, pluginViews },
-        sessionRuntimes: { getActiveSessionIds: () => new Set() },
-        skillRegistry: { list: () => [] },
-        getModelCatalog: () => [],
-        voiceBackendHealth: makeUnconfiguredVoiceBackendHealth(),
-        serverStartedAt: Date.now(),
-      } as unknown as RouteContext;
-      const res = makeResponse();
-      await createIdentityRoutes(
-        ctx,
-        createRouteHelpers(),
-      )({
-        method: "GET",
-        path: "/server/info",
-        url: new URL("http://localhost/server/info"),
-        req: {} as never,
-        res: res as never,
-      });
-      return JSON.parse(res.body) as Record<string, unknown> & {
-        capabilities: Record<string, unknown>;
-      };
-    };
 
     // Nothing loaded yet, and a load that never ends: the answer comes anyway, with no entries,
     // and it started the load. No `serverMenu` yet, so an app keeps its own Usage page meanwhile.
     serveViews(undefined);
-    const loading = await info(() => {
+    const loading = await serverInfo(() => {
       loads += 1;
       return new Promise(() => undefined);
     });
@@ -333,15 +337,15 @@ describe("plugin screens", () => {
     expect(loading).not.toHaveProperty("serverMenu");
     await vi.waitFor(() => expect(loads).toBe(1));
 
-    // Loaded: the built-ins' views, the owner plugin's left out. The sidebar's carry `at`. The
-    // load's end tells apps to read `/server/info` again.
+    // Loaded: the views, the sidebar's with `at`. The load's end tells apps to read `/server/info`
+    // again.
     let told = 0;
     announceViewListings(() => (told += 1));
     const host = await loadedHost().finally(() => announceViewListings(undefined));
     expect(told).toBe(1);
     const menu = globalThis as { menuListed?: boolean };
     menu.menuListed = false;
-    const loaded = await info(async () => host.views());
+    const loaded = await serverInfo(async () => host.views());
     const things = { title: "Things", icon: "list.bullet" };
     expect(loaded.sidebar).toEqual([
       { id: "test.first", ...things, order: 10, scopes: ["server", "workspace"], at: "sidebar" },
@@ -391,7 +395,7 @@ describe("plugin screens", () => {
       entries: [CHAT_INDEX_ID, ...served, "test.tasks"],
     });
     menu.menuListed = true;
-    const listed = await info(async () => host.views());
+    const listed = await serverInfo(async () => host.views());
     expect(listed.serverMenu).toEqual([
       { id: "test.menu", ...things, order: 30, scopes: ["server"], at: "serverMenu" },
     ]);
@@ -402,13 +406,13 @@ describe("plugin screens", () => {
 
     // A view whose plugin's extension is off is neither listed nor served.
     host.switchedOff.add("test-tasks");
-    const tasksOff = await info(async () => host.views());
+    const tasksOff = await serverInfo(async () => host.views());
     expect((tasksOff.chat as { id: string }[]).map((entry) => entry.id)).toEqual(["test.notes"]);
     expect(tasksOff.capabilities.screens).toEqual({ v: 1, entries: [CHAT_INDEX_ID, ...served] });
     host.switchedOff.clear();
 
     // A view whose feature is off is not listed, nor served; the switches say which are off.
-    const mcpOff = await info(async () => host.views(), { features: { mcp: false } });
+    const mcpOff = await serverInfo(async () => host.views(), { features: { mcp: false } });
     expect((mcpOff.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual([
       "test.first",
       "test.counter",
@@ -553,7 +557,7 @@ describe("plugin screens", () => {
     expect(await c.frame("ended")).toEqual({ type: "ended", watch: "w1", reason: "gone" });
 
     const seen = c.ws.sent.length;
-    c.send(watch({ watch: "a", entry: "test.owned" }));
+    c.send(watch({ watch: "a", entry: "test.unknown" }));
     c.send(watch({ watch: "b", v: 2 }));
     c.send(watch({ watch: "c", scope: "workspace:w1" }));
     c.send(watch({ watch: "d", page: "a/b/c/d" }));
@@ -1272,5 +1276,215 @@ describe("chat views", () => {
     ).toEqual([]);
     expect(c.host.chatLoads.filter((line) => line.includes(" classic"))).toEqual([]);
     expect([...c.host.chatWatches.keys()].filter((key) => key.includes("|classic|"))).toEqual([]);
+  });
+});
+
+describe("owner plugins' views", () => {
+  /**
+   * The owner's plugin `my-board`: a sidebar view and a chat view over the words the test holds
+   * (`globalThis.owner`), which both fail to load while `broken`. Its extension allows host chats.
+   * `version` 2 retitles the board and adds a second sidebar view.
+   */
+  function ownerPlugin(version: 1 | 2): string {
+    const board = version === 1 ? "Board" : "Board v2";
+    return `
+import { chat, defineExtension, definePlugin, defineView, sidebar } from "oppi/v1";
+const owner = () => globalThis.owner;
+const read = () => {
+  if (owner().broken) throw new Error("the owner's store is down");
+  return [...owner().words];
+};
+const text = (words) => words.map((word, i) => ({ kind: "text", id: "w" + i, text: word }));
+const board = defineView({
+  id: "my.board", title: ${JSON.stringify(board)}, icon: "list.bullet",
+  placement: sidebar({ order: 5 }),
+  load: read,
+  page: (words) => ({ title: ${JSON.stringify(board)}, sections: [{ id: "main", rows: text(words) }] }),
+});
+const notes = defineView({
+  id: "my.notes", title: "Notes", icon: "list.bullet",
+  placement: sidebar({ order: 6 }),
+  load: read,
+  page: (words) => ({ title: "Notes", sections: [{ id: "main", rows: text(words) }] }),
+});
+const pill = defineView({
+  id: "my.pill", title: "Pill", icon: "list.bullet",
+  placement: chat({ order: 1 }),
+  load: ({ target }) => (target.conversation ? read() : undefined),
+  page: (words) => ({
+    title: "Pill",
+    summary: { title: "Pill", status: { text: words.length + " words", tone: "accent" } },
+    sections: [{ id: "main", rows: text(words) }],
+  }),
+});
+export default definePlugin({
+  extension: defineExtension({ name: "my-board", runtimes: ["host"] }),
+  views: [board, pill${version === 2 ? ", notes" : ""}],
+});
+`;
+  }
+
+  /** A server with one built-in view and the owner's `my-board`, whose words are `owner.words`. */
+  async function ownerHost() {
+    const owner = { words: ["one"], broken: false };
+    (globalThis as { owner?: typeof owner }).owner = owner;
+    const switchedOff = new Set<string>();
+    const base = makeTempDir("oppi-owner-views-");
+    const builtInDir = join(base, "built-in");
+    const agentDir = join(base, "agent");
+    write(
+      join(builtInDir, "package.json"),
+      JSON.stringify({ name: "test-built-ins", private: true, chord: { plugins: ["./first"] } }),
+    );
+    write(join(builtInDir, "first/package.json"), JSON.stringify({ name: "first" }));
+    write(join(builtInDir, "first/server.ts"), viewPlugin("test.first", 10));
+    const pluginDir = join(agentDir, "plugins/my-board");
+    write(join(pluginDir, "package.json"), JSON.stringify({ name: "my-board" }));
+    write(join(pluginDir, "server.ts"), ownerPlugin(1));
+    const host = new PluginHost({
+      builtInDir,
+      agentDir,
+      required: new Set(),
+      enabled: (name) => !switchedOff.has(name),
+      core: { first: [CodingTools], afterBuiltIns: [] },
+    });
+    hosts.push(host);
+    expect((await host.load()).errors).toEqual([]);
+    const conversation = { conversationId: 7 } as unknown as ViewConversation;
+    serveViewSessions({
+      find: (id) =>
+        id === "a"
+          ? { target: { scope: "session", sessionId: "a", conversation }, runtime: "host" }
+          : undefined,
+      of: async () => undefined,
+    });
+    const view = (id: string) =>
+      host
+        .views()
+        .views()
+        .find((hosted) => hosted.view.id === id)!.view;
+    return { host, owner, switchedOff, view, pluginDir };
+  }
+
+  const boardPage = (title: string, ...words: string[]) => ({
+    title,
+    sections: [
+      { id: "main", rows: words.map((word, i) => ({ kind: "text", id: `w${i}`, text: word })) },
+    ],
+  });
+  const sidebarEntry = (id: string, title: string, order: number) => ({
+    id,
+    title,
+    icon: "list.bullet",
+    order,
+    scopes: ["server"],
+    at: "sidebar",
+  });
+
+  it("lists and serves an owner plugin's sidebar view, hides it with its switch, and follows a reload", async () => {
+    const o = await ownerHost();
+    const c = streamOf(o.host);
+    announceViewListings(() => c.mux.featuresChanged());
+
+    const info = await serverInfo(async () => o.host.views());
+    expect(info.sidebar).toEqual([
+      sidebarEntry("my.board", "Board", 5),
+      { ...sidebarEntry("test.first", "Things", 10), scopes: ["server", "workspace"] },
+    ]);
+    expect(info.capabilities.screens).toEqual({
+      v: 1,
+      entries: [CHAT_INDEX_ID, "test.first", "my.board", "my.pill"],
+    });
+    c.send(watch({ entry: "my.board" }));
+    await c.settled("w1", boardPage("Board", "one"));
+
+    // Its extension off: neither listed nor served, and its open page ends in words.
+    o.switchedOff.add("my-board");
+    viewSwitchesChanged();
+    const off = await serverInfo(async () => o.host.views());
+    expect((off.sidebar as { id: string }[]).map((entry) => entry.id)).toEqual(["test.first"]);
+    expect(await c.ended("w1")).toEqual({
+      type: "ended",
+      watch: "w1",
+      reason: "off",
+      message:
+        "my-board is turned off on this server: `oppi extensions enable my-board` turns it on.",
+    });
+    o.switchedOff.clear();
+    viewSwitchesChanged();
+
+    // New code, no restart: a reload retitles the open page and lists the new view, and apps
+    // hear that `/server/info` moved.
+    c.send(watch({ watch: "w2", entry: "my.board" }));
+    await c.settled("w2", boardPage("Board", "one"));
+    let told = 0;
+    announceViewListings(() => (told += 1));
+    write(join(o.pluginDir, "server.ts"), ownerPlugin(2));
+    expect((await o.host.reload()).errors).toEqual([]);
+    await c.settled("w2", boardPage("Board v2", "one"));
+    await vi.waitFor(() => expect(told).toBe(1));
+    const reloaded = await serverInfo(async () => o.host.views());
+    expect(reloaded.sidebar).toEqual([
+      sidebarEntry("my.board", "Board v2", 5),
+      sidebarEntry("my.notes", "Notes", 6),
+      { ...sidebarEntry("test.first", "Things", 10), scopes: ["server", "workspace"] },
+    ]);
+  });
+
+  it("puts an owner plugin's chat view in a durable chat's index, and shows its throw as a failed page with Retry", async () => {
+    const o = await ownerHost();
+    const c = streamOf(o.host);
+    const index = (status: object) => ({
+      title: "Chat",
+      sections: [
+        {
+          id: "views",
+          rows: [
+            {
+              kind: "item",
+              id: "my.pill",
+              title: "Pill",
+              symbol: "list.bullet",
+              status,
+              link: "oppi://panel?session=a&id=my.pill",
+            },
+          ],
+        },
+      ],
+    });
+    c.send(watch({ watch: "i1", entry: CHAT_INDEX_ID, scope: "session:a" }));
+    await c.settled("i1", index({ text: "1 words", tone: "accent" }));
+
+    // Its store breaks: the pill says so, and each page fails in words, naming the plugin in the log.
+    o.owner.broken = true;
+    const lines = await logged(async () => {
+      o.view("my.pill").changed();
+      await c.settled(
+        "i1",
+        index({ text: "Couldn't load", symbol: "exclamationmark.triangle", tone: "danger" }),
+      );
+      c.send(watch({ watch: "w1", entry: "my.pill", scope: "session:a" }));
+      c.send(watch({ watch: "w2", entry: "my.board" }));
+      const failed = (title: string) => ({
+        title: "",
+        state: {
+          kind: "failed",
+          title: `Couldn't Load ${title}`,
+          message: "the owner's store is down",
+        },
+        sections: [],
+      });
+      await c.settled("w1", failed("Pill"));
+      await c.settled("w2", failed("Board"));
+    });
+    expect(lines).toContainEqual(
+      expect.objectContaining({ event: "views.load_failed", plugin: "my-board", view: "my.board" }),
+    );
+
+    // Retry loads again.
+    o.owner.broken = false;
+    c.send({ type: "act", watch: "w2", call: "c1", action: "refresh" });
+    expect(await c.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
+    await c.settled("w2", boardPage("Board", "one"));
   });
 });

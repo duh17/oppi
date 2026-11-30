@@ -154,7 +154,7 @@ const deploy = defineTool({
 
 ## Views
 
-A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. The app draws every view alike, as a dense table in the theme's code colours: each section is one sheet, and counts, percentages and statuses are monospaced. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. For now only Oppi's built-in plugins may add views: an owner plugin's are refused with a load warning.
+A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. The app draws every view alike, as a dense table in the theme's code colours: each section is one sheet, and counts, percentages and statuses are monospaced. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. Your own plugins add views as Oppi's built-ins do ([Your own page](#your-own-page)).
 
 ```ts
 import { definePlugin, defineView, sidebar, ViewError } from "oppi/v1";
@@ -197,6 +197,39 @@ export default definePlugin({ views: [board] });
 - The host shows the page loading while its first `load` runs, and draws it again after each action, on a pull to refresh, and when `watch(at, changed, context)` calls `changed` or plugin code calls `view.changed()`. A throw from `load` or `page` shows the page as failed with Retry, and the server log names the plugin.
 - An action's `run(input, on, context)` gets the tapped row's values and the page's last state. Throw `ViewError` to refuse in words; return `{ nav: { kind: "pop" } }` to close the page. A button that names an action takes its title, `role` and `confirm` where it sets none, and shows `pending` while it runs. Its `context` is not the page's: leaving the page does not cancel the change.
 - `oppi view show <id>` prints a view's page as text.
+- A view of your own may not take an id another plugin has, nor one that starts with `oppi.`, and only Oppi's built-ins add views to the server menu. A view that breaks one of these rules, or that Oppi could not draw, fails its plugin's load and `oppi extensions reload` says why.
+
+### Your own page
+
+A page of your own needs no app update: the app draws it with its own rows. This one lists the lines of `~/todo.txt` in the sidebar. Put a `package.json` with `{ "name": "my-todo", "type": "module" }` and this `server.ts` in `~/.pi/agent/plugins/my-todo/`:
+
+```ts
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { definePlugin, defineView, sidebar } from "oppi/v1";
+
+const todo = defineView({
+  id: "my.todo",
+  title: "To Do",
+  icon: "checkmark.circle",
+  placement: sidebar({ order: 50 }),
+  load: async () => (await readFile(join(homedir(), "todo.txt"), "utf8")).split("\n").filter(Boolean),
+  page: (lines) => ({
+    title: "To Do",
+    sections: [{ id: "lines", rows: lines.map((text, i) => ({ kind: "text" as const, id: `line-${i}`, text })) }],
+  }),
+});
+
+export default definePlugin({ views: [todo] });
+```
+
+```bash
+oppi extensions reload   # loads it, or names the problem
+oppi view show my.todo   # the page as text, as the app gets it
+```
+
+The app's sidebar lists **To Do** after the reload, with no restart. Without a `todo.txt` the page shows the error with Retry. Edit `server.ts` and reload again to change the page; an open page redraws with the new code.
 
 ### Rows for running work
 
@@ -391,7 +424,7 @@ const callId = streams?.showOnRunningCall({ name: "browser", label: "Browser" })
 - **Where Oppi looks:** its built-in plugins, then `~/.pi/agent/plugins/`, then your enabled user-scope Pi packages. A Pi package is a plugin when its top folder has a `server.ts`, or its `package.json` lists several in `"chord": { "plugins": ["./a", "plugins/*"] }`. A file `<name>.server.ts` directly in `~/.pi/agent/plugins/` is a single-file plugin. Project `.pi/extensions` packages are never loaded as plugins.
 - **When:** at server start, on `oppi extensions reload`, and on `/reload` in a durable session. A running tool call finishes on its old code. A plugin that fails to load keeps its previous code and is reported; the others load.
 - **Which sessions:** every durable session whose runtime the extension lists, once the plugin is enabled. An [Agent](../agents.md#tools) gets the plugins it names. A session picks up a newly enabled plugin the next time it attaches.
-- **Shared modules:** `oppi/v1`, `oppi/v1/schema`, and the `@earendil-works` packages `pi-durable`, `chord`, `pi-ai`, and `pi-schema` resolve to the server's own copies. Ship `server.ts` and every file it imports in the package's `files`.
-- **Names:** a name another plugin already has is a load error for the newcomer. The exception: your plugin replaces a built-in (other than file tools and project context) when it uses that built-in's extension name or one of its tool names.
+- **Imports:** `server.ts` imports only `oppi/v1`, `oppi/v1/schema`, Node's own modules, files in its own folder, and the packages its `package.json` lists in `dependencies` or `optionalDependencies`, installed in the plugin's folder. Oppi checks this before the plugin runs. Any other import fails its load: a file outside the folder, an unlisted package, or an `@earendil-works` package even when listed. A type-only import (`import type`) loads nothing and is not checked. `oppi/v1` and `oppi/v1/schema` resolve to the server's own copies. Ship `server.ts` and every file it imports in the package's `files`.
+- **Names:** a name another plugin already has is a load error for the newcomer, and so is a view id. The exception: your plugin replaces a built-in (other than file tools and project context) when it uses that built-in's extension name or one of its tool names.
 - **Turn off, remove:** `oppi extensions disable <name>` and `enable <name>`; `oppi extensions remove <name>` stops a built-in from loading at all, and `restore <name>` brings it back.
 - **Prompt sections:** the **Extensions** page shows a section's text only when its `render` is synchronous and returns a string without reading its `input` or `context`.

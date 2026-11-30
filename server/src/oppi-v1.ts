@@ -566,7 +566,7 @@ export type PluginDefinition =
       readonly extension: Extension;
       /** Data sources a document reads by a `datasource:` path (`defineDataSource`). */
       readonly dataSources?: readonly DataSourceDefinition[];
-      /** Pages the app lists at their placement (`defineView`); built-in plugins only. */
+      /** Pages the app lists at their placement (`defineView`). */
       readonly views?: readonly View[];
     }
   | {
