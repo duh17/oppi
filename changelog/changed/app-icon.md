@@ -1,1 +1,0 @@
-- **Client:** The app icon matches the sidebar's living π: the faded cells are gone, the right leg is half built, and a builder elf, a fairy and a little whale are at work around it.

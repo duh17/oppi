@@ -1,1 +1,0 @@
-- **Client/Server:** The Context panel lists the session's system prompt by section, each under what adds it (Pi, you, your Agent, an Oppi hint, a tool, a Skill or MCP server list, a plugin), sized in tokens, and opens any section or the whole prompt in the reader. In a classic session the prompt's size now also counts what extensions add to each request.

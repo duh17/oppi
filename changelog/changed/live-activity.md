@@ -1,1 +1,0 @@
-- **Client/Server:** The Live Activity (an experiment, off by default) is one card per server for all its agents: how many work and need you, the session that has waited longest with its question (encrypted, hidden under App Lock), and a timer. The server pushes only real changes. See [Live Activity](docs/notifications.md#live-activity).

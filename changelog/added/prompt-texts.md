@@ -1,1 +1,0 @@
-- **Client/Server:** **Server Settings → Prompt Texts** shows the Mobile Output Guide and the Oppi docs and CLI hints as sessions get them, to edit or reset to Oppi's default. All the text Oppi adds is shorter and no longer repeats what the tools' own descriptions say; a text you edited is kept as you wrote it.

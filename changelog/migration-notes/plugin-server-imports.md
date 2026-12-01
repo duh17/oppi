@@ -1,1 +1,0 @@
-- **Plugins:** A plugin whose `server.ts` imports an `@earendil-works` package, a file outside its folder, or a package its `package.json` does not list no longer loads, and `oppi extensions list` names the import. Import those APIs from `oppi/v1`. See [Loading rules](docs/extensions/plugins.md#loading-rules).

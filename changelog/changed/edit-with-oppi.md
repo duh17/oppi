@@ -1,1 +1,0 @@
-- **Client/Server:** **Edit with Oppi** and **Create with Oppi** start an ordinary session in a host workspace, creating a **Home** workspace on a server that has none, and the session uses the `oppi` CLI or edits the named file with the workspace's normal permissions; Oppi Control and its confirm cards are gone. See [Edit with Oppi](docs/settings.md#edit-with-oppi).

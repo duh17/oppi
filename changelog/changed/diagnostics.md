@@ -1,1 +1,0 @@
-- **Client/Server:** Opted-in diagnostics also report how live streams, charts, tables, maps and 3D models load, and why a dictation ended, with timings, counts and reasons only, never names, paths or text. See [Privacy](docs/privacy.md#optional-diagnostics).

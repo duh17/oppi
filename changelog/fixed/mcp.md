@@ -1,1 +1,0 @@
-- **Server:** In **MCP Servers**, **Sign In Again** opens a new sign-in page, and a sign-in with no page within 30 seconds says why. Removing a workspace's last MCP server deletes its emptied `.pi/mcp.json`, so new sessions there stop asking to trust it.

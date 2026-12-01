@@ -1,1 +1,0 @@
-- **Client:** A portrait photo keeps its shape when attached, in the thumbnail, the Canvas and the image the agent receives.

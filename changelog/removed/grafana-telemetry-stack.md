@@ -1,1 +1,0 @@
-- **Server:** The local Grafana telemetry stack and its `telemetry:import*` and `telemetry:grafana:*` scripts; `npm run telemetry:review` still reads the telemetry files.

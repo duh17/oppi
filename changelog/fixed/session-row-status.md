@@ -1,1 +1,0 @@
-- **Client:** A session row waiting for an approval says "approval pending", and one waiting for a sign-in says "sign-in pending", instead of "question pending".

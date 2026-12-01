@@ -1,1 +1,0 @@
-- **Plugins:** A plugin that publishes a panel with `surface()` or imports a panel builder no longer loads, or throws when it calls them. Move it to `defineView` with the `chat()` placement, as `example-board` and `example-shelf` do. See [Chat views](docs/extensions/plugins.md#chat-views).

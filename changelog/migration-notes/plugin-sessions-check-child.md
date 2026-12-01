@@ -1,1 +1,0 @@
-- **Plugins:** `oppiHost().sessions(env).waitForIdle` is replaced by `checkChild(sessionId)`, which does not wait; a plugin that waited for a child submits with `notify`, sleeps on `SubmissionSettled`, and reads the result when it runs again. A plugin that still calls `waitForIdle` fails at the call.

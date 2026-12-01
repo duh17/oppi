@@ -1,1 +1,0 @@
-- **Compatibility:** This app requires `oppi-server@0.57.0`. With an older server it shows "This server is older than this app" and keeps working, but reads files again every time it shows them, shows no chat views or Server Metrics, and keeps its own Usage screen.

@@ -1,1 +1,0 @@
-- **Server:** A classic session shows a message with review comments as your words and a card per comment, as a durable session does, instead of the pasted `<pane-context>` block.

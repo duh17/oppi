@@ -1,1 +1,0 @@
-- **Client/Server:** An image or PDF export of a note leaves credential files out: a chart, table or map that reads a key, token or env file shows **Credential file not included**, even through a symlink. You can still open and read these files in the app, and the editor still refuses to edit them. See [Who can read what](docs/viewers.md#who-can-read-what).

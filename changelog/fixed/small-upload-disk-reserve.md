@@ -1,1 +1,0 @@
-- **Server:** An attachment of up to 64 MB uploads while the server's volume is nearly full, as long as 1 GB stays free.

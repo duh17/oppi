@@ -1,1 +1,0 @@
-- **Client:** Mermaid diagrams in chat show at full height instead of shrinking under a 400 pt cap: a left-to-right chart too wide to read turns top-down when that is narrower, one still too wide shrinks to the message's width, and full screen shows the same layout fitted to the screen.

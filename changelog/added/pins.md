@@ -1,2 +1,0 @@
-- **Client:** Pinned sessions lead **All Sessions** and their workspace's list in a **Pinned** section above **Your Turn**, in your pin order; pin and unpin from a row's swipe or hold menu, and reorder with **Edit**. See [Sessions](docs/sessions.md#the-session-list).
-- **Client:** **Pin** sits in a link's own long-press menu on iPhone and iPad, for a web page, a file or folder link, and an `oppi://session/…` link, so pinning needs no pane.

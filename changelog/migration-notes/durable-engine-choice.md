@@ -1,2 +1,0 @@
-- **Server:** While Durable Sessions is on, a session that names no engine (schedules, `oppi session create`, API creates) is durable where it was Classic, and a durable session runs plugins, not Pi extensions. Name `classic` for a session that needs a Pi extension.
-- **Compatibility:** `/server/info` reports `capabilities.sessionEngines` in place of `durableSessions`: apps older than Build 60 show no Classic / Durable pill against this server, and this app still reads `durableSessions` from an older server.

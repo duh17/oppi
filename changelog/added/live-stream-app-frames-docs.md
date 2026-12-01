@@ -1,1 +1,0 @@
-- **Docs:** [Live streams](docs/live-streams.md#stream-an-apps-own-frames) shows how an app that draws its own frames (Blender, a game engine, a canvas, headless browser screenshots) publishes them through ffmpeg without Screen Recording permission, and how to capture Blender's viewport from the frame it already rendered, as the `live-blender` plugin does.

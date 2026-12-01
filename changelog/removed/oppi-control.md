@@ -1,1 +1,0 @@
-- **Server:** Oppi Control: its routes, the `oppi-control` plugin, the `controlSessions` capability and `oppiHost().control()`. **Edit with Oppi** starts ordinary sessions instead.

@@ -1,1 +1,0 @@
-- **Compatibility:** The Live Activity card's new fields need this release's push relay. Oppi's relay is already updated; if you run your own relay, deploy this release's relay before updating the server.

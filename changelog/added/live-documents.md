@@ -1,1 +1,0 @@
-- **Client:** Live documents: a chart, table or map in a note, file or reply reads a data source on your server once you tap **Load live data**, and a note's `controls` front matter draws a bar of range, period and pickers that asks every source again. See [Data sources](docs/extensions/data-sources.md#in-a-document).

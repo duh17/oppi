@@ -1,1 +1,0 @@
-- **Client/Server:** Extension panels: `surface()`, `oppiHost().surfaces()` and the panel builders are gone from `oppi/v1`, and the app no longer draws panels. A plugin's page by the composer is a [chat view](docs/extensions/plugins.md#chat-views); Pi widgets work as before.

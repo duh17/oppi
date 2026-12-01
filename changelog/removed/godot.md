@@ -1,1 +1,0 @@
-- **Client/Server:** The Godot pane, its game engine, its experiment and server switch, and the `godot_*` tools; saved Godot pins are dropped.

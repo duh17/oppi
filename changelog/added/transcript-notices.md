@@ -1,1 +1,0 @@
-- **Server:** The chat shows Pi's transcript notices for the cost of a cache-warming request, what a compaction or branch summary billed, and reasoning a provider dropped, each following its own Pi setting (`notices.*`, which replaces `showCacheMissNotices`).

@@ -1,1 +1,0 @@
-- **Compatibility:** With this server, apps older than Build 60 show no panels and no jobs or subagents pill on a durable chat; the agent's jobs, subagents, results, `proc://` and `agent://` reads work as before. An app left open across the server update may show its last panels, frozen, until relaunched.

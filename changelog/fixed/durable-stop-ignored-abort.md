@@ -1,1 +1,0 @@
-- **Server:** Stopping a durable session now finishes within seconds even when a plugin's tool ignores the stop: the call ends as stopped, the commands it ran through its session are killed, and whatever it returns later is dropped instead of reaching the chat. Before, the session could stay in "Stopping…" until the tool gave up on its own or the server restarted.

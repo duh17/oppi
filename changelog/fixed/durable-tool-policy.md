@@ -1,1 +1,0 @@
-- **Server:** A durable session keeps to the tools and plugins it was given, as a classic session does: an Agent's tool patterns (`mcp__*`, `+name`, `-name`) and narrowed MCP tools hold through codemode, `tool_search`, a reattach or a voice call, and `oppi session create --agent` gives the Agent only the plugins it names.

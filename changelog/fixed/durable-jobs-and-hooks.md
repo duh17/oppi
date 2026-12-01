@@ -1,1 +1,0 @@
-- **Server:** In durable sessions, a background job that finishes after you stop the session starts it again so the agent gets the result, deleting a session stops its jobs, and a plugin's `afterRun` hook no longer leaves the session busy forever. Expanding an old tool row in a long session no longer waits on a scan of its history.

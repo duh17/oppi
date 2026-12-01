@@ -1,1 +1,0 @@
-- **Client:** MCP Servers, Skills and other server pages no longer load forever after the network silently drops their connection; the app reconnects, and a page still not loaded after 15 seconds shows **Retry**.

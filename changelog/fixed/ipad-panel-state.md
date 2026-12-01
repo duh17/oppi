@@ -1,1 +1,0 @@
-- **Client:** On iPad, going **Back** from a screen with a panel of its own (a pushed chat, a commit, a File Browser folder) brings each screen's panel back in the state that screen left it.

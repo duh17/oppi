@@ -1,1 +1,0 @@
-- **Server:** `oppi worktree preview --mode`, which never changed the answer; the CLI now refuses it, so drop it from scripts.

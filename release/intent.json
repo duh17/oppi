@@ -13,11 +13,11 @@
       "release": true,
       "target": "Oppi",
       "marketingVersion": "1.1.2",
-      "build": 59,
-      "whatsNewFromBuild": 59
+      "build": 60,
+      "whatsNewFromBuild": 60
     }
   },
   "candidateTTLHours": 336,
-  "whatToTestPath": ".internal/release-notes/testflight-build-59-what-to-test.md",
-  "changelogPath": ".internal/release-notes/testflight-build-59-changelog.md"
+  "whatToTestPath": ".internal/release-notes/testflight-build-60-what-to-test.md",
+  "changelogPath": ".internal/release-notes/testflight-build-60-changelog.md"
 }

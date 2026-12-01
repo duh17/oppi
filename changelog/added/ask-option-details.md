@@ -1,1 +1,0 @@
-- **Client/Server:** An Ask question can say what it is about, and each option can open a detail page in the reader (screenshots, mockups, file links, diffs) for comparing the options; the `ask` tool takes an optional Markdown `context` per question and `detail` per option. Asks without them look as before.

@@ -1,1 +1,0 @@
-- **Client/Server:** An audio embed (`![[song.mp3]]`) shows the file's cover art, a waveform you can scrub, and the title, artist and album from its tags, as do the full-screen player, the lock screen and Control Center; a file without a cover gets one drawn from its title. See [Attachments](docs/extensions/attachments.md#markdown-embeds).

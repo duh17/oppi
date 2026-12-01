@@ -1,1 +1,0 @@
-- **Client:** Charts, tables and maps in one message or note link through the columns they share: scrubbing a chart moves every linked chart's cursor and marks the nearest table row and map point, and tapping a bar, row or map feature highlights that category everywhere.

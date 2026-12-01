@@ -1,1 +1,0 @@
-- **Client:** Scrolling past an expanded `read` row that shows an image no longer stutters.

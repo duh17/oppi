@@ -1,1 +1,0 @@
-- **Client:** A Skill's file opens in the same file viewer from **Workspace Settings → Skills**, a chat's **Context** panel and the sidebar's **Skills**, with its bar, and a project's or sandbox workspace's Skill files can be edited there too.

@@ -1,1 +1,0 @@
-- **Client:** The Rex panel controls panes and sessions: each pane names its program and folder, swipe and hold menus interrupt, split, rename or close panes and sessions, and closing asks first when a program would stop. A terminal whose shell exits closes its screen, and a Rex pane kept open after its program ended shows **Finished · exit N** with **Close Pane**.

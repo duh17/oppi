@@ -1,1 +1,0 @@
-- **Client/Server:** On a server with no model provider signed in, a session opens its chat and a message shows **Connect a model provider to start chatting** with a **Model Providers** button, in durable and Classic sessions, instead of failing to open or showing Pi's `/login` text.

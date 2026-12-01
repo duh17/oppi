@@ -1,1 +1,0 @@
-- **Client:** The Agents list draws each Agent's icon as the circle **Settings → Session Rows → Icon Size** sets; the setting, renamed **Icon Size**, now covers both lists.

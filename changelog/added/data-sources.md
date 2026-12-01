@@ -1,1 +1,0 @@
-- **Server:** Data sources: `defineDataSource` in `oppi/v1` lets a plugin offer live, read-only data, a table or an audio track, that a chart, table, map or audio card reads by a `datasource:` path. `oppi datasource list` prints each enabled source with its parameters and columns, and the `example-datasource` plugin ships off. See [Data sources](docs/extensions/data-sources.md).

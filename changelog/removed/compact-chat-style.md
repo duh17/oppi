@@ -1,1 +1,0 @@
-- **Client:** The **Compact** chat style and its **Work Strip** choice; **Full** and **Chat** remain.

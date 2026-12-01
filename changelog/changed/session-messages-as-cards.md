@@ -1,1 +1,0 @@
-- **Server:** A message one durable session sends another (`oppi session send`, `oppi session create --prompt`) shows as a card naming the sender, as a subagent's report does, instead of a bubble of your own.

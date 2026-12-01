@@ -1,1 +1,0 @@
-- **Compatibility:** Push alerts are sealed with AES-256-GCM, and this server sends them only to apps that register that suite: an app older than Build 60 gets no push alerts from it until it updates. Update the app and the server together; this app still opens alerts from an older server.

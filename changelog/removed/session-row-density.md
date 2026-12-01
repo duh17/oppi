@@ -1,1 +1,0 @@
-- **Client:** **Settings → Session Rows** no longer offers Standard or Compact rows; every list uses one row layout.

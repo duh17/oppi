@@ -1,1 +1,0 @@
-- **Client:** Siri starts a session with a saved Agent by name, no Shortcut needed: "Talk to Coder in Oppi" starts a Live Voice call with it, and "New Coder session in Oppi" opens Quick Session with it. See [Siri, Shortcuts, and the share sheet](docs/sessions.md#siri-shortcuts-and-the-share-sheet).

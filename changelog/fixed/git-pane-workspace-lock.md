@@ -1,1 +1,0 @@
-- **Client:** A Git or commit pane of a locked workspace asks for device authentication before it opens, as Files does.

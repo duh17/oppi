@@ -1,1 +1,0 @@
-- **Server:** `tls.mode=self-signed` now generates ECDSA P-256 keys instead of RSA-2048. An existing certificate stays in use, so devices need no new pairing; to move to the new keys, delete `tls/self-signed` in the data folder, restart, and pair each device again.

@@ -1,1 +1,0 @@
-- **Client:** A workspace deleted on another device or from the CLI closes on this one too, instead of staying on screen.

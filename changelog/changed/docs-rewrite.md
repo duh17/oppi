@@ -1,1 +1,0 @@
-- **Docs:** The public docs are one page per task at about a third of their length, starting at [docs/index.md](docs/index.md); extension authoring is under `docs/extensions/`.

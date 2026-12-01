@@ -1,1 +1,0 @@
-- **Client:** A wiki link to a heading (`[[release.md#Open items]]`, or `[[#Open items]]` in the same note) opens the note at that heading instead of showing as raw text, and a wiki link to a folder named without an extension opens the folder.

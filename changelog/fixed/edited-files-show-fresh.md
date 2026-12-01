@@ -1,1 +1,0 @@
-- **Client/Server:** A file that changes is never shown from a stale copy: pictures, video stills, charts and their data, pin thumbnails, file previews and the `@file` list check the file's version (`ETag`) each time they show it, so an unchanged file costs one short request and an edited one is drawn again.

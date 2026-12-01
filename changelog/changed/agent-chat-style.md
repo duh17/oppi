@@ -1,1 +1,0 @@
-- **Client/Server:** An Agent's **Chat Style** is saved on the Agent instead of this device (`chatStyle`, `oppi agent create|update --chat-style`), so its chats look the same on every device.

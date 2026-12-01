@@ -1,1 +1,0 @@
-- **Client:** Session lists keep a working row where its launch put it and a Your Turn row where its wait put it, instead of swapping rows while sessions stream; rows still move when their state changes.
