@@ -1249,8 +1249,6 @@ private final class ChatRoutesURLProtocol: URLProtocol {
                 "content": "# Route skill\n\nOpens inside the Context panel.",
                 "files": ["SKILL.md", "notes.md"],
             ])
-        case ("GET", "/skills/route-skill/file"):
-            body = Self.json(["content": "Route skill notes\n"])
         case ("GET", "\(workspace)/paths"):
             // "route" matches Route.md at the root and RouteView.swift in
             // Sources/: a search there differs by scope.

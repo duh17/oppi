@@ -508,7 +508,16 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         let fileRow = app.buttons["notes.md"]
         XCTAssertTrue(fileRow.waitUntilExists(timeout: 5), "The skill's files did not load")
         fileRow.tap()
-        popPushedReader(returningTo: skill, "The skill file")
+        // The file opens in the host file reader (`HostFileScreen`), pushed over
+        // the skill: the stack's native Back, named for the skill under it.
+        let fileBack = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "route-skill")
+        ).firstMatch
+        XCTAssertTrue(fileBack.waitUntilExists(timeout: 10), "The skill file reader was not pushed over the skill")
+        XCTAssertTrue(skill.waitUntilGone(timeout: 5), "The skill file reader shows the skill's bar")
+        assertRunning()
+        fileBack.tap()
+        XCTAssertTrue(skill.waitUntilExists(timeout: 5), "The skill file reader's Back must pop to the skill")
         barButton(skill, NSPredicate(format: "identifier == %@", "BackButton")).tap()
         XCTAssertTrue(context.waitUntilExists(timeout: 5), "Back must pop to Context")
 
