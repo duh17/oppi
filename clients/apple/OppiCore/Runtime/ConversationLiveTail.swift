@@ -25,6 +25,15 @@ struct TimelineLiveTail: Equatable, Sendable {
         var truncated: Bool
         var totalBytes: Int?
         var details: JSONValue?
+
+        /// A `pi.live.tools` slot whose call has started: running, or parked on an answer or its
+        /// tasks (`sleeping`, `waiting`), as a foreground subagent spawn is while its child works.
+        static func hasStarted(_ slot: [String: JSONValue]) -> Bool {
+            switch slot["status"]?.stringValue {
+            case "running", "sleeping", "waiting": true
+            default: false
+            }
+        }
     }
 
     struct Retry: Equatable, Sendable {
@@ -82,8 +91,7 @@ struct ConversationLiveProjector {
                 id: id,
                 name: slot["name"]?.stringValue ?? "",
                 view: view(id, raw: rawViews[id]),
-                // A call parked on an answer or its tasks (`sleeping`, `waiting`) has started too.
-                running: ["running", "sleeping", "waiting"].contains(slot["status"]?.stringValue ?? ""),
+                running: TimelineLiveTail.Tool.hasStarted(slot),
                 output: output,
                 truncated: truncated,
                 totalBytes: truncated ? output.utf8.count + dropped : nil,

@@ -72,6 +72,29 @@ struct ConversationStreamTests {
         #expect(tail.tools.map(\.running) == [true, true, true, false])
     }
 
+    /// A foreground spawn parks its call (`sleeping`) while the child works: the parent still
+    /// waits on that child, so its live tail belongs under the call's row.
+    @Test func childIndexCountsAParkedSpawnAsWaitingOnItsChild() {
+        func slot(_ id: String, _ status: String, conversationId: Int) -> JSONValue {
+            .object([
+                "callId": .string(id),
+                "name": .string("subagent"),
+                "status": .string(status),
+                "details": .object(["conversationId": .number(Double(conversationId)), "sessionId": .string("child-\(conversationId)")]),
+            ])
+        }
+        var index = ConversationChildIndex()
+        index.updateLive(.object([
+            "tools": .array([
+                slot("a", "sleeping", conversationId: 5), slot("b", "waiting", conversationId: 6),
+                slot("c", "running", conversationId: 7), slot("d", "pending", conversationId: 8),
+            ]),
+        ]))
+        let children = index.children(limit: 4)
+        #expect(children.map(\.toolCallId) == ["a", "b", "c", "d"])
+        #expect(children.map(\.callIsRunning) == [true, true, true, false])
+    }
+
     @Test func fixtureFramesApplyInOrder() throws {
         let messages = try fixtureMessages()
         var replica = ConversationReplica()

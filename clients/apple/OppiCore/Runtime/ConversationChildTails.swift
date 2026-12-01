@@ -12,7 +12,7 @@ struct ConversationChildReference: Equatable, Sendable {
     var sessionId: String
     /// The newest tool call naming it: the row its tail goes under while that call runs.
     var toolCallId: String
-    /// The call is a running `pi.live.tools` slot: the parent is waiting on it.
+    /// The call is a started `pi.live.tools` slot, parked included: the parent is waiting on it.
     var callIsRunning: Bool
 
     init(conversationId: Int, sessionId: String, toolCallId: String, callIsRunning: Bool = false) {
@@ -60,7 +60,7 @@ struct ConversationChildIndex: Equatable, Sendable {
             return ConversationChildReference(
                 details: slot["details"],
                 toolCallId: callId,
-                callIsRunning: slot["status"]?.stringValue == "running"
+                callIsRunning: TimelineLiveTail.Tool.hasStarted(slot)
             )
         }
     }
