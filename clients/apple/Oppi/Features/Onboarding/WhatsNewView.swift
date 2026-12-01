@@ -107,13 +107,6 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     /// Build 60 · Changes since Build 59
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "chat-views",
-            icon: .symbol("rectangle.bottomthird.inset.filled"),
-            iconColor: \.blue,
-            title: String(localized: "Jobs and Subagents"),
-            description: String(localized: "Durable chats show jobs and subagents in a drawer above the composer.")
-        ),
-        WhatsNewFeature(
             id: "charts",
             icon: .symbol("chart.xyaxis.line"),
             iconColor: \.orange,
@@ -125,28 +118,21 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             icon: .symbol("chart.bar.doc.horizontal"),
             iconColor: \.green,
             title: String(localized: "Live Documents"),
-            description: String(localized: "Charts read live data from your server; Usage and Server Metrics are live pages.")
+            description: String(localized: "Charts, tables and maps in Markdown and Org notes read live data from your server and keep updating.")
         ),
         WhatsNewFeature(
             id: "live-streams",
             icon: .symbol("dot.radiowaves.left.and.right"),
             iconColor: \.red,
             title: String(localized: "Live Streams"),
-            description: String(localized: "An opt-in server feature streams video from the server's Mac, with sound and Picture in Picture.")
-        ),
-        WhatsNewFeature(
-            id: "plain-pi",
-            icon: .piMark,
-            iconColor: \.purple,
-            title: String(localized: "Plain Pi"),
-            description: String(localized: "New durable sessions and Agents start as plain Pi and add only what you turn on.")
+            description: String(localized: "An opt-in server feature streams RTMP video from the server's Mac, with sound and Picture in Picture.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
             iconColor: \.cyan,
             title: String(localized: "And more"),
-            description: String(localized: "Rex pane controls, Siri with your Agents, readable Mermaid, a new app icon, and many fixes.")
+            description: String(localized: "An update to push encryption, new durable sessions start as plain Pi, a better Mermaid layout, and a new app icon.")
         ),
     ]
 
